@@ -45,7 +45,7 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-import AccessManagement from './AccessManagement';
+import AccessManagement, { isAccessConflict } from './AccessManagement';
 import { useAuthStore, type User } from '../store/authStore';
 import { getSidebarItemsForSector } from '../config/sidebarRegistry';
 import { buildPaletteCommands } from '../lib/paletteCommands';
@@ -239,5 +239,83 @@ describe('Access Management', () => {
             email: 'grace@example.com',
             accessRole: 'TECHNICIAN',
         }));
+    });
+
+    it('classifies stale-version and authorization-epoch conflicts without treating arbitrary errors as conflicts', () => {
+        expect(isAccessConflict({ response: { status: 409 } })).toBe(true);
+        expect(isAccessConflict({ response: { data: { error: { code: 'STALE_VERSION' } } } })).toBe(true);
+        expect(isAccessConflict({ response: { data: { error: { code: 'AUTHORIZATION_CHANGED' } } } })).toBe(true);
+        expect(isAccessConflict({ response: { data: { error: 'stale' } } })).toBe(false);
+        expect(isAccessConflict(new Error('network'))).toBe(false);
+    });
+
+    it('covers loading and retryable server error states', async () => {
+        let resolveUsers!: (value: { data: typeof accessUser[] }) => void;
+        mockTenantAccessAPI.getAll.mockReturnValueOnce(new Promise((resolve) => { resolveUsers = resolve; }));
+        const first = renderPage('ADMIN');
+        expect(screen.getByRole('status')).toHaveTextContent('Loading tenant access...');
+        resolveUsers({ data: [accessUser] });
+        expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument();
+        first.unmount();
+
+        mockTenantAccessAPI.getAll.mockRejectedValueOnce(new Error('server down'));
+        const view = renderPage('ADMIN');
+        expect(await screen.findByRole('alert')).toHaveTextContent('Could not load tenant access');
+        mockTenantAccessAPI.getAll.mockResolvedValueOnce({ data: [accessUser] });
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalled());
+        view.unmount();
+    });
+
+    it('executes every server-authorized account action and renders inactive security state', async () => {
+        const fullUser = {
+            ...accessUser,
+            accessRole: 'MANAGER' as const,
+            assignableRoles: [] as const,
+            status: 'ACTIVE' as const,
+            isActive: false,
+            emailVerified: true,
+            twoFactorEnabled: true,
+            lastActiveAt: '2026-07-15T08:00:00.000Z',
+            allowedActions: ['ACTIVATE', 'APPROVE', 'RESTORE', 'RESET_PASSWORD', 'RESEND_CONFIRMATION'] as const,
+            denialReasons: {},
+        };
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [fullUser] });
+        mockTenantAccessAPI.changeState.mockResolvedValue({ data: fullUser });
+        mockTenantAccessAPI.resetPassword.mockResolvedValue({ data: fullUser });
+        mockTenantAccessAPI.resendConfirmation.mockResolvedValue({ data: fullUser });
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Email verified')).toBeInTheDocument();
+        expect(screen.getByText('2FA enabled')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Activate' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Approve Ada Lovelace' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Reset password Ada Lovelace' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeInTheDocument();
+        expect(screen.queryByRole('combobox', { name: /access role/i })).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Activate' }));
+        await waitFor(() => expect(mockTenantAccessAPI.changeState).toHaveBeenCalledWith('user-2', { action: 'ACTIVATE', expectedVersion: 'v-1' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Approve Ada Lovelace' }));
+        await waitFor(() => expect(mockTenantAccessAPI.changeState).toHaveBeenCalledWith('user-2', { action: 'APPROVE', expectedVersion: 'v-1' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+        await waitFor(() => expect(mockTenantAccessAPI.changeState).toHaveBeenCalledWith('user-2', { action: 'RESTORE', expectedVersion: 'v-1' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Reset password Ada Lovelace' }));
+        await waitFor(() => expect(mockTenantAccessAPI.resetPassword).toHaveBeenCalledWith('user-2', 'v-1'));
+        fireEvent.click(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+        await waitFor(() => expect(mockTenantAccessAPI.resendConfirmation).toHaveBeenCalledWith('user-2', 'v-1'));
+    });
+
+    it('surfaces non-conflict mutation errors and supports cancelling account creation', async () => {
+        mockTenantAccessAPI.changeState.mockRejectedValue({ response: { status: 500, data: { error: { message: 'Service unavailable' } } } });
+        renderPage('ADMIN');
+        fireEvent.click(await screen.findByRole('button', { name: 'Approve Ada Lovelace' }));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Service unavailable'));
+
+        fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 });

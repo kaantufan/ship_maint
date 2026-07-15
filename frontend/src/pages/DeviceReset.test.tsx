@@ -49,4 +49,30 @@ describe('DeviceReset', () => {
         expect(screen.getByRole('alert')).toHaveTextContent('Unavailable while signed in');
         expect(legacy.createPreAuthDeviceResetController).not.toHaveBeenCalled();
     });
+
+    it('reports inspection and clear failures without exposing local payloads', async () => {
+        legacy.createPreAuthDeviceResetController.mockReturnValueOnce({
+            getSummary: vi.fn().mockRejectedValue(new Error('indexeddb unavailable')),
+            clear: vi.fn(),
+        });
+        render(<DeviceReset />);
+        fireEvent.click(screen.getByRole('button', { name: 'Check device' }));
+        expect(await screen.findByText('Unavailable while signed in')).toBeInTheDocument();
+
+        const controller = legacy.createPreAuthDeviceResetController.mock.results[0]?.value;
+        controller.clear.mockRejectedValueOnce(new Error('clear failed'));
+        fireEvent.click(screen.getByRole('button', { name: 'Clear legacy data' }));
+        expect(await screen.findAllByText('Unavailable while signed in')).toHaveLength(1);
+    });
+
+    it('clears the aggregate summary and confirms completion', async () => {
+        render(<DeviceReset />);
+        const controller = legacy.createPreAuthDeviceResetController.mock.results[0]?.value;
+        fireEvent.click(screen.getByRole('button', { name: 'Check device' }));
+        expect(await screen.findByTestId('device-reset-summary')).toHaveTextContent('3 records');
+        fireEvent.click(screen.getByRole('button', { name: 'Clear legacy data' }));
+        expect(await screen.findByText('Cleared')).toBeInTheDocument();
+        expect(screen.queryByTestId('device-reset-summary')).not.toBeInTheDocument();
+        expect(controller.clear).toHaveBeenCalledTimes(1);
+    });
 });

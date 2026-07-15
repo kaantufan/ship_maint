@@ -189,6 +189,7 @@ function makeDb() {
         },
         certificate: { count: vi.fn().mockResolvedValue(0) },
         sLAConfig: { count: vi.fn().mockResolvedValue(0) },
+        workOrderSLA: { count: vi.fn().mockResolvedValue(0) },
         $queryRaw: vi.fn().mockResolvedValue([{ count: 0n }]),
     } as any;
 }

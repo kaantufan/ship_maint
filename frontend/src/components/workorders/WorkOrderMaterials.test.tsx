@@ -40,7 +40,7 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 
-function renderMaterials(partId = 'part-1') {
+function renderMaterials(partId: string | null | undefined = 'part-1') {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -49,7 +49,7 @@ function renderMaterials(partId = 'part-1') {
             <WorkOrderMaterials
                 workOrderId="work-order-1"
                 facilityId="facility-1"
-                partId={partId}
+                partId={partId ?? undefined}
                 canEdit
                 isFinished={false}
             />
@@ -121,5 +121,112 @@ describe('WorkOrderMaterials inventory state handling', () => {
         expect(appliedButton).toBeDisabled();
         fireEvent.click(appliedButton);
         expect(mocks.applyBom).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets the BOM lock when the mounted detail changes work orders', async () => {
+        mocks.applyBom.mockResolvedValue({ data: { replayed: false } });
+        const { rerender } = renderMaterials();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.applyBom' }));
+        expect(await screen.findByRole('button', { name: 'workOrders.bomAlreadyApplied' })).toBeDisabled();
+
+        rerender(
+            <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+                <WorkOrderMaterials
+                    workOrderId="work-order-2"
+                    facilityId="facility-1"
+                    partId="part-2"
+                    canEdit
+                    isFinished={false}
+                />
+            </QueryClientProvider>,
+        );
+
+        const nextButton = await screen.findByRole('button', { name: 'workOrders.applyBom' });
+        expect(nextButton).toBeEnabled();
+        fireEvent.click(nextButton);
+        await waitFor(() => expect(mocks.applyBom).toHaveBeenCalledTimes(2));
+        expect(mocks.applyBom.mock.calls[1][0]).toBe('work-order-2');
+    });
+
+    it('consumes selected inventory and returns an issued line with version guards', async () => {
+        mocks.inventoryGetAll.mockResolvedValue({ data: [
+            { id: 'item-1', name: 'Filter', unit: 'pcs', currentStock: '10', version: 5 },
+            { id: 'item-invalid', name: 'Corrupt', unit: 'pcs', currentStock: 'not-a-number', version: 1 },
+        ] });
+        mocks.materialsGet.mockResolvedValue({ data: {
+            lines: [
+                {
+                    id: 'line-1', inventoryItemId: 'item-1', itemNameSnapshot: 'Filter', unitSnapshot: 'pcs',
+                    issuedQuantity: '3', returnedQuantity: '1', version: 7,
+                    inventoryItem: { id: 'item-1', name: 'Filter', unit: 'pcs', version: 5 },
+                },
+                {
+                    id: 'line-2', inventoryItemId: 'item-2', itemNameSnapshot: 'Consumed', unitSnapshot: 'pcs',
+                    issuedQuantity: '1', returnedQuantity: '1', version: 2,
+                },
+            ],
+            movements: [
+                { id: 'movement-1', type: 'OUT', quantity: '2', inventoryItem: { name: 'Filter', unit: 'pcs' } },
+                { id: 'movement-2', type: 'IN', quantity: '1', inventoryItem: { name: 'Filter', unit: 'pcs' } },
+            ],
+        } });
+        mocks.consume.mockResolvedValue({ data: { replayed: false } });
+        mocks.returnMaterial.mockResolvedValue({ data: { replayed: false } });
+        renderMaterials();
+
+        expect(await screen.findByText('-2 pcs · Filter')).toBeInTheDocument();
+        expect(screen.getByText('+1 pcs · Filter')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.update' })).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: 'common.update' })).toHaveLength(1);
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.add' }));
+        await screen.findByRole('option', { name: /Filter \(10 pcs\)/ });
+        fireEvent.change(screen.getByLabelText('common.label'), { target: { value: 'item-1' } });
+        fireEvent.change(screen.getAllByRole('spinbutton')[0], { target: { value: '2.5' } });
+        fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Routine replacement' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.consume).toHaveBeenCalledWith('work-order-1', {
+            items: [{ inventoryItemId: 'item-1', quantity: '2.5', expectedVersion: 5 }],
+            idempotencyKey: expect.stringMatching(/^wo-consume-/),
+            reason: 'Routine replacement',
+        }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'common.update' }));
+        const quantities = screen.getAllByRole('spinbutton');
+        fireEvent.change(quantities[quantities.length - 1], { target: { value: '1.5' } });
+        const reasons = screen.getAllByRole('textbox');
+        fireEvent.change(reasons[reasons.length - 1], { target: { value: 'Unused filter' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.returnMaterial).toHaveBeenCalledWith('work-order-1', {
+            inventoryItemId: 'item-1', quantity: '1.5', lineExpectedVersion: 7, inventoryExpectedVersion: 5,
+            idempotencyKey: expect.stringMatching(/^wo-return-/), reason: 'Unused filter',
+        }));
+    });
+
+    it('handles conflict/error responses and refuses actions without editable inventory context', async () => {
+        mocks.inventoryGetAll.mockResolvedValue({ data: [] });
+        mocks.applyBom.mockRejectedValue({ response: {
+            status: 409,
+            data: { error: { code: 'BOM_ALREADY_APPLIED', message: 'BOM already consumed' } },
+        } });
+        const initial = renderMaterials();
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.applyBom' }));
+        expect(await screen.findByRole('button', { name: 'workOrders.bomAlreadyApplied' })).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.add' }));
+        expect(await screen.findByText('inventory.emptyForFilters')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+
+        initial.unmount();
+        const { unmount } = renderMaterials(null);
+        expect(screen.queryByRole('button', { name: 'workOrders.applyBom' })).not.toBeInTheDocument();
+        unmount();
+        render(
+            <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+                <WorkOrderMaterials workOrderId="work-order-finished" facilityId="facility-1" canEdit={false} isFinished />
+            </QueryClientProvider>,
+        );
+        expect(screen.queryByRole('button', { name: 'common.add' })).not.toBeInTheDocument();
     });
 });

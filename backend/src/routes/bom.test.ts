@@ -349,6 +349,77 @@ describe('BOM component parent scope', () => {
         });
     });
 
+    it('rejects non-canonical quantities on create before persisting a BOM row', async () => {
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1' });
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/:partId/bom')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1' },
+                body: { inventoryItemId: 'item-1', quantity: '0' },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_DECIMAL');
+        expect(db.billOfMaterial.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-canonical quantities on update before issuing the mutation', async () => {
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:partId/bom/:bomId')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1', bomId: 'bom-1' },
+                body: { quantity: '-1' },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_DECIMAL');
+        expect(db.billOfMaterial.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('serializes BOM rows with a null inventory relation without fabricating stock metadata', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        db.billOfMaterial.findMany.mockResolvedValue([{ id: 'bom-legacy', quantity: '2', inventoryItem: null }]);
+        const res = createMockRes();
+
+        await getRouteHandler('get', '/:partId/bom')(
+            createMockReq({ user: createMockPersonnel(), params: { partId: 'part-1' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toEqual([{ id: 'bom-legacy', quantity: '2', inventoryItem: null }]);
+    });
+
+    it('returns a conflict when the update succeeds but the re-read loses operational scope', async () => {
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        db.billOfMaterial.updateMany.mockResolvedValue({ count: 1 });
+        db.billOfMaterial.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:partId/bom/:bomId')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1', bomId: 'bom-1' },
+                body: { notes: 'updated' },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('BOM_OPERATIONAL_SCOPE_CONFLICT');
+    });
+
     it('re-scopes the successful PUT read before serializing inventory stock', async () => {
         db.part.findFirst.mockResolvedValue({
             id: 'part-1',

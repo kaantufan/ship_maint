@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -100,5 +100,30 @@ describe('predictPartsDemand inventory reader scope', () => {
         inventoryItemId: 'item-a',
       }),
     );
+  });
+
+  it('calculates decimal demand, safety stock, recommendation, and history from six months', async () => {
+    mocks.inventoryFindFirst.mockResolvedValue({ currentStock: new Prisma.Decimal('1.5'), facilityId: 'facility-a' });
+    mocks.queryRaw.mockResolvedValue([
+      { month: new Date('2026-01-01T00:00:00.000Z'), quantity: new Prisma.Decimal('2.25') },
+      { month: new Date('2026-02-01T00:00:00.000Z'), quantity: new Prisma.Decimal('3.75') },
+      { month: new Date('2026-03-01T00:00:00.000Z'), quantity: new Prisma.Decimal('1.5') },
+      { month: new Date('2026-04-01T00:00:00.000Z'), quantity: new Prisma.Decimal('4.25') },
+      { month: new Date('2026-05-01T00:00:00.000Z'), quantity: new Prisma.Decimal('2.0') },
+      { month: new Date('2026-06-01T00:00:00.000Z'), quantity: new Prisma.Decimal('3.0') },
+    ]);
+
+    const result = await predictPartsDemand(actor, 'facility-a', 'item-a');
+
+    expect(result).toEqual(expect.objectContaining({
+      demandPerMonth: '2.792',
+      confidence: 0.5,
+      monthlyHistory: expect.arrayContaining([
+        { month: '2026-01', quantity: '2.25' },
+        { month: '2026-06', quantity: '3' },
+      ]),
+    }));
+    expect((result as any).safetyStock).toMatch(/^\d+(?:\.\d+)?$/);
+    expect((result as any).recommendedOrder).toMatch(/^\d+(?:\.\d+)?$/);
   });
 });

@@ -30,7 +30,9 @@ const envPath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
     dotenv.config();
 } else {
-    console.info('No .env file found — using environment variables directly');
+    if (process.env.NODE_ENV !== 'test') {
+        console.info('No .env file found — using environment variables directly');
+    }
 }
 
 export const config = {

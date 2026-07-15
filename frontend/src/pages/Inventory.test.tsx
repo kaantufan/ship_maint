@@ -1109,6 +1109,22 @@ describe('Inventory facility-safe operations', () => {
         expect(screen.queryByRole('dialog', { name: 'inventory.adjustItemTitle:Spark Plug' })).not.toBeInTheDocument();
     });
 
+    it('surfaces the online-only policy when catalog creation is rejected offline', async () => {
+        mocks.inventoryAPI.create.mockRejectedValueOnce({
+            response: { data: { errorCode: 'ONLINE_REQUIRED' } },
+        });
+        renderPage();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'common.newItem' }));
+        const dialog = screen.getByRole('dialog', { name: 'inventory.newItem' });
+        await user.type(within(dialog).getByLabelText('inventory.itemName'), 'Offline item');
+        await user.click(within(dialog).getByRole('button', { name: 'common.add' }));
+
+        await waitFor(() => expect(mocks.inventoryAPI.create).toHaveBeenCalledTimes(1));
+        expect(mocks.toast.error).toHaveBeenCalledWith('offline.onlineRequired');
+        expect(screen.getByRole('dialog', { name: 'inventory.newItem' })).toBeInTheDocument();
+    });
+
     it.each([
         null,
         {},

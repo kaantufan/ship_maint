@@ -11,6 +11,7 @@ const queryState = vi.hoisted(() => ({
     overdue: undefined as any,
     activity: undefined as any,
     recentActions: undefined as any,
+    procurement: undefined as any,
 }));
 
 const featureSnapshot = vi.hoisted(() => ({
@@ -19,13 +20,18 @@ const featureSnapshot = vi.hoisted(() => ({
     slaEnabled: false,
     hasAuthoritativeSnapshot: false,
 }));
+const capabilitySnapshot = vi.hoisted(() => ({
+    canApprove: false,
+}));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@tanstack/react-query')>();
     return {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-            data: queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
+            data: queryKey[0] === 'procurement-inbox-count'
+                ? queryState.procurement
+                : queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
             isLoading: false,
         }),
     };
@@ -41,6 +47,9 @@ vi.mock('react-i18next', () => ({
 vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facilities: 'Facilities' }) }));
 vi.mock('../hooks/useFacilityFeatures', () => ({
     useFacilityFeatures: () => featureSnapshot,
+}));
+vi.mock('../hooks/useCapabilities', () => ({
+    useCapabilities: () => ({ can: (key: string) => key === 'procurement.approve' && capabilitySnapshot.canApprove }),
 }));
 vi.mock('../lib/dateLocale', () => ({ getDateLocale: () => undefined }));
 vi.mock('../config/dashboardWidgetRegistry', () => ({ getWidgetsForSector: () => [] }));
@@ -130,10 +139,12 @@ describe('Dashboard exception-first IA and role gates', () => {
             { id: 'approved', status: 'APPROVED' },
         ] };
         queryState.recentActions = { data: [] };
+        queryState.procurement = { data: { count: 0 } };
         featureSnapshot.features = { SLA: false };
         featureSnapshot.capabilities = { 'sla.configure': false };
         featureSnapshot.slaEnabled = false;
         featureSnapshot.hasAuthoritativeSnapshot = false;
+        capabilitySnapshot.canApprove = false;
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
         useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
     });
@@ -225,5 +236,14 @@ describe('Dashboard exception-first IA and role gates', () => {
         const critical = screen.getByTestId('stat-dashboard.slaBreachRisk');
         expect(within(critical).getByText('3')).toBeInTheDocument();
         expect(screen.queryByTestId('stat-dashboard.criticalAlerts')).not.toBeInTheDocument();
+    });
+
+    it('shows the facility-scoped procurement approval queue only to approvers', () => {
+        queryState.procurement = { data: { count: 3 } };
+        capabilitySnapshot.canApprove = true;
+        renderPage(makeUser('MANAGER'));
+
+        expect(screen.getByRole('link', { name: /3 · procurement\.openRequest/ })).toHaveAttribute('href', '/material-requests?view=pending-approvals');
+        expect(screen.getByText('dashboard.procurementApprovalHint')).toBeInTheDocument();
     });
 });

@@ -320,6 +320,28 @@ describe('rendered capability parity across the desktop shell and direct URLs', 
 });
 
 describe('rendered mobile, palette and shortcut surfaces', () => {
+    it('renders facility-scoped global records and closes after keyboard selection', async () => {
+        setSurfaceState('ADMIN');
+        searchGlobal.mockResolvedValue({ data: {
+            workOrders: [{ id: 'wo-1', title: 'Engine inspection', status: 'OPEN', facility: 'Dock', facilityId: 'facility-1' }],
+            facilities: [{ id: 'facility-1', name: 'Engine Dock', sector: 'MARITIME' }],
+            parts: [{ id: 'part-1', name: 'Engine filter', system: 'Main', facility: 'Dock', facilityId: 'facility-1' }],
+            personnel: [{ id: 'person-1', name: 'Engineer', email: 'engineer@test.invalid' }],
+        } });
+
+        renderWithProviders(<CommandPalette capabilities={capabilityState.current.capabilities} />);
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, { target: { value: 'engine' } });
+
+        expect(await screen.findByRole('button', { name: /Engine inspection/ })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Engine filter/ })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Engineer/ })).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowDown' });
+        fireEvent.keyDown(window, { key: 'Enter' });
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    });
+
     it.each(roles.flatMap((role) => paritySectors.map((sector) => ({ role, sector }))))(
         'renders mobile navigation from the role/sector snapshot for $role/$sector',
         ({ role, sector }) => {

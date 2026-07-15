@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PurchaseOrderStatus } from '@prisma/client';
+
+const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }));
+vi.mock('../config/logger', () => ({ default: logger }));
+
 import { purchaseOrderService } from './purchaseOrderService';
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -368,6 +372,10 @@ describe('purchaseOrderService read and lifecycle coverage', () => {
     expect(db.notification.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ userId: 'requester-1', companyId: COMPANY_ID }),
     }));
+    expect(logger.error).toHaveBeenCalledWith(
+      'Purchase order approved but requester notification failed',
+      expect.objectContaining({ poId: PO_ID, companyId: COMPANY_ID }),
+    );
 
     db.purchaseOrder.findFirst.mockResolvedValueOnce({ status: PurchaseOrderStatus.DRAFT });
     await expect(purchaseOrderService.approve(db, COMPANY_ID, PO_ID, 'manager-1')).rejects.toMatchObject({ statusCode: 409 });

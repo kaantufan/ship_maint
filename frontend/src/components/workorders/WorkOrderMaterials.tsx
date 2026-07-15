@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Package, Plus, CheckCircle } from '@phosphor-icons/react';
@@ -38,6 +38,16 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
     const [bomKey, setBomKey] = useState(() => newIdempotencyKey('wo-bom'));
     const [bomAlreadyApplied, setBomAlreadyApplied] = useState(false);
     const bomRequestLocked = useRef(false);
+
+    // A detail view can keep this component mounted while routing from one
+    // work order to another.  BOM idempotency is scoped to the work order;
+    // carrying the previous lock/key across that transition would hide the
+    // new order's action or replay the old request against the wrong record.
+    useEffect(() => {
+        bomRequestLocked.current = false;
+        setBomAlreadyApplied(false);
+        setBomKey(newIdempotencyKey('wo-bom'));
+    }, [facilityId, partId, workOrderId]);
 
     const materialsQuery = useQuery({
         queryKey: queryKeys.workOrders.materials(workOrderId),

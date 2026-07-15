@@ -421,4 +421,69 @@ describe('work-order material ledger', () => {
         expect(result).toEqual(expect.objectContaining({ kind: 'WORK_ORDER_CONSUME' }));
         expect(db.notification.createMany).toHaveBeenCalled();
     });
+
+    it('rejects malformed decimal, version, reason, and unsupported-field inputs', async () => {
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: 'not-a-decimal' as any, expectedVersion: 1 }],
+            idempotencyKey: 'consume-invalid-quantity',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 0 }],
+            idempotencyKey: 'consume-invalid-version',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+
+        await expect(returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1,
+            inventoryExpectedVersion: 1, idempotencyKey: 'return-no-reason', reason: '',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-unsupported', unexpected: true,
+        } as any, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 42,
+        } as any, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+
+        await expect(returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1,
+            inventoryExpectedVersion: 1, idempotencyKey: 'return-invalid-reason', reason: 123,
+        } as any, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+
+        await expect(applyBomToWorkOrder(db, workOrderId, null as any, actor))
+            .rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+    });
+
+    it('fails closed when the work order has no active BOM parent or BOM rows', async () => {
+        db.workOrder.findFirst.mockResolvedValueOnce({
+            id: workOrderId, companyId: actor.companyId, facilityId,
+            status: WorkOrderStatus.IN_PROGRESS, assignedToId: actor.id, title: 'Engine service', partId: null,
+        });
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-no-part-001',
+        }, actor)).rejects.toMatchObject({ status: 422, code: 'WORK_ORDER_PART_REQUIRED' });
+
+        db.workOrder.findFirst.mockResolvedValueOnce({
+            id: workOrderId, companyId: actor.companyId, facilityId,
+            status: WorkOrderStatus.IN_PROGRESS, assignedToId: actor.id, title: 'Engine service', partId: 'part-1',
+        });
+        db.billOfMaterial.findMany.mockResolvedValueOnce([]);
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-no-bom-001',
+        }, actor)).rejects.toMatchObject({ status: 422, code: 'BOM_NOT_DEFINED' });
+    });
+
+    it('fails closed for a deleted or cross-facility active BOM parent', async () => {
+        db.part.findFirst.mockResolvedValueOnce(null);
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-parent-missing-001',
+        }, actor)).rejects.toMatchObject({ status: 404, code: 'BOM_PARENT_NOT_FOUND' });
+
+        db.part.findFirst.mockResolvedValueOnce({ id: 'part-1', system: { facilityId: 'foreign-facility' } });
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-parent-foreign-001',
+        }, actor)).rejects.toMatchObject({ status: 404, code: 'BOM_PARENT_NOT_FOUND' });
+    });
 });

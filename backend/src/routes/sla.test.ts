@@ -64,6 +64,7 @@ vi.mock('../middleware', () => ({
 }));
 
 import router from './sla';
+import * as slaService from '../services/slaService';
 
 function response() {
   const res: any = { statusCode: 200, body: undefined };
@@ -274,5 +275,70 @@ describe('SLA route authorization and error contract', () => {
     // proves the route keeps unknown duplicate wrappers from becoming 500.
     expect(res.statusCode).toBe(409);
     expect(res.body.error.code).toBe('SLA_CONFIG_CONFLICT');
+  });
+
+  it('serves and mutates the tenant ADMIN SLA configuration through the scoped facility', async () => {
+    mocks.service.listSLAConfigs.mockResolvedValue([{ id: 'sla-1', facilityId: facility.id }]);
+    mocks.service.getSLAConfigById.mockResolvedValue({ id: 'sla-1', facilityId: facility.id });
+    mocks.service.createSLAConfig.mockResolvedValue({ id: 'sla-new', facilityId: facility.id });
+    mocks.service.updateSLAConfig.mockResolvedValue({ id: 'sla-1', responseTimeMin: 30 });
+
+    const list = response();
+    await run(stack('get', '/'), request(UserRole.ADMIN), list);
+    expect(list.statusCode).toBe(200);
+    expect(mocks.service.listSLAConfigs).toHaveBeenCalledWith(expect.objectContaining({ role: UserRole.ADMIN }), facility.id);
+
+    const detail = response();
+    await run(stack('get', '/:id'), request(UserRole.ADMIN, { params: { id: 'sla-1' } }), detail);
+    expect(detail.statusCode).toBe(200);
+    expect(mocks.service.getSLAConfigById).toHaveBeenCalledWith(expect.objectContaining({ role: UserRole.ADMIN }), 'sla-1');
+
+    const created = response();
+    await run(stack('post', '/'), request(UserRole.ADMIN, { body: { responseTimeMin: 30 } }), created);
+    expect(created.statusCode).toBe(201);
+    expect(mocks.service.createSLAConfig).toHaveBeenCalledWith(expect.objectContaining({ role: UserRole.ADMIN }), expect.objectContaining({ facilityId: facility.id }));
+
+    const updated = response();
+    await run(stack('put', '/:id'), request(UserRole.ADMIN, { params: { id: 'sla-1' }, body: { responseTimeMin: 45 } }), updated);
+    expect(updated.statusCode).toBe(200);
+    expect(mocks.service.updateSLAConfig).toHaveBeenCalledWith(expect.objectContaining({ role: UserRole.ADMIN }), 'sla-1', { responseTimeMin: 45 });
+  });
+
+  it('attaches SLA tracking and returns a not-found projection when tracking is absent', async () => {
+    mocks.service.attachSLAToWorkOrder.mockResolvedValue({ id: 'tracking-1', workOrderId: 'wo-1' });
+    const attached = response();
+    await run(stack('post', '/attach'), request(UserRole.MANAGER, {
+      body: { workOrderId: 'wo-1', slaConfigId: 'sla-1' },
+    }), attached);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(attached.statusCode).toBe(201);
+    expect(mocks.service.attachSLAToWorkOrder).toHaveBeenCalledWith(expect.objectContaining({ role: UserRole.MANAGER }), 'wo-1', 'sla-1');
+
+    mocks.service.getWorkOrderSLA.mockResolvedValue(null);
+    const missing = response();
+    await run(stack('get', '/work-orders/:woId'), request(UserRole.MANAGER, { params: { woId: 'wo-1' } }), missing);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(missing.statusCode).toBe(404);
+    expect(missing.body.error.code).toBe('SLA_TRACKING_NOT_FOUND');
+  });
+
+  it('maps service errors and unknown failures to the stable SLA error contract', async () => {
+    mocks.service.listSLAConfigs.mockRejectedValue(new slaService.SLAServiceError('SLA_NOT_FOUND', 404, 'No config'));
+    const serviceError = response();
+    await run(stack('get', '/'), request(UserRole.ADMIN), serviceError);
+    expect(serviceError.statusCode).toBe(404);
+    expect(serviceError.body.error).toEqual({ code: 'SLA_NOT_FOUND', message: 'No config' });
+
+    mocks.service.checkSLABreaches.mockRejectedValue({ code: 'P2025' });
+    const prismaError = response();
+    await run(stack('get', '/breaches'), request(UserRole.MANAGER), prismaError);
+    expect(prismaError.statusCode).toBe(404);
+    expect(prismaError.body.error.code).toBe('SLA_RESOURCE_NOT_FOUND');
+
+    mocks.service.checkSLABreaches.mockRejectedValue(new Error('boom'));
+    const unknown = response();
+    await run(stack('get', '/breaches'), request(UserRole.MANAGER), unknown);
+    expect(unknown.statusCode).toBe(500);
+    expect(unknown.body.error.code).toBe('SLA_OPERATION_FAILED');
   });
 });

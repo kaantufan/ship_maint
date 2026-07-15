@@ -108,6 +108,9 @@ vi.mock('../pages/Compliance', () => ({
 vi.mock('../pages/ComplianceDetail', () => ({
     default: () => <div data-testid="authorized-feature-page">compliance-detail</div>,
 }));
+vi.mock('../pages/Login', () => ({ default: () => <div data-testid="login-page">login</div> }));
+vi.mock('../pages/Register', () => ({ default: () => <div data-testid="register-page">register</div> }));
+vi.mock('../pages/NotFound', () => ({ default: () => <div data-testid="not-found-page">not found</div> }));
 
 import App from '../App';
 
@@ -212,6 +215,25 @@ afterEach(() => {
 });
 
 describe('App route-tree capability fidelity', () => {
+    it('redirects unauthenticated tenant entry points to the login route', async () => {
+        useAuthStore.setState({ token: null, refreshToken: null, isAuthenticated: false, user: null });
+        window.history.pushState({}, '', '/');
+        render(<App />);
+
+        expect(await screen.findByTestId('login-page')).toBeInTheDocument();
+    });
+
+    it('keeps public login/register and unknown routes on their explicit surfaces', async () => {
+        window.history.pushState({}, '', '/register');
+        const view = render(<App />);
+        expect(await screen.findByTestId('register-page')).toBeInTheDocument();
+        view.unmount();
+
+        window.history.pushState({}, '', '/not-a-route');
+        render(<App />);
+        expect(await screen.findByTestId('not-found-page')).toBeInTheDocument();
+    });
+
     it.each(protectedRoutePaths)(
         'renders the accessible denial state instead of the protected page for %s',
         async (path) => {
