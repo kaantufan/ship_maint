@@ -224,6 +224,105 @@ router.get('/admin/me', authenticateAdmin, async (req: Request, res: Response) =
     res.json({ success: true, data: { user: req.adminUser, authLevel: req.adminAuthLevel, sessionId: req.adminSessionId } });
 });
 
+router.get('/admin/passkeys', authenticateAdmin, async (req: Request, res: Response) => {
+    if (!req.adminUser) {
+        res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
+        return;
+    }
+
+    const [credentials, recoveryCodes] = await Promise.all([
+        prisma.adminWebAuthnCredential.findMany({
+            where: { adminUserId: req.adminUser.id },
+            select: {
+                credentialId: true,
+                name: true,
+                deviceType: true,
+                backedUp: true,
+                transports: true,
+                createdAt: true,
+                lastUsedAt: true,
+            },
+            orderBy: { createdAt: 'asc' },
+        }),
+        prisma.adminRecoveryCode.findMany({
+            where: { adminUserId: req.adminUser.id },
+            select: { usedAt: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+        }),
+    ]);
+
+    res.json({
+        success: true,
+        data: {
+            passkeys: credentials.map((credential) => ({
+                credentialId: credential.credentialId.toString('base64url'),
+                name: credential.name,
+                deviceType: credential.deviceType,
+                backedUp: credential.backedUp,
+                transports: credential.transports,
+                createdAt: credential.createdAt,
+                lastUsedAt: credential.lastUsedAt,
+            })),
+            recovery: {
+                hasCodes: recoveryCodes.length > 0,
+                remainingCodes: recoveryCodes.filter((code) => !code.usedAt).length,
+                totalCodes: recoveryCodes.length,
+                lastRegeneratedAt: recoveryCodes[0]?.createdAt ?? null,
+                status: recoveryCodes.length > 0 ? 'ready' : 'missing',
+            },
+            enforcementMode: process.env.ADMIN_PASSKEY_ENFORCEMENT_MODE === 'required' ? 'required' : 'observe',
+        },
+    });
+});
+
+router.get('/admin/sessions', authenticateAdmin, async (req: Request, res: Response) => {
+    if (!req.adminUser || !req.adminSessionId) {
+        res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
+        return;
+    }
+
+    const sessions = await prisma.adminSession.findMany({
+        where: { adminUserId: req.adminUser.id, revokedAt: null },
+        select: {
+            id: true,
+            authLevel: true,
+            userAgent: true,
+            ipHash: true,
+            createdAt: true,
+            lastSeenAt: true,
+            idleExpiresAt: true,
+            absoluteExpiresAt: true,
+            revokedAt: true,
+            stepUpAt: true,
+        },
+        orderBy: { lastSeenAt: 'desc' },
+    });
+
+    res.json({
+        success: true,
+        data: {
+            sessions: sessions.map((session) => ({ ...session, current: session.id === req.adminSessionId })),
+        },
+    });
+});
+
+router.delete('/admin/sessions/:sessionId', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
+    if (!req.adminUser || !req.adminSessionId) {
+        res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
+        return;
+    }
+    const session = await prisma.adminSession.findFirst({
+        where: { id: req.params.sessionId, adminUserId: req.adminUser.id, revokedAt: null },
+        select: { id: true },
+    });
+    if (!session) {
+        res.status(404).json({ success: false, error: { code: 'ADMIN_SESSION_NOT_FOUND', message: 'Admin session not found.' } });
+        return;
+    }
+    await revokeSession(session.id, 'user_revocation');
+    res.json({ success: true, data: { revoked: true, current: session.id === req.adminSessionId } });
+});
+
 router.post('/admin/passkeys/options', authenticateAdmin, async (req: Request, res: Response) => {
     if (!req.adminUser || !req.adminSessionId) {
         res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });

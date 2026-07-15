@@ -17,6 +17,7 @@
         "@phosphor-icons/react": "^2.1.7",
         "@sentry/browser": "^10.50.0",
         "@sentry/react": "^10.50.0",
+        "@simplewebauthn/browser": "^13.3.0",
         "@tanstack/react-query": "^5.17.19",
         "@tanstack/react-table": "^8.21.3",
         "@testing-library/dom": "^10.4.1",

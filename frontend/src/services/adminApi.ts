@@ -1,7 +1,94 @@
 import axios from 'axios';
-import { useAdminStore } from '../store/adminStore';
+import {
+    startRegistration,
+    type AuthenticationResponseJSON,
+    type PublicKeyCredentialCreationOptionsJSON,
+    type PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser';
+import {
+    useAdminStore,
+    type AdminAuthLevel,
+    type AdminUser,
+} from '../store/adminStore';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+export type PasskeyEnforcementMode = 'observe' | 'required';
+const ADMIN_PASSKEY_ENFORCEMENT_MODE: PasskeyEnforcementMode =
+    import.meta.env.VITE_ADMIN_PASSKEY_ENFORCEMENT_MODE === 'required' ? 'required' : 'observe';
+
+interface AdminApiEnvelope<T> {
+    success?: boolean;
+    data?: T;
+    error?: {
+        code?: string;
+        message?: string;
+    } | string;
+}
+
+export interface AdminLoginChallenge {
+    loginId: string;
+    options: PublicKeyCredentialRequestOptionsJSON;
+    requiresPasskey: boolean;
+    user: AdminUser;
+}
+
+export interface AdminSessionBootstrap {
+    accessToken: string;
+    user: AdminUser;
+    recoveryRestricted?: boolean;
+}
+
+export interface AdminMeResponse {
+    user: AdminUser;
+    authLevel: AdminAuthLevel;
+    sessionId: string;
+}
+
+export interface AdminPasskeyRecord {
+    credentialId: string;
+    name: string;
+    deviceType?: string;
+    backedUp?: boolean;
+    transports?: string[];
+    createdAt?: string;
+    lastUsedAt?: string | null;
+}
+
+export interface AdminRecoveryStatus {
+    hasCodes?: boolean;
+    remainingCodes?: number | null;
+    totalCodes?: number | null;
+    lastRegeneratedAt?: string | null;
+    status?: 'ready' | 'missing' | 'unknown';
+}
+
+export interface AdminPasskeyInventory {
+    passkeys: AdminPasskeyRecord[];
+    recovery: AdminRecoveryStatus;
+    enforcementMode: PasskeyEnforcementMode;
+}
+
+export interface AdminSessionRecord {
+    id: string;
+    authLevel: AdminAuthLevel;
+    userAgent?: string | null;
+    ipHash?: string | null;
+    createdAt?: string;
+    lastSeenAt?: string | null;
+    idleExpiresAt?: string;
+    absoluteExpiresAt?: string;
+    revokedAt?: string | null;
+    stepUpAt?: string | null;
+    current?: boolean;
+}
+
+export interface AdminSessionInventory {
+    sessions: AdminSessionRecord[];
+}
+
+export interface AdminRecoveryCodesPayload {
+    codes: string[];
+}
 
 // Helper to get cookie value
 function getCookie(name: string): string | null {
@@ -19,6 +106,62 @@ const adminApi = axios.create({
     },
     withCredentials: true,
 });
+
+function extractAdminData<T>(payload: AdminApiEnvelope<T> | T): T {
+    if (payload && typeof payload === 'object' && 'data' in (payload as AdminApiEnvelope<T>)) {
+        return ((payload as AdminApiEnvelope<T>).data ?? payload) as T;
+    }
+    return payload as T;
+}
+
+function redirectToAdminLogin() {
+    if (typeof window === 'undefined') return;
+    if (!window.location.pathname.startsWith('/admin')) return;
+    if (window.location.pathname.startsWith('/admin/login')) return;
+    window.location.assign('/admin/login');
+}
+
+function isAdminBootstrapRoute(url?: string) {
+    return Boolean(url && [
+        '/auth/admin/login',
+        '/auth/admin/login/passkey/verify',
+        '/auth/admin/login/recovery',
+        '/auth/admin/session/refresh',
+    ].some((route) => url.includes(route)));
+}
+
+let refreshPromise: Promise<string | null> | null = null;
+
+async function refreshAdminAccessToken(): Promise<string | null> {
+    if (!refreshPromise) {
+        refreshPromise = adminAuthAPI.refreshSession()
+            .then(async ({ accessToken, user }) => {
+                useAdminStore.getState().adminLogin(accessToken, user);
+                try {
+                    const me = await adminAuthAPI.me();
+                    useAdminStore.getState().adminSyncSession({
+                        adminUser: me.user,
+                        adminAuthLevel: me.authLevel,
+                        adminSessionId: me.sessionId,
+                        isRecoveryRestricted: me.authLevel === 'RECOVERY',
+                    });
+                } catch {
+                    // Access token is refreshed already. If `/admin/me` fails we keep the
+                    // session minimal and let the caller surface a section-level error.
+                }
+                return accessToken;
+            })
+            .catch(() => {
+                useAdminStore.getState().adminLogout();
+                return null;
+            })
+            .finally(() => {
+                refreshPromise = null;
+            });
+    }
+
+    return refreshPromise;
+}
 
 // Request interceptor to add admin auth token + CSRF token
 adminApi.interceptors.request.use(
@@ -45,10 +188,26 @@ adminApi.interceptors.request.use(
 // Response interceptor for error handling
 adminApi.interceptors.response.use(
     (response) => response,
-    (error) => {
-        if (error.response?.status === 401) {
+    async (error) => {
+        const status = error.response?.status;
+        const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined;
+
+        if (status === 401 && originalRequest && !originalRequest._retry && !isAdminBootstrapRoute(originalRequest.url)) {
+            originalRequest._retry = true;
+            const hasAdminSession = useAdminStore.getState().isAdminAuthenticated || Boolean(originalRequest.headers?.Authorization);
+            if (hasAdminSession) {
+                const refreshedToken = await refreshAdminAccessToken();
+                if (refreshedToken) {
+                    originalRequest.headers = originalRequest.headers ?? {};
+                    originalRequest.headers.Authorization = `Bearer ${refreshedToken}`;
+                    return adminApi(originalRequest);
+                }
+            }
+        }
+
+        if (status === 401) {
             useAdminStore.getState().adminLogout();
-            window.location.href = '/admin/login';
+            redirectToAdminLogin();
         }
         return Promise.reject(error);
     }
@@ -58,13 +217,104 @@ adminApi.interceptors.response.use(
 // ADMIN AUTH
 // ============================================
 export const adminAuthAPI = {
-    login: async (email: string, password: string, turnstileToken?: string) => {
+    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
         const { data } = await adminApi.post('/auth/admin/login', { email, password, turnstileToken });
-        return data;
+        return extractAdminData<AdminLoginChallenge>(data);
     },
-    me: async () => {
+    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+        return adminAuthAPI.passwordLogin(email, password, turnstileToken);
+    },
+    verifyPasskey: async (loginId: string, response: AuthenticationResponseJSON): Promise<AdminSessionBootstrap> => {
+        const { data } = await adminApi.post('/auth/admin/login/passkey/verify', { loginId, response });
+        return extractAdminData<AdminSessionBootstrap>(data);
+    },
+    loginWithRecovery: async (email: string, password: string, recoveryCode: string): Promise<AdminSessionBootstrap> => {
+        const { data } = await adminApi.post('/auth/admin/login/recovery', { email, password, recoveryCode });
+        return extractAdminData<AdminSessionBootstrap>(data);
+    },
+    refreshSession: async (): Promise<AdminSessionBootstrap> => {
+        const { data } = await adminApi.post('/auth/admin/session/refresh');
+        return extractAdminData<AdminSessionBootstrap>(data);
+    },
+    logout: async () => {
+        const { data } = await adminApi.post('/auth/admin/session/logout');
+        return extractAdminData<{ loggedOut: boolean }>(data);
+    },
+    logoutAll: async () => {
+        const { data } = await adminApi.post('/auth/admin/session/logout-all');
+        return extractAdminData<{ loggedOut: boolean }>(data);
+    },
+    me: async (): Promise<AdminMeResponse> => {
         const { data } = await adminApi.get('/admin/me');
-        return data?.data ?? data;
+        const payload = extractAdminData<{
+            user: AdminUser;
+            authLevel: AdminAuthLevel;
+            sessionId: string;
+        }>(data);
+        return {
+            user: payload.user,
+            authLevel: payload.authLevel,
+            sessionId: payload.sessionId,
+        };
+    },
+};
+
+function normalizePasskeyInventory(payload: unknown): AdminPasskeyInventory {
+    const data = extractAdminData<Record<string, unknown>>(payload as Record<string, unknown>);
+    const passkeys =
+        (Array.isArray(data.passkeys) ? data.passkeys : Array.isArray(data.credentials) ? data.credentials : []) as AdminPasskeyRecord[];
+    const recoverySource = (data.recovery && typeof data.recovery === 'object' ? data.recovery : {}) as AdminRecoveryStatus;
+    return {
+        passkeys,
+        recovery: {
+            hasCodes: recoverySource.hasCodes,
+            remainingCodes: recoverySource.remainingCodes ?? null,
+            totalCodes: recoverySource.totalCodes ?? null,
+            lastRegeneratedAt: recoverySource.lastRegeneratedAt ?? null,
+            status: recoverySource.status ?? 'unknown',
+        },
+        enforcementMode:
+            data.enforcementMode === 'required' || data.mode === 'required'
+                ? 'required'
+                : ADMIN_PASSKEY_ENFORCEMENT_MODE,
+    };
+}
+
+function normalizeSessionInventory(payload: unknown): AdminSessionInventory {
+    const data = extractAdminData<Record<string, unknown>>(payload as Record<string, unknown>);
+    const sessions =
+        (Array.isArray(data.sessions) ? data.sessions : Array.isArray(data.items) ? data.items : []) as AdminSessionRecord[];
+    return { sessions };
+}
+
+export const adminSecurityAPI = {
+    getEnforcementMode: (): PasskeyEnforcementMode => ADMIN_PASSKEY_ENFORCEMENT_MODE,
+    listPasskeys: async (): Promise<AdminPasskeyInventory> => {
+        const { data } = await adminApi.get('/auth/admin/passkeys');
+        return normalizePasskeyInventory(data);
+    },
+    enrollPasskey: async (name: string): Promise<{ accessToken: string; recoveryRestricted?: boolean }> => {
+        const optionsResponse = await adminApi.post('/auth/admin/passkeys/options');
+        const { loginId, options } = extractAdminData<{ loginId: string; options: PublicKeyCredentialCreationOptionsJSON }>(optionsResponse.data);
+        const response = await startRegistration({ optionsJSON: options });
+        const verification = await adminApi.post('/auth/admin/passkeys/verify', { loginId, response, name });
+        return extractAdminData<{ accessToken: string; recoveryRestricted?: boolean }>(verification.data);
+    },
+    deletePasskey: async (credentialId: string) => {
+        const { data } = await adminApi.delete(`/auth/admin/passkeys/${credentialId}`);
+        return extractAdminData<{ deleted: boolean }>(data);
+    },
+    listSessions: async (): Promise<AdminSessionInventory> => {
+        const { data } = await adminApi.get('/auth/admin/sessions');
+        return normalizeSessionInventory(data);
+    },
+    revokeSession: async (sessionId: string) => {
+        const { data } = await adminApi.delete(`/auth/admin/sessions/${sessionId}`);
+        return extractAdminData<{ revoked: boolean }>(data);
+    },
+    regenerateRecoveryCodes: async (): Promise<AdminRecoveryCodesPayload> => {
+        const { data } = await adminApi.post('/auth/admin/recovery-codes/regenerate');
+        return extractAdminData<AdminRecoveryCodesPayload>(data);
     },
 };
 

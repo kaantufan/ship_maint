@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
     ChartLineUp,
+    CircleNotch as Loader2,
     List,
     MagnifyingGlass,
     SignOut,
     SquaresFour,
+    ShieldCheck,
     UsersThree,
     X,
 } from '@phosphor-icons/react';
 import { useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
+import { Button } from '../../components/ui/button';
 
 type AdminRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 
@@ -38,30 +41,61 @@ function isRouteActive(pathname: string, item: NavItem) {
 
 export default function AdminLayout() {
     const { t } = useTranslation();
-    const { isAdminAuthenticated, adminUser, adminLogout, impersonation } = useAdminStore();
+    const {
+        isAdminAuthenticated,
+        adminUser,
+        adminLogout,
+        adminLogin,
+        adminSyncSession,
+        impersonation,
+        isRecoveryRestricted,
+    } = useAdminStore();
     const location = useLocation();
+    const navigate = useNavigate();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [search, setSearch] = useState('');
+    const [bootstrapping, setBootstrapping] = useState(true);
+    const [logoutPending, setLogoutPending] = useState(false);
     const mobileMenuRef = useRef<HTMLElement>(null);
     const mobileCloseRef = useRef<HTMLButtonElement>(null);
     const mobileTriggerRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
-        if (!isAdminAuthenticated) return;
         let cancelled = false;
-        adminAuthAPI.me()
-            .then((fresh: { id: string; email: string; name: string; role: AdminRole }) => {
-                if (cancelled || !fresh) return;
-                const store = useAdminStore.getState();
-                const cached = store.adminUser;
-                if (!cached) return;
-                if (cached.role !== fresh.role || cached.name !== fresh.name || cached.email !== fresh.email) {
-                    store.adminLogin(store.adminToken || '', fresh);
+
+        const bootstrap = async () => {
+            try {
+                let me;
+                if (typeof adminAuthAPI.refreshSession === 'function') {
+                    const refreshed = await adminAuthAPI.refreshSession();
+                    if (cancelled) return;
+                    adminLogin(refreshed.accessToken, refreshed.user);
+                    me = await adminAuthAPI.me();
+                } else {
+                    me = await adminAuthAPI.me();
                 }
-            })
-            .catch(() => undefined);
+                if (cancelled) return;
+                adminSyncSession({
+                    adminUser: me.user ?? me,
+                    adminAuthLevel: me.authLevel ?? null,
+                    adminSessionId: me.sessionId ?? null,
+                    isRecoveryRestricted: me.authLevel === 'RECOVERY',
+                });
+            } catch {
+                if (!cancelled) {
+                    adminLogout();
+                }
+            } finally {
+                if (!cancelled) {
+                    setBootstrapping(false);
+                }
+            }
+        };
+
+        void bootstrap();
+
         return () => { cancelled = true; };
-    }, [isAdminAuthenticated]);
+    }, [adminLogin, adminLogout, adminSyncSession]);
 
     useEffect(() => {
         setMobileOpen(false);
@@ -108,18 +142,53 @@ export default function AdminLayout() {
             { to: '/admin', label: t('nav.dashboard'), icon: SquaresFour, exact: true },
             { to: '/admin/analytics', label: t('modules.analytics'), icon: ChartLineUp },
         ];
-        const tenants: NavItem[] = [
-            { to: '/admin/tenants', label: t('admin.nav.tenants'), icon: List },
+        const access: NavItem[] = [
+            { to: '/admin/security', label: t('admin.security.title'), icon: ShieldCheck },
             { to: '/admin/users', label: t('admin.nav.godUsers'), icon: UsersThree },
         ];
-        return [
-            { label: t('nav.operations'), items: overview },
-            { label: t('nav.management'), items: tenants },
+        const tenants: NavItem[] = [
+            { to: '/admin/tenants', label: t('admin.nav.tenants'), icon: List },
         ];
-    }, [t]);
+        const groups = isRecoveryRestricted
+            ? [{ label: t('admin.security.navGroup'), items: access.filter((item) => item.to === '/admin/security') }]
+            : [
+                { label: t('nav.operations'), items: overview },
+                { label: t('admin.security.navGroup'), items: access },
+                { label: t('nav.management'), items: tenants },
+            ];
+        return groups.filter((group) => group.items.length > 0);
+    }, [isRecoveryRestricted, t]);
 
     const filteredItems = navGroups.flatMap((group) => group.items)
         .filter((item) => !search || item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+
+    const handleLogout = async () => {
+        setLogoutPending(true);
+        try {
+            await adminAuthAPI.logout();
+        } catch {
+            // Best effort — local state is still cleared below.
+        } finally {
+            adminLogout();
+            setLogoutPending(false);
+        }
+    };
+
+    if (bootstrapping) {
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-n-bg px-6 text-n-text">
+                <div className="card flex w-full max-w-md items-center gap-4 p-6">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-n-accent/10 text-n-accent">
+                        <Loader2 size={20} className="animate-spin" aria-hidden="true" />
+                    </span>
+                    <div>
+                        <p className="text-sm font-semibold text-n-text">{t('admin.security.states.refreshingSessionTitle')}</p>
+                        <p className="mt-1 text-sm text-n-muted">{t('admin.security.states.refreshingSessionBody')}</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     if (!isAdminAuthenticated) return <Navigate to="/admin/login" replace />;
 
@@ -130,6 +199,7 @@ export default function AdminLayout() {
     const roleLabel = adminUser?.role && ROLE_LABEL_KEYS[adminUser.role as AdminRole]
         ? t(ROLE_LABEL_KEYS[adminUser.role as AdminRole])
         : t('common.unknownUser');
+    const recoveryBlockedRoute = isRecoveryRestricted && location.pathname !== '/admin/security';
 
     const renderNav = (mobile = false) => (
         <nav aria-label={t('nav.admin')} className="space-y-6">
@@ -189,7 +259,7 @@ export default function AdminLayout() {
                             <p className="truncate text-xs font-semibold text-n-text">{adminUser?.name}</p>
                             <p className="truncate text-[10px] uppercase tracking-[0.12em] text-n-muted">{roleLabel}</p>
                         </div>
-                        <button type="button" onClick={adminLogout} className="icon-button" aria-label={t('nav.logOut')}>
+                        <button type="button" onClick={() => void handleLogout()} className="icon-button" aria-label={t('nav.logOut')} disabled={logoutPending}>
                             <SignOut size={16} aria-hidden="true" />
                         </button>
                     </div>
@@ -239,16 +309,53 @@ export default function AdminLayout() {
                                 {t('admin.layout.impersonating', { company: impersonation.impersonatedCompanyName })}
                             </div>
                         )}
+                        {isRecoveryRestricted && (
+                            <div className="hidden items-center gap-2 rounded-btn border border-n-warn/35 bg-n-warn/10 px-3 py-2 text-xs text-n-warn xl:flex">
+                                <ShieldCheck size={15} aria-hidden="true" />
+                                {t('admin.security.recovery.bannerLabel')}
+                            </div>
+                        )}
                         <div className="hidden items-center gap-2 md:flex">
                             <span className="flex h-8 w-8 items-center justify-center rounded-full border border-n-accent/35 bg-n-accent/10 text-xs font-semibold text-n-accent">{initials}</span>
                             <span className="hidden text-xs font-medium text-n-text xl:block">{adminUser?.name}</span>
                         </div>
-                        <button type="button" className="icon-button md:hidden" onClick={adminLogout} aria-label={t('nav.logOut')}><SignOut size={17} aria-hidden="true" /></button>
+                        <button type="button" className="icon-button md:hidden" onClick={() => void handleLogout()} aria-label={t('nav.logOut')} disabled={logoutPending}><SignOut size={17} aria-hidden="true" /></button>
                     </div>
                 </header>
 
                 <main className="mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-                    <Outlet />
+                    <div className="space-y-6">
+                        {isRecoveryRestricted && (
+                            <section className="rounded-card border border-n-warn/30 bg-n-warn/10 p-4 text-sm text-n-text-sub">
+                                <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                                    <div className="space-y-1">
+                                        <p className="font-semibold text-n-text">{t('admin.security.recovery.bannerTitle')}</p>
+                                        <p>{t('admin.security.recovery.bannerBody')}</p>
+                                    </div>
+                                    <Button variant="outline" onClick={() => navigate('/admin/security')}>
+                                        {t('admin.security.recovery.goToSecurity')}
+                                    </Button>
+                                </div>
+                            </section>
+                        )}
+
+                        {recoveryBlockedRoute ? (
+                            <section className="card p-6">
+                                <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                                    <div className="space-y-1">
+                                        <p className="nav-section">{t('admin.security.navGroup')}</p>
+                                        <h1 className="text-2xl font-semibold text-n-text">{t('admin.security.recovery.lockedTitle')}</h1>
+                                        <p className="text-sm text-n-muted">{t('admin.security.recovery.lockedBody')}</p>
+                                    </div>
+                                    <Button leftIcon={<ShieldCheck size={16} aria-hidden="true" />} onClick={() => { setMobileOpen(false); navigate('/admin/security'); }}>
+                                        {t('admin.security.recovery.goToSecurity')}
+                                    </Button>
+                                </div>
+                            </section>
+                        ) : (
+                            <Outlet />
+                        )}
+                    </div>
                 </main>
             </div>
         </div>
