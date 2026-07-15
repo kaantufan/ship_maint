@@ -4,7 +4,11 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const HOST = '127.0.0.1';
-export const PORT = 4176;
+const configuredPort = Number.parseInt(process.env.LANDING_PORT ?? '4176', 10);
+if (!Number.isSafeInteger(configuredPort) || configuredPort < 1 || configuredPort > 65_535) {
+  throw new Error('LANDING_PORT must be an integer between 1 and 65535');
+}
+export const PORT = configuredPort;
 export const LANDING_ROOT = path.resolve(fileURLToPath(new URL('../../landing_page/', import.meta.url)));
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'";

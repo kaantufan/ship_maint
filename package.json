@@ -34,6 +34,7 @@
     "test:user-audit": "bash scripts/run-user-testing-audit.sh",
     "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --",
     "build:landing": "node scripts/landing/build.mjs",
+    "preview:landing": "npm run build:landing && LANDING_PORT=8422 node tests/landing/server.mjs",
     "test:landing:unit": "node --test scripts/landing/*.test.mjs",
     "check:landing-release": "node scripts/landing/build.mjs --verify",
     "review:landing-legal": "node scripts/landing/private-legal/render-review.mjs",
