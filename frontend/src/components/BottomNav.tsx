@@ -22,33 +22,71 @@ import { useTranslation } from 'react-i18next';
 import { useScrollDirection } from '../hooks/useScrollDirection';
 import { useTerminology } from '../hooks/useTerminology';
 import { hapticFeedback } from '../utils/pwa';
+import { useFacilityStore } from '../store/facilityStore';
+import type { Sector } from '../store/facilityStore';
+import {
+    canUseNavigationItem,
+    getMobileNavigationItems,
+    isNavigationItemVisibleForSector,
+    type CapabilityMap,
+    type NavigationItemDef,
+} from '../config/capabilityRegistry';
 
 interface NavItem {
+    id: string;
     name: string;
     href: string;
     icon: React.ElementType;
 }
 
-export default function BottomNav() {
+/** Pure projection used by parity tests and the mobile renderer. */
+export function getBottomNavigationDefinitions(
+    capabilities: CapabilityMap | undefined,
+    facilityId: string | null | undefined,
+    sector: Sector | undefined,
+) {
+    const canShow = (item: NavigationItemDef) => {
+        if (!capabilities) return false;
+        if (!isNavigationItemVisibleForSector(item, sector)) return false;
+        return canUseNavigationItem(item, capabilities, facilityId);
+    };
+    const project = (item: NavigationItemDef) => ({ id: item.id, href: item.href });
+    const bottom = getMobileNavigationItems('primary').filter(canShow).map(project);
+    const more = getMobileNavigationItems('more').filter(canShow).map(project);
+    return { bottom, more };
+}
+
+export default function BottomNav({ capabilities }: { capabilities?: CapabilityMap }) {
     const { t: translate } = useTranslation();
     const scrollDirection = useScrollDirection({ threshold: 15 });
     const location = useLocation();
     const [moreOpen, setMoreOpen] = useState(false);
     const t = useTerminology();
+    const currentFacility = useFacilityStore((state) => state.currentFacility);
 
-    const BOTTOM_NAV_ITEMS: NavItem[] = [
-        { name: t.dashboard, href: '/', icon: LayoutDashboard },
-        { name: t.workOrders, href: '/work-orders', icon: ListChecks },
-        { name: t.facilities, href: '/my-facilities', icon: Buildings },
-        { name: t.maintenance, href: '/maintenance', icon: ClipboardText },
-    ];
-
-    const MORE_ITEMS: NavItem[] = [
-        { name: t.fleet, href: '/fleet', icon: Ship },
-        { name: t.inventory, href: '/inventory', icon: Package },
-        { name: t.suppliers, href: '/suppliers', icon: Truck },
-        { name: t.manuals, href: '/manuals', icon: BookOpenText },
-    ];
+    const navigationDefinitions = getBottomNavigationDefinitions(
+        capabilities,
+        currentFacility?.id,
+        currentFacility?.sector,
+    );
+    const presentation: Record<string, { name: string; icon: React.ElementType }> = {
+        dashboard: { name: t.dashboard, icon: LayoutDashboard },
+        'work-orders': { name: t.workOrders, icon: ListChecks },
+        facilities: { name: t.facilities, icon: Buildings },
+        maintenance: { name: t.maintenance, icon: ClipboardText },
+        fleet: { name: t.fleet, icon: Ship },
+        inventory: { name: t.inventory, icon: Package },
+        suppliers: { name: t.suppliers, icon: Truck },
+        manuals: { name: t.manuals, icon: BookOpenText },
+    };
+    const renderItems = (definitions: Array<{ id: string; href: string }>): NavItem[] => (
+        definitions.flatMap((definition) => {
+            const item = presentation[definition.id];
+            return item ? [{ ...definition, ...item }] : [];
+        })
+    );
+    const BOTTOM_NAV_ITEMS = renderItems(navigationDefinitions.bottom);
+    const MORE_ITEMS = renderItems(navigationDefinitions.more);
 
     const isHidden = scrollDirection === 'down';
     const isMoreActive = MORE_ITEMS.some((item) => location.pathname.startsWith(item.href));
@@ -130,7 +168,7 @@ export default function BottomNav() {
                                     rounded-lg mx-0.5 transition-all duration-200 min-w-0
                                     ${isActive
                                         ? 'text-n-accent-light'
-                                        : 'text-n-muted/60'
+                                                : 'text-n-muted'
                                     }
                                 `}
                             >
@@ -164,11 +202,11 @@ export default function BottomNav() {
                             hapticFeedback('tap');
                             setMoreOpen(!moreOpen);
                         }}
-                        className={`flex flex-col items-center justify-center gap-0.5 flex-1 py-1
+                        className={`min-h-11 flex flex-col items-center justify-center gap-0.5 flex-1 py-1
                             rounded-lg mx-0.5 transition-all duration-200 min-w-0
                             ${isMoreActive || moreOpen
                                 ? 'text-n-accent-light'
-                                : 'text-n-muted/60'
+                                : 'text-n-muted'
                             }`}
                     >
                         <MoreHorizontal className={`w-5 h-5 transition-transform ${moreOpen ? 'rotate-90 scale-110' : ''}`} />

@@ -14,11 +14,13 @@ import searchRoutes from './search';
 import documentRoutes from './documents';
 import manualRoutes from './manuals';
 import personnelRoutes from './personnel';
+import tenantAccessRoutes from './tenantAccess';
 import rankRoutes from './ranks';
 import inventoryRoutes from './inventory';
 import supplierRoutes from './suppliers';
 import notificationRoutes from './notifications';
 import workOrderRoutes from './workOrders';
+import workOrderMaterialRoutes from './workOrderMaterials';
 import runningHoursRoutes from './runningHours';
 import bomRoutes from './bom';
 import fleetRoutes from './fleet';
@@ -47,6 +49,9 @@ import certificateRoutes from './certificates';
 import surveyRoutes from './surveys';
 import complianceRoutes from './compliance';
 import purchaseOrderRoutes from './purchaseOrders';
+import materialRequestRoutes from './materialRequests';
+import procurementInboxRoutes from './procurementInbox';
+import procurementReconciliationRoutes from './procurementReconciliation';
 import timeEntryRoutes from './timeEntries';
 import { authenticateAdmin, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
@@ -168,12 +173,14 @@ v1.use('/search', searchRoutes); // v7.4 A12 — global record search (command p
 v1.use('/documents', documentRoutes);
 v1.use('/manuals', manualRoutes);
 v1.use('/personnel', personnelRoutes);
+v1.use('/tenant-access', tenantAccessRoutes);
 v1.use('/ranks', rankRoutes);
 v1.use('/inventory', inventoryRoutes);
 v1.use('/suppliers', supplierRoutes);
 v1.use('/notifications', notificationRoutes);
 v1.use('/notifications', notificationStreamRoutes);
 v1.use('/work-orders', workOrderRoutes);
+v1.use('/work-orders', workOrderMaterialRoutes);
 v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/time-entries', timeEntryRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
@@ -199,6 +206,9 @@ v1.use('/certificates', authenticate, facilityResolver, checkFacilityFeature('CE
 v1.use('/surveys', authenticate, facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
 v1.use('/compliance', authenticate, facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
 v1.use('/purchase-orders', purchaseOrderRoutes);
+v1.use('/material-requests', materialRequestRoutes);
+v1.use('/procurement-inbox', procurementInboxRoutes);
+v1.use('/procurement/reconciliation', procurementReconciliationRoutes);
 
 // External API (API key auth, separate from user auth)
 router.use('/external', externalApiRoutes);

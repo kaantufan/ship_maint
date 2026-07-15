@@ -187,7 +187,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         await screen.findByRole('option', { name: 'Spark Plug' });
 
         expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'system-1', name: 'Engine' }]);
-        expect(view.client.getQueryData(['parts', 'system-1'])).toEqual([{ id: 'part-1', name: 'Spark Plug' }]);
+        expect(view.client.getQueryData(['parts', 'system-1', 'facility-1'])).toEqual([{ id: 'part-1', name: 'Spark Plug' }]);
     });
 
     it('renders component prerequisite, loading, empty, and error states with retry', async () => {
@@ -284,7 +284,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         oldParts.resolve({ data: { data: [{ id: 'part-old', name: 'Stale Filter' }] } });
         await oldParts.promise;
         await Promise.resolve();
-        expect(view.client.getQueryData(['parts', 'system-old'])).toBeUndefined();
+        expect(view.client.getQueryData(['parts', 'system-old', 'facility-2'])).toBeUndefined();
         expect(screen.queryByRole('option', { name: 'Stale Filter' })).not.toBeInTheDocument();
     });
 
@@ -328,7 +328,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             ? Promise.resolve({ data: { data: [{ id: 'system-1', name: 'Engine' }] } })
             : partsRequest.promise);
         const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
-        client.setQueryData(['parts', 'system-1'], [{ id: 'revoked-part', name: 'Revoked Filter' }]);
+        client.setQueryData(['parts', 'system-1', 'facility-1'], [{ id: 'revoked-part', name: 'Revoked Filter' }]);
         renderModal({ currentFacilityId: 'facility-1' }, client);
 
         await screen.findByRole('option', { name: 'Engine' });
@@ -451,7 +451,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
             ? [{ id: 'system-1', name: 'Engine' }]
             : [{ id: 'part-2', name: 'Oil Filter' }] } }));
-        await view.client.refetchQueries({ queryKey: ['parts', 'system-1'], exact: true });
+        await view.client.refetchQueries({ queryKey: ['parts', 'system-1', 'facility-1'], exact: true });
 
         await waitFor(() => expect(part).toHaveValue(''));
         await user.click(screen.getByRole('button', { name: 'common.create' }));

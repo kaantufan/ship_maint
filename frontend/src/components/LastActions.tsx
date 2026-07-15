@@ -46,7 +46,7 @@ export default function LastActions({ actions }: LastActionsProps) {
             <div className="flex flex-col items-center justify-center py-16 text-center">
                 <Clock size={32} className="text-n-muted/30 mb-3" />
                 <p className="text-sm text-n-muted">{t('lastActions.empty')}</p>
-                <p className="text-xs text-n-muted/50 mt-1">{t('lastActions.emptyHint')}</p>
+                <p className="text-xs text-n-muted mt-1">{t('lastActions.emptyHint')}</p>
             </div>
         );
     }
@@ -105,7 +105,7 @@ export default function LastActions({ actions }: LastActionsProps) {
                                         </>
                                     )}
                                 </div>
-                                <span className="text-[10px] text-n-muted/60 mt-0.5 block">
+                                <span className="text-[10px] text-n-muted mt-0.5 block">
                                     {formatDistanceToNow(new Date(action.performedAt), {
                                         addSuffix: true,
                                         locale: getDateLocale(),

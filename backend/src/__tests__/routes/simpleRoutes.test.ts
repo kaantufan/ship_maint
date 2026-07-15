@@ -666,7 +666,10 @@ describe('Systems Routes', () => {
             expect(res.body.data).toHaveLength(2);
             expect(mockPrisma.system.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null },
+                    where: {
+                        deletedAt: null,
+                        facility: { deletedAt: null, isActive: true },
+                    },
                     orderBy: { name: 'asc' }})
             );
         });
@@ -685,7 +688,11 @@ describe('Systems Routes', () => {
 
             expect(mockPrisma.system.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null, facilityId: 'fac-1' }})
+                    where: {
+                        deletedAt: null,
+                        facility: { deletedAt: null, isActive: true },
+                        facilityId: 'fac-1',
+                    }})
             );
         });
 
@@ -748,7 +755,11 @@ describe('Systems Routes', () => {
             expect(res.body.data.id).toBe('sys-1');
             expect(mockPrisma.system.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'sys-1', deletedAt: null }})
+                    where: {
+                        id: 'sys-1',
+                        deletedAt: null,
+                        facility: { deletedAt: null, isActive: true },
+                    }})
             );
         });
 

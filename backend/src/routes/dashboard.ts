@@ -121,6 +121,45 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             ? db.inventoryItem.count({ where: { deletedAt: null, facilityId: null } })
             : Promise.resolve(0);
 
+        // SLA metrics are deliberately derived from active, facility-bound
+        // tracking rows.  This excludes legacy tenant-wide configs, disabled
+        // facilities, deleted facilities and terminal work orders.  Never use
+        // a company-wide `slaConfig.count()` here: it leaks setup metadata and
+        // makes a disabled facility look operational.
+        const slaFacilityFilter = facilityId
+            ? facilityId
+            : accessibleFacilityIds !== null
+                ? { in: accessibleFacilityIds }
+                : undefined;
+        const hasSlaScope = slaFacilityFilter !== undefined
+            ? typeof slaFacilityFilter === 'string' || slaFacilityFilter.in.length > 0
+            : true;
+        const slaCountPromise = hasSlaScope && db.workOrderSLA?.count
+            ? Promise.resolve().then(() => db.workOrderSLA.count({
+                where: {
+                    facilityId: slaFacilityFilter,
+                    slaConfig: {
+                        is: {
+                            isActive: true,
+                            facilityId: { not: null },
+                            facility: { is: { deletedAt: null, isActive: true, slaEnabled: true } },
+                        },
+                    },
+                    workOrder: {
+                        is: {
+                            deletedAt: null,
+                            facilityId: slaFacilityFilter,
+                            status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                        },
+                    },
+                },
+            })).then((count: number) => Number(count) || 0)
+                .catch((err: any) => {
+                    logger.warn('sla count failed', { err: String(err) });
+                    return 0;
+                })
+            : Promise.resolve(0);
+
         const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, quarantinedInventoryCount, openWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
@@ -163,10 +202,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                 .then(() => db.user.count({ where: { deletedAt: null } }))
                 .then((n: any) => Number(n) || 0)
                 .catch((err: any) => { logger.warn('user count failed', { err: String(err) }); return 0; }) : Promise.resolve(0),
-            isAdmin ? Promise.resolve()
-                .then(() => db.sLAConfig.count({ where: { isActive: true } }))
-                .then((n: any) => Number(n) || 0)
-                .catch((err: any) => { logger.warn('sla count failed', { err: String(err) }); return 0; }) : Promise.resolve(0)
+            slaCountPromise
         ]);
 
         // V7.1 — Basit healthScore: (1 - overdueOrani) * 100

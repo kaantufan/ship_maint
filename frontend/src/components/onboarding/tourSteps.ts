@@ -73,4 +73,6 @@ export const joyrideLocale = (t: (key: string) => string): Locale => ({
     skip: t('onboarding.buttons.skip'),
 });
 
-export const ONBOARDING_STORAGE_KEY = 'neryth_onboarding_complete';
+// Namespace only. useOnboarding appends the authenticated company/user
+// principal before reading or writing; the old ownerless key is unsupported.
+export const ONBOARDING_STORAGE_KEY = 'onboarding';

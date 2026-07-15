@@ -6,8 +6,9 @@
  *  (2) facility selection persists in localStorage
  *  (3) clearCurrentFacility() resets to null (logout pattern)
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { useFacilityStore, FacilityInfo, Sector } from './facilityStore';
+import { principalStorageKey, setActivePrincipal, clearActivePrincipal } from '../lib/principalStorage';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -15,15 +16,23 @@ const makeFacility = (id: string, sector: Sector = 'DEFAULT'): FacilityInfo => (
     id,
     name: `Facility ${id}`,
     sector,
+    isActive: true,
+    isDeleted: false,
 });
 
 // ─── Reset store between tests ────────────────────────────────────────────────
 
 beforeEach(() => {
+    setActivePrincipal({ companyId: 'company-1', userId: 'user-1' });
     useFacilityStore.setState({
         currentFacilityId: null,
         currentFacility: null,
     });
+});
+
+afterEach(() => {
+    clearActivePrincipal();
+    localStorage.clear();
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -70,6 +79,18 @@ describe('facilityStore.setCurrentFacility()', () => {
         const { currentFacilityId, currentFacility } = useFacilityStore.getState();
         expect(currentFacilityId).toBe(currentFacility?.id);
     });
+
+    it.each([
+        ['inactive', { isActive: false }],
+        ['deleted', { isDeleted: true }],
+        ['soft-deleted', { deletedAt: '2026-07-15T00:00:00.000Z' }],
+        ['unverified', { isActive: undefined, isDeleted: undefined }],
+    ])('clears an explicitly %s facility instead of persisting it', (_label, status) => {
+        useFacilityStore.getState().setCurrentFacility({ ...makeFacility('blocked'), ...status });
+
+        expect(useFacilityStore.getState().currentFacilityId).toBeNull();
+        expect(useFacilityStore.getState().currentFacility).toBeNull();
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -103,11 +124,12 @@ describe('facilityStore persistence', () => {
         const facility = makeFacility('fac-persist', 'AVIATION');
         useFacilityStore.getState().setCurrentFacility(facility);
 
-        const raw = localStorage.getItem('facility-storage');
+        const key = principalStorageKey('facility-selection', { companyId: 'company-1', userId: 'user-1' });
+        const raw = localStorage.getItem(key!);
         if (raw) {
             const stored = JSON.parse(raw);
-            expect(stored.state?.currentFacilityId).toBe('fac-persist');
-            expect(stored.state?.currentFacility?.sector).toBe('AVIATION');
+            expect(stored.currentFacilityId).toBe('fac-persist');
+            expect(stored.currentFacility?.sector).toBe('AVIATION');
         }
     });
 
@@ -115,10 +137,43 @@ describe('facilityStore persistence', () => {
         useFacilityStore.getState().setCurrentFacility(makeFacility('fac-clear'));
         useFacilityStore.getState().clearCurrentFacility();
 
-        const raw = localStorage.getItem('facility-storage');
-        if (raw) {
-            const stored = JSON.parse(raw);
-            expect(stored.state?.currentFacilityId).toBeNull();
-        }
+        const key = principalStorageKey('facility-selection', { companyId: 'company-1', userId: 'user-1' });
+        expect(localStorage.getItem(key!)).not.toBeNull();
+    });
+
+    it('does not hydrate persisted selection before the authoritative list exists', () => {
+        useFacilityStore.getState().setCurrentFacility(makeFacility('stale'));
+        useFacilityStore.getState().hydrateForPrincipal({ companyId: 'company-1', userId: 'user-1' });
+        expect(useFacilityStore.getState().currentFacilityId).toBeNull();
+    });
+
+    it.each([
+        ['revoked', { id: 'stale', name: 'Stale', sector: 'DEFAULT' as Sector, isActive: false }],
+        ['deleted', { id: 'stale', name: 'Stale', sector: 'DEFAULT' as Sector, isDeleted: true }],
+        ['cross-tenant', null],
+    ])('rejects %s persisted facility and chooses only an active assigned facility', (_label, liveStale) => {
+        useFacilityStore.getState().setCurrentFacility(makeFacility('stale'));
+        const facilities = [
+            ...(liveStale ? [liveStale] : []),
+            { id: 'assigned', name: 'Assigned', sector: 'MARITIME' as Sector, isActive: true, isDeleted: false },
+        ];
+        useFacilityStore.getState().hydrateForPrincipal(
+            { companyId: 'company-1', userId: 'user-1' },
+            facilities,
+        );
+        expect(useFacilityStore.getState().currentFacilityId).toBe('assigned');
+    });
+
+    it('clears the active context when every assigned facility is inactive or deleted', () => {
+        useFacilityStore.getState().setCurrentFacility(makeFacility('stale'));
+        useFacilityStore.getState().hydrateForPrincipal(
+            { companyId: 'company-1', userId: 'user-1' },
+            [
+                { id: 'inactive', name: 'Inactive', sector: 'DEFAULT', isActive: false },
+                { id: 'deleted', name: 'Deleted', sector: 'DEFAULT', isDeleted: true },
+            ],
+        );
+        expect(useFacilityStore.getState().currentFacilityId).toBeNull();
+        expect(useFacilityStore.getState().currentFacility).toBeNull();
     });
 });

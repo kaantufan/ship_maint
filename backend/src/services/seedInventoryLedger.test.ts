@@ -281,6 +281,25 @@ describe('seedInventoryItemWithOpeningBalance', () => {
         expect(state.movements).toHaveLength(1);
     });
 
+    it('accepts decimal-compatible values returned by a PostgreSQL client on rerun', async () => {
+        const { db, state } = buildDb();
+
+        await seedInventoryItemWithOpeningBalance(db, baseInput);
+        // Decimal.js instances are serialized as canonical strings at the
+        // Prisma boundary; the production helper also accepts Decimal
+        // instances (covered by the disposable PostgreSQL seed rehearsal).
+        state.items[0].currentStock = '5.000';
+        state.movements[0].quantity = '5.000';
+        state.movements[0].previousStock = '0.000';
+        state.movements[0].newStock = '5.000';
+
+        await seedInventoryItemWithOpeningBalance(db, baseInput);
+
+        expect(state.items).toHaveLength(1);
+        expect(state.commands).toHaveLength(1);
+        expect(state.movements).toHaveLength(1);
+    });
+
     it.each(commandEvidenceMutations)('rejects mutated command evidence: $label', async ({ mutate }) => {
         const { db, state } = buildDb();
         await seedInventoryItemWithOpeningBalance(db, baseInput);

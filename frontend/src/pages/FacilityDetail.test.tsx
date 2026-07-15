@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
-const { mockFacilitiesAPI, mockInventoryAPI, mockBomAPI, mockAuthState } = vi.hoisted(() => ({
-    mockFacilitiesAPI: { getById: vi.fn() },
+const { mockFacilitiesAPI, mockInventoryAPI, mockBomAPI, mockAuthState, mockCapabilities } = vi.hoisted(() => ({
+    mockFacilitiesAPI: { getById: vi.fn(), setSlaModule: vi.fn() },
     mockInventoryAPI: { getAll: vi.fn() },
     mockBomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
     mockAuthState: {
@@ -17,6 +17,7 @@ const { mockFacilitiesAPI, mockInventoryAPI, mockBomAPI, mockAuthState } = vi.ho
             companyName: 'Neryth',
         },
     },
+    mockCapabilities: { 'sla.configure': true } as Record<string, boolean>,
 }));
 
 vi.mock('../services/api', () => ({
@@ -44,6 +45,12 @@ vi.mock('../hooks/useTerminology', () => ({
         systems: 'Systems',
         part: 'Part',
         parts: 'Parts',
+    }),
+}));
+
+vi.mock('../hooks/useCapabilities', () => ({
+    useCapabilities: () => ({
+        can: (capability: string) => mockCapabilities[capability] === true,
     }),
 }));
 
@@ -78,6 +85,7 @@ const facility = {
     name: 'A Very Long Premium Industrial Facility Name That Must Wrap Safely',
     identifier: 'NR-1000',
     flag: 'TR',
+    slaEnabled: false,
     facilityType: { name: 'Manufacturing Campus' },
     systems: [{
         id: 'system-1',
@@ -130,6 +138,8 @@ function renderPage() {
 describe('FacilityDetail responsive hierarchy actions', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockCapabilities['sla.configure'] = true;
+        mockAuthState.user.role = 'ADMIN';
         mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
         mockBomAPI.getByPart.mockResolvedValue({ success: true, data: [] });
         mockBomAPI.create.mockResolvedValue({ success: true, data: {} });
@@ -188,6 +198,32 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         const partQr = screen.getByRole('button', { name: `QR Code: ${partName}` });
         expect(partQr).toHaveClass('min-h-11', 'min-w-11');
         expect(partQr.parentElement).toHaveClass('flex-wrap', 'w-full', 'sm:w-auto');
+    });
+
+    it('shows the SLA module toggle only for the authoritative configure capability', async () => {
+        renderPage();
+
+        const toggle = await screen.findByRole('switch', { name: 'facilities.slaModule' });
+        expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+        mockFacilitiesAPI.setSlaModule.mockResolvedValue({
+            success: true,
+            data: { id: facility.id, slaEnabled: true },
+        });
+        fireEvent.click(toggle);
+        await waitFor(() => expect(mockFacilitiesAPI.setSlaModule).toHaveBeenCalledWith(facility.id, true));
+    });
+
+    it('does not expose the SLA module toggle to SUPER_ADMIN when the capability matrix denies configuration', async () => {
+        mockAuthState.user.role = 'SUPER_ADMIN';
+        mockCapabilities['sla.configure'] = false;
+
+        renderPage();
+
+        await screen.findByRole('heading', { name: facility.name });
+        expect(screen.queryByRole('switch', { name: 'facilities.slaModule' })).toBeNull();
+        expect(screen.queryByText('facilities.slaModuleDescription')).toBeNull();
+        expect(mockFacilitiesAPI.setSlaModule).not.toHaveBeenCalled();
     });
 });
 
@@ -274,7 +310,7 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
             success: true,
             data: partId === 'part-1' ? [{
                 id: 'bom-1',
-                quantity: 1,
+                quantity: '1',
                 notes: 'Old facility BOM evidence',
                 partId: 'part-1',
                 inventoryItemId: 'item-old-bom',
@@ -329,7 +365,7 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
 
         await waitFor(() => expect(mockBomAPI.create).toHaveBeenCalledWith('part-2', {
             inventoryItemId: 'item-2',
-            quantity: 1,
+            quantity: '1',
             notes: undefined,
         }));
         expect(mockBomAPI.create).not.toHaveBeenCalledWith('part-1', expect.objectContaining({
@@ -358,7 +394,7 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
 
         await waitFor(() => expect(mockBomAPI.create).toHaveBeenCalledWith('part-1', {
             inventoryItemId: 'item-1',
-            quantity: 1,
+            quantity: '1',
             notes: undefined,
         }));
     });

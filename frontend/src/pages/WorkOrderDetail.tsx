@@ -6,7 +6,7 @@ import { motion } from 'framer-motion';
 import {
     ArrowLeft, Calendar, Clock, User, Buildings as Building2, Wrench, GearSix as Settings2,
     CheckCircle as CheckCircle2, Circle, Plus, Trash as Trash2, Play, XCircle,
-    FileText, Package, PauseCircle, ChatText as MessageSquare, DownloadSimple as Download,
+    FileText, PauseCircle, ChatText as MessageSquare, DownloadSimple as Download,
     Paperclip
 } from '@phosphor-icons/react';
 import { workOrdersAPI, documentsAPI } from '../services/api';
@@ -19,6 +19,7 @@ import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
 import { CommentPanel } from '../components/workorders/CommentPanel';
 import { CommentInput } from '../components/workorders/CommentInput';
+import WorkOrderMaterials from '../components/workorders/WorkOrderMaterials';
 import toast from 'react-hot-toast';
 
 interface Comment {
@@ -457,22 +458,12 @@ export default function WorkOrderDetail() {
                         )}
                     </div>
 
-                    {/* Stock Movements */}
-                    {workOrder.stockMovements?.length > 0 && (
-                        <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
-                            <h3 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-2">
-                                <Package size={16} /> {i18t('workOrders.materialsUsed', 'Materials Used')}
-                            </h3>
-                            <div className="space-y-2">
-                                {workOrder.stockMovements.map((sm: any) => (
-                                    <div key={sm.id} className="flex items-center justify-between text-sm p-2 rounded-lg bg-n-panel-alt">
-                                        <span className="text-n-text-sub">{sm.inventoryItem?.name}</span>
-                                        <span className="text-n-muted">{sm.quantity} {sm.inventoryItem?.unit}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
+                    <WorkOrderMaterials
+                        workOrderId={workOrder.id}
+                        facilityId={workOrder.facilityId}
+                        canEdit={canEdit}
+                        isFinished={isFinished}
+                    />
 
                     {/* Documents */}
                     <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">

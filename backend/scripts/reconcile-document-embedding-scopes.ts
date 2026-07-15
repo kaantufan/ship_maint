@@ -18,9 +18,11 @@ function printUsage(): void {
   npm run audit:document-embedding-scopes -- --company-id <tenant-id>
   npm run audit:document-embedding-scopes -- --company-id <tenant-id> --apply --confirm-company-id <tenant-id>
 
-Default mode is read-only. APPLY re-scopes valid embeddings and deletes only
-regenerable vector rows whose source document has no safe concrete facility.
-Redis must be available in APPLY mode so stale documents are re-embedded.`);
+Default mode is read-only. APPLY only writes deterministic sourceKey/facility
+repairs and never merges or deletes embedding rows. Ambiguous, detached,
+cross-tenant, and inactive rows remain in place and keep blocking the contract.
+Redis is required in APPLY mode only when a canonical facility rescope queues a
+document for deterministic re-embedding.`);
 }
 
 async function main(): Promise<void> {
@@ -45,6 +47,7 @@ async function main(): Promise<void> {
         options.companyId,
         {
             apply: options.apply,
+            confirmCompanyId: options.apply ? options.companyId : undefined,
             enqueueDocument: options.apply
                 ? async (documentId, facilityId) => {
                     const document = await db.document.findFirst({

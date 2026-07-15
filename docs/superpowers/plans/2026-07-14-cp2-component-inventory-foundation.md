@@ -126,7 +126,7 @@ type InventoryCommandResult =
 - [ ] **Step 1:** `scope_reference_keys`: add only the composite `(id,companyId)` unique reference keys needed by later same-tenant FKs.
 - [ ] **Step 2:** `inventory_scope_idempotency_expand`: add enum/table/nullable facility columns, explicit `inventoryCommandId`, supporting indexes, and `NOT VALID` composite FKs/checks. Do not backfill or enforce operational non-null here.
 - [ ] **Step 3:** `inventory_scope_backfill`: preflight and perform deterministic item/movement backfill. For every auto-mapped item insert an immutable `ActivityLog` with `action=UPDATE`, `entityType=InventoryItem`, old/new facility, algorithm/evidence, cutover key, and null system actor; the JSON summary is not the audit record.
-- [ ] **Step 4:** Validate FKs/checks, then create `20260714122500_inventory_active_sku_unique` containing `CREATE UNIQUE INDEX CONCURRENTLY "inventory_items_active_facility_part_number_uq" ON "inventory_items" ("companyId", "facilityId", lower(btrim("partNumber"))) WHERE "facilityId" IS NOT NULL AND "deletedAt" IS NULL AND "partNumber" IS NOT NULL AND btrim("partNumber") <> ''`. Service create/update trims stored SKU, compares case-insensitively, and maps violation to `PART_NUMBER_CONFLICT`.
+- [ ] **Step 4:** Validate FKs/checks, then create `20260714122500_inventory_active_sku_unique` with a transaction-compatible `CREATE UNIQUE INDEX "inventory_items_active_facility_part_number_uq" ON "inventory_items" ("companyId", "facilityId", lower(btrim("partNumber"))) WHERE "facilityId" IS NOT NULL AND "deletedAt" IS NULL AND "partNumber" IS NOT NULL AND btrim("partNumber") <> ''`. Prisma wraps `migrate deploy` migrations in a transaction; the pre-sales cutover therefore uses an atomic build instead of `CREATE INDEX CONCURRENTLY`, which PostgreSQL rejects inside that transaction. Service create/update trims stored SKU, compares case-insensitively, and maps violation to `PART_NUMBER_CONFLICT`.
 - [ ] **Step 5:** Backfill an item only when the tenant has exactly one active facility or all active BOM parents resolve to exactly one facility; leave zero/multi-facility, disagreement, and duplicate normalized SKU candidates quarantined.
 - [ ] **Step 6:** Derive movement facility from a consistent WO/maintenance parent; otherwise from mapped item; leave conflicts null.
 - [ ] **Step 7:** Add exact DB trigger/constraint tests preventing cross-facility BOM links, facility mutation after history, inconsistent movement snapshots, and invalid null-to-facility mapping. Prefer declarative composite FK/CHECK when it is equivalent.
@@ -315,3 +315,37 @@ Scan logs for warnings, deprecations, unhandled rejections, React `act` warnings
 - Never drop new history/command data as rollback.
 - Production migration, tunnel use, or legacy mapping needs a separate explicit operational approval.
 - No new runtime dependency is required; use Node/browser crypto, Prisma, PostgreSQL, and existing TanStack Query.
+
+---
+
+## 2026-07-15 execution closure addendum
+
+The implementation was executed on the isolated `codex/maintenance-cp2-cp4`
+worktree with CP2 → CP3 → CP4 reviewer gates. The following items are now
+implemented and evidence-backed:
+
+| Requirement | Implementation boundary | Evidence |
+|---|---|---|
+| Maintenance system/part visibility | Facility → system → part queries require active parent scope; `PartAssignment` is responsibility metadata only; running-hours reads/writes use the same facility boundary; inactive facilities are excluded. | `docs/superpowers/sdd/task-cp2-p1-fix-wave-report.md`, backend 339/339 focused, frontend 44/44 affected |
+| Work-order material use and stock decrement | Explicit `WorkOrderMaterials` consume/return commands use Decimal quantities, inventory/line CAS, immutable OUT/IN movements, and idempotent replay. | `docs/superpowers/sdd/task-cp3-work-order-material-rehearsal-report.md`, live PG16 rehearsal |
+| Purchase approval visibility | Durable material-request submit, manager-scoped inbox/count, notification outbox and worker delivery; receipt requires explicit inventory mapping and preserves Decimal authority. | `docs/superpowers/sdd/task-cp3-worker-rehearsal-report.md`, CP4-F 9-flow browser aggregate |
+| Manager/admin role access | Tenant access APIs and Access Management UI use deny-by-default role/capability checks; controlled tenant-admin recovery is a separate audited path. | CP4 capability/access reports and focused auth/tenant-access suites |
+| SLA optionality | SLA is progressive and facility-capability gated; disabled facilities do not require SLA configuration. It is not removed from schema. | `.superpowers/sdd/task-cp4-sla-final-review-report.md` |
+
+### Deliberate product boundary
+
+Maintenance approval does not implicitly deduct a BOM. Stock changes are only
+made by an explicit work-order material command so a linked maintenance record
+cannot deduct the same physical item twice. `WorkOrderMaterials` is the
+auditable, retry-safe path. A future one-click “apply BOM to work order” action
+must create the same explicit command payload and idempotency/audit contract; it
+must not reintroduce implicit approval-side effects.
+
+### Final execution commands
+
+The closure run must record the exact commands and outputs in the parent final
+report: full backend/frontend tests, both typechecks, both builds, both lint
+gates with `--max-warnings=0`, strict i18n parity/leak, raw SQL/upsert/API and
+ops-security checks, coverage measurement/governance, disposable Prisma
+migration deploy, CP3 worker/material rehearsals, and the opt-in CP4-F browser
+aggregate with strict axe `violations=[]` and `incomplete=[]`.

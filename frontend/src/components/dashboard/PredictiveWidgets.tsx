@@ -292,7 +292,12 @@ export default function PredictiveWidgets() {
 
   if (isLoading) {
     return (
-      <div className="rounded-card border border-n-border bg-n-panel p-5" aria-label={t('common.loading')}>
+      <div
+        role="status"
+        aria-busy="true"
+        className="rounded-card border border-n-border bg-n-panel p-5"
+        aria-label={t('common.loading')}
+      >
         <Skeleton />
       </div>
     );

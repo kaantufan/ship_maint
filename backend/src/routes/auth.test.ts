@@ -1455,10 +1455,11 @@ describe('Auth Routes', () => {
                 rankId: null,
                 rank: null,
                 companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.000Z'),
                 company: { name: 'Test Corp', terminology: {}, status: 'active', plan: 'PROFESSIONAL', trialEndsAt: null },
                 facilityAssignments: [],
                 partAssignments: []};
-            mockPrisma.user.findUnique.mockResolvedValue(userProfile);
+            mockPrisma.user.findFirst.mockResolvedValue(userProfile);
 
             const req = createMockReq({
                 method: 'GET',
@@ -1472,7 +1473,7 @@ describe('Auth Routes', () => {
             expect(res.body.data.id).toBe('user-1');
             expect(res.body.data.email).toBe('test@example.com');
             expect(res.body.data.company.name).toBe('Test Corp');
-            expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
+            expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
                     select: expect.objectContaining({
@@ -1501,6 +1502,7 @@ describe('Auth Routes', () => {
                 rankId: 'rank-1',
                 rank: { id: 'rank-1', name: 'Tekniker', level: 2, canApprove: false },
                 companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.000Z'),
                 company: { name: 'Test Corp', terminology: {}, status: 'active', plan: 'PROFESSIONAL', trialEndsAt: null },
                 facilityAssignments: [
                     { facility: { id: 'f-1', name: 'Ship A', identifier: 'SH-001' } },
@@ -1508,7 +1510,7 @@ describe('Auth Routes', () => {
                 partAssignments: [
                     { part: { id: 'p-1', name: 'Engine' } },
                 ]};
-            mockPrisma.user.findUnique.mockResolvedValue(userProfile);
+            mockPrisma.user.findFirst.mockResolvedValue(userProfile);
 
             const req = createMockReq({
                 method: 'GET',
@@ -1523,7 +1525,7 @@ describe('Auth Routes', () => {
         });
 
         it('should handle internal error in /me', async () => {
-            mockPrisma.user.findUnique.mockRejectedValue(new Error('DB error'));
+            mockPrisma.user.findFirst.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 method: 'GET',

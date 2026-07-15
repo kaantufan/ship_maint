@@ -310,6 +310,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                     INSERT INTO document_embeddings (
                         id,
                         "documentId",
+                        "sourceKey",
                         "chunkIndex",
                         content,
                         embedding,
@@ -320,6 +321,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                     ) VALUES (
                         gen_random_uuid(),
                         ${documentId},
+                        ${`doc:${documentId}`},
                         ${prepared.chunkIndex},
                         ${prepared.content},
                         ${prepared.vectorString}::vector(1536),

@@ -33,6 +33,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const query = q.slice(0, 100);
         const db = getTenantPrisma(user.companyId);
         const isTechnician = user.role === UserRole.TECHNICIAN;
+        const isTenantAdmin = user.role === UserRole.ADMIN || user.role === UserRole.SUPER_ADMIN;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
         const contains = { contains: query, mode: 'insensitive' as const };
@@ -78,19 +79,22 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             rank: user.rank,
             facilityIds: accessibleFacilityIds ?? undefined,
         });
+        const personnelSearchFields = isTenantAdmin
+            ? [{ name: contains }, { email: contains }]
+            : [{ name: contains }];
         const personnelWhere = personnelVisibility
             && !isEmptyPersonnelVisibilityWhere(personnelVisibility) ? {
             AND: [
                 personnelVisibility,
                 { deletedAt: null },
-                { OR: [{ name: contains }, { email: contains }] },
+                { OR: personnelSearchFields },
             ],
         } : null;
 
         const [workOrders, facilities, parts, personnel] = await Promise.all([
             db.workOrder.findMany({
                 where: workOrderWhere,
-                select: { id: true, title: true, status: true, facility: { select: { name: true } } },
+                select: { id: true, title: true, status: true, facilityId: true, facility: { select: { name: true } } },
                 orderBy: { updatedAt: 'desc' },
                 take: 5,
             }),
@@ -107,7 +111,13 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             personnelWhere
                 ? db.user.findMany({
                     where: personnelWhere,
-                    select: { id: true, name: true, email: true, role: true },
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true,
+                        rank: { select: { id: true, name: true } },
+                    },
                     take: 5,
                 })
                 : Promise.resolve([]),
@@ -116,10 +126,16 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         res.json({
             success: true,
             data: {
-                workOrders: workOrders.map(wo => ({ id: wo.id, title: wo.title, status: wo.status, facility: wo.facility?.name ?? null })),
+                workOrders: workOrders.map(wo => ({ id: wo.id, title: wo.title, status: wo.status, facility: wo.facility?.name ?? null, facilityId: wo.facilityId })),
                 facilities: facilities.map(f => ({ id: f.id, name: f.name, sector: f.sector })),
                 parts: parts.map(p => ({ id: p.id, name: p.name, system: p.system?.name ?? null, facility: p.system?.facility?.name ?? null, facilityId: p.system?.facility?.id ?? null })),
-                personnel: personnel.map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role })),
+                personnel: personnel.map(u => isTenantAdmin
+                    ? { id: u.id, name: u.name, email: u.email, role: u.role }
+                    : {
+                        id: u.id,
+                        name: u.name,
+                        operationalRank: u.rank ? { id: u.rank.id, name: u.rank.name } : null,
+                    }),
             },
         });
     } catch (error) {

@@ -14,6 +14,8 @@ import {
     validateInventoryAdjustment,
     validateInventoryDelete,
     validateInventoryFacilityAssignment,
+    validateBomCreate,
+    validateBomUpdate,
 } from './validators';
 
 /**
@@ -153,6 +155,28 @@ describe('validateStockMovement', () => {
             idempotencyKey,
         });
         expect(result.isEmpty()).toBe(false);
+    });
+});
+
+describe('canonical BOM decimal quantity validators', () => {
+    const inventoryItemId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+
+    it('accepts a positive canonical decimal string and leaves it as a string', async () => {
+        const body = { inventoryItemId, quantity: '0.125' };
+        const result = await runValidation(validateBomCreate, body);
+        expect(result.isEmpty()).toBe(true);
+        expect(body.quantity).toBe('0.125');
+    });
+
+    it.each([2, '1e3', '01', '1.230', '0', '0.0001', '9999999999999999'])('rejects non-canonical BOM quantity %p', async (quantity) => {
+        const result = await runValidation(validateBomCreate, { inventoryItemId, quantity });
+        expect(result.isEmpty()).toBe(false);
+    });
+
+    it('allows notes-only updates but rejects an invalid quantity when present', async () => {
+        expect((await runValidation(validateBomUpdate, { notes: 'replace filter' })).isEmpty()).toBe(true);
+        expect((await runValidation(validateBomUpdate, { quantity: '0.5' })).isEmpty()).toBe(true);
+        expect((await runValidation(validateBomUpdate, { quantity: 1 })).isEmpty()).toBe(false);
     });
 });
 

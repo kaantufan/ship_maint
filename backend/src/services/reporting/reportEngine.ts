@@ -267,16 +267,16 @@ async function generateInventoryStatus(
   });
 
   const totalItems = items.length;
-  const lowStockCount = items.filter(i => i.currentStock > 0 && i.currentStock <= i.minimumStock).length;
-  const outOfStockCount = items.filter(i => i.currentStock <= 0).length;
+  const lowStockCount = items.filter(i => i.currentStock.greaterThan(0) && i.currentStock.lessThanOrEqualTo(i.minimumStock)).length;
+  const outOfStockCount = items.filter(i => i.currentStock.lessThanOrEqualTo(0)).length;
 
   // Top consumed (by stock movements of type OUT)
   const topConsumed: any[] = await db.$queryRaw(
     Prisma.sql`
       SELECT
         ii.name,
-        COALESCE(SUM(sm.quantity), 0)::int AS consumed,
-        ii."currentStock"::int AS remaining
+        COALESCE(SUM(sm.quantity), 0)::numeric AS consumed,
+        ii."currentStock"::numeric AS remaining
       FROM stock_movements sm
       JOIN inventory_items ii ON ii.id = sm."inventoryItemId"
         AND ii."companyId" = sm."companyId"
@@ -300,7 +300,7 @@ async function generateInventoryStatus(
       SELECT
         ii.unit AS category,
         COUNT(*)::int AS count,
-        COALESCE(SUM(ii."currentStock"), 0)::int AS "totalValue"
+        COALESCE(SUM(ii."currentStock"), 0)::numeric AS "totalValue"
       FROM inventory_items ii
       JOIN facilities f ON f.id = ii."facilityId"
         AND f."companyId" = ii."companyId"

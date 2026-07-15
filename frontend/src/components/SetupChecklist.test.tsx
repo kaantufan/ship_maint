@@ -29,6 +29,17 @@ const makeUser = (role: UserRole, rank: User['rank'] = null): User => ({
     companyName: 'Neryth',
 });
 
+const featureSnapshot = vi.hoisted(() => ({
+    features: { SLA: true } as Record<string, boolean>,
+    capabilities: { 'sla.configure': true } as Record<string, boolean>,
+    slaEnabled: true,
+    hasAuthoritativeSnapshot: true,
+}));
+
+vi.mock('../hooks/useFacilityFeatures', () => ({
+    useFacilityFeatures: () => featureSnapshot,
+}));
+
 const emptyCounts = {
     facilityCount: 0,
     personnelCount: 0,
@@ -50,6 +61,10 @@ beforeEach(() => {
     localStorage.clear();
     useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+    featureSnapshot.features = { SLA: true };
+    featureSnapshot.capabilities = { 'sla.configure': true };
+    featureSnapshot.slaEnabled = true;
+    featureSnapshot.hasAuthoritativeSnapshot = true;
 });
 
 describe('SetupChecklist RBAC visibility', () => {
@@ -86,7 +101,86 @@ describe('SetupChecklist RBAC visibility', () => {
         expect(document.querySelector('[href="/facilities"]')).not.toBeNull();
     });
 
+    it('does not expose tenant SLA setup to SUPER_ADMIN', () => {
+        useFacilityStore.setState({
+            currentFacilityId: 'facility-sla',
+            currentFacility: { id: 'facility-sla', name: 'SLA Facility', sector: 'DEFAULT', slaEnabled: true },
+        });
+        renderFor(makeUser('SUPER_ADMIN'), {
+            facilityCount: 1,
+            personnelCount: 1,
+            partsCount: 1,
+            workOrderCount: 1,
+            slaCount: 0,
+        });
+
+        expect(document.querySelector('[href="/slas"]')).toBeNull();
+    });
+
+    it.each(['loading', 'error', 'stale', 'facility-switch'] as const)(
+        'fails closed and hides the SLA setup link for an %s server snapshot',
+        (state) => {
+            useFacilityStore.setState({
+                currentFacilityId: 'facility-sla',
+                // Deliberately keep the persisted display toggle enabled. It
+                // must never authorize a link while the server snapshot is
+                // unavailable or belongs to another facility.
+                currentFacility: { id: 'facility-sla', name: 'SLA Facility', sector: 'DEFAULT', slaEnabled: true },
+            });
+            featureSnapshot.hasAuthoritativeSnapshot = false;
+            renderFor(makeUser('ADMIN'), {
+                facilityCount: 1,
+                personnelCount: 1,
+                partsCount: 1,
+                workOrderCount: 1,
+                slaCount: 0,
+            });
+
+            expect(document.querySelector('[href="/slas"]')).toBeNull();
+            expect(state).toBeDefined();
+        },
+    );
+
+    it('hides the SLA setup link when the server remotely disables the module', () => {
+        useFacilityStore.setState({
+            currentFacilityId: 'facility-sla',
+            currentFacility: { id: 'facility-sla', name: 'SLA Facility', sector: 'DEFAULT', slaEnabled: true },
+        });
+        featureSnapshot.features = { SLA: false };
+        featureSnapshot.slaEnabled = false;
+        renderFor(makeUser('ADMIN'), {
+            facilityCount: 1,
+            personnelCount: 1,
+            partsCount: 1,
+            workOrderCount: 1,
+            slaCount: 0,
+        });
+
+        expect(document.querySelector('[href="/slas"]')).toBeNull();
+    });
+
+    it('hides the SLA setup link when the server does not grant configure capability', () => {
+        useFacilityStore.setState({
+            currentFacilityId: 'facility-sla',
+            currentFacility: { id: 'facility-sla', name: 'SLA Facility', sector: 'DEFAULT', slaEnabled: true },
+        });
+        featureSnapshot.capabilities = { 'sla.configure': false };
+        renderFor(makeUser('ADMIN'), {
+            facilityCount: 1,
+            personnelCount: 1,
+            partsCount: 1,
+            workOrderCount: 1,
+            slaCount: 0,
+        });
+
+        expect(document.querySelector('[href="/slas"]')).toBeNull();
+    });
+
     it('shows only the next best action and keeps completed steps collapsed', () => {
+        useFacilityStore.setState({
+            currentFacilityId: 'facility-sla',
+            currentFacility: { id: 'facility-sla', name: 'SLA Facility', sector: 'DEFAULT', slaEnabled: true },
+        });
         renderFor(makeUser('ADMIN'), {
             facilityCount: 1,
             personnelCount: 1,

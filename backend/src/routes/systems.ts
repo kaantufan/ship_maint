@@ -19,7 +19,10 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const { facilityId } = req.query;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-        const whereClause: any = { deletedAt: null };
+        const whereClause: any = {
+            deletedAt: null,
+            facility: { deletedAt: null, isActive: true },
+        };
 
         if (facilityId) {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
@@ -64,6 +67,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             where: {
                 id: req.params.id,
                 deletedAt: null,
+                facility: { deletedAt: null, isActive: true },
                 ...(accessibleFacilityIds !== null
                     ? { facilityId: { in: accessibleFacilityIds } }
                     : {}),

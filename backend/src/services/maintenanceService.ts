@@ -1,8 +1,7 @@
 import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
-import { getAccessibleFacilityIds } from './facilityScopeService';
-import { applyLinkedStockDelta } from './inventoryService';
+import { getAccessibleFacilityIds, isTenantAdmin } from './facilityScopeService';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -51,6 +50,27 @@ const RECORD_INCLUDE = {
     documents: true,
     photos: true
 };
+
+function scopedMaintenanceRecordWhere(
+    id: string,
+    companyId: string,
+    accessibleFacilityIds: string[] | null,
+) {
+    return {
+        id,
+        companyId,
+        part: {
+            deletedAt: null,
+            system: {
+                deletedAt: null,
+                ...(accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+                facility: { deletedAt: null, isActive: true },
+            },
+        },
+    };
+}
 
 // ─── Service ───────────────────────────────────────────────────────────
 
@@ -121,15 +141,16 @@ export async function updateMaintenanceRecord(
     input: UpdateMaintenanceInput,
     user: UserContext
 ) {
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
     const record = await db.maintenanceRecord.findFirst({
-        where: { id }
+        where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
     });
 
     if (!record) {
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && user.role !== UserRole.ADMIN) {
+    if (record.performedById !== user.id && !isTenantAdmin(user.role)) {
         throw new BusinessRuleError('Cannot edit this record');
     }
 
@@ -138,7 +159,7 @@ export async function updateMaintenanceRecord(
     }
 
     // 24-hour edit window for non-admins
-    if (user.role !== UserRole.ADMIN) {
+    if (!isTenantAdmin(user.role)) {
         const hoursSinceCreation = (Date.now() - record.createdAt.getTime()) / (1000 * 60 * 60);
         if (hoursSinceCreation > 24) {
             throw new BusinessRuleError('Edit window has expired (24 hours)');
@@ -175,15 +196,16 @@ export async function reviewMaintenanceRecord(
     user: UserContext
 ) {
     const hasApprovalRights =
-        user.role === UserRole.ADMIN ||
+        isTenantAdmin(user.role) ||
         (user.rank && user.rank.canApprove === true);
     if (!hasApprovalRights) {
         throw new BusinessRuleError('No approval rights');
     }
 
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
     const existing = await db.maintenanceRecord.findFirst({
-        where: { id, companyId: user.companyId },
-        include: { part: true }
+        where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
+        include: { part: true, workOrder: { select: { id: true } } }
     });
     if (!existing) {
         throw new BusinessRuleError('Record not found');
@@ -262,53 +284,11 @@ export async function reviewMaintenanceRecord(
                 );
             }
 
-            const bomEntries = await tx.billOfMaterial.findMany({
-                where: { partId: existing.partId, companyId: user.companyId },
-                include: { inventoryItem: true }
-            });
-            const lowStockItems: Array<{ id: string; name: string; stock: number; minimum: number }> = [];
-            for (const bom of bomEntries) {
-                const item = bom.inventoryItem;
-                if (!item || item.companyId !== user.companyId || item.facilityId !== facility.id || item.deletedAt) {
-                    throw new BusinessRuleError('Inventory mapping unavailable for maintenance BOM');
-                }
-                const stock = await applyLinkedStockDelta(tx, {
-                    companyId: user.companyId,
-                    facilityId: facility.id,
-                    itemId: item.id,
-                    direction: 'OUT',
-                    quantity: bom.quantity,
-                    expectedVersion: item.version,
-                    actor: { id: approver.id, name: approver.name },
-                    reason: `Maintenance approval - ${part.name} (BOM auto-deduction)`,
-                    parent: { maintenanceRecordId: id },
-                });
-                if (stock.newStock <= item.minimumStock) {
-                    lowStockItems.push({ id: item.id, name: item.name, stock: stock.newStock, minimum: item.minimumStock });
-                }
-            }
-
-            if (lowStockItems.length) {
-                const admins = await tx.user.findMany({
-                    where: {
-                        companyId: user.companyId,
-                        role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] },
-                        isActive: true,
-                        deletedAt: null,
-                    },
-                    select: { id: true },
-                });
-                if (admins.length) await tx.notification.createMany({
-                    data: lowStockItems.flatMap(item => admins.map((admin: { id: string }) => ({
-                        type: NotificationType.LOW_STOCK,
-                        title: 'Low Stock Alert (BOM)',
-                        message: `${item.name} stock level dropped below minimum after maintenance (Current: ${item.stock}, Minimum: ${item.minimum}). Part: ${part.name}`,
-                        metadata: { inventoryItemId: item.id, facilityId: facility.id, maintenanceRecordId: id },
-                        userId: admin.id,
-                        companyId: user.companyId,
-                    }))),
-                });
-            }
+            // BOM is a planning/suggestion artifact only. Inventory consumption is
+            // deliberately owned by an explicit work-order material command. A
+            // maintenance approval must never mutate stock implicitly: that made
+            // the same physical part get deducted twice when a work order was
+            // linked, and made unlinked approvals impossible to audit or retry.
         }
 
         if (input.status === 'REJECTED') {
@@ -382,19 +362,20 @@ export async function deleteMaintenanceRecord(
     id: string,
     user: UserContext
 ) {
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
     const record = await db.maintenanceRecord.findFirst({
-        where: { id }
+        where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
     });
 
     if (!record) {
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && user.role !== UserRole.ADMIN) {
+    if (record.performedById !== user.id && !isTenantAdmin(user.role)) {
         throw new BusinessRuleError('Cannot delete this record');
     }
 
-    if (record.status === MaintenanceStatus.APPROVED && user.role !== UserRole.ADMIN) {
+    if (record.status === MaintenanceStatus.APPROVED && !isTenantAdmin(user.role)) {
         throw new BusinessRuleError('Cannot delete approved record');
     }
 

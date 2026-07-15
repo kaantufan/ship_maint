@@ -65,6 +65,18 @@ export enum StockMovementType {
   ADJUSTMENT = 'ADJUSTMENT'
 }
 
+export enum StockMovementSource {
+  LEGACY = 'LEGACY',
+  LEGACY_MAINTENANCE_BOM = 'LEGACY_MAINTENANCE_BOM',
+  ADJUSTMENT = 'ADJUSTMENT',
+  WORK_ORDER_USE = 'WORK_ORDER_USE',
+  WORK_ORDER_RETURN = 'WORK_ORDER_RETURN',
+  PURCHASE_RECEIPT = 'PURCHASE_RECEIPT',
+}
+
+/** Canonical exact-decimal wire value used by inventory/material commands. */
+export type DecimalString = string & { readonly __decimalString: unique symbol };
+
 // Document categories
 export enum DocumentCategory {
   MAINTENANCE_RECORD = 'MAINTENANCE_RECORD',
@@ -228,6 +240,7 @@ export interface Facility extends BaseEntity {
   facilityTypeId?: string;
   facilityType?: FacilityType;
   isActive: boolean;
+  slaEnabled: boolean;
 }
 
 // System (sub-system of a facility)
@@ -305,8 +318,8 @@ export interface InventoryItem extends BaseEntity {
   partNumber: string | null;
   description: string | null;
   unit: string;
-  currentStock: number;
-  minimumStock: number;
+  currentStock: DecimalString;
+  minimumStock: DecimalString;
   location: string | null;
   version: number;
   deletedAt: Date | null;
@@ -322,9 +335,10 @@ export interface InventoryItem extends BaseEntity {
 export interface StockMovement {
   id: string;
   type: StockMovementType;
-  quantity: number;
-  previousStock: number;
-  newStock: number;
+  source: StockMovementSource;
+  quantity: DecimalString;
+  previousStock: DecimalString;
+  newStock: DecimalString;
   reason: string | null;
   inventoryItemId: string;
   maintenanceRecordId: string | null;
@@ -351,7 +365,7 @@ export interface InventoryCreateInput {
   partNumber?: string | null;
   description?: string | null;
   unit?: string;
-  minimumStock?: number;
+  minimumStock?: DecimalString;
   location?: string | null;
   supplierId?: string | null;
   facilityId: string;
@@ -362,7 +376,7 @@ interface InventoryMutableCatalogFields {
   partNumber: string | null;
   description: string | null;
   unit: string;
-  minimumStock: number;
+  minimumStock: DecimalString;
   location: string | null;
   supplierId: string | null;
 }
@@ -386,9 +400,9 @@ export interface InventoryApiResponse<T> {
 }
 
 export type InventoryAdjustmentCommand =
-  | { type: 'RESTOCK'; quantity: number; reason?: string; expectedVersion: number; idempotencyKey: string }
-  | { type: 'REMOVE'; quantity: number; reason: string; expectedVersion: number; idempotencyKey: string }
-  | { type: 'COUNT_CORRECTION'; newQuantity: number; reason: string; expectedVersion: number; idempotencyKey: string };
+  | { type: 'RESTOCK'; quantity: DecimalString; reason?: string; expectedVersion: number; idempotencyKey: string }
+  | { type: 'REMOVE'; quantity: DecimalString; reason: string; expectedVersion: number; idempotencyKey: string }
+  | { type: 'COUNT_CORRECTION'; newQuantity: DecimalString; reason: string; expectedVersion: number; idempotencyKey: string };
 
 export interface InventoryCapabilities {
   view: boolean;
@@ -405,8 +419,8 @@ export interface InventoryFacilityAssignmentInput {
 }
 
 export type InventoryCommandResult =
-  | { kind: 'ADJUSTMENT'; commandId: string; movementId: string; itemId: string; facilityId: string; previousStock: number; newStock: number; version: number; replayed: boolean }
-  | { kind: 'ASSIGN_FACILITY'; commandId: string; movementId: null; itemId: string; facilityId: string; previousStock: number; newStock: number; version: number; replayed: boolean };
+  | { kind: 'ADJUSTMENT'; commandId: string; movementId: string; itemId: string; facilityId: string; previousStock: DecimalString; newStock: DecimalString; version: number; replayed: boolean }
+  | { kind: 'ASSIGN_FACILITY'; commandId: string; movementId: null; itemId: string; facilityId: string; previousStock: DecimalString; newStock: DecimalString; version: number; replayed: boolean };
 
 // Supplier (tedarikçi)
 export interface Supplier extends BaseEntity {
@@ -421,7 +435,7 @@ export interface Supplier extends BaseEntity {
 // Bill of Material (Malzeme Listesi)
 export interface BillOfMaterial {
   id: string;
-  quantity: number;
+  quantity: DecimalString;
   notes?: string;
   partId: string;
   inventoryItemId: string;

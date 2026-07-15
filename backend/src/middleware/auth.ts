@@ -111,6 +111,8 @@ declare global {
                     canCreateRanks: boolean;
                 } | null;
                 companyId: string;
+                /** Hash of the authorization state carried by the JWT. */
+                authzVersion?: string;
             };
             adminUser?: {
                 id: string;

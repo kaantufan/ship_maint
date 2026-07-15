@@ -42,6 +42,9 @@ const MOCK_RESULT_ROW = {
 function buildMockPrisma(queryRawResults: unknown[][]) {
     let callIndex = 0;
     return {
+        facility: {
+            findFirst: vi.fn().mockResolvedValue({ id: 'facility-active' }),
+        },
         $queryRawUnsafe: vi.fn(async (..._args: unknown[]) => {
             return queryRawResults[callIndex++] ?? [];
         }),
@@ -160,6 +163,18 @@ describe('vectorSearch — tenant isolation (R5)', () => {
             const companyIdParamB = mockB.$queryRawUnsafe.mock.calls[0][1];
             expect(companyIdParamA).toBe(COMPANY_A);
             expect(companyIdParamB).toBe(COMPANY_B);
+        });
+
+        it('rejects an inactive facility before running vector SQL', async () => {
+            const mockPrisma = buildMockPrisma([[MOCK_RESULT_ROW]]);
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            await expect(searchSimilarDocuments(mockPrisma, {
+                queryEmbedding: MOCK_EMBEDDING_ARR,
+                companyId: COMPANY_A,
+                facilityId: 'facility-inactive',
+            })).rejects.toThrow('active facility');
+            expect(mockPrisma.$queryRawUnsafe).not.toHaveBeenCalled();
         });
 
         it('rejects a missing facility instead of running a tenant-wide query', async () => {

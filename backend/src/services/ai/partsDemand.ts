@@ -1,17 +1,19 @@
 import { getTenantPrisma } from '../../config/tenantPrisma';
+import { Prisma } from '@prisma/client';
 import logger from '../../config/logger';
 import {
   FacilityScopeError,
   resolveInventoryReaderScope,
   type FacilityScopeUser,
 } from '../facilityScopeService';
+import { decimalToString, type DecimalString } from '../../lib/decimalString';
 
 interface PartsDemandResult {
-  demandPerMonth: number;
-  safetyStock: number;
-  recommendedOrder: number;
+  demandPerMonth: DecimalString;
+  safetyStock: DecimalString;
+  recommendedOrder: DecimalString;
   confidence: number;
-  monthlyHistory: Array<{ month: string; quantity: number }>;
+  monthlyHistory: Array<{ month: string; quantity: DecimalString }>;
 }
 
 interface InsufficientDataResult {
@@ -60,11 +62,11 @@ export async function predictPartsDemand(
 
     // Fetch monthly outbound stock movements for the last 12 months
     const monthlyMovements = await db.$queryRaw<
-      Array<{ month: Date; quantity: number }>
+      Array<{ month: Date; quantity: Prisma.Decimal }>
     >`
       SELECT
         DATE_TRUNC('month', sm."createdAt") AS month,
-        SUM(ABS(sm.quantity))::float AS quantity
+        SUM(ABS(sm.quantity)) AS quantity
       FROM stock_movements sm
       JOIN inventory_items ii
         ON ii.id = sm."inventoryItemId"
@@ -95,40 +97,40 @@ export async function predictPartsDemand(
       };
     }
 
-    const quantities = monthlyMovements.map((r) => Number(r.quantity));
+    const quantities = monthlyMovements.map((r) => new Prisma.Decimal(r.quantity));
     const n = quantities.length;
 
     // Mean monthly consumption
-    const mean = quantities.reduce((sum, v) => sum + v, 0) / n;
+    const mean = quantities.reduce((sum, v) => sum.plus(v), new Prisma.Decimal(0)).div(n);
 
     // Standard deviation
-    const variance =
-      quantities.reduce((sum, v) => sum + (v - mean) ** 2, 0) / n;
-    const stdDev = Math.sqrt(variance);
+    const variance = quantities
+      .reduce((sum, v) => sum.plus(v.minus(mean).pow(2)), new Prisma.Decimal(0))
+      .div(n);
+    const stdDev = variance.sqrt();
 
     // Safety stock at 95% service level (z = 1.645)
-    const safetyStock = Math.ceil(1.645 * stdDev);
+    const safetyStock = new Prisma.Decimal('1.645').mul(stdDev).ceil();
 
     const currentStock = inventoryItem.currentStock;
 
     // Recommended order = expected demand + safety stock - current stock (min 0)
-    const recommendedOrder = Math.max(
-      0,
-      Math.ceil(mean + safetyStock - currentStock)
-    );
+    const recommendedOrder = mean.plus(safetyStock).minus(currentStock).greaterThan(0)
+      ? mean.plus(safetyStock).minus(currentStock).ceil()
+      : new Prisma.Decimal(0);
 
     // Build monthly history
     const monthlyHistory = monthlyMovements.map((r) => ({
       month: new Date(r.month).toISOString().slice(0, 7), // YYYY-MM
-      quantity: Number(r.quantity),
+      quantity: decimalToString(new Prisma.Decimal(r.quantity).toDecimalPlaces(3)),
     }));
 
     const confidence = Math.min(0.85, n / 12);
 
     return {
-      demandPerMonth: Math.round(mean * 100) / 100,
-      safetyStock,
-      recommendedOrder,
+      demandPerMonth: decimalToString(mean.toDecimalPlaces(3)),
+      safetyStock: decimalToString(safetyStock.toDecimalPlaces(3)),
+      recommendedOrder: decimalToString(recommendedOrder.toDecimalPlaces(3)),
       confidence: Math.round(confidence * 1000) / 1000,
       monthlyHistory,
     };

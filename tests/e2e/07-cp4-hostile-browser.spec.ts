@@ -1,0 +1,357 @@
+import AxeBuilder from '@axe-core/playwright';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { test, expect, login, type TestUser } from './fixtures';
+
+/**
+ * CP4-F hostile-browser release evidence.
+ *
+ * These flows are deliberately opt-in. They use only credentials and entity
+ * ids supplied by the disposable local environment; there is no fallback
+ * account, API token, route mock, or synthetic authentication state. A normal
+ * `npm run test:e2e` therefore remains safe when the local stack is stopped,
+ * while a release rehearsal can run the exact same browser flows with:
+ *
+ *   E2E_ENABLE_CP4_HOSTILE=1 npm run test:e2e -- tests/e2e/07-cp4-hostile-browser.spec.ts
+ *
+ * The test report records skipped/unverified paths explicitly when the opt-in
+ * variables or disposable fixtures are absent.
+ */
+
+const hostileEnabled = process.env.E2E_ENABLE_CP4_HOSTILE === '1';
+const adminUser = credentials('E2E_ADMIN_EMAIL', 'E2E_ADMIN_PASSWORD', 'ADMIN');
+const managerUser = credentials('E2E_MANAGER_EMAIL', 'E2E_MANAGER_PASSWORD', 'MANAGER');
+const requesterUser = credentials('E2E_REQUESTER_EMAIL', 'E2E_REQUESTER_PASSWORD', 'REQUESTER');
+const technicianUser = credentials('E2E_TECH_EMAIL', 'E2E_TECH_PASSWORD', 'TECHNICIAN');
+const deniedUser = credentials('E2E_CP4_DENIED_EMAIL', 'E2E_CP4_DENIED_PASSWORD', 'REQUESTER');
+
+function credentials(emailKey: string, passwordKey: string, role: TestUser['role']): TestUser | null {
+    const email = process.env[emailKey];
+    const password = process.env[passwordKey];
+    return email && password ? { email, password, role } : null;
+}
+
+function isSafeHostileBaseUrl(): boolean {
+    const rawBaseUrl = process.env.E2E_BASE_URL ?? 'http://localhost:5173';
+    try {
+        const url = new URL(rawBaseUrl);
+        return (
+            (url.protocol === 'http:' || url.protocol === 'https:')
+            && !url.username
+            && !url.password
+            && ['localhost', '127.0.0.1', '::1'].includes(url.hostname.toLowerCase())
+        );
+    } catch {
+        return false;
+    }
+}
+
+function requireHostileFixture(testInfo: { skip: (condition: boolean, description?: string) => void }, condition: boolean, message: string): void {
+    testInfo.skip(!hostileEnabled, 'CP4-F is opt-in; set E2E_ENABLE_CP4_HOSTILE=1 against a disposable local stack.');
+    testInfo.skip(
+        !isSafeHostileBaseUrl(),
+        'CP4-F refuses non-loopback E2E_BASE_URL values; use a disposable local frontend at localhost, 127.0.0.1, or ::1.',
+    );
+    testInfo.skip(!condition, message);
+}
+
+function artifactPath(name: string): string {
+    mkdirSync('output/playwright/cp4', { recursive: true });
+    return `output/playwright/cp4/${name}`;
+}
+
+async function scanA11y(page: import('@playwright/test').Page, name: string): Promise<void> {
+    const result = await new AxeBuilder({ page }).analyze();
+    writeFileSync(artifactPath(`${name}.axe.json`), JSON.stringify(result, null, 2));
+    await page.screenshot({ path: artifactPath(`${name}.png`), fullPage: true });
+
+    // No include/exclude/disableRules configuration is used: the complete
+    // document is scanned. A serious `incomplete` result is just as
+    // release-blocking as a reported violation because it means axe could not
+    // prove the WCAG rule for the rendered document.
+    expect(result.incomplete, JSON.stringify(result.incomplete, null, 2)).toEqual([]);
+    expect(result.violations, JSON.stringify(result.violations, null, 2)).toEqual([]);
+}
+
+async function dismissOnboardingTour(page: import('@playwright/test').Page): Promise<void> {
+    // The tour mounts asynchronously after the authenticated shell paint. The
+    // responsive and axe assertions must inspect the shell, never an overlay
+    // that intentionally dims and obscures it.
+    await page.waitForTimeout(750);
+    // react-joyride renders its portal as a dialog (not consistently an
+    // alertdialog) and the first welcome step exposes only the close icon and
+    // the primary Next button. Scope the probe to the portal so a normal
+    // page button can never be mistaken for the tour's dismiss action.
+    const portal = page.locator('#react-joyride-portal');
+    const tour = page.getByRole('alertdialog', { name: /welcome to neryth cmms/i }).first();
+    try {
+        // The portal is mounted after the authenticated shell, so a fixed
+        // sleep can race it. Wait for the semantic dialog itself instead of
+        // treating an empty portal container as proof that no tour exists.
+        await tour.waitFor({ state: 'visible', timeout: 4_000 });
+    } catch {
+        return;
+    }
+
+    const dismiss = tour.getByRole('button', { name: /skip tour|turu atla|turu geç|close|kapat/i }).first();
+    const portalButtons = portal.locator('button');
+    if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
+        await dismiss.click();
+    } else if (await portalButtons.count() > 0) {
+        // The initial welcome step has no translated skip label in some
+        // locales; Joyride's close icon is the first button in that portal.
+        await portalButtons.first().click();
+    } else {
+        // Escape is the documented Joyride close path and is also the safest
+        // fallback when the icon has no accessible name in a translated shell.
+        await page.keyboard.press('Escape');
+    }
+    await expect(tour).toBeHidden({ timeout: 3_000 });
+}
+
+async function selectFacility(page: import('@playwright/test').Page, facilityId: string): Promise<void> {
+    // A freshly seeded disposable account legitimately starts with the
+    // onboarding tour.  Dismiss that real modal before exercising the shell
+    // facility switcher; otherwise the overlay makes the button appear to be
+    // a product failure and races the switcher's first render.
+    await dismissOnboardingTour(page);
+    // The trigger's accessible name changes once a facility is selected (it
+    // becomes e.g. "CP4 Disabled SLA Site General"), so matching the
+    // stable listbox affordance is the semantic contract here.
+    const switcher = page.locator('button[aria-haspopup="listbox"]').first();
+    await expect(switcher).toBeVisible({ timeout: 10_000 });
+    // The shell replaces its trigger once the authoritative facility list is
+    // hydrated. Give React one paint after visibility so Playwright does not
+    // click the pre-hydration node that is about to be detached.
+    await page.waitForTimeout(200);
+    await switcher.click();
+    const option = page.locator(`[data-facility-id="${facilityId}"]`);
+    await expect(option).toBeVisible();
+    const alreadySelected = await option.getAttribute('aria-selected') === 'true';
+    const featureRequest = alreadySelected
+        ? null
+        : page.waitForRequest((request) => (
+            request.url().includes(`/api/facilities/${facilityId}/features`)
+            && request.headers()['x-facility-id'] === facilityId
+        ));
+    await option.click();
+    // The feature request is the authoritative post-switch signal. Do not
+    // inspect a legacy localStorage key here: principal-scoped storage is
+    // deliberately namespaced and the browser test must verify the network
+    // boundary rather than couple itself to persistence internals.
+    if (featureRequest) await featureRequest;
+}
+
+async function assertSemanticLinks(page: import('@playwright/test').Page): Promise<void> {
+    const links = await page.locator('a[href]').evaluateAll((elements) => elements.map((element) => ({
+        href: (element as HTMLAnchorElement).getAttribute('href'),
+        text: (
+            element.getAttribute('aria-label')
+            ?? element.getAttribute('title')
+            ?? element.textContent
+            ?? ''
+        ).trim(),
+    })));
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+        expect(link.href, `link has no href: ${link.text}`).toBeTruthy();
+        expect(link.href, `javascript link found: ${link.text}`).not.toMatch(/^javascript:/i);
+        expect(link.text, `empty link accessible name for ${link.href}`).not.toBe('');
+    }
+}
+
+test.describe('CP4-F hostile browser, authorization and accessibility', () => {
+    test.describe.configure({ mode: 'serial' });
+
+    test('manager reaches approval inbox from the notification bell and deep link', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_EXPECT_PENDING_APPROVALS === '1'), 'Requires manager credentials and a disposable pending approval fixture.');
+        await login(page, managerUser!);
+        await page.goto('/dashboard');
+        await dismissOnboardingTour(page);
+
+        const bell = page.getByRole('button', { name: /notifications|bildirim/i }).first();
+        await expect(bell).toBeVisible();
+        await bell.click();
+        const panel = page.getByRole('dialog', { name: /notifications|bildirim/i });
+        await expect(panel).toBeVisible();
+        const approvalLink = panel.getByRole('button', { name: /pending approvals|bekleyen onay/i });
+        await expect(approvalLink).toBeVisible();
+        await approvalLink.click();
+        await expect(page).toHaveURL(/\/material-requests\?view=pending-approvals/);
+        await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+    });
+
+    test('technician can submit a material request through the facility-scoped form', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(technicianUser && process.env.E2E_CP4_MATERIAL_CREATE === '1'), 'Requires technician credentials and an explicit disposable mutation fixture.');
+        await login(page, technicianUser!);
+        await page.goto('/material-requests');
+        await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        const createButton = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
+        await expect(createButton).toBeEnabled();
+        await createButton.click();
+        await page.getByLabel(/reason|gerekçe/i).fill(`CP4-F disposable request ${Date.now()}`);
+        const itemSelect = page.getByRole('combobox', { name: /inventory item|envanter kalemi/i });
+        await expect(itemSelect).toBeVisible();
+        await expect.poll(async () => itemSelect.locator('option').count()).toBeGreaterThan(1);
+        await itemSelect.selectOption({ index: 1 });
+        await page.getByRole('button', { name: /^add$|^ekle$/i }).click();
+        const submit = page.getByRole('button', { name: /^submit$|^gönder$/i });
+        await expect(submit).toBeEnabled();
+        const responsePromise = page.waitForResponse((response) => (
+            response.url().includes('/api/material-requests')
+            && response.request().method() === 'POST'
+        ));
+        await submit.click();
+        const response = await responsePromise;
+        expect(response.ok(), await response.text()).toBe(true);
+    });
+
+    test('requester cannot self-approve a material request', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(requesterUser && process.env.E2E_CP4_REQUEST_ID), 'Requires requester credentials and a disposable request id owned by that requester.');
+        await login(page, requesterUser!);
+        await page.goto(`/material-requests/${process.env.E2E_CP4_REQUEST_ID}`);
+        await expect(page.getByRole('heading')).toBeVisible();
+        await expect(page.getByRole('button', { name: /approve request|talebi onayla/i })).toHaveCount(0);
+        await expect(page.getByText(/no actions are available|hesabınız için işlem yok/i)).toBeVisible();
+    });
+
+    test('manager records a durable partial receipt with explicit stock mapping', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_PURCHASE_ORDER_ID), 'Requires manager credentials and a disposable SENT purchase order id.');
+        await login(page, managerUser!);
+        await page.goto(`/purchase-orders/${process.env.E2E_CP4_PURCHASE_ORDER_ID}`);
+        const receive = page.getByRole('button', { name: /receive|teslim al/i });
+        await expect(receive).toBeVisible();
+        await receive.click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toBeVisible();
+        const destination = dialog.getByRole('combobox').first();
+        await expect.poll(async () => destination.locator('option').count()).toBeGreaterThan(1);
+        await destination.selectOption({ index: 1 });
+        const quantity = dialog.locator('input[inputmode="decimal"]').first();
+        await quantity.fill(process.env.E2E_CP4_PARTIAL_RECEIPT_QUANTITY ?? '0.5');
+        const responsePromise = page.waitForResponse((response) => (
+            response.url().includes('/receive')
+            && response.request().method() === 'POST'
+        ));
+        await dialog.getByRole('button', { name: /confirm|onayla/i }).click();
+        const response = await responsePromise;
+        expect(response.ok(), await response.text()).toBe(true);
+        const idempotencyKey = response.request().headers()['idempotency-key'];
+        expect(idempotencyKey).toBeTruthy();
+        await page.reload();
+        await expect(page.getByText(/partially received|kısmi teslim/i)).toBeVisible();
+    });
+
+    test('capability direct denial stays on the route and facility switching re-scopes requests', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(deniedUser && process.env.E2E_CP4_SECOND_FACILITY_ID), 'Requires a deliberately under-privileged disposable user and a second assigned facility.');
+        await login(page, deniedUser!);
+        await page.goto('/access-management');
+        await expect(page.getByRole('alert')).toContainText(/forbidden|unauthorized|erişim|yetki/i);
+        await expect(page).toHaveURL(/\/access-management$/);
+        await page.goto('/dashboard');
+        await selectFacility(page, process.env.E2E_CP4_SECOND_FACILITY_ID!);
+        const inventoryRequest = page.waitForRequest((request) => (
+            request.url().includes('/api/inventory')
+            && request.headers()['x-facility-id'] === process.env.E2E_CP4_SECOND_FACILITY_ID
+        ));
+        await page.goto('/inventory');
+        await inventoryRequest;
+    });
+
+    test('SLA disabled/enabled facilities expose an explicit A/B contract', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_SLA_DISABLED_ID && process.env.E2E_CP4_SLA_ENABLED_ID), 'Requires manager credentials and two disposable facilities with SLA disabled/enabled.');
+        await login(page, managerUser!);
+        await page.goto('/dashboard');
+        await selectFacility(page, process.env.E2E_CP4_SLA_DISABLED_ID!);
+        await page.goto('/slas');
+        await expect(page.getByRole('button', { name: /new sla|yeni sla/i })).toHaveCount(0);
+        await expect(page.locator('[data-testid="sla-disabled-state"], [role="alert"]')).toBeVisible();
+
+        await page.goto('/dashboard');
+        await selectFacility(page, process.env.E2E_CP4_SLA_ENABLED_ID!);
+        await page.goto('/slas');
+        await expect(page.getByRole('heading', { name: /sla configurations|sla yapılandırmaları/i })).toBeVisible();
+        // MANAGER is a status/breach reader, not a tenant SLA configurator.
+        // The page must be reachable without PersonnelManagerRoute, while
+        // create/edit/setup affordances remain exact-ADMIN only.
+        await expect(page.getByTestId('sla-create-btn')).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /edit|düzenle/i })).toHaveCount(0);
+    });
+
+    test('offline mutation remains rejected and an injected Electron bridge is ignored', async ({ page, context }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(managerUser), 'Requires manager credentials for the online-to-offline browser transition.');
+        await page.addInitScript(() => {
+            (window as any).__cp4BridgeCalls = 0;
+            const fail = () => {
+                (window as any).__cp4BridgeCalls += 1;
+                throw new Error('bridge must not be called');
+            };
+            (window as any).electronAPI = {
+                isElectron: true,
+                db: {
+                    getAll: fail,
+                    getById: fail,
+                    insert: fail,
+                    update: fail,
+                    delete: fail,
+                    query: fail,
+                    count: fail,
+                },
+                sync: { addToQueue: fail },
+                generateId: fail,
+            };
+        });
+        await login(page, managerUser!);
+        await page.goto('/device-reset');
+        // Authenticated users must see the fail-closed alert; the redacted
+        // pre-auth inspection surface is intentionally unavailable after login.
+        await expect(page.getByRole('alert')).toContainText(/unavailable|only available|available before sign-in|kullanılamaz|oturum/i);
+        expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
+        await page.goto('/material-requests');
+        await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        await context.setOffline(true);
+        await expect(page.getByText(/offline|read.only|çevrimdışı|salt okunur/i)).toBeVisible();
+        const create = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
+        if (await create.count()) await expect(create).toBeDisabled();
+        expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
+    });
+
+    test('keyboard, semantic links, target sizes and reduced-motion contract hold across breakpoints', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(adminUser), 'Requires explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials.');
+        await login(page, adminUser!);
+        for (const width of [360, 390, 768, 1440]) {
+            await page.setViewportSize({ width, height: 900 });
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await page.goto('/dashboard');
+            await dismissOnboardingTour(page);
+            await expect(page.getByRole('main')).toBeVisible();
+            await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+            await assertSemanticLinks(page);
+            const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {
+                const rect = element.getBoundingClientRect();
+                return { width: rect.width, height: rect.height, label: element.getAttribute('aria-label') ?? element.textContent?.trim() };
+            }));
+            for (const button of buttons) {
+                expect(button.width, `button too narrow at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
+                expect(button.height, `button too short at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
+            }
+            expect(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
+            await scanA11y(page, `dashboard-${width}`);
+        }
+    });
+
+    test('notification dialog closes with Escape and preserves focus', async ({ page }, testInfo) => {
+        requireHostileFixture(testInfo, Boolean(adminUser), 'Requires explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials.');
+        await login(page, adminUser!);
+        await page.goto('/dashboard');
+        await dismissOnboardingTour(page);
+        const bell = page.getByRole('button', { name: /notifications|bildirim/i }).first();
+        await expect(bell).toBeVisible();
+        await expect(bell).toHaveAttribute('aria-expanded', 'false');
+        await bell.focus();
+        await bell.click();
+        await expect(page.getByRole('dialog', { name: /notifications|bildirim/i })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog', { name: /notifications|bildirim/i })).toBeHidden();
+        await expect(bell).toBeFocused();
+    });
+});

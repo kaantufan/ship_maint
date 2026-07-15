@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { createMockReq, createMockRes, createMockNext, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { buildFacility, buildPart, buildSystem, buildMaintenanceRecord } from '../__tests__/helpers/factories';
 
@@ -137,6 +137,7 @@ import facilitiesRouter from './facilities';
 import dashboardRouter from './dashboard';
 import suppliersRouter from './suppliers';
 import notificationsRouter from './notifications';
+import { CAPABILITY_KEYS } from '../services/capabilityService';
 
 // ─── Utility to extract the final route handler from Express Router stack ───
 
@@ -146,6 +147,15 @@ function getRouteHandler(router: any, method: string, path: string) {
             const stack = layer.route.stack;
             // The actual handler is the last middleware in the stack
             return stack[stack.length - 1].handle;
+        }
+    }
+    throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+}
+
+function getRouteStack(router: any, method: string, path: string) {
+    for (const layer of router.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack.map((entry: any) => entry.handle);
         }
     }
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
@@ -209,6 +219,210 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Facilities Routes', () => {
+    describe('GET /:id/features', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'get', '/:id/features');
+
+        it('returns actor-specific capabilities with the authorization epoch', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({
+                id: 'fac-1',
+                sector: 'MARITIME',
+                name: 'Vessel A',
+                slaEnabled: true,
+            });
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-a' },
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.authzEpoch).toBe('epoch-a');
+            expect(res.body.data.capabilities[CAPABILITY_KEYS.SLA_READ]).toBe(true);
+            expect(res.body.data.capabilities[CAPABILITY_KEYS.CERTIFICATES_READ]).toBe(true);
+            expect(res.body.data.capabilities[CAPABILITY_KEYS.TENANT_ACCESS_MANAGE]).toBe(true);
+        });
+
+        it('does not expose another assigned facility to a personnel actor', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({
+                id: 'fac-2',
+                sector: 'DEFAULT',
+                name: 'Facility B',
+                slaEnabled: true,
+            });
+            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: { ...createMockPersonnel(), authzVersion: 'epoch-b' },
+                params: { id: 'fac-2' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toEqual({
+                code: 'FACILITY_ACCESS_DENIED',
+                message: 'No access to this facility',
+            });
+            expect(res.body.data).toBeUndefined();
+        });
+
+        it('returns the canonical error envelope when the facility does not exist', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-missing' },
+                params: { id: 'missing-facility' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+        });
+
+        it('fails closed for inactive facilities before assignment/capability discovery', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-inactive' },
+                params: { id: 'inactive-facility' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+            expect(mockPrisma.facilityAssignment.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ isActive: true, deletedAt: null }),
+            }));
+        });
+
+        it('returns the canonical error envelope when capability lookup fails', async () => {
+            mockPrisma.facility.findFirst.mockRejectedValue(new Error('database unavailable'));
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-error' },
+                params: { id: 'facility-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FACILITY_FEATURES_FETCH_FAILED',
+                    message: 'Failed to fetch facility features',
+                },
+            });
+        });
+    });
+
+    describe('PATCH /:id/modules/sla', () => {
+        const stack = getRouteStack(facilitiesRouter, 'patch', '/:id/modules/sla');
+        const configureGuard = stack[1];
+        const handler = stack[2];
+
+        it('denies SUPER_ADMIN because SLA configuration is an exact ADMIN capability', async () => {
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'SUPER_ADMIN' },
+                params: { id: 'fac-1' },
+                body: { enabled: true },
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            configureGuard(req, res, next);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'INSUFFICIENT_CAPABILITY',
+                    message: 'SLA configuration capability is not available for this user',
+                },
+            });
+            expect(next).not.toHaveBeenCalled();
+            expect(mockPrisma.facility.findFirst).not.toHaveBeenCalled();
+        });
+
+        it('allows only ADMIN and scopes the mutation to the active tenant facility', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({ id: 'fac-1' });
+            mockPrisma.facility.updateMany.mockResolvedValue({ count: 1 });
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', companyId: 'company-1' },
+                params: { id: 'fac-1' },
+                body: { enabled: true },
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            configureGuard(req, res, next);
+            expect(next).toHaveBeenCalledOnce();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                data: { id: 'fac-1', slaEnabled: true },
+            });
+            expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith({
+                where: {
+                    id: 'fac-1',
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
+                select: { id: true },
+            });
+            expect(mockPrisma.facility.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'fac-1',
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
+                data: { slaEnabled: true },
+            });
+        });
+
+        it('does not toggle an inactive facility even for ADMIN', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN' },
+                params: { id: 'inactive-facility' },
+                body: { enabled: true },
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            configureGuard(req, res, next);
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+            expect(mockPrisma.facility.updateMany).not.toHaveBeenCalled();
+        });
+    });
+
     // ── GET / ───────────────────────────────────────────────────────────
     describe('GET /', () => {
         const handler = getRouteHandler(facilitiesRouter, 'get', '/');
@@ -229,7 +443,7 @@ describe('Facilities Routes', () => {
             expect(res.body.data).toHaveLength(2);
             expect(mockPrisma.facility.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null },
+                    where: { deletedAt: null, isActive: true },
                     orderBy: { name: 'asc' }})
             );
         });
@@ -248,6 +462,7 @@ describe('Facilities Routes', () => {
                 expect.objectContaining({
                     where: {
                         deletedAt: null,
+                        isActive: true,
                         assignments: { some: { userId: personnel.id } }}})
             );
         });
@@ -1665,7 +1880,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid notification type');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'INVALID_NOTIFICATION_TYPE',
+                    message: 'Invalid notification type',
+                },
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1680,7 +1901,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch notifications');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATIONS_FETCH_FAILED',
+                    message: 'Failed to fetch notifications',
+                },
+            });
         });
     });
 
@@ -1700,7 +1927,7 @@ describe('Notifications Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.count).toBe(7);
             expect(mockPrisma.notification.count).toHaveBeenCalledWith({
-                where: { userId: user.id, isRead: false }});
+                where: { userId: user.id, companyId: user.companyId, isRead: false }});
         });
 
         it('returns 500 on error', async () => {
@@ -1712,7 +1939,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to get unread count');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATIONS_UNREAD_COUNT_FAILED',
+                    message: 'Failed to get unread count',
+                },
+            });
         });
     });
 
@@ -1755,7 +1988,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 404 when notification belongs to a different user', async () => {
@@ -1771,7 +2010,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1787,7 +2032,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update notification');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_UPDATE_FAILED',
+                    message: 'Failed to update notification',
+                },
+            });
         });
     });
 
@@ -1807,7 +2058,7 @@ describe('Notifications Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.message).toBe('All notifications marked as read');
             expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
-                where: { userId: user.id, isRead: false },
+                where: { userId: user.id, companyId: user.companyId, isRead: false },
                 data: { isRead: true }});
         });
 
@@ -1831,7 +2082,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update notifications');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATIONS_UPDATE_FAILED',
+                    message: 'Failed to update notifications',
+                },
+            });
         });
     });
 
@@ -1872,7 +2129,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 404 when trying to delete another user notification', async () => {
@@ -1887,7 +2150,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1903,8 +2172,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete notification');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_DELETE_FAILED',
+                    message: 'Failed to delete notification',
+                },
+            });
         });
     });
 });

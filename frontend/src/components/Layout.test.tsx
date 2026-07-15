@@ -13,9 +13,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useAuthStore } from '../store/authStore';
+import { useAuthStore, type User } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { authAPI } from '../services/api';
+import {
+    clearInventoryCommandRegistry,
+    findInventoryCommand,
+    getInventoryCommand,
+} from '../services/inventoryCommandRegistry';
 import Layout from './Layout';
+import { parseQuantityDecimalString } from '../lib/decimalString';
 
 // ─── Stub every complex dependency ───────────────────────────────────────────
 
@@ -161,18 +168,33 @@ vi.mock('../utils/pwa', () => ({
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const makeUser = (role: string) => ({
+const makeUser = (role: string): User => ({
     id: 'u-1',
     email: 'test@neryth.com',
     name: 'Test User',
     role: role as any,
     companyId: 'c-1',
     companyName: 'Neryth Co',
+    // The shell now consumes server-authoritative capabilities. Keep this
+    // isolated fixture explicit instead of relying on role mirrors.
+    capabilities: role === 'VIEWER'
+        ? { 'reports.read': true, 'procurement.read': true }
+        : role === 'ADMIN' || role === 'SUPER_ADMIN'
+            ? {
+                'settings.manage': true,
+                'reports.read': true,
+                'procurement.read': true,
+                'facilities.read': true,
+                'suppliers.read': true,
+                'manuals.read': true,
+                'personnel.operational.manage': true,
+            }
+            : {},
 });
 
-function renderLayout(role: string) {
+function renderLayout(role: string, user = makeUser(role)) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    useAuthStore.setState({ token: 'tok', user: makeUser(role), isAuthenticated: true, refreshToken: null });
+    useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
     return render(
@@ -205,7 +227,15 @@ function mockViewport(isDesktop: boolean) {
 
 beforeEach(() => {
     mockViewport(true);
-    useAuthStore.setState({ token: null, user: null, isAuthenticated: false, refreshToken: null });
+    vi.mocked(authAPI.me).mockResolvedValue({ data: { company: null } } as never);
+    clearInventoryCommandRegistry();
+    useAuthStore.setState({
+        token: null,
+        user: null,
+        isAuthenticated: false,
+        refreshToken: null,
+        sessionEpoch: 0,
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -235,6 +265,7 @@ describe('Layout — mobile sidebar focus management', () => {
         const drawer = document.querySelector('#primary-navigation-drawer') as HTMLElement;
         const closeButton = screen.getByRole('button', { name: 'common.close' });
         await waitFor(() => expect(document.activeElement).toBe(closeButton));
+        expect(closeButton).toHaveClass('min-h-11', 'min-w-11');
         expect(drawer.hasAttribute('inert')).toBe(false);
         expect(drawer.getAttribute('aria-hidden')).toBe('false');
         expect(screen.getByRole('button', { name: 'nav.operations' }).getAttribute('aria-expanded')).toBe('true');
@@ -297,6 +328,34 @@ describe('Layout — user name display', () => {
         // and the top-bar profile (line 511). queryAllByText finds any occurrence.
         const els = screen.queryAllByText('Test User');
         expect(els.length).toBeGreaterThan(0);
+    });
+});
+
+describe('Layout — same-principal auth hydration', () => {
+    it('keeps unresolved inventory recovery when /auth/me adds authorization scope', async () => {
+        const user = makeUser('ADMIN');
+        const principal = `${user.companyId}:${user.id}`;
+        const command = getInventoryCommand(
+            principal,
+            'adjustment',
+            'part-1',
+            { type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Issued to WO-7', expectedVersion: 3 },
+        );
+        vi.mocked(authAPI.me).mockResolvedValue({
+            data: {
+                ...user,
+                company: { name: user.companyName, terminology: null },
+                facilityAssignments: [{ facilityId: 'facility-a' }],
+                partAssignments: [{ partId: 'part-a' }],
+            },
+        } as never);
+
+        renderLayout('ADMIN', user);
+
+        await waitFor(() => expect(useAuthStore.getState().user?.facilityAssignments)
+            .toEqual([{ facilityId: 'facility-a' }]));
+        expect(findInventoryCommand(principal, 'adjustment', 'part-1')).toEqual(command);
+        expect(useAuthStore.getState().sessionEpoch).toBe(1);
     });
 });
 

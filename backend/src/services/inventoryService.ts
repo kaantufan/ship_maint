@@ -5,31 +5,42 @@ import {
     LogAction,
     NotificationType,
     Prisma,
+    StockMovementSource,
     StockMovementType,
     UserRole,
 } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { getAccessibleFacilityIds, isTenantAdmin, type FacilityScopeUser } from './facilityScopeService';
+import {
+    decimalReadToPrisma,
+    decimalToString,
+    parseQuantityDecimalString,
+    parseStockDecimalString,
+    toPrismaDecimal,
+    type DecimalString,
+} from '../lib/decimalString';
 
 const INT_MAX = 2_147_483_647;
+const DECIMAL_MAX = new Prisma.Decimal('999999999999999.999');
+type DecimalInput = DecimalString | number;
 
 export type InventoryAdjustmentCommand =
-    | { type: 'RESTOCK'; quantity: number; reason?: string; expectedVersion: number; idempotencyKey: string }
-    | { type: 'REMOVE'; quantity: number; reason: string; expectedVersion: number; idempotencyKey: string }
-    | { type: 'COUNT_CORRECTION'; newQuantity: number; reason: string; expectedVersion: number; idempotencyKey: string };
+    | { type: 'RESTOCK'; quantity: DecimalInput; reason?: string; expectedVersion: number; idempotencyKey: string }
+    | { type: 'REMOVE'; quantity: DecimalInput; reason: string; expectedVersion: number; idempotencyKey: string }
+    | { type: 'COUNT_CORRECTION'; newQuantity: DecimalInput; reason: string; expectedVersion: number; idempotencyKey: string };
 
 export type InventoryCommandResult =
-    | { kind: 'ADJUSTMENT'; commandId: string; movementId: string; itemId: string; facilityId: string; previousStock: number; newStock: number; version: number; replayed: boolean }
-    | { kind: 'ASSIGN_FACILITY'; commandId: string; movementId: null; itemId: string; facilityId: string; previousStock: number; newStock: number; version: number; replayed: boolean };
+    | { kind: 'ADJUSTMENT'; commandId: string; movementId: string; itemId: string; facilityId: string; previousStock: DecimalString; newStock: DecimalString; version: number; replayed: boolean }
+    | { kind: 'ASSIGN_FACILITY'; commandId: string; movementId: null; itemId: string; facilityId: string; previousStock: DecimalString; newStock: DecimalString; version: number; replayed: boolean };
 
 export interface InventoryActor extends FacilityScopeUser { name: string }
 export interface CreateInventoryItemInput {
     name: string; partNumber?: string | null; description?: string | null; unit?: string;
-    minimumStock?: number; location?: string | null; supplierId?: string | null; facilityId: string;
+    minimumStock?: DecimalInput; location?: string | null; supplierId?: string | null; facilityId: string;
 }
 export interface UpdateInventoryItemInput {
     name?: string; partNumber?: string | null; description?: string | null; unit?: string;
-    minimumStock?: number; location?: string | null; supplierId?: string | null; expectedVersion: number;
+    minimumStock?: DecimalInput; location?: string | null; supplierId?: string | null; expectedVersion: number;
 }
 export interface AssignInventoryFacilityInput {
     facilityId: string; expectedVersion: number; idempotencyKey: string; reason: string;
@@ -50,19 +61,34 @@ export interface LinkedStockDeltaInput {
     facilityId: string;
     itemId: string;
     direction: 'IN' | 'OUT';
-    quantity: number;
+    quantity: DecimalInput;
     expectedVersion: number;
     actor: { id: string; name: string };
     reason: string;
     parent: LinkedStockParent;
+    /** Persisted command that owns this immutable ledger row. */
+    inventoryCommandId?: string;
+    procurementCommandId?: string;
 }
 
 export interface LinkedStockDeltaResult {
+    /** Canonical immutable movement projection used by work-order commands. */
+    id: string;
+    type: StockMovementType;
+    quantity: DecimalString;
+    reason: string;
+    inventoryItemId: string;
+    inventoryCommandId: string | null;
+    workOrderId: string | null;
+    maintenanceRecordId: string | null;
+    performedById: string;
+    performedByNameSnapshot: string;
+    companyId: string;
     movementId: string;
     itemId: string;
     facilityId: string;
-    previousStock: number;
-    newStock: number;
+    previousStock: DecimalString;
+    newStock: DecimalString;
     version: number;
 }
 
@@ -90,7 +116,9 @@ function validateLinkedStockDelta(input: LinkedStockDeltaInput): void {
     if (!['IN', 'OUT'].includes(input.direction)) {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement direction is invalid');
     }
-    if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > INT_MAX) {
+    try {
+        parseQuantityDecimalString(input.quantity);
+    } catch {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory quantity is out of range');
     }
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || input.expectedVersion > INT_MAX) {
@@ -136,6 +164,26 @@ export async function applyLinkedStockDelta(
 ): Promise<LinkedStockDeltaResult> {
     validateLinkedStockDelta(input);
 
+    if (input.inventoryCommandId) {
+        const command = await tx.inventoryCommand.findFirst({
+            where: {
+                id: input.inventoryCommandId,
+                status: InventoryCommandStatus.PENDING,
+                ...(input.parent.workOrderId ? { workOrderId: input.parent.workOrderId } : {}),
+            },
+            select: { id: true, companyId: true, kind: true, workOrderFacilityId: true },
+        });
+        if (!command) {
+            throw new InventoryServiceError(409, 'INVENTORY_COMMAND_CONTEXT_INVALID', 'Inventory command does not belong to this movement');
+        }
+        if (command.companyId !== input.companyId) {
+            fail(409, 'INVENTORY_COMMAND_CONTEXT_INVALID', 'Inventory command does not belong to this tenant');
+        }
+        if (input.parent.workOrderId && command.workOrderFacilityId !== input.facilityId) {
+            fail(409, 'INVENTORY_COMMAND_CONTEXT_INVALID', 'Inventory command facility does not match this movement');
+        }
+    }
+
     const select = {
         id: true, currentStock: true, version: true, facilityId: true,
     } as const;
@@ -149,10 +197,12 @@ export async function applyLinkedStockDelta(
     if (current.version !== input.expectedVersion || current.version === INT_MAX) {
         fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
     }
-    if (input.direction === 'OUT' && current.currentStock < input.quantity) {
+    const quantity = toPrismaDecimal(parseQuantityDecimalString(input.quantity));
+    const currentStock = decimalReadToPrisma(current.currentStock);
+    if (input.direction === 'OUT' && currentStock.lessThan(quantity)) {
         fail(409, 'INSUFFICIENT_STOCK', 'Insufficient stock');
     }
-    if (input.direction === 'IN' && current.currentStock > INT_MAX - input.quantity) {
+    if (input.direction === 'IN' && currentStock.plus(quantity).greaterThan(DECIMAL_MAX)) {
         fail(409, 'INVENTORY_STOCK_OVERFLOW', 'Resulting stock exceeds the supported range');
     }
 
@@ -160,15 +210,15 @@ export async function applyLinkedStockDelta(
         ...linkedItemWhere(input),
         version: { equals: input.expectedVersion, lt: INT_MAX },
         currentStock: input.direction === 'OUT'
-            ? { gte: input.quantity }
-            : { lte: INT_MAX - input.quantity },
+            ? { gte: quantity }
+            : { lte: DECIMAL_MAX.minus(quantity) },
     };
     const updated = await tx.inventoryItem.updateMany({
         where,
         data: {
             currentStock: input.direction === 'OUT'
-                ? { decrement: input.quantity }
-                : { increment: input.quantity },
+                ? { decrement: quantity }
+                : { increment: quantity },
             version: { increment: 1 },
         },
     });
@@ -183,18 +233,19 @@ export async function applyLinkedStockDelta(
         if (latest.version !== input.expectedVersion || latest.version === INT_MAX) {
             fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
         }
-        if (input.direction === 'OUT' && latest.currentStock < input.quantity) {
+        const latestStock = decimalReadToPrisma(latest.currentStock);
+        if (input.direction === 'OUT' && latestStock.lessThan(quantity)) {
             fail(409, 'INSUFFICIENT_STOCK', 'Insufficient stock');
         }
-        if (input.direction === 'IN' && latest.currentStock > INT_MAX - input.quantity) {
+        if (input.direction === 'IN' && latestStock.plus(quantity).greaterThan(DECIMAL_MAX)) {
             fail(409, 'INVENTORY_STOCK_OVERFLOW', 'Resulting stock exceeds the supported range');
         }
         fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
     }
 
     const newStock = input.direction === 'OUT'
-        ? current.currentStock - input.quantity
-        : current.currentStock + input.quantity;
+        ? currentStock.minus(quantity)
+        : currentStock.plus(quantity);
     const persistedReason = 'purchaseOrderItemId' in input.parent
         ? `PO_RECEIPT purchaseOrderId=${input.parent.purchaseOrderId} purchaseOrderItemId=${input.parent.purchaseOrderItemId} ${input.reason.trim()}`
         : input.reason.trim();
@@ -204,26 +255,55 @@ export async function applyLinkedStockDelta(
     const movement = await tx.stockMovement.create({
         data: {
             type: input.direction === 'OUT' ? StockMovementType.OUT : StockMovementType.IN,
-            quantity: input.quantity,
-            previousStock: current.currentStock,
+            source: input.parent.workOrderId
+                ? (input.direction === 'OUT' ? StockMovementSource.WORK_ORDER_USE : StockMovementSource.WORK_ORDER_RETURN)
+                : input.parent.purchaseOrderId
+                    ? StockMovementSource.PURCHASE_RECEIPT
+                    : input.parent.maintenanceRecordId
+                        ? StockMovementSource.LEGACY_MAINTENANCE_BOM
+                        : StockMovementSource.ADJUSTMENT,
+            quantity,
+            previousStock: currentStock,
             newStock,
             reason: persistedReason,
             inventoryItemId: input.itemId,
             facilityId: input.facilityId,
             maintenanceRecordId: input.parent.maintenanceRecordId,
             workOrderId: input.parent.workOrderId,
+            inventoryCommandId: input.inventoryCommandId,
+            procurementCommandId: input.procurementCommandId,
             performedById: input.actor.id,
             performedByNameSnapshot: input.actor.name.trim(),
             companyId: input.companyId,
         },
     });
 
+    // Keep the service result compatible with the older inventory callers
+    // (`movementId`, `itemId`, and `version`) while also returning the exact
+    // immutable projection persisted in stock_movements.  Work-order command
+    // guards compare this projection with the canonical row at completion;
+    // returning only a delta summary would make a valid command unverifiable.
+    const canonicalMovement = {
+        id: movement.id as string,
+        type: input.direction === 'OUT' ? StockMovementType.OUT : StockMovementType.IN,
+        quantity: decimalToString(quantity),
+        reason: persistedReason,
+        inventoryItemId: input.itemId,
+        inventoryCommandId: input.inventoryCommandId ?? null,
+        workOrderId: input.parent.workOrderId ?? null,
+        maintenanceRecordId: input.parent.maintenanceRecordId ?? null,
+        performedById: input.actor.id,
+        performedByNameSnapshot: input.actor.name.trim(),
+        companyId: input.companyId,
+    } as const;
+
     return {
+        ...canonicalMovement,
         movementId: movement.id,
         itemId: input.itemId,
         facilityId: input.facilityId,
-        previousStock: current.currentStock,
-        newStock,
+        previousStock: decimalToString(currentStock),
+        newStock: decimalToString(newStock),
         version: input.expectedVersion + 1,
     };
 }
@@ -285,10 +365,13 @@ function validateCatalogInput(input: CreateInventoryItemInput | UpdateInventoryI
     assertCatalogString(input.description, 'description', 1000, { nullable: true });
     assertCatalogString(input.unit, 'unit', 50, { nonEmpty: true });
     assertCatalogString(input.location, 'location', 255, { nullable: true });
-    if (input.minimumStock !== undefined && (
-        typeof input.minimumStock !== 'number' || !Number.isSafeInteger(input.minimumStock)
-        || input.minimumStock < 0 || input.minimumStock > INT_MAX
-    )) fail(400, 'INVALID_INVENTORY_COMMAND', 'minimumStock is out of range');
+    if (input.minimumStock !== undefined) {
+        try {
+            parseStockDecimalString(input.minimumStock);
+        } catch {
+            fail(400, 'INVALID_INVENTORY_COMMAND', 'minimumStock is out of range');
+        }
+    }
 }
 
 async function validateSupplier(tx: any, supplierId: string | null | undefined) {
@@ -308,6 +391,14 @@ async function requireActiveFacility(tx: any, facilityId: string) {
         select: { id: true },
     });
     if (!facility) fail(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility');
+}
+
+function canonicalMinimumStock(value: DecimalInput | undefined): DecimalString {
+    try {
+        return parseStockDecimalString(value === undefined ? '0' : value);
+    } catch {
+        return fail(400, 'INVALID_INVENTORY_COMMAND', 'minimumStock is out of range');
+    }
 }
 
 async function findAuthorizedOperationalItem(db: TenantPrismaClient, itemId: string, actor: FacilityScopeUser) {
@@ -366,6 +457,17 @@ function mappingPayload(actor: InventoryActor, itemId: string, input: AssignInve
     };
 }
 
+function normalizeLegacyDecimal(value: unknown): DecimalString | null {
+    try {
+        if (typeof value !== 'number' && typeof value !== 'string') return null;
+        const decimal = new Prisma.Decimal(value);
+        if (!decimal.isFinite() || decimal.isNegative() || decimal.decimalPlaces() > 3 || decimal.greaterThan(DECIMAL_MAX)) return null;
+        return decimalToString(decimal);
+    } catch {
+        return null;
+    }
+}
+
 function replayCompleted(
     command: any,
     actor: InventoryActor,
@@ -383,19 +485,20 @@ function replayCompleted(
     const movementValid = expected.kind === 'ADJUSTMENT'
         ? typeof result?.movementId === 'string' && result.movementId.length > 0
         : result?.movementId === null;
+    const previousStock = normalizeLegacyDecimal(result?.previousStock);
+    const newStock = normalizeLegacyDecimal(result?.newStock);
     const contextValid = typeof command.id === 'string' && command.kind === expected.commandKind
         && result?.kind === expected.kind && result?.commandId === command.id
         && result?.itemId === expected.itemId && result?.facilityId === expected.facilityId
         && movementValid && result?.replayed === false
-        && Number.isSafeInteger(result?.previousStock) && result.previousStock >= 0 && result.previousStock <= INT_MAX
-        && Number.isSafeInteger(result?.newStock) && result.newStock >= 0 && result.newStock <= INT_MAX
+        && previousStock !== null && newStock !== null
         && Number.isSafeInteger(result?.version) && result.version >= 1 && result.version <= INT_MAX;
     const mappingContextValid = expected.kind !== 'ASSIGN_FACILITY'
         || (command.mappingItemId === expected.itemId && command.mappingFacilityId === expected.facilityId);
     if (!validObject || !contextValid || !mappingContextValid) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Stored idempotency result failed integrity validation');
     }
-    return { ...result, replayed: true } as InventoryCommandResult;
+    return { ...result, previousStock, newStock, replayed: true } as InventoryCommandResult;
 }
 
 export async function createInventoryItem(db: TenantPrismaClient, input: CreateInventoryItemInput, actor: InventoryActor) {
@@ -410,8 +513,8 @@ export async function createInventoryItem(db: TenantPrismaClient, input: CreateI
             const item = await tx.inventoryItem.create({
                 data: {
                     name: input.name.trim(), partNumber: normalizePartNumber(input.partNumber),
-                    description: input.description, unit: input.unit?.trim() || 'adet', currentStock: 0,
-                    minimumStock: input.minimumStock ?? 0, location: input.location,
+                    description: input.description, unit: input.unit?.trim() || 'adet', currentStock: new Prisma.Decimal(0),
+                    minimumStock: toPrismaDecimal(canonicalMinimumStock(input.minimumStock)), location: input.location,
                     supplierId: supplier?.id ?? null, supplierNameSnapshot: supplier?.name ?? null,
                     facilityId: input.facilityId, companyId: actor.companyId,
                 },
@@ -509,9 +612,15 @@ export async function recordInventoryAdjustment(
         fail(400, 'INVALID_INVENTORY_COMMAND', 'reason is invalid');
     }
     const amount = input.type === 'COUNT_CORRECTION' ? input.newQuantity : input.quantity;
-    if (!Number.isSafeInteger(amount) || amount < (input.type === 'COUNT_CORRECTION' ? 0 : 1) || amount > INT_MAX) {
+    let canonicalAmount: DecimalString = '0' as DecimalString;
+    try {
+        canonicalAmount = input.type === 'COUNT_CORRECTION'
+            ? parseStockDecimalString(amount)
+            : parseQuantityDecimalString(amount);
+    } catch {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory quantity is out of range');
     }
+    const amountDecimal = toPrismaDecimal(canonicalAmount);
     const authorized = await findAuthorizedOperationalItem(db, itemId, actor);
     const idempotencyKey = input.idempotencyKey.toLowerCase();
     const normalized = commandPayload(actor, itemId, input);
@@ -525,12 +634,12 @@ export async function recordInventoryAdjustment(
     }
     if (authorized.version === INT_MAX) fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory item version is exhausted');
     const newStock = input.type === 'COUNT_CORRECTION'
-        ? input.newQuantity
-        : input.type === 'RESTOCK' ? authorized.currentStock + input.quantity : authorized.currentStock - input.quantity;
-    if (!Number.isSafeInteger(newStock) || newStock < 0 || newStock > INT_MAX) {
+        ? amountDecimal
+        : input.type === 'RESTOCK' ? authorized.currentStock.plus(amountDecimal) : authorized.currentStock.minus(amountDecimal);
+    if (newStock.lessThan(0) || newStock.greaterThan(DECIMAL_MAX)) {
         fail(input.type === 'REMOVE' ? 409 : 400, input.type === 'REMOVE' ? 'INSUFFICIENT_STOCK' : 'INVALID_INVENTORY_COMMAND', 'Resulting stock is out of range');
     }
-    if (input.type === 'COUNT_CORRECTION' && newStock === authorized.currentStock) {
+    if (input.type === 'COUNT_CORRECTION' && newStock.equals(authorized.currentStock)) {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Count correction must change stock');
     }
     try {
@@ -547,27 +656,28 @@ export async function recordInventoryAdjustment(
                     actorNameSnapshot: actor.name, companyId: actor.companyId,
                 },
             });
-            const txNewStock = input.type === 'COUNT_CORRECTION' ? input.newQuantity
-                : input.type === 'RESTOCK' ? current.currentStock + input.quantity : current.currentStock - input.quantity;
-            if (input.type === 'COUNT_CORRECTION' && txNewStock === current.currentStock) fail(400, 'INVALID_INVENTORY_COMMAND', 'Count correction must change stock');
+            const txNewStock = input.type === 'COUNT_CORRECTION' ? amountDecimal
+                : input.type === 'RESTOCK' ? current.currentStock.plus(amountDecimal) : current.currentStock.minus(amountDecimal);
+            if (input.type === 'COUNT_CORRECTION' && txNewStock.equals(current.currentStock)) fail(400, 'INVALID_INVENTORY_COMMAND', 'Count correction must change stock');
             const where: any = {
                 id: itemId, facilityId: current.facilityId, deletedAt: null,
                 version: { equals: input.expectedVersion, lt: INT_MAX },
             };
-            if (input.type === 'REMOVE') where.currentStock = { gte: input.quantity };
-            if (input.type === 'RESTOCK') where.currentStock = { lte: INT_MAX - input.quantity };
+            if (input.type === 'REMOVE') where.currentStock = { gte: amountDecimal };
+            if (input.type === 'RESTOCK') where.currentStock = { lte: DECIMAL_MAX.minus(amountDecimal) };
             const updated = await tx.inventoryItem.updateMany({
                 where, data: { currentStock: txNewStock, version: { increment: 1 } },
             });
             if (updated.count !== 1) {
-                if (input.type === 'REMOVE' && current.currentStock < input.quantity) fail(409, 'INSUFFICIENT_STOCK', 'Insufficient stock');
+                if (input.type === 'REMOVE' && current.currentStock.lessThan(amountDecimal)) fail(409, 'INSUFFICIENT_STOCK', 'Insufficient stock');
                 fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
             }
-            const delta = txNewStock - current.currentStock;
+            const delta = txNewStock.minus(current.currentStock);
             const movement = await tx.stockMovement.create({
                 data: {
                     type: input.type === 'RESTOCK' ? StockMovementType.IN : input.type === 'REMOVE' ? StockMovementType.OUT : StockMovementType.ADJUSTMENT,
-                    quantity: input.type === 'COUNT_CORRECTION' ? delta : input.quantity,
+                    source: StockMovementSource.ADJUSTMENT,
+                    quantity: input.type === 'COUNT_CORRECTION' ? delta : amountDecimal,
                     previousStock: current.currentStock, newStock: txNewStock, reason: normalizeReason(input.reason),
                     inventoryItemId: itemId, facilityId: current.facilityId, inventoryCommandId: command.id,
                     performedById: actor.id, performedByNameSnapshot: actor.name, companyId: actor.companyId,
@@ -581,7 +691,7 @@ export async function recordInventoryAdjustment(
                     userId: actor.id, userNameSnapshot: actor.name, companyId: actor.companyId,
                 },
             });
-            if (current.currentStock > current.minimumStock && txNewStock <= current.minimumStock) {
+            if (current.currentStock.greaterThan(current.minimumStock) && txNewStock.lessThanOrEqualTo(current.minimumStock)) {
                 const admins = await tx.user.findMany({
                     where: { role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] }, isActive: true, deletedAt: null }, select: { id: true },
                 });
@@ -596,7 +706,7 @@ export async function recordInventoryAdjustment(
             }
             const result: InventoryCommandResult = {
                 kind: 'ADJUSTMENT', commandId: command.id, movementId: movement.id, itemId,
-                facilityId: current.facilityId, previousStock: current.currentStock, newStock: txNewStock,
+                facilityId: current.facilityId, previousStock: decimalToString(current.currentStock), newStock: decimalToString(txNewStock),
                 version: input.expectedVersion + 1, replayed: false,
             };
             await tx.inventoryCommand.update({
@@ -680,7 +790,7 @@ export async function assignLegacyInventoryFacility(
             });
             const result: InventoryCommandResult = {
                 kind: 'ASSIGN_FACILITY', commandId: command.id, movementId: null, itemId,
-                facilityId: input.facilityId, previousStock: item.currentStock, newStock: item.currentStock,
+                facilityId: input.facilityId, previousStock: decimalToString(item.currentStock), newStock: decimalToString(item.currentStock),
                 version: input.expectedVersion + 1, replayed: false,
             };
             await tx.inventoryCommand.update({

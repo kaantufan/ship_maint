@@ -32,6 +32,7 @@ const mockChatResponse = {
 
 const mockAiChat = vi.fn().mockResolvedValue(mockChatResponse);
 const mockDeleteConversation = vi.fn().mockResolvedValue(undefined);
+const mockAssertOnlineForMutation = vi.fn();
 
 vi.mock('../services/api', () => ({
     aiAPI: {
@@ -46,6 +47,10 @@ vi.mock('../services/client', () => ({
     API_BASE_URL: 'http://localhost:3000/api',
     getCookie: vi.fn().mockReturnValue(null),
     default: {},
+}));
+
+vi.mock('../db/offlinePolicy', () => ({
+    assertOnlineForMutation: (...args: unknown[]) => mockAssertOnlineForMutation(...args),
 }));
 
 // ─── Wrapper with QueryClient ─────────────────────────────────────────────────
@@ -72,6 +77,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     mockAiChat.mockResolvedValue(mockChatResponse);
     mockDeleteConversation.mockResolvedValue(undefined);
+    mockAssertOnlineForMutation.mockReset();
 });
 
 afterEach(() => {
@@ -330,6 +336,31 @@ describe('useAIChat — session boundary', () => {
         await waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
         expect(result.current.messages).toEqual([]);
         expect(result.current.conversationId).toBeNull();
+        expect(result.current.isLoading).toBe(false);
+    });
+
+    it('blocks the SSE mutation before fetch when the browser is offline', async () => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+        mockAssertOnlineForMutation.mockImplementation((isOnline: boolean) => {
+            if (!isOnline) {
+                const error = new Error('ONLINE_REQUIRED') as Error & { code: string };
+                error.code = 'ONLINE_REQUIRED';
+                throw error;
+            }
+        });
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+        const { result } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+            await result.current.sendMessage('Offline stream');
+        });
+
+        expect(mockAssertOnlineForMutation).toHaveBeenCalledWith(false);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(result.current.error).toMatchObject({ code: 'ONLINE_REQUIRED' });
         expect(result.current.isLoading).toBe(false);
     });
 

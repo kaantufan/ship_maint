@@ -1,4 +1,5 @@
 import api from '../client';
+import type { DecimalString } from '../../lib/decimalString';
 
 export const partsAPI = {
     getBySystem: async (systemId: string) => {
@@ -43,11 +44,11 @@ export const bomAPI = {
         const { data } = await api.get(`/parts/${partId}/bom`);
         return data;
     },
-    create: async (partId: string, bomData: { inventoryItemId: string; quantity: number; notes?: string }) => {
+    create: async (partId: string, bomData: { inventoryItemId: string; quantity: DecimalString; notes?: string }) => {
         const { data } = await api.post(`/parts/${partId}/bom`, bomData);
         return data;
     },
-    update: async (partId: string, bomId: string, bomData: { quantity?: number; notes?: string }) => {
+    update: async (partId: string, bomId: string, bomData: { quantity?: DecimalString; notes?: string }) => {
         const { data } = await api.put(`/parts/${partId}/bom/${bomId}`, bomData);
         return data;
     },

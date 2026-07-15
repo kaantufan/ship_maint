@@ -12,6 +12,7 @@ import {
     type InventoryReaderScope,
 } from '../services/facilityScopeService';
 import { isRoleAtLeast } from '../config/rbac';
+import { decimalReadToPrisma, decimalToString } from '../lib/decimalString';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -323,16 +324,25 @@ async function generateInventoryReport(
         take: 1000,
     });
 
+    // Prisma Decimal is the production shape.  The read boundary also accepts
+    // legacy string/number fixtures, then immediately normalises them to
+    // Decimal so no report calculation uses JavaScript floating point math.
+    const normalizedItems = inventoryItems.map((item) => ({
+        item,
+        currentStock: decimalReadToPrisma(item.currentStock),
+        minimumStock: decimalReadToPrisma(item.minimumStock),
+    }));
+
     const summary = {
-        total: inventoryItems.length,
-        lowStock: inventoryItems.filter(item => item.currentStock <= item.minimumStock).length,
-        outOfStock: inventoryItems.filter(item => item.currentStock === 0).length,
-        totalValue: inventoryItems.reduce((sum, item) => sum + (item.currentStock * 0), 0), // Would need cost per unit
+        total: normalizedItems.length,
+        lowStock: normalizedItems.filter(({ currentStock, minimumStock }) => currentStock.lessThanOrEqualTo(minimumStock)).length,
+        outOfStock: normalizedItems.filter(({ currentStock }) => currentStock.isZero()).length,
+        totalValue: '0', // Cost per unit is intentionally not part of the inventory ledger.
     };
 
-    const rows = inventoryItems.map(item => {
-        const isLowStock = item.currentStock <= item.minimumStock;
-        const isOutOfStock = item.currentStock === 0;
+    const rows = normalizedItems.map(({ item, currentStock, minimumStock }) => {
+        const isLowStock = currentStock.lessThanOrEqualTo(minimumStock);
+        const isOutOfStock = currentStock.isZero();
         let stockClass: string;
         if (isOutOfStock) stockClass = 'badge-danger';
         else if (isLowStock) stockClass = 'badge-warning';
@@ -342,8 +352,8 @@ async function generateInventoryReport(
             <tr>
                 <td>${item.name}</td>
                 <td>${item.partNumber || 'N/A'}</td>
-                <td><span class="badge ${stockClass}">${item.currentStock}</span></td>
-                <td>${item.minimumStock}</td>
+                <td><span class="badge ${stockClass}">${decimalToString(currentStock)}</span></td>
+                <td>${decimalToString(minimumStock)}</td>
                 <td>${item.unit}</td>
                 <td>${item.location || 'N/A'}</td>
                 <td>${item.supplier?.name || 'N/A'}</td>

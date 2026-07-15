@@ -1,5 +1,5 @@
 // Shared test fixtures: login helper, tenant seed
-import { test as base, Page, expect } from '@playwright/test';
+import { test as base, Page, expect, type BrowserContext } from '@playwright/test';
 
 export type TestUser = {
     email: string;
@@ -9,22 +9,74 @@ export type TestUser = {
 
 export const TEST_USERS: Record<string, TestUser> = {
     admin: {
-        email: process.env.E2E_ADMIN_EMAIL || 'ops.admin@demo.com',
-        password: process.env.E2E_ADMIN_PASSWORD || 'DemoAdmin!2026',
+        email: process.env.E2E_ADMIN_EMAIL ?? '',
+        password: process.env.E2E_ADMIN_PASSWORD ?? '',
         role: 'ADMIN',
     },
     technician: {
-        email: process.env.E2E_TECH_EMAIL || 'second.eng@demo.com',
-        password: process.env.E2E_TECH_PASSWORD || 'SecondDemo!2026',
+        email: process.env.E2E_TECH_EMAIL ?? '',
+        password: process.env.E2E_TECH_PASSWORD ?? '',
         role: 'TECHNICIAN',
     },
 };
 
+type CachedSession = {
+    cookies: Awaited<ReturnType<BrowserContext['cookies']>>;
+    persistedAuth: string | null;
+};
+
+// The hostile CP4 suite runs serially but creates a fresh browser context for
+// every flow.  Re-authenticating each flow would exercise the login endpoint
+// more times than its intentional brute-force limiter allows, obscuring the
+// actual authorization/accessibility assertions.  Cache only the real
+// httpOnly session cookies and the sanitized persisted principal snapshot from
+// the first login for each fixture user; never synthesize tokens or intercept
+// API responses.  A fresh test process always performs one real login per
+// user, so invalid credentials and expired sessions still fail at the boundary.
+const cachedSessions = new Map<string, CachedSession>();
+
 export async function login(page: Page, user: TestUser) {
+    if (!user.email || !user.password) {
+        throw new Error(
+            'E2E credentials are not configured. Set the required E2E_*_EMAIL and E2E_*_PASSWORD variables; no fallback account is permitted.',
+        );
+    }
+    const cached = cachedSessions.get(user.email);
+    if (cached) {
+        await page.context().addCookies(cached.cookies);
+        if (cached.persistedAuth) {
+            await page.addInitScript(({ key, value }) => {
+                window.localStorage.setItem(key, value);
+            }, { key: 'auth-storage', value: cached.persistedAuth });
+        }
+        await page.goto('/dashboard');
+        await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+        return;
+    }
+
     await page.goto('/login');
-    await page.getByLabel(/email/i).fill(user.email);
-    await page.getByLabel(/password|şifre/i).fill(user.password);
-    await page.getByRole('button', { name: /sign in|login|giriş/i }).click();
+    const identifier = page.getByLabel(/email/i);
+    const password = page.getByLabel(/password|şifre/i);
+    const submit = page.getByRole('button', { name: /sign in|login|giriş/i });
+    // Login's form reset effect runs on mount. Wait for the actual hydrated
+    // controls before filling so a fast browser run cannot have that reset
+    // overwrite the credentials between fill and submit.
+    await expect(identifier).toBeVisible();
+    await expect(password).toBeVisible();
+    await expect(submit).toBeEnabled();
+    await identifier.fill(user.email);
+    await password.fill(user.password);
+    const loginResponse = page.waitForResponse((response) => (
+        response.url().includes('/api/auth/login')
+        && response.request().method() === 'POST'
+    ));
+    await submit.click();
+    const response = await loginResponse;
+    expect(response.ok(), await response.text()).toBe(true);
+    cachedSessions.set(user.email, {
+        cookies: await page.context().cookies(),
+        persistedAuth: await page.evaluate(() => window.localStorage.getItem('auth-storage')),
+    });
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
 }
 

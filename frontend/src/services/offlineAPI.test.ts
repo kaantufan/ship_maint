@@ -4,14 +4,11 @@
  * The offlineAPI wraps window.electronAPI (an Electron preload bridge).
  * We mock window.electronAPI and verify:
  *  (1) isElectron() returns false when electronAPI is absent
- *  (2) isElectron() returns true when electronAPI.isElectron is set
- *  (3) requireElectron() throws when not in Electron
- *  (4) offlineFacilitiesAPI.getAll() delegates to electronAPI.db.getAll
- *  (5) offlinePartsAPI.getAll() with systemId filter queries correct table
- *  (6) offlineDashboardAPI.getStats() delegates to electronAPI
+ *  (2) isElectron() stays false even when an untrusted bridge is injected
+ *  (3) every adapter entry point fails closed without touching the bridge
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { isElectron, offlineFacilitiesAPI, offlinePartsAPI, offlineDashboardAPI } from './offlineAPI';
+import { assertElectronOfflineUnavailable, isElectron, offlineFacilitiesAPI, offlinePartsAPI, offlineDashboardAPI } from './offlineAPI';
 
 // ─── Mock window.electronAPI ──────────────────────────────────────────────────
 
@@ -31,6 +28,11 @@ type MockSync = {
 
 type MockElectronAPI = {
     isElectron: boolean;
+    apiVersion: number;
+    tenantId: string;
+    userId: string;
+    authzEpoch: string;
+    principalBinding: 'immutable';
     db: MockDB;
     sync: MockSync;
     generateId: ReturnType<typeof vi.fn>;
@@ -39,6 +41,11 @@ type MockElectronAPI = {
 function createMockElectronAPI(): MockElectronAPI {
     return {
         isElectron: true,
+        apiVersion: 2,
+        tenantId: 'attacker-tenant',
+        userId: 'attacker-user',
+        authzEpoch: 'attacker-authz-epoch',
+        principalBinding: 'immutable',
         db: {
             getAll: vi.fn().mockResolvedValue({ data: [] }),
             getById: vi.fn().mockResolvedValue({ data: null }),
@@ -78,12 +85,12 @@ describe('isElectron()', () => {
         expect(isElectron()).toBe(false);
     });
 
-    it('returns true when window.electronAPI.isElectron is truthy', () => {
+    it('stays false when an untrusted window.electronAPI is injected', () => {
         setElectronAPI(createMockElectronAPI());
-        expect(isElectron()).toBe(true);
+        expect(isElectron()).toBe(false);
     });
 
-    it('returns false when electronAPI exists but isElectron is false', () => {
+    it('stays false when electronAPI exists but isElectron is false', () => {
         const api = createMockElectronAPI();
         api.isElectron = false;
         setElectronAPI(api);
@@ -92,142 +99,108 @@ describe('isElectron()', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// offlineFacilitiesAPI.getAll() — requires Electron
+// offlineFacilitiesAPI.getAll() — fail-closed adapter
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('offlineFacilitiesAPI.getAll()', () => {
     it('throws when not in Electron', async () => {
-        await expect(offlineFacilitiesAPI.getAll()).rejects.toThrow(
-            'Electron API is not available'
-        );
+        await expect(offlineFacilitiesAPI.getAll()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
     });
 
-    it('calls electronAPI.db.getAll with "facilities" table', async () => {
+    it('does not call an injected bridge', async () => {
         const mock = createMockElectronAPI();
-        mock.db.getAll.mockResolvedValue({ data: [{ id: 'fac-1', name: 'Ship A' }] });
         setElectronAPI(mock);
 
-        const result = await offlineFacilitiesAPI.getAll();
-
-        expect(mock.db.getAll).toHaveBeenCalledWith(
-            'facilities',
-            expect.anything(),
-            expect.anything()
-        );
-        expect(result.success).toBe(true);
-        expect(result.data).toHaveLength(1);
+        await expect(offlineFacilitiesAPI.getAll()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
+        expect(mock.db.getAll).not.toHaveBeenCalled();
     });
 
-    it('returns empty array when no facilities exist', async () => {
+    it.each([false, true])('fails closed with the reserved Electron flag=%s', async (flag) => {
+        (import.meta.env as Record<string, unknown>).VITE_ENABLE_ELECTRON_OFFLINE = flag;
         const mock = createMockElectronAPI();
-        mock.db.getAll.mockResolvedValue({ data: [] });
+        setElectronAPI(mock);
+        await expect(offlineFacilitiesAPI.getAll()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
+        expect(mock.db.getAll).not.toHaveBeenCalled();
+        expect(mock.db.query).not.toHaveBeenCalled();
+        expect(mock.db.getById).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])('fails closed for an untrusted v2 bridge with arbitrary principal metadata (flag=%s)', async (flag) => {
+        (import.meta.env as Record<string, unknown>).VITE_ENABLE_ELECTRON_OFFLINE = flag;
+        const mock = createMockElectronAPI();
         setElectronAPI(mock);
 
-        const result = await offlineFacilitiesAPI.getAll();
-        expect(result.data).toEqual([]);
+        await Promise.all([
+            expect(offlineFacilitiesAPI.getAll()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED'),
+            expect(offlineFacilitiesAPI.getById('facility-secret')).rejects.toThrow('OFFLINE_ADAPTER_DISABLED'),
+            expect(offlinePartsAPI.getAll({ facilityId: 'facility-secret' })).rejects.toThrow('OFFLINE_ADAPTER_DISABLED'),
+            expect(offlinePartsAPI.getById('part-secret')).rejects.toThrow('OFFLINE_ADAPTER_DISABLED'),
+            expect(offlineDashboardAPI.getStats()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED'),
+        ]);
+
+        expect(mock.db.query).not.toHaveBeenCalled();
+        expect(mock.db.getAll).not.toHaveBeenCalled();
+        expect(mock.db.getById).not.toHaveBeenCalled();
     });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// offlinePartsAPI.getAll()
+// offlinePartsAPI.getAll() — fail-closed adapter
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('offlinePartsAPI.getAll()', () => {
     it('throws when not in Electron', async () => {
-        await expect(offlinePartsAPI.getAll()).rejects.toThrow(
-            'Electron API is not available'
-        );
+        await expect(offlinePartsAPI.getAll()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
     });
 
-    it('queries parts table by systemId when provided', async () => {
+    it('never runs a SQL query even with a facility filter', async () => {
         const mock = createMockElectronAPI();
-        mock.db.getAll.mockResolvedValue({ data: [{ id: 'p-1', name: 'Pump' }] });
         setElectronAPI(mock);
 
-        await offlinePartsAPI.getAll({ systemId: 'sys-1' });
-
-        expect(mock.db.getAll).toHaveBeenCalledWith(
-            'parts',
-            expect.objectContaining({ systemId: 'sys-1' }),
-            expect.anything()
-        );
-    });
-
-    it('runs SQL query when facilityId is provided', async () => {
-        const mock = createMockElectronAPI();
-        mock.db.query.mockResolvedValue({ data: [] });
         setElectronAPI(mock);
 
-        await offlinePartsAPI.getAll({ facilityId: 'fac-1' });
-
-        expect(mock.db.query).toHaveBeenCalledWith(
-            expect.stringContaining('facilityId'),
-            ['fac-1']
-        );
-    });
-
-    it('returns all parts when no filter', async () => {
-        const mock = createMockElectronAPI();
-        mock.db.getAll.mockResolvedValue({ data: [{ id: 'p-1' }, { id: 'p-2' }] });
-        setElectronAPI(mock);
-
-        const result = await offlinePartsAPI.getAll();
-        expect(result.data).toHaveLength(2);
+        await expect(offlinePartsAPI.getAll({ facilityId: 'fac-1' })).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
+        expect(mock.db.query).not.toHaveBeenCalled();
     });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// offlineDashboardAPI.getStats()
+// offlineDashboardAPI.getStats() — fail-closed adapter
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('offlineDashboardAPI.getStats()', () => {
     it('throws when not in Electron', async () => {
-        await expect(offlineDashboardAPI.getStats()).rejects.toThrow(
-            'Electron API is not available'
-        );
+        await expect(offlineDashboardAPI.getStats()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
     });
 
-    it('returns stats object with expected shape', async () => {
+    it('does not query a malicious bridge', async () => {
         const mock = createMockElectronAPI();
-        mock.db.count.mockResolvedValue({ data: 3 });
-        mock.db.query
-            .mockResolvedValueOnce({ data: [{ count: 12 }] }) // parts count
-            .mockResolvedValueOnce({ data: [{ count: 2 }] });  // overdue
         setElectronAPI(mock);
-
-        // Provide auth data
-        localStorage.setItem('auth-storage', JSON.stringify({
-            state: { user: { id: 'u-1', companyId: 'c-1' } }
-        }));
-
-        const result = await offlineDashboardAPI.getStats();
-
-        expect(result.success).toBe(true);
-        expect(result.data).toHaveProperty('totalFacilities');
-        expect(result.data).toHaveProperty('totalParts');
-        expect(result.data).toHaveProperty('pendingApprovals');
-        expect(result.data).toHaveProperty('overdueMaintenance');
-
-        localStorage.removeItem('auth-storage');
+        await expect(offlineDashboardAPI.getStats()).rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
+        expect(mock.db.query).not.toHaveBeenCalled();
     });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// offlineFacilitiesAPI.create()
+// offlineFacilitiesAPI.create() — mutations are online-only
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('offlineFacilitiesAPI.create()', () => {
-    it('inserts facility and adds to sync queue', async () => {
+    it('never writes locally or queues a mutation', async () => {
         const mock = createMockElectronAPI();
         setElectronAPI(mock);
 
-        const result = await offlineFacilitiesAPI.create({ name: 'New Ship', isActive: 1 });
+        await expect(offlineFacilitiesAPI.create({ name: 'New Ship', isActive: 1 }))
+            .rejects.toThrow('OFFLINE_ADAPTER_DISABLED');
+        expect(mock.db.insert).not.toHaveBeenCalled();
+        expect(mock.sync.addToQueue).not.toHaveBeenCalled();
+    });
+});
 
-        expect(mock.db.insert).toHaveBeenCalledWith('facilities', expect.objectContaining({
-            id: 'generated-id-123',
-            name: 'New Ship',
-        }));
-        expect(mock.sync.addToQueue).toHaveBeenCalled();
-        expect(result.success).toBe(true);
+describe('offline adapter runtime boundary', () => {
+    it('throws the same documented error when window is unavailable (SSR/worker)', () => {
+        vi.stubGlobal('window', undefined);
+        expect(() => assertElectronOfflineUnavailable()).toThrow('OFFLINE_ADAPTER_DISABLED');
+        vi.unstubAllGlobals();
     });
 });

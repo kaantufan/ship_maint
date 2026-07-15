@@ -27,10 +27,27 @@ export interface VectorSearchOptions {
 export interface VectorSearchResult {
   id: string;
   documentId: string | null;
+  /** Stable source identity (doc:<id> or manual:<...>) after CP4-E. */
+  sourceKey?: string | null;
   chunkIndex: number;
   content: string;
   similarity: number;
   metadata: Record<string, unknown> | null;
+}
+
+/** Never search a caller-selected inactive/deleted facility. */
+async function assertActiveFacility(
+  prisma: PrismaClient,
+  companyId: string,
+  facilityId: string,
+): Promise<void> {
+  const facility = await prisma.facility.findFirst({
+    where: { id: facilityId, companyId, isActive: true, deletedAt: null },
+    select: { id: true },
+  });
+  if (!facility) {
+    throw new Error('facilityId must identify an active facility in the current tenant');
+  }
 }
 
 /**
@@ -106,6 +123,8 @@ export async function searchSimilarDocuments(
     throw new Error('facilityId is required for facility isolation');
   }
 
+  await assertActiveFacility(prisma, companyId, facilityId);
+
   const vectorString = toPgVector(queryEmbedding);
   
   // Convert cosine similarity threshold to distance threshold
@@ -137,6 +156,7 @@ export async function searchSimilarDocuments(
     SELECT 
       id,
       "documentId",
+      "sourceKey",
       "chunkIndex",
       content,
       metadata,
@@ -153,6 +173,7 @@ export async function searchSimilarDocuments(
     Array<{
       id: string;
       documentId: string | null;
+      sourceKey?: string | null;
       chunkIndex: number;
       content: string;
       metadata: unknown;
@@ -163,6 +184,7 @@ export async function searchSimilarDocuments(
   return results.map(row => ({
     id: row.id,
     documentId: row.documentId,
+    sourceKey: row.sourceKey,
     chunkIndex: row.chunkIndex,
     content: row.content,
     similarity: Number(row.similarity),
@@ -198,6 +220,8 @@ export async function hybridSearch(
     throw new Error('facilityId is required for facility isolation');
   }
 
+  await assertActiveFacility(prisma, companyId, facilityId);
+
   if (!textQuery) {
     return searchSimilarDocuments(prisma, options);
   }
@@ -222,6 +246,7 @@ export async function hybridSearch(
     SELECT 
       id,
       "documentId",
+      "sourceKey",
       "chunkIndex",
       content,
       metadata,
@@ -241,6 +266,7 @@ export async function hybridSearch(
     Array<{
       id: string;
       documentId: string | null;
+      sourceKey?: string | null;
       chunkIndex: number;
       content: string;
       metadata: unknown;
@@ -251,6 +277,7 @@ export async function hybridSearch(
   return results.map(row => ({
     id: row.id,
     documentId: row.documentId,
+    sourceKey: row.sourceKey,
     chunkIndex: row.chunkIndex,
     content: row.content,
     similarity: Number(row.similarity),
@@ -306,11 +333,14 @@ export async function getNearestNeighbors(
     throw new Error(`Document embedding has no facility scope: ${documentEmbeddingId}`);
   }
 
+  await assertActiveFacility(prisma, companyId, facilityId);
+
   // Find similar documents excluding the reference itself
   const query = `
     SELECT 
       id,
       "documentId",
+      "sourceKey",
       "chunkIndex",
       content,
       metadata,
@@ -333,6 +363,7 @@ export async function getNearestNeighbors(
     Array<{
       id: string;
       documentId: string | null;
+      sourceKey?: string | null;
       chunkIndex: number;
       content: string;
       metadata: unknown;
@@ -343,6 +374,7 @@ export async function getNearestNeighbors(
   return results.map(row => ({
     id: row.id,
     documentId: row.documentId,
+    sourceKey: row.sourceKey,
     chunkIndex: row.chunkIndex,
     content: row.content,
     similarity: Number(row.similarity),

@@ -7,7 +7,10 @@ import { useTranslation } from 'react-i18next';
 import { Clock, Plus, PencilSimple, Power, Warning } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import { slaAPI, type SLAConfig, type CreateSLAInput } from '../services/api/sla';
-import { useAuthStore, isAdmin } from '../store/authStore';
+import { useAuthStore, isManager, isTenantAdmin } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
+import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
+import { queryKeys } from '../services/queryKeys';
 
 const DEFAULT_FORM: CreateSLAInput = {
   name: '',
@@ -16,27 +19,39 @@ const DEFAULT_FORM: CreateSLAInput = {
   escalation1Pct: 75,
   escalation2Pct: 100,
   escalation3Pct: 150,
-  facilityId: null,
+  facilityId: '',
 };
 
 export default function SLAs() {
   const { t } = useTranslation();
   const { user } = useAuthStore();
+  const currentFacility = useFacilityStore((state) => state.currentFacility);
+  const { features, isLoading: isFeatureLoading } = useFacilityFeatures();
   const queryClient = useQueryClient();
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<CreateSLAInput>(DEFAULT_FORM);
 
-  const canEdit = isAdmin(user);
+  // SLA configuration is deliberately narrower than the global admin
+  // hierarchy.  SUPER_ADMIN can inspect operational status, but the tenant
+  // configuration contract is exact-ADMIN on both this page and the API.
+  const canEdit = isTenantAdmin(user);
+  const canReadBreaches = isManager(user);
+  const facilityId = currentFacility?.id ?? '';
+  const isSlaEnabled = !!facilityId && features.SLA === true;
 
   const { data: slas = [], isLoading, isError } = useQuery<SLAConfig[]>({
-    queryKey: ['sla', 'list'],
-    queryFn: slaAPI.list,
+    queryKey: queryKeys.sla.list(facilityId),
+    queryFn: () => slaAPI.list(facilityId),
+    // Managers must never call the admin-only config list endpoint. They get
+    // the status projection from /sla/breaches below instead.
+    enabled: isSlaEnabled && canEdit,
   });
 
   const { data: breaches = [] } = useQuery({
-    queryKey: ['sla', 'breaches'],
-    queryFn: slaAPI.breaches,
+    queryKey: queryKeys.sla.breaches(facilityId),
+    queryFn: () => slaAPI.breaches(facilityId),
+    enabled: isSlaEnabled && canReadBreaches,
     refetchInterval: 60_000,
   });
 
@@ -44,10 +59,10 @@ export default function SLAs() {
     mutationFn: slaAPI.create,
     onSuccess: () => {
       toast.success(t('sla.created'));
-      queryClient.invalidateQueries({ queryKey: ['sla'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sla.all() });
       closeModal();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || t('sla.createFailed')),
+    onError: (e: any) => toast.error(e?.response?.data?.error?.message || t('sla.createFailed')),
   });
 
   const updateMut = useMutation({
@@ -55,15 +70,15 @@ export default function SLAs() {
       slaAPI.update(id, input),
     onSuccess: () => {
       toast.success(t('sla.updated'));
-      queryClient.invalidateQueries({ queryKey: ['sla'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sla.all() });
       closeModal();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || t('sla.updateFailed')),
+    onError: (e: any) => toast.error(e?.response?.data?.error?.message || t('sla.updateFailed')),
   });
 
   function openCreate() {
     setEditingId(null);
-    setForm(DEFAULT_FORM);
+    setForm({ ...DEFAULT_FORM, facilityId });
     setShowModal(true);
   }
 
@@ -84,13 +99,17 @@ export default function SLAs() {
   function closeModal() {
     setShowModal(false);
     setEditingId(null);
-    setForm(DEFAULT_FORM);
+    setForm({ ...DEFAULT_FORM, facilityId });
   }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.name.trim()) {
       toast.error(t('sla.nameRequired'));
+      return;
+    }
+    if (!facilityId || form.facilityId !== facilityId) {
+      toast.error(t('sla.facilityRequired'));
       return;
     }
     // v7.3 B9: explicit guard — negative/zero minutes could slip past native
@@ -116,6 +135,19 @@ export default function SLAs() {
     const h = Math.floor(min / 60);
     const rem = min % 60;
     return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
+  }
+
+  if (isFeatureLoading) return null;
+  if (!isSlaEnabled) {
+    return (
+      <div className="p-6" data-testid="sla-disabled-state">
+        <div className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-8 text-center">
+          <Clock className="mx-auto mb-4 text-n-muted" size={48} />
+          <h1 className="text-xl font-semibold">{t('sla.unavailableTitle')}</h1>
+          <p className="mt-2 text-n-muted">{t(facilityId ? 'sla.disabledHint' : 'sla.selectFacilityHint')}</p>
+        </div>
+      </div>
+    );
   }
 
   return (

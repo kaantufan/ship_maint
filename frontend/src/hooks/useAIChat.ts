@@ -6,6 +6,7 @@ import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { aiAPI } from '../services/api';
 import { API_BASE_URL, getCookie } from '../services/client';
+import { assertOnlineForMutation } from '../db/offlinePolicy';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -126,6 +127,11 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
       abortRef.current = controller;
 
       try {
+        // The SSE path uses raw fetch rather than the shared Axios client, so
+        // it must enforce the same request-time online-only mutation boundary
+        // before opening a POST that creates/saves a conversation.
+        assertOnlineForMutation(typeof navigator === 'undefined' || navigator.onLine);
+
         // CSRF: backend csrfProtection requires X-CSRF-Token on POST/PUT/PATCH/DELETE.
         // axios interceptor handles this for normal API calls; raw fetch must do it manually.
         const csrfToken = getCookie('csrf-token');

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const { mockApi } = vi.hoisted(() => ({
     mockApi: {
@@ -59,9 +60,11 @@ function renderPage() {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     return render(
-        <QueryClientProvider client={client}>
-            <Personnel />
-        </QueryClientProvider>,
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <QueryClientProvider client={client}>
+                <Personnel />
+            </QueryClientProvider>
+        </MemoryRouter>,
     );
 }
 
@@ -108,7 +111,6 @@ describe('Personnel mobile edit affordance', () => {
         expect(edit).toHaveClass('min-h-11', 'min-w-11', '[@media(pointer:coarse)]:w-auto');
         expect(edit).toHaveTextContent('Edit');
 
-        const remove = screen.getByRole('button', { name: 'Delete: Ada Lovelace' });
-        expect(remove).toHaveClass('min-h-11', 'min-w-11');
+        expect(screen.queryByRole('button', { name: 'Delete: Ada Lovelace' })).not.toBeInTheDocument();
     });
 });

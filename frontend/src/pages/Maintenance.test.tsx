@@ -270,7 +270,7 @@ describe('Maintenance deterministic component cascade', () => {
         await screen.findByRole('option', { name: 'Spark Plug' });
 
         expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'system-1', name: 'Engine' }]);
-        expect(view.client.getQueryData(['parts', 'system-1'])).toEqual([{ id: 'part-1', name: 'Spark Plug' }]);
+        expect(view.client.getQueryData(['parts', 'system-1', 'facility-1'])).toEqual([{ id: 'part-1', name: 'Spark Plug' }]);
     });
 
     it('keeps shared cascade cache compatible in both consumer navigation directions', async () => {
@@ -284,7 +284,7 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(maintenanceCascade.system, { target: { value: 'shared-system' } });
         await screen.findByRole('option', { name: 'Maintenance Filter' });
         expect(maintenanceFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Maintenance Engine' }]);
-        expect(maintenanceFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'maintenance-part', name: 'Maintenance Filter' }]);
+        expect(maintenanceFirstClient.getQueryData(['parts', 'shared-system', 'facility-1'])).toEqual([{ id: 'maintenance-part', name: 'Maintenance Filter' }]);
         maintenanceView.unmount();
 
         api.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
@@ -295,7 +295,7 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(screen.getByRole('combobox', { name: 'System' }), { target: { value: 'shared-system' } });
         await screen.findByRole('option', { name: 'Work Order Filter' });
         expect(maintenanceFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Work Order Engine' }]);
-        expect(maintenanceFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'work-order-part', name: 'Work Order Filter' }]);
+        expect(maintenanceFirstClient.getQueryData(['parts', 'shared-system', 'facility-1'])).toEqual([{ id: 'work-order-part', name: 'Work Order Filter' }]);
         workOrderAfterMaintenance.unmount();
 
         const workOrderFirstClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -307,7 +307,7 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(screen.getByRole('combobox', { name: 'System' }), { target: { value: 'shared-system' } });
         await screen.findByRole('option', { name: 'Origin Filter' });
         expect(workOrderFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Origin Engine' }]);
-        expect(workOrderFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'origin-part', name: 'Origin Filter' }]);
+        expect(workOrderFirstClient.getQueryData(['parts', 'shared-system', 'facility-1'])).toEqual([{ id: 'origin-part', name: 'Origin Filter' }]);
         workOrderView.unmount();
 
         api.systems.getAll.mockResolvedValueOnce({ data: [{ id: 'shared-system', name: 'Updated Engine' }] });
@@ -319,7 +319,7 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(updatedMaintenanceCascade.system, { target: { value: 'shared-system' } });
         await screen.findByRole('option', { name: 'Updated Filter' });
         expect(workOrderFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Updated Engine' }]);
-        expect(workOrderFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'updated-part', name: 'Updated Filter' }]);
+        expect(workOrderFirstClient.getQueryData(['parts', 'shared-system', 'facility-1'])).toEqual([{ id: 'updated-part', name: 'Updated Filter' }]);
     });
 
     it('renders component prerequisite, loading, empty, and error states with retry', async () => {
@@ -411,7 +411,7 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(system, { target: { value: 'system-2' } });
         expect(await screen.findByRole('option', { name: 'South Filter' })).toBeInTheDocument();
         oldParts.resolve({ data: [{ id: 'part-old', name: 'Stale Filter' }] });
-        await waitFor(() => expect(view.client.getQueryData(['parts', 'system-old'])).toEqual([{ id: 'part-old', name: 'Stale Filter' }]));
+        await waitFor(() => expect(view.client.getQueryData(['parts', 'system-old', 'facility-2'])).toEqual([{ id: 'part-old', name: 'Stale Filter' }]));
         expect(screen.queryByRole('option', { name: 'Stale Filter' })).not.toBeInTheDocument();
     });
 
@@ -446,7 +446,7 @@ describe('Maintenance deterministic component cascade', () => {
         api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
         api.parts.getAll.mockReturnValue(partsRequest.promise);
         const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
-        client.setQueryData(['parts', 'system-1'], [{ id: 'revoked-part', name: 'Revoked Filter' }]);
+        client.setQueryData(['parts', 'system-1', 'facility-1'], [{ id: 'revoked-part', name: 'Revoked Filter' }]);
         renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']), '/maintenance', client);
         const { facility, system, part } = await openCreateCascade();
 
@@ -558,7 +558,7 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(view.container.querySelector('textarea[name="workDescription"]')!, { target: { value: 'Reconcile component' } });
 
         api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-2', name: 'Oil Filter' }] });
-        await view.client.refetchQueries({ queryKey: ['parts', 'system-1'], exact: true });
+        await view.client.refetchQueries({ queryKey: ['parts', 'system-1', 'facility-1'], exact: true });
 
         await waitFor(() => expect(part).toHaveValue(''));
         fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);

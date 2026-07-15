@@ -16,6 +16,7 @@ function transactionClient(overrides: Record<string, unknown> = {}) {
         status: PurchaseOrderStatus.DRAFT,
       }),
       update: vi.fn().mockResolvedValue({ id: PO_ID, items: [] }),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     purchaseOrderItem: {
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -82,378 +83,88 @@ describe('purchaseOrderService.update hardening', () => {
       data: expect.objectContaining({ totalAmount: 25 }),
     }));
   });
-});
 
-describe('purchaseOrderService.receive inventory mapping', () => {
-  function receiveTx(bomMappings: any[]) {
-    return {
-      purchaseOrder: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: PO_ID,
-          companyId: COMPANY_ID,
-          facilityId: FACILITY_ID,
-          poNumber: 'PO-2026-ABC123',
-          status: PurchaseOrderStatus.SENT,
-          items: [{
-            id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-            partId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-            description: 'Mapped part',
-            quantity: 2,
-            receivedQty: 0,
-          }],
-        }),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      },
-      facility: {
-        findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID }),
-      },
-      user: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'user-1', name: 'Receiver' }),
-      },
-      part: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }),
-      },
-      purchaseOrderItem: {
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-        findMany: vi.fn().mockResolvedValue([{ quantity: 2, receivedQty: 2 }]),
-      },
-      billOfMaterial: {
-        findMany: vi.fn().mockResolvedValue(bomMappings),
-      },
-      inventoryItem: {
-        findFirst: vi.fn().mockImplementation(({ where }: any) => Promise.resolve(
-          bomMappings[0]?.inventoryItem?.id === where.id ? bomMappings[0].inventoryItem : null
-        )),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      },
-      stockMovement: {
-        create: vi.fn().mockResolvedValue({ id: 'movement-1' }),
-      },
+  it('persists a fractional quantity in Decimal fields without an integer mirror', async () => {
+    const create = vi.fn().mockResolvedValue({ id: PO_ID, items: [] });
+    const db = {
+      part: { findMany: vi.fn().mockResolvedValue([]) },
+      purchaseOrder: { create },
     } as any;
-  }
 
-  it('rejects ambiguous BOM inventory mappings with 409', async () => {
-    const tx = receiveTx([
-      { inventoryItem: { id: 'inventory-1', currentStock: 3 } },
-      { inventoryItem: { id: 'inventory-2', currentStock: 7 } },
-    ]);
-    const db = tenantClient(tx);
-
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-      receivedQty: 2,
-    }])).rejects.toMatchObject({ statusCode: 409 });
-
-    expect(db.$transaction).toHaveBeenCalledOnce();
-    expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
-    expect(tx.stockMovement.create).not.toHaveBeenCalled();
-  });
-
-  it('updates the single explicitly BOM-mapped inventory item', async () => {
-    const tx = receiveTx([{
-      inventoryItem: {
-        id: 'inventory-1', currentStock: 3, version: 2,
-        companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
-      },
-    }]);
-    const db = tenantClient(tx);
-
-    await purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-      receivedQty: 2,
-    }]);
-
-    expect(tx.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        id: 'inventory-1', companyId: COMPANY_ID, facilityId: FACILITY_ID,
-        version: { equals: 2, lt: 2_147_483_647 }, currentStock: { lte: 2_147_483_645 },
-      }),
-      data: { currentStock: { increment: 2 }, version: { increment: 1 } },
-    }));
-    expect(tx.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({
-        inventoryItemId: 'inventory-1', facilityId: FACILITY_ID,
-        previousStock: 3, newStock: 5, performedByNameSnapshot: 'Receiver',
-        workOrderId: undefined, maintenanceRecordId: undefined,
-        reason: `PO_RECEIPT purchaseOrderId=${PO_ID} purchaseOrderItemId=dddddddd-dddd-4ddd-8ddd-dddddddddddd poNumber=PO-2026-ABC123`,
-      }),
-    }));
-  });
-
-  it('receives two PO lines targeting one inventory item with rolling versions', async () => {
-    const line1 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-    const line2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
-    const partId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-    const inventory = {
-      id: 'inventory-1', currentStock: 3, version: 2,
-      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
-    };
-    const tx = receiveTx([{ inventoryItem: inventory }]);
-    tx.purchaseOrder.findFirst.mockResolvedValue({
-      id: PO_ID, companyId: COMPANY_ID, facilityId: FACILITY_ID,
-      poNumber: 'PO-2026-ABC123', status: PurchaseOrderStatus.SENT,
-      items: [
-        { id: line1, partId, description: 'Line one', quantity: 2, receivedQty: 0 },
-        { id: line2, partId, description: 'Line two', quantity: 3, receivedQty: 0 },
-      ],
+    await purchaseOrderService.create(db, COMPANY_ID, 'user-1', {
+      facilityId: FACILITY_ID,
+      vendorName: 'Decimal supplier',
+      items: [{ description: 'Lubricant', quantity: '2.5', unitPrice: '1.25' }],
     });
-    tx.purchaseOrderItem.findMany.mockResolvedValue([
-      { quantity: 2, receivedQty: 2 }, { quantity: 3, receivedQty: 3 },
-    ]);
-    tx.inventoryItem.findFirst
-      .mockResolvedValueOnce(inventory)
-      .mockResolvedValueOnce({ ...inventory, currentStock: 5, version: 3 });
-    tx.stockMovement.create
-      .mockResolvedValueOnce({ id: 'movement-1' })
-      .mockResolvedValueOnce({ id: 'movement-2' });
-    const db = tenantClient(tx);
 
-    await purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [
-      { itemId: line1, receivedQty: 2 }, { itemId: line2, receivedQty: 3 },
-    ]);
-
-    expect(tx.purchaseOrderItem.updateMany).toHaveBeenCalledTimes(2);
-    expect(tx.inventoryItem.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
-      where: expect.objectContaining({ version: { equals: 2, lt: 2_147_483_647 } }),
-    }));
-    expect(tx.inventoryItem.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      where: expect.objectContaining({ version: { equals: 3, lt: 2_147_483_647 } }),
-    }));
-    expect(tx.stockMovement.create).toHaveBeenNthCalledWith(2, { data: expect.objectContaining({
-      previousStock: 5, newStock: 8,
-      reason: `PO_RECEIPT purchaseOrderId=${PO_ID} purchaseOrderItemId=${line2} poNumber=PO-2026-ABC123`,
-    }) });
-    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: { status: PurchaseOrderStatus.RECEIVED },
-    }));
+    const line = create.mock.calls[0][0].data.items.create[0];
+    expect(line.quantity).toBeNull();
+    expect(line.quantityDecimal.toString()).toBe('2.5');
+    expect(line.totalPriceDecimal.toString()).toBe('3.125');
+    expect(line.receivedQuantityDecimal.toString()).toBe('0');
   });
 
-  it('rolls back a same-target multi-line receipt when the second inventory CAS loses a race', async () => {
-    const line1 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-    const line2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
-    const partId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-    const inventory = {
-      id: 'inventory-1', currentStock: 3, version: 2,
-      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
-    };
-    const tx = receiveTx([{ inventoryItem: inventory }]);
-    tx.purchaseOrder.findFirst.mockResolvedValue({
-      id: PO_ID, companyId: COMPANY_ID, facilityId: FACILITY_ID,
-      poNumber: 'PO-2026-ABC123', status: PurchaseOrderStatus.SENT,
-      items: [
-        { id: line1, partId, description: 'Line one', quantity: 1, receivedQty: 0 },
-        { id: line2, partId, description: 'Line two', quantity: 1, receivedQty: 0 },
-      ],
+  it('keeps fractional quantities intact when replacing draft items', async () => {
+    const tx = transactionClient();
+    const db = tenantClient(tx);
+
+    await purchaseOrderService.update(db, COMPANY_ID, PO_ID, {
+      items: [{ description: 'Sealant', quantity: '0.125', unitPrice: '4.2' }],
     });
-    tx.inventoryItem.findFirst
-      .mockResolvedValueOnce(inventory)
-      .mockResolvedValueOnce({ ...inventory, currentStock: 4, version: 3 })
-      .mockResolvedValueOnce({ ...inventory, currentStock: 4, version: 4 });
-    tx.inventoryItem.updateMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 });
-    const db = tenantClient(tx);
 
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [
-      { itemId: line1, receivedQty: 1 }, { itemId: line2, receivedQty: 1 },
-    ])).rejects.toMatchObject({ statusCode: 409, code: 'INVENTORY_VERSION_CONFLICT' });
-    expect(tx.stockMovement.create).toHaveBeenCalledOnce();
-    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
+    const line = tx.purchaseOrder.update.mock.calls[0][0].data.items.create[0];
+    expect(line.quantity).toBeNull();
+    expect(line.quantityDecimal.toString()).toBe('0.125');
+    expect(line.unitPriceDecimal.toString()).toBe('4.2');
+    expect(line.totalPriceDecimal.toString()).toBe('0.525');
   });
 
-  it.each([
-    { quantity: 0, receivedQty: 0 },
-    { quantity: -1, receivedQty: 0 },
-    { quantity: 2, receivedQty: -1 },
-    { quantity: 2, receivedQty: 3 },
-  ])('rejects corrupt persisted line state %o before any write', async ({ quantity, receivedQty }) => {
-    const tx = receiveTx([]);
-    const po = await tx.purchaseOrder.findFirst();
-    tx.purchaseOrder.findFirst.mockResolvedValue({
-      ...po, items: [{ ...po.items[0], quantity, receivedQty }],
-    });
-    const db = tenantClient(tx);
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: po.items[0].id, receivedQty: 1,
-    }])).rejects.toMatchObject({ statusCode: 409, code: 'PURCHASE_ORDER_QUANTITY_CORRUPT' });
-    expect(tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
-    expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
-    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
-  });
-
-  it('propagates final PO status CAS failure after stock work for full rollback', async () => {
-    const inventoryItem = {
-      id: 'inventory-1', currentStock: 3, version: 1,
-      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
-    };
-    const tx = receiveTx([{ inventoryItem }]);
+  it('rejects a stale draft version before persisting a second edit', async () => {
+    const tx = transactionClient();
     tx.purchaseOrder.updateMany.mockResolvedValue({ count: 0 });
     const db = tenantClient(tx);
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 2,
-    }])).rejects.toMatchObject({ statusCode: 409 });
-    expect(tx.stockMovement.create).toHaveBeenCalledOnce();
-    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledOnce();
+
+    await expect(purchaseOrderService.update(db, COMPANY_ID, PO_ID, {
+      notes: 'stale edit',
+    }, false, 4)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PROCUREMENT_VERSION_CONFLICT',
+    });
+    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyId: COMPANY_ID, version: 4, status: PurchaseOrderStatus.DRAFT }),
+    }));
+    expect(tx.purchaseOrder.update).not.toHaveBeenCalled();
   });
 
-  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
-    'rejects unsafe direct-service received quantity %s before any receipt write', async (receivedQty) => {
-      const tx = receiveTx([]);
-      const db = tenantClient(tx);
-      await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-        itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty,
-      }])).rejects.toMatchObject({ statusCode: 400 });
-      expect(tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
-      expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
-    },
-  );
-
-  it('fails closed when a stock-linked PO part has no BOM mapping', async () => {
-    const tx = receiveTx([]);
+  it('advances the version atomically for a successful draft edit', async () => {
+    const tx = transactionClient();
     const db = tenantClient(tx);
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 1,
-    }])).rejects.toMatchObject({ statusCode: 409 });
-    expect(tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
+
+    await purchaseOrderService.update(db, COMPANY_ID, PO_ID, {
+      notes: 'CAS edit',
+    }, false, 1);
+
+    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyId: COMPANY_ID, version: 1, status: PurchaseOrderStatus.DRAFT }),
+      data: expect.objectContaining({ version: { increment: 1 }, notes: 'CAS edit' }),
+    }));
   });
+});
 
-  it('rejects a cross-facility inventory mapping before receipt writes', async () => {
-    const tx = receiveTx([{ inventoryItem: {
-      id: 'inventory-1', currentStock: 3, version: 1,
-      companyId: COMPANY_ID, facilityId: 'other-facility', deletedAt: null,
-    } }]);
-    const db = tenantClient(tx);
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 1,
-    }])).rejects.toMatchObject({ statusCode: 409 });
-    expect(tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
-    expect(tx.stockMovement.create).not.toHaveBeenCalled();
-  });
+describe('purchaseOrderService.receive compatibility boundary', () => {
+  it('fails closed instead of exposing the pre-CP3 reason-only mutation path', async () => {
+    const db = tenantClient({});
 
-  it('rejects stock overflow and never advances PO status', async () => {
-    const inventoryItem = {
-      id: 'inventory-1', currentStock: 2_147_483_647, version: 1,
-      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
-    };
-    const tx = receiveTx([{ inventoryItem }]);
-    const db = tenantClient(tx);
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 1,
-    }])).rejects.toMatchObject({ statusCode: 409, code: 'INVENTORY_STOCK_OVERFLOW' });
-    expect(tx.stockMovement.create).not.toHaveBeenCalled();
-    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
-  });
-
-  it('propagates ledger failure so receipt quantity and status roll back with stock', async () => {
-    const inventoryItem = {
-      id: 'inventory-1', currentStock: 3, version: 1,
-      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
-    };
-    const tx = receiveTx([{ inventoryItem }]);
-    const failure = new Error('ledger unavailable');
-    tx.stockMovement.create.mockRejectedValue(failure);
-    const db = tenantClient(tx);
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
-      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 1,
-    }])).rejects.toBe(failure);
-    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
-    expect(tx.purchaseOrderItem.findMany).not.toHaveBeenCalled();
-  });
-
-  it('rolls back both same-target lines when cumulative IN overflows on the second line', async () => {
-    const line1 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-    const line2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
-    const partId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-    const initial = {
-      status: PurchaseOrderStatus.SENT,
-      stock: 2_147_483_646,
-      version: 1,
-      lines: [
-        { id: line1, partId, description: 'Line one', quantity: 1, receivedQty: 0 },
-        { id: line2, partId, description: 'Line two', quantity: 1, receivedQty: 0 },
-      ],
-      movements: [] as any[],
-    };
-    let committed = structuredClone(initial);
-    const itemUpdate = vi.fn();
-    const movementCreate = vi.fn();
-    const lineUpdate = vi.fn();
-    const statusUpdate = vi.fn();
-    const itemRead = vi.fn();
-
-    const db = {
-      $transaction: vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
-        const draft = structuredClone(committed);
-        const tx = {
-          purchaseOrder: {
-            findFirst: vi.fn().mockImplementation(() => Promise.resolve({
-              id: PO_ID, companyId: COMPANY_ID, facilityId: FACILITY_ID,
-              poNumber: 'PO-2026-ABC123', status: draft.status, items: structuredClone(draft.lines),
-            })),
-            updateMany: statusUpdate.mockImplementation(({ where, data }: any) => {
-              if (where.status !== draft.status) return Promise.resolve({ count: 0 });
-              draft.status = data.status;
-              return Promise.resolve({ count: 1 });
-            }),
-          },
-          facility: { findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID }) },
-          user: { findFirst: vi.fn().mockResolvedValue({ id: 'user-1', name: 'Receiver' }) },
-          part: { findFirst: vi.fn().mockResolvedValue({ id: partId }) },
-          billOfMaterial: { findMany: vi.fn().mockImplementation(() => Promise.resolve([{
-            inventoryItem: {
-              id: 'inventory-1', companyId: COMPANY_ID, facilityId: FACILITY_ID,
-              currentStock: draft.stock, version: draft.version, deletedAt: null,
-            },
-          }])) },
-          purchaseOrderItem: {
-            updateMany: lineUpdate.mockImplementation(({ where, data }: any) => {
-              const line = draft.lines.find(candidate => candidate.id === where.id);
-              if (!line || line.receivedQty !== where.receivedQty) return Promise.resolve({ count: 0 });
-              line.receivedQty = data.receivedQty;
-              return Promise.resolve({ count: 1 });
-            }),
-            findMany: vi.fn().mockImplementation(() => Promise.resolve(structuredClone(draft.lines))),
-          },
-          inventoryItem: {
-            findFirst: itemRead.mockImplementation(() => Promise.resolve({
-              id: 'inventory-1', facilityId: FACILITY_ID,
-              currentStock: draft.stock, version: draft.version,
-            })),
-            updateMany: itemUpdate.mockImplementation(({ where, data }: any) => {
-              if (draft.version !== where.version.equals || draft.stock > where.currentStock.lte) {
-                return Promise.resolve({ count: 0 });
-              }
-              draft.stock += data.currentStock.increment;
-              draft.version += data.version.increment;
-              return Promise.resolve({ count: 1 });
-            }),
-          },
-          stockMovement: {
-            create: movementCreate.mockImplementation(({ data }: any) => {
-              draft.movements.push(data);
-              return Promise.resolve({ id: `movement-${draft.movements.length}` });
-            }),
-          },
-        };
-        try {
-          const result = await callback(tx);
-          committed = draft;
-          return result;
-        } catch (error) {
-          throw error;
-        }
-      }),
-    } as any;
-
-    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [
-      { itemId: line1, receivedQty: 1 }, { itemId: line2, receivedQty: 1 },
-    ])).rejects.toMatchObject({ statusCode: 409, code: 'INVENTORY_STOCK_OVERFLOW' });
-
-    expect(committed).toEqual(initial);
-    expect(lineUpdate).toHaveBeenCalledTimes(2);
-    expect(itemRead).toHaveBeenCalledTimes(2);
-    expect(itemUpdate).toHaveBeenCalledOnce();
-    expect(movementCreate).toHaveBeenCalledOnce();
-    expect(statusUpdate).not.toHaveBeenCalled();
+    await expect(purchaseOrderService.receive(
+      db,
+      COMPANY_ID,
+      PO_ID,
+      'user-1',
+      [{ itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 2 }],
+    )).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'LEGACY_RECEIPT_UNSUPPORTED',
+    });
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 });

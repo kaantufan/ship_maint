@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Prisma, StockMovementSource } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
 
 type SeedInventoryClient = Pick<PrismaClient, '$transaction'>;
@@ -86,15 +87,24 @@ function exactCompletedResult(
 function exactItemEvidence(item: any, companyId: string, facilityId: string, stock: number, version: number): boolean {
     return item?.companyId === companyId
         && item.facilityId === facilityId
-        && item.currentStock === stock
+        && new Prisma.Decimal(item.currentStock ?? 0).equals(new Prisma.Decimal(stock))
         && item.version === version;
+}
+
+function decimalEquals(value: unknown, expected: number): boolean {
+    try {
+        return new Prisma.Decimal(value as Prisma.Decimal.Value).equals(new Prisma.Decimal(expected));
+    } catch {
+        return false;
+    }
 }
 
 function exactOpeningMovement(movement: any, command: any, item: any, actor: any, openingStock: number): boolean {
     return movement?.type === 'IN'
-        && movement.quantity === openingStock
-        && movement.previousStock === 0
-        && movement.newStock === openingStock
+        && movement.source === StockMovementSource.ADJUSTMENT
+        && decimalEquals(movement.quantity, openingStock)
+        && decimalEquals(movement.previousStock, 0)
+        && decimalEquals(movement.newStock, openingStock)
         && movement.reason === 'Seed opening balance'
         && movement.inventoryItemId === item.id
         && movement.facilityId === item.facilityId
@@ -238,7 +248,7 @@ export async function seedInventoryItemWithOpeningBalance(
             return item;
         }
 
-        if (item.currentStock !== 0 || item.version !== 1) {
+        if (!decimalEquals(item.currentStock, 0) || item.version !== 1) {
             throw new Error(EVIDENCE_CONFLICT);
         }
 
@@ -275,6 +285,7 @@ export async function seedInventoryItemWithOpeningBalance(
         const movement = await tx.stockMovement.create({
             data: {
                 type: 'IN',
+                source: StockMovementSource.ADJUSTMENT,
                 quantity: input.openingStock,
                 previousStock: 0,
                 newStock: input.openingStock,

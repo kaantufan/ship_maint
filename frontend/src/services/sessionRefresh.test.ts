@@ -189,6 +189,8 @@ describe('session refresh coordination', () => {
             id: 'facility-1',
             name: 'Admin Facility',
             sector: 'MARITIME',
+            isActive: true,
+            isDeleted: false,
         });
         tab.selectionStore.useSelectionStore.getState().setSelectionMode(true);
         tab.selectionStore.useSelectionStore.getState().selectAll(['person-1']);

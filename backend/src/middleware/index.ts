@@ -7,5 +7,6 @@ export { checkUserLimit, checkFacilityLimit, checkFeature, PLAN_LIMITS } from '.
 export { sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './sanitize';
 export { requireRole } from './requireRole';
 export { checkFacilityFeature } from './checkFacilityFeature';
+export { checkFacilityModule } from './checkFacilityModule';
 export { facilityResolver } from './facilityResolver';
 export * from './validators';

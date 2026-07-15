@@ -38,7 +38,13 @@ export function sanitizeUserInput(input: string): string {
   // Limit length to prevent context stuffing
   if (clean.length > 2000) {
     clean = clean.slice(0, 2000);
-    logger.warn('User input truncated — exceeded 2000 chars');
+    // Truncation is an intentional input-boundary normalization, not an
+    // application failure. Keep the security signal in structured logs
+    // without presenting expected hostile-input coverage as a warning.
+    logger.info('User input truncated at the maximum length', {
+      event: 'AI_INPUT_TRUNCATED',
+      maxLength: 2000,
+    });
   }
 
   return clean.trim();

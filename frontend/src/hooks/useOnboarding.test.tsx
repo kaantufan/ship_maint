@@ -13,14 +13,32 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useOnboarding, isOnboardingSkipped } from './useOnboarding';
 import { ONBOARDING_STORAGE_KEY } from '../components/onboarding/tourSteps';
+import { principalStorageKey } from '../lib/principalStorage';
+import { useAuthStore } from '../store/authStore';
+
+const principal = { companyId: 'company-1', userId: 'user-1' };
+const scopedKey = () => principalStorageKey(ONBOARDING_STORAGE_KEY, principal)!;
 
 // ─── Cleanup localStorage between tests ────────────��──────────────────────────
 
 beforeEach(() => {
+    localStorage.removeItem(scopedKey());
     localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+    useAuthStore.setState({
+        user: {
+            id: principal.userId,
+            email: 'user@example.com',
+            name: 'User',
+            role: 'ADMIN',
+            companyId: principal.companyId,
+            companyName: 'Tenant',
+        },
+        isAuthenticated: true,
+    });
 });
 
 afterEach(() => {
+    localStorage.removeItem(scopedKey());
     localStorage.removeItem(ONBOARDING_STORAGE_KEY);
 });
 
@@ -79,7 +97,7 @@ describe('useOnboarding — completeOnboarding()', () => {
 
         act(() => { result.current.completeOnboarding(); });
 
-        const stored = JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY) || '{}');
+        const stored = JSON.parse(localStorage.getItem(scopedKey()) || '{}');
         expect(stored.isComplete).toBe(true);
     });
 
@@ -146,7 +164,7 @@ describe('useOnboarding — setStepIndex()', () => {
 
         act(() => { result.current.setStepIndex(4); });
 
-        const stored = JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY) || '{}');
+        const stored = JSON.parse(localStorage.getItem(scopedKey()) || '{}');
         expect(stored.stepIndex).toBe(4);
     });
 });
@@ -157,7 +175,7 @@ describe('useOnboarding — setStepIndex()', () => {
 
 describe('useOnboarding — localStorage hydration', () => {
     it('restores isComplete=true from localStorage on mount', async () => {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: true, stepIndex: 0 }));
+        localStorage.setItem(scopedKey(), JSON.stringify({ isComplete: true, stepIndex: 0 }));
 
         const { result } = renderHook(() => useOnboarding());
 
@@ -167,7 +185,7 @@ describe('useOnboarding — localStorage hydration', () => {
     });
 
     it('restores stepIndex from localStorage on mount', async () => {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: false, stepIndex: 3 }));
+        localStorage.setItem(scopedKey(), JSON.stringify({ isComplete: false, stepIndex: 3 }));
 
         const { result } = renderHook(() => useOnboarding());
 
@@ -177,7 +195,7 @@ describe('useOnboarding — localStorage hydration', () => {
     });
 
     it('handles corrupted localStorage gracefully (removes it)', async () => {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, 'NOT_VALID_JSON{{{');
+        localStorage.setItem(scopedKey(), 'NOT_VALID_JSON{{{');
 
         const { result } = renderHook(() => useOnboarding());
 
@@ -187,7 +205,7 @@ describe('useOnboarding — localStorage hydration', () => {
         expect(result.current.isOnboardingComplete).toBe(false);
         expect(result.current.currentStepIndex).toBe(0);
         // localStorage should be cleaned up
-        expect(localStorage.getItem(ONBOARDING_STORAGE_KEY)).toBeNull();
+        expect(localStorage.getItem(scopedKey())).toBeNull();
     });
 });
 
@@ -201,17 +219,17 @@ describe('isOnboardingSkipped()', () => {
     });
 
     it('returns true when isComplete=true in localStorage', () => {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: true }));
-        expect(isOnboardingSkipped()).toBe(true);
+        localStorage.setItem(scopedKey(), JSON.stringify({ isComplete: true }));
+        expect(isOnboardingSkipped(principal)).toBe(true);
     });
 
     it('returns false when isComplete=false', () => {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: false }));
-        expect(isOnboardingSkipped()).toBe(false);
+        localStorage.setItem(scopedKey(), JSON.stringify({ isComplete: false }));
+        expect(isOnboardingSkipped(principal)).toBe(false);
     });
 
     it('returns false on parse error', () => {
-        localStorage.setItem(ONBOARDING_STORAGE_KEY, 'GARBAGE');
-        expect(isOnboardingSkipped()).toBe(false);
+        localStorage.setItem(scopedKey(), 'GARBAGE');
+        expect(isOnboardingSkipped(principal)).toBe(false);
     });
 });

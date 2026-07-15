@@ -12,6 +12,7 @@ import {
 } from '../services/inventoryCommandRegistry';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { parseQuantityDecimalString, parseStockDecimalString } from '../lib/decimalString';
 
 const mocks = vi.hoisted(() => ({
     inventoryAPI: {
@@ -41,7 +42,7 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, options?: Record<string, unknown> | string) => {
             if (typeof options === 'object' && typeof options.name === 'string') return `${key}:${options.name}`;
-            if (typeof options === 'object' && typeof options.count === 'number') return `${key}:${options.count}`;
+            if (typeof options === 'object' && options.count !== undefined) return `${key}:${options.count}`;
             return key;
         },
     }),
@@ -121,8 +122,8 @@ const inventoryItem = {
     description: 'Ignition component',
     partNumber: 'SP-001',
     unit: 'pcs',
-    currentStock: 10,
-    minimumStock: 2,
+    currentStock: '10',
+    minimumStock: '2',
     location: 'Shelf A',
     supplierId: null,
     supplier: null,
@@ -151,8 +152,8 @@ const adjustmentResult = {
     movementId: 'movement-1',
     itemId: 'item-1',
     facilityId: 'facility-1',
-    previousStock: 10,
-    newStock: 11,
+    previousStock: '10',
+    newStock: '11',
     version: 8,
     replayed: false,
 };
@@ -163,8 +164,8 @@ const mappingResult = {
     movementId: null,
     itemId: 'legacy-1',
     facilityId: 'facility-1',
-    previousStock: 10,
-    newStock: 10,
+    previousStock: '10',
+    newStock: '10',
     version: 5,
     replayed: false,
 };
@@ -222,6 +223,11 @@ async function fillAndSubmitMapping(dialog: HTMLElement, user: ReturnType<typeof
 describe('Inventory facility-safe operations', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        // The product intentionally refuses every mutation while offline.
+        // happy-dom inherits the previous onlineMutationBoundary test's
+        // navigator state, so these interaction tests explicitly model the
+        // online precondition and keep offline behavior covered separately.
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
         clearInventoryCommandRegistry();
         mocks.inventoryAPI.getCapabilities.mockResolvedValue({
             success: true,
@@ -296,7 +302,7 @@ describe('Inventory facility-safe operations', () => {
             partNumber: null,
             description: null,
             unit: 'pcs',
-            minimumStock: 0,
+            minimumStock: parseStockDecimalString('0'),
             location: null,
             supplierId: null,
             facilityId: 'facility-2',
@@ -323,7 +329,9 @@ describe('Inventory facility-safe operations', () => {
         const reason = type === 'RESTOCK' ? {} : { reason: 'Cycle count' };
         expect(command).toStrictEqual({
             type,
-            [amountField]: Number(amount),
+            [amountField]: type === 'COUNT_CORRECTION'
+                ? parseStockDecimalString(amount)
+                : parseQuantityDecimalString(amount),
             ...reason,
             expectedVersion: 7,
             idempotencyKey: expect.any(String),
@@ -410,7 +418,7 @@ describe('Inventory facility-safe operations', () => {
         mocks.inventoryAPI.adjust.mockRejectedValueOnce({
             response: { status: 409, data: { error: 'Insufficient stock', errorCode: 'INSUFFICIENT_STOCK' } },
         });
-        mocks.inventoryAPI.getById.mockResolvedValueOnce({ success: true, data: { ...inventoryItem, currentStock: 1, version: 9 } });
+        mocks.inventoryAPI.getById.mockResolvedValueOnce({ success: true, data: { ...inventoryItem, currentStock: '1', version: 9 } });
         renderPage();
         const { user, dialog } = await openAdjustment();
         await user.selectOptions(within(dialog).getByLabelText('inventory.movementType'), 'REMOVE');
@@ -747,7 +755,7 @@ describe('Inventory facility-safe operations', () => {
         expect(mocks.inventoryAPI.update.mock.calls[0]).toStrictEqual(['item-1', {
             name: 'Updated Spark Plug',
             unit: 'pcs',
-            minimumStock: 2,
+            minimumStock: '2',
             partNumber: 'SP-001',
             description: 'Ignition component',
             location: 'Shelf A',
@@ -853,8 +861,8 @@ describe('Inventory facility-safe operations', () => {
     });
 
     it.each([
-        ['REMOVE', { quantity: 3, reason: 'Issued to WO-7' }, 'inventory.quantity', 3],
-        ['COUNT_CORRECTION', { newQuantity: 8, reason: 'Cycle count' }, 'inventory.countedStock', 8],
+        ['REMOVE', { quantity: parseQuantityDecimalString('3'), reason: 'Issued to WO-7' }, 'inventory.quantity', 3],
+        ['COUNT_CORRECTION', { newQuantity: parseStockDecimalString('8'), reason: 'Cycle count' }, 'inventory.countedStock', 8],
     ] as const)('rehydrates an unresolved %s draft and uncertain banner after reload', async (type, amount, amountLabel, amountValue) => {
         const user = makeUser('VIEWER');
         useAuthStore.setState({ user, isAuthenticated: true });
@@ -890,7 +898,7 @@ describe('Inventory facility-safe operations', () => {
         useAuthStore.setState({ user, isAuthenticated: true });
         const principal = `${user.companyId}:${user.id}`;
         const adjustment = getInventoryCommand(principal, 'adjustment', inventoryItem.id, {
-            type: 'REMOVE', quantity: 2, reason: 'Queue first', expectedVersion: 7,
+            type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Queue first', expectedVersion: 7,
         });
         const mapping = getInventoryCommand(principal, 'facility-mapping', legacyItem.id, {
             facilityId: 'facility-2', reason: 'Queue second', expectedVersion: 4,
@@ -916,7 +924,7 @@ describe('Inventory facility-safe operations', () => {
         const user = makeUser('VIEWER');
         useAuthStore.setState({ user, isAuthenticated: true });
         getInventoryCommand(`${user.companyId}:${user.id}`, 'adjustment', inventoryItem.id, {
-            type: 'REMOVE', quantity: 2, reason: 'Recover me', expectedVersion: 7,
+            type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Recover me', expectedVersion: 7,
         });
         mocks.inventoryAPI.getById
             .mockRejectedValueOnce(new Error('recovery offline'))
@@ -978,7 +986,7 @@ describe('Inventory facility-safe operations', () => {
         mocks.inventoryAPI.adjust
             .mockRejectedValueOnce({ response: { status: 409, data: { error: 'low', errorCode: 'INSUFFICIENT_STOCK' } } })
             .mockResolvedValueOnce({ success: true, data: adjustmentResult });
-        mocks.inventoryAPI.getById.mockResolvedValueOnce({ success: true, data: { ...inventoryItem, currentStock: 1, version: 9 } });
+        mocks.inventoryAPI.getById.mockResolvedValueOnce({ success: true, data: { ...inventoryItem, currentStock: '1', version: 9 } });
         renderPage();
         const { user, dialog } = await openAdjustment();
         await user.selectOptions(within(dialog).getByLabelText('inventory.movementType'), 'REMOVE');
@@ -1030,7 +1038,7 @@ describe('Inventory facility-safe operations', () => {
         expect(mocks.inventoryAPI.assignFacility).not.toHaveBeenCalled();
     });
 
-    it.each(['1.5', 'Infinity', '2147483648'])('rejects invalid adjustment quantity %s without locking the modal', async (quantity) => {
+    it.each(['1.2345', 'Infinity', '999999999999999.9999'])('rejects invalid adjustment quantity %s without locking the modal', async (quantity) => {
         renderPage();
         const { user, dialog } = await openAdjustment();
         const input = within(dialog).getByLabelText('inventory.quantity');

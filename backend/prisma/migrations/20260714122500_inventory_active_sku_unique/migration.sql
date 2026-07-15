@@ -1,6 +1,10 @@
--- PostgreSQL can leave an invalid catalog entry when a concurrent index build is
--- interrupted. Fail with an explicit recovery command instead of hiding that
--- state behind IF NOT EXISTS.
+-- This migration is intentionally transaction-compatible with Prisma's normal
+-- `migrate deploy` execution. PostgreSQL cannot run `CREATE INDEX CONCURRENTLY`
+-- inside the transaction Prisma opens for each migration. The application is
+-- currently pre-sales and this forward-only cutover prefers an atomic unique
+-- constraint over a lock-minimising concurrent build. If a legacy interrupted
+-- concurrent attempt left an invalid catalog entry, fail explicitly with the
+-- operator recovery command below rather than masking the state.
 DO $$
 BEGIN
     IF EXISTS (
@@ -10,7 +14,7 @@ BEGIN
         WHERE index_relation.relname = 'inventory_items_active_facility_part_number_uq'
           AND index_state.indisvalid = false
     ) THEN
-        RAISE EXCEPTION 'invalid concurrent index inventory_items_active_facility_part_number_uq exists; run DROP INDEX CONCURRENTLY inventory_items_active_facility_part_number_uq before retry';
+        RAISE EXCEPTION 'invalid index inventory_items_active_facility_part_number_uq exists; run DROP INDEX CONCURRENTLY inventory_items_active_facility_part_number_uq before retry';
     END IF;
     IF EXISTS (
         SELECT 1
@@ -36,4 +40,4 @@ BEGIN
 END
 $$;
 
-CREATE UNIQUE INDEX CONCURRENTLY "inventory_items_active_facility_part_number_uq" ON "inventory_items" ("companyId", "facilityId", lower(btrim("partNumber"))) WHERE "facilityId" IS NOT NULL AND "deletedAt" IS NULL AND "partNumber" IS NOT NULL AND btrim("partNumber") <> '';
+CREATE UNIQUE INDEX "inventory_items_active_facility_part_number_uq" ON "inventory_items" ("companyId", "facilityId", lower(btrim("partNumber"))) WHERE "facilityId" IS NOT NULL AND "deletedAt" IS NULL AND "partNumber" IS NOT NULL AND btrim("partNumber") <> '';

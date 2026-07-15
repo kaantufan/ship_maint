@@ -358,6 +358,7 @@ describe('operational facility scope', () => {
             where: {
                 id: 'system-2',
                 deletedAt: null,
+                facility: { deletedAt: null, isActive: true },
                 facilityId: { in: ['facility-1'] },
             },
         }));

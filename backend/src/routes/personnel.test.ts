@@ -275,6 +275,39 @@ describe('GET / - list personnel', () => {
         }));
     });
 
+    it('redacts tenant security metadata from rank-manager personnel rows', async () => {
+        const actor = createRankManager();
+        const visibleTarget = buildPersonnel({
+            id: 'tech-visible',
+            role: 'TECHNICIAN',
+            email: 'tech@example.com',
+            username: 'tech',
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+            facilityAssignments: [{ facilityId: 'facility-1', facility: { id: 'facility-1', name: 'Workshop' } }],
+            partAssignments: [{ partId: 'part-1', part: { id: 'part-1', name: 'Pump' } }],
+        });
+        mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        mockPrisma.user.findMany.mockResolvedValue([visibleTarget]);
+
+        const req = createMockReq({ user: actor });
+        const res = createMockRes();
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toEqual([expect.objectContaining({
+            id: 'tech-visible',
+            name: visibleTarget.name,
+            rankId: visibleTarget.rankId,
+        })]);
+        expect(res.body.data[0]).not.toHaveProperty('email');
+        expect(res.body.data[0]).not.toHaveProperty('role');
+        expect(res.body.data[0]).not.toHaveProperty('status');
+        expect(res.body.data[0]).not.toHaveProperty('isActive');
+        expect(res.body.data[0]).not.toHaveProperty('emailVerified');
+    });
+
     it('returns no personnel for a rank manager whose only assignments are inactive or deleted', async () => {
         const actor = createRankManager();
         // The centralized scope resolver excludes inactive and soft-deleted

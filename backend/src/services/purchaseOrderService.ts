@@ -1,23 +1,35 @@
 import crypto from 'crypto';
-import { PurchaseOrderStatus } from '@prisma/client';
+import { NotificationType, Prisma, PurchaseOrderStatus } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
 import { buildReportHtml, generatePDF } from './reporting/pdfGenerator';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
-import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
+import {
+  parseMoneyDecimalString,
+  parseQuantityDecimalString,
+  toPrismaDecimal,
+  type DecimalString,
+} from '../lib/decimalString';
+
+type DecimalInput = DecimalString | string | number;
 
 interface CreatePurchaseOrderInput {
+  /** Internal durable-command identity. Never accepted from the HTTP body. */
+  id?: string;
   facilityId: string;
   vendorName: string;
   vendorEmail?: string;
   vendorPhone?: string;
   notes?: string;
   expectedDate?: Date;
+  /** Internal actor snapshot used by the durable draft-create command. */
+  createdById?: string;
+  createdByName?: string;
   items: Array<{
     partId?: string;
     description: string;
-    quantity: number;
-    unitPrice: number;
+    quantity: DecimalInput;
+    unitPrice: DecimalInput;
   }>;
 }
 
@@ -31,9 +43,107 @@ interface UpdatePurchaseOrderInput {
     id?: string;
     partId?: string;
     description: string;
-    quantity: number;
-    unitPrice: number;
+    quantity: DecimalInput;
+    unitPrice: DecimalInput;
   }>;
+}
+
+function parseQuantityInput(value: unknown, field: string): DecimalString {
+  // Number input is accepted only for old in-process callers.  The route
+  // validates the canonical string wire; converting a finite number to text
+  // here keeps compatibility without doing binary floating-point arithmetic.
+  const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+  try {
+    return parseQuantityDecimalString(candidate);
+  } catch {
+    throw new BadRequestError(`${field} must be a positive canonical decimal quantity`, 'INVALID_DECIMAL');
+  }
+}
+
+function parseMoneyInput(value: unknown, field: string): DecimalString {
+  const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+  try {
+    return parseMoneyDecimalString(candidate);
+  } catch {
+    throw new BadRequestError(`${field} must be a canonical decimal amount`, 'INVALID_DECIMAL');
+  }
+}
+
+function legacyIntegerOrNull(value: Prisma.Decimal): number | null {
+  if (!value.isInteger() || value.greaterThan(2_147_483_647)) return null;
+  return value.toNumber();
+}
+
+function prepareItems(
+  items: Array<{ partId?: string; description: string; quantity: DecimalInput; unitPrice: DecimalInput }>,
+  companyId: string,
+  facilityId: string,
+) {
+  const prepared = items.map((item) => {
+    const quantityText = parseQuantityInput(item.quantity, 'quantity');
+    const unitPriceText = parseMoneyInput(item.unitPrice, 'unitPrice');
+    const quantityDecimal = toPrismaDecimal(quantityText);
+    const unitPriceDecimal = toPrismaDecimal(unitPriceText);
+    // Money is stored at four decimal places.  Rounding is explicit and
+    // deterministic; the ordered quantity itself is never rounded.
+    const totalPriceDecimal = quantityDecimal.mul(unitPriceDecimal).toDecimalPlaces(4);
+    try {
+      // Keep the value inside Decimal(19,4) before Prisma sees it.  This also
+      // turns an otherwise opaque database overflow into a stable 400 error.
+      parseMoneyDecimalString(totalPriceDecimal.toString());
+    } catch {
+      throw new BadRequestError('Line total exceeds the supported decimal range', 'INVALID_DECIMAL');
+    }
+    return {
+      partId: item.partId,
+      description: item.description,
+      // Legacy mirrors are compatibility-only.  Fractional quantities become
+      // NULL rather than being coerced to an integer.
+      quantity: legacyIntegerOrNull(quantityDecimal),
+      unitPrice: Number(unitPriceDecimal.toString()),
+      totalPrice: Number(totalPriceDecimal.toString()),
+      receivedQty: 0,
+      companyId,
+      facilityId,
+      quantityDecimal,
+      unitPriceDecimal,
+      totalPriceDecimal,
+      receivedQuantityDecimal: new Prisma.Decimal(0),
+      inventoryDisposition: 'UNRESOLVED' as const,
+    };
+  });
+  const totalAmount = prepared.reduce(
+    (sum, item) => sum.plus(item.totalPriceDecimal),
+    new Prisma.Decimal(0),
+  );
+  return { prepared, totalAmount };
+}
+
+/**
+ * Nested writes use Prisma's checked input because the parent relation already
+ * owns purchaseOrderId/companyId. Explicitly connect the two remaining
+ * tenant-scoped relations instead of passing companyId/facilityId as unknown
+ * unchecked fields; the latter only appears to work in mocks and fails at
+ * runtime with Prisma's checked relation validator.
+ */
+export function buildNestedPurchaseOrderItems(
+  items: Array<Record<string, any>>,
+  companyId: string,
+  facilityId: string,
+): any[] {
+  return items.map((item) => {
+    const commercialFields = { ...item };
+    const partId = commercialFields.partId;
+    delete commercialFields.partId;
+    delete commercialFields.companyId;
+    delete commercialFields.facilityId;
+    return {
+      ...commercialFields,
+      ...(partId ? { part: { connect: { id_companyId: { id: partId, companyId } } } } : {}),
+      company: { connect: { id: companyId } },
+      facility: { connect: { id_companyId: { id: facilityId, companyId } } },
+    };
+  });
 }
 
 export const purchaseOrderService = {
@@ -73,7 +183,22 @@ export const purchaseOrderService = {
       prisma.purchaseOrder.findMany({
         where,
         include: {
-          items: { select: { id: true, description: true, quantity: true, unitPrice: true, totalPrice: true, receivedQty: true } },
+          items: {
+            select: {
+              id: true,
+              description: true,
+              // Decimal columns are the authoritative read contract.  The
+              // nullable legacy mirrors are included only for old clients.
+              quantity: true,
+              quantityDecimal: true,
+              unitPrice: true,
+              unitPriceDecimal: true,
+              totalPrice: true,
+              totalPriceDecimal: true,
+              receivedQty: true,
+              receivedQuantityDecimal: true,
+            },
+          },
           _count: { select: { items: true } }
         },
         orderBy: { createdAt: 'desc' },
@@ -167,18 +292,14 @@ export const purchaseOrderService = {
     const random = crypto.randomBytes(3).toString('hex').toUpperCase();
     const poNumber = `PO-${year}-${random}`;
 
-    // Calculate totals
-    const itemsWithTotals = data.items.map(item => ({
-      ...item,
-      totalPrice: item.quantity * item.unitPrice
-    }));
-
-    const totalAmount = itemsWithTotals.reduce((sum, item) => sum + item.totalPrice, 0);
+    // Calculate all commercial values with Decimal.  The legacy numeric
+    // mirrors are populated only when they can represent the exact value.
+    const { prepared: itemsWithTotals, totalAmount } = prepareItems(data.items, companyId, data.facilityId);
 
     const partIds = [...new Set(itemsWithTotals.map((item) => item.partId).filter(Boolean))] as string[];
     if (partIds.length > 0) {
       const parts = await prisma.part.findMany({
-        where: { id: { in: partIds } },
+        where: { id: { in: partIds }, companyId },
         select: { id: true, system: { select: { facilityId: true } } },
       });
       if (parts.length !== partIds.length || parts.some((part) => part.system.facilityId !== data.facilityId)) {
@@ -188,6 +309,7 @@ export const purchaseOrderService = {
 
     const po = await prisma.purchaseOrder.create({
       data: {
+        ...(data.id ? { id: data.id } : {}),
         companyId,
         facilityId: data.facilityId,
         poNumber,
@@ -195,11 +317,18 @@ export const purchaseOrderService = {
         vendorEmail: data.vendorEmail,
         vendorPhone: data.vendorPhone,
         status: PurchaseOrderStatus.DRAFT,
-        totalAmount,
+        // `totalAmount` is a legacy Float column; line Decimal fields remain
+        // authoritative.  Keep this compatibility aggregate populated for
+        // existing readers without using it for quantity arithmetic.
+        totalAmount: Number(totalAmount.toString()),
         notes: data.notes,
         expectedDate: data.expectedDate,
+        ...(data.createdById ? {
+          createdById: data.createdById,
+          createdByNameSnapshot: data.createdByName ?? undefined,
+        } : {}),
         items: {
-          create: itemsWithTotals
+          create: buildNestedPurchaseOrderItems(itemsWithTotals, companyId, data.facilityId)
         }
       },
       include: {
@@ -216,7 +345,8 @@ export const purchaseOrderService = {
     companyId: string,
     id: string,
     data: UpdatePurchaseOrderInput,
-    withinTransaction = false
+    withinTransaction = false,
+    expectedVersion?: number,
   ): Promise<any> {
     if (!withinTransaction) {
       return prisma.$transaction(async (tx) => purchaseOrderService.update(
@@ -224,8 +354,14 @@ export const purchaseOrderService = {
         companyId,
         id,
         data,
-        true
+        true,
+        expectedVersion,
       ));
+    }
+
+    if (expectedVersion !== undefined
+      && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)) {
+      throw new BadRequestError('expectedVersion must be a positive integer', 'PROCUREMENT_INVALID_VERSION');
     }
 
     const existing = await prisma.purchaseOrder.findFirst({
@@ -267,29 +403,54 @@ export const purchaseOrderService = {
         where: { purchaseOrderId: id }
       });
 
-      const itemsWithTotals = data.items.map(item => ({
-        partId: item.partId,
-        description: item.description,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        totalPrice: item.quantity * item.unitPrice
-      }));
+      const { prepared: itemsWithTotals, totalAmount } = prepareItems(data.items, companyId, existing.facilityId);
 
       updateData.items = {
-        create: itemsWithTotals
+        create: buildNestedPurchaseOrderItems(itemsWithTotals, companyId, existing.facilityId)
       };
 
       // Recalculate total
-      updateData.totalAmount = itemsWithTotals.reduce((sum, item) => sum + item.totalPrice, 0);
+      updateData.totalAmount = Number(totalAmount.toString());
     }
 
-    const po = await prisma.purchaseOrder.update({
-      where: { id },
-      data: updateData,
-      include: {
-        items: true
+    let po: any;
+    if (expectedVersion === undefined) {
+      // Compatibility path for internal legacy callers. HTTP mutations use
+      // the durable command wrapper below and therefore always take the CAS
+      // branch. Keep this path unchanged for old scripts/tests.
+      po = await prisma.purchaseOrder.update({
+        where: { id },
+        data: updateData,
+        include: {
+          items: true
+        }
+      });
+    } else {
+      // A draft edit must advance the aggregate version atomically. The
+      // updateMany predicate is the optimistic-lock boundary; the row lock it
+      // acquires is held until the surrounding transaction commits, so the
+      // delete/recreate item replacement cannot interleave with another edit.
+      const scalarUpdate = { ...updateData };
+      delete scalarUpdate.items;
+      scalarUpdate.version = { increment: 1 };
+      const changed = await prisma.purchaseOrder.updateMany({
+        where: {
+          id,
+          companyId,
+          status: PurchaseOrderStatus.DRAFT,
+          version: expectedVersion,
+        },
+        data: scalarUpdate,
+      });
+      if (changed.count !== 1) {
+        throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
       }
-    });
+      po = await prisma.purchaseOrder.update({
+        where: { id },
+        data: updateData.items ? { items: updateData.items } : {},
+        include: { items: true },
+      });
+    }
 
     logger.info('Purchase order updated', { poId: id, companyId });
     return po;
@@ -317,7 +478,10 @@ export const purchaseOrderService = {
 
   async submit(prisma: TenantPrismaClient, companyId: string, id: string) {
     const po = await prisma.purchaseOrder.findFirst({
-      where: { id, companyId }
+      where: { id, companyId },
+      include: {
+        materialRequest: { select: { id: true, requestedById: true, facilityId: true } },
+      },
     });
 
     if (!po) {
@@ -347,7 +511,10 @@ export const purchaseOrderService = {
     userId: string
   ) {
     const po = await prisma.purchaseOrder.findFirst({
-      where: { id, companyId }
+      where: { id, companyId },
+      include: {
+        materialRequest: { select: { id: true, requestedById: true, facilityId: true } },
+      },
     });
 
     if (!po) {
@@ -369,6 +536,26 @@ export const purchaseOrderService = {
         items: true
       }
     });
+
+    // Material-request conversions carry the requester through to the PO. Keep
+    // the requester informed when the final PO approval happens; the manager's
+    // approval inbox is already notified when the PO enters PENDING_APPROVAL.
+    if (po.materialRequest?.requestedById) {
+      try {
+        await prisma.notification.create({
+          data: {
+            type: NotificationType.PURCHASE_ORDER_APPROVED,
+            title: 'Purchase order approved',
+            message: `Purchase order ${updated.poNumber} was approved`,
+            metadata: { purchaseOrderId: id, materialRequestId: po.materialRequest.id, facilityId: po.materialRequest.facilityId },
+            userId: po.materialRequest.requestedById,
+            companyId,
+          },
+        });
+      } catch (error) {
+        logger.error('Purchase order approved but requester notification failed', { error, poId: id, companyId });
+      }
+    }
 
     logger.info('Purchase order approved', { poId: id, companyId, approvedBy: userId });
     return updated;
@@ -401,201 +588,16 @@ export const purchaseOrderService = {
     return updated;
   },
 
-  async receive(
-    prisma: TenantPrismaClient,
-    companyId: string,
-    id: string,
-    userId: string,
-    receivedItems: Array<{ itemId: string; receivedQty: number }>,
-    withinTransaction = false
-  ): Promise<any> {
-    if (!withinTransaction) {
-      return prisma.$transaction(async (tx) => purchaseOrderService.receive(
-        tx as unknown as TenantPrismaClient,
-        companyId,
-        id,
-        userId,
-        receivedItems,
-        true
-      ));
-    }
-
-    if (!Array.isArray(receivedItems) || receivedItems.length === 0) {
-      throw new BadRequestError('At least one purchase order item must be received');
-    }
-
-    const po = await prisma.purchaseOrder.findFirst({
-      where: { id, companyId },
-      include: { items: true }
-    });
-
-    if (!po) {
-      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
-    }
-
-    if (po.status !== PurchaseOrderStatus.SENT && po.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED) {
-      throw new ConflictError('Only sent purchase orders can be received');
-    }
-
-    const facility = await prisma.facility.findFirst({
-      where: { id: po.facilityId, companyId, isActive: true, deletedAt: null },
-      select: { id: true },
-    });
-    if (!facility) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
-
-    const actor = await prisma.user.findFirst({
-      where: { id: userId, companyId, isActive: true, deletedAt: null },
-      select: { id: true, name: true },
-    });
-    if (!actor) throw new NotFoundError('Receiving actor not found', 'RECEIVING_ACTOR_NOT_FOUND');
-
-    const receivedIds = receivedItems.map((item) => item.itemId);
-    if (new Set(receivedIds).size !== receivedIds.length) {
-      throw new BadRequestError('Each purchase order item may only be received once per request');
-    }
-
-    for (const received of receivedItems) {
-      const item = po.items.find((candidate) => candidate.id === received.itemId);
-      if (!item) throw new BadRequestError('Purchase order item not found');
-      if (!Number.isSafeInteger(received.receivedQty) || received.receivedQty <= 0) {
-        throw new BadRequestError('Received quantity must be a positive whole number');
-      }
-      if (!Number.isSafeInteger(item.quantity) || !Number.isSafeInteger(item.receivedQty)) {
-        throw new ConflictError('Purchase order item quantity is invalid', 'PURCHASE_ORDER_QUANTITY_CORRUPT');
-      }
-      if (item.quantity < 1 || item.receivedQty < 0 || item.receivedQty > item.quantity) {
-        throw new ConflictError('Purchase order item quantity is invalid', 'PURCHASE_ORDER_QUANTITY_CORRUPT');
-      }
-      if (received.receivedQty > item.quantity - item.receivedQty) {
-        throw new BadRequestError(`Received quantity exceeds remaining quantity for ${item.description}`);
-      }
-    }
-
-    const prepared = [] as Array<{
-      received: { itemId: string; receivedQty: number };
-      item: typeof po.items[number];
-      inventoryItem: any | null;
-    }>;
-    for (const received of receivedItems) {
-      const item = po.items.find(i => i.id === received.itemId)!;
-      let inventoryItem: any | null = null;
-      if (item.partId) {
-        const part = await prisma.part.findFirst({
-          where: {
-            id: item.partId,
-            companyId,
-            deletedAt: null,
-            system: {
-              companyId,
-              facilityId: po.facilityId,
-              deletedAt: null,
-              facility: { companyId, isActive: true, deletedAt: null },
-            },
-          },
-          select: { id: true },
-        });
-        if (!part) throw new BadRequestError('Purchase order item does not belong to the purchase order facility');
-
-        const bomMappings = await prisma.billOfMaterial.findMany({
-          where: { partId: item.partId, companyId },
-          include: { inventoryItem: true },
-          take: 2,
-        });
-        if (bomMappings.length !== 1) {
-          throw new ConflictError('Part must have exactly one inventory BOM mapping before receiving');
-        }
-        inventoryItem = bomMappings[0].inventoryItem;
-        if (!inventoryItem || inventoryItem.companyId !== companyId
-          || inventoryItem.facilityId !== po.facilityId || inventoryItem.deletedAt) {
-          throw new ConflictError('Inventory mapping is unavailable for the purchase order facility');
-        }
-      }
-      prepared.push({ received, item, inventoryItem });
-    }
-
-    const rollingInventoryVersions = new Map<string, number>();
-    for (const entry of prepared) {
-      const { received, item, inventoryItem } = entry;
-
-      const newReceivedQty = item.receivedQty + received.receivedQty;
-      
-      const itemUpdate = await prisma.purchaseOrderItem.updateMany({
-        where: {
-          id: received.itemId,
-          purchaseOrderId: id,
-          receivedQty: item.receivedQty,
-        },
-        data: { receivedQty: newReceivedQty }
-      });
-      if (itemUpdate.count !== 1) {
-        throw new ConflictError('Purchase order item was changed by another request; retry receiving');
-      }
-
-      if (inventoryItem) {
-        try {
-          const expectedVersion = rollingInventoryVersions.get(inventoryItem.id) ?? inventoryItem.version;
-          // Temporary schema boundary: StockMovement has no purchaseOrder FK.
-          // The helper persists both immutable PO IDs in the reason and leaves
-          // workOrderId/maintenanceRecordId empty; never manufacture a parent.
-          const stock = await applyLinkedStockDelta(prisma, {
-            companyId,
-            facilityId: po.facilityId,
-            itemId: inventoryItem.id,
-            direction: 'IN',
-            quantity: received.receivedQty,
-            expectedVersion,
-            actor,
-            reason: `poNumber=${po.poNumber}`,
-            parent: { purchaseOrderId: po.id, purchaseOrderItemId: item.id },
-          });
-          rollingInventoryVersions.set(inventoryItem.id, stock.version);
-        } catch (error) {
-          if (error instanceof InventoryServiceError) {
-            if (error.code === 'INVENTORY_ITEM_NOT_FOUND') {
-              throw new ConflictError('Inventory mapping is unavailable for the purchase order facility');
-            }
-            throw new ConflictError(error.message, error.code);
-          }
-          throw error;
-        }
-      }
-    }
-
-    // Check if fully received
-    const updatedItems = await prisma.purchaseOrderItem.findMany({
-      where: { purchaseOrderId: id }
-    });
-
-    const allReceived = updatedItems.every(item => item.receivedQty >= item.quantity);
-    const someReceived = updatedItems.some(item => item.receivedQty > 0);
-
-    let newStatus: PurchaseOrderStatus = po.status;
-    if (allReceived) {
-      newStatus = PurchaseOrderStatus.RECEIVED;
-    } else if (someReceived) {
-      newStatus = PurchaseOrderStatus.PARTIALLY_RECEIVED;
-    }
-
-    const statusUpdate = await prisma.purchaseOrder.updateMany({
-      where: { id, companyId, status: po.status },
-      data: { status: newStatus },
-    });
-    if (statusUpdate.count !== 1) {
-      throw new ConflictError('Purchase order was changed by another request; retry receiving');
-    }
-    const updated = await prisma.purchaseOrder.findFirst({
-      where: { id, companyId },
-      include: { items: true },
-    });
-    if (!updated) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
-
-    logger.info('Purchase order received', { 
-      poId: id, 
-      companyId, 
-      status: newStatus,
-      items: receivedItems.length 
-    });
-    return updated;
+  /**
+   * The pre-CP3 receipt API is retired. Receipt writes must go through
+   * purchaseReceiptService's durable command endpoint so the idempotency
+   * key, audit, outbox, PO/item CAS and stock movement share one transaction.
+   */
+  async receive(..._args: unknown[]): Promise<never> {
+    throw new ConflictError(
+      'Legacy purchase-order receipt API is retired; use the durable receipt command endpoint',
+      'LEGACY_RECEIPT_UNSUPPORTED',
+    );
   },
 
   async cancel(prisma: TenantPrismaClient, companyId: string, id: string) {
@@ -636,13 +638,18 @@ export const purchaseOrderService = {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
 
-    const rows = po.items.map((item) => `
+    const rows = po.items.map((item) => {
+      const quantity = item.quantityDecimal ?? item.quantity ?? 0;
+      const unitPrice = item.unitPriceDecimal ?? item.unitPrice ?? 0;
+      const totalPrice = item.totalPriceDecimal ?? item.totalPrice ?? 0;
+      return `
       <tr>
         <td>${escapeHtml(item.description)}</td>
-        <td>${item.quantity}</td>
-        <td>${item.unitPrice.toFixed(2)} ${escapeHtml(po.currency)}</td>
-        <td>${Number(item.totalPrice ?? item.quantity * item.unitPrice).toFixed(2)} ${escapeHtml(po.currency)}</td>
-      </tr>`).join('');
+        <td>${escapeHtml(String(quantity))}</td>
+        <td>${Number(unitPrice).toFixed(2)} ${escapeHtml(po.currency)}</td>
+        <td>${Number(totalPrice).toFixed(2)} ${escapeHtml(po.currency)}</td>
+      </tr>`;
+    }).join('');
 
     const content = `
       <p><strong>Vendor:</strong> ${escapeHtml(po.vendorName)}</p>

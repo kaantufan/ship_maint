@@ -31,6 +31,7 @@ import { motion } from 'framer-motion';
 import StatusBadge from '../components/StatusBadge';
 import PhotoUploader from '../components/PhotoUploader';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
+import { offlineMutationMessage } from '../db/offlinePolicy';
 
 interface MaintenanceForm {
     partId: string;
@@ -154,7 +155,7 @@ export default function Maintenance() {
         || accessChangedLevel !== null;
 
     const partsQuery = useQuery({
-        queryKey: queryKeys.parts.bySystem(selectedSystemId),
+        queryKey: queryKeys.parts.bySystem(selectedSystemId, selectedFacilityId),
         queryFn: async () => {
             const response = await partsAPI.getAll({ systemId: selectedSystemId });
             return response.data || [];
@@ -212,7 +213,7 @@ export default function Maintenance() {
             toast.success(i18t('maintenance.recordCreated'));
             closeCreate();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('maintenance.createFailed'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('maintenance.createFailed'))
     });
 
     const updateMutation = useMutation({
@@ -223,7 +224,7 @@ export default function Maintenance() {
             toast.success(i18t('maintenance.recordUpdated'));
             closeEdit();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('maintenance.updateFailed'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('maintenance.updateFailed'))
     });
 
     const reviewMutation = useMutation({
@@ -236,7 +237,7 @@ export default function Maintenance() {
             setViewingRecord(null);
             closeRejectModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.operationFailed'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('common.operationFailed'))
     });
 
     const deleteMutation = useMutation({
@@ -246,7 +247,7 @@ export default function Maintenance() {
             toast.success(i18t('common.deleted'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('common.couldNotDelete'))
     });
 
     const openEdit = (record: any) => {

@@ -6,6 +6,7 @@ import {
     getUnresolvedInventoryCommands,
     INVENTORY_COMMAND_STORAGE_KEY,
 } from './inventoryCommandRegistry';
+import { parseQuantityDecimalString, parseStockDecimalString } from '../lib/decimalString';
 
 describe('inventoryCommandRegistry', () => {
     beforeEach(() => {
@@ -20,10 +21,10 @@ describe('inventoryCommandRegistry', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('keeps a key for the same principal, item, and fingerprint but rotates on payload change', () => {
-        const payload = { type: 'REMOVE' as const, quantity: 1, reason: 'Issued', expectedVersion: 7 };
+        const payload = { type: 'REMOVE' as const, quantity: parseQuantityDecimalString('1'), reason: 'Issued', expectedVersion: 7 };
         const first = getInventoryCommand('principal-a', 'adjustment', 'item-1', payload);
         expect(getInventoryCommand('principal-a', 'adjustment', 'item-1', payload).idempotencyKey).toBe(first.idempotencyKey);
-        expect(getInventoryCommand('principal-a', 'adjustment', 'item-1', { ...payload, quantity: 2 }).idempotencyKey)
+        expect(getInventoryCommand('principal-a', 'adjustment', 'item-1', { ...payload, quantity: parseQuantityDecimalString('2') }).idempotencyKey)
             .not.toBe(first.idempotencyKey);
     });
 
@@ -40,7 +41,7 @@ describe('inventoryCommandRegistry', () => {
     it('persists the exact unresolved REMOVE payload and rehydrates it after a module reset', async () => {
         const payload = {
             type: 'REMOVE' as const,
-            quantity: 3,
+            quantity: parseQuantityDecimalString('3'),
             reason: 'Issued to WO-7',
             expectedVersion: 9,
         };
@@ -60,7 +61,7 @@ describe('inventoryCommandRegistry', () => {
 
     it('rehydrates a command whose valid maximum-length reason makes its fingerprint longer than the reason limit', async () => {
         const command = getInventoryCommand('principal-a', 'adjustment', 'item-1', {
-            type: 'REMOVE', quantity: 1, reason: 'x'.repeat(1000), expectedVersion: 7,
+            type: 'REMOVE', quantity: parseQuantityDecimalString('1'), reason: 'x'.repeat(1000), expectedVersion: 7,
         });
         expect(command.fingerprint.length).toBeGreaterThan(1000);
 
@@ -71,7 +72,7 @@ describe('inventoryCommandRegistry', () => {
 
     it('persists count-correction and mapping drafts, rotates on conscious payload change, and clears definitively', () => {
         const correction = getInventoryCommand('principal-a', 'adjustment', 'item-1', {
-            type: 'COUNT_CORRECTION', newQuantity: 8, reason: 'Counted', expectedVersion: 7,
+            type: 'COUNT_CORRECTION', newQuantity: parseStockDecimalString('8'), reason: 'Counted', expectedVersion: 7,
         });
         const mapping = getInventoryCommand('principal-a', 'facility-mapping', 'legacy-1', {
             facilityId: 'facility-2', reason: 'Register', expectedVersion: 4,
@@ -115,7 +116,7 @@ describe('inventoryCommandRegistry', () => {
         expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
 
         getInventoryCommand('principal-a', 'adjustment', 'item-1', {
-            type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 7,
+            type: 'REMOVE', quantity: parseQuantityDecimalString('1'), reason: 'Issued', expectedVersion: 7,
         });
         expect(getUnresolvedInventoryCommands('principal-b')).toStrictEqual([]);
         expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
@@ -123,7 +124,7 @@ describe('inventoryCommandRegistry', () => {
 
     it('clears the persisted registry at a session boundary', () => {
         getInventoryCommand('principal-a', 'adjustment', 'item-1', {
-            type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 7,
+            type: 'REMOVE', quantity: parseQuantityDecimalString('1'), reason: 'Issued', expectedVersion: 7,
         });
         clearInventoryCommandRegistry();
         expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();

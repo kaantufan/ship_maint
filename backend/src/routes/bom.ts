@@ -4,6 +4,12 @@ import {authenticate, requireRole, validateBomCreate, validateBomUpdate} from '.
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
 import {
+    decimalReadToPrisma,
+    decimalToString,
+    parseQuantityDecimalString,
+    toPrismaDecimal,
+} from '../lib/decimalString';
+import {
     FacilityScopeError,
     getAccessibleFacilityIds,
 } from '../services/facilityScopeService';
@@ -85,6 +91,42 @@ const operationalInventoryInclude = {
         },
     },
 } as const;
+
+type BomRow = {
+    quantity: unknown;
+    inventoryItem?: {
+        currentStock: unknown;
+        minimumStock: unknown;
+        [key: string]: unknown;
+    } | null;
+    [key: string]: unknown;
+};
+
+function canonicalReadDecimal(value: unknown): string {
+    return decimalToString(decimalReadToPrisma(value));
+}
+
+function serializeBomEntry(entry: BomRow) {
+    return {
+        ...entry,
+        quantity: canonicalReadDecimal(entry.quantity),
+        inventoryItem: entry.inventoryItem
+            ? {
+                ...entry.inventoryItem,
+                currentStock: canonicalReadDecimal(entry.inventoryItem.currentStock),
+                minimumStock: canonicalReadDecimal(entry.inventoryItem.minimumStock),
+            }
+            : entry.inventoryItem,
+    };
+}
+
+function parseBomQuantity(value: unknown): ReturnType<typeof parseQuantityDecimalString> {
+    try {
+        return parseQuantityDecimalString(value);
+    } catch {
+        throw new Error('BOM quantity must be a canonical positive decimal quantity');
+    }
+}
 
 function errorContains(error: unknown, marker: string): boolean {
     if (!(error instanceof Error) && (typeof error !== 'object' || error === null)) return false;
@@ -176,7 +218,7 @@ router.get(
                 orderBy: { createdAt: 'asc' }
             });
 
-            res.json({ success: true, data: bomEntries });
+            res.json({ success: true, data: bomEntries.map((entry) => serializeBomEntry(entry as BomRow)) });
         } catch (err) {
             if (err instanceof FacilityScopeError) {
                 return res.status(err.status).json({
@@ -266,18 +308,29 @@ router.post(
                 });
             }
 
+            let quantity: ReturnType<typeof parseQuantityDecimalString>;
+            try {
+                quantity = parseBomQuantity(req.body.quantity);
+            } catch {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_DECIMAL',
+                        message: 'BOM quantity must be a canonical positive decimal quantity',
+                    },
+                });
+            }
             const bomEntry = await db.billOfMaterial.create({
                 data: {
                     partId: req.params.partId,
                     inventoryItemId: req.body.inventoryItemId,
-                    quantity: req.body.quantity,
+                    quantity: toPrismaDecimal(quantity),
                     notes: req.body.notes || null,
                     companyId: user.companyId
                 },
                 include: operationalInventoryInclude,
             });
 
-            res.status(201).json({ success: true, data: bomEntry });
+            res.status(201).json({ success: true, data: serializeBomEntry(bomEntry as BomRow) });
         } catch (err) {
             if (sendBomConstraintError(res, err)) return;
             logger.error('Failed to create BOM entry', { error: err });
@@ -323,8 +376,19 @@ router.put(
                 });
             }
 
-            const updateData: any = {};
-            if (req.body.quantity !== undefined) updateData.quantity = req.body.quantity;
+            const updateData: { quantity?: ReturnType<typeof toPrismaDecimal>; notes?: string | null } = {};
+            if (req.body.quantity !== undefined) {
+                try {
+                    updateData.quantity = toPrismaDecimal(parseBomQuantity(req.body.quantity));
+                } catch {
+                    return res.status(400).json({
+                        error: {
+                            code: 'INVALID_DECIMAL',
+                            message: 'BOM quantity must be a canonical positive decimal quantity',
+                        },
+                    });
+                }
+            }
             if (req.body.notes !== undefined) updateData.notes = req.body.notes;
 
             const operationalWhere = buildOperationalBomWhere(
@@ -356,7 +420,7 @@ router.put(
                 });
             }
 
-            res.json({ success: true, data: bomEntry });
+            res.json({ success: true, data: serializeBomEntry(bomEntry as BomRow) });
         } catch (err) {
             if (sendBomConstraintError(res, err)) return;
             logger.error('Failed to update BOM entry', { error: err });

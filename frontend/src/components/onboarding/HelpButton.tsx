@@ -19,7 +19,7 @@ export default function HelpButton({ variant = 'floating' }: HelpButtonProps) {
         return (
             <button
                 onClick={handleClick}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
+                className="min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
                 title={t('onboarding.restartTour')}
                 aria-label={t('onboarding.restartTour')}
             >

@@ -230,6 +230,27 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('updateMaintenanceRecord', () => {
+        it('fails closed when the actor no longer has access to the record facility', async () => {
+            const record = buildMaintenanceRecord({
+                id: 'mr-1',
+                performedById: 'personnel-1',
+                status: MaintenanceStatus.PENDING,
+                createdAt: new Date(),
+            });
+            db.facilityAssignment.findMany.mockResolvedValue([]);
+            db.maintenanceRecord.findFirst.mockImplementation(({ where }: any) =>
+                Promise.resolve(where?.part ? null : record));
+
+            await expect(
+                updateMaintenanceRecord(
+                    db as any,
+                    'mr-1',
+                    { workDescription: 'stale facility edit' },
+                    buildPersonnelUser(),
+                ),
+            ).rejects.toThrow('Record not found');
+        });
+
         it('should update a PENDING record owned by the user', async () => {
             const record = buildMaintenanceRecord({
                 id: 'mr-1',
@@ -347,6 +368,29 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('reviewMaintenanceRecord', () => {
+        it('allows SUPER_ADMIN to approve a pending record', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-super-admin',
+                status: MaintenanceStatus.PENDING,
+                partId: 'part-1',
+                performedDate: new Date('2026-02-15'),
+                part,
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
+            db.part.updateMany.mockResolvedValue({ count: 1 });
+
+            await expect(
+                reviewMaintenanceRecord(
+                    db as any,
+                    record.id,
+                    { status: 'APPROVED' },
+                    buildAdminUser({ role: UserRole.SUPER_ADMIN }),
+                ),
+            ).resolves.toBeDefined();
+        });
+
         it('should throw when user has no approval rights', async () => {
             const user = buildPersonnelUser({ rank: { canApprove: false } });
 
@@ -477,219 +521,7 @@ describe('maintenanceService', () => {
             expect(db.stockMovement.create).not.toHaveBeenCalled();
         });
 
-        it('should auto-deduct BOM inventory on APPROVED', async () => {
-            const part = buildPart({
-                id: 'part-1', version: 1, runningHoursEnabled: false,
-            });
-            const record = buildMaintenanceRecord({
-                id: 'mr-1',
-                status: MaintenanceStatus.PENDING,
-                partId: 'part-1',
-                performedDate: new Date('2026-02-15'),
-                part,
-            });
-
-            const bomEntries = [
-                {
-                    id: 'bom-1',
-                    partId: 'part-1',
-                    inventoryItemId: 'inv-1',
-                    quantity: 2,
-                    inventoryItem: {
-                        id: 'inv-1',
-                        name: 'Oil Filter',
-                        currentStock: 10,
-                        minimumStock: 3,
-                        version: 4,
-                        companyId: 'company-1',
-                        facilityId: 'facility-1',
-                        deletedAt: null,
-                    },
-                },
-            ];
-
-            db.maintenanceRecord.findFirst.mockResolvedValue(record);
-            db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
-            db.part.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-            db.inventoryItem.findFirst.mockResolvedValue(bomEntries[0].inventoryItem);
-            db.inventoryItem.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).stockMovement.create.mockResolvedValue({ id: 'movement-1' });
-
-            await reviewMaintenanceRecord(
-                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            );
-
-            // Should create an OUT stock movement
-            expect((db as any).stockMovement.create).toHaveBeenCalledWith({
-                data: expect.objectContaining({
-                    type: 'OUT',
-                    quantity: 2,
-                    previousStock: 10,
-                    newStock: 8,
-                    inventoryItemId: 'inv-1',
-                    maintenanceRecordId: 'mr-1',
-                    facilityId: 'facility-1',
-                    performedById: 'admin-1',
-                    performedByNameSnapshot: 'Admin User',
-                }),
-            });
-
-            expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-                where: expect.objectContaining({
-                    id: 'inv-1', companyId: 'company-1', facilityId: 'facility-1',
-                    version: { equals: 4, lt: 2_147_483_647 }, currentStock: { gte: 2 },
-                }),
-                data: { currentStock: { decrement: 2 }, version: { increment: 1 } },
-            }));
-        });
-
-        it('rejects insufficient BOM stock instead of writing a negative balance', async () => {
-            const part = buildPart({
-                id: 'part-1', version: 1, runningHoursEnabled: false,
-            });
-            const record = buildMaintenanceRecord({
-                id: 'mr-1',
-                status: MaintenanceStatus.PENDING,
-                partId: 'part-1',
-                performedDate: new Date('2026-02-15'),
-                part,
-            });
-
-            const bomEntries = [
-                {
-                    id: 'bom-1',
-                    partId: 'part-1',
-                    inventoryItemId: 'inv-1',
-                    quantity: 5,
-                    inventoryItem: {
-                        id: 'inv-1',
-                        name: 'Gasket',
-                        currentStock: 2,
-                        minimumStock: 1,
-                        version: 1,
-                        companyId: 'company-1',
-                        facilityId: 'facility-1',
-                        deletedAt: null,
-                    },
-                },
-            ];
-
-            db.maintenanceRecord.findFirst.mockResolvedValue(record);
-            db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
-            db.part.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-            db.inventoryItem.findFirst.mockResolvedValue(bomEntries[0].inventoryItem);
-
-            await expect(reviewMaintenanceRecord(
-                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            )).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK' });
-            expect((db as any).stockMovement.create).not.toHaveBeenCalled();
-            expect(db.notification.create).not.toHaveBeenCalled();
-        });
-
-        it('writes low-stock notifications inside the approval transaction', async () => {
-            const part = buildPart({
-                id: 'part-1', version: 1, runningHoursEnabled: false,
-            });
-            const record = buildMaintenanceRecord({
-                id: 'mr-1',
-                status: MaintenanceStatus.PENDING,
-                partId: 'part-1',
-                performedDate: new Date('2026-02-15'),
-                part,
-            });
-
-            const bomEntries = [
-                {
-                    id: 'bom-1',
-                    partId: 'part-1',
-                    inventoryItemId: 'inv-1',
-                    quantity: 3,
-                    inventoryItem: {
-                        id: 'inv-1',
-                        name: 'Bearing',
-                        currentStock: 5,
-                        minimumStock: 4,
-                        version: 1,
-                        companyId: 'company-1',
-                        facilityId: 'facility-1',
-                        deletedAt: null,
-                    },
-                },
-            ];
-
-            db.maintenanceRecord.findFirst.mockResolvedValue(record);
-            db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
-            db.part.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-            db.inventoryItem.findFirst.mockResolvedValue(bomEntries[0].inventoryItem);
-            db.inventoryItem.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).stockMovement.create.mockResolvedValue({ id: 'movement-1' });
-            db.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
-
-            await reviewMaintenanceRecord(
-                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            );
-
-            expect(db.notification.createMany).toHaveBeenCalledWith({
-                data: [expect.objectContaining({
-                    type: 'LOW_STOCK', userId: 'admin-1', companyId: 'company-1',
-                    metadata: expect.objectContaining({ facilityId: 'facility-1', maintenanceRecordId: 'mr-1' }),
-                })],
-            });
-        });
-
-        it('fails closed for a deleted BOM inventory item', async () => {
-            const part = buildPart({
-                id: 'part-1', version: 1, runningHoursEnabled: false,
-            });
-            const record = buildMaintenanceRecord({
-                id: 'mr-1',
-                status: MaintenanceStatus.PENDING,
-                partId: 'part-1',
-                performedDate: new Date('2026-02-15'),
-                part,
-            });
-
-            const bomEntries = [
-                {
-                    id: 'bom-1',
-                    partId: 'part-1',
-                    inventoryItemId: 'inv-1',
-                    quantity: 2,
-                    inventoryItem: {
-                        id: 'inv-1',
-                        name: 'Deleted Item',
-                        currentStock: 10,
-                        minimumStock: 1,
-                        version: 1,
-                        companyId: 'company-1',
-                        facilityId: 'facility-1',
-                        deletedAt: new Date(), // soft-deleted
-                    },
-                },
-            ];
-
-            db.maintenanceRecord.findFirst.mockResolvedValue(record);
-            db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
-            db.part.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-
-            await expect(reviewMaintenanceRecord(
-                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            )).rejects.toThrow('Inventory mapping unavailable');
-
-            expect((db as any).stockMovement.create).not.toHaveBeenCalled();
-        });
-
-        it.each([
-            ['null mapping', null],
-            ['cross-facility mapping', {
-                id: 'inv-1', name: 'Foreign', currentStock: 10, minimumStock: 1, version: 1,
-                companyId: 'company-1', facilityId: 'facility-2', deletedAt: null,
-            }],
-        ])('fails closed for %s in the maintenance BOM', async (_name, inventoryItem) => {
+        it('approves maintenance without mutating stock even when a BOM suggestion exists', async () => {
             const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
             const record = buildMaintenanceRecord({
                 id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
@@ -698,34 +530,20 @@ describe('maintenanceService', () => {
             db.maintenanceRecord.findFirst.mockResolvedValue(record);
             db.part.updateMany.mockResolvedValue({ count: 1 });
             (db as any).billOfMaterial.findMany.mockResolvedValue([{
-                id: 'bom-1', partId: 'part-1', inventoryItemId: 'inv-1', quantity: 1, inventoryItem,
+                id: 'bom-1', partId: 'part-1', inventoryItemId: 'inv-1', quantity: 2,
+                inventoryItem: { id: 'inv-1', currentStock: 10, facilityId: 'facility-1' },
             }]);
-            await expect(reviewMaintenanceRecord(
-                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            )).rejects.toThrow('Inventory mapping unavailable');
-            expect(db.inventoryItem.updateMany).not.toHaveBeenCalled();
-        });
 
-        it('rejects an invalid persisted BOM quantity before stock or movement writes', async () => {
-            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
-            const record = buildMaintenanceRecord({
-                id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
-                performedDate: new Date('2026-02-15'), part,
-            });
-            const item = {
-                id: 'inv-1', name: 'Filter', currentStock: 10, minimumStock: 1, version: 1,
-                companyId: 'company-1', facilityId: 'facility-1', deletedAt: null,
-            };
-            db.maintenanceRecord.findFirst.mockResolvedValue(record);
-            db.part.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).billOfMaterial.findMany.mockResolvedValue([{
-                id: 'bom-1', partId: 'part-1', inventoryItemId: item.id, quantity: 0, inventoryItem: item,
-            }]);
             await expect(reviewMaintenanceRecord(
-                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            )).rejects.toMatchObject({ code: 'INVALID_INVENTORY_COMMAND' });
+                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser(),
+            )).resolves.toBeDefined();
+
+            // BOM rows may be displayed as suggestions elsewhere, but approval is
+            // never allowed to create a stock movement or change the balance.
+            expect((db as any).billOfMaterial.findMany).not.toHaveBeenCalled();
             expect(db.inventoryItem.updateMany).not.toHaveBeenCalled();
-            expect(db.stockMovement.create).not.toHaveBeenCalled();
+            expect((db as any).stockMovement.create).not.toHaveBeenCalled();
+            expect(db.notification.createMany).not.toHaveBeenCalled();
         });
 
         it('should reject a PENDING record and recalculate nextMaintenanceDate', async () => {
@@ -853,31 +671,23 @@ describe('maintenanceService', () => {
             expect(db.activityLog.create).not.toHaveBeenCalled();
         });
 
-        it('propagates activity audit failure after stock work for full transaction rollback', async () => {
+        it('propagates activity audit failure without an implicit stock side effect', async () => {
             const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
             const record = buildMaintenanceRecord({
                 id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
                 performedDate: new Date('2026-02-15'), part,
             });
-            const item = {
-                id: 'inv-1', name: 'Filter', currentStock: 4, minimumStock: 1, version: 1,
-                companyId: 'company-1', facilityId: 'facility-1', deletedAt: null,
-            };
             db.maintenanceRecord.findFirst.mockResolvedValue(record);
             db.part.updateMany.mockResolvedValue({ count: 1 });
-            (db as any).billOfMaterial.findMany.mockResolvedValue([{
-                id: 'bom-1', partId: 'part-1', inventoryItemId: item.id, quantity: 1, inventoryItem: item,
-            }]);
-            db.inventoryItem.findFirst.mockResolvedValue(item);
-            db.inventoryItem.updateMany.mockResolvedValue({ count: 1 });
-            db.stockMovement.create.mockResolvedValue({ id: 'movement-1' });
             const failure = new Error('audit unavailable');
             db.activityLog.create.mockRejectedValue(failure);
 
             await expect(reviewMaintenanceRecord(
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
             )).rejects.toBe(failure);
-            expect(db.stockMovement.create).toHaveBeenCalledOnce();
+            expect((db as any).billOfMaterial.findMany).not.toHaveBeenCalled();
+            expect(db.inventoryItem.updateMany).not.toHaveBeenCalled();
+            expect(db.stockMovement.create).not.toHaveBeenCalled();
         });
     });
 
@@ -886,6 +696,21 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('deleteMaintenanceRecord', () => {
+        it('fails closed when the actor no longer has access to the record facility', async () => {
+            const record = buildMaintenanceRecord({
+                id: 'mr-1',
+                performedById: 'personnel-1',
+                status: MaintenanceStatus.PENDING,
+            });
+            db.facilityAssignment.findMany.mockResolvedValue([]);
+            db.maintenanceRecord.findFirst.mockImplementation(({ where }: any) =>
+                Promise.resolve(where?.part ? null : record));
+
+            await expect(
+                deleteMaintenanceRecord(db as any, 'mr-1', buildPersonnelUser()),
+            ).rejects.toThrow('Record not found');
+        });
+
         it('should delete a PENDING record owned by the user', async () => {
             const record = buildMaintenanceRecord({
                 id: 'mr-1',

@@ -399,9 +399,10 @@ describe('CP2 staged inventory migration contract', () => {
         expect(sql).toContain('BEFORE UPDATE OF "companyId" ON "users"');
     });
 
-    it('creates the normalized active SKU index concurrently in its own stage', () => {
+    it('creates the normalized active SKU index transactionally for Prisma deploy', () => {
         const sql = stage(stageNames[3]).trim();
-        expect(sql).toContain('CREATE UNIQUE INDEX CONCURRENTLY "inventory_items_active_facility_part_number_uq" ON "inventory_items" ("companyId", "facilityId", lower(btrim("partNumber"))) WHERE "facilityId" IS NOT NULL AND "deletedAt" IS NULL AND "partNumber" IS NOT NULL AND btrim("partNumber") <> \'\'');
+        expect(sql).toContain('CREATE UNIQUE INDEX "inventory_items_active_facility_part_number_uq" ON "inventory_items" ("companyId", "facilityId", lower(btrim("partNumber"))) WHERE "facilityId" IS NOT NULL AND "deletedAt" IS NULL AND "partNumber" IS NOT NULL AND btrim("partNumber") <> \'\'');
+        expect(sql).not.toContain('CREATE UNIQUE INDEX CONCURRENTLY');
         expect(sql).not.toMatch(/^\s*(?:BEGIN|COMMIT)\s*;/im);
         expect(sql).toContain('index_state.indisvalid = false');
         expect(sql).toContain('DROP INDEX CONCURRENTLY inventory_items_active_facility_part_number_uq before retry');

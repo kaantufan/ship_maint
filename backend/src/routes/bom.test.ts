@@ -206,7 +206,7 @@ describe('BOM component parent scope', () => {
                 createMockReq({
                     user: createMockUser({ role: UserRole.ADMIN }),
                     params: { partId: 'part-1' },
-                    body: { inventoryItemId, quantity: 1 },
+                    body: { inventoryItemId, quantity: '1' },
                 }),
                 res,
             );
@@ -239,14 +239,18 @@ describe('BOM component parent scope', () => {
     it('creates a BOM entry only after part and inventory facilities match', async () => {
         db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
         db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1' });
-        db.billOfMaterial.create.mockResolvedValue({ id: 'bom-1' });
+        db.billOfMaterial.create.mockResolvedValue({
+            id: 'bom-1',
+            quantity: '2',
+            inventoryItem: { currentStock: '8', minimumStock: '2' },
+        });
         const res = createMockRes();
 
         await getRouteHandler('post', '/:partId/bom')(
             createMockReq({
                 user: createMockUser({ role: UserRole.ADMIN }),
                 params: { partId: 'part-1' },
-                body: { inventoryItemId: 'item-1', quantity: 2 },
+                body: { inventoryItemId: 'item-1', quantity: '2' },
             }),
             res,
         );
@@ -288,7 +292,7 @@ describe('BOM component parent scope', () => {
             createMockReq({
                 user: createMockUser({ role: UserRole.ADMIN }),
                 params: { partId: 'part-1' },
-                body: { inventoryItemId: 'item-1', quantity: 1 },
+                body: { inventoryItemId: 'item-1', quantity: '1' },
             }),
             res,
         );
@@ -312,7 +316,7 @@ describe('BOM component parent scope', () => {
             createMockReq({
                 user: createMockUser({ role: UserRole.ADMIN }),
                 params: { partId: 'part-1' },
-                body: { inventoryItemId: 'item-1', quantity: 1 },
+                body: { inventoryItemId: 'item-1', quantity: '1' },
             }),
             res,
         );
@@ -333,7 +337,7 @@ describe('BOM component parent scope', () => {
             createMockReq({
                 user: createMockUser({ role: UserRole.ADMIN }),
                 params: { partId: 'part-1' },
-                body: { inventoryItemId: 'item-1', quantity: 1 },
+                body: { inventoryItemId: 'item-1', quantity: '1' },
             }),
             res,
         );
@@ -353,7 +357,7 @@ describe('BOM component parent scope', () => {
         db.billOfMaterial.updateMany.mockResolvedValue({ count: 1 });
         db.billOfMaterial.findFirst.mockResolvedValue({
             id: 'bom-1',
-            quantity: 2,
+            quantity: '2',
             inventoryItem: { currentStock: 8, minimumStock: 2 },
         });
         const res = createMockRes();
@@ -362,7 +366,7 @@ describe('BOM component parent scope', () => {
             createMockReq({
                 user: createMockUser({ role: UserRole.ADMIN }),
                 params: { partId: 'part-1', bomId: 'bom-1' },
-                body: { quantity: 2 },
+            body: { quantity: '2' },
             }),
             res,
         );
@@ -435,7 +439,7 @@ describe('BOM component parent scope', () => {
                 createMockReq({
                     user: createMockUser({ role: UserRole.ADMIN }),
                     params: { partId: 'part-1', bomId: 'bom-legacy' },
-                    body: method === 'put' ? { quantity: 2 } : {},
+                    body: method === 'put' ? { quantity: '2' } : {},
                 }),
                 res,
             );

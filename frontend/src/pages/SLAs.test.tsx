@@ -11,12 +11,21 @@ const mocks = vi.hoisted(() => ({
     update: vi.fn(),
   },
   toast: { success: vi.fn(), error: vi.fn() },
+  auth: { user: { id: 'admin-1', role: 'ADMIN' as 'ADMIN' | 'MANAGER' | 'SUPER_ADMIN' } },
+  facility: { currentFacilityId: 'facility-1', currentFacility: { id: 'facility-1', name: 'Plant', sector: 'DEFAULT', slaEnabled: true } },
 }));
 
 vi.mock('../services/api/sla', () => ({ slaAPI: mocks.slaAPI }));
 vi.mock('../store/authStore', () => ({
-  useAuthStore: () => ({ user: { id: 'admin-1', role: 'ADMIN' } }),
-  isAdmin: () => true,
+  useAuthStore: () => ({ user: mocks.auth.user }),
+  isTenantAdmin: (user: { role?: string } | null) => user?.role === 'ADMIN',
+  isManager: (user: { role?: string } | null) => ['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(user?.role ?? ''),
+}));
+vi.mock('../store/facilityStore', () => ({
+  useFacilityStore: (selector: (state: typeof mocks.facility) => unknown) => selector(mocks.facility),
+}));
+vi.mock('../hooks/useFacilityFeatures', () => ({
+  useFacilityFeatures: () => ({ features: { SLA: mocks.facility.currentFacility?.slaEnabled ?? false }, isLoading: false }),
 }));
 vi.mock('react-hot-toast', () => ({ default: mocks.toast }));
 
@@ -73,7 +82,7 @@ const sla = {
   escalation2Pct: 100,
   escalation3Pct: 150,
   isActive: true,
-  facilityId: null,
+  facilityId: 'facility-1',
   companyId: 'company-1',
   createdAt: '2026-07-11T10:00:00.000Z',
   updatedAt: '2026-07-11T10:00:00.000Z',
@@ -97,6 +106,9 @@ describe('SLAs accessible workflows', () => {
     mocks.slaAPI.breaches.mockResolvedValue([]);
     mocks.slaAPI.create.mockResolvedValue(sla);
     mocks.slaAPI.update.mockResolvedValue(sla);
+    mocks.auth.user = { id: 'admin-1', role: 'ADMIN' };
+    mocks.facility.currentFacilityId = 'facility-1';
+    mocks.facility.currentFacility = { id: 'facility-1', name: 'Plant', sector: 'DEFAULT', slaEnabled: true };
   });
 
   it('exposes the create modal and all advanced inputs through accessible names', async () => {
@@ -131,11 +143,31 @@ describe('SLAs accessible workflows', () => {
     await waitFor(() => expect(mocks.slaAPI.create).toHaveBeenCalled());
     expect(mocks.slaAPI.create.mock.calls[0][0]).toEqual(expect.objectContaining({
       name: 'Workshop SLA',
+      facilityId: 'facility-1',
       responseTimeMin: 45,
       resolutionTimeMin: 1440,
     }));
     expect(mocks.toast.success).toHaveBeenCalledWith('SLA created');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create SLA' })).not.toBeInTheDocument());
+  });
+
+  it('does not query or expose operational SLA UI when the selected facility has not enabled SLA', () => {
+    mocks.facility.currentFacility = { id: 'facility-1', name: 'Plant', sector: 'DEFAULT', slaEnabled: false };
+    renderPage();
+    expect(mocks.slaAPI.list).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'New SLA' })).not.toBeInTheDocument();
+  });
+
+  it.each(['MANAGER', 'SUPER_ADMIN'] as const)('%s sees status breaches without admin config/list affordances', async (role) => {
+    mocks.auth.user = { id: `${role.toLowerCase()}-1`, role };
+    mocks.slaAPI.breaches.mockResolvedValue([{ id: 'breach-1' }]);
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: 'New SLA' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(mocks.slaAPI.list).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.slaAPI.breaches).toHaveBeenCalledWith('facility-1'));
+    await waitFor(() => expect(screen.getByText('1 active breaches')).toBeInTheDocument());
   });
 
   it('enforces manual validation even when native validation is bypassed', async () => {

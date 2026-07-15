@@ -1,4 +1,5 @@
 import type { InventoryApiResponse, InventoryCommandResult } from '@shared/types';
+import { parseStockDecimalString } from '../lib/decimalString';
 
 interface ApiFailureShape {
     code?: unknown;
@@ -86,6 +87,14 @@ function boundedInteger(value: unknown): value is number {
         && value <= INT_MAX;
 }
 
+function canonicalStock(value: unknown): boolean {
+    try {
+        return parseStockDecimalString(value) === value;
+    } catch {
+        return false;
+    }
+}
+
 function malformedCommandResponse(): never {
     throw new Error('Inventory command returned a malformed success response');
 }
@@ -111,8 +120,8 @@ export function assertInventoryCommandSuccess(
         || !nonEmptyString(result.commandId)
         || !nonEmptyString(result.facilityId)
         || !movementValid
-        || !boundedInteger(result.previousStock)
-        || !boundedInteger(result.newStock)
+        || !canonicalStock(result.previousStock)
+        || !canonicalStock(result.newStock)
         || !boundedInteger(result.version)
         || typeof result.replayed !== 'boolean') {
         malformedCommandResponse();

@@ -1,9 +1,11 @@
+import { parseQuantityDecimalString, parseStockDecimalString, type DecimalString } from '../lib/decimalString';
+
 export type InventoryCommandKind = 'adjustment' | 'facility-mapping';
 
 type AdjustmentDraft =
-    | { type: 'RESTOCK'; quantity: number; reason?: string; expectedVersion: number }
-    | { type: 'REMOVE'; quantity: number; reason: string; expectedVersion: number }
-    | { type: 'COUNT_CORRECTION'; newQuantity: number; reason: string; expectedVersion: number };
+    | { type: 'RESTOCK'; quantity: DecimalString; reason?: string; expectedVersion: number }
+    | { type: 'REMOVE'; quantity: DecimalString; reason: string; expectedVersion: number }
+    | { type: 'COUNT_CORRECTION'; newQuantity: DecimalString; reason: string; expectedVersion: number };
 
 type FacilityMappingDraft = {
     facilityId: string;
@@ -58,6 +60,14 @@ function isBoundedInteger(value: unknown, min: number): value is number {
         && value <= INT_MAX;
 }
 
+function isCanonicalQuantity(value: unknown, allowZero = false): value is DecimalString {
+    try {
+        return (allowZero ? parseStockDecimalString(value) : parseQuantityDecimalString(value)) === value;
+    } catch {
+        return false;
+    }
+}
+
 function isNonEmpty(value: unknown): value is string {
     return typeof value === 'string' && value.trim().length > 0;
 }
@@ -74,18 +84,18 @@ function isAdjustmentPayload(payload: unknown): payload is AdjustmentDraft {
         const allowed = value.reason === undefined
             ? ['expectedVersion', 'quantity', 'type']
             : ['expectedVersion', 'quantity', 'reason', 'type'];
-        return isBoundedInteger(value.quantity, 1)
+        return isCanonicalQuantity(value.quantity)
             && (value.reason === undefined
                 || (typeof value.reason === 'string' && value.reason.trim().length <= REASON_MAX))
             && hasOnlyKeys(value, allowed);
     }
     if (value.type === 'REMOVE') {
-        return isBoundedInteger(value.quantity, 1)
+        return isCanonicalQuantity(value.quantity)
             && isBoundedReason(value.reason)
             && hasOnlyKeys(value, ['expectedVersion', 'quantity', 'reason', 'type']);
     }
     if (value.type === 'COUNT_CORRECTION') {
-        return isBoundedInteger(value.newQuantity, 0)
+        return isCanonicalQuantity(value.newQuantity, true)
             && isBoundedReason(value.reason)
             && hasOnlyKeys(value, ['expectedVersion', 'newQuantity', 'reason', 'type']);
     }

@@ -8,6 +8,12 @@ import { useFacilityStore } from '../store/facilityStore';
 import { useSelectionStore } from '../store/selectionStore';
 import { useChatStore } from '../store/chatStore';
 import { DEFAULT_BRANDING, useBrandingStore } from '../store/brandingStore';
+import { parseQuantityDecimalString } from '../lib/decimalString';
+import {
+    clearInventoryCommandRegistry,
+    findInventoryCommand,
+    getInventoryCommand,
+} from './inventoryCommandRegistry';
 
 const userA: User = {
     id: 'user-a',
@@ -67,6 +73,7 @@ describe('frontend session boundary', () => {
         useSelectionStore.getState().setSelectionMode(false);
         useChatStore.getState().setChatOpen(false);
         useBrandingStore.getState().resetBranding();
+        clearInventoryCommandRegistry();
     });
 
     it('does not expose tenant A personnel data after logout and tenant B login in the same SPA', async () => {
@@ -80,6 +87,8 @@ describe('frontend session boundary', () => {
             id: 'facility-a',
             name: 'Tenant A Facility',
             sector: 'MARITIME',
+            isActive: true,
+            isDeleted: false,
         });
         useSelectionStore.getState().setSelectionMode(true);
         useSelectionStore.getState().selectAll(['person-a']);
@@ -154,6 +163,13 @@ describe('frontend session boundary', () => {
         act(() => {
             useAuthStore.getState().login('access-a', 'refresh-a', userA);
         });
+        const oldPrincipal = `${userA.companyId}:${userA.id}`;
+        getInventoryCommand(
+            oldPrincipal,
+            'adjustment',
+            'part-1',
+            { type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Issued to WO-7', expectedVersion: 3 },
+        );
         const persistedReplacement = JSON.stringify({
             state: {
                 user: {
@@ -173,6 +189,8 @@ describe('frontend session boundary', () => {
             type: 'SESSION_REPLACED',
             id: 'remote-replacement-1',
             sourceId: 'another-tab',
+            principalId: userB.id,
+            companyId: userB.companyId,
             authorizationSignature: 'different-principal',
             persistedAuthState: persistedReplacement,
         });
@@ -195,9 +213,86 @@ describe('frontend session boundary', () => {
             isAuthenticated: false,
             sessionEpoch: 2,
         });
+        expect(findInventoryCommand(oldPrincipal, 'adjustment', 'part-1')).toBeNull();
         expect(localStorage.getItem('auth-storage')).toBe(persistedReplacement);
         expect(storageWrite.mock.calls.some(([key]) => key === 'neryth-session-event')).toBe(false);
         storageWrite.mockRestore();
+    });
+
+    it('fails closed on a same-principal authorization event until a fresh auth snapshot exists', () => {
+        act(() => {
+            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+        });
+        const principal = `${userA.companyId}:${userA.id}`;
+        getInventoryCommand(
+            principal,
+            'adjustment',
+            'part-1',
+            { type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Issued to WO-7', expectedVersion: 3 },
+        );
+
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'neryth-session-event',
+                newValue: JSON.stringify({
+                    version: 1,
+                    type: 'AUTHORIZATION_CHANGED',
+                    id: 'remote-authorization-change-1',
+                    sourceId: 'another-tab',
+                    principalId: userA.id,
+                    companyId: userA.companyId,
+                    authorizationSignature: 'updated-authorization',
+                }),
+            }));
+        });
+
+        expect(findInventoryCommand(principal, 'adjustment', 'part-1')).toBeNull();
+        expect(useAuthStore.getState()).toMatchObject({
+            user: null,
+            isAuthenticated: false,
+            token: null,
+            refreshToken: null,
+            sessionEpoch: 2,
+        });
+    });
+
+    it('does not let a sibling tab retain an old server capability snapshot after authz loss', () => {
+        const capabilityUser: User = {
+            ...userA,
+            capabilities: { 'inventory.adjust': true },
+            authzEpoch: 'authz-before',
+        };
+        act(() => {
+            useAuthStore.getState().login('access-a', 'refresh-a', capabilityUser);
+        });
+        appQueryClient.setQueryData(['server-capabilities', capabilityUser.id], {
+            'inventory.adjust': true,
+        });
+
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'neryth-session-event',
+                newValue: JSON.stringify({
+                    version: 1,
+                    type: 'AUTHORIZATION_CHANGED',
+                    id: 'remote-capability-revocation-1',
+                    sourceId: 'sibling-tab',
+                    principalId: capabilityUser.id,
+                    companyId: capabilityUser.companyId,
+                    authorizationSignature: JSON.stringify({
+                        id: capabilityUser.id,
+                        companyId: capabilityUser.companyId,
+                        capabilities: [['inventory.adjust', false]],
+                        authzEpoch: 'authz-after',
+                    }),
+                }),
+            }));
+        });
+
+        expect(useAuthStore.getState().user).toBeNull();
+        expect(useAuthStore.getState().isAuthenticated).toBe(false);
+        expect(appQueryClient.getQueryData(['server-capabilities', capabilityUser.id])).toBeUndefined();
+        expect(localStorage.getItem('auth-storage')).toBeNull();
     });
 
     it('clears the local principal on a remote logout without emitting an echo', () => {

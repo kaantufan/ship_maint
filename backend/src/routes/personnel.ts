@@ -27,6 +27,10 @@ import {
     validatePersonnelAssignments,
     writePersonnelAudit,
 } from '../services/personnelAuthorizationService';
+import {
+    rejectLegacyTenantAccessPayload,
+    rejectMovedTenantAccessEndpoint,
+} from '../services/tenantAccessService';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
@@ -144,6 +148,25 @@ async function updateActivePersonnelRow(
 
 const router = Router();
 
+/**
+ * Operational personnel screens may expose responsibility context to a rank
+ * manager, but never tenant-account security metadata. Access role, email,
+ * activation, verification and username remain exclusively on /tenant-access.
+ */
+function redactOperationalPersonnel(user: any): Record<string, unknown> {
+    return {
+        id: user.id,
+        name: user.name,
+        rankId: user.rankId ?? null,
+        rank: user.rank
+            ? { id: user.rank.id, name: user.rank.name }
+            : null,
+        facilityAssignments: user.facilityAssignments ?? [],
+        partAssignments: user.partAssignments ?? [],
+        maintenanceRecords: user.maintenanceRecords ?? [],
+    };
+}
+
 // List all personnel in company
 // ADMIN sees all; personnel with canManagePersonnel sees only manageable ranks
 router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
@@ -191,7 +214,14 @@ router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request,
             orderBy: { name: 'asc' }
         });
 
-        res.json({ success: true, data: users });
+        const actorIsTenantAdmin = req.user!.role === UserRole.ADMIN
+            || req.user!.role === UserRole.SUPER_ADMIN;
+        res.json({
+            success: true,
+            data: actorIsTenantAdmin
+                ? users
+                : users.map((user: any) => redactOperationalPersonnel(user)),
+        });
     } catch (error) {
         logger.error('Error fetching personnel', { error });
         res.status(500).json(buildErrorResponse(
@@ -287,7 +317,10 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
             }
         }
 
-        res.json({ success: true, data: user });
+        res.json({
+            success: true,
+            data: actorIsTenantAdmin ? user : redactOperationalPersonnel(user),
+        });
     } catch {
         res.status(500).json({ error: { code: 'PERSONNEL_FETCH_FAILED', message: 'Failed to fetch personnel' } });
     }
@@ -299,6 +332,7 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
 router.post('/',
     authenticate,
     canManagePersonnelMiddleware,
+    rejectMovedTenantAccessEndpoint,
     checkUserLimit,
     body('name').trim().isLength({ min: 2, max: 100 }),
     body('email').isEmail().normalizeEmail(),
@@ -548,6 +582,7 @@ router.post('/',
 router.put('/:id',
     authenticate,
     canManagePersonnelMiddleware,
+    rejectLegacyTenantAccessPayload,
     body('name').optional().trim().isLength({ min: 2, max: 100 }),
     body('role').optional().isString(),
     body('rankId').optional({ nullable: true }).isUUID(),
@@ -779,7 +814,7 @@ router.put('/:id',
 
 // Approval initiates the existing verified-email + user-chosen-password flow.
 // The endpoint never generates, stores or returns a plaintext password.
-router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
+router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -865,7 +900,7 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, async (
 });
 
 // Bulk approve pending personnel
-router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware,
+router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint,
     body('ids').isArray({ min: 1, max: 100 })
         .custom((ids: string[]) => new Set(ids).size === ids.length),
     body('ids.*').isUUID(),
@@ -993,7 +1028,7 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware,
 );
 
 // Deactivate personnel (soft delete)
-router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
+router.delete('/:id', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -1071,7 +1106,7 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
 
 // Initiate the same one-time reset flow used by forgot-password. No temporary
 // password is generated, returned, logged or emailed.
-router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
+router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -1152,7 +1187,7 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, a
 });
 
 // Resend confirmation email
-router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
+router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -1236,7 +1271,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
 });
 
 // Inline edit endpoint - quick field updates
-router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware,
+router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware, rejectLegacyTenantAccessPayload,
     body('field').isIn(['name', 'email']),
     body('value').isString().trim(),
     async (req: Request, res: Response) => {
@@ -1366,7 +1401,7 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware,
 );
 
 // Bulk delete personnel
-router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
+router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint,
     body('ids').isArray({ min: 1, max: 100 })
         .custom((ids: string[]) => new Set(ids).size === ids.length),
     body('ids.*').isUUID(),
@@ -1470,7 +1505,7 @@ router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
 );
 
 // Restore soft-deleted personnel
-router.post('/restore', authenticate, canManagePersonnelMiddleware,
+router.post('/restore', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint,
     body('ids').isArray({ min: 1, max: 100 })
         .custom((ids: string[]) => new Set(ids).size === ids.length),
     body('ids.*').isUUID(),

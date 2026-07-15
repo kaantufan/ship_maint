@@ -83,7 +83,7 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
                         type="button"
                         onClick={() => goWeek(-1)}
                         aria-label={t('calendar.prevWeek', 'Previous week')}
-                        className="p-1 rounded-md text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]/60 transition-colors"
+                        className="min-h-11 min-w-11 flex items-center justify-center rounded-md text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]/60 transition-colors"
                     >
                         <CaretLeft size={15} />
                     </button>
@@ -94,7 +94,7 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
                         type="button"
                         onClick={() => goWeek(1)}
                         aria-label={t('calendar.nextWeek', 'Next week')}
-                        className="p-1 rounded-md text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]/60 transition-colors"
+                        className="min-h-11 min-w-11 flex items-center justify-center rounded-md text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]/60 transition-colors"
                     >
                         <CaretRight size={15} />
                     </button>
@@ -102,48 +102,50 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
                 <button
                     type="button"
                     onClick={goToday}
-                    className="text-[11px] font-medium px-2.5 py-1 rounded-md border border-[rgb(var(--n-border))] text-[rgb(var(--n-text-1))] hover:border-[rgb(var(--n-accent))]/50 hover:text-[rgb(var(--n-accent))] transition-colors"
+                    className="min-h-11 text-[11px] font-medium px-2.5 py-1 rounded-md border border-[rgb(var(--n-border))] text-[rgb(var(--n-text-1))] hover:border-[rgb(var(--n-accent))]/50 hover:text-[rgb(var(--n-accent))] transition-colors"
                 >
                     {t('calendar.today', 'Today')}
                 </button>
             </div>
 
             {/* ── Day strip (clickable) ── */}
-            <div className="grid grid-cols-7 gap-1.5 mb-4">
-                {days.map(day => {
-                    const isToday = isSameDay(day, today);
-                    const isSelected = !!selectedDay && isSameDay(day, selectedDay);
-                    const { up, over } = countForDay(day);
-                    const hasItems = up + over > 0;
-                    return (
-                        <button
-                            key={day.toISOString()}
-                            type="button"
-                            onClick={() => setSelectedDay(prev => prev && isSameDay(prev, day) ? null : day)}
-                            aria-pressed={isSelected}
-                            title={format(day, 'EEEE d MMMM', { locale })}
-                            className={`flex flex-col items-center gap-1 py-2 rounded-lg border text-center transition-colors duration-120 ${
-                                isSelected
-                                    ? 'border-[rgb(var(--n-accent))] bg-[rgb(var(--n-accent))]/12'
-                                    : isToday
-                                        ? 'border-[rgb(var(--n-accent))]/50 bg-[rgb(var(--n-accent))]/8 hover:bg-[rgb(var(--n-accent))]/12'
-                                        : 'border-transparent bg-[rgb(var(--n-panel-alt))]/40 hover:border-[rgb(var(--n-accent))]/30 hover:bg-[rgb(var(--n-panel-alt))]/70'
-                            }`}
-                        >
-                            <span className="text-[10px] uppercase tracking-wide text-[rgb(var(--n-muted))]">
-                                {format(day, 'EEE', { locale })}
-                            </span>
-                            <span className={`text-sm font-semibold tabular-nums ${isToday || isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-text-0))]'}`}>
-                                {format(day, 'd')}
-                            </span>
-                            <span className="flex items-center gap-0.5 h-1.5">
-                                {over > 0 && <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--n-crit))]" />}
-                                {up > 0 && <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--n-accent))]" />}
-                                {!hasItems && <span className="w-1 h-1 rounded-full bg-[rgb(var(--n-muted))]/30" />}
-                            </span>
-                        </button>
-                    );
-                })}
+            <div className="mb-4 overflow-x-auto overscroll-x-contain">
+                <div className="grid min-w-[344px] grid-cols-7 gap-1.5">
+                    {days.map(day => {
+                        const isToday = isSameDay(day, today);
+                        const isSelected = !!selectedDay && isSameDay(day, selectedDay);
+                        const { up, over } = countForDay(day);
+                        const hasItems = up + over > 0;
+                        return (
+                            <button
+                                key={day.toISOString()}
+                                type="button"
+                                onClick={() => setSelectedDay(prev => prev && isSameDay(prev, day) ? null : day)}
+                                aria-pressed={isSelected}
+                                title={format(day, 'EEEE d MMMM', { locale })}
+                                className={`flex min-h-11 min-w-11 flex-col items-center gap-1 py-2 rounded-lg border text-center transition-colors duration-120 ${
+                                    isSelected
+                                        ? 'border-[rgb(var(--n-accent))] bg-[rgb(var(--n-accent))]/12'
+                                        : isToday
+                                            ? 'border-[rgb(var(--n-accent))]/50 bg-[rgb(var(--n-accent))]/8 hover:bg-[rgb(var(--n-accent))]/12'
+                                            : 'border-transparent bg-[rgb(var(--n-panel-alt))]/40 hover:border-[rgb(var(--n-accent))]/30 hover:bg-[rgb(var(--n-panel-alt))]/70'
+                                }`}
+                            >
+                                <span className="text-[10px] uppercase tracking-wide text-[rgb(var(--n-muted))]">
+                                    {format(day, 'EEE', { locale })}
+                                </span>
+                                <span className={`text-sm font-semibold tabular-nums ${isToday || isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-text-0))]'}`}>
+                                    {format(day, 'd')}
+                                </span>
+                                <span className="flex items-center gap-0.5 h-1.5">
+                                    {over > 0 && <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--n-crit))]" />}
+                                    {up > 0 && <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--n-accent))]" />}
+                                    {!hasItems && <span className="w-1 h-1 rounded-full bg-[rgb(var(--n-muted))]/30" />}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
             </div>
 
             {/* ── Selected-day header / back to week ── */}
@@ -155,7 +157,7 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
                     <button
                         type="button"
                         onClick={() => setSelectedDay(null)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-strong))] transition-colors"
+                        className="min-h-11 inline-flex items-center gap-1 text-xs font-medium text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-strong))] transition-colors"
                     >
                         <CaretLeft size={12} /> {t('calendar.week', 'Week')}
                     </button>

@@ -2,13 +2,48 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { notificationsAPI } from '../services/api';
+import { useNavigate } from 'react-router-dom';
+import { notificationsAPI, procurementInboxAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import { useCapabilities } from '../hooks/useCapabilities';
+import { useAuthStore } from '../store/authStore';
 import { Bell, Check, Checks as CheckCheck, Trash, Warning as AlertTriangle, Clock, CheckCircle, XCircle, Info } from '@phosphor-icons/react';
 import { formatDistanceToNow } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
 
 type NotificationFilter = 'ALL' | 'UNREAD' | 'CRITICAL';
+
+/**
+ * The bell is also rendered by a small pre-router mobile shell test. Keep the
+ * notification surface usable there while still using router navigation in
+ * the real application shell.
+ */
+function useSafeNavigate(): (path: string) => void {
+    try {
+        return useNavigate();
+    } catch {
+        return (path: string) => {
+            window.history.pushState({}, '', path);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+        };
+    }
+}
+
+/** Only same-origin relative routes may be opened from a server notification. */
+export function safeNotificationPath(value: unknown): string | null {
+    if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null;
+    if ([...value].some((character) => {
+        const code = character.charCodeAt(0);
+        return code <= 0x1f || code === 0x7f;
+    })) return null;
+    try {
+        const parsed = new URL(value, window.location.origin);
+        if (parsed.origin !== window.location.origin) return null;
+    } catch {
+        return null;
+    }
+    return value;
+}
 
 const CRITICAL_TYPES = new Set([
     'MAINTENANCE_OVERDUE',
@@ -28,6 +63,14 @@ const NOTIFICATION_ICONS: Record<string, typeof Bell> = {
     WORK_ORDER_ASSIGNED: Clock,
     WORK_ORDER_COMPLETED: CheckCircle,
     WORK_ORDER_OVERDUE: AlertTriangle,
+    MATERIAL_REQUEST_SUBMITTED: Clock,
+    MATERIAL_REQUEST_APPROVED: CheckCircle,
+    MATERIAL_REQUEST_REJECTED: XCircle,
+    PURCHASE_ORDER_APPROVAL_REQUIRED: Clock,
+    PURCHASE_ORDER_APPROVED: CheckCircle,
+    PURCHASE_ORDER_REJECTED: XCircle,
+    PURCHASE_ORDER_PARTIALLY_RECEIVED: Clock,
+    PURCHASE_ORDER_RECEIVED: CheckCircle,
     SYSTEM_ALERT: Info
 };
 
@@ -42,6 +85,14 @@ const SEVERITY: Record<string, { icon: string; bar: string; dot: string }> = {
     WORK_ORDER_ASSIGNED:    { icon: 'text-n-accent', bar: 'bg-n-accent', dot: 'bg-n-accent' },
     WORK_ORDER_COMPLETED:   { icon: 'text-n-ok',    bar: 'bg-n-ok',    dot: 'bg-n-ok' },
     WORK_ORDER_OVERDUE:     { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    MATERIAL_REQUEST_SUBMITTED: { icon: 'text-n-warn', bar: 'bg-n-warn', dot: 'bg-n-warn' },
+    MATERIAL_REQUEST_APPROVED: { icon: 'text-n-ok', bar: 'bg-n-ok', dot: 'bg-n-ok' },
+    MATERIAL_REQUEST_REJECTED: { icon: 'text-n-crit', bar: 'bg-n-crit', dot: 'bg-n-crit' },
+    PURCHASE_ORDER_APPROVAL_REQUIRED: { icon: 'text-n-warn', bar: 'bg-n-warn', dot: 'bg-n-warn' },
+    PURCHASE_ORDER_APPROVED: { icon: 'text-n-ok', bar: 'bg-n-ok', dot: 'bg-n-ok' },
+    PURCHASE_ORDER_REJECTED: { icon: 'text-n-crit', bar: 'bg-n-crit', dot: 'bg-n-crit' },
+    PURCHASE_ORDER_PARTIALLY_RECEIVED: { icon: 'text-n-warn', bar: 'bg-n-warn', dot: 'bg-n-warn' },
+    PURCHASE_ORDER_RECEIVED: { icon: 'text-n-ok', bar: 'bg-n-ok', dot: 'bg-n-ok' },
     SYSTEM_ALERT:           { icon: 'text-n-accent', bar: 'bg-n-accent', dot: 'bg-n-accent' },
 };
 const DEFAULT_SEVERITY = { icon: 'text-n-muted', bar: 'bg-n-muted', dot: 'bg-n-muted' };
@@ -57,6 +108,9 @@ export default function NotificationBell() {
     // never be clipped by header overflow / stacking contexts.
     const [panelPos, setPanelPos] = useState<{ top: number; right: number }>({ top: 64, right: 16 });
     const queryClient = useQueryClient();
+    const navigate = useSafeNavigate();
+    const { can, authzEpoch } = useCapabilities(null);
+    const actorId = useAuthStore((state) => state.user?.id ?? null);
 
     const updatePanelPos = useCallback(() => {
         const rect = buttonRef.current?.getBoundingClientRect();
@@ -78,6 +132,17 @@ export default function NotificationBell() {
         queryKey: queryKeys.notifications.unreadCount(),
         queryFn: () => notificationsAPI.getUnreadCount(),
         refetchInterval: 30000
+    });
+
+    const { data: approvalData } = useQuery({
+        // Keep the count cache principal/authorization scoped. The endpoint
+        // itself is safe for every role, so fetching it as soon as an
+        // authenticated actor exists avoids a capability-hydration race where
+        // opening the bell could permanently render an empty panel.
+        queryKey: queryKeys.procurementInbox.count(undefined, actorId, authzEpoch),
+        queryFn: () => procurementInboxAPI.count(),
+        enabled: Boolean(actorId),
+        refetchInterval: 30000,
     });
 
     const { data: notificationsData, isLoading } = useQuery({
@@ -140,6 +205,25 @@ export default function NotificationBell() {
     const notifications = filter === 'CRITICAL'
         ? rawNotifications.filter((item: any) => CRITICAL_TYPES.has(item.type))
         : rawNotifications;
+    const pendingApprovalCount = can('procurement.approve')
+        ? approvalData?.data?.count || 0
+        : 0;
+
+    const openNotification = (notification: any) => {
+        const metadataActionUrl = notification?.metadata && typeof notification.metadata === 'object'
+            ? notification.metadata.actionUrl
+            : undefined;
+        const path = safeNotificationPath(notification?.actionUrl ?? metadataActionUrl);
+        const finish = () => {
+            setIsOpen(false);
+            if (path) navigate(path);
+        };
+        if (!notification.isRead) {
+            markReadMutation.mutate(notification.id, { onSettled: finish });
+        } else {
+            finish();
+        }
+    };
 
     return (
         <div className="relative" ref={dropdownRef}>
@@ -147,17 +231,29 @@ export default function NotificationBell() {
             <button
                 ref={buttonRef}
                 onClick={togglePanel}
+                // Keep the landmark name stable while the unread-count query
+                // resolves. A count-only label (for example, "3 Unread")
+                // makes the control disappear from semantic queries and loses
+                // the focus target after Escape closes the portaled dialog.
                 aria-label={unreadCount > 0
-                    ? `${unreadCount} ${t('notifications.unread')}`
+                    ? `${t('notifications.title')} — ${unreadCount} ${t('notifications.unread')}`
                     : t('notifications.title')}
                 aria-expanded={isOpen}
                 aria-haspopup="dialog"
-                className="relative p-2 text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt rounded-lg transition-colors duration-200"
+                className="relative min-h-11 min-w-11 rounded-lg p-2 text-n-muted transition-colors duration-200 hover:bg-n-panel-alt hover:text-n-text-sub"
             >
                 <Bell className="w-5 h-5" />
                 {unreadCount > 0 && (
                     <span className="absolute -top-0.5 -right-0.5 w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-n-crit text-white text-[9px] font-bold rounded-full flex items-center justify-center shadow-sm">
                         {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                )}
+                {pendingApprovalCount > 0 && (
+                    <span
+                        className="absolute -bottom-1 -right-1 min-w-[16px] min-h-[16px] rounded-full bg-n-warn px-1 text-[9px] font-bold text-n-bg-0"
+                        title={`${pendingApprovalCount} ${t('notifications.title')}`}
+                    >
+                        {pendingApprovalCount > 9 ? '9+' : pendingApprovalCount}
                     </span>
                 )}
             </button>
@@ -198,6 +294,17 @@ export default function NotificationBell() {
                         )}
                     </div>
 
+                    {pendingApprovalCount > 0 && can('procurement.approve') && (
+                        <button
+                            type="button"
+                            className="flex min-h-11 w-full items-center justify-between border-b border-n-border/20 bg-n-warn/10 px-4 py-3 text-left text-sm"
+                            onClick={() => { setIsOpen(false); navigate('/material-requests?view=pending-approvals'); }}
+                        >
+                            <span className="font-medium text-n-text">{t('procurement.pendingApprovals', 'Pending approvals')}</span>
+                            <span className="rounded-full bg-n-warn/20 px-2 py-1 text-xs font-semibold text-n-warn">{pendingApprovalCount}</span>
+                        </button>
+                    )}
+
                     {/* ── Pill Tabs ── */}
                     <div className="flex items-center gap-1.5 px-4 py-2.5 flex-shrink-0"
                          style={{ borderBottom: '1px solid rgba(230,238,245,0.05)' }}>
@@ -227,6 +334,7 @@ export default function NotificationBell() {
                                 return (
                                     <div
                                         key={notif.id}
+                                        role="listitem"
                                         className={`group relative flex gap-0 transition-colors duration-180 ${!notif.isRead ? '' : ''}`}
                                         style={{
                                             background: !notif.isRead ? 'rgb(var(--n-accent) / 0.05)' : 'transparent',
@@ -247,7 +355,7 @@ export default function NotificationBell() {
                                         </div>
 
                                         {/* Content */}
-                                        <div className="flex-1 min-w-0 px-3 py-3">
+                                        <button type="button" className="min-w-0 flex-1 px-3 py-3 text-left" onClick={() => openNotification(notif)}>
                                             <p className={`text-sm leading-snug ${!notif.isRead ? 'font-semibold text-n-text' : 'font-medium text-n-text-sub'}`}>
                                                 {notif.title}
                                             </p>
@@ -257,14 +365,14 @@ export default function NotificationBell() {
                                             <p className="text-[11px] mt-1.5 text-n-muted">
                                                 {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: getDateLocale() })}
                                             </p>
-                                        </div>
+                                        </button>
 
                                         {/* Actions — appear on hover */}
-                                        <div className="flex items-center gap-0.5 pr-2 opacity-0 group-hover:opacity-100 transition-opacity duration-180 flex-shrink-0">
+                                        <div className="flex flex-shrink-0 items-center gap-0.5 pr-2 opacity-0 transition-opacity duration-180 group-hover:opacity-100 focus-within:opacity-100">
                                             {!notif.isRead && (
                                                 <button
                                                     onClick={(e) => { e.stopPropagation(); markReadMutation.mutate(notif.id); }}
-                                                    className="p-1.5 text-n-muted hover:text-n-ok rounded-lg transition-colors duration-180 hover:bg-n-panel"
+                                                    className="min-h-11 min-w-11 rounded-lg p-2 text-n-muted transition-colors duration-180 hover:bg-n-panel hover:text-n-ok"
                                                     aria-label={t('notifications.markAsRead')}
                                                 >
                                                     <Check className="w-3.5 h-3.5" />
@@ -272,7 +380,7 @@ export default function NotificationBell() {
                                             )}
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(notif.id); }}
-                                                className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-colors duration-180 hover:bg-n-panel"
+                                                className="min-h-11 min-w-11 rounded-lg p-2 text-n-muted transition-colors duration-180 hover:bg-n-panel hover:text-n-crit"
                                                 aria-label={t('notifications.deleteNotification')}
                                             >
                                                 <Trash className="w-3.5 h-3.5" />

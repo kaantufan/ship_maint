@@ -10,8 +10,21 @@ export type SessionCoordinationEvent =
           type: 'SESSION_REPLACED';
           id: string;
           sourceId: string;
+          // Optional for one rollout window so older tabs fail closed instead
+          // of silently ignoring a replacement event they cannot classify.
+          principalId?: string;
+          companyId?: string;
           authorizationSignature: string;
           persistedAuthState: string | null;
+      }
+    | {
+          version: 1;
+          type: 'AUTHORIZATION_CHANGED';
+          id: string;
+          sourceId: string;
+          principalId: string;
+          companyId: string;
+          authorizationSignature: string;
       };
 
 const CHANNEL_NAME = 'neryth-session';
@@ -37,7 +50,17 @@ function isSessionEvent(value: unknown): value is SessionCoordinationEvent {
         && typeof candidate.sourceId === 'string';
     if (!commonFieldsValid) return false;
     if (candidate.type === 'SESSION_CLEARED') return true;
+    if (candidate.type === 'AUTHORIZATION_CHANGED') {
+        return typeof candidate.principalId === 'string'
+            && typeof candidate.companyId === 'string'
+            && typeof candidate.authorizationSignature === 'string';
+    }
     return candidate.type === 'SESSION_REPLACED'
+        && (
+            (typeof candidate.principalId === 'string'
+                && typeof candidate.companyId === 'string')
+            || (candidate.principalId === undefined && candidate.companyId === undefined)
+        )
         && typeof candidate.authorizationSignature === 'string'
         && (
             candidate.persistedAuthState === null
@@ -91,6 +114,8 @@ export function publishSessionCleared(): void {
 }
 
 export function publishSessionReplaced(
+    principalId: string,
+    companyId: string,
     authorizationSignature: string,
     persistedAuthState: string | null,
 ): void {
@@ -99,8 +124,26 @@ export function publishSessionReplaced(
         type: 'SESSION_REPLACED',
         id: createEventId(),
         sourceId,
+        principalId,
+        companyId,
         authorizationSignature,
         persistedAuthState,
+    });
+}
+
+export function publishAuthorizationChanged(
+    principalId: string,
+    companyId: string,
+    authorizationSignature: string,
+): void {
+    publish({
+        version: 1,
+        type: 'AUTHORIZATION_CHANGED',
+        id: createEventId(),
+        sourceId,
+        principalId,
+        companyId,
+        authorizationSignature,
     });
 }
 

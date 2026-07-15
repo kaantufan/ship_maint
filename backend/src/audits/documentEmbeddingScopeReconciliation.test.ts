@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { reconcileDocumentEmbeddingScopes } from './documentEmbeddingScopeReconciliation';
 
-function document(id: string, overrides: Record<string, unknown> = {}) {
+function facilityDocument(id: string, overrides: Record<string, unknown> = {}) {
     return {
         id,
+        companyId: 'company-1',
         facilityId: 'facility-a',
         systemId: null,
         system: null,
@@ -17,203 +18,243 @@ function document(id: string, overrides: Record<string, unknown> = {}) {
     };
 }
 
-function database() {
-    const db = {
-        document: {
-            findMany: vi.fn(),
-            findFirst: vi.fn(),
-        },
+function database(rows: any[] = []) {
+    const activeFacilities = new Map<string, boolean>([
+        ['facility-a', true],
+        ['facility-b', true],
+        ['facility-inactive', false],
+    ]);
+    const db: any = {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked' }]),
+        $transaction: vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
+            const snapshot = rows.map((entry) => ({ ...entry }));
+            try {
+                return await callback(db);
+            } catch (error) {
+                rows.splice(0, rows.length, ...snapshot);
+                throw error;
+            }
+        }),
         documentEmbedding: {
-            count: vi.fn().mockResolvedValue(0),
-            groupBy: vi.fn().mockResolvedValue([]),
-            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+            findMany: vi.fn().mockResolvedValue(rows),
+            findFirst: vi.fn().mockImplementation(async ({ where }: any) =>
+                rows.find((candidate) => candidate.id === where.id && candidate.companyId !== 'company-2') ?? null
+            ),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         facility: {
-            findMany: vi.fn().mockResolvedValue([{ id: 'facility-a' }]),
-            findFirst: vi.fn().mockResolvedValue({ id: 'facility-a' }),
+            findFirst: vi.fn().mockImplementation(async ({ where }: any) => {
+                const isActive = activeFacilities.get(where.id);
+                if (isActive === undefined) return null;
+                return {
+                    id: where.id,
+                    companyId: where.companyId,
+                    isActive,
+                    deletedAt: null,
+                };
+            }),
         },
-        $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked-row' }]),
-        $transaction: vi.fn(),
     } as any;
-    db.$transaction.mockImplementation(async (callback: (tx: typeof db) => unknown) => callback(db));
     return db;
 }
 
+function row(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+        id,
+        documentId: null,
+        sourceKey: `manual:${id}`,
+        facilityId: 'facility-a',
+        chunkIndex: 0,
+        document: null,
+        facility: null,
+        ...overrides,
+    };
+}
+
 describe('document embedding scope reconciliation', () => {
-    it('audits global, cross-tenant, stale, organization-wide, and invalid rows read-only', async () => {
-        const db = database();
-        db.documentEmbedding.count
-            .mockResolvedValueOnce(1)
-            .mockResolvedValueOnce(1);
-        db.document.findMany.mockResolvedValue([
-            document('document-a'),
-            document('organization-wide', { facilityId: null }),
-            document('invalid-parent', {
-                facilityId: null,
-                systemId: 'missing-system',
-                system: null,
+    it('reports every blocking category without deleting or merging rows', async () => {
+        const rows = [
+            row('doc-source-null', {
+                documentId: 'document-a',
+                sourceKey: null,
+                document: facilityDocument('document-a'),
             }),
-        ]);
-        db.documentEmbedding.groupBy.mockResolvedValue([
-            { documentId: 'document-a', facilityId: null, _count: { _all: 2 } },
-            { documentId: 'organization-wide', facilityId: null, _count: { _all: 3 } },
-            { documentId: 'invalid-parent', facilityId: 'facility-a', _count: { _all: 4 } },
-        ]);
+            row('manual-source-null', { sourceKey: null }),
+            row('manual-facility-null', { facilityId: null }),
+            row('detached', { documentId: 'missing-document', sourceKey: 'doc:missing-document' }),
+            row('cross-tenant', {
+                documentId: 'foreign-document',
+                sourceKey: 'doc:foreign-document',
+                document: facilityDocument('foreign-document', { companyId: 'company-2' }),
+            }),
+            row('ambiguous', {
+                documentId: 'ambiguous-document',
+                sourceKey: 'doc:ambiguous-document',
+                document: facilityDocument('ambiguous-document', {
+                    facilityId: null,
+                    systemId: 'system-a',
+                    system: null,
+                }),
+            }),
+            row('inactive', { facilityId: 'facility-inactive', sourceKey: 'manual:inactive' }),
+            row('canonical-mismatch', {
+                documentId: 'document-b',
+                facilityId: 'facility-b',
+                sourceKey: 'old-source',
+                document: facilityDocument('document-b'),
+            }),
+            row('invalid-source', { sourceKey: 'not-a-manual-key' }),
+            row('duplicate-1', { sourceKey: 'manual:duplicate', chunkIndex: 4 }),
+            row('duplicate-2', { sourceKey: 'manual:duplicate', chunkIndex: 4 }),
+        ];
+        const db = database(rows);
 
         const result = await reconcileDocumentEmbeddingScopes(db, 'company-1');
 
-        expect(result).toMatchObject({
-            mode: 'DRY_RUN',
-            inspectedDocumentCount: 3,
-            findingCount: 5,
-            affectedEmbeddingCount: 11,
-            repairedEmbeddingCount: 0,
-            requeuedDocumentCount: 0,
+        expect(result.mode).toBe('DRY_RUN');
+        expect(result.inspectedEmbeddingCount).toBe(rows.length);
+        expect(result.counts).toMatchObject({
+            NULL_SOURCE_KEY: 2,
+            NULL_FACILITY: 1,
+            DETACHED_DOCUMENT: 1,
+            CROSS_TENANT_DOCUMENT_LINK: 1,
+            AMBIGUOUS_DOCUMENT_SCOPE: 1,
+            INACTIVE_OR_DELETED_FACILITY: 1,
+            CANONICAL_SCOPE_MISMATCH: 1,
+            INVALID_SOURCE_KEY: 4,
+            DUPLICATE_MANUAL_SOURCE: 2,
         });
-        expect(result.findings.map((finding) => finding.reason)).toEqual([
-            'UNSCOPED_TEXT_EMBEDDING',
-            'CROSS_TENANT_DOCUMENT_LINK',
-            'STALE_FACILITY',
-            'ORGANIZATION_WIDE_DOCUMENT',
-            'INVALID_DOCUMENT_SCOPE',
-        ]);
-        expect(db.documentEmbedding.count).toHaveBeenNthCalledWith(
-            2,
-            expect.objectContaining({
-                where: expect.objectContaining({ companyId: 'company-1' }),
-            }),
-        );
+        expect(result.blockingFindingCount).toBeGreaterThan(0);
         expect(db.documentEmbedding.updateMany).not.toHaveBeenCalled();
-        expect(db.documentEmbedding.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('repairs exact stale rows once, requeues once, then a second apply is a no-op', async () => {
-        const db = database();
-        const facilityDocument = document('document-a');
-        const organizationWide = document('organization-wide', { facilityId: null });
-        let unscopedCount = 1;
-        let foreignIds = ['foreign-link-1'];
-        let groups = [
-            { documentId: 'document-a', facilityId: null as string | null, _count: { _all: 2 } },
-            { documentId: 'document-a', facilityId: 'facility-a' as string | null, _count: { _all: 1 } },
-            { documentId: 'organization-wide', facilityId: null as string | null, _count: { _all: 3 } },
+    it('repairs only deterministic rows, preserves manual sources, and is idempotent', async () => {
+        const rows = [
+            row('manual-legacy', { sourceKey: null }),
+            row('manual-invalid', { sourceKey: 'manual:not-a-uuid' }),
+            row('document-legacy', {
+                documentId: 'document-a',
+                sourceKey: null,
+                document: facilityDocument('document-a'),
+            }),
+            row('document-rescope', {
+                documentId: 'document-b',
+                facilityId: 'facility-b',
+                sourceKey: 'doc:document-b',
+                document: facilityDocument('document-b'),
+            }),
         ];
-
-        db.documentEmbedding.count.mockImplementation(async ({ where }: any) => (
-            where.documentId === null ? unscopedCount : foreignIds.length
-        ));
-        db.document.findMany.mockImplementation(async () => {
-            const idsWithEmbeddings = new Set(groups.map((group) => group.documentId));
-            return [facilityDocument, organizationWide]
-                .filter((item) => idsWithEmbeddings.has(item.id));
-        });
-        db.documentEmbedding.groupBy.mockImplementation(async ({ where }: any) => (
-            groups.filter((group) => where.documentId.in.includes(group.documentId))
-        ));
-        db.document.findFirst.mockImplementation(async ({ where }: any) => (
-            where.id === 'document-a' ? facilityDocument : organizationWide
-        ));
-        db.documentEmbedding.updateMany.mockImplementation(async ({ where }: any) => {
-            const stale = groups
-                .filter((group) => group.documentId === where.documentId)
-                .filter((group) => group.facilityId !== 'facility-a')
-                .reduce((total, group) => total + group._count._all, 0);
-            groups = groups
-                .filter((group) => group.documentId !== where.documentId)
-                .concat({
-                    documentId: where.documentId,
-                    facilityId: 'facility-a',
-                    _count: { _all: 3 },
-                });
-            return { count: stale };
-        });
-        db.documentEmbedding.deleteMany.mockImplementation(async ({ where }: any) => {
-            if (where.documentId === null) {
-                const count = unscopedCount;
-                unscopedCount = 0;
-                return { count };
-            }
-            if (where.documentId?.not === null) {
-                const count = foreignIds.length;
-                foreignIds = [];
-                return { count };
-            }
-            const count = groups
-                .filter((group) => group.documentId === where.documentId)
-                .reduce((total, group) => total + group._count._all, 0);
-            groups = groups.filter((group) => group.documentId !== where.documentId);
-            return { count };
+        const db = database(rows);
+        db.documentEmbedding.updateMany.mockImplementation(async ({ where, data }: any) => {
+            const target = rows.find((candidate) => candidate.id === where.id);
+            if (target) Object.assign(target, data);
+            return { count: target ? 1 : 0 };
         });
         const enqueueDocument = vi.fn().mockResolvedValue(true);
 
         const first = await reconcileDocumentEmbeddingScopes(db, 'company-1', {
             apply: true,
+            confirmCompanyId: 'company-1',
             enqueueDocument,
         });
-        const mutationCallsAfterFirst = db.documentEmbedding.updateMany.mock.calls.length
-            + db.documentEmbedding.deleteMany.mock.calls.length;
+
+        expect(first.repairedEmbeddingCount).toBe(4);
+        expect(first.requeuedDocumentCount).toBe(1);
+        expect(rows[0]).toMatchObject({ sourceKey: 'manual:legacy:manual-legacy', facilityId: 'facility-a' });
+        expect(rows[1]).toMatchObject({ sourceKey: 'manual:legacy:manual-invalid', facilityId: 'facility-a' });
+        expect(rows[2]).toMatchObject({ sourceKey: 'doc:document-a', facilityId: 'facility-a' });
+        expect(rows[3]).toMatchObject({ sourceKey: 'doc:document-b', facilityId: 'facility-a' });
+        expect(db.documentEmbedding.updateMany).toHaveBeenCalledTimes(4);
+
+        db.documentEmbedding.findMany.mockResolvedValue(rows);
         const second = await reconcileDocumentEmbeddingScopes(db, 'company-1', {
             apply: true,
+            confirmCompanyId: 'company-1',
             enqueueDocument,
         });
 
-        expect(first).toMatchObject({
-            mode: 'APPLY',
-            repairedEmbeddingCount: 7,
-            requeuedDocumentCount: 1,
-        });
-        expect(db.documentEmbedding.updateMany).toHaveBeenCalledWith({
-            where: {
-                companyId: 'company-1',
-                documentId: 'document-a',
-                OR: [
-                    { facilityId: null },
-                    { facilityId: { not: 'facility-a' } },
-                ],
-            },
-            data: { facilityId: 'facility-a' },
-        });
-        expect(enqueueDocument).toHaveBeenCalledOnce();
-        expect(enqueueDocument).toHaveBeenCalledWith('document-a', 'facility-a');
-        expect(second).toMatchObject({
-            findingCount: 0,
-            affectedEmbeddingCount: 0,
-            repairedEmbeddingCount: 0,
-            requeuedDocumentCount: 0,
-        });
-        expect(
-            db.documentEmbedding.updateMany.mock.calls.length
-            + db.documentEmbedding.deleteMany.mock.calls.length,
-        ).toBe(mutationCallsAfterFirst);
+        expect(second.findingCount).toBe(0);
+        expect(second.repairedEmbeddingCount).toBe(0);
+        expect(second.requeuedDocumentCount).toBe(0);
+        expect(db.documentEmbedding.updateMany).toHaveBeenCalledTimes(4);
     });
 
-    it('paginates documents and batch-loads embedding/facility state', async () => {
+    it('paginates with an opaque id cursor and never uses destructive delegates', async () => {
         const db = database();
-        const documents = [document('d1'), document('d2'), document('d3')];
-        db.document.findMany.mockImplementation(async ({ cursor }: any) => (
-            cursor ? [documents[2]] : documents.slice(0, 2)
-        ));
-        db.documentEmbedding.groupBy.mockImplementation(async ({ where }: any) => (
-            where.documentId.in.map((documentId: string) => ({
-                documentId,
-                facilityId: 'facility-a',
-                _count: { _all: 1 },
-            }))
+        const pages = [[row('d1')], [row('d2')], []];
+        db.documentEmbedding.findMany.mockImplementation(async ({ cursor }: any) => (
+            pages[cursor ? Number(cursor.id.slice(1)) : 0]
         ));
 
-        const result = await reconcileDocumentEmbeddingScopes(db, 'company-1', {
-            batchSize: 2,
-        });
+        const result = await reconcileDocumentEmbeddingScopes(db, 'company-1', { batchSize: 1 });
 
-        expect(result.inspectedDocumentCount).toBe(3);
-        expect(result.findingCount).toBe(0);
-        expect(db.document.findMany).toHaveBeenCalledTimes(2);
-        expect(db.document.findMany.mock.calls[1][0]).toMatchObject({
-            cursor: { id: 'd2' },
+        expect(result.inspectedEmbeddingCount).toBe(2);
+        expect(db.documentEmbedding.findMany).toHaveBeenCalledTimes(3);
+        expect(db.documentEmbedding.findMany.mock.calls[1][0]).toMatchObject({
+            cursor: { id: 'd1' },
             skip: 1,
         });
-        expect(db.documentEmbedding.groupBy).toHaveBeenCalledTimes(2);
-        expect(db.facility.findMany).toHaveBeenCalledTimes(2);
+        expect(db.documentEmbedding).not.toHaveProperty('deleteMany');
+    });
+
+    it('requires exact tenant confirmation before APPLY', async () => {
+        const db = database([row('manual-legacy', { sourceKey: null })]);
+
+        await expect(reconcileDocumentEmbeddingScopes(db, 'company-1', { apply: true }))
+            .rejects.toThrow('confirmCompanyId');
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.documentEmbedding.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a canonical rescope without a re-embedding queue and leaves rows unchanged', async () => {
+        const rows = [row('document-rescope', {
+            documentId: 'document-a',
+            facilityId: 'facility-b',
+            sourceKey: 'doc:document-a',
+            document: facilityDocument('document-a'),
+        })];
+        const db = database(rows);
+
+        await expect(reconcileDocumentEmbeddingScopes(db, 'company-1', {
+            apply: true,
+            confirmCompanyId: 'company-1',
+        })).rejects.toThrow('Re-embedding queue is required');
+
+        expect(rows[0]).toMatchObject({ facilityId: 'facility-b', sourceKey: 'doc:document-a' });
+        expect(db.documentEmbedding.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rolls back all repairs when a later re-embedding enqueue fails', async () => {
+        const rows = [
+            row('document-a-repair', {
+                documentId: 'document-a',
+                facilityId: 'facility-b',
+                sourceKey: 'legacy-a',
+                document: facilityDocument('document-a'),
+            }),
+            row('document-b-repair', {
+                documentId: 'document-b',
+                facilityId: 'facility-b',
+                sourceKey: 'legacy-b',
+                document: facilityDocument('document-b'),
+            }),
+        ];
+        const db = database(rows);
+        const enqueueDocument = vi.fn()
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(false);
+
+        await expect(reconcileDocumentEmbeddingScopes(db, 'company-1', {
+            apply: true,
+            confirmCompanyId: 'company-1',
+            enqueueDocument,
+        })).rejects.toThrow('Failed to enqueue document');
+
+        expect(rows).toMatchObject([
+            { facilityId: 'facility-b', sourceKey: 'legacy-a' },
+            { facilityId: 'facility-b', sourceKey: 'legacy-b' },
+        ]);
+        expect(db.documentEmbedding.updateMany).toHaveBeenCalledTimes(1);
     });
 });

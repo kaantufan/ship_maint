@@ -9,6 +9,8 @@ import {authenticate, requireRole} from '../middleware';
 import { invalidateUserCache } from '../middleware/auth';
 import { trackError } from '../middleware/errorTracker';
 import { MaintenanceStatus, Prisma, UserStatus } from '@prisma/client';
+import { getRoleCapabilities } from '../config/rbac';
+import { getActorCapabilities } from '../services/capabilityService';
 import {
     authService,
     DeviceLimitReachedError,
@@ -830,7 +832,8 @@ router.put('/terminology',
 // ============================================
 router.get('/me', authenticate, async (req: Request, res: Response) => {
     try {
-        const user = await prisma.user.findUnique({
+        const db = getTenantPrisma(req.user!.companyId);
+        const user = await db.user.findFirst({
             where: { id: req.user!.id },
             select: {
                 id: true,
@@ -855,6 +858,7 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
                     }
                 },
                 companyId: true,
+                updatedAt: true,
                 company: { select: { name: true, terminology: true, status: true, plan: true, trialEndsAt: true } },
                 facilityAssignments: {
                     include: {
@@ -869,7 +873,25 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
             }
         });
 
-        res.json({ success: true, data: user });
+        if (!user) {
+            res.status(404).json({ error: { code: 'USER_NOT_FOUND', message: 'User not found' } });
+            return;
+        }
+        res.json({
+            success: true,
+            data: {
+                ...user,
+                capabilities: {
+                    ...getRoleCapabilities(user.role),
+                    ...getActorCapabilities({ role: user.role, rank: user.rank }),
+                },
+                // Use the same authorization fingerprint that authenticate()
+                // validates for the JWT. This is the cache epoch shared with
+                // facility capability responses; timestamp fallback keeps
+                // compatibility with test/API clients that omit the claim.
+                authzEpoch: req.user!.authzVersion ?? user.updatedAt.toISOString(),
+            },
+        });
     } catch {
         res.status(500).json({ success: false, error: 'Failed to get user info' });
     }

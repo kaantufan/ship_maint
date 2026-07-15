@@ -5,7 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { facilitiesAPI, systemsAPI, partsAPI, runningHoursAPI, bomAPI, inventoryAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { useCapabilities } from '../hooks/useCapabilities';
+import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import {
     ArrowLeft,
     Buildings as Building2,
@@ -32,7 +35,9 @@ import QRPrintSheet from '../components/QRPrintSheet';
 import ManualMeasurementForm from '../components/measurements/ManualMeasurementForm';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
+import Decimal from 'decimal.js';
 import type { BillOfMaterial, InventoryItem } from '@shared/types';
+import { parseQuantityDecimalString } from '../lib/decimalString';
 
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
@@ -46,6 +51,10 @@ export default function FacilityDetail() {
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const canManage = isAdmin(user);
+    const { can: canUseCapability } = useCapabilities(facilityId);
+    const canConfigureSla = canUseCapability(CAPABILITY_KEYS.SLA_CONFIGURE);
+    const currentFacility = useFacilityStore((state) => state.currentFacility);
+    const setCurrentFacility = useFacilityStore((state) => state.setCurrentFacility);
 
     // Expansion states
     const [expandedSystems, setExpandedSystems] = useState<Set<string>>(new Set());
@@ -178,6 +187,25 @@ export default function FacilityDetail() {
         })
     };
 
+    const slaModuleMutation = useMutation({
+        mutationFn: (enabled: boolean) => facilitiesAPI.setSlaModule(facilityId, enabled),
+        onSuccess: async (_response, enabled) => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(facilityId) }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.features(facilityId) }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.all() }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.sla.all() }),
+            ]);
+            if (currentFacility?.id === facilityId) {
+                setCurrentFacility({ ...currentFacility, slaEnabled: enabled });
+            }
+            toast.success(i18t(enabled ? 'facilities.slaModuleEnabled' : 'facilities.slaModuleDisabled'));
+        },
+        onError: (error: any) => toast.error(
+            error.response?.data?.error?.message || i18t('facilities.slaModuleUpdateFailed'),
+        ),
+    });
+
     // Toggle functions
     const toggleSystem = (systemId: string) => {
         setExpandedSystems(prev => {
@@ -285,8 +313,10 @@ export default function FacilityDetail() {
     const handleBomAdd = async () => {
         const selectedItem = inventoryItems.find((item) => item.id === bomNewItemId);
         if (!isBomScopeCurrent || !bomModal.part || !selectedItem || selectedItem.facilityId !== facilityId) return;
-        const qty = parseInt(bomNewQty);
-        if (isNaN(qty) || qty < 1) {
+        let quantity: ReturnType<typeof parseQuantityDecimalString>;
+        try {
+            quantity = parseQuantityDecimalString(bomNewQty);
+        } catch {
             toast.error(i18t('bom.qtyMin'));
             return;
         }
@@ -294,7 +324,7 @@ export default function FacilityDetail() {
         try {
             await bomAPI.create(bomModal.part.id, {
                 inventoryItemId: selectedItem.id,
-                quantity: qty,
+                quantity,
                 notes: bomNewNotes || undefined
             });
             toast.success(i18t('bom.added'));
@@ -385,6 +415,37 @@ export default function FacilityDetail() {
                     )}
                 </div>
             </div>
+
+            {canConfigureSla && (
+                <section className="card p-5" aria-labelledby="advanced-modules-heading">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <h2 id="advanced-modules-heading" className="font-semibold text-n-text">
+                                {i18t('facilities.advancedModules')}
+                            </h2>
+                            <p className="mt-1 text-sm text-n-muted">
+                                {i18t('facilities.slaModuleDescription')}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={f.slaEnabled === true}
+                            aria-label={i18t('facilities.slaModule')}
+                            disabled={slaModuleMutation.isPending}
+                            onClick={() => slaModuleMutation.mutate(f.slaEnabled !== true)}
+                            className={`inline-flex min-h-11 items-center gap-2 rounded-[var(--n-radius-btn)] px-4 py-2 font-medium transition-colors ${
+                                f.slaEnabled === true
+                                    ? 'bg-n-ok/15 text-n-ok'
+                                    : 'bg-n-panel-alt text-n-muted'
+                            } disabled:cursor-not-allowed disabled:opacity-60`}
+                        >
+                            <Clock size={18} />
+                            {i18t(f.slaEnabled === true ? 'sla.deactivate' : 'sla.activate')}
+                        </button>
+                    </div>
+                </section>
+            )}
 
             {/* Systems - 2 level hierarchy: System -> Part */}
             <div className="card overflow-hidden">
@@ -748,7 +809,7 @@ export default function FacilityDetail() {
                                                 <span className="text-xs text-n-muted">
                                                     {i18t('bom.qtyLabel', { count: bom.quantity, unit: bom.inventoryItem?.unit || 'pcs' })}
                                                 </span>
-                                                <span className={`text-xs ${(bom.inventoryItem?.currentStock || 0) < bom.quantity ? 'text-n-crit font-semibold' : 'text-n-muted'}`}>
+                                                <span className={`text-xs ${bom.inventoryItem && new Decimal(bom.inventoryItem.currentStock).lt(new Decimal(bom.quantity)) ? 'text-n-crit font-semibold' : 'text-n-muted'}`}>
                                                     ({i18t('bom.stockLabel', { count: bom.inventoryItem?.currentStock || 0 })})
                                                 </span>
                                                 {bom.notes && <span className="text-xs text-n-muted italic">— {bom.notes}</span>}
@@ -793,8 +854,8 @@ export default function FacilityDetail() {
                                 <div>
                                     <label className="label text-xs">{i18t('purchaseOrders.item.quantity')} *</label>
                                     <input
-                                        type="number"
-                                        min="1"
+                                        type="text"
+                                        inputMode="decimal"
                                         value={bomNewQty}
                                         onChange={(e) => setBomNewQty(e.target.value)}
                                         className="input"

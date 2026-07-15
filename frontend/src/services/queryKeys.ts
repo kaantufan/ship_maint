@@ -37,7 +37,11 @@ export const queryKeys = {
         all: () => ['facilities'] as const,
         detail: (id: string) => ['facility', id] as const,
         types: () => ['facility-types'] as const,
-        features: (id: string) => ['facility-features', id] as const,
+        features: (id: string, actorId?: string, authzEpoch?: string) => (
+            actorId || authzEpoch
+                ? ['facility-features', id, actorId ?? null, authzEpoch ?? null] as const
+                : ['facility-features', id] as const
+        ),
         sectors: () => ['facility-sectors'] as const,
     },
 
@@ -48,7 +52,10 @@ export const queryKeys = {
 
     // Parts
     parts: {
-        bySystem: (systemId: string | undefined) => ['parts', systemId] as const,
+        // A system id is only unique inside its facility scope. Keep the
+        // facility in the key so switching facilities cannot reuse a prior
+        // actor's parts list for a same-id system.
+        bySystem: (systemId: string | undefined, facilityId?: string) => ['parts', systemId, facilityId] as const,
         byFacilityResponsibility: (facilityId: string, responsibility: 'all' | 'mine') =>
             ['parts', 'facility', facilityId, 'responsibility', responsibility] as const,
     },
@@ -59,10 +66,18 @@ export const queryKeys = {
         types: () => ['maintenance-types'] as const,
     },
 
+    sla: {
+        all: () => ['sla'] as const,
+        list: (facilityId: string) => ['sla', 'list', facilityId] as const,
+        breaches: (facilityId: string) => ['sla', 'breaches', facilityId] as const,
+        detail: (id: string) => ['sla', 'detail', id] as const,
+    },
+
     // Work Orders
     workOrders: {
         all: (params?: Record<string, any>) => ['workOrders', params] as const,
         detail: (id: string) => ['workOrder', id] as const,
+        materials: (id: string) => ['workOrder', id, 'materials'] as const,
         assignablePersonnel: (facilityId?: string) => ['workOrders', 'assignable-personnel', facilityId] as const,
     },
 
@@ -109,6 +124,11 @@ export const queryKeys = {
     // Personnel
     personnel: {
         all: () => ['personnel'] as const,
+    },
+
+    // Tenant access (canonical role and account lifecycle)
+    tenantAccess: {
+        all: () => ['tenant-access'] as const,
     },
 
     // Ranks
@@ -179,6 +199,16 @@ export const queryKeys = {
     purchaseOrders: {
         all: (params?: Record<string, any>) => ['purchase-orders', params] as const,
         detail: (id: string) => ['purchase-order', id] as const,
+    },
+
+    materialRequests: {
+        all: (params?: Record<string, any>) => ['material-requests', params] as const,
+        detail: (id: string) => ['material-request', id] as const,
+    },
+
+    procurementInbox: {
+        all: (params?: Record<string, any>) => ['procurement-inbox', params] as const,
+        count: (facilityId?: string, actorId?: string | null, authzEpoch?: string | null) => ['procurement-inbox-count', facilityId, actorId ?? null, authzEpoch ?? null] as const,
     },
 
     // Time Entries

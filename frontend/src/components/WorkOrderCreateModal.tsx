@@ -7,6 +7,7 @@ import Modal from './Modal';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useTerminology } from '../hooks/useTerminology';
+import { offlineMutationMessage } from '../db/offlinePolicy';
 
 /**
  * v7.3 — B1/B3/B7 fix: isolated Work Order create form.
@@ -79,7 +80,9 @@ function WorkOrderCreateModal({
         title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
         scheduledDate: '', dueDate: '', estimatedHours: '',
         // B3: prefer the active facility context, then user defaults
-        facilityId: currentFacilityId || defaultFacilityId || localStorage.getItem('preferredFacility') || '',
+        // Facility defaults come only from the authenticated scope or the
+        // caller-provided default. Never read an ownerless legacy key here.
+        facilityId: currentFacilityId || defaultFacilityId || '',
         systemId: '', partId: '', assignedToId: '',
         notes: '', checklist: [],
     });
@@ -117,7 +120,7 @@ function WorkOrderCreateModal({
         || accessChangedLevel !== null;
 
     const partsQuery = useQuery({
-        queryKey: queryKeys.parts.bySystem(form.systemId || undefined),
+        queryKey: queryKeys.parts.bySystem(form.systemId || undefined, form.facilityId || undefined),
         queryFn: async ({ signal }) => {
             const api = (await import('../services/client')).default;
             const { data } = await api.get('/parts', {
@@ -270,7 +273,8 @@ function WorkOrderCreateModal({
             queryClient.invalidateQueries({ queryKey: ['workOrders'] });
         } catch (error: any) {
             console.error('Failed to create work order:', error);
-            toast.error(error.response?.data?.error || 'Could not create work order');
+            const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue));
+            toast.error(offlineMessage || error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.createFailed', 'Could not create work order'));
         } finally {
             setSubmitting(false);
         }

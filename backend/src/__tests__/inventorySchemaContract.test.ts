@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 const backendRoot = path.resolve(__dirname, '../..');
 const schema = readFileSync(path.join(backendRoot, 'prisma/schema.prisma'), 'utf8');
 const tenantPrisma = readFileSync(path.join(backendRoot, 'src/config/tenantPrisma.ts'), 'utf8');
+const inventoryService = readFileSync(path.join(backendRoot, 'src/services/inventoryService.ts'), 'utf8');
+const seedInventoryLedger = readFileSync(path.join(backendRoot, 'src/services/seedInventoryLedger.ts'), 'utf8');
 
 function model(name: string): string {
     const match = schema.match(new RegExp(`model ${name} \\{([\\s\\S]*?)\\n\\}`, 'm'));
@@ -29,7 +31,7 @@ describe('CP2 inventory Prisma schema contract', () => {
         expect(movement).toMatch(/inventoryItem\s+InventoryItem\s+@relation\(fields: \[inventoryItemId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
         expect(movement).toMatch(/facility\s+Facility\?\s+@relation\(fields: \[facilityId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
         expect(movement).toMatch(/maintenanceRecord\s+MaintenanceRecord\?\s+@relation\(fields: \[maintenanceRecordId\], references: \[id\], onDelete: Restrict, onUpdate: NoAction\)/);
-        expect(movement).toMatch(/workOrder\s+WorkOrder\?\s+@relation\("WorkOrderMovements", fields: \[workOrderId\], references: \[id\], onDelete: Restrict, onUpdate: NoAction\)/);
+        expect(movement).toMatch(/workOrder\s+WorkOrder\?\s+@relation\("WorkOrderMovements", fields: \[workOrderId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
         expect(movement).toMatch(/performedBy\s+User\?\s+@relation\(fields: \[performedById\], references: \[id\], onDelete: SetNull, onUpdate: NoAction\)/);
         expect(movement).not.toMatch(/inventoryItem[^\n]*onDelete: Cascade/);
         expect(movement).not.toMatch(/facility[^\n]*onDelete: Cascade/);
@@ -66,6 +68,14 @@ describe('CP2 inventory Prisma schema contract', () => {
         expect(movement).toMatch(/inventoryCommand\s+InventoryCommand\?\s+@relation\(fields: \[inventoryCommandId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
         expect(movement).toContain('@@index([inventoryCommandId])');
         expect(model('InventoryCommand')).not.toMatch(/movement\s+StockMovement\?/);
+    });
+
+    it('requires an explicit source on every production stock-movement writer', () => {
+        const movement = model('StockMovement');
+        expect(movement).toMatch(/source\s+StockMovementSource/);
+        expect(schema).toMatch(/enum StockMovementSource\s*\{[\s\S]*WORK_ORDER_USE[\s\S]*WORK_ORDER_RETURN[\s\S]*PURCHASE_RECEIPT/);
+        expect(inventoryService).toContain('source: StockMovementSource.');
+        expect(seedInventoryLedger).toContain('source: StockMovementSource.ADJUSTMENT');
     });
 
     it('preserves actor history with SetNull only where a name snapshot exists', () => {

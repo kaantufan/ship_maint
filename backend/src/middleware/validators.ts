@@ -1,5 +1,7 @@
 ﻿import { body, param, query } from 'express-validator';
 
+import { parseQuantityDecimalString } from '../lib/decimalString';
+
 // Common validation chains
 export const validateUUID = (field: string, location: 'param' | 'body' | 'query' = 'param') => {
     const validator = location === 'param' ? param(field) : location === 'body' ? body(field) : query(field);
@@ -552,27 +554,35 @@ export const validateRunningHoursLog = [
 ];
 
 // BOM (Bill of Materials) validations
+const validateCanonicalQuantity = (field: string, required: boolean) => {
+    const chain = body(field);
+    if (required) {
+        chain.notEmpty().withMessage(`${field} is required`);
+    } else {
+        chain.optional({ values: 'undefined' });
+    }
+    return chain.custom((value: unknown) => {
+        try {
+            parseQuantityDecimalString(value);
+            return true;
+        } catch {
+            throw new Error(`${field} must be a canonical positive decimal quantity`);
+        }
+    });
+};
+
 export const validateBomCreate = [
     body('inventoryItemId')
         .notEmpty()
         .withMessage('inventoryItemId is required')
         .isUUID()
         .withMessage('inventoryItemId must be a valid UUID'),
-    body('quantity')
-        .notEmpty()
-        .withMessage('quantity is required')
-        .isInt({ min: 1 })
-        .withMessage('quantity must be a positive integer')
-        .toInt(),
+    validateCanonicalQuantity('quantity', true),
     validateOptionalString('notes', 1000)
 ];
 
 export const validateBomUpdate = [
-    body('quantity')
-        .optional({ values: 'falsy' })
-        .isInt({ min: 1 })
-        .withMessage('quantity must be a positive integer')
-        .toInt(),
+    validateCanonicalQuantity('quantity', false),
     validateOptionalString('notes', 1000)
 ];
 

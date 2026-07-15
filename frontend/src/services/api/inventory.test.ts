@@ -14,6 +14,7 @@ vi.mock('../client', () => ({
 }));
 
 import { inventoryAPI } from './inventory';
+import { parseQuantityDecimalString, parseStockDecimalString } from '../../lib/decimalString';
 
 describe('inventory API contract', () => {
     beforeEach(() => {
@@ -37,7 +38,7 @@ describe('inventory API contract', () => {
             partNumber: null,
             description: null,
             unit: 'pcs',
-            minimumStock: 4,
+            minimumStock: parseStockDecimalString('4'),
             location: null,
             supplierId: null,
             facilityId: 'facility-1',
@@ -54,7 +55,7 @@ describe('inventory API contract', () => {
             partNumber: null,
             description: null,
             unit: 'pcs',
-            minimumStock: 4,
+            minimumStock: parseStockDecimalString('4'),
             location: null,
             supplierId: null,
             facilityId: 'facility-1',
@@ -92,20 +93,20 @@ describe('inventory API contract', () => {
     it('preserves each discriminated adjustment payload without legacy mapping', async () => {
         const restock = {
             type: 'RESTOCK' as const,
-            quantity: 3,
+            quantity: parseQuantityDecimalString('3'),
             expectedVersion: 1,
             idempotencyKey: '00000000-0000-4000-8000-000000000001',
         };
         const remove = {
             type: 'REMOVE' as const,
-            quantity: 2,
+            quantity: parseQuantityDecimalString('2'),
             reason: 'Used in maintenance',
             expectedVersion: 2,
             idempotencyKey: '00000000-0000-4000-8000-000000000002',
         };
         const correction = {
             type: 'COUNT_CORRECTION' as const,
-            newQuantity: 8,
+            newQuantity: parseStockDecimalString('8'),
             reason: 'Physical count',
             expectedVersion: 3,
             idempotencyKey: '00000000-0000-4000-8000-000000000003',

@@ -6,362 +6,447 @@ import {
     resolveDocumentFacilityScope,
 } from '../services/facilityScopeService';
 
+/** Reasons which block the CP4-E NOT NULL/FK contract. */
 export type EmbeddingScopeFindingReason =
-    | 'UNSCOPED_TEXT_EMBEDDING'
+    | 'NULL_SOURCE_KEY'
+    | 'NULL_FACILITY'
+    | 'DETACHED_DOCUMENT'
     | 'CROSS_TENANT_DOCUMENT_LINK'
-    | 'STALE_FACILITY'
-    | 'ORGANIZATION_WIDE_DOCUMENT'
-    | 'INVALID_DOCUMENT_SCOPE'
-    | 'INACTIVE_FACILITY';
+    | 'CROSS_TENANT_FACILITY_LINK'
+    | 'AMBIGUOUS_DOCUMENT_SCOPE'
+    | 'INACTIVE_OR_DELETED_FACILITY'
+    | 'CANONICAL_SCOPE_MISMATCH'
+    | 'INVALID_SOURCE_KEY'
+    | 'DUPLICATE_MANUAL_SOURCE';
 
 export type EmbeddingScopeFinding = {
+    embeddingId: string | null;
     documentId: string | null;
     reason: EmbeddingScopeFindingReason;
     embeddingCount: number;
     expectedFacilityId: string | null;
-    action: 'RESCOPE' | 'QUARANTINE';
+    action: 'REPAIR' | 'BLOCK';
 };
+
+export type EmbeddingScopeCounts = Record<EmbeddingScopeFindingReason, number>;
 
 export type DocumentEmbeddingScopeReconciliationResult = {
     companyId: string;
     mode: 'DRY_RUN' | 'APPLY';
+    inspectedEmbeddingCount: number;
+    /** Kept for compatibility with the earlier document-batched audit output. */
     inspectedDocumentCount: number;
     findingCount: number;
     affectedEmbeddingCount: number;
     repairedEmbeddingCount: number;
     requeuedDocumentCount: number;
+    blockingFindingCount: number;
+    blockingEmbeddingCount: number;
+    counts: EmbeddingScopeCounts;
     findings: EmbeddingScopeFinding[];
 };
 
-type AuditedDocument = DocumentFacilityLinks & { id: string };
-
-type RepairOutcome = {
-    repairedEmbeddingCount: number;
+type EmbeddingRow = {
+    id: string;
+    documentId: string | null;
+    sourceKey: string | null;
     facilityId: string | null;
+    chunkIndex: number;
+    companyId?: string;
+    document?: (DocumentFacilityLinks & { id: string; companyId?: string | null }) | null;
+    facility?: { id: string; companyId?: string | null; isActive?: boolean; deletedAt?: Date | null } | null;
 };
 
-async function lockCurrentDocumentGraph(
-    tx: any,
-    companyId: string,
-    documentId: string,
-): Promise<DocumentFacilityLinks | null> {
-    const locked = await tx.$queryRaw(Prisma.sql`
-        SELECT "id" FROM "documents"
-        WHERE "id" = ${documentId} AND "companyId" = ${companyId}
-        FOR UPDATE
-    `) as Array<{ id: string }>;
-    if (locked.length === 0) return null;
+const REASONS: EmbeddingScopeFindingReason[] = [
+    'NULL_SOURCE_KEY',
+    'NULL_FACILITY',
+    'DETACHED_DOCUMENT',
+    'CROSS_TENANT_DOCUMENT_LINK',
+    'CROSS_TENANT_FACILITY_LINK',
+    'AMBIGUOUS_DOCUMENT_SCOPE',
+    'INACTIVE_OR_DELETED_FACILITY',
+    'CANONICAL_SCOPE_MISMATCH',
+    'INVALID_SOURCE_KEY',
+    'DUPLICATE_MANUAL_SOURCE',
+];
 
-    const ids = await tx.document.findFirst({
-        where: { id: documentId },
-        select: {
-            systemId: true,
-            partId: true,
-            maintenanceRecordId: true,
-            workOrderId: true,
-        },
-    });
-    if (!ids) return null;
-
-    if (ids.systemId) {
-        await tx.$queryRaw(Prisma.sql`
-            SELECT "id" FROM "systems"
-            WHERE "id" = ${ids.systemId} AND "companyId" = ${companyId}
-            FOR UPDATE
-        `);
-    }
-    if (ids.partId) {
-        await tx.$queryRaw(Prisma.sql`
-            SELECT "id" FROM "parts"
-            WHERE "id" = ${ids.partId} AND "companyId" = ${companyId}
-            FOR UPDATE
-        `);
-    }
-    if (ids.maintenanceRecordId) {
-        await tx.$queryRaw(Prisma.sql`
-            SELECT "id" FROM "maintenance_records"
-            WHERE "id" = ${ids.maintenanceRecordId} AND "companyId" = ${companyId}
-            FOR UPDATE
-        `);
-    }
-    if (ids.workOrderId) {
-        await tx.$queryRaw(Prisma.sql`
-            SELECT "id" FROM "work_orders"
-            WHERE "id" = ${ids.workOrderId} AND "companyId" = ${companyId}
-            FOR UPDATE
-        `);
-    }
-
-    return tx.document.findFirst({
-        where: { id: documentId },
-        include: DOCUMENT_FACILITY_INCLUDE,
-    });
+function emptyCounts(): EmbeddingScopeCounts {
+    return Object.fromEntries(REASONS.map((reason) => [reason, 0])) as EmbeddingScopeCounts;
 }
 
-async function applyDocumentRepair(
+function addFinding(
+    findings: EmbeddingScopeFinding[],
+    counts: EmbeddingScopeCounts,
+    row: EmbeddingRow,
+    reason: EmbeddingScopeFindingReason,
+    action: EmbeddingScopeFinding['action'],
+    expectedFacilityId: string | null = null,
+): void {
+    findings.push({
+        embeddingId: row.id ?? null,
+        documentId: row.documentId ?? null,
+        reason,
+        embeddingCount: 1,
+        expectedFacilityId,
+        action,
+    });
+    counts[reason] += 1;
+}
+
+function isManualSourceKey(sourceKey: string | null): boolean {
+    return typeof sourceKey === 'string'
+        && (/^manual:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sourceKey)
+            || /^manual:legacy:[^\s:]+$/.test(sourceKey));
+}
+
+function legacyManualSourceKey(embeddingId: string): string {
+    return `manual:legacy:${embeddingId}`;
+}
+
+async function loadRows(
     db: TenantPrismaClient,
     companyId: string,
-    documentId: string,
-): Promise<RepairOutcome> {
-    return db.$transaction(async (tx) => {
-        const currentDocument = await lockCurrentDocumentGraph(tx, companyId, documentId);
-        if (!currentDocument) return { repairedEmbeddingCount: 0, facilityId: null };
-
-        const scope = resolveDocumentFacilityScope(currentDocument);
-        if (scope.kind !== 'facility') {
-            const deleted = await tx.documentEmbedding.deleteMany({
-                where: { companyId, documentId },
-            });
-            return { repairedEmbeddingCount: deleted.count, facilityId: null };
-        }
-
-        await tx.$queryRaw(Prisma.sql`
-            SELECT "id" FROM "facilities"
-            WHERE "id" = ${scope.facilityId} AND "companyId" = ${companyId}
-            FOR UPDATE
-        `);
-        const activeFacility = await tx.facility.findFirst({
-            where: { id: scope.facilityId, deletedAt: null, isActive: true },
-            select: { id: true },
-        });
-        if (!activeFacility) {
-            const deleted = await tx.documentEmbedding.deleteMany({
-                where: { companyId, documentId },
-            });
-            return { repairedEmbeddingCount: deleted.count, facilityId: null };
-        }
-
-        const updated = await tx.documentEmbedding.updateMany({
-            where: {
-                companyId,
-                documentId,
-                OR: [
-                    { facilityId: null },
-                    { facilityId: { not: scope.facilityId } },
-                ],
+    batchSize: number,
+): Promise<EmbeddingRow[]> {
+    const rows: EmbeddingRow[] = [];
+    let cursor: string | undefined;
+    while (true) {
+        const page = await (db.documentEmbedding as any).findMany({
+            where: { companyId },
+            include: {
+                document: { include: DOCUMENT_FACILITY_INCLUDE },
+                facility: {
+                    select: { id: true, companyId: true, isActive: true, deletedAt: true },
+                },
             },
-            data: { facilityId: scope.facilityId },
-        });
-        return {
-            repairedEmbeddingCount: updated.count,
-            facilityId: scope.facilityId,
-        };
-    });
+            orderBy: { id: 'asc' },
+            take: batchSize,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        }) as EmbeddingRow[];
+        rows.push(...page);
+        if (page.length < batchSize) break;
+        cursor = page[page.length - 1]?.id;
+        if (!cursor) break;
+    }
+    return rows;
+}
+
+async function isActiveFacility(
+    db: TenantPrismaClient,
+    companyId: string,
+    facilityId: string | null,
+): Promise<boolean> {
+    if (!facilityId) return false;
+    const facility = await (db.facility as any).findFirst({
+        where: { id: facilityId, companyId, _includeDeleted: true },
+        select: { id: true, companyId: true, isActive: true, deletedAt: true },
+    }) as { id: string; companyId?: string; isActive?: boolean; deletedAt?: Date | null } | null;
+    return Boolean(
+        facility
+        && facility.companyId === companyId
+        && facility.isActive !== false
+        && facility.deletedAt == null,
+    );
 }
 
 /**
- * Audit and optionally repair legacy document embeddings for one tenant.
- * Dry-run is the default. Quarantine means deleting only regenerable vector
- * rows; the source document and its protected file are never modified.
+ * Reconcile embedding scope without destructive cleanup.
+ *
+ * The old audit deleted rows that it could not safely scope. That is not an
+ * acceptable migration strategy: vectors are derived data, but a source row
+ * can still be the only evidence needed for a later repair. This audit only
+ * writes deterministic sourceKey/facility repairs; every ambiguous, detached,
+ * cross-tenant, or inactive row remains in place and blocks the contract.
  */
 export async function reconcileDocumentEmbeddingScopes(
     db: TenantPrismaClient,
     companyId: string,
     options: {
         apply?: boolean;
+        /** APPLY is an operator action and requires an exact tenant confirmation. */
+        confirmCompanyId?: string;
         batchSize?: number;
         enqueueDocument?: (documentId: string, facilityId: string) => Promise<boolean>;
     } = {},
 ): Promise<DocumentEmbeddingScopeReconciliationResult> {
     const apply = options.apply === true;
+    if (apply && options.confirmCompanyId !== companyId) {
+        throw new Error('APPLY requires confirmCompanyId to exactly match companyId');
+    }
     const batchSize = Math.min(Math.max(options.batchSize ?? 100, 1), 500);
+    const rows = await loadRows(db, companyId, batchSize);
     const findings: EmbeddingScopeFinding[] = [];
-    let inspectedDocumentCount = 0;
+    const counts = emptyCounts();
+    const safeRepairs = new Map<string, {
+        sourceKey: string;
+        facilityId: string;
+        documentId: string | null;
+        rescope: boolean;
+        originalSourceKey: string | null;
+        originalFacilityId: string | null;
+    }>();
+    const activeFacilityCache = new Map<string, boolean>();
 
-    // documentId is intentionally nullable for generated/manual text. Keep
-    // valid facility-scoped text rows; quarantine only legacy global NULLs.
-    const detachedCount = await db.documentEmbedding.count({
-        where: { companyId, documentId: null, facilityId: null },
-    });
-    if (detachedCount > 0) {
-        findings.push({
-            documentId: null,
-            reason: 'UNSCOPED_TEXT_EMBEDDING',
-            embeddingCount: detachedCount,
-            expectedFacilityId: null,
-            action: 'QUARANTINE',
-        });
-    }
-
-    // A plain FK does not enforce that DocumentEmbedding.companyId matches the
-    // linked Document.companyId. Detect corrupted cross-tenant links explicitly
-    // before document-scoped batching and redact the foreign document id.
-    const crossTenantWhere: Prisma.DocumentEmbeddingWhereInput = {
-        companyId,
-        documentId: { not: null },
-        OR: [
-            { document: { is: null } },
-            { document: { is: { companyId: { not: companyId } } } },
-        ],
+    const active = async (facilityId: string | null): Promise<boolean> => {
+        if (!facilityId) return false;
+        const cached = activeFacilityCache.get(facilityId);
+        if (cached !== undefined) return cached;
+        const value = await isActiveFacility(db, companyId, facilityId);
+        activeFacilityCache.set(facilityId, value);
+        return value;
     };
-    const foreignEmbeddingCount = await db.documentEmbedding.count({
-        where: crossTenantWhere,
-    });
-    if (foreignEmbeddingCount > 0) {
-        findings.push({
-            documentId: null,
-            reason: 'CROSS_TENANT_DOCUMENT_LINK',
-            embeddingCount: foreignEmbeddingCount,
-            expectedFacilityId: null,
-            action: 'QUARANTINE',
-        });
+
+    for (const row of rows) {
+        const document = row.document;
+
+        if (row.documentId && !document) {
+            addFinding(findings, counts, row, 'DETACHED_DOCUMENT', 'BLOCK');
+            continue;
+        }
+        if (document?.companyId && document.companyId !== companyId) {
+            addFinding(findings, counts, row, 'CROSS_TENANT_DOCUMENT_LINK', 'BLOCK');
+            continue;
+        }
+        if (row.facility?.companyId && row.facility.companyId !== companyId) {
+            addFinding(findings, counts, row, 'CROSS_TENANT_FACILITY_LINK', 'BLOCK');
+            continue;
+        }
+        if (!row.facilityId) {
+            addFinding(findings, counts, row, 'NULL_FACILITY', 'BLOCK');
+        }
+
+        if (document) {
+            const scope = resolveDocumentFacilityScope(document);
+            if (scope.kind !== 'facility') {
+                addFinding(findings, counts, row, 'AMBIGUOUS_DOCUMENT_SCOPE', 'BLOCK');
+                continue;
+            }
+
+            const expectedFacilityId = scope.facilityId;
+            if (!(await active(expectedFacilityId))) {
+                addFinding(
+                    findings,
+                    counts,
+                    row,
+                    'INACTIVE_OR_DELETED_FACILITY',
+                    'BLOCK',
+                    expectedFacilityId,
+                );
+                continue;
+            }
+
+            const expectedSourceKey = `doc:${document.id}`;
+            const needsRescope = row.facilityId !== expectedFacilityId;
+            if (needsRescope) {
+                addFinding(
+                    findings,
+                    counts,
+                    row,
+                    'CANONICAL_SCOPE_MISMATCH',
+                    'REPAIR',
+                    expectedFacilityId,
+                );
+            }
+            if (row.sourceKey == null) {
+                addFinding(findings, counts, row, 'NULL_SOURCE_KEY', 'REPAIR', expectedFacilityId);
+            } else if (row.sourceKey !== expectedSourceKey) {
+                addFinding(findings, counts, row, 'INVALID_SOURCE_KEY', 'REPAIR', expectedFacilityId);
+            }
+            if (needsRescope || row.sourceKey !== expectedSourceKey) {
+                safeRepairs.set(row.id, {
+                    sourceKey: expectedSourceKey,
+                    facilityId: expectedFacilityId,
+                    documentId: document.id,
+                    rescope: needsRescope,
+                    originalSourceKey: row.sourceKey,
+                    originalFacilityId: row.facilityId,
+                });
+            }
+            continue;
+        }
+
+        // Manual text is supported only when it already has a concrete active
+        // facility. A null facility is retained and blocks the contract.
+        if (!(await active(row.facilityId))) {
+            if (row.facilityId) {
+                addFinding(findings, counts, row, 'INACTIVE_OR_DELETED_FACILITY', 'BLOCK');
+            }
+            continue;
+        }
+
+        const expectedSourceKey = row.sourceKey && isManualSourceKey(row.sourceKey)
+            ? row.sourceKey
+            : legacyManualSourceKey(row.id);
+        if (row.sourceKey == null) {
+            addFinding(findings, counts, row, 'NULL_SOURCE_KEY', 'REPAIR', row.facilityId);
+        } else if (!isManualSourceKey(row.sourceKey)) {
+            addFinding(findings, counts, row, 'INVALID_SOURCE_KEY', 'REPAIR', row.facilityId);
+        }
+        if (row.sourceKey !== expectedSourceKey) {
+            safeRepairs.set(row.id, {
+                sourceKey: expectedSourceKey,
+                facilityId: row.facilityId!,
+                documentId: null,
+                rescope: false,
+                originalSourceKey: row.sourceKey,
+                originalFacilityId: row.facilityId,
+            });
+        }
     }
 
-    let documentCursor: string | undefined;
-    while (true) {
-        const documents = await db.document.findMany({
-            where: { embeddings: { some: { companyId } } },
-            include: DOCUMENT_FACILITY_INCLUDE,
-            orderBy: { id: 'asc' },
-            take: batchSize,
-            ...(documentCursor ? { cursor: { id: documentCursor }, skip: 1 } : {}),
-        }) as unknown as AuditedDocument[];
-        if (documents.length === 0) break;
-        inspectedDocumentCount += documents.length;
-
-        const documentIds = documents.map(({ id }) => id);
-        const embeddingGroups = await db.documentEmbedding.groupBy({
-            by: ['documentId', 'facilityId'],
-            where: { companyId, documentId: { in: documentIds } },
-            _count: { _all: true },
-        }) as Array<{
-            documentId: string | null;
-            facilityId: string | null;
-            _count: { _all: number };
-        }>;
-        const groupsByDocument = new Map<string, typeof embeddingGroups>();
-        for (const group of embeddingGroups) {
-            if (!group.documentId) continue;
-            const current = groupsByDocument.get(group.documentId) ?? [];
-            current.push(group);
-            groupsByDocument.set(group.documentId, current);
+    // Detect manual duplicates before attempting a unique-index contract. No
+    // row is merged or deleted; an operator must decide which source is valid.
+    const manualKeys = new Map<string, EmbeddingRow[]>();
+    for (const row of rows) {
+        if (row.documentId !== null || !row.facilityId) continue;
+        const key = `${companyId}\u0000${row.facilityId}\u0000${row.sourceKey ?? legacyManualSourceKey(row.id)}\u0000${row.chunkIndex}`;
+        const group = manualKeys.get(key) ?? [];
+        group.push(row);
+        manualKeys.set(key, group);
+    }
+    for (const group of manualKeys.values()) {
+        if (group.length < 2) continue;
+        for (const row of group) {
+            addFinding(findings, counts, row, 'DUPLICATE_MANUAL_SOURCE', 'BLOCK', row.facilityId);
         }
-
-        const scopes = new Map(documents.map((document) => [
-            document.id,
-            resolveDocumentFacilityScope(document),
-        ]));
-        const candidateFacilityIds = [...new Set(
-            [...scopes.values()]
-                .filter((scope) => scope.kind === 'facility')
-                .map((scope) => scope.facilityId),
-        )];
-        const activeFacilities = candidateFacilityIds.length > 0
-            ? await db.facility.findMany({
-                where: {
-                    id: { in: candidateFacilityIds },
-                    deletedAt: null,
-                    isActive: true,
-                },
-                select: { id: true },
-            })
-            : [];
-        const activeFacilityIds = new Set(activeFacilities.map(({ id }) => id));
-
-        for (const document of documents) {
-            const scope = scopes.get(document.id)!;
-            const groups = groupsByDocument.get(document.id) ?? [];
-            const totalCount = groups.reduce((total, group) => total + group._count._all, 0);
-            if (totalCount === 0) continue;
-
-            if (scope.kind === 'organization-wide') {
-                findings.push({
-                    documentId: document.id,
-                    reason: 'ORGANIZATION_WIDE_DOCUMENT',
-                    embeddingCount: totalCount,
-                    expectedFacilityId: null,
-                    action: 'QUARANTINE',
-                });
-                continue;
-            }
-            if (scope.kind === 'invalid') {
-                findings.push({
-                    documentId: document.id,
-                    reason: 'INVALID_DOCUMENT_SCOPE',
-                    embeddingCount: totalCount,
-                    expectedFacilityId: null,
-                    action: 'QUARANTINE',
-                });
-                continue;
-            }
-            if (!activeFacilityIds.has(scope.facilityId)) {
-                findings.push({
-                    documentId: document.id,
-                    reason: 'INACTIVE_FACILITY',
-                    embeddingCount: totalCount,
-                    expectedFacilityId: null,
-                    action: 'QUARANTINE',
-                });
-                continue;
-            }
-
-            const staleCount = groups
-                .filter((group) => group.facilityId !== scope.facilityId)
-                .reduce((total, group) => total + group._count._all, 0);
-            if (staleCount > 0) {
-                findings.push({
-                    documentId: document.id,
-                    reason: 'STALE_FACILITY',
-                    embeddingCount: staleCount,
-                    expectedFacilityId: scope.facilityId,
-                    action: 'RESCOPE',
-                });
-            }
-        }
-
-        if (documents.length < batchSize) break;
-        documentCursor = documents[documents.length - 1].id;
     }
 
     let repairedEmbeddingCount = 0;
     let requeuedDocumentCount = 0;
-    if (apply) {
-        if (detachedCount > 0) {
-            const deleted = await db.documentEmbedding.deleteMany({
-                where: { companyId, documentId: null, facilityId: null },
-            });
-            repairedEmbeddingCount += deleted.count;
-        }
-        if (foreignEmbeddingCount > 0) {
-            const deleted = await db.documentEmbedding.deleteMany({
-                where: crossTenantWhere,
-            });
-            repairedEmbeddingCount += deleted.count;
-        }
-        for (const documentId of new Set(
-            findings.flatMap((finding) => finding.documentId ? [finding.documentId] : []),
-        )) {
-            const finding = findings.find((candidate) => candidate.documentId === documentId)!;
-            if (
-                finding.action === 'RESCOPE'
-                && finding.expectedFacilityId
-                && options.enqueueDocument
-            ) {
-                const queued = await options.enqueueDocument(
-                    documentId,
-                    finding.expectedFacilityId,
-                );
-                if (!queued) {
-                    throw new Error(`Failed to enqueue document ${documentId} for re-embedding`);
+    const requeued = new Set<string>();
+    if (apply && safeRepairs.size > 0) {
+        await db.$transaction(async (tx: any) => {
+            // Serialize reconciliation APPLY per tenant. The lock is released
+            // automatically by PostgreSQL on commit or rollback.
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`document-embedding-scope:${companyId}`}, 0))`;
+
+            for (const [embeddingId, repair] of safeRepairs) {
+                // Lock the canonical parent rows as well as the embedding. A
+                // facility move/document edit that participates in the same
+                // row locks must wait, so a dry-run scope cannot be committed
+                // over a concurrent parent change.
+                if (repair.documentId) {
+                    const lockedDocument = await tx.$queryRaw(Prisma.sql`
+                        SELECT "id"
+                        FROM "documents"
+                        WHERE "id" = ${repair.documentId}
+                          AND "companyId" = ${companyId}
+                        FOR UPDATE
+                    `) as Array<{ id: string }>;
+                    if (lockedDocument.length === 0) {
+                        throw new Error(`Document ${repair.documentId} disappeared during APPLY`);
+                    }
                 }
-                requeuedDocumentCount += 1;
+                const lockedFacility = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "facilities"
+                    WHERE "id" = ${repair.facilityId}
+                      AND "companyId" = ${companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (lockedFacility.length === 0) {
+                    throw new Error(`Facility ${repair.facilityId} disappeared during APPLY`);
+                }
+
+                // Keep parent-before-child lock ordering consistent with the
+                // document worker, avoiding a document/embedding deadlock when
+                // an APPLY races a queued re-embedding job.
+                const locked = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "document_embeddings"
+                    WHERE "id" = ${embeddingId}
+                      AND "companyId" = ${companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (locked.length === 0) {
+                    throw new Error(`Embedding ${embeddingId} disappeared during APPLY`);
+                }
+
+                const current = await tx.documentEmbedding.findFirst({
+                    where: { id: embeddingId, companyId },
+                    include: {
+                        document: { include: DOCUMENT_FACILITY_INCLUDE },
+                        facility: {
+                            select: { id: true, companyId: true, isActive: true, deletedAt: true },
+                        },
+                    },
+                }) as EmbeddingRow | null;
+                if (!current) {
+                    throw new Error(`Embedding ${embeddingId} disappeared during APPLY`);
+                }
+
+                // A concurrent repair may have already produced the exact
+                // target. Treat that as idempotent; never enqueue twice.
+                if (current.sourceKey === repair.sourceKey && current.facilityId === repair.facilityId) {
+                    continue;
+                }
+                if (current.sourceKey !== repair.originalSourceKey || current.facilityId !== repair.originalFacilityId) {
+                    throw new Error(`Embedding ${embeddingId} changed since the dry-run; rerun reconciliation`);
+                }
+
+                if (repair.documentId) {
+                    if (!current.document || current.document.id !== repair.documentId) {
+                        throw new Error(`Embedding ${embeddingId} document scope changed; rerun reconciliation`);
+                    }
+                    const scope = resolveDocumentFacilityScope(current.document);
+                    if (scope.kind !== 'facility' || scope.facilityId !== repair.facilityId) {
+                        throw new Error(`Embedding ${embeddingId} canonical facility changed; rerun reconciliation`);
+                    }
+                    if (!(await isActiveFacility(tx as TenantPrismaClient, companyId, scope.facilityId))) {
+                        throw new Error(`Embedding ${embeddingId} canonical facility is inactive; rerun reconciliation`);
+                    }
+                } else if (!(await isActiveFacility(tx as TenantPrismaClient, companyId, repair.facilityId))) {
+                    throw new Error(`Embedding ${embeddingId} facility is inactive; rerun reconciliation`);
+                }
+
+                // A rescope is not safe until a deterministic re-embedding job
+                // has been accepted. Calling the queue inside the transaction
+                // means a false/throwing callback rolls back every prior repair.
+                if (repair.rescope && repair.documentId && !options.enqueueDocument) {
+                    throw new Error(`Re-embedding queue is required for document ${repair.documentId} rescope`);
+                }
+                if (repair.rescope && repair.documentId && !requeued.has(repair.documentId)) {
+                    const queued = await options.enqueueDocument!(repair.documentId, repair.facilityId);
+                    if (!queued) {
+                        throw new Error(`Failed to enqueue document ${repair.documentId} for re-embedding`);
+                    }
+                    requeued.add(repair.documentId);
+                    requeuedDocumentCount += 1;
+                }
+
+                const result = await tx.documentEmbedding.updateMany({
+                    where: {
+                        id: embeddingId,
+                        companyId,
+                        sourceKey: repair.originalSourceKey,
+                        facilityId: repair.originalFacilityId,
+                    },
+                    data: {
+                        sourceKey: repair.sourceKey,
+                        facilityId: repair.facilityId,
+                    },
+                }) as { count: number };
+                if (result.count !== 1) {
+                    throw new Error(`Embedding ${embeddingId} changed during APPLY; rerun reconciliation`);
+                }
+                repairedEmbeddingCount += result.count;
             }
-            const outcome = await applyDocumentRepair(db, companyId, documentId);
-            repairedEmbeddingCount += outcome.repairedEmbeddingCount;
-        }
+        });
     }
 
+    const blockingFindings = findings.filter((finding) => finding.action === 'BLOCK');
     return {
         companyId,
         mode: apply ? 'APPLY' : 'DRY_RUN',
-        inspectedDocumentCount,
+        inspectedEmbeddingCount: rows.length,
+        inspectedDocumentCount: new Set(rows.map((row) => row.documentId).filter(Boolean)).size,
         findingCount: findings.length,
-        affectedEmbeddingCount: findings.reduce(
-            (total, finding) => total + finding.embeddingCount,
-            0,
-        ),
+        affectedEmbeddingCount: findings.reduce((total, finding) => total + finding.embeddingCount, 0),
         repairedEmbeddingCount,
         requeuedDocumentCount,
+        blockingFindingCount: blockingFindings.length,
+        blockingEmbeddingCount: blockingFindings.reduce((total, finding) => total + finding.embeddingCount, 0),
+        counts,
         findings,
     };
 }

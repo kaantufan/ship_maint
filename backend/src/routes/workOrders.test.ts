@@ -151,6 +151,24 @@ beforeEach(() => {
 describe('GET / - list work orders', () => {
     const handler = getRouteHandler(router, 'get', '/');
 
+    it('rejects a MANAGER facility selector outside the actor active-facility scope', async () => {
+        mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        const req = createMockReq({
+            user: createMockUser({ role: 'MANAGER' as any }),
+            query: { facilityId: 'facility-foreign' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error).toEqual({
+            code: 'FACILITY_ACCESS_DENIED',
+            message: 'You do not have access to this facility',
+        });
+        expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
+    });
+
     it('should return paginated work orders for admin', async () => {
         const workOrders = [buildWorkOrder(), buildWorkOrder()];
         mockPrisma.workOrder.findMany.mockResolvedValue(workOrders);

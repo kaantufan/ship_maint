@@ -46,7 +46,7 @@ vi.mock('../socket/socketServer', () => ({
 import { getTenantPrisma } from '../config/tenantPrisma';
 import personnelRouter from './personnel';
 
-type Method = 'POST' | 'PUT';
+type Method = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 interface ValidationCase {
     name: string;
@@ -121,20 +121,7 @@ const validationCases: ValidationCase[] = [
     },
 ];
 
-describe.each([
-    {
-        label: 'POST /personnel',
-        method: 'POST' as const,
-        path: '/personnel',
-        basePayload: { name: 'Valid User', email: 'valid.user@example.com' },
-    },
-    {
-        label: 'PUT /personnel/:id',
-        method: 'PUT' as const,
-        path: `/personnel/${uuid(999)}`,
-        basePayload: {},
-    },
-])('$label assignment validation', ({ method, path, basePayload }) => {
+describe(`PUT /personnel/:id assignment validation`, () => {
     beforeEach(() => {
         vi.clearAllMocks();
     });
@@ -143,8 +130,7 @@ describe.each([
         payload,
         expectedPaths,
     }) => {
-        const result = await requestPersonnel(method, path, {
-            ...basePayload,
+        const result = await requestPersonnel('PUT', `/personnel/${uuid(999)}`, {
             ...payload,
         });
 
@@ -157,6 +143,73 @@ describe.each([
 
         const paths = result.body.details.map((detail: { path: string }) => detail.path);
         expect(paths).toEqual(expect.arrayContaining(expectedPaths));
+        expect(getTenantPrisma).not.toHaveBeenCalled();
+    });
+});
+
+describe('legacy tenant-access fields on personnel', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('rejects mixed {name,email} PUT payload atomically before any DB access', async () => {
+        const result = await requestPersonnel('PUT', `/personnel/${uuid(998)}`, {
+            name: 'Renamed',
+            email: 'new@example.com',
+        });
+
+        expect(result.status).toBe(400);
+        expect(result.body.error).toEqual({
+            code: 'FIELD_MOVED_TO_TENANT_ACCESS',
+            message: expect.any(String),
+        });
+        expect(getTenantPrisma).not.toHaveBeenCalled();
+    });
+
+    it('retires canonical create/invite endpoint before validators or DB access', async () => {
+        const result = await requestPersonnel('POST', '/personnel', {
+            name: 'New User',
+            email: 'new@example.com',
+        });
+
+        expect(result.status).toBe(400);
+        expect(result.body.error).toEqual({
+            code: 'FIELD_MOVED_TO_TENANT_ACCESS',
+            message: expect.any(String),
+        });
+        expect(getTenantPrisma).not.toHaveBeenCalled();
+    });
+
+    it('rejects inline email mutation before any DB access', async () => {
+        const result = await requestPersonnel('PATCH', `/personnel/${uuid(997)}/inline`, {
+            field: 'email',
+            value: 'new@example.com',
+        });
+
+        expect(result.status).toBe(400);
+        expect(result.body.error).toEqual({
+            code: 'FIELD_MOVED_TO_TENANT_ACCESS',
+            message: expect.any(String),
+        });
+        expect(getTenantPrisma).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['PATCH', `/personnel/${uuid(996)}/approve`],
+        ['POST', '/personnel/bulk-approve'],
+        ['POST', `/personnel/${uuid(995)}/reset-password`],
+        ['POST', `/personnel/${uuid(994)}/resend-confirmation`],
+        ['DELETE', `/personnel/${uuid(993)}`],
+        ['POST', '/personnel/bulk-delete'],
+        ['POST', '/personnel/restore'],
+    ] as const)('retires canonical lifecycle endpoint %s %s before any DB access', async (method, path) => {
+        const result = await requestPersonnel(method, path, {});
+
+        expect(result.status).toBe(400);
+        expect(result.body.error).toEqual({
+            code: 'FIELD_MOVED_TO_TENANT_ACCESS',
+            message: expect.any(String),
+        });
         expect(getTenantPrisma).not.toHaveBeenCalled();
     });
 });

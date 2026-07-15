@@ -2,6 +2,7 @@ import axios from 'axios';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
+import { assertOnlineForMutation } from '../db/offlinePolicy';
 
 export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -38,6 +39,19 @@ export function getCookie(name: string): string | null {
 // Request interceptor — send Bearer token + CSRF token
 api.interceptors.request.use(
     (config) => {
+        const method = (config.method || 'GET').toUpperCase();
+        // Every application state-changing request shares this boundary. The
+        // check runs at request time (rather than when a form rendered), so a
+        // browser that goes offline between typing and submit cannot enqueue
+        // or attempt a mutation. Authentication bootstrap/logout are allowed
+        // to reach the server so their existing session handling can decide
+        // how to recover locally.
+        const skipOnlineGuard = (config as typeof config & { skipOnlineGuard?: boolean }).skipOnlineGuard;
+        const authBootstrap = ['/auth/login', '/auth/refresh', '/auth/logout'].some((path) => config.url?.includes(path));
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !skipOnlineGuard && !authBootstrap) {
+            assertOnlineForMutation(typeof navigator === 'undefined' || navigator.onLine);
+        }
+
         const token = useAuthStore.getState().token;
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
@@ -56,7 +70,6 @@ api.interceptors.request.use(
         }
 
         // Attach CSRF token for state-changing requests
-        const method = (config.method || 'GET').toUpperCase();
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
             const csrfToken = getCookie('csrf-token');
             if (csrfToken) {

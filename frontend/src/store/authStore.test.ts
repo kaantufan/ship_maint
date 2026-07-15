@@ -8,7 +8,7 @@
  *  (4) isAdmin/canManagePersonnel helpers respect role hierarchy
  *  (5) Persisted state restores on hydration (localStorage round-trip)
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     useAuthStore,
     isAdmin,
@@ -21,8 +21,14 @@ import {
     isRoleAtLeast,
     canWriteWithPermission,
 } from './authStore';
+import { parseQuantityDecimalString } from '../lib/decimalString';
 import { appQueryClient } from '../services/queryClient';
 import { queryKeys } from '../services/queryKeys';
+import {
+    clearInventoryCommandRegistry,
+    findInventoryCommand,
+    getInventoryCommand,
+} from '../services/inventoryCommandRegistry';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -40,6 +46,7 @@ const makeUser = (role: string, extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
     appQueryClient.clear();
+    clearInventoryCommandRegistry();
     useAuthStore.setState({
         token: null,
         refreshToken: null,
@@ -156,6 +163,154 @@ describe('authStore.updateUser()', () => {
         });
 
         expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toBeUndefined();
+    });
+
+    it('purges authorization-scoped state when only server capabilities change', () => {
+        const currentUser = makeUser('MANAGER', {
+            capabilities: { 'work-orders.read': true, 'inventory.read': true },
+            authzEpoch: 'authz-1',
+        });
+        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        appQueryClient.setQueryData(queryKeys.personnel.all(), {
+            data: [{ email: 'manager-visible@example.com' }],
+        });
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+
+        useAuthStore.getState().updateUser({
+            capabilities: { 'work-orders.read': true, 'inventory.read': false },
+        });
+
+        expect(useAuthStore.getState().sessionEpoch).toBe(expectedEpoch + 1);
+        expect(useAuthStore.getState().user?.capabilities).toEqual({
+            'work-orders.read': true,
+            'inventory.read': false,
+        });
+        expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toBeUndefined();
+    });
+
+    it('purges authorization-scoped state when only the server authorization epoch changes', () => {
+        const currentUser = makeUser('MANAGER', {
+            capabilities: { 'work-orders.read': true },
+            authzEpoch: 'authz-1',
+        });
+        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        appQueryClient.setQueryData(queryKeys.personnel.all(), {
+            data: [{ email: 'manager-visible@example.com' }],
+        });
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+
+        useAuthStore.getState().updateUser({ authzEpoch: 'authz-2' });
+
+        expect(useAuthStore.getState().sessionEpoch).toBe(expectedEpoch + 1);
+        expect(useAuthStore.getState().user?.authzEpoch).toBe('authz-2');
+        expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toBeUndefined();
+    });
+
+    it('does not invalidate an equivalent capability map whose keys arrive in a different order', () => {
+        const currentUser = makeUser('MANAGER', {
+            capabilities: { 'work-orders.read': true, 'inventory.read': false },
+            authzEpoch: 'authz-1',
+        });
+        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        const cachedData = { data: [{ id: 'personnel-1' }] };
+        appQueryClient.setQueryData(queryKeys.personnel.all(), cachedData);
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+
+        useAuthStore.getState().updateUser({
+            capabilities: { 'inventory.read': false, 'work-orders.read': true },
+        });
+
+        expect(useAuthStore.getState().sessionEpoch).toBe(expectedEpoch);
+        expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toEqual(cachedData);
+    });
+
+    it('preserves unresolved inventory commands when hydration changes authorization for the same principal', () => {
+        const currentUser = makeUser('ADMIN', {
+            facilityAssignments: [{ facilityId: 'facility-a' }],
+        });
+        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        const command = getInventoryCommand(
+            `${currentUser.companyId}:${currentUser.id}`,
+            'adjustment',
+            'part-1',
+            { type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Issued to WO-7', expectedVersion: 3 },
+        );
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+
+        const applied = useAuthStore.getState().applyHydratedSession(
+            'new-access',
+            'new-refresh',
+            makeUser('MANAGER', {
+                facilityAssignments: [{ facilityId: 'facility-b' }],
+            }),
+            expectedEpoch,
+        );
+
+        expect(applied).toBe(true);
+        expect(findInventoryCommand('c-1:u-1', 'adjustment', 'part-1')).toEqual(command);
+        expect(useAuthStore.getState().user?.role).toBe('MANAGER');
+    });
+
+    it('publishes an authorization event for a capability-only hydration refresh', () => {
+        const currentUser = makeUser('MANAGER', {
+            capabilities: { 'inventory.read': true },
+            authzEpoch: 'authz-1',
+        });
+        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        appQueryClient.setQueryData(queryKeys.personnel.all(), { data: [{ id: 'person-1' }] });
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+        const storageWrite = vi.spyOn(localStorage, 'setItem');
+
+        const applied = useAuthStore.getState().applyHydratedSession(
+            'new-access',
+            'new-refresh',
+            makeUser('MANAGER', {
+                capabilities: { 'inventory.read': false },
+                authzEpoch: 'authz-2',
+            }),
+            expectedEpoch,
+        );
+
+        expect(applied).toBe(true);
+        expect(useAuthStore.getState().sessionEpoch).toBe(expectedEpoch + 1);
+        expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toBeUndefined();
+        const authorizationEvents = storageWrite.mock.calls
+            .map(([, value]) => {
+                try {
+                    return JSON.parse(value);
+                } catch {
+                    return null;
+                }
+            })
+            .filter((value): value is { type: string; authorizationSignature?: string } => (
+                value?.type === 'AUTHORIZATION_CHANGED'
+            ));
+        expect(authorizationEvents).toHaveLength(1);
+        expect(authorizationEvents[0]?.authorizationSignature).toContain('authz-2');
+        storageWrite.mockRestore();
+    });
+
+    it('clears unresolved inventory commands when hydration replaces the principal or tenant', () => {
+        const currentUser = makeUser('ADMIN');
+        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        getInventoryCommand(
+            `${currentUser.companyId}:${currentUser.id}`,
+            'adjustment',
+            'part-1',
+            { type: 'REMOVE', quantity: parseQuantityDecimalString('2'), reason: 'Issued to WO-7', expectedVersion: 3 },
+        );
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+
+        const applied = useAuthStore.getState().applyHydratedSession(
+            'new-access',
+            'new-refresh',
+            makeUser('ADMIN', { id: 'u-2', companyId: 'c-2' }),
+            expectedEpoch,
+        );
+
+        expect(applied).toBe(true);
+        expect(findInventoryCommand('c-1:u-1', 'adjustment', 'part-1')).toBeNull();
+        expect(useAuthStore.getState().user?.id).toBe('u-2');
     });
 
     it('preserves session queries for display-only profile changes', () => {
@@ -433,7 +588,10 @@ describe('getRankDisplayName()', () => {
 
 describe('authStore persistence (partialize)', () => {
     it('partialize strips tokens and sensitive fields', () => {
-        const user = makeUser('ADMIN');
+        const user = makeUser('ADMIN', {
+            facilityAssignments: [{ facilityId: 'facility-a' }],
+            partAssignments: [{ partId: 'part-a' }],
+        });
         useAuthStore.getState().login('secret-access', 'secret-refresh', user);
 
         // Simulate what zustand persist writes
@@ -448,6 +606,8 @@ describe('authStore persistence (partialize)', () => {
         if (stored.state) {
             expect(stored.state.isAuthenticated).toBe(true);
             expect(stored.state.user?.id).toBe('u-1');
+            expect(stored.state.user?.facilityAssignments).toEqual([{ facilityId: 'facility-a' }]);
+            expect(stored.state.user?.partAssignments).toEqual([{ partId: 'part-a' }]);
         }
     });
 });

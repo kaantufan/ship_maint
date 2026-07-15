@@ -12,8 +12,8 @@
  * for secure vector storage.
  */
 
-import { prisma } from '../../config/database';
 import { getTenantPrisma } from '../../config/tenantPrisma';
+import { randomUUID } from 'node:crypto';
 import { loadDocument, DocumentLoaderError } from './documentLoader';
 import {
     processDocuments,
@@ -24,10 +24,15 @@ import {
 } from './embeddingService';
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
+import {
+    DOCUMENT_FACILITY_INCLUDE,
+    resolveDocumentFacilityScope,
+} from '../facilityScopeService';
 
 /** Document processing result */
 export interface ProcessedDocument {
-    documentId: string;
+    documentId: string | null;
+    sourceKey: string;
     filename: string;
     chunksProcessed: number;
     storedChunks: number;
@@ -37,6 +42,7 @@ export interface ProcessedDocument {
 /** Vector search result with metadata */
 export interface VectorSearchResult {
     id: string;
+    sourceKey?: string | null;
     content: string;
     similarity: number;
     metadata: {
@@ -76,10 +82,61 @@ export interface IngestionOptions {
     onProgress?: ProgressCallback;
     facilityId: string;
     metadata?: Record<string, unknown>;
+    /** Stable manual source identity supplied by the caller when retrying. */
+    sourceKey?: string;
 }
 
 /** Maximum context length for LLM (rough estimate) */
 const MAX_CONTEXT_LENGTH = 4000;
+
+/**
+ * Enforce the active facility boundary at the service layer. HTTP routes and
+ * workers also resolve this scope, but exported RAG functions must not trust a
+ * caller-provided facility ID because they can be invoked by other backend
+ * jobs without passing through those adapters.
+ */
+async function assertActiveFacility(
+    db: ReturnType<typeof getTenantPrisma>,
+    companyId: string,
+    facilityId: string,
+): Promise<void> {
+    const facility = await db.facility.findFirst({
+        where: { id: facilityId, companyId, isActive: true, deletedAt: null },
+        select: { id: true },
+    });
+    if (!facility) {
+        throw new RAGPipelineError(
+            'facilityId must identify an active facility in the current tenant',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+}
+
+async function assertCanonicalDocumentFacility(
+    db: ReturnType<typeof getTenantPrisma>,
+    companyId: string,
+    documentId: string,
+    facilityId: string,
+): Promise<void> {
+    const document = await db.document.findFirst({
+        where: { id: documentId },
+        include: DOCUMENT_FACILITY_INCLUDE,
+    });
+    if (!document) {
+        throw new RAGPipelineError(
+            'documentId must identify a document in the current tenant',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+    const scope = resolveDocumentFacilityScope(document);
+    if (scope.kind !== 'facility' || scope.facilityId !== facilityId) {
+        throw new RAGPipelineError(
+            'facilityId must match the document canonical facility',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+    await assertActiveFacility(db, companyId, facilityId);
+}
 
 /**
  * Store embedded chunks in the vector database.
@@ -94,8 +151,9 @@ const MAX_CONTEXT_LENGTH = 4000;
 async function storeEmbeddings(
     chunks: EmbeddedChunk[],
     companyId: string,
-    documentId: string,
-    facilityId: string
+    documentId: string | null,
+    facilityId: string,
+    sourceKey: string,
 ): Promise<number> {
     if (chunks.length === 0) {
         return 0;
@@ -112,7 +170,7 @@ async function storeEmbeddings(
 
                 await tx.$executeRaw`
                     INSERT INTO document_embeddings (
-                        id, content, embedding, metadata, "documentId", "companyId", "facilityId", "createdAt"
+                        id, content, embedding, metadata, "documentId", "sourceKey", "companyId", "facilityId", "createdAt"
                     ) VALUES (
                         gen_random_uuid(),
                         ${chunk.content},
@@ -123,6 +181,7 @@ async function storeEmbeddings(
                             chunkIndex: chunk.metadata.chunkIndex,
                         })},
                         ${documentId},
+                        ${sourceKey},
                         ${companyId},
                         ${facilityId},
                         NOW()
@@ -218,6 +277,9 @@ export async function ingestDocument(
         );
     }
 
+    const db = getTenantPrisma(companyId);
+    await assertCanonicalDocumentFacility(db, companyId, documentId, options.facilityId);
+
     try {
         // Step 1: Load document
         logger.info('Starting document ingestion', {
@@ -250,13 +312,15 @@ export async function ingestDocument(
             embeddedChunks,
             companyId,
             documentId,
-            options.facilityId
+            options.facilityId,
+            `doc:${documentId}`,
         );
 
         const processingTime = Date.now() - startTime;
 
         logger.info('Document ingestion completed', {
             documentId,
+            sourceKey: `doc:${documentId}`,
             companyId,
             chunksProcessed: embeddedChunks.length,
             stored,
@@ -265,6 +329,7 @@ export async function ingestDocument(
 
         return {
             documentId,
+            sourceKey: `doc:${documentId}`,
             filename: loadedDoc.metadata.filename,
             chunksProcessed: embeddedChunks.length,
             storedChunks: stored,
@@ -300,7 +365,7 @@ export async function ingestDocument(
  */
 export async function ingestTextContent(
     content: string,
-    documentId: string,
+    documentId: string | null,
     companyId: string,
     options: IngestionOptions & { sourceName?: string }
 ): Promise<ProcessedDocument> {
@@ -311,7 +376,26 @@ export async function ingestTextContent(
             ErrorCode.VALIDATION_ERROR
         );
     }
+    const db = getTenantPrisma(companyId);
+    if (documentId) {
+        await assertCanonicalDocumentFacility(db, companyId, documentId, options.facilityId);
+    } else {
+        await assertActiveFacility(db, companyId, options.facilityId);
+    }
     const sourceName = options.sourceName || 'text-content';
+    // Manual sources have no parent Document. Generate the identity once per
+    // ingestion and write it to every chunk so retries cannot silently merge
+    // unrelated text sources.
+    const sourceKey = documentId ? `doc:${documentId}` : (options.sourceKey ?? `manual:${randomUUID()}`);
+    if (!documentId && !(
+        /^manual:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sourceKey)
+        || /^manual:legacy:[^\s:]+$/.test(sourceKey)
+    )) {
+        throw new RAGPipelineError(
+            'Manual sourceKey must use the manual:<uuid> format',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
 
     try {
         logger.info('Starting text content ingestion', {
@@ -321,7 +405,7 @@ export async function ingestTextContent(
         });
 
         // Clear existing embeddings
-        await clearDocumentEmbeddings(companyId, documentId);
+        if (documentId) await clearDocumentEmbeddings(companyId, documentId);
 
         // Process content
         const embeddedChunks = await processDocuments(
@@ -339,13 +423,15 @@ export async function ingestTextContent(
             embeddedChunks,
             companyId,
             documentId,
-            options.facilityId
+            options.facilityId,
+            sourceKey,
         );
 
         const processingTime = Date.now() - startTime;
 
         logger.info('Text content ingestion completed', {
             documentId,
+            sourceKey,
             companyId,
             chunksProcessed: embeddedChunks.length,
             stored,
@@ -354,6 +440,7 @@ export async function ingestTextContent(
 
         return {
             documentId,
+            sourceKey,
             filename: sourceName,
             chunksProcessed: embeddedChunks.length,
             storedChunks: stored,
@@ -396,6 +483,9 @@ export async function searchVectors(
         documentIds,
     } = options;
 
+    const db = getTenantPrisma(companyId);
+    await assertActiveFacility(db, companyId, facilityId);
+
     try {
         // Generate query embedding
         const embedding = await generateEmbedding(query);
@@ -421,9 +511,10 @@ export async function searchVectors(
             filterClause += ` AND "documentId" = ANY($${params.length}::uuid[])`;
         }
 
-        const results = await prisma.$queryRawUnsafe<
+        const results = await db.$queryRawUnsafe<
             Array<{
                 id: string;
+                sourceKey?: string | null;
                 content: string;
                 metadata: string;
                 similarity: number;
@@ -431,6 +522,7 @@ export async function searchVectors(
         >(
             `SELECT
                 id,
+                "sourceKey",
                 content,
                 metadata::text as metadata,
                 1 - (embedding <=> $1::vector) as similarity
@@ -448,6 +540,7 @@ export async function searchVectors(
             .filter(r => r.similarity >= similarityThreshold)
             .map(r => ({
                 id: r.id,
+                sourceKey: r.sourceKey,
                 content: r.content,
                 similarity: r.similarity,
                 metadata: JSON.parse(r.metadata || '{}'),
@@ -561,16 +654,19 @@ export async function getDocumentEmbeddingStats(
     companyId: string,
     facilityId: string
 ): Promise<Array<{ documentId: string; chunkCount: number; lastUpdated: Date }>> {
+    if (!facilityId) {
+        throw new RAGPipelineError(
+            'facilityId is required for embedding stats',
+            ErrorCode.VALIDATION_ERROR
+        );
+    }
+    const db = getTenantPrisma(companyId);
+    await assertActiveFacility(db, companyId, facilityId);
+
     try {
-        if (!facilityId) {
-            throw new RAGPipelineError(
-                'facilityId is required for embedding stats',
-                ErrorCode.VALIDATION_ERROR
-            );
-        }
         const params = [companyId, facilityId];
 
-        const results = await prisma.$queryRawUnsafe<
+        const results = await db.$queryRawUnsafe<
             Array<{ document_id: string; chunk_count: number; last_updated: Date }>
         >(
             `SELECT

@@ -18,8 +18,8 @@ const validAdjustment = {
     movementId: 'movement-1',
     itemId: 'item-1',
     facilityId: 'facility-1',
-    previousStock: 10,
-    newStock: 8,
+    previousStock: '10',
+    newStock: '8',
     version: 8,
     replayed: false,
 };

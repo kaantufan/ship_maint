@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import {
     applyLinkedStockDelta,
     assignLegacyInventoryFacility,
@@ -9,10 +9,14 @@ import {
     recordInventoryAdjustment,
     updateInventoryItem,
 } from './inventoryService';
+import { parseQuantityDecimalString, parseStockDecimalString } from '../lib/decimalString';
 
 const actor = { id: 'actor-1', name: 'Admin', companyId: 'company-1', role: UserRole.ADMIN };
 const facilityId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 const key = 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22';
+const decimal = (value: number | string) => new Prisma.Decimal(String(value));
+const quantity = (value: number | string) => parseQuantityDecimalString(String(value));
+const stock = (value: number | string) => parseStockDecimalString(String(value));
 
 function mockDb() {
     const db: any = {
@@ -20,8 +24,8 @@ function mockDb() {
         facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
         supplier: { findFirst: vi.fn().mockResolvedValue(undefined) },
         inventoryItem: {
-            create: vi.fn().mockResolvedValue({ id: 'item-1', currentStock: 0, facilityId }),
-            findFirst: vi.fn().mockResolvedValue({ id: 'item-1', name: 'Bolt', currentStock: 10, minimumStock: 3, version: 1, facilityId, deletedAt: null }),
+            create: vi.fn().mockResolvedValue({ id: 'item-1', currentStock: decimal(0), facilityId }),
+            findFirst: vi.fn().mockResolvedValue({ id: 'item-1', name: 'Bolt', currentStock: decimal(10), minimumStock: decimal(3), version: 1, facilityId, deletedAt: null }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         inventoryCommand: {
@@ -51,7 +55,7 @@ describe('CP2 inventory service contract', () => {
     it('creates facility-owned catalog at zero without manufacturing a movement', async () => {
         await createInventoryItem(db, { name: ' Bolt ', facilityId, partNumber: '  SKU-1 ' }, actor);
         expect(db.inventoryItem.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ currentStock: 0, facilityId, partNumber: 'SKU-1' }),
+            data: expect.objectContaining({ currentStock: decimal(0), facilityId, partNumber: 'SKU-1' }),
         }));
         expect(db.stockMovement.create).not.toHaveBeenCalled();
     });
@@ -83,7 +87,7 @@ describe('CP2 inventory service contract', () => {
     it.each([UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])(
         'repeats mutation authorization for %s inside the service', async (role) => {
             await expect(recordInventoryAdjustment(db, 'item-1', {
-                type: 'RESTOCK', quantity: 1, expectedVersion: 1, idempotencyKey: key,
+                type: 'RESTOCK', quantity: quantity(1), expectedVersion: 1, idempotencyKey: key,
             }, { ...actor, role })).rejects.toMatchObject({ status: 403, code: 'INSUFFICIENT_ROLE' });
             expect(db.$transaction).not.toHaveBeenCalled();
         },
@@ -91,15 +95,21 @@ describe('CP2 inventory service contract', () => {
 
     it('serializes RESTOCK as command, CAS, immutable movement, audit and completion', async () => {
         const result = await recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 4, reason: ' received ', expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(4), reason: ' received ', expectedVersion: 1, idempotencyKey: key,
         }, actor);
-        expect(result).toEqual(expect.objectContaining({ kind: 'ADJUSTMENT', newStock: 14, version: 2, replayed: false }));
+        expect(result).toEqual(expect.objectContaining({ kind: 'ADJUSTMENT', newStock: '14', version: 2, replayed: false }));
         expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ facilityId, currentStock: { lte: 2_147_483_643 } }),
-            data: { currentStock: 14, version: { increment: 1 } },
+            where: expect.objectContaining({ facilityId, currentStock: { lte: decimal('999999999999995.999') } }),
+            data: { currentStock: decimal(14), version: { increment: 1 } },
         }));
         expect(db.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ type: 'IN', quantity: 4, facilityId, inventoryCommandId: 'command-1' }),
+            data: expect.objectContaining({
+                type: 'IN',
+                source: 'ADJUSTMENT',
+                quantity: decimal(4),
+                facilityId,
+                inventoryCommandId: 'command-1',
+            }),
         }));
         expect(db.activityLog.create).toHaveBeenCalledTimes(1);
         expect(db.inventoryCommand.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'COMPLETED' }) }));
@@ -107,29 +117,29 @@ describe('CP2 inventory service contract', () => {
 
     it('keeps REMOVE sufficiency in the database predicate', async () => {
         await recordInventoryAdjustment(db, 'item-1', {
-            type: 'REMOVE', quantity: 4, reason: 'used', expectedVersion: 1, idempotencyKey: key,
+            type: 'REMOVE', quantity: quantity(4), reason: 'used', expectedVersion: 1, idempotencyKey: key,
         }, actor);
         expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ currentStock: { gte: 4 } }),
+            where: expect.objectContaining({ currentStock: { gte: decimal(4) } }),
         }));
-        expect(db.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'OUT', newStock: 6 }) }));
+        expect(db.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'OUT', newStock: decimal(6) }) }));
     });
 
     it('stores COUNT_CORRECTION as a signed delta and rejects a no-op', async () => {
         await recordInventoryAdjustment(db, 'item-1', {
-            type: 'COUNT_CORRECTION', newQuantity: 3, reason: 'count', expectedVersion: 1, idempotencyKey: key,
+            type: 'COUNT_CORRECTION', newQuantity: stock(3), reason: 'count', expectedVersion: 1, idempotencyKey: key,
         }, actor);
         expect(db.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ type: 'ADJUSTMENT', quantity: -7, newStock: 3 }),
+            data: expect.objectContaining({ type: 'ADJUSTMENT', quantity: decimal(-7), newStock: decimal(3) }),
         }));
         await expect(recordInventoryAdjustment(mockDb(), 'item-1', {
-            type: 'COUNT_CORRECTION', newQuantity: 10, reason: 'count', expectedVersion: 1, idempotencyKey: key,
+            type: 'COUNT_CORRECTION', newQuantity: stock(10), reason: 'count', expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
     });
 
     it('replays only a completed same-actor same-payload command after authorization', async () => {
         const first = await recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 4, reason: ' received ', expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(4), reason: ' received ', expectedVersion: 1, idempotencyKey: key,
         }, actor);
         db.inventoryCommand.findFirst.mockResolvedValue({
             id: 'command-1', kind: 'RESTOCK',
@@ -137,7 +147,7 @@ describe('CP2 inventory service contract', () => {
             status: 'COMPLETED', result: first,
         });
         const replay = await recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 4, reason: 'received', expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(4), reason: 'received', expectedVersion: 1, idempotencyKey: key,
         }, actor);
         expect(replay.replayed).toBe(true);
         expect(db.$transaction).toHaveBeenCalledTimes(1);
@@ -146,12 +156,12 @@ describe('CP2 inventory service contract', () => {
     it('rejects a PENDING or different-actor idempotency key', async () => {
         db.inventoryCommand.findFirst.mockResolvedValue({ actorId: 'other', payloadHash: 'other', status: 'PENDING' });
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 1, expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(1), expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
     });
 
     it('rejects a malformed or identity-mismatched persisted replay result', async () => {
-        const input = { type: 'RESTOCK' as const, quantity: 1, expectedVersion: 1, idempotencyKey: key };
+        const input = { type: 'RESTOCK' as const, quantity: quantity(1), expectedVersion: 1, idempotencyKey: key };
         const first = await recordInventoryAdjustment(db, 'item-1', input, actor);
         const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
         db.inventoryCommand.findFirst.mockResolvedValue({
@@ -163,7 +173,7 @@ describe('CP2 inventory service contract', () => {
     });
 
     it('turns the concurrent idempotency P2002 loser into an authorized replay', async () => {
-        const input = { type: 'RESTOCK' as const, quantity: 1, expectedVersion: 1, idempotencyKey: key };
+        const input = { type: 'RESTOCK' as const, quantity: quantity(1), expectedVersion: 1, idempotencyKey: key };
         const first = await recordInventoryAdjustment(db, 'item-1', input, actor);
         const winner = {
             id: 'command-1', kind: 'RESTOCK',
@@ -182,7 +192,7 @@ describe('CP2 inventory service contract', () => {
         db.inventoryItem.findFirst.mockResolvedValue(null);
         db.inventoryCommand.findFirst.mockResolvedValue({ actorId: actor.id, status: 'COMPLETED', result: {} });
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 1, expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(1), expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 404, code: 'INVENTORY_ITEM_NOT_FOUND' });
         expect(db.inventoryCommand.findFirst).not.toHaveBeenCalled();
     });
@@ -192,34 +202,34 @@ describe('CP2 inventory service contract', () => {
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce({ id: 'item-1' });
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 1, expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(1), expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 409, code: 'INVENTORY_FACILITY_UNASSIGNED' });
     });
 
     it('rejects result overflow before opening a transaction', async () => {
         db.inventoryItem.findFirst.mockResolvedValue({
-            id: 'item-1', name: 'Bolt', currentStock: 2_147_483_647,
-            minimumStock: 0, version: 1, facilityId,
+            id: 'item-1', name: 'Bolt', currentStock: decimal('999999999999999.999'),
+            minimumStock: decimal(0), version: 1, facilityId,
         });
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 1, expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(1), expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
         expect(db.$transaction).not.toHaveBeenCalled();
     });
 
     it('reports a stale new command as version conflict before stock semantics', async () => {
         db.inventoryItem.findFirst.mockResolvedValue({
-            id: 'item-1', name: 'Bolt', currentStock: 0, minimumStock: 0, version: 2, facilityId,
+            id: 'item-1', name: 'Bolt', currentStock: decimal(0), minimumStock: decimal(0), version: 2, facilityId,
         });
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'REMOVE', quantity: 1, reason: 'used', expectedVersion: 1, idempotencyKey: key,
+            type: 'REMOVE', quantity: quantity(1), reason: 'used', expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
         expect(db.$transaction).not.toHaveBeenCalled();
     });
 
     it('maps INT_MAX adjustment and mapping versions to domain conflicts before a transaction', async () => {
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 1, expectedVersion: 2_147_483_647, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(1), expectedVersion: 2_147_483_647, idempotencyKey: key,
         }, actor)).rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
         await expect(assignLegacyInventoryFacility(db, 'item-1', {
             facilityId, expectedVersion: 2_147_483_647, idempotencyKey: key, reason: 'map',
@@ -228,7 +238,7 @@ describe('CP2 inventory service contract', () => {
     });
 
     it('maps null legacy scope with a pending proof and no fake movement', async () => {
-        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: decimal(10), version: 1, facilityId: null });
         const result = await assignLegacyInventoryFacility(db, 'item-1', {
             facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'legacy reconciliation',
         }, actor);
@@ -240,7 +250,7 @@ describe('CP2 inventory service contract', () => {
     });
 
     it('replays the same mapping after the item is mapped but rejects a new key', async () => {
-        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: decimal(10), version: 1, facilityId: null });
         const input = { facilityId, expectedVersion: 1, idempotencyKey: key, reason: ' map ' };
         const first = await assignLegacyInventoryFacility(db, 'item-1', input, actor);
         const winner = {
@@ -249,7 +259,7 @@ describe('CP2 inventory service contract', () => {
             payloadHash: db.inventoryCommand.create.mock.calls[0][0].data.payloadHash,
             status: 'COMPLETED', result: first,
         };
-        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 2, facilityId });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: decimal(10), version: 2, facilityId });
         db.inventoryCommand.findFirst.mockResolvedValue(winner);
         expect((await assignLegacyInventoryFacility(db, 'item-1', { ...input, reason: 'map' }, actor)).replayed).toBe(true);
         db.inventoryCommand.findFirst.mockResolvedValue(null);
@@ -259,7 +269,7 @@ describe('CP2 inventory service contract', () => {
 
     it('reauthorizes item and target before replaying a mapping P2002 winner', async () => {
         const input = { facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'map' };
-        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: decimal(10), version: 1, facilityId: null });
         const first = await assignLegacyInventoryFacility(db, 'item-1', input, actor);
         const winner = {
             id: 'command-1', actorId: actor.id, kind: 'ASSIGN_FACILITY', mappingItemId: 'item-1',
@@ -267,8 +277,8 @@ describe('CP2 inventory service contract', () => {
             status: 'COMPLETED', result: first,
         };
         db.inventoryItem.findFirst.mockReset()
-            .mockResolvedValueOnce({ id: 'item-1', currentStock: 10, version: 1, facilityId: null })
-            .mockResolvedValueOnce({ id: 'item-1', currentStock: 10, version: 2, facilityId });
+            .mockResolvedValueOnce({ id: 'item-1', currentStock: decimal(10), version: 1, facilityId: null })
+            .mockResolvedValueOnce({ id: 'item-1', currentStock: decimal(10), version: 2, facilityId });
         db.inventoryCommand.findFirst.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
         db.facility.findFirst.mockClear();
         db.$transaction.mockRejectedValueOnce({ code: 'P2002' });
@@ -278,7 +288,7 @@ describe('CP2 inventory service contract', () => {
     });
 
     it('maps P2034 to a deterministic conflict without partial result replay', async () => {
-        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: decimal(10), version: 1, facilityId: null });
         db.$transaction.mockRejectedValueOnce({ code: 'P2034' });
         await expect(assignLegacyInventoryFacility(db, 'item-1', {
             facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'map',
@@ -286,7 +296,7 @@ describe('CP2 inventory service contract', () => {
     });
 
     it('blocks mapping when BOM or movement history points elsewhere', async () => {
-        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 0, version: 1, facilityId: null });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: decimal(0), version: 1, facilityId: null });
         db.billOfMaterial.findMany.mockResolvedValue([{ part: { system: { facilityId: 'other-facility' } } }]);
         await expect(assignLegacyInventoryFacility(db, 'item-1', {
             facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'map',
@@ -324,7 +334,7 @@ describe('CP2 inventory service contract', () => {
     it('rolls every post-CAS write failure out through the transaction', async () => {
         db.stockMovement.create.mockRejectedValueOnce(new Error('movement insert failed'));
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'RESTOCK', quantity: 1, expectedVersion: 1, idempotencyKey: key,
+            type: 'RESTOCK', quantity: quantity(1), expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toThrow('movement insert failed');
         expect(db.inventoryCommand.update).not.toHaveBeenCalled();
     });
@@ -339,7 +349,7 @@ describe('CP2 inventory service contract', () => {
     ])('propagates %s write failure so the interactive transaction can roll back', async (_name, arrange) => {
         arrange(db);
         await expect(recordInventoryAdjustment(db, 'item-1', {
-            type: 'REMOVE', quantity: 8, reason: 'used', expectedVersion: 1, idempotencyKey: key,
+            type: 'REMOVE', quantity: quantity(8), reason: 'used', expectedVersion: 1, idempotencyKey: key,
         }, actor)).rejects.toThrow(/failed/);
     });
 
@@ -354,7 +364,7 @@ describe('CP2 linked stock delta contract', () => {
         facilityId,
         itemId: 'item-1',
         direction: 'OUT' as const,
-        quantity: 2,
+        quantity: quantity(2),
         expectedVersion: 1,
         actor: { id: actor.id, name: actor.name },
         reason: 'Maintenance approval',
@@ -371,18 +381,19 @@ describe('CP2 linked stock delta contract', () => {
             where: {
                 id: 'item-1', companyId: actor.companyId, facilityId, deletedAt: null,
                 facility: { isActive: true, deletedAt: null },
-                version: { equals: 1, lt: 2_147_483_647 }, currentStock: { gte: 2 },
+                version: { equals: 1, lt: 2_147_483_647 }, currentStock: { gte: decimal(2) },
             },
-            data: { currentStock: { decrement: 2 }, version: { increment: 1 } },
+            data: { currentStock: { decrement: decimal(2) }, version: { increment: 1 } },
         });
         expect(tx.stockMovement.create).toHaveBeenCalledTimes(1);
         expect(tx.stockMovement.create).toHaveBeenCalledWith({ data: expect.objectContaining({
             facilityId, companyId: actor.companyId, inventoryItemId: 'item-1',
             maintenanceRecordId: 'maintenance-1', performedById: actor.id,
-            performedByNameSnapshot: actor.name, type: 'OUT', quantity: 2,
-            previousStock: 10, newStock: 8,
+            performedByNameSnapshot: actor.name, type: 'OUT', quantity: decimal(2),
+            source: 'LEGACY_MAINTENANCE_BOM',
+            previousStock: decimal(10), newStock: decimal(8),
         }) });
-        expect(result).toEqual(expect.objectContaining({ previousStock: 10, newStock: 8, version: 2 }));
+        expect(result).toEqual(expect.objectContaining({ previousStock: '10', newStock: '8', version: 2 }));
     });
 
     it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects unsafe quantity %s before touching stock', async (quantity) => {
@@ -403,7 +414,7 @@ describe('CP2 linked stock delta contract', () => {
     it('rejects insufficient stock without creating a movement', async () => {
         const tx = mockDb();
         tx.inventoryItem.findFirst.mockResolvedValue({
-            id: 'item-1', name: 'Bolt', currentStock: 1, minimumStock: 0,
+            id: 'item-1', name: 'Bolt', currentStock: decimal(1), minimumStock: decimal(0),
             version: 1, facilityId, deletedAt: null,
         });
         await expect(applyLinkedStockDelta(tx, input))
@@ -414,16 +425,16 @@ describe('CP2 linked stock delta contract', () => {
     it('rejects IN overflow and version exhaustion before CAS', async () => {
         const overflowTx = mockDb();
         overflowTx.inventoryItem.findFirst.mockResolvedValue({
-            id: 'item-1', name: 'Bolt', currentStock: 2_147_483_647,
-            minimumStock: 0, version: 1, facilityId, deletedAt: null,
+            id: 'item-1', name: 'Bolt', currentStock: decimal('999999999999999.999'),
+            minimumStock: decimal(0), version: 1, facilityId, deletedAt: null,
         });
-        await expect(applyLinkedStockDelta(overflowTx, { ...input, direction: 'IN', quantity: 1 }))
+        await expect(applyLinkedStockDelta(overflowTx, { ...input, direction: 'IN', quantity: quantity(1) }))
             .rejects.toMatchObject({ status: 409, code: 'INVENTORY_STOCK_OVERFLOW' });
 
         const versionTx = mockDb();
         versionTx.inventoryItem.findFirst.mockResolvedValue({
-            id: 'item-1', name: 'Bolt', currentStock: 10,
-            minimumStock: 0, version: 2_147_483_647, facilityId, deletedAt: null,
+            id: 'item-1', name: 'Bolt', currentStock: decimal(10),
+            minimumStock: decimal(0), version: 2_147_483_647, facilityId, deletedAt: null,
         });
         await expect(applyLinkedStockDelta(versionTx, { ...input, expectedVersion: 2_147_483_647 }))
             .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
@@ -433,8 +444,8 @@ describe('CP2 linked stock delta contract', () => {
         const tx = mockDb();
         tx.inventoryItem.updateMany.mockResolvedValue({ count: 0 });
         tx.inventoryItem.findFirst
-            .mockResolvedValueOnce({ id: 'item-1', name: 'Bolt', currentStock: 10, minimumStock: 0, version: 1, facilityId })
-            .mockResolvedValueOnce({ id: 'item-1', name: 'Bolt', currentStock: 10, minimumStock: 0, version: 2, facilityId });
+            .mockResolvedValueOnce({ id: 'item-1', name: 'Bolt', currentStock: decimal(10), minimumStock: decimal(0), version: 1, facilityId })
+            .mockResolvedValueOnce({ id: 'item-1', name: 'Bolt', currentStock: decimal(10), minimumStock: decimal(0), version: 2, facilityId });
         await expect(applyLinkedStockDelta(tx, input))
             .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
         expect(tx.stockMovement.create).not.toHaveBeenCalled();

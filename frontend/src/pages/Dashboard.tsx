@@ -1,7 +1,7 @@
 import { useMemo, Suspense, lazy } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { dashboardAPI } from '../services/api';
+import { dashboardAPI, procurementInboxAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import PersonalAssistant from '../components/PersonalAssistant';
 import { useFacilityStore, type Sector } from '../store/facilityStore';
@@ -27,6 +27,8 @@ import {
 import { format } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
 import { Link, useNavigate } from 'react-router-dom';
+import { useCapabilities } from '../hooks/useCapabilities';
+import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
 
 // Neryth 4.0 UI Components
 import {
@@ -76,13 +78,15 @@ function getHealthKpi(sector: Sector | undefined, t: (k: string) => string, stat
 }
 
 // Sektörel KPI #3 (kritik) etiketi/değer kaynağı
-function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: any, overdueLen: number) {
+function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: any, overdueLen: number, slaEnabled: boolean) {
     switch (sector) {
         case 'MARITIME':
         case 'AVIATION':
             return { label: t('dashboard.expiringCerts'), value: stats.expiringCerts ?? 0, icon: <ShieldCheck size={18} /> };
         case 'TELECOMMUNICATIONS':
-            return { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? '—', icon: <AlertTriangle size={18} /> };
+            return slaEnabled
+                ? { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? '—', icon: <AlertTriangle size={18} /> }
+                : { label: t('dashboard.criticalAlerts'), value: stats.criticalAlerts ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'ENERGY':
             return { label: t('dashboard.criticalAlarms'), value: stats.criticalAlarms ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'WATER_WASTEWATER':
@@ -125,6 +129,11 @@ export default function Dashboard() {
     const sector = currentFacility?.sector;
 
     const facilityId = currentFacility?.id;
+    const { can: canCapability } = useCapabilities(null);
+    const {
+        features: facilityFeatures,
+        hasAuthoritativeSnapshot: hasAuthoritativeFacilityFeatures,
+    } = useFacilityFeatures();
 
     const { data: statsData, isLoading: statsLoading } = useQuery({
         queryKey: queryKeys.dashboard.stats(facilityId),
@@ -146,16 +155,30 @@ export default function Dashboard() {
         queryKey: queryKeys.dashboard.recentActions(facilityId),
         queryFn: () => dashboardAPI.getRecentActions(facilityId),
     });
+    const { data: procurementCountData } = useQuery({
+        queryKey: queryKeys.procurementInbox.count(facilityId),
+        queryFn: () => procurementInboxAPI.count(facilityId),
+        enabled: canCapability('procurement.approve'),
+        refetchInterval: 30000,
+    });
 
     const recentActions = recentActionsData?.data || [];
     const upcoming = useMemo(() => upcomingData?.data || [], [upcomingData?.data]);
     const overdue = useMemo(() => overdueData?.data || [], [overdueData?.data]);
     const activities = useMemo(() => activityData?.data || [], [activityData?.data]);
     const stats = statsData?.data || {};
+    const procurementApprovalCount = procurementCountData?.data?.count ?? 0;
 
     // V7.4: Sektörel KPI çözümleyiciler
     const healthKpi = getHealthKpi(sector, t, stats);
-    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
+    // The persisted facility object is display metadata and can be stale after
+    // an admin changes the module toggle or the selected facility is revoked.
+    // A dashboard KPI must never disclose SLA state until the current server
+    // snapshot is fresh, active, and facility-scoped.  The backend `slas`
+    // aggregate remains untouched; this gate only controls its SLA-specific
+    // presentation path.
+    const dashboardSlaEnabled = hasAuthoritativeFacilityFeatures && facilityFeatures.SLA === true;
+    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length, dashboardSlaEnabled);
     const criticalValue = Number(criticalKpi.value);
     const hasCriticalValue = Number.isFinite(criticalValue);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
@@ -196,7 +219,8 @@ export default function Dashboard() {
     // ============================================
     if (statsLoading) {
         return (
-            <div className="space-y-6">
+            <div className="dashboard-page space-y-6">
+                <h1 className="sr-only">{t('dashboard.overviewTitle', { entity: term.facilities })}</h1>
                 <div className="h-8 w-48 skeleton rounded-lg" />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[...Array(4)].map((_, i) => (
@@ -212,7 +236,7 @@ export default function Dashboard() {
     }
 
     return (
-        <div className="space-y-8 animate-fade-in">
+        <div className="dashboard-page space-y-8 animate-fade-in">
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
 
@@ -231,7 +255,7 @@ export default function Dashboard() {
                             <>
                                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
                                     {currentFacility.name}
-                                    <span className="text-[10px] opacity-70">
+                                    <span className="text-[10px] text-[rgb(var(--n-text-1))]">
                                         {currentFacility.sector.replace(/_/g, ' ')}
                                     </span>
                                 </span>
@@ -253,6 +277,7 @@ export default function Dashboard() {
                             size="lg"
                             leftIcon={<Plus size={18} />}
                             onClick={() => navigate('/work-orders?create=true')}
+                            className="min-w-[44px] flex-shrink-0"
                         >
                             {t('dashboard.newWorkOrder')}
                         </Button>
@@ -310,6 +335,20 @@ export default function Dashboard() {
                 />
             </div>
 
+            {canCapability('procurement.approve') && (
+                <Card variant="elevated" className="border-n-warn/30">
+                    <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <p className="text-sm font-semibold text-n-text">{t('procurement.pendingApprovals', 'Pending approvals')}</p>
+                            <p className="text-sm text-n-muted">{t('dashboard.procurementApprovalHint', 'Review material and purchase requests assigned to you.')}</p>
+                        </div>
+                        <Link to="/material-requests?view=pending-approvals" className="inline-flex min-h-11 items-center justify-center rounded-btn border border-n-warn/50 px-4 text-sm font-semibold text-n-warn hover:bg-n-warn/10">
+                            {procurementApprovalCount} · {t('procurement.openRequest', 'Open requests')}
+                        </Link>
+                    </CardContent>
+                </Card>
+            )}
+
             {/* ==========================================
                MAIN CONTENT GRID (BENTO LAYOUT)
                ========================================== */}
@@ -324,7 +363,7 @@ export default function Dashboard() {
                                     variant="ghost"
                                     size="sm"
                                     rightIcon={<ChevronRight size={16} />}
-                                    className="text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-light))]"
+                                    className="min-h-11 text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-light))]"
                                 >
                                     {t('dashboard.fullCalendar')}
                                 </Button>

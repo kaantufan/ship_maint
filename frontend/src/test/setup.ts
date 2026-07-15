@@ -3,6 +3,10 @@
  * Configures @testing-library/jest-dom matchers and global cleanup.
  */
 import '@testing-library/jest-dom/vitest';
+// Use a real IndexedDB implementation in browser tests.  This lets the
+// offline database upgrade contract execute its V1 -> V2 transaction instead
+// of only inspecting source strings.
+import 'fake-indexeddb/auto';
 import { afterEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 

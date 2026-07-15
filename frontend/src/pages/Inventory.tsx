@@ -42,13 +42,15 @@ import {
 } from '../services/inventoryFailure';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { offlineMutationMessage } from '../db/offlinePolicy';
+import { parseQuantityDecimalString, parseStockDecimalString } from '../lib/decimalString';
 
 interface CatalogForm {
     name: string;
     partNumber: string;
     description: string;
     unit: string;
-    minimumStock: number;
+    minimumStock: string;
     location: string;
     supplierId: string;
     facilityId: string;
@@ -56,8 +58,8 @@ interface CatalogForm {
 
 interface AdjustmentForm {
     type: 'RESTOCK' | 'REMOVE' | 'COUNT_CORRECTION';
-    quantity: number;
-    newQuantity: number;
+    quantity: string;
+    newQuantity: string;
     reason: string;
 }
 
@@ -81,7 +83,7 @@ const emptyCatalog: CatalogForm = {
     partNumber: '',
     description: '',
     unit: 'pcs',
-    minimumStock: 0,
+    minimumStock: '0',
     location: '',
     supplierId: '',
     facilityId: '',
@@ -89,12 +91,11 @@ const emptyCatalog: CatalogForm = {
 
 const emptyAdjustment: AdjustmentForm = {
     type: 'RESTOCK',
-    quantity: 1,
-    newQuantity: 0,
+    quantity: '1',
+    newQuantity: '0',
     reason: '',
 };
 
-const INT_MAX = 2_147_483_647;
 const REASON_MAX = 1000;
 
 const localizedFailureKeys: Record<string, string> = {
@@ -269,7 +270,7 @@ export default function Inventory() {
         setAdjustmentNotice(null);
         adjustmentForm.reset({
             type: payload.type,
-            quantity: payload.type === 'COUNT_CORRECTION' ? 1 : payload.quantity,
+            quantity: payload.type === 'COUNT_CORRECTION' ? '1' : payload.quantity,
             newQuantity: payload.type === 'COUNT_CORRECTION' ? payload.newQuantity : item.currentStock,
             reason: payload.reason ?? '',
         });
@@ -357,7 +358,7 @@ export default function Inventory() {
         const catalog = {
             name: values.name.trim(),
             unit: values.unit,
-            minimumStock: Number(values.minimumStock),
+            minimumStock: parseStockDecimalString(String(values.minimumStock)),
             partNumber: values.partNumber.trim() || null,
             description: values.description.trim() || null,
             location: values.location.trim() || null,
@@ -377,6 +378,11 @@ export default function Inventory() {
             await invalidateInventory();
             closeCatalog();
         } catch (error) {
+            const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
+            if (offlineMessage) {
+                toast.error(offlineMessage);
+                return;
+            }
             const failure = normalizeInventoryFailure(error);
             if (failure.code === 'INVENTORY_VERSION_CONFLICT') {
                 toast.error(t('inventory.versionConflict'));
@@ -409,6 +415,11 @@ export default function Inventory() {
             setDeleteTarget(null);
             await invalidateInventory();
         } catch (error) {
+            const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
+            if (offlineMessage) {
+                toast.error(offlineMessage);
+                return;
+            }
             const failure = normalizeInventoryFailure(error);
             if (failure.code === 'INVENTORY_VERSION_CONFLICT') {
                 toast.error(t('inventory.versionConflict'));
@@ -459,12 +470,12 @@ export default function Inventory() {
         const item = adjustingItem;
         const reason = values.reason.trim();
         const payload: InventoryCommandPayload = values.type === 'COUNT_CORRECTION'
-            ? { type: values.type, newQuantity: Number(values.newQuantity), reason, expectedVersion: item.version }
+            ? { type: values.type, newQuantity: parseStockDecimalString(String(values.newQuantity)), reason, expectedVersion: item.version }
             : values.type === 'REMOVE'
-                ? { type: values.type, quantity: Number(values.quantity), reason, expectedVersion: item.version }
+                ? { type: values.type, quantity: parseQuantityDecimalString(String(values.quantity)), reason, expectedVersion: item.version }
                 : {
                     type: values.type,
-                    quantity: Number(values.quantity),
+                    quantity: parseQuantityDecimalString(String(values.quantity)),
                     ...(reason ? { reason } : {}),
                     expectedVersion: item.version,
                 };
@@ -487,6 +498,11 @@ export default function Inventory() {
             adjustmentForm.reset(emptyAdjustment);
             setAdjustmentUncertain(false);
         } catch (error) {
+            const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
+            if (offlineMessage) {
+                toast.error(offlineMessage);
+                return;
+            }
             const failure = normalizeInventoryFailure(error);
             if (!failure.definitive) {
                 attemptedRecoveryKeys.current.add(registered.idempotencyKey);
@@ -586,6 +602,11 @@ export default function Inventory() {
                 invalidateInventory(),
             ]);
         } catch (error) {
+            const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
+            if (offlineMessage) {
+                toast.error(offlineMessage);
+                return;
+            }
             const failure = normalizeInventoryFailure(error);
             if (!failure.definitive) {
                 attemptedRecoveryKeys.current.add(registered.idempotencyKey);
@@ -826,7 +847,7 @@ export default function Inventory() {
             </section>
 
             {inventoryQuery.isLoading ? (
-                <div className="card space-y-3 p-6" aria-label={t('inventory.loading')}>
+                <div className="card space-y-3 p-6" role="status" aria-busy="true" aria-label={t('inventory.loading')}>
                     {[1, 2, 3].map((value) => <div key={value} className="h-12 skeleton rounded-lg" />)}
                 </div>
             ) : inventoryQuery.isError ? (
@@ -899,14 +920,14 @@ export default function Inventory() {
             )}
 
             <Modal isOpen={catalogOpen} onClose={closeCatalog} title={editingItem ? t('common.editItem') : t('inventory.newItem')} size="lg">
-                <form onSubmit={catalogForm.handleSubmit(submitCatalog)} className="space-y-4">
+                <form noValidate onSubmit={catalogForm.handleSubmit(submitCatalog)} className="space-y-4">
                     {!editingItem && <div className="rounded-lg bg-n-accent/10 p-3 text-sm text-n-text-sub">{t('inventory.openingStockZero')}</div>}
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div><label className="label" htmlFor="inventory-name">{t('inventory.itemName')}</label><input id="inventory-name" className="input" {...catalogForm.register('name', { required: t('common.nameRequired') })} />{catalogForm.formState.errors.name && <p className="mt-1 text-sm text-n-crit">{catalogForm.formState.errors.name.message}</p>}</div>
                         {!editingItem && <div><label className="label" htmlFor="inventory-create-facility">{t('inventory.facility')}</label><select id="inventory-create-facility" className="select" {...catalogForm.register('facilityId', { required: t('inventory.facilityRequired') })}><option value="">{t('common.select')}</option>{facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}</select>{catalogForm.formState.errors.facilityId && <p className="mt-1 text-sm text-n-crit">{catalogForm.formState.errors.facilityId.message}</p>}</div>}
                         <div><label className="label" htmlFor="inventory-part-number">{t('inventory.partNumberLabel', { part: terminology.part })}</label><input id="inventory-part-number" className="input" placeholder={t('inventory.partNumberPlaceholder')} {...catalogForm.register('partNumber')} /></div>
                         <div><label className="label" htmlFor="inventory-unit">{t('inventory.unit')}</label><select id="inventory-unit" className="select" {...catalogForm.register('unit', { required: true })}>{['pcs', 'kg', 'lt', 'mt', 'box', 'set'].map((unit) => <option key={unit} value={unit}>{t(`units.${unit}`, unit)}</option>)}</select></div>
-                        <div><label className="label" htmlFor="inventory-minimum">{t('inventory.minimumStock')}</label><input id="inventory-minimum" type="number" min="0" className="input" {...catalogForm.register('minimumStock', { required: true, valueAsNumber: true, min: { value: 0, message: t('inventory.stockMin') } })} /></div>
+                    <div><label className="label" htmlFor="inventory-minimum">{t('inventory.minimumStock')}</label><input id="inventory-minimum" type="number" min="0" step="0.001" className="input" {...catalogForm.register('minimumStock', { required: true, validate: (value) => { try { parseStockDecimalString(String(value)); return true; } catch { return t('inventory.stockMin'); } } })} /></div>
                         <div><label className="label" htmlFor="inventory-location">{t('inventory.location')}</label><input id="inventory-location" className="input" placeholder={t('inventory.locationPlaceholder')} {...catalogForm.register('location')} /></div>
                         <div><label className="label" htmlFor="inventory-supplier">{t('inventory.supplier')}</label><select id="inventory-supplier" className="select" {...catalogForm.register('supplierId')}><option value="">{t('common.select')}</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></div>
                     </div>
@@ -916,19 +937,19 @@ export default function Inventory() {
             </Modal>
 
             <Modal isOpen={Boolean(adjustingItem)} onClose={closeAdjustment} title={t('inventory.adjustItemTitle', { name: adjustingItem?.name ?? '' })} size="sm">
-                <form onSubmit={adjustmentForm.handleSubmit(submitAdjustment)} className="space-y-4">
+                <form noValidate onSubmit={adjustmentForm.handleSubmit(submitAdjustment)} className="space-y-4">
                     <p className="text-sm text-n-muted">{t('inventory.availableStockValue', { count: adjustingItem?.currentStock ?? 0 })}</p>
                     {adjustmentNotice && <p role="alert" className="rounded-lg bg-n-warn/10 p-3 text-sm text-n-warn">{t(adjustmentNotice)}</p>}
                     {adjustmentUncertain && <p role="alert" className="rounded-lg bg-n-warn/10 p-3 text-sm text-n-warn">{t('inventory.uncertainRetry')}</p>}
                     <div><label className="label" htmlFor="inventory-adjustment-type">{t('inventory.movementType')}</label><select id="inventory-adjustment-type" className="select" {...adjustmentForm.register('type')}><option value="RESTOCK">{t('inventory.restock')}</option><option value="REMOVE">{t('inventory.remove')}</option><option value="COUNT_CORRECTION">{t('inventory.countCorrection')}</option></select></div>
-                    {adjustmentType === 'COUNT_CORRECTION' ? <div><label className="label" htmlFor="inventory-new-quantity">{t('inventory.countedStock')}</label><input id="inventory-new-quantity" type="number" min="0" max={INT_MAX} step="1" className="input" {...adjustmentForm.register('newQuantity', { required: true, valueAsNumber: true, validate: (value) => (Number.isSafeInteger(value) && value >= 0 && value <= INT_MAX) || t('inventory.quantityInvalid') })} /></div> : <div><label className="label" htmlFor="inventory-quantity">{t('inventory.quantity')}</label><input id="inventory-quantity" type="number" min="1" max={INT_MAX} step="1" className="input" {...adjustmentForm.register('quantity', { required: true, valueAsNumber: true, validate: (value) => (Number.isSafeInteger(value) && value >= 1 && value <= INT_MAX) || t('inventory.quantityInvalid') })} /></div>}
-                    <div><label className="label" htmlFor="inventory-reason">{t('inventory.movementReason')}</label><textarea id="inventory-reason" className="input" rows={3} maxLength={REASON_MAX} {...adjustmentForm.register('reason', { validate: (value) => value.trim().length > REASON_MAX ? t('inventory.reasonTooLong') : adjustmentType === 'RESTOCK' || value.trim().length > 0 || t('inventory.reasonRequired') })} />{adjustmentForm.formState.errors.reason && <p className="mt-1 text-sm text-n-crit">{adjustmentForm.formState.errors.reason.message}</p>}</div>
+                    {adjustmentType === 'COUNT_CORRECTION' ? <div><label className="label" htmlFor="inventory-new-quantity">{t('inventory.countedStock')}</label><input id="inventory-new-quantity" type="number" min="0" step="0.001" className="input" {...adjustmentForm.register('newQuantity', { required: true, validate: (value) => { try { parseStockDecimalString(String(value)); return true; } catch { return t('inventory.quantityInvalid'); } } })} /></div> : <div><label className="label" htmlFor="inventory-quantity">{t('inventory.quantity')}</label><input id="inventory-quantity" type="number" min="0.001" step="0.001" className="input" {...adjustmentForm.register('quantity', { required: true, validate: (value) => { try { parseQuantityDecimalString(String(value)); return true; } catch { return t('inventory.quantityInvalid'); } } })} /></div>}
+                    <div><label className="label" htmlFor="inventory-reason">{t('inventory.movementReason')}</label><textarea id="inventory-reason" className="input" rows={3} maxLength={REASON_MAX} {...adjustmentForm.register('reason', { validate: (value) => value.trim().length > REASON_MAX ? t('inventory.reasonTooLong') : adjustmentForm.getValues('type') === 'RESTOCK' || value.trim().length > 0 || t('inventory.reasonRequired') })} />{adjustmentForm.formState.errors.reason && <p className="mt-1 text-sm text-n-crit">{adjustmentForm.formState.errors.reason.message}</p>}</div>
                     <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeAdjustment}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={!canAdjust || submittingAdjustment}>{submittingAdjustment && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{adjustmentUncertain ? t('inventory.retrySameCommand') : t('common.save')}</button></div>
                 </form>
             </Modal>
 
             <Modal isOpen={Boolean(mappingItem)} onClose={closeMapping} title={t('inventory.assignFacilityTitle', { name: mappingItem?.name ?? '' })} size="sm">
-                <form onSubmit={mappingForm.handleSubmit(submitMapping)} className="space-y-4">
+                <form noValidate onSubmit={mappingForm.handleSubmit(submitMapping)} className="space-y-4">
                     <p className="rounded-lg bg-n-warn/10 p-3 text-sm text-n-warn">{t('inventory.mappingNoGuess')}</p>
                     {mappingUncertain && <p role="alert" className="text-sm text-n-warn">{t('inventory.uncertainRetry')}</p>}
                     <div><label className="label" htmlFor="inventory-mapping-facility">{t('inventory.facility')}</label><select id="inventory-mapping-facility" className="select" {...mappingForm.register('facilityId', { required: t('inventory.facilityRequired') })}><option value="">{t('common.select')}</option>{facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}</select>{mappingForm.formState.errors.facilityId && <p className="mt-1 text-sm text-n-crit">{mappingForm.formState.errors.facilityId.message}</p>}</div>
