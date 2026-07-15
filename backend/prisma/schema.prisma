@@ -27,25 +27,92 @@ enum AdminRole {
   PLATFORM_SUPPORT // Destek personeli — sınırlı yetki (gelecek için)
 }
 
+enum AdminAuthLevel {
+  PASSWORD_TOTP
+  PASSWORD_WEBAUTHN
+  RECOVERY
+}
+
 // Platform admin kullanıcıları — Company'den bağımsız
 model AdminUser {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  passwordHash String
-  name         String
-  role         AdminRole @default(PLATFORM_ADMIN)
-  isActive     Boolean   @default(true)
-  lastLoginAt  DateTime?
+  id                String    @id @default(uuid())
+  email             String    @unique
+  passwordHash      String
+  name              String
+  role              AdminRole @default(PLATFORM_ADMIN)
+  isActive          Boolean   @default(true)
+  lastLoginAt       DateTime?
+  securityVersion   Int       @default(1)
+  passwordChangedAt DateTime?
   // 2FA — P0-4 (added 7 May 2026 v7.2 hardening sprint)
-  totpSecret   String?
-  totpEnabled  Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  totpSecret        String?
+  totpEnabled       Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  auditLogs    AdminAuditLog[]
-  godAuditLogs GodAuditLog[]   @relation("GodAuditLogs")
+  auditLogs           AdminAuditLog[]
+  godAuditLogs        GodAuditLog[]             @relation("GodAuditLogs")
+  webauthnCredentials AdminWebAuthnCredential[]
+  recoveryCodes       AdminRecoveryCode[]
+  sessions            AdminSession[]
 
   @@map("admin_users")
+}
+
+model AdminWebAuthnCredential {
+  id           String    @id @default(uuid())
+  adminUserId  String
+  credentialId Bytes     @unique
+  publicKey    Bytes
+  counter      BigInt    @default(0)
+  transports   String[]
+  deviceType   String
+  backedUp     Boolean   @default(false)
+  name         String
+  lastUsedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  adminUser    AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId])
+  @@map("admin_webauthn_credentials")
+}
+
+model AdminRecoveryCode {
+  id          String    @id @default(uuid())
+  adminUserId String
+  codeHash    String    @unique
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+  adminUser   AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, usedAt])
+  @@map("admin_recovery_codes")
+}
+
+model AdminSession {
+  id                     String         @id @default(uuid())
+  adminUserId            String
+  refreshTokenHash       String         @unique
+  previousTokenHash      String?
+  authLevel              AdminAuthLevel
+  userAgent              String?
+  ipHash                 String?
+  lastSeenAt             DateTime       @default(now())
+  stepUpAt               DateTime?
+  idleExpiresAt          DateTime
+  absoluteExpiresAt      DateTime
+  revokedAt              DateTime?
+  revokeReason           String?
+  refreshReuseDetectedAt DateTime?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  adminUser              AdminUser      @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, revokedAt])
+  @@index([idleExpiresAt])
+  @@index([absoluteExpiresAt])
+  @@map("admin_sessions")
 }
 
 // ============================================
