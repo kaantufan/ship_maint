@@ -109,4 +109,17 @@ describe('WorkOrderMaterials inventory state handling', () => {
         pending.resolve({ data: {} });
         await waitFor(() => expect(mocks.applyBom).toHaveBeenCalledTimes(1));
     });
+
+    it('locks the BOM action after a successful application', async () => {
+        mocks.applyBom.mockResolvedValue({ data: { replayed: false } });
+        renderMaterials();
+
+        const button = await screen.findByRole('button', { name: 'workOrders.applyBom' });
+        fireEvent.click(button);
+
+        const appliedButton = await screen.findByRole('button', { name: 'workOrders.bomAlreadyApplied' });
+        expect(appliedButton).toBeDisabled();
+        fireEvent.click(appliedButton);
+        expect(mocks.applyBom).toHaveBeenCalledTimes(1);
+    });
 });

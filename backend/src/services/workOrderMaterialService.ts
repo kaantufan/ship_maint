@@ -47,6 +47,11 @@ export type ApplyBomInput = {
     reason?: string;
 };
 
+type WorkOrderMaterialCommandOptions = {
+    commandSource?: 'BOM_APPLY';
+    expectedPartId?: string;
+};
+
 export type ReturnMaterialInput = {
     inventoryItemId: string;
     quantity: DecimalString;
@@ -468,10 +473,34 @@ async function getExistingWorkOrderCommand(
         fail(409, 'MATERIAL_COMMAND_IN_PROGRESS', 'The same material command is still being processed');
     }
     const result = command.result as Record<string, unknown>;
-    if (result.commandId !== command.id || result.kind !== InventoryCommandKind.WORK_ORDER_CONSUME) {
+    if (
+        result.commandId !== command.id
+        || result.kind !== InventoryCommandKind.WORK_ORDER_CONSUME
+        || result.commandSource !== 'BOM_APPLY'
+    ) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Stored material command result failed integrity validation');
     }
     return { ...result, replayed: true };
+}
+
+async function assertBomHasNotBeenApplied(
+    db: TenantPrismaClient,
+    workOrderId: string,
+    facilityId: string,
+): Promise<void> {
+    const existing = await db.inventoryCommand.findFirst({
+        where: {
+            workOrderId,
+            workOrderFacilityId: facilityId,
+            kind: InventoryCommandKind.WORK_ORDER_CONSUME,
+            status: InventoryCommandStatus.COMPLETED,
+            result: { path: ['commandSource'], equals: 'BOM_APPLY' },
+        },
+        select: { id: true },
+    });
+    if (existing) {
+        fail(409, 'BOM_ALREADY_APPLIED', 'The work-order BOM has already been applied');
+    }
 }
 
 async function createCommand(
@@ -616,9 +645,6 @@ export async function applyBomToWorkOrder(
     const normalized = normalizeApplyBomInput(input);
     const workOrder = await loadWorkOrder(db, workOrderId, actor);
     assertCanMutateWorkOrder(workOrder, actor, 'consume');
-    // Keep the parent guard before idempotency replay: a deleted/inactive BOM
-    // parent must fail closed even when the key belongs to an older command.
-    const activePart = await loadActiveBomPart(db, workOrder);
     const existing = await getExistingWorkOrderCommand(
         db,
         actor,
@@ -627,8 +653,16 @@ export async function applyBomToWorkOrder(
         normalized.idempotencyKey,
     );
     if (existing) return existing;
+    // A completed Apply BOM is a one-time operation for a work order. Manual
+    // consume remains available for additional materials; a fresh BOM key must
+    // never silently deduct the planned quantities a second time.
+    const activePart = await loadActiveBomPart(db, workOrder);
+    await assertBomHasNotBeenApplied(db, workOrderId, workOrder.facilityId);
     const consumeInput = await buildBomConsumeInput(db, workOrder, normalized, activePart);
-    return consumeWorkOrderMaterials(db, workOrderId, consumeInput, actor);
+    return consumeWorkOrderMaterials(db, workOrderId, consumeInput, actor, {
+        commandSource: 'BOM_APPLY',
+        expectedPartId: activePart.id,
+    });
 }
 
 export async function consumeWorkOrderMaterials(
@@ -636,10 +670,14 @@ export async function consumeWorkOrderMaterials(
     workOrderId: string,
     input: unknown,
     actor: MaterialActor,
+    options: WorkOrderMaterialCommandOptions = {},
 ) {
     const normalized = normalizeConsumeInput(input);
     const workOrder = await loadWorkOrder(db, workOrderId, actor);
     assertCanMutateWorkOrder(workOrder, actor, 'consume');
+    if (options.expectedPartId !== undefined && workOrder.partId !== options.expectedPartId) {
+        fail(409, 'WORK_ORDER_PART_CONFLICT', 'The work-order part changed while preparing BOM materials');
+    }
     const payload = { workOrderId, companyId: actor.companyId, items: normalized.items, reason: normalized.reason };
     const payloadHash = stableHash(payload);
     const existing = await getExistingCommand(db, actor, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_CONSUME);
@@ -676,7 +714,15 @@ export async function consumeWorkOrderMaterials(
                     await notifyLowStock(tx, actor, item as any, movement.newStock, command.id);
                 }
             }
-            const result = { kind: InventoryCommandKind.WORK_ORDER_CONSUME, commandId: command.id, workOrderId, movements, lines, replayed: false };
+            const result = {
+                kind: InventoryCommandKind.WORK_ORDER_CONSUME,
+                commandId: command.id,
+                workOrderId,
+                movements,
+                lines,
+                replayed: false,
+                ...(options.commandSource ? { commandSource: options.commandSource } : {}),
+            };
             // `update` on the tenant extension performs its ownership check through
             // the root Prisma client.  That client cannot see a command that was
             // created earlier in this interactive transaction, so the completion

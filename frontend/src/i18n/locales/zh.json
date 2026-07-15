@@ -447,6 +447,7 @@
     "applyBom": "应用 BOM",
     "applyingBom": "正在应用 BOM...",
     "bomApplied": "BOM 材料已消耗",
+    "bomAlreadyApplied": "BOM 已应用",
     "applyBomFailed": "无法应用 BOM 材料",
     "noWaitingReason": "无等待原因",
     "completion": "完成",

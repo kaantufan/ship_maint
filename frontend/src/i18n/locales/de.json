@@ -436,6 +436,7 @@
     "applyBom": "BOM anwenden",
     "applyingBom": "BOM wird angewendet...",
     "bomApplied": "BOM-Materialien verbraucht",
+    "bomAlreadyApplied": "BOM wurde bereits angewendet",
     "applyBomFailed": "BOM-Materialien konnten nicht angewendet werden",
     "noWaitingReason": "Kein Wartegrund",
     "notesPlaceholder": "Zusätzliche Notizen...",

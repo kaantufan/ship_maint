@@ -36,6 +36,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
     const [returnReason, setReturnReason] = useState('');
     const [returnKey, setReturnKey] = useState(() => newIdempotencyKey('wo-return'));
     const [bomKey, setBomKey] = useState(() => newIdempotencyKey('wo-bom'));
+    const [bomAlreadyApplied, setBomAlreadyApplied] = useState(false);
     const bomRequestLocked = useRef(false);
 
     const materialsQuery = useQuery({
@@ -94,12 +95,15 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
         mutationFn: () => workOrderMaterialsAPI.applyBom(workOrderId, { idempotencyKey: bomKey }),
         onSuccess: () => {
             toast.success(t('workOrders.bomApplied', 'BOM materials consumed'));
+            setBomAlreadyApplied(true);
             bomRequestLocked.current = false;
-            setBomKey(newIdempotencyKey('wo-bom'));
             invalidate();
         },
         onError: (error: any) => {
             bomRequestLocked.current = false;
+            if (error.response?.data?.error?.code === 'BOM_ALREADY_APPLIED') {
+                setBomAlreadyApplied(true);
+            }
             if (error.response?.status === 409) invalidate();
             toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('workOrders.applyBomFailed', 'Could not apply BOM materials'));
         },
@@ -151,15 +155,17 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
                             <button
                                 type="button"
                                 onClick={() => {
-                                    if (bomRequestLocked.current) return;
+                                    if (bomRequestLocked.current || bomAlreadyApplied) return;
                                     bomRequestLocked.current = true;
                                     applyBomMutation.mutate();
                                 }}
-                                disabled={applyBomMutation.isPending}
+                                disabled={applyBomMutation.isPending || bomAlreadyApplied}
                                 className="btn-primary btn-sm flex items-center gap-1.5"
                             >
                                 <Package size={14} />
-                                {applyBomMutation.isPending
+                                {bomAlreadyApplied
+                                    ? t('workOrders.bomAlreadyApplied', 'BOM already applied')
+                                    : applyBomMutation.isPending
                                     ? t('workOrders.applyingBom', 'Applying BOM...')
                                     : t('workOrders.applyBom', 'Apply BOM')}
                             </button>

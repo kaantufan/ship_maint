@@ -157,6 +157,7 @@ describe('work-order material ledger', () => {
             }
             return null;
         });
+        db.part.findFirst.mockResolvedValue(null);
 
         const replay = await applyBomToWorkOrder(db, workOrderId, {
             idempotencyKey: 'apply-bom-002',
@@ -166,6 +167,52 @@ describe('work-order material ledger', () => {
         expect(db.$transaction).toHaveBeenCalledTimes(1);
         expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
         expect(db.billOfMaterial.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects an Apply BOM key that was already used by manual consumption', async () => {
+        db.inventoryCommand.findFirst.mockImplementation(({ where }: any) => where?.idempotencyKey === 'shared-key-001'
+            ? {
+                id: 'manual-command', actorId: actor.id, kind: 'WORK_ORDER_CONSUME',
+                status: 'COMPLETED', result: { kind: 'WORK_ORDER_CONSUME', commandId: 'manual-command' },
+                workOrderId, workOrderFacilityId: facilityId,
+            }
+            : null);
+
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'shared-key-001',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+        expect(db.part.findFirst).not.toHaveBeenCalled();
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a second Apply BOM key for the same work order without another movement', async () => {
+        db.inventoryCommand.findFirst.mockImplementation(({ where }: any) => where?.result
+            ? { id: 'bom-command-1' }
+            : null);
+
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bom-new-key',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'BOM_ALREADY_APPLIED' });
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.billOfMaterial.findMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the work-order part changes between BOM resolution and consumption', async () => {
+        db.workOrder.findFirst
+            .mockResolvedValueOnce({
+                id: workOrderId, companyId: actor.companyId, facilityId,
+                status: WorkOrderStatus.IN_PROGRESS, assignedToId: actor.id, title: 'Engine service', partId: 'part-1',
+            })
+            .mockResolvedValueOnce({
+                id: workOrderId, companyId: actor.companyId, facilityId,
+                status: WorkOrderStatus.IN_PROGRESS, assignedToId: actor.id, title: 'Engine service', partId: 'part-2',
+            });
+
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bom-race-1',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'WORK_ORDER_PART_CONFLICT' });
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.stockMovement.create).not.toHaveBeenCalled();
     });
 
     it('fails closed when a BOM item belongs to another facility', async () => {

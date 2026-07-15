@@ -447,6 +447,7 @@
     "applyBom": "BOMを適用",
     "applyingBom": "BOMを適用中...",
     "bomApplied": "BOM資材を消費しました",
+    "bomAlreadyApplied": "BOMは適用済みです",
     "applyBomFailed": "BOM資材を適用できませんでした",
     "noWaitingReason": "待機理由なし",
     "completion": "完了",

@@ -447,6 +447,7 @@
     "applyBom": "Appliquer la nomenclature",
     "applyingBom": "Application de la nomenclature...",
     "bomApplied": "Matériaux de la nomenclature consommés",
+    "bomAlreadyApplied": "La nomenclature est déjà appliquée",
     "applyBomFailed": "Impossible d'appliquer les matériaux de la nomenclature",
     "noWaitingReason": "Aucun motif d'attente",
     "completion": "Achèvement",

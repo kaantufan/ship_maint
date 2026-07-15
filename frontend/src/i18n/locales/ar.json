@@ -447,6 +447,7 @@
     "applyBom": "تطبيق BOM",
     "applyingBom": "جارٍ تطبيق BOM...",
     "bomApplied": "تم استهلاك مواد BOM",
+    "bomAlreadyApplied": "تم تطبيق BOM بالفعل",
     "applyBomFailed": "تعذر تطبيق مواد BOM",
     "noWaitingReason": "لا يوجد سبب للانتظار",
     "completion": "الإكمال",

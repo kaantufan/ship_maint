@@ -447,6 +447,7 @@
     "applyBom": "Применить BOM",
     "applyingBom": "Применение BOM...",
     "bomApplied": "Материалы BOM списаны",
+    "bomAlreadyApplied": "BOM уже применена",
     "applyBomFailed": "Не удалось применить материалы BOM",
     "noWaitingReason": "Причина ожидания не указана",
     "completion": "Завершение",

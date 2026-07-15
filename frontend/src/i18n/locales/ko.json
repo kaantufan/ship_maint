@@ -447,6 +447,7 @@
     "applyBom": "BOM 적용",
     "applyingBom": "BOM 적용 중...",
     "bomApplied": "BOM 자재가 소비되었습니다",
+    "bomAlreadyApplied": "BOM이 이미 적용되었습니다",
     "applyBomFailed": "BOM 자재를 적용할 수 없습니다",
     "noWaitingReason": "대기 사유 없음",
     "completion": "완료",

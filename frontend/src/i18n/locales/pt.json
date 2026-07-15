@@ -447,6 +447,7 @@
     "applyBom": "Aplicar BOM",
     "applyingBom": "Aplicando BOM...",
     "bomApplied": "Materiais da BOM consumidos",
+    "bomAlreadyApplied": "A BOM já foi aplicada",
     "applyBomFailed": "Não foi possível aplicar os materiais da BOM",
     "noWaitingReason": "Nenhum motivo de espera",
     "completion": "Conclusão",

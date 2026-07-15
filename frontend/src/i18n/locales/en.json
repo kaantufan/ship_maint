@@ -481,6 +481,7 @@
     "applyBom": "Apply BOM",
     "applyingBom": "Applying BOM...",
     "bomApplied": "BOM materials consumed",
+    "bomAlreadyApplied": "BOM already applied",
     "applyBomFailed": "Could not apply BOM materials",
     "waitingReason": "Waiting Reason",
     "reason": "Reason",

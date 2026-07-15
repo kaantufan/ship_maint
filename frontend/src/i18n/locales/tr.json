@@ -481,6 +481,7 @@
     "applyBom": "BOM'u Uygula",
     "applyingBom": "BOM uygulanıyor...",
     "bomApplied": "BOM malzemeleri tüketildi",
+    "bomAlreadyApplied": "BOM zaten uygulandı",
     "applyBomFailed": "BOM malzemeleri uygulanamadı",
     "waitingReason": "Bekleme Nedeni",
     "reason": "Neden",
