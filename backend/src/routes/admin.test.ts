@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { AdminRole } from '@prisma/client';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 // ============================================
@@ -149,7 +150,7 @@ const MOCK_ADMIN_USER = {
     id: 'admin-1',
     email: 'admin@platform.com',
     name: 'Platform Admin',
-    role: 'SUPER_ADMIN'};
+    role: AdminRole.SUPER_ADMIN};
 
 function buildAdminReq(overrides: Record<string, any> = {}) {
     return createMockReq({

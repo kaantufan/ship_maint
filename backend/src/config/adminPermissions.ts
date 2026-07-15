@@ -67,6 +67,19 @@ const ADMIN_ROLE_PERMISSION_SETS: Record<AdminRole, ReadonlySet<AdminPermission>
     [AdminRole.PLATFORM_SUPPORT]: new Set(ADMIN_ROLE_PERMISSIONS[AdminRole.PLATFORM_SUPPORT]),
 };
 
-export function hasAdminPermission(role: AdminRole, permission: AdminPermission): boolean {
+const ADMIN_ROLES = new Set<AdminRole>(Object.values(AdminRole));
+
+function isAdminRole(role: AdminRole | string | null | undefined): role is AdminRole {
+    return typeof role === 'string' && ADMIN_ROLES.has(role as AdminRole);
+}
+
+export function hasAdminPermission(
+    role: AdminRole | string | null | undefined,
+    permission: AdminPermission
+): boolean {
+    if (!isAdminRole(role)) {
+        return false;
+    }
+
     return ADMIN_ROLE_PERMISSION_SETS[role].has(permission);
 }

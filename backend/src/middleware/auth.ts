@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
-import { UserRole } from '@prisma/client';
+import { AdminRole, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
 import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
 
@@ -107,7 +107,7 @@ declare global {
                 id: string;
                 email: string;
                 name: string;
-                role: string;
+                role: AdminRole;
             };
             isGodSession?: boolean;
             godAdminId?: string;
@@ -128,7 +128,7 @@ interface JwtPayload {
 interface AdminJwtPayload {
     adminId: string;
     email: string;
-    role: string;
+    role: AdminRole;
     type: 'admin';
 }
 

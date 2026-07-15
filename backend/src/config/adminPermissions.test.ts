@@ -69,4 +69,9 @@ describe('hasAdminPermission', () => {
         expect(hasAdminPermission(AdminRole.PLATFORM_SUPPORT, 'support.message')).toBe(false);
         expect(hasAdminPermission(AdminRole.PLATFORM_SUPPORT, 'threshold.manage')).toBe(false);
     });
+
+    it('denies malformed or unknown runtime roles without throwing', () => {
+        expect(hasAdminPermission('NOT_A_REAL_ROLE', 'security.read')).toBe(false);
+        expect(hasAdminPermission(undefined, 'security.read')).toBe(false);
+    });
 });
