@@ -70,3 +70,12 @@ export function requireAdminStepUp(options: { maxAgeMs?: number } = {}) {
         next();
     };
 }
+
+/** Recovery-code sessions may use only the explicitly safe security surface. */
+export function requireNonRecoveryAdminSession(req: Request, res: Response, next: NextFunction): void {
+    if (req.adminAuthLevel === 'RECOVERY') {
+        respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'Complete passkey setup before using this admin area.');
+        return;
+    }
+    next();
+}
