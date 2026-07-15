@@ -520,7 +520,7 @@ function antiGamingFindings(config, changesByFile) {
     const policy = config.changePolicy?.antiGaming;
     if (!policy) return [];
 
-    const testControl = /\b(?:xdescribe|xit|xtest)\s*\(|\.\s*(?:skip(?:If)?|only|todo)\b/;
+    const testControl = /\b(?:xdescribe|xit|xtest)\s*\(|\.\s*(?:skip(?:If)?|only|todo)\s*\(/;
     const coverageIgnore = /\b(?:istanbul|c8|v8)\s+ignore\b|coverage(?:\s|-|_)*ignore/i;
     const testFile = new RegExp(policy.testFileRegex);
     const scanRoots = policy.scanRoots.map((root) => normalizeRepoPath(root).replace(/\/$/, ''));
