@@ -73,7 +73,10 @@ export function requireAdminStepUp(options: { maxAgeMs?: number } = {}) {
 
 /** Recovery-code sessions may use only the explicitly safe security surface. */
 export function requireNonRecoveryAdminSession(req: Request, res: Response, next: NextFunction): void {
-    if (req.adminAuthLevel === 'RECOVERY') {
+    // The security bootstrap needs a read-only identity check before it can
+    // render the passkey enrollment surface. Keep every other admin route
+    // closed until the recovery session is upgraded with a passkey.
+    if (req.adminAuthLevel === 'RECOVERY' && req.path !== '/me') {
         respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'Complete passkey setup before using this admin area.');
         return;
     }

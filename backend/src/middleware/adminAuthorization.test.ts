@@ -5,6 +5,7 @@ import {
     DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS,
     requireAdminPermission,
     requireAdminStepUp,
+    requireNonRecoveryAdminSession,
 } from './adminAuthorization';
 
 function buildAdminRequest(overrides: Record<string, unknown> = {}) {
@@ -184,5 +185,32 @@ describe('requireAdminStepUp', () => {
         expect(next).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
+    });
+});
+
+describe('requireNonRecoveryAdminSession', () => {
+    it('allows the safe admin profile endpoint for recovery sessions', () => {
+        const middleware = requireNonRecoveryAdminSession;
+        const req = createMockReq({ path: '/me', adminAuthLevel: 'RECOVERY' });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        middleware(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
+        expect(res.statusCode).toBe(200);
+    });
+
+    it('keeps every other admin endpoint blocked for recovery sessions', () => {
+        const middleware = requireNonRecoveryAdminSession;
+        const req = createMockReq({ path: '/dashboard', adminAuthLevel: 'RECOVERY' });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        middleware(req, res as any, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_RECOVERY_RESTRICTED');
     });
 });
