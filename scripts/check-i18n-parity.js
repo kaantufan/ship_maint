@@ -191,7 +191,7 @@ if (JSON_OUT) {
       continue;
     }
     const ok = r.missing.length === 0 && r.extra.length === 0 && r.empty.length === 0;
-    const statusIcon = r.missing.length > 0 ? '❌' : (r.extra.length > 0 || r.empty.length > 0 ? '⚠️' : '✅');
+    const statusIcon = ok ? '✅' : (r.missing.length > 0 ? '❌' : '⚠️');
     console.log(`${statusIcon} ${lang}: ${r.keyCount} keys, missing ${r.missing.length}, extra ${r.extra.length}, empty ${r.empty.length}`);
     if (r.missing.length > 0) console.log('   First 5 missing:', r.missing.slice(0, 5).join(', '));
     if (r.extra.length > 0) console.log('   First 5 extra:  ', r.extra.slice(0, 5).join(', '));

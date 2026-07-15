@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { access, mkdir, mkdtemp, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { buildLanding, outputPathForUrl } from './build.mjs';
+import { ROUTES } from './config.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+test('route output paths reject traversal, queries, and non-root-relative URLs', () => {
+  assert.equal(outputPathForUrl('/tr/urun/'), 'tr/urun/index.html');
+  for (const value of ['../../secret', '/../secret', '/tr/urun/?draft=1', '/tr\\urun']) {
+    assert.throws(() => outputPathForUrl(value), /Invalid landing output URL/);
+  }
+});
+
+test('build emits exactly seven bilingual commercial pairs with static localized chrome', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-build-'));
+  const result = await buildLanding({ outDir, publish: false });
+  for (const route of ROUTES) {
+    for (const locale of ['tr', 'en']) {
+      const canonical = locale === 'tr' ? route.tr : route.en;
+      const file = `${canonical.slice(1)}index.html`;
+      assert.ok(result.files.includes(file), file);
+      const html = await readFile(path.join(outDir, file), 'utf8');
+      assert.match(html, new RegExp(`<html lang="${locale}" data-lang="${locale}">`));
+      assert.match(html, /<main id="main-content"/);
+      assert.match(html, /<nav class="nav"/);
+      assert.match(html, /<footer class="foot"/);
+      assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+      assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
+    }
+  }
+  assert.equal(result.releaseGate.status, 'HOLD');
+});
+
+test('build emits noindex gateways, compatibility redirects, and no legal routes', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-gateway-'));
+  const result = await buildLanding({ outDir, publish: false });
+  for (const gateway of ['index.html', 'landing.html']) {
+    const html = await readFile(path.join(outDir, gateway), 'utf8');
+    assert.match(html, /noindex,follow/);
+    assert.match(html, /href="\/tr\/"/);
+    assert.match(html, /href="\/en\/"/);
+  }
+  assert.ok(result.files.includes('urun.html'));
+  assert.ok(result.files.includes('en/product.html'));
+  assert.doesNotMatch(result.files.join('\n'), /(?:privacy|terms|cookies|security|dpa|kvkk|guvenlik)/i);
+  const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
+  assert.equal((sitemap.match(/<url>/g) ?? []).length, 14);
+  assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
+});
+
+test('all runtime assets and generated icons are content hashed', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-assets-'));
+  const result = await buildLanding({ outDir, publish: false });
+  for (const file of result.files.filter((entry) => entry.startsWith('assets/'))) {
+    assert.match(file, /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i, file);
+    await access(path.join(outDir, file));
+  }
+  for (const key of ['css/v6.css', 'js/bootstrap.js', 'fonts/neryth-display-latin-ext.woff2', 'generated/favicon.ico']) {
+    assert.match(result.assetMap[key], /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i, key);
+  }
+});
+
+test('non-publishing builds replace stale target artifacts', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-stale-'));
+  await writeFile(path.join(outDir, 'secret.env'), 'stale');
+  const result = await buildLanding({ outDir, publish: false });
+  await assert.rejects(() => access(path.join(outDir, 'secret.env')));
+  for (const file of result.files) await access(path.join(outDir, file));
+});
+
+test('production API rejects custom sources and destructive output targets', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-source-'));
+  await assert.rejects(() => buildLanding({ outDir, sourceDir: repoRoot }), /source directories are forbidden/);
+  for (const unsafe of [repoRoot, path.join(repoRoot, 'backend'), path.parse(repoRoot).root]) {
+    await assert.rejects(() => buildLanding({ outDir: unsafe }), /unsafe target/);
+  }
+});
+
+test('atomic publish restores the prior tree when promotion fails', async () => {
+  const parent = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-rollback-'));
+  const outDir = path.join(parent, 'public');
+  await mkdir(outDir);
+  await writeFile(path.join(outDir, 'legacy.txt'), 'legacy\n');
+  let failed = false;
+  const fsOps = {
+    rename: async (source, destination) => {
+      if (!failed && destination === outDir && source.startsWith(path.join(parent, '.public.staging-'))) {
+        failed = true;
+        const error = new Error('simulated promotion failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return rename(source, destination);
+    },
+  };
+  await assert.rejects(() => buildLanding({ outDir, fsOps }), /simulated promotion failure/);
+  assert.equal(await readFile(path.join(outDir, 'legacy.txt'), 'utf8'), 'legacy\n');
+  assert.deepEqual((await readdir(parent)).filter((name) => name.startsWith('.public.')), []);
+});

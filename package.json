@@ -13,6 +13,7 @@
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
     "build:backend": "cd backend && npm run build",
     "build:frontend": "cd frontend && npm run build",
+    "lint": "npm run lint --prefix backend && npm run lint --prefix frontend && npx eslint . --config scripts/eslint.config.cjs --max-warnings 0",
     "db:migrate": "npm run db:migrate --prefix backend",
     "db:migrate:deploy": "cd backend && npx prisma migrate deploy",
     "db:generate": "cd backend && npx prisma generate",
@@ -31,12 +32,21 @@
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
     "test:e2e": "playwright test",
     "test:user-audit": "bash scripts/run-user-testing-audit.sh",
-    "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --"
+    "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --",
+    "build:landing": "node scripts/landing/build.mjs",
+    "test:landing:unit": "node --test scripts/landing/*.test.mjs",
+    "check:landing-release": "node scripts/landing/build.mjs --verify",
+    "review:landing-legal": "node scripts/landing/private-legal/render-review.mjs",
+    "audit:landing-headers": "node scripts/landing/header-audit.mjs",
+    "test:landing": "npm run build:landing && playwright test -c tests/landing/playwright.config.ts",
+    "quality:landing": "npm run test:landing:unit && npm run build:landing && npm run check:landing-release && node scripts/landing/seo-check.mjs landing_page && node scripts/landing/performance-budget.mjs landing_page && npm run test:landing"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.60.0",
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "eslint": "^10.4.0"
   },
   "engines": {
     "node": ">=22.13.0"

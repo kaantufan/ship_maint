@@ -1,0 +1,180 @@
+import { expect, test } from '@playwright/test';
+
+const PUBLIC_ROUTES = [
+  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/',
+  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/',
+] as const;
+
+const LEGACY_REDIRECTS = [
+  ['/urun.html', '/tr/urun/'], ['/cozumler.html', '/tr/cozumler/'], ['/fiyatlandirma.html', '/tr/fiyatlandirma/'],
+  ['/kaynaklar.html', '/tr/kaynaklar/'], ['/hakkimizda.html', '/tr/hakkimizda/'], ['/iletisim.html', '/tr/iletisim/'],
+  ['/en/product.html', '/en/product/'], ['/en/sectors.html', '/en/solutions/'], ['/en/pricing.html', '/en/pricing/'],
+  ['/en/resources.html', '/en/resources/'], ['/en/about.html', '/en/about/'], ['/en/contact.html', '/en/contact/'],
+] as const;
+
+test('all 14 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
+  const failures: string[] = [];
+  const external: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error' || /blocked|refused|CSP|module/i.test(message.text())) failures.push(message.text());
+  });
+  page.on('pageerror', (error) => failures.push(error.message));
+  page.on('requestfailed', (request) => failures.push(`${request.url()} ${request.failure()?.errorText ?? ''}`));
+  page.on('request', (request) => {
+    if (new URL(request.url()).origin !== 'http://127.0.0.1:4176') external.push(request.url());
+  });
+
+  for (const route of PUBLIC_ROUTES) {
+    await page.goto(route, { waitUntil: 'networkidle' });
+    await expect(page.locator('main#main-content')).toBeVisible();
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('nav.nav')).toBeVisible();
+    await expect(page.locator('footer.foot')).toBeVisible();
+    const widths = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+    expect(widths.scroll, `${route} has horizontal overflow`).toBeLessThanOrEqual(widths.client + 1);
+  }
+  expect(failures).toEqual([]);
+  expect(external).toEqual([]);
+});
+
+test('strict CSP, methods, traversal, and cache policy match production boundaries', async ({ request }) => {
+  const root = await request.get('/');
+  expect(root.status()).toBe(200);
+  expect(root.headers()['content-security-policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'");
+  expect(root.headers()['permissions-policy']).toContain('camera=()');
+  expect(root.headers()['referrer-policy']).toBe('no-referrer');
+  expect(root.headers()['x-content-type-options']).toBe('nosniff');
+  expect(root.headers()['cache-control']).toBe('no-store');
+  const head = await request.head('/tr/');
+  expect(head.status()).toBe(200);
+  expect(await head.body()).toHaveLength(0);
+  const post = await request.post('/tr/');
+  expect(post.status()).toBe(405);
+  expect(post.headers()['allow']).toBe('GET, HEAD');
+  expect((await request.get('/%2e%2e%2fpackage.json')).status()).toBe(403);
+
+  const html = await (await request.get('/tr/')).text();
+  const asset = html.match(/(?:src|href)="(\/assets\/[^"]+\.[a-f0-9]{10}\.(?:css|js|jpg|woff2))"/)?.[1];
+  expect(asset).toBeTruthy();
+  const assetResponse = await request.get(asset!);
+  expect(assetResponse.status()).toBe(200);
+  expect(assetResponse.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
+});
+
+test('canonical HTML is compatible with the self-hosted CSP and contains no PII controls', async ({ request }) => {
+  for (const route of PUBLIC_ROUTES) {
+    const response = await request.get(route);
+    const html = await response.text();
+    expect(response.status()).toBe(200);
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
+    expect(html).not.toMatch(/<style\b|\sstyle\s*=/i);
+    expect(html).not.toMatch(/<(?:form|input|select|textarea|iframe)\b/i);
+    expect(html).not.toMatch(/https?:\/\/(?!((?:app\.)?neryth\.com)(?=[:/"']))/i);
+  }
+});
+
+test('home and product authored panels are user controlled, keyboard operable, and never autoplay', async ({ page }) => {
+  await page.goto('/tr/');
+  const homeTabs = page.locator('[data-showcase-tab]');
+  await expect(homeTabs).toHaveCount(4);
+  await expect(page.locator('[data-showcase-panel]:visible')).toHaveCount(1);
+  await homeTabs.nth(1).click();
+  await expect(homeTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await homeTabs.nth(1).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(homeTabs.nth(2)).toBeFocused();
+  const selected = await homeTabs.evaluateAll((tabs) => tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'));
+  await page.waitForTimeout(350);
+  expect(await homeTabs.evaluateAll((tabs) => tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'))).toBe(selected);
+
+  await page.goto('/tr/urun/');
+  const tourTabs = page.locator('[data-tour-tab]');
+  await expect(tourTabs).toHaveCount(7);
+  await expect(page.locator('[data-tour-panel]:visible')).toHaveCount(1);
+  await tourTabs.nth(5).click();
+  await expect(tourTabs.nth(5)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('End');
+  await expect(tourTabs.last()).toHaveAttribute('aria-selected', 'true');
+});
+
+test('mobile drawer and skip link preserve focus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/tr/');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.skip-link')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#main-content')).toBeFocused();
+  const trigger = page.locator('#burger');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#drawer')).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+});
+
+test('no-JavaScript mode retains all commercial copy, navigation, and authored panels', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  for (const route of PUBLIC_ROUTES) {
+    await page.goto(route);
+    await expect(page.locator('main#main-content')).toBeVisible();
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('.nojs-nav')).toBeVisible();
+    await expect(page.locator('footer.foot')).toBeVisible();
+  }
+  await page.goto('/tr/urun/');
+  await expect(page.locator('[data-tour-panel]')).toHaveCount(7);
+  for (const panel of await page.locator('[data-tour-panel]').all()) await expect(panel).toBeVisible();
+  await context.close();
+});
+
+test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ page }) => {
+  await page.goto('/tr/iletisim/');
+  await expect(page.locator('form, input, textarea, select, iframe')).toHaveCount(0);
+  const links = page.locator('a[href^="mailto:"]');
+  expect(await links.count()).toBeGreaterThan(0);
+  for (const href of await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')))) {
+    expect(href).toMatch(/^mailto:sales@neryth\.com(?:\?|$)/);
+    expect(href).not.toMatch(/[\r\n <>"']/);
+  }
+});
+
+test('legacy routes remain noindex and all legal routes return 404', async ({ request }) => {
+  for (const [from, to] of LEGACY_REDIRECTS) {
+    const html = await (await request.get(from)).text();
+    expect(html).toContain('<meta name="robots" content="noindex,follow">');
+    expect(html).toContain(`content="0;url=${to}"`);
+  }
+  for (const route of ['/tr/gizlilik/', '/en/privacy/', '/tr/kullanim-kosullari/', '/en/terms/', '/tr/cerez-politikasi/', '/en/cookies/', '/tr/guvenlik/', '/en/security/', '/tr/dpa/', '/en/dpa/']) {
+    expect((await request.get(route)).status()).toBe(404);
+  }
+  const sitemap = await (await request.get('/sitemap.xml')).text();
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(14);
+});
+
+test('gateways ignore untrusted input and retain fixed links without JavaScript', async ({ browser, request }) => {
+  const scriptPath = (await (await request.get('/')).text()).match(/<script[^>]+src="([^"]+)"/)?.[1];
+  expect(scriptPath).toMatch(/^\/assets\/gateway\.[a-f0-9]{10}\.js$/);
+  const script = await (await request.get(scriptPath!)).text();
+  expect(script).not.toMatch(/referrer|location\.(?:search|hash)|URLSearchParams/);
+
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  for (const route of ['/?next=https://evil.example/', '/landing.html#//evil.example']) {
+    await page.goto(route);
+    expect(await page.locator('nav a').evaluateAll((links) => links.map((link) => link.getAttribute('href')).sort())).toEqual(['/en/', '/tr/']);
+  }
+  await context.close();
+});
+
+test('all local resources resolve with exact image and font MIME types', async ({ page, request }) => {
+  await page.goto('/tr/');
+  const resources = await page.locator('script[src], img[src], link[href^="/assets/"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')).filter(Boolean));
+  expect(resources.length).toBeGreaterThan(5);
+  for (const resource of resources) expect((await request.get(resource!)).status(), resource!).toBe(200);
+  const jpeg = resources.find((resource) => resource?.endsWith('.jpg'));
+  const font = resources.find((resource) => resource?.endsWith('.woff2'));
+  expect((await request.get(jpeg!)).headers()['content-type']).toContain('image/jpeg');
+  expect((await request.get(font!)).headers()['content-type']).toContain('font/woff2');
+});

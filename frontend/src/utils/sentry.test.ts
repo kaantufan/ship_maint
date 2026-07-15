@@ -59,6 +59,7 @@ describe('frontend error tracking', () => {
         expect(sentryMocks.replayIntegration).toHaveBeenCalledWith({
             maskAllText: true,
             blockAllMedia: true,
+            useCompression: false,
         });
         expect(sentryMocks.init).toHaveBeenCalledOnce();
 

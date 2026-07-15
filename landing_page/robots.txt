@@ -1,6 +1,3 @@
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /app/
-
 Sitemap: https://neryth.com/sitemap.xml

@@ -92,10 +92,11 @@ wait_for_health() {
     local label="$1"
     local attempts="${2:-12}"
     local check_service_worker="${3:-true}"
+    local check_landing="${4:-true}"
     local attempt
 
     for attempt in $(seq 1 "$attempts"); do
-        if CHECK_SERVICE_WORKER="$check_service_worker" "${SCRIPT_DIR}/monitor.sh"; then
+        if CHECK_SERVICE_WORKER="$check_service_worker" CHECK_LANDING="$check_landing" "${SCRIPT_DIR}/monitor.sh"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
@@ -107,23 +108,27 @@ wait_for_health() {
 purge_cloudflare_service_worker_cache() {
     local provider="${DNS_PROVIDER:-cloudflare}"
     local token="${DNS_API_TOKEN:-}"
-    local required="${CLOUDFLARE_PURGE_REQUIRED:-false}"
+    # Landing HTML is deliberately no-store, but Cloudflare can still retain
+    # an older response until its URL is explicitly evicted. Keep this purge
+    # fail-closed by default; an operator may opt out only deliberately.
+    local required="${CLOUDFLARE_PURGE_REQUIRED:-true}"
     local zone_response
     local zone_id
     local purge_payload
     local purge_response
 
     if [ "$provider" != "cloudflare" ]; then
-        echo "ℹ️  Cloudflare service-worker purge skipped (DNS_PROVIDER=${provider})."
+        echo "ℹ️  Cloudflare cache purge skipped (DNS_PROVIDER=${provider})."
+        [ "$required" != "true" ] || return 1
         return 0
     fi
     if [ -z "$token" ]; then
-        echo "⚠️  Cloudflare service-worker purge skipped: DNS_API_TOKEN is unavailable."
+        echo "⚠️  Cloudflare cache purge skipped: DNS_API_TOKEN is unavailable."
         [ "$required" != "true" ] || return 1
         return 0
     fi
     if ! command -v jq >/dev/null 2>&1; then
-        echo "⚠️  Cloudflare service-worker purge skipped: jq is unavailable on the deploy host."
+        echo "⚠️  Cloudflare cache purge skipped: jq is unavailable on the deploy host."
         [ "$required" != "true" ] || return 1
         return 0
     fi
@@ -135,25 +140,72 @@ purge_cloudflare_service_worker_cache() {
     zone_response=$(curl --silent --show-error --max-time 15 \
         --header "@${CLOUDFLARE_AUTH_FILE}" \
         "https://api.cloudflare.com/client/v4/zones?name=${APP_DOMAIN}" 2>/dev/null || true)
-    zone_id=$(printf '%s' "$zone_response" | jq -r \
-        'if .success == true and (.result | length) == 1 then .result[0].id else empty end' \
+    zone_id=$(printf '%s' "$zone_response" | jq -r --arg domain "$APP_DOMAIN" \
+        'if .success == true and (.result | length) == 1 and .result[0].name == $domain then .result[0].id else empty end' \
         2>/dev/null || true)
 
     if [ -z "$zone_id" ]; then
         rm -f "$CLOUDFLARE_AUTH_FILE"
         CLOUDFLARE_AUTH_FILE=""
-        echo "⚠️  Cloudflare service-worker purge failed: zone lookup was not authorized."
+        echo "⚠️  Cloudflare cache purge failed: zone lookup was not authorized."
         [ "$required" != "true" ] || return 1
         return 0
     fi
 
-    purge_payload=$(jq -cn --arg base "${PUBLIC_APP_URL%/}" '{ files: [
-        ($base + "/sw.js"),
-        ($base + "/sw-network-only-v1.js"),
-        ($base + "/sw-network-only-v2.js"),
-        ($base + "/sw-network-only-v3.js"),
-        ($base + "/registerSW.js")
-    ] }')
+    purge_payload=$(jq -cn \
+        --arg app "${PUBLIC_APP_URL%/}" \
+        --arg landing "https://${APP_DOMAIN}" \
+        '{ files: [
+            ($app + "/sw.js"),
+            ($app + "/sw-network-only-v1.js"),
+            ($app + "/sw-network-only-v2.js"),
+            ($app + "/sw-network-only-v3.js"),
+            ($app + "/registerSW.js"),
+            ($landing + "/"),
+            ($landing + "/landing.html"),
+            ($landing + "/tr/"),
+            ($landing + "/en/"),
+            ($landing + "/tr/urun/"),
+            ($landing + "/en/product/"),
+            ($landing + "/tr/cozumler/"),
+            ($landing + "/en/solutions/"),
+            ($landing + "/tr/fiyatlandirma/"),
+            ($landing + "/en/pricing/"),
+            ($landing + "/tr/kaynaklar/"),
+            ($landing + "/en/resources/"),
+            ($landing + "/tr/hakkimizda/"),
+            ($landing + "/en/about/"),
+            ($landing + "/tr/iletisim/"),
+            ($landing + "/en/contact/"),
+            ($landing + "/urun.html"),
+            ($landing + "/cozumler.html"),
+            ($landing + "/fiyatlandirma.html"),
+            ($landing + "/kaynaklar.html"),
+            ($landing + "/hakkimizda.html"),
+            ($landing + "/iletisim.html"),
+            ($landing + "/en/product.html"),
+            ($landing + "/en/sectors.html"),
+            ($landing + "/en/pricing.html"),
+            ($landing + "/en/resources.html"),
+            ($landing + "/en/about.html"),
+            ($landing + "/en/contact.html"),
+            ($landing + "/tr/gizlilik/"),
+            ($landing + "/tr/kullanim-kosullari/"),
+            ($landing + "/tr/cerez-politikasi/"),
+            ($landing + "/tr/guvenlik/"),
+            ($landing + "/tr/dpa/"),
+            ($landing + "/en/privacy/"),
+            ($landing + "/en/terms/"),
+            ($landing + "/en/cookies/"),
+            ($landing + "/en/security/"),
+            ($landing + "/en/dpa/"),
+            ($landing + "/favicon.ico"),
+            ($landing + "/favicon-192.png"),
+            ($landing + "/favicon-512.png"),
+            ($landing + "/site.webmanifest"),
+            ($landing + "/robots.txt"),
+            ($landing + "/sitemap.xml")
+        ] }')
     purge_response=$(printf '%s' "$purge_payload" | curl --silent --show-error --max-time 15 \
         --request POST --header "@${CLOUDFLARE_AUTH_FILE}" --data-binary @- \
         "https://api.cloudflare.com/client/v4/zones/${zone_id}/purge_cache" 2>/dev/null || true)
@@ -161,11 +213,11 @@ purge_cloudflare_service_worker_cache() {
     CLOUDFLARE_AUTH_FILE=""
 
     if jq -e '.success == true' >/dev/null 2>&1 <<<"$purge_response"; then
-        echo "✅ Cloudflare service-worker cache purged."
+        echo "✅ Cloudflare service-worker and landing HTML cache purged."
         return 0
     fi
 
-    echo "⚠️  Cloudflare service-worker purge was rejected; ensure the token has Cache Purge permission."
+    echo "⚠️  Cloudflare cache purge was rejected; ensure the token has Cache Purge permission."
     [ "$required" != "true" ] || return 1
     return 0
 }
@@ -267,7 +319,7 @@ deployment_failed() {
                    [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
-                elif wait_for_health "Rollback" 12 false; then
+                elif wait_for_health "Rollback" 12 false false; then
                     echo "✅ Application image rollback is healthy."
                 else
                     echo "❌ Rollback containers started but did not pass health checks."
@@ -310,6 +362,14 @@ fi
 
 source .env
 PUBLIC_APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
+PUBLIC_APP_URL="${PUBLIC_APP_URL%/}"
+case "$PUBLIC_APP_URL" in
+    http://*|https://*) ;;
+    *)
+        echo "❌ APP_URL must be an absolute http(s) URL for safe edge-cache purging."
+        exit 1
+        ;;
+esac
 MIGRATION_DATABASE_URL="postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public"
 
 if [ ! -d ".git" ]; then

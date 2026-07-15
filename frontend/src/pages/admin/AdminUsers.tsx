@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { useTranslation, Trans } from 'react-i18next';
-import { Key, Plus, ShieldCheck, UserMinus, X } from '@phosphor-icons/react';
+import { Key, Plus, ShieldCheck, UserMinus } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import { adminUsersAPI } from '../../services/adminApi';
 import { useAdminStore } from '../../store/adminStore';
 import { Button } from '../../components/ui/button';
+import { getDateLocale } from '../../lib/dateLocale';
+import AdminDialog from './AdminDialog';
 
 type AdminRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 interface AdminUserRecord { id: string; email: string; name: string; role: AdminRole; isActive: boolean; lastLoginAt: string | null; createdAt: string; }
@@ -19,12 +21,13 @@ const ROLE_KEYS: Record<AdminRole, { label: string; description: string; tone: s
 
 function RoleBadge({ role }: { role: AdminRole }) {
     const { t } = useTranslation();
-    return <span className={`badge ${ROLE_KEYS[role].tone}`}><ShieldCheck size={12} />{t(ROLE_KEYS[role].label)}</span>;
+    const metadata = ROLE_KEYS[role] ?? { label: 'common.unknownUser', tone: 'badge-neutral' };
+    return <span className={`badge ${metadata.tone}`}><ShieldCheck size={12} aria-hidden="true" />{t(metadata.label)}</span>;
 }
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
     const { t } = useTranslation();
-    return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title"><div className="card w-full max-w-lg p-5 shadow-elevated"><div className="flex items-start justify-between gap-4 border-b border-n-border pb-4"><h2 id="admin-modal-title" className="text-lg font-semibold text-n-text">{title}</h2><button type="button" className="icon-button" onClick={onClose} aria-label={t('common.close')}><X size={17} /></button></div>{children}</div></div>;
+    return <AdminDialog open title={title} closeLabel={t('common.closeDialog')} onClose={onClose}>{children}</AdminDialog>;
 }
 
 function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -54,7 +57,7 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserRecord; onClose
     const [password, setPassword] = useState('');
     const mutation = useMutation({ mutationFn: () => adminUsersAPI.resetPassword(user.id, password), onSuccess: () => { toast.success(t('admin.users.toast.passwordUpdated', { email: user.email })); onClose(); }, onError: (error: any) => toast.error(error?.response?.data?.error?.message || t('admin.users.toast.passwordUpdateFailed')) });
     const strong = password.length >= 12 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password);
-    return <Modal title={t('auth.resetPassword')} onClose={onClose}><div className="space-y-4 pt-5"><p className="text-sm text-n-muted">{user.email}</p><input type="password" className="input font-mono" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('admin.users.resetDialog.placeholder')} autoComplete="new-password" /><p className="text-xs text-n-muted">{t('admin.users.resetDialog.hint')}</p><div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!strong} loading={mutation.isPending} onClick={() => mutation.mutate()}>{t('settings.reset')}</Button></div></div></Modal>;
+    return <Modal title={t('auth.resetPassword')} onClose={onClose}><div className="space-y-4 pt-5"><p className="text-sm text-n-muted">{user.email}</p><div><label htmlFor="admin-reset-password" className="label">{t('admin.users.resetDialog.placeholder')}</label><input id="admin-reset-password" type="password" className="input mt-2 font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="admin-reset-password-hint" /></div><p id="admin-reset-password-hint" className="text-xs text-n-muted">{t('admin.users.resetDialog.hint')}</p><div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!strong} loading={mutation.isPending} onClick={() => mutation.mutate()}>{t('settings.reset')}</Button></div></div></Modal>;
 }
 
 export default function AdminUsers() {
@@ -64,23 +67,33 @@ export default function AdminUsers() {
     const isSuperAdmin = me?.role === 'SUPER_ADMIN';
     const [createOpen, setCreateOpen] = useState(false);
     const [resetTarget, setResetTarget] = useState<AdminUserRecord | null>(null);
+    const [deactivateTarget, setDeactivateTarget] = useState<AdminUserRecord | null>(null);
     const usersQuery = useQuery<AdminUserRecord[]>({ queryKey: ['admin', 'users'], queryFn: () => adminUsersAPI.list() });
     const update = useMutation({ mutationFn: ({ id, payload }: { id: string; payload: Partial<{ role: AdminRole; isActive: boolean }> }) => adminUsersAPI.update(id, payload), onSuccess: () => { void client.invalidateQueries({ queryKey: ['admin', 'users'] }); toast.success(t('admin.users.toast.updated')); }, onError: (error: any) => toast.error(error?.response?.data?.error?.message || t('common.couldNotUpdate')) });
 
     const toggle = (user: AdminUserRecord) => {
         if (user.id === me?.id) { toast.error(t(user.isActive ? 'admin.users.toast.cannotDeactivateSelf' : 'admin.users.toast.cannotChangeOwnRole')); return; }
-        if (user.isActive && !window.confirm(t('admin.users.confirm.deactivate', { email: user.email }))) return;
-        update.mutate({ id: user.id, payload: { isActive: !user.isActive } });
+        if (user.isActive) {
+            setDeactivateTarget(user);
+            return;
+        }
+        update.mutate({ id: user.id, payload: { isActive: true } });
     };
 
     return <div className="space-y-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between"><div><p className="nav-section mb-2">{t('nav.management')}</p><h1 className="text-2xl font-semibold tracking-tight text-n-text sm:text-3xl">{t('admin.nav.godUsers')}</h1><p className="mt-1 text-sm text-n-muted">{t('admin.users.subtitle')}</p></div>{isSuperAdmin && <Button leftIcon={<Plus size={17} />} onClick={() => setCreateOpen(true)}>{t('admin.users.createDialog.title')}</Button>}</div>
-        {!isSuperAdmin && <div className="flex items-start gap-3 rounded-card border border-n-warn/30 bg-n-warn/10 p-4 text-sm text-n-text-sub"><ShieldCheck size={18} className="mt-0.5 shrink-0 text-n-warn" /><Trans i18nKey="admin.users.superAdminNotice" components={[<span className="font-semibold text-n-warn" />]} /></div>}
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between"><div><p className="nav-section mb-2">{t('nav.management')}</p><h1 className="text-2xl font-semibold tracking-tight text-n-text sm:text-3xl">{t('admin.nav.godUsers')}</h1><p className="mt-1 text-sm text-n-muted">{t('admin.users.subtitle')}</p></div>{isSuperAdmin && <Button leftIcon={<Plus size={17} aria-hidden="true" />} onClick={() => setCreateOpen(true)}>{t('admin.users.createDialog.title')}</Button>}</div>
+        {!isSuperAdmin && <div className="flex items-start gap-3 rounded-card border border-n-warn/30 bg-n-warn/10 p-4 text-sm text-n-text-sub"><ShieldCheck size={18} className="mt-0.5 shrink-0 text-n-warn" aria-hidden="true" /><Trans i18nKey="admin.users.superAdminNotice" components={[<span className="font-semibold text-n-warn" />]} /></div>}
         <section className="table-card">
-            <div className="hidden overflow-x-auto md:block"><table className="w-full"><thead><tr><th>{t('admin.users.table.user')}</th><th>{t('personnel.role')}</th><th>{t('common.status')}</th><th>{t('admin.users.table.lastLogin')}</th><th className="text-right">{t('common.actions')}</th></tr></thead><tbody>{usersQuery.isLoading && <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-n-muted">{t('common.loading')}</td></tr>}{!usersQuery.isLoading && !usersQuery.data?.length && <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-n-muted">{t('admin.users.table.empty')}</td></tr>}{usersQuery.data?.map((user) => { const isMe = user.id === me?.id; return <tr key={user.id}><td><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-n-accent/10 text-xs font-semibold text-n-accent">{user.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div className="min-w-0"><p className="truncate font-semibold text-n-text">{user.name}{isMe && <span className="ml-2 text-xs font-normal text-n-muted">{t('admin.users.you')}</span>}</p><p className="truncate text-xs text-n-muted">{user.email}</p></div></div></td><td>{isSuperAdmin && !isMe ? <select className="select h-9 min-w-[160px] text-xs" value={user.role} onChange={(e) => update.mutate({ id: user.id, payload: { role: e.target.value as AdminRole } })}>{(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT'] as AdminRole[]).map((role) => <option key={role} value={role}>{t(ROLE_KEYS[role].label)}</option>)}</select> : <RoleBadge role={user.role} />}</td><td><span className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}>{user.isActive ? t('common.active') : t('common.inactive')}</span></td><td className="text-xs text-n-muted">{user.lastLoginAt ? formatDistanceToNow(new Date(user.lastLoginAt), { addSuffix: true }) : '—'}</td><td><div className="flex justify-end gap-1">{isSuperAdmin && <button type="button" className="icon-button" onClick={() => setResetTarget(user)} aria-label={t('admin.users.resetTooltip')}><Key size={16} /></button>}{isSuperAdmin && !isMe && <button type="button" className="icon-button text-n-crit" onClick={() => toggle(user)} aria-label={user.isActive ? t('admin.users.deactivate') : t('admin.users.activate')}><UserMinus size={16} /></button>}</div></td></tr>; })}</tbody></table></div>
+            <div className="hidden overflow-x-auto md:block"><table className="w-full"><thead><tr><th scope="col">{t('admin.users.table.user')}</th><th scope="col">{t('personnel.role')}</th><th scope="col">{t('common.status')}</th><th scope="col">{t('admin.users.table.lastLogin')}</th><th scope="col" className="text-right">{t('common.actions')}</th></tr></thead><tbody>{usersQuery.isLoading && <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-n-muted">{t('common.loading')}</td></tr>}{!usersQuery.isLoading && !usersQuery.data?.length && <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-n-muted">{t('admin.users.table.empty')}</td></tr>}{usersQuery.data?.map((user) => { const isMe = user.id === me?.id; return <tr key={user.id}><td><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-n-accent/10 text-xs font-semibold text-n-accent">{user.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div className="min-w-0"><p className="truncate font-semibold text-n-text">{user.name}{isMe && <span className="ml-2 text-xs font-normal text-n-muted">{t('admin.users.you')}</span>}</p><p className="truncate text-xs text-n-muted">{user.email}</p></div></div></td><td>{isSuperAdmin && !isMe ? <select className="select h-9 min-w-[160px] text-xs" value={user.role} onChange={(e) => update.mutate({ id: user.id, payload: { role: e.target.value as AdminRole } })}>{(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT'] as AdminRole[]).map((role) => <option key={role} value={role}>{t(ROLE_KEYS[role].label)}</option>)}</select> : <RoleBadge role={user.role} />}</td><td><span className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}>{user.isActive ? t('common.active') : t('common.inactive')}</span></td><td className="text-xs text-n-muted">{user.lastLoginAt ? formatDistanceToNow(new Date(user.lastLoginAt), { addSuffix: true, locale: getDateLocale() }) : t('common.unknownUser')}</td><td><div className="flex justify-end gap-1">{isSuperAdmin && <button type="button" className="icon-button" onClick={() => setResetTarget(user)} aria-label={t('admin.users.resetTooltip')}><Key size={16} aria-hidden="true" /></button>}{isSuperAdmin && !isMe && <button type="button" className="icon-button text-n-crit" onClick={() => toggle(user)} aria-label={user.isActive ? t('admin.users.deactivate') : t('admin.users.activate')}><UserMinus size={16} aria-hidden="true" /></button>}</div></td></tr>; })}</tbody></table></div>
             <div className="divide-y divide-n-border md:hidden">{usersQuery.data?.map((user) => <div key={user.id} className="space-y-3 p-4"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-n-accent/10 text-xs font-semibold text-n-accent">{user.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div className="min-w-0"><p className="truncate font-semibold text-n-text">{user.name}</p><p className="truncate text-xs text-n-muted">{user.email}</p></div></div><RoleBadge role={user.role} /></div><div className="flex items-center justify-between"><span className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}>{user.isActive ? t('common.active') : t('common.inactive')}</span><div className="flex gap-1">{isSuperAdmin && <button type="button" className="icon-button" onClick={() => setResetTarget(user)} aria-label={t('admin.users.resetTooltip')}><Key size={16} /></button>}{isSuperAdmin && user.id !== me?.id && <button type="button" className="icon-button text-n-crit" onClick={() => toggle(user)} aria-label={user.isActive ? t('admin.users.deactivate') : t('admin.users.activate')}><UserMinus size={16} /></button>}</div></div></div>)}</div>
         </section>
         <CreateUserDialog open={createOpen} onClose={() => setCreateOpen(false)} />
         {resetTarget && <ResetPasswordDialog user={resetTarget} onClose={() => setResetTarget(null)} />}
+        <AdminDialog open={Boolean(deactivateTarget)} title={t('admin.users.deactivate')} closeLabel={t('common.closeDialog')} onClose={() => { if (!update.isPending) setDeactivateTarget(null); }} size="sm">
+            <div className="space-y-4">
+                <p className="text-sm text-n-text-sub">{deactivateTarget && t('admin.users.confirm.deactivate', { email: deactivateTarget.email })}</p>
+                <div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button variant="ghost" disabled={update.isPending} onClick={() => setDeactivateTarget(null)}>{t('common.cancel')}</Button><Button variant="destructive" loading={update.isPending} onClick={() => { if (!deactivateTarget) return; update.mutate({ id: deactivateTarget.id, payload: { isActive: false } }, { onSuccess: () => setDeactivateTarget(null) }); }}>{t('admin.users.deactivate')}</Button></div>
+            </div>
+        </AdminDialog>
     </div>;
 }

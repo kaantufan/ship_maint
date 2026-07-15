@@ -89,6 +89,11 @@ const cspImgSrc = ["'self'", 'data:',
     ...cspExtraImg,
 ];
 
+// Generate the nonce before Helmet evaluates its function-valued directives.
+// Keeping this middleware ahead of Helmet is required for every response,
+// including API errors and the development server's HTML fallback.
+app.use(cspNonce);
+
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: {
@@ -132,11 +137,6 @@ app.use((_req, res, next) => {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     next();
 });
-
-// P3-02 (12 May 2026): cspNonce middleware MUST run BEFORE helmet so that
-// res.locals.cspNonce is set when helmet evaluates its scriptSrc function.
-// Without this order, helmet falls back to "'self'" and the nonce is unused.
-app.use(cspNonce);
 
 // Rate limiting — per-tenant key generator
 const tenantKeyGenerator = (req: express.Request): string => {
@@ -196,14 +196,21 @@ const corsOptions: cors.CorsOptions = {
             return callback(null, true);
         }
 
-        // Allow all in development (localhost origins)
-        if (config.nodeEnv !== 'production') {
-            return callback(null, true);
-        }
-
         const allowedOrigins = config.allowedOrigins
             ? config.allowedOrigins.split(',').map(o => o.trim())
             : [];
+
+        // Development stays convenient without becoming an origin reflector.
+        // If an explicit allowlist exists, it remains authoritative; otherwise
+        // only loopback origins are accepted for a local Vite/API pair.
+        if (config.nodeEnv !== 'production' && allowedOrigins.length === 0) {
+            try {
+                const hostname = new URL(origin).hostname;
+                return callback(null, ['localhost', '127.0.0.1', '::1'].includes(hostname));
+            } catch {
+                return callback(new Error('Origin not allowed by CORS'));
+            }
+        }
 
         // Check exact match or wildcard subdomain match
         const isAllowed = allowedOrigins.some(allowed => {
@@ -258,6 +265,13 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
 app.use((_req, res, next) => {
     res.setHeader('Vary', 'Origin');
     next();
+});
+
+// Keep the API-only development server aligned with the production Caddy
+// response. Caddy serves the same policy in production, but local security
+// verification and direct backend deployments still need a deterministic file.
+app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.type('text/plain').send('User-agent: *\nDisallow: /\n');
 });
 
 app.use(express.json({ limit: '10mb' }));

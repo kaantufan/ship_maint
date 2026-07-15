@@ -94,7 +94,8 @@ router.get('/tenants', async (req: Request, res: Response) => {
         const plan = req.query.plan as string;
 
         const validStatuses = ['active', 'suspended', 'trial', 'cancelled'];
-        const validPlans = ['free', 'starter', 'professional', 'enterprise'];
+        // Keep the filter contract aligned with Company.plan and tenant provisioning.
+        const validPlans = ['basic', 'pro', 'enterprise'];
 
         const where: any = {};
         if (search) {
@@ -185,7 +186,15 @@ router.post('/tenants',
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('adminEmail').optional().isEmail(),
     body('adminName').optional().isString(),
-    body('adminPassword').optional().isLength({ min: 6 }),
+    body('adminPassword').custom((value, { req }) => {
+        if (!req.body.adminEmail && !value) return true;
+        if (typeof value !== 'string' || value.length < 12 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(value)) {
+            throw new Error('Admin password must be 12+ chars with uppercase, lowercase, and a number');
+        }
+        return true;
+    }),
+    body('billingEmail').optional({ checkFalsy: true }).isEmail(),
+    body('trialDays').optional().isInt({ min: 0, max: 3650 }),
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
     async (req: Request, res: Response) => {
@@ -197,8 +206,12 @@ router.post('/tenants',
                 return;
             }
 
-            const { name, plan, adminEmail, adminName, adminPassword, maxUsers, maxFacilities } = req.body;
+            const { name, plan, adminEmail, adminName, adminPassword, billingEmail, trialDays, maxUsers, maxFacilities } = req.body;
             let { subdomain } = req.body;
+            const requestedTrialDays = trialDays === undefined ? 0 : Number(trialDays);
+            const trialEndsAt = requestedTrialDays > 0
+                ? new Date(Date.now() + requestedTrialDays * 24 * 60 * 60 * 1000)
+                : null;
 
             const RESERVED_SUBDOMAINS = ['admin', 'api', 'www', 'app', 'mail', 'smtp', 'ftp', 'ns1', 'ns2', 'cdn', 'static', 'assets'];
 
@@ -252,8 +265,11 @@ router.post('/tenants',
                         name,
                         subdomain,
                         plan: plan || 'basic',
-                        status: 'active',
+                        status: trialEndsAt ? 'trial' : 'active',
                         isActive: true,
+                        billingEmail: billingEmail || null,
+                        subscriptionStartDate: new Date(),
+                        trialEndsAt,
                         maxUsers: maxUsers || (plan === 'enterprise' ? 999 : plan === 'pro' ? 50 : 10),
                         maxFacilities: maxFacilities || (plan === 'enterprise' ? 999 : plan === 'pro' ? 20 : 5)
                     }
@@ -290,7 +306,7 @@ router.post('/tenants',
                 // 5. Create tenant admin user if email provided
                 let tenantAdmin = null;
                 if (adminEmail) {
-                    const passwordHash = await bcrypt.hash(adminPassword || 'changeme123', 12);
+                    const passwordHash = await bcrypt.hash(adminPassword, 12);
                     tenantAdmin = await tx.user.create({
                         data: {
                             email: adminEmail,
