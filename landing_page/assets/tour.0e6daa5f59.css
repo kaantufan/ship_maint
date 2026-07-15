@@ -38,6 +38,7 @@
 .tour-static p { color:var(--ink-65); font-size:15px; }
 .js .tour-stage[data-enhanced="true"] .tour-static { display:block; }
 .js .tour-stage[data-enhanced="true"] .tour-static article { min-height:220px; }
+.js .tour-stage[data-enhanced="true"] .tour-static article { max-width:none; }
 .js .tour-stage[data-enhanced="true"] .tour-static article[hidden] { display:none !important; }
 @media (max-width:900px) {
   .ts-pane { grid-template-columns:1fr; gap:24px; }

@@ -46,7 +46,7 @@ function outputPath(route, locale) {
 }
 
 test('tracked V6.1 photographs preserve the approved artifact bytes', async () => {
-  assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 10);
+  assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 16);
   for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
     assert.equal(await digest(path.join(approvedImageRoot, relative)), expected, relative);
   }
@@ -117,6 +117,26 @@ test('home hero voyage uses an approved vessel photograph and bilingual static f
     assert.match(html, /assets\/denizcilik\.[a-f0-9]{10}\.jpg/);
     assert.match(html, /Gemi ilerler|The vessel advances/);
   }
+});
+
+test('home showcase and product tour publish every authored animated widget', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-widgets-'));
+  await buildLanding({ outDir, publish: false });
+
+  const homeRoute = ROUTES.find(({ id }) => id === 'home');
+  const productRoute = ROUTES.find(({ id }) => id === 'product');
+  const home = await readFile(path.join(outDir, outputPath(homeRoute, 'tr')), 'utf8');
+  const product = await readFile(path.join(outDir, outputPath(productRoute, 'tr')), 'utf8');
+
+  assert.equal((home.match(/data-showcase-panel/g) ?? []).length, 4);
+  for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-rep']) assert.match(home, new RegExp(`class="${widget}(?: |")`));
+  for (const overlay of ['sc-spot', 'sc-grid-ov', 'sc-cursor']) assert.match(home, new RegExp(`class="${overlay}"`));
+
+  assert.equal((product.match(/data-tour-panel/g) ?? []).length, 7);
+  for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-parts', 'w-mobile', 'w-cert', 'w-rep']) {
+    assert.match(product, new RegExp(`class="${widget}(?: |")`), widget);
+  }
+  assert.equal((product.match(/class="ts-pane"/g) ?? []).length, 7);
 });
 
 test('contact is static mailto-only and controllers mutate only authored DOM', async () => {

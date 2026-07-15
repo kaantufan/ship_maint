@@ -103,12 +103,18 @@ export const APPROVED_V61_IMAGES = Object.freeze({
   'hero.jpg': '31c818210fa772b6064e5526442e300e56743fcd21e02234d1f217b66ca8f6b1',
   'manifesto.jpg': 'a9b4733caab474558727fd4cd7568eb886e4b1228053f8eedc73733adc41deea',
   'end-frame.jpg': 'ca4f464721da387d89bc24cce5dfaa785dfee0c2a53f37115c8b6f9997425c36',
+  'roles/product-engineering.jpg': '46d434c851f940da550fb3f033922f5a3251b6e27a95ed61989935e547ec45aa',
+  'roles/product-strategy.jpg': '2b32af7fcb121a443f2cc093aefe2e8dc186ae9dcdeff4789a0cf9f18cebac90',
   'sectors/denizcilik.jpg': 'c3336b4294d2df13421d068344d976b557b97c6629e3aa2edf752184afae2399',
   'sectors/enerji.jpg': 'b34114e15dea3988bcd57ea0e8e2a1030a4f3b428633b95a5f0bcfea483d5e2b',
+  'sectors/genel.jpg': '2f3649f03f156331dd0bcc60845a823799f162312aab36bcd0b53a169fac18cc',
   'sectors/havacilik.jpg': 'd287689d92a162544d55d50975cf0461ee072c22ee208ef2bada9ea51e05aa55',
   'sectors/insaat.jpg': '2e004b3d021241ed480fe9b484e2ea0a66c0fce9a9e3eaa798384f5af8d812f2',
+  'sectors/lojistik.jpg': 'aa5ebb6a0164edc32b49c401d44a9f32d88c6efa1d744d1db4e4a404289a8298',
   'sectors/su-atik.jpg': 'c433680710904af4c5db20073da641a2a62176c82637c138c0ca6ff28c9370ff',
+  'sectors/tarim.jpg': '585c3255bde09127dd462c498a9f1ec94e56d159738c04ab9c2f9f569d98f4a2',
   'sectors/telekom.jpg': '5bf9cd0688b67bd9b8ff96d2e0426316d8b65672a3672308720daaf6633301ac',
+  'sectors/tesis.jpg': 'eaeef4e7062419f06d7a32876c2deec9654925f8fb759fe21900a0bdc92ff1cc',
   'sectors/uretim.jpg': '45cdc0ee1049d11556218ebead4af61615b9b1285e0a57981acefd95d07b7932',
 });
 

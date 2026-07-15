@@ -1,6 +1,22 @@
 (() => {
   'use strict';
 
+  const animationTriggers = ['go', 'show', 'flash', 'pop', 'glow', 'pulse', 'done', 'warn'];
+
+  function replayPanel(panel) {
+    const nodes = [panel, ...panel.querySelectorAll('*')];
+    const active = nodes.map((node) => ({
+      node,
+      classes: animationTriggers.filter((name) => node.classList.contains(name)),
+    })).filter(({ classes }) => classes.length);
+
+    active.forEach(({ node, classes }) => classes.forEach((name) => node.classList.remove(name)));
+    panel.querySelectorAll('.ts-mock').forEach((mock) => mock.classList.remove('swap'));
+    void panel.offsetWidth;
+    active.forEach(({ node, classes }) => classes.forEach((name) => node.classList.add(name)));
+    panel.querySelectorAll('.ts-mock').forEach((mock) => mock.classList.add('swap'));
+  }
+
   function createController({ root, tabSelector, panelSelector, directionSelector, selectedClass }) {
     if (!root) return;
     const tabs = [...root.querySelectorAll(tabSelector)];
@@ -27,6 +43,7 @@
       });
       const status = root.querySelector('[data-controller-status]');
       if (status) status.textContent = `${String(activeIndex + 1).padStart(2, '0')} / ${String(tabs.length).padStart(2, '0')}`;
+      replayPanel(panels[activeIndex]);
       if (moveFocus) tabs[activeIndex].focus();
     }
 

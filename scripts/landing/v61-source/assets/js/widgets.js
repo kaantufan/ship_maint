@@ -7,7 +7,28 @@
   const tabs = [...root.querySelectorAll('[data-showcase-tab]')];
   const panels = [...root.querySelectorAll('[data-showcase-panel]')];
   const arrows = [...root.querySelectorAll('[data-showcase-direction]')];
+  const frame = root.querySelector('.sc-frame');
   if (!tabs.length || tabs.length !== panels.length) return;
+
+  if (frame) {
+    const motionAllowed = () => document.documentElement.dataset.anim !== 'off'
+      && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    frame.addEventListener('pointerenter', () => {
+      if (motionAllowed()) frame.classList.add('hovm');
+    });
+    frame.addEventListener('pointerleave', () => frame.classList.remove('hovm'));
+    frame.addEventListener('pointermove', (event) => {
+      if (!frame.classList.contains('hovm')) return;
+      const bounds = frame.getBoundingClientRect();
+      frame.style.setProperty('--mx', `${event.clientX - bounds.left}px`);
+      frame.style.setProperty('--my', `${event.clientY - bounds.top}px`);
+      const cursor = frame.querySelector('.sc-cursor');
+      if (cursor) {
+        cursor.style.left = `${event.clientX - bounds.left}px`;
+        cursor.style.top = `${event.clientY - bounds.top}px`;
+      }
+    });
+  }
 
   let activeIndex = 0;
 

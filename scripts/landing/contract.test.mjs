@@ -5,10 +5,10 @@ import { LANDING_CONTRACT, validateLandingContract } from './contract.mjs';
 
 test('V6.1 landing contract validates the fixed production manifest', () => {
   assert.deepEqual(validateLandingContract(), {
-    locales: 2, routes: 14, pages: 7, images: 10, availability: 'private-beta',
+    locales: 2, routes: 14, pages: 7, images: 16, availability: 'private-beta',
   });
   assert.equal(Object.keys(AVAILABILITY_CONTRACT).length, 3);
-  assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 10);
+  assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 16);
 });
 
 test('contract rejects route drift, external redirects, source traversal, and image hash drift', () => {
