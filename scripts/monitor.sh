@@ -157,7 +157,11 @@ check_landing() {
     asset_cdn_cache_control=$(grep -i '^cdn-cache-control:' <<<"$asset_headers" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
     asset_cache_lc=$(tr '[:upper:]' '[:lower:]' <<<"$asset_cache_control")
     asset_cdn_cache_lc=$(tr '[:upper:]' '[:lower:]' <<<"$asset_cdn_cache_control")
-    if [ "$asset_status" != "200" ] || [[ ! "$asset_content_type" =~ (css|javascript|ecmascript) ]]; then
+    # The first hashed landing reference can be a stylesheet, script, image or
+    # self-hosted font depending on the page template. Validate the MIME family
+    # instead of assuming CSS/JS, while keeping the immutable cache contract
+    # below as the release invariant for every asset type.
+    if [ "$asset_status" != "200" ] || [[ ! "$asset_content_type" =~ (text/css|javascript|ecmascript|image/|font/|application/font-) ]]; then
         log "❌ Landing asset: FAILED (HTTP ${asset_status:-000}, type=${asset_content_type:-missing})"
         return 1
     fi

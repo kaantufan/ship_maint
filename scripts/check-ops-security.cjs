@@ -81,6 +81,7 @@ requireMatch(monitor.includes('check_landing()'), 'Health monitor must validate 
 requireMatch(monitor.includes('expected_lang'), 'Health monitor must validate the visible TR/EN locale');
 requireMatch(monitor.includes('/__neryth_monitor_unknown__/'), 'Health monitor must validate a real unknown-path 404');
 requireMatch(monitor.includes('max-age=31536000') && monitor.includes('immutable'), 'Health monitor must validate immutable landing asset caching');
+requireMatch(monitor.includes('image/') && monitor.includes('font/'), 'Health monitor must accept immutable landing image and font assets');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false false'), 'Rollback health must disable both landing and service-worker checks');
 
 const caddy = read('Caddyfile');
