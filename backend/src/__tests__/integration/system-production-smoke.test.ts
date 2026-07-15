@@ -91,7 +91,7 @@ describe.skipIf(SKIP)('System Smoke — Production (neryth.com)', () => {
             const csp = r.headers.get('content-security-policy');
             expect(csp).toBeTruthy();
             expect(csp).toContain("default-src 'self'");
-            expect(csp).toContain("frame-src 'none'");
+            expect(csp).toContain('frame-src https://challenges.cloudflare.com');
             expect(csp).toContain("object-src 'none'");
         });
 
