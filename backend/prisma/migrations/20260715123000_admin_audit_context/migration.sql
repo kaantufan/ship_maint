@@ -3,7 +3,7 @@ ALTER TABLE "admin_audit_logs"
   ADD COLUMN "sessionId" TEXT,
   ADD COLUMN "userAgent" TEXT,
   ADD COLUMN "authLevel" "AdminAuthLevel",
-  ADD COLUMN "result" TEXT,
+  ADD COLUMN "result" JSONB,
   ADD COLUMN "beforeAfter" JSONB;
 
 CREATE INDEX "admin_audit_logs_sessionId_createdAt_idx"

@@ -1,24 +1,72 @@
 import { Request, Response, NextFunction } from 'express';
 import { AdminPermission, hasAdminPermission } from '../config/adminPermissions';
 
+export const DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS = 10 * 60_000;
+
+function respondAdminAuthError(
+    res: Response,
+    status: number,
+    code: string,
+    message: string,
+): void {
+    res.status(status).json({
+        success: false,
+        error: {
+            code,
+            message,
+        },
+    });
+}
+
+function isValidStepUpDate(value: unknown): value is Date {
+    return value instanceof Date && !Number.isNaN(value.getTime());
+}
+
 export function requireAdminPermission(permission: AdminPermission) {
     return (req: Request, res: Response, next: NextFunction): void => {
-        const role = req.adminUser?.role;
-        if (!role || !hasAdminPermission(role as Parameters<typeof hasAdminPermission>[0], permission)) {
-            res.status(403).json({ success: false, error: { code: 'ADMIN_PERMISSION_DENIED', message: 'This admin action is not permitted.' } });
+        if (!req.adminUser) {
+            respondAdminAuthError(res, 401, 'ADMIN_AUTH_REQUIRED', 'Admin authentication is required.');
             return;
         }
+
+        if (!hasAdminPermission(req.adminUser.role, permission)) {
+            respondAdminAuthError(res, 403, 'ADMIN_PERMISSION_DENIED', 'You do not have permission to perform this admin action.');
+            return;
+        }
+
         next();
     };
 }
 
 export function requireAdminStepUp(options: { maxAgeMs?: number } = {}) {
-    const maxAgeMs = options.maxAgeMs ?? 10 * 60_000;
+    const maxAgeMs = Math.max(0, options.maxAgeMs ?? DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS);
+
     return (req: Request, res: Response, next: NextFunction): void => {
-        if (!req.adminStepUpAt || Date.now() - req.adminStepUpAt.getTime() > maxAgeMs || req.adminAuthLevel === 'RECOVERY') {
-            res.status(403).json({ success: false, error: { code: 'ADMIN_STEP_UP_REQUIRED', message: 'A recent WebAuthn step-up is required.' } });
+        if (!req.adminUser) {
+            respondAdminAuthError(res, 401, 'ADMIN_AUTH_REQUIRED', 'Admin authentication is required.');
             return;
         }
+
+        if (!req.adminSessionId) {
+            respondAdminAuthError(res, 401, 'ADMIN_SESSION_REQUIRED', 'Admin session is required.');
+            return;
+        }
+
+        if (req.adminAuthLevel === 'RECOVERY') {
+            respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'A passkey step-up is required for this admin operation.');
+            return;
+        }
+
+        if (req.adminAuthLevel !== 'PASSWORD_WEBAUTHN' || !isValidStepUpDate(req.adminStepUpAt)) {
+            respondAdminAuthError(res, 403, 'ADMIN_STEP_UP_REQUIRED', 'A fresh passkey step-up is required for this admin operation.');
+            return;
+        }
+
+        if (Date.now() - req.adminStepUpAt.getTime() > maxAgeMs) {
+            respondAdminAuthError(res, 403, 'ADMIN_STEP_UP_REQUIRED', 'A fresh passkey step-up is required for this admin operation.');
+            return;
+        }
+
         next();
     };
 }

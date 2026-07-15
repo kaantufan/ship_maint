@@ -5,6 +5,9 @@ import { prisma } from '../config/database';
 import { AdminRole, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
 import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
+import { requireAdminStepUp as buildRequireAdminStepUp } from './adminAuthorization';
+
+export { requireAdminPermission } from './adminAuthorization';
 
 // Short-lived user cache to avoid hitting DB on every single API call
 //
@@ -331,27 +334,7 @@ export const authenticateAdmin = async (
     }
 };
 
-/**
- * Recovery sessions are deliberately useful only for restoring a lost
- * passkey. They must never become a back door into tenant data or operations.
- */
-export const requireAdminStepUp = (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-): void => {
-    if (req.adminAuthLevel === 'RECOVERY') {
-        res.status(403).json({
-            success: false,
-            error: {
-                code: 'ADMIN_RECOVERY_RESTRICTED',
-                message: 'A passkey step-up is required for this admin operation.',
-            },
-        });
-        return;
-    }
-    next();
-};
+export const requireAdminStepUp = buildRequireAdminStepUp();
 
 // Authorization middleware factory
 export const authorize = (...allowedRoles: UserRole[]) => {
