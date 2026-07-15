@@ -129,6 +129,32 @@ router.post('/admin/login',
                 return;
             }
 
+            // A brand-new admin cannot complete WebAuthn until a first passkey
+            // exists. In observe mode, issue a recovery-scoped bootstrap
+            // session so the admin can reach only the security surface and
+            // register that first passkey. Required mode remains fail-closed.
+            const passkeyCount = await prisma.adminWebAuthnCredential.count({ where: { adminUserId: admin.id } });
+            if (passkeyCount === 0 && process.env.ADMIN_PASSKEY_ENFORCEMENT_MODE !== 'required') {
+                const bootstrap = await createAdminSession({
+                    adminUserId: admin.id,
+                    authLevel: AdminAuthLevel.RECOVERY,
+                    userAgent: requestUserAgent(req),
+                    ipAddress,
+                });
+                setSessionCookies(res, bootstrap.session.id, bootstrap.refreshToken);
+                clearAdminLoginFailures(email, ipAddress);
+                res.json({
+                    success: true,
+                    data: {
+                        accessToken: issueAdminAccessToken(admin, bootstrap.session),
+                        recoveryRestricted: true,
+                        bootstrapPasskeyRequired: true,
+                        user: publicAdmin(admin),
+                    },
+                });
+                return;
+            }
+
             const challenge = await createAdminAuthenticationChallenge(admin.id);
             clearAdminLoginFailures(email, ipAddress);
             res.json({ success: true, data: { loginId: challenge.loginId, options: challenge.options, requiresPasskey: true, user: publicAdmin(admin) } });

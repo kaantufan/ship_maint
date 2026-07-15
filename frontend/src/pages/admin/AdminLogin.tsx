@@ -110,12 +110,22 @@ export default function AdminLogin() {
         try {
             const passwordStep = adminAuthAPI.passwordLogin ?? adminAuthAPI.login;
             const result = await passwordStep(email, password, turnstileToken);
-            const legacy = result as unknown as { token?: string; accessToken?: string; user?: typeof pendingChallenge extends AdminLoginChallenge | null ? AdminLoginChallenge['user'] : never; data?: { token?: string; accessToken?: string; user?: AdminLoginChallenge['user'] } };
+            const legacy = result as unknown as {
+                token?: string;
+                accessToken?: string;
+                recoveryRestricted?: boolean;
+                user?: typeof pendingChallenge extends AdminLoginChallenge | null ? AdminLoginChallenge['user'] : never;
+                data?: { token?: string; accessToken?: string; recoveryRestricted?: boolean; user?: AdminLoginChallenge['user'] };
+            };
             const legacyToken = legacy.accessToken ?? legacy.token ?? legacy.data?.accessToken ?? legacy.data?.token;
             const legacyUser = legacy.user ?? legacy.data?.user;
             if (legacyToken && legacyUser) {
-                adminLogin(legacyToken, legacyUser);
-                navigate('/admin');
+                const recoveryRestricted = Boolean(legacy.recoveryRestricted ?? legacy.data?.recoveryRestricted);
+                adminLogin(legacyToken, legacyUser, {
+                    authLevel: recoveryRestricted ? 'RECOVERY' : 'PASSWORD_TOTP',
+                    recoveryRestricted,
+                });
+                navigate(recoveryRestricted ? '/admin/security' : '/admin');
                 return;
             }
             setPendingChallenge(result);
