@@ -15,6 +15,7 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
         mockPrisma: {
             user: { findUnique: vi.fn() },
             adminUser: { findUnique: vi.fn() },
+            adminSession: { findUnique: vi.fn() },
             facility: { findFirst: vi.fn() },
             facilityAssignment: { findUnique: vi.fn() },
             part: { findFirst: vi.fn() },
@@ -29,6 +30,7 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
 vi.mock('../config', () => ({
     config: {
         jwtSecret: 'test-secret-key-at-least-16-chars',
+        adminJwtSecret: 'admin-test-secret-key-at-least-32-chars',
     },
 }));
 
@@ -236,7 +238,8 @@ describe('authenticateAdmin middleware', () => {
     it('rejects non-admin type tokens', async () => {
         const token = jwt.sign(
             { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
+            'admin-test-secret-key-at-least-32-chars',
+            { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
         const res = createMockRes();
@@ -250,16 +253,18 @@ describe('authenticateAdmin middleware', () => {
 
     it('accepts valid admin token', async () => {
         const token = jwt.sign(
-            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin' },
-            'test-secret-key-at-least-16-chars'
+            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin', sid: 's1', authLevel: 'PASSWORD_WEBAUTHN', securityVersion: 1 },
+            'admin-test-secret-key-at-least-32-chars',
+            { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
         const res = createMockRes();
         const { next } = createMockNext();
 
         mockPrisma.adminUser.findUnique.mockResolvedValue({
-            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: true,
+            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: true, securityVersion: 1,
         });
+        mockPrisma.adminSession.findUnique.mockResolvedValue({ id: 's1', adminUserId: 'a1', authLevel: 'PASSWORD_WEBAUTHN', revokedAt: null, idleExpiresAt: new Date(Date.now() + 60_000), absoluteExpiresAt: new Date(Date.now() + 60_000) });
 
         await authenticateAdmin(req, res as any, next);
 
@@ -269,15 +274,16 @@ describe('authenticateAdmin middleware', () => {
 
     it('returns 401 for inactive admin', async () => {
         const token = jwt.sign(
-            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin' },
-            'test-secret-key-at-least-16-chars'
+            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin', sid: 's1', authLevel: 'PASSWORD_WEBAUTHN', securityVersion: 1 },
+            'admin-test-secret-key-at-least-32-chars',
+            { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
         const res = createMockRes();
         const { next } = createMockNext();
 
         mockPrisma.adminUser.findUnique.mockResolvedValue({
-            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: false,
+            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: false, securityVersion: 1,
         });
 
         await authenticateAdmin(req, res as any, next);

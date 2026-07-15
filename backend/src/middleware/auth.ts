@@ -273,13 +273,16 @@ export const authenticateAdmin = async (
             return;
         }
 
-        if (!decoded.sid || !decoded.securityVersion || !decoded.authLevel) {
+        if (typeof decoded.adminId !== 'string' || typeof decoded.sid !== 'string' ||
+            typeof decoded.securityVersion !== 'number' || !decoded.authLevel ||
+            !['PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
             res.status(401).json({ success: false, error: 'Invalid admin session claims' });
             return;
         }
 
-        const { isSessionActive } = await import('../services/adminSessionService');
-        if (!(await isSessionActive(decoded.sid))) {
+        const { getActiveAdminSession } = await import('../services/adminSessionService');
+        const activeSession = await getActiveAdminSession(decoded.sid);
+        if (!activeSession || activeSession.adminUserId !== decoded.adminId || activeSession.authLevel !== decoded.authLevel) {
             res.status(401).json({ success: false, error: 'Admin session is inactive' });
             return;
         }

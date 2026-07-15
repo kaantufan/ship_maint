@@ -57,7 +57,7 @@ export const config = {
     turnstile: {
         secretKey: process.env.TURNSTILE_SECRET_KEY || '',
         expectedHostname: process.env.TURNSTILE_EXPECTED_HOSTNAME || '',
-        expectedAction: process.env.TURNSTILE_EXPECTED_ACTION || 'admin-login',
+        expectedAction: process.env.TURNSTILE_EXPECTED_ACTION || (process.env.NODE_ENV === 'production' ? '' : 'admin-login'),
         allowNonProductionBypass: process.env.TURNSTILE_ALLOW_NON_PRODUCTION_BYPASS === 'true',
     },
 

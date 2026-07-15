@@ -16,7 +16,9 @@ import {
 } from '../services/adminSessionService';
 import {
     createAdminAuthenticationChallenge,
+    createAdminPasskeyRegistrationOptions,
     verifyAdminAuthentication,
+    verifyAdminPasskeyRegistration,
 } from '../services/adminPasskeyService';
 import {
     checkAdminLoginLimit,
@@ -29,7 +31,9 @@ const router = Router();
 const ACCESS_COOKIE = 'admin_access_token';
 const REFRESH_COOKIE = 'admin_refresh_token';
 const SESSION_COOKIE = 'admin_session_id';
-const ADMIN_COOKIE_PATH = '/api/auth/admin';
+// Covers both /api/auth/admin and /api/v1/auth/admin refresh contracts. The
+// backend never treats these cookies as tenant-user credentials.
+const ADMIN_COOKIE_PATH = '/api';
 
 function publicAdmin(admin: { id: string; email: string; name: string; role: string }) {
     return { id: admin.id, email: admin.email, name: admin.name, role: admin.role, type: 'admin' as const };
@@ -218,6 +222,48 @@ router.post('/admin/session/logout-all', authenticateAdmin, async (req: Request,
 
 router.get('/admin/me', authenticateAdmin, async (req: Request, res: Response) => {
     res.json({ success: true, data: { user: req.adminUser, authLevel: req.adminAuthLevel, sessionId: req.adminSessionId } });
+});
+
+router.post('/admin/passkeys/options', authenticateAdmin, async (req: Request, res: Response) => {
+    if (!req.adminUser || !req.adminSessionId) {
+        res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
+        return;
+    }
+    try {
+        const options = await createAdminPasskeyRegistrationOptions(req.adminUser, req.adminSessionId);
+        res.json({ success: true, data: options });
+    } catch (error) {
+        logger.warn('Admin passkey registration options failed', { reason: error instanceof Error ? error.message : 'unknown' });
+        res.status(400).json({ success: false, error: { code: 'ADMIN_PASSKEY_OPTIONS_FAILED', message: 'Passkey enrollment could not be started.' } });
+    }
+});
+
+router.post('/admin/passkeys/verify', authenticateAdmin, async (req: Request, res: Response) => {
+    if (!req.adminUser || !req.adminSessionId || typeof req.body.loginId !== 'string' || !req.body.response) {
+        res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Passkey enrollment input is invalid.' } });
+        return;
+    }
+    try {
+        await verifyAdminPasskeyRegistration(req.body.loginId, req.adminSessionId, req.body.response, req.body.name || 'Admin passkey');
+        const session = await prisma.adminSession.update({
+            where: { id: req.adminSessionId },
+            data: { authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN, stepUpAt: new Date() },
+        });
+        const admin = await prisma.adminUser.findUnique({ where: { id: req.adminUser.id } });
+        if (!admin) { res.status(401).json({ success: false, error: { code: 'ADMIN_INACTIVE', message: 'Admin account is inactive.' } }); return; }
+        res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, session), recoveryRestricted: false } });
+    } catch (error) {
+        logger.warn('Admin passkey enrollment failed', { reason: error instanceof Error ? error.message : 'unknown' });
+        res.status(401).json({ success: false, error: { code: 'ADMIN_PASSKEY_ENROLLMENT_FAILED', message: 'Passkey enrollment failed.' } });
+    }
+});
+
+router.delete('/admin/passkeys/:credentialId', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
+    if (!req.adminUser) { res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } }); return; }
+    const credentialId = Buffer.from(req.params.credentialId, 'base64url');
+    const deleted = await prisma.adminWebAuthnCredential.deleteMany({ where: { credentialId, adminUserId: req.adminUser.id } });
+    if (deleted.count !== 1) { res.status(404).json({ success: false, error: { code: 'ADMIN_PASSKEY_NOT_FOUND', message: 'Passkey not found.' } }); return; }
+    res.json({ success: true, data: { deleted: true } });
 });
 
 router.post('/admin/recovery-codes/regenerate', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {

@@ -40,6 +40,7 @@ CREATE TABLE "admin_sessions" (
     "adminUserId" TEXT NOT NULL,
     "refreshTokenHash" TEXT NOT NULL,
     "previousTokenHash" TEXT,
+    "previousTokenHashes" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
     "authLevel" "AdminAuthLevel" NOT NULL,
     "userAgent" TEXT,
     "ipHash" TEXT,

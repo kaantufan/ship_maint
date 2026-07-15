@@ -1,9 +1,12 @@
 import crypto from 'crypto';
 import {
+    generateRegistrationOptions,
     generateAuthenticationOptions,
+    verifyRegistrationResponse,
     verifyAuthenticationResponse,
     type AuthenticationResponseJSON,
     type AuthenticatorTransportFuture,
+    type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { prisma } from '../config/database';
 import { config } from '../config';
@@ -12,6 +15,7 @@ import { getRedisConnection } from '../queues';
 const CHALLENGE_TTL_SECONDS = 5 * 60;
 const CHALLENGE_PREFIX = 'admin:webauthn:login:';
 const memoryChallenges = new Map<string, { adminUserId: string; challenge: string; expiresAt: number }>();
+const memoryRegistrationChallenges = new Map<string, { adminUserId: string; sessionId: string; challenge: string; expiresAt: number }>();
 
 export interface AdminLoginChallenge {
     loginId: string;
@@ -119,8 +123,79 @@ export async function verifyAdminAuthentication(
     };
 }
 
+export async function createAdminPasskeyRegistrationOptions(
+    admin: { id: string; email: string; name: string },
+    sessionId: string,
+) {
+    const credentials = await prisma.adminWebAuthnCredential.findMany({
+        where: { adminUserId: admin.id },
+        select: { credentialId: true, transports: true },
+    });
+    const options = await generateRegistrationOptions({
+        rpName: 'Neryth Admin',
+        rpID: config.adminWebAuthnRpId,
+        userID: new TextEncoder().encode(admin.id),
+        userName: admin.email,
+        userDisplayName: admin.name,
+        attestationType: 'none',
+        excludeCredentials: credentials.map((credential) => ({
+            id: credential.credentialId.toString('base64url'),
+            transports: credential.transports as AuthenticatorTransportFuture[],
+        })),
+        authenticatorSelection: {
+            residentKey: 'preferred',
+            userVerification: 'required',
+        },
+    });
+    const loginId = crypto.randomUUID();
+    memoryRegistrationChallenges.set(loginId, {
+        adminUserId: admin.id,
+        sessionId,
+        challenge: options.challenge,
+        expiresAt: Date.now() + CHALLENGE_TTL_SECONDS * 1000,
+    });
+    return { loginId, options };
+}
+
+export async function verifyAdminPasskeyRegistration(
+    loginId: string,
+    sessionId: string,
+    response: RegistrationResponseJSON,
+    name: string,
+) {
+    const challenge = memoryRegistrationChallenges.get(loginId);
+    memoryRegistrationChallenges.delete(loginId);
+    if (!challenge || challenge.expiresAt <= Date.now() || challenge.sessionId !== sessionId) {
+        throw new Error('ADMIN_WEBAUTHN_REGISTRATION_CHALLENGE_INVALID');
+    }
+    const verification = await verifyRegistrationResponse({
+        response,
+        expectedChallenge: challenge.challenge,
+        expectedOrigin: config.adminWebAuthnOrigin,
+        expectedRPID: config.adminWebAuthnRpId,
+        requireUserVerification: true,
+    });
+    if (!verification.verified || !verification.registrationInfo) {
+        throw new Error('ADMIN_WEBAUTHN_REGISTRATION_FAILED');
+    }
+    const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
+    return prisma.adminWebAuthnCredential.create({
+        data: {
+            adminUserId: challenge.adminUserId,
+            credentialId: Buffer.from(credential.id, 'base64url'),
+            publicKey: Buffer.from(credential.publicKey),
+            counter: credential.counter,
+            transports: response.response.transports ?? [],
+            deviceType: credentialDeviceType,
+            backedUp: credentialBackedUp,
+            name: name.trim().slice(0, 120) || 'Admin passkey',
+        },
+    });
+}
+
 export function resetAdminPasskeyChallengesForTesting(): void {
     memoryChallenges.clear();
+    memoryRegistrationChallenges.clear();
 }
 
 export const ADMIN_PASSKEY_INTERNALS = {

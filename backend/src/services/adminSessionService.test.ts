@@ -58,6 +58,7 @@ function buildSession(overrides: Partial<AdminSession> = {}): AdminSession {
         adminUserId: 'admin-1',
         refreshTokenHash: __adminSessionInternals.hashRefreshToken('a'.repeat(64)),
         previousTokenHash: null,
+        previousTokenHashes: [],
         authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
         userAgent: 'Mozilla/5.0',
         ipHash: __adminSessionInternals.hashIpAddress('127.0.0.1'),
@@ -220,6 +221,20 @@ describe('adminSessionService', () => {
         const logPayload = JSON.stringify(mockLogger.warn.mock.calls);
         expect(logPayload).not.toContain(created.refreshToken);
         expect(logPayload).not.toContain(rotated.refreshToken);
+    });
+
+    it('revokes the entire session when a token from two rotations ago is replayed', async () => {
+        const created = await createAdminSession({ adminUserId: 'admin-1', authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN });
+        const firstRotation = await rotateRefreshToken(created.session.id, created.refreshToken, { now: new Date('2026-07-15T09:01:00.000Z') });
+        expect(firstRotation.rotated).toBe(true);
+        if (!firstRotation.rotated) throw new Error('Expected first rotation');
+        const secondRotation = await rotateRefreshToken(created.session.id, firstRotation.refreshToken, { now: new Date('2026-07-15T09:02:00.000Z') });
+        expect(secondRotation.rotated).toBe(true);
+        if (!secondRotation.rotated) throw new Error('Expected second rotation');
+
+        const replay = await rotateRefreshToken(created.session.id, created.refreshToken, { now: new Date('2026-07-15T09:03:00.000Z') });
+        expect(replay).toMatchObject({ reused: true, reason: 'refresh_token_reuse_detected' });
+        expect(await isSessionActive(created.session.id, new Date('2026-07-15T09:03:00.000Z'))).toBe(false);
     });
 
     it('treats idle-expired and absolute-expired sessions as inactive', async () => {

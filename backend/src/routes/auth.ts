@@ -488,9 +488,9 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
 // ============================================
 // ADMIN 2FA TOTP — setup, verify-and-enable, disable (P0-4)
 // ============================================
-import { authenticateAdmin } from '../middleware/auth';
+import { authenticateAdmin, requireAdminStepUp } from '../middleware/auth';
 
-router.post('/admin/2fa/setup', authenticateAdmin, async (req: Request, res: Response) => {
+router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
     try {
         const adminId = (req as any).adminUser?.id;
         if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
@@ -512,6 +512,7 @@ router.post('/admin/2fa/setup', authenticateAdmin, async (req: Request, res: Res
 
 router.post('/admin/2fa/verify',
     authenticateAdmin,
+    requireAdminStepUp,
     body('totpCode').isLength({ min: 6, max: 8 }),
     async (req: Request, res: Response) => {
         try {
@@ -543,6 +544,7 @@ router.post('/admin/2fa/verify',
 
 router.post('/admin/2fa/disable',
     authenticateAdmin,
+    requireAdminStepUp,
     body('totpCode').isLength({ min: 6, max: 8 }),
     async (req: Request, res: Response) => {
         try {

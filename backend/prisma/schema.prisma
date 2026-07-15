@@ -95,6 +95,7 @@ model AdminSession {
   adminUserId            String
   refreshTokenHash       String         @unique
   previousTokenHash      String?
+  previousTokenHashes    String[]       @default([])
   authLevel              AdminAuthLevel
   userAgent              String?
   ipHash                 String?

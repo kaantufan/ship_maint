@@ -53,6 +53,7 @@ export async function createAdminSession(input: CreateAdminSessionInput): Promis
             adminUserId: input.adminUserId,
             refreshTokenHash,
             previousTokenHash: null,
+            previousTokenHashes: [],
             authLevel: input.authLevel,
             userAgent: input.userAgent ?? null,
             ipHash: input.ipAddress ? hashIpAddress(input.ipAddress) : null,
@@ -101,7 +102,7 @@ export async function rotateRefreshToken(
             } satisfies RotateRefreshTokenResult;
         }
 
-        if (timingSafeHashEquals(session.previousTokenHash, incomingTokenHash)) {
+        if (timingSafeHashEquals(session.previousTokenHash, incomingTokenHash) || session.previousTokenHashes.some((hash) => timingSafeHashEquals(hash, incomingTokenHash))) {
             const reusedSession = session.revokedAt
                 ? session
                 : await tx.adminSession.update({
@@ -173,6 +174,7 @@ export async function rotateRefreshToken(
             data: {
                 refreshTokenHash: nextRefreshTokenHash,
                 previousTokenHash: session.refreshTokenHash,
+                previousTokenHashes: [...session.previousTokenHashes, session.refreshTokenHash],
                 userAgent: options?.userAgent ?? session.userAgent,
                 ipHash: options?.ipAddress ? hashIpAddress(options.ipAddress) : session.ipHash,
                 lastSeenAt: now,
@@ -235,15 +237,12 @@ export async function revokeAllAdminSessions(
 }
 
 export async function isSessionActive(sessionId: string, now: Date = new Date()): Promise<boolean> {
-    const session = await prisma.adminSession.findUnique({
-        where: { id: sessionId },
-    });
+    return Boolean(await getActiveAdminSession(sessionId, now));
+}
 
-    if (!session) {
-        return false;
-    }
-
-    return isSessionRecordActive(session, now);
+export async function getActiveAdminSession(sessionId: string, now: Date = new Date()): Promise<AdminSession | null> {
+    const session = await prisma.adminSession.findUnique({ where: { id: sessionId } });
+    return session && isSessionRecordActive(session, now) ? session : null;
 }
 
 function isSessionRecordActive(session: Pick<AdminSession, 'revokedAt' | 'idleExpiresAt' | 'absoluteExpiresAt'>, now: Date): boolean {
