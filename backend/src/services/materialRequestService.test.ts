@@ -6,6 +6,8 @@ import {
     createMaterialRequest,
     rejectMaterialRequest,
     submitMaterialRequest,
+    listMaterialRequests,
+    getMaterialRequest,
 } from './materialRequestService';
 
 const facilityId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
@@ -158,5 +160,56 @@ describe('material request approval workflow', () => {
         db.materialRequest.findFirst.mockResolvedValue(baseRequest(MaterialRequestStatus.PENDING_APPROVAL));
         await expect(approveMaterialRequest(db, requestId, { expectedVersion: 2 }, { ...technician, role: UserRole.MANAGER }))
             .rejects.toMatchObject({ status: 403, code: 'MATERIAL_REQUEST_SELF_APPROVAL' });
+    });
+
+    it('rejects malformed create payloads, inactive actors, and cross-facility items', async () => {
+        await expect(createMaterialRequest(db, { facilityId, reason: 'x', items: [], unsupported: true }, technician))
+            .rejects.toMatchObject({ code: 'INVALID_MATERIAL_REQUEST' });
+        await expect(createMaterialRequest(db, { facilityId, reason: 'x', items: [{ inventoryItemId: itemId, quantity: '1' }, { inventoryItemId: itemId, quantity: '1' }] }, technician))
+            .rejects.toMatchObject({ code: 'INVALID_MATERIAL_REQUEST' });
+        db.user.findFirst.mockResolvedValueOnce(null);
+        await expect(createMaterialRequest(db, { facilityId, reason: 'x', items: [{ inventoryItemId: itemId, quantity: '1' }] }, technician))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_FORBIDDEN' });
+        db.user.findFirst.mockResolvedValue({ id: technician.id });
+        db.inventoryItem.findMany.mockResolvedValueOnce([]);
+        await expect(createMaterialRequest(db, { facilityId, reason: 'x', items: [{ inventoryItemId: itemId, quantity: '1' }] }, technician))
+            .rejects.toMatchObject({ code: 'INVENTORY_ITEM_NOT_FOUND' });
+    });
+
+    it('scopes list/get reads to facility assignments and reports missing facilities', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }, { facilityId: 'facility-b' }]);
+        await listMaterialRequests(db, technician, { status: MaterialRequestStatus.DRAFT });
+        expect(db.materialRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ facilityId: { in: ['facility-a', 'facility-b'] }, requestedById: technician.id, status: MaterialRequestStatus.DRAFT }) }));
+        await listMaterialRequests(db, manager, { facilityId });
+        db.materialRequest.findFirst.mockResolvedValueOnce(null);
+        await expect(getMaterialRequest(db, requestId, manager)).rejects.toMatchObject({ code: 'MATERIAL_REQUEST_NOT_FOUND' });
+        db.facility.findFirst.mockResolvedValueOnce(null);
+        await expect(listMaterialRequests(db, manager, { facilityId })).rejects.toMatchObject({ code: 'FACILITY_NOT_FOUND' });
+    });
+
+    it('fails closed on submit/approval state, approver, and CAS conflicts', async () => {
+        db.user.findMany.mockResolvedValueOnce([]);
+        await expect(submitMaterialRequest(db, requestId, { expectedVersion: 1 }, technician))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_NO_APPROVER' });
+
+        db.materialRequest.findFirst.mockResolvedValue(baseRequest(MaterialRequestStatus.PENDING_APPROVAL));
+        await expect(submitMaterialRequest(db, requestId, { expectedVersion: 2 }, technician))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_STATE_CONFLICT' });
+        await expect(approveMaterialRequest(db, requestId, { expectedVersion: 2 }, { ...technician, role: UserRole.VIEWER }))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_APPROVAL_FORBIDDEN' });
+
+        db.materialRequest.updateMany.mockResolvedValueOnce({ count: 0 });
+        await expect(approveMaterialRequest(db, requestId, { expectedVersion: 2 }, manager))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_VERSION_CONFLICT' });
+        db.materialRequest.updateMany.mockResolvedValueOnce({ count: 0 });
+        await expect(rejectMaterialRequest(db, requestId, { expectedVersion: 2, reason: 'No stock' }, manager))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_VERSION_CONFLICT' });
+    });
+
+    it('maps a unique conversion race to an idempotent conflict', async () => {
+        db.materialRequest.findFirst.mockResolvedValue(baseRequest(MaterialRequestStatus.APPROVED));
+        db.purchaseOrder.create.mockRejectedValueOnce({ code: 'P2002' });
+        await expect(convertMaterialRequestToPurchaseOrder(db, requestId, { expectedVersion: 2, vendorName: 'Supplier' }, manager))
+            .rejects.toMatchObject({ code: 'MATERIAL_REQUEST_ALREADY_CONVERTED', status: 409 });
     });
 });

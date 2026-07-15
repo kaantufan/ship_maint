@@ -2,7 +2,7 @@
 
 Tarih: 2026-07-15
 Branch: `codex/maintenance-cp2-cp4`
-Commit: yok (istenen şekilde commit atılmadı)
+Commit: branch checkpoint (final SHA is recorded in git history)
 
 ## Kapsam
 
@@ -91,16 +91,16 @@ Kaynak düzeltmelerinden sonra:
 - Değişen backend kaynak dosyaları için ESLint: **pass, 0 error/0 warning**.
 - Değişen frontend kaynak dosyaları için ESLint: **pass, 0 error/0 warning**.
 
-## P2-4 — BOM direct consumption kabul sınırı (bilinçli olarak değişmedi)
+## P2-4 — BOM direct consumption kabul sınırı (bu rapordan sonra kapatıldı)
 
-Bu wave'de BOM üzerinden maintenance approval'a implicit stok düşümü eklenmedi. Kabul edilen sınır:
+Bu rapor yazıldığı sırada BOM üzerinden maintenance approval'a implicit stok düşümü eklenmemişti. O sınır, sonraki CP3/BOM Apply wave'inde explicit WorkOrderMaterials akışına bağlandı. Tarihsel kabul sınırı şuydu:
 
 1. BOM satırı planlama/öneri verisidir.
 2. Gerçek stok tüketimi yalnızca explicit WorkOrderMaterials consume command'ı ile yapılır.
 3. Consume command mevcut CP3 ledger, Decimal quantity, version CAS, idempotency ve stock movement zincirini kullanır.
 4. Aynı fiziksel malzemenin maintenance approval + work-order approval nedeniyle iki kere düşmesi engellenir.
 
-Dolayısıyla kullanıcının “bakım formunda 2 buji seç, stoktan 2 düş” doğrudan BOM UX'i bu raporun açık kalan ürün sınırıdır. Bunu eklemek için maintenance record ile explicit material command/work-order arasında bağ, tekrar deneme ve audit sözleşmesi ayrıca tasarlanmalıdır; mevcut güvenli ledger bypass edilmemelidir.
+Güncel durum için `task-bom-apply-implementer-report.md` ve CP3 final review raporu esas alınmalıdır; bakım formu doğrudan stok düşümü yapmaz, BOM Apply üzerinden explicit work-order material command'ı kullanır. Böylece Decimal miktar, inventory CAS, idempotency ve audit zinciri bypass edilmez.
 
 ## Bu wave dışında kalan / kısmen açık maddeler
 

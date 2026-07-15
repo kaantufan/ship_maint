@@ -42,6 +42,11 @@ export interface ConsumeMaterialInput {
     reason?: string;
 }
 
+export interface ApplyBomInput {
+    idempotencyKey: string;
+    reason?: string;
+}
+
 export interface ReturnMaterialInput {
     inventoryItemId: string;
     quantity: DecimalString;
@@ -53,6 +58,7 @@ export interface ReturnMaterialInput {
 
 export const workOrderMaterialsAPI = {
     get: async (workOrderId: string) => (await api.get(`/work-orders/${workOrderId}/materials`)).data as { success: true; data: WorkOrderMaterialResponse },
+    applyBom: async (workOrderId: string, input: ApplyBomInput) => (await api.post(`/work-orders/${workOrderId}/materials/apply-bom`, input)).data,
     consume: async (workOrderId: string, input: ConsumeMaterialInput) => (await api.post(`/work-orders/${workOrderId}/materials/consume`, input)).data,
     return: async (workOrderId: string, input: ReturnMaterialInput) => (await api.post(`/work-orders/${workOrderId}/materials/return`, input)).data,
 };

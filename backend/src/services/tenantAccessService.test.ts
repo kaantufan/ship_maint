@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole, UserStatus } from '@prisma/client';
+import { LogAction, UserRole, UserStatus } from '@prisma/client';
 import { ConflictError } from '../utils/errors';
 
 const {
@@ -8,12 +8,16 @@ const {
     revokePersonnelSessions,
     validatePersonnelAssignments,
     writePersonnelAudit,
+    lockTenantQuota,
+    getTenantPrisma,
 } = vi.hoisted(() => ({
     lockContext: vi.fn(),
     ensureActiveAdminRemains: vi.fn(),
     revokePersonnelSessions: vi.fn(),
     validatePersonnelAssignments: vi.fn(),
     writePersonnelAudit: vi.fn(),
+    lockTenantQuota: vi.fn(),
+    getTenantPrisma: vi.fn(),
 }));
 
 vi.mock('./personnelAuthorizationService', () => ({
@@ -25,7 +29,8 @@ vi.mock('./personnelAuthorizationService', () => ({
 }));
 vi.mock('../middleware/auth', () => ({ invalidateUserCache: vi.fn() }));
 vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets: vi.fn() }));
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma }));
+vi.mock('./tenantQuotaService', () => ({ lockAndCheckTenantQuota: lockTenantQuota }));
 vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockResolvedValue('new.user') }));
 vi.mock('./emailService', () => ({
     sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
@@ -34,12 +39,22 @@ vi.mock('./emailService', () => ({
 vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
 
 import {
+    assertExactTenantAdmin,
+    changeTenantAccessFacilities,
     changeTenantAccessRole,
+    changeTenantAccessState,
+    changeTenantOperationalRank,
+    createTenantAccess,
     findLegacyTenantAccessFields,
+    getTenantAccessUser,
     listTenantAccess,
     rejectLegacyTenantAccessPayload,
+    rejectMovedTenantAccessEndpoint,
     requireExactTenantAdmin,
+    resetTenantAccessPassword,
+    resendTenantAccessConfirmation,
     resolveTenantAccessRole,
+    tenantAccessDbForRequest,
 } from './tenantAccessService';
 
 const actor = {
@@ -103,7 +118,23 @@ beforeEach(() => {
     revokePersonnelSessions.mockResolvedValue(undefined);
     validatePersonnelAssignments.mockResolvedValue(undefined);
     writePersonnelAudit.mockResolvedValue(undefined);
+    lockTenantQuota.mockResolvedValue({ allowed: true, max: 100, current: 1 });
+    getTenantPrisma.mockReturnValue({ tenant: true });
 });
+
+function lockFor(row = target(), currentActor = actor) {
+    lockContext.mockResolvedValue({
+        actor: { ...currentActor, rank: null, facilityIds: [] },
+        targets: [row],
+    });
+}
+
+function lockForCreate(currentActor = actor) {
+    lockContext.mockResolvedValue({
+        actor: { ...currentActor, rank: null, facilityIds: [] },
+        targets: [],
+    });
+}
 
 describe('tenant access contract', () => {
     it('never accepts SUPER_ADMIN as an assignable tenant role', () => {
@@ -267,5 +298,304 @@ describe('legacy personnel payload boundary', () => {
             error: { code: 'FIELD_MOVED_TO_TENANT_ACCESS', message: expect.any(String) },
         }));
         expect(next).not.toHaveBeenCalled();
+    });
+});
+
+describe('tenant access helper and DTO edge cases', () => {
+    it('covers exact-admin, route, role, endpoint, and assignment validation guards', () => {
+        expect(() => assertExactTenantAdmin(actor)).not.toThrow();
+        expect(() => assertExactTenantAdmin({ role: UserRole.MANAGER })).toThrowError(
+            expect.objectContaining({ code: 'TENANT_ACCESS_ADMIN_REQUIRED' }),
+        );
+        expect(resolveTenantAccessRole(undefined)).toBe(UserRole.TECHNICIAN);
+        expect(resolveTenantAccessRole(' viewer ')).toBe(UserRole.VIEWER);
+        expect(() => resolveTenantAccessRole(42)).toThrowError(
+            expect.objectContaining({ code: 'INVALID_ACCESS_ROLE' }),
+        );
+        expect(() => resolveTenantAccessRole('unknown')).toThrowError(
+            expect.objectContaining({ code: 'INVALID_ACCESS_ROLE' }),
+        );
+
+        const next = vi.fn();
+        const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
+        requireExactTenantAdmin({} as any, res, next);
+        expect(res.status).toHaveBeenCalledWith(401);
+        requireExactTenantAdmin({ user: actor } as any, res, next);
+        expect(next).toHaveBeenCalledOnce();
+        requireExactTenantAdmin({ user: { role: UserRole.MANAGER } } as any, res, next);
+        expect(res.status).toHaveBeenLastCalledWith(403);
+
+        rejectMovedTenantAccessEndpoint({} as any, res, next);
+        expect(res.status).toHaveBeenLastCalledWith(400);
+        expect(findLegacyTenantAccessFields({ field: 'role', value: 'VIEWER' })).toEqual(['role']);
+        expect(findLegacyTenantAccessFields(null)).toEqual([]);
+        expect(findLegacyTenantAccessFields(['role'])).toEqual([]);
+
+        const noLegacyNext = vi.fn();
+        rejectLegacyTenantAccessPayload({ body: { name: 'Operational name', field: 'facilityIds' } } as any, res, noLegacyNext);
+        expect(noLegacyNext).toHaveBeenCalledOnce();
+    });
+
+    it('maps deleted, inactive, pending, and active-admin users to safe capabilities', async () => {
+        const rows = [
+            target({ id: 'deleted', deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }),
+            target({ id: 'inactive', isActive: false, status: UserStatus.PENDING }),
+            target({ id: 'pending', status: UserStatus.PENDING }),
+            target({ id: 'active-admin', role: UserRole.ADMIN }),
+            target({ id: 'no-session', deviceSessions: [], rank: null, updatedAt: 'legacy-version' }),
+        ];
+        const db = dbWith();
+        db.user.findMany.mockResolvedValue(rows);
+        db.user.count.mockResolvedValue(1);
+
+        const mapped = await listTenantAccess(db, actor);
+        const deleted = mapped.find((row) => row.id === 'deleted')!;
+        expect(deleted.allowedActions).toContain('RESTORE');
+        expect(deleted.allowedActions).not.toContain('RESET_PASSWORD');
+        expect(deleted.denialReasons.ACTIVATE).toBe('RESTORE_REQUIRED');
+        expect(deleted.denialReasons.DEACTIVATE).toBe('PERSONNEL_ALREADY_DELETED');
+
+        const inactive = mapped.find((row) => row.id === 'inactive')!;
+        expect(inactive.allowedActions).toContain('ACTIVATE');
+        expect(inactive.denialReasons.DEACTIVATE).toBe('PERSONNEL_ALREADY_INACTIVE');
+        const pending = mapped.find((row) => row.id === 'pending')!;
+        expect(pending.allowedActions).toContain('APPROVE');
+        expect(pending.allowedActions).toContain('RESEND_CONFIRMATION');
+        const activeAdmin = mapped.find((row) => row.id === 'active-admin')!;
+        expect(activeAdmin.denialReasons.DEACTIVATE).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
+        expect(activeAdmin.denialReasons.CHANGE_ROLE).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
+        expect(mapped.find((row) => row.id === 'no-session')!.lastActiveAt).toBeNull();
+
+        db.user.findFirst.mockResolvedValueOnce({ ...target(), role: UserRole.SUPER_ADMIN });
+        await expect(getTenantAccessUser(db, actor, 'platform-user')).rejects.toMatchObject({
+            code: 'TENANT_SUPER_ADMIN_FORBIDDEN',
+        });
+        db.user.findFirst.mockResolvedValueOnce(null);
+        await expect(getTenantAccessUser(db, actor, 'missing')).rejects.toMatchObject({
+            code: 'TENANT_ACCESS_TARGET_NOT_FOUND',
+        });
+    });
+});
+
+describe('tenant access role mutations', () => {
+    it('changes a role atomically, revokes sessions, and returns the refreshed DTO', async () => {
+        const db = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN }));
+
+        await expect(changeTenantAccessRole(
+            db,
+            actor,
+            'user-2',
+            updatedAt.toISOString(),
+            UserRole.MANAGER,
+        )).resolves.toMatchObject({ id: 'user-2' });
+        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'user-2', updatedAt }),
+            data: expect.objectContaining({ role: UserRole.MANAGER, updatedAt: expect.any(Date) }),
+        }));
+        expect(revokePersonnelSessions).toHaveBeenCalledWith(db, ['user-2']);
+        expect(writePersonnelAudit).toHaveBeenCalledWith(
+            db,
+            expect.objectContaining({ id: actor.id }),
+            LogAction.UPDATE,
+            'user-2',
+            expect.any(String),
+            expect.objectContaining({ previousRole: UserRole.TECHNICIAN }),
+        );
+    });
+
+    it('keeps an already-equal role idempotent and rejects invalid or deleted targets', async () => {
+        const db = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN }));
+        await changeTenantAccessRole(db, actor, 'user-2', updatedAt.toISOString(), UserRole.TECHNICIAN);
+        expect(ensureActiveAdminRemains).not.toHaveBeenCalled();
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+
+        await expect(changeTenantAccessRole(db, actor, 'user-2', undefined, UserRole.MANAGER))
+            .rejects.toMatchObject({ code: 'EXPECTED_VERSION_REQUIRED' });
+        lockFor(target({ deletedAt: new Date('2026-07-13T00:00:00.000Z') }));
+        await expect(changeTenantAccessRole(db, actor, 'user-2', updatedAt.toISOString(), UserRole.MANAGER))
+            .rejects.toMatchObject({ code: 'PERSONNEL_DELETED' });
+    });
+});
+
+describe('tenant access state, scope, and rank mutations', () => {
+    it('supports activate, deactivate, approve, restore, and explicit patch state changes', async () => {
+        const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any }> = [
+            { action: 'ACTIVATE', row: target({ isActive: false }) },
+            { action: 'DEACTIVATE', row: target() },
+            { action: 'APPROVE', row: target({ status: UserStatus.PENDING }) },
+            { action: 'RESTORE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }) },
+        ];
+        for (const entry of cases) {
+            const db = dbWith();
+            lockFor(entry.row);
+            await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { action: entry.action }))
+                .resolves.toMatchObject({ id: 'user-2' });
+            expect(db.user.updateMany).toHaveBeenCalledOnce();
+            expect(revokePersonnelSessions).toHaveBeenCalledWith(db, ['user-2']);
+        }
+
+        const db = dbWith();
+        lockFor(target());
+        await changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {
+            isActive: true,
+            status: UserStatus.APPROVED,
+        });
+        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ isActive: true, status: UserStatus.APPROVED }),
+        }));
+    });
+
+    it('rejects invalid state payloads and state transitions before writes', async () => {
+        const db = dbWith();
+        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {}))
+            .rejects.toMatchObject({ code: 'NO_ACCESS_CHANGES' });
+        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { isActive: 'yes' as any }))
+            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
+        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { status: 'NOT_A_STATUS' as any }))
+            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
+
+        const transitions: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; code: string }> = [
+            { action: 'RESTORE', row: target(), code: 'INVALID_ACCESS_STATE' },
+            { action: 'DEACTIVATE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z') }), code: 'INVALID_ACCESS_STATE' },
+            { action: 'ACTIVATE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }), code: 'INVALID_ACCESS_STATE' },
+            { action: 'APPROVE', row: target({ status: UserStatus.APPROVED }), code: 'INVALID_PERSONNEL_STATUS' },
+        ];
+        for (const entry of transitions) {
+            const stateDb = dbWith();
+            lockFor(entry.row);
+            await expect(changeTenantAccessState(stateDb, actor, 'user-2', updatedAt.toISOString(), { action: entry.action }))
+                .rejects.toMatchObject({ code: entry.code });
+            expect(stateDb.user.updateMany).not.toHaveBeenCalled();
+        }
+    });
+
+    it('replaces facility scope with tenant-scoped assignments and validates inputs', async () => {
+        const db = dbWith();
+        lockFor(target({ partAssignments: [{ partId: 'part-1' }] }));
+        await expect(changeTenantAccessFacilities(db, actor, 'user-2', updatedAt.toISOString(), ['facility-1', 'facility-2']))
+            .resolves.toMatchObject({ id: 'user-2' });
+        expect(validatePersonnelAssignments).toHaveBeenCalledWith(db, expect.objectContaining({ id: actor.id }), {
+            facilityIds: ['facility-1', 'facility-2'],
+            partIds: ['part-1'],
+            effectiveFacilityIds: ['facility-1', 'facility-2'],
+        });
+        expect(db.facilityAssignment.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-2' } });
+        expect(db.facilityAssignment.createMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.arrayContaining([{ userId: 'user-2', facilityId: 'facility-1', companyId: actor.companyId }]),
+        }));
+
+        await expect(changeTenantAccessFacilities(db, actor, 'user-2', updatedAt.toISOString(), ['facility-1', 'facility-1']))
+            .rejects.toMatchObject({ code: 'DUPLICATE_ASSIGNMENT' });
+        await expect(changeTenantAccessFacilities(db, actor, 'user-2', updatedAt.toISOString(), 'facility-1' as any))
+            .rejects.toMatchObject({ code: 'INVALID_ASSIGNMENTS' });
+        lockFor(target({ deletedAt: new Date('2026-07-13T00:00:00.000Z') }));
+        await expect(changeTenantAccessFacilities(db, actor, 'user-2', updatedAt.toISOString(), []))
+            .rejects.toMatchObject({ code: 'PERSONNEL_DELETED' });
+    });
+
+    it('changes and clears operational ranks with tenant-safe validation', async () => {
+        const db = dbWith();
+        lockFor();
+        await changeTenantOperationalRank(db, actor, 'user-2', updatedAt.toISOString(), 'rank-2');
+        expect(db.rank.findFirst).toHaveBeenCalledWith({ where: { id: 'rank-2' } });
+        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ rankId: 'rank-2' }),
+        }));
+
+        lockFor();
+        await changeTenantOperationalRank(db, actor, 'user-2', updatedAt.toISOString(), null);
+        expect(db.user.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ rankId: null }),
+        }));
+
+        await expect(changeTenantOperationalRank(db, actor, 'user-2', updatedAt.toISOString(), 123 as any))
+            .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+        db.rank.findFirst.mockResolvedValueOnce(null);
+        lockFor();
+        await expect(changeTenantOperationalRank(db, actor, 'user-2', updatedAt.toISOString(), 'missing-rank'))
+            .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+    });
+});
+
+describe('tenant access email and account lifecycle mutations', () => {
+    it('resets active passwords and resends pending confirmations', async () => {
+        const db = dbWith();
+        lockFor();
+        await expect(resetTenantAccessPassword(db, actor, 'user-2', updatedAt.toISOString()))
+            .resolves.toMatchObject({ id: 'user-2' });
+        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ passwordResetToken: expect.any(String), passwordResetExpires: expect.any(Date) }),
+        }));
+
+        const pendingDb = dbWith(target({ status: UserStatus.PENDING }));
+        lockFor(target({ status: UserStatus.PENDING }));
+        await expect(resendTenantAccessConfirmation(pendingDb, actor, 'user-2', updatedAt.toISOString()))
+            .resolves.toMatchObject({ id: 'user-2' });
+        expect(pendingDb.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ emailVerificationToken: expect.any(String), emailVerificationExpires: expect.any(Date) }),
+        }));
+
+        const inactiveDb = dbWith(target({ isActive: false }));
+        lockFor(target({ isActive: false }));
+        await expect(resetTenantAccessPassword(inactiveDb, actor, 'user-2', updatedAt.toISOString()))
+            .rejects.toMatchObject({ code: 'PERSONNEL_INACTIVE' });
+        const nonPendingDb = dbWith(target({ status: UserStatus.APPROVED }));
+        lockFor(target({ status: UserStatus.APPROVED }));
+        await expect(resendTenantAccessConfirmation(nonPendingDb, actor, 'user-2', updatedAt.toISOString()))
+            .rejects.toMatchObject({ code: 'INVALID_PERSONNEL_STATUS' });
+    });
+
+    it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {
+        const db = dbWith();
+        const newUser = target({ id: 'new-user', status: UserStatus.PENDING });
+        db.user.findFirst.mockReset();
+        db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+        db.user.create.mockResolvedValue(newUser);
+        lockForCreate();
+        await expect(createTenantAccess(db, actor, {
+            name: 'New Technician',
+            email: 'NEW@EXAMPLE.COM',
+            accessRole: 'technician',
+            operationalRankId: 'rank-1',
+            facilityIds: ['facility-1'],
+            partIds: ['part-1'],
+        })).resolves.toMatchObject({ id: 'new-user' });
+        expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                name: 'New Technician',
+                email: 'new@example.com',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.PENDING,
+                rankId: 'rank-1',
+            }),
+        }));
+        expect(db.facilityAssignment.createMany).toHaveBeenCalled();
+        expect(db.partAssignment.createMany).toHaveBeenCalled();
+
+        const duplicate = dbWith();
+        await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com' }))
+            .rejects.toMatchObject({ code: 'EMAIL_ALREADY_IN_USE' });
+
+        const quotaDb = dbWith();
+        quotaDb.user.findFirst.mockResolvedValueOnce(null);
+        lockForCreate();
+        lockTenantQuota.mockResolvedValueOnce({ allowed: false, max: 1, current: 1 });
+        await expect(createTenantAccess(quotaDb, actor, { name: 'Quota User', email: 'quota@example.com' }))
+            .rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
+        expect(quotaDb.user.create).not.toHaveBeenCalled();
+
+        await expect(createTenantAccess(db, actor, { name: 'x', email: 'bad' }))
+            .rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        await expect(createTenantAccess(db, actor, { name: 'Valid', email: 'valid@example.com', facilityIds: ['x', 'x'] }))
+            .rejects.toMatchObject({ code: 'DUPLICATE_ASSIGNMENT' });
+        await expect(createTenantAccess(db, actor, { name: 'Valid', email: 'valid@example.com', operationalRankId: 5 as any }))
+            .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+    });
+
+    it('returns the tenant-scoped Prisma client for request handlers', () => {
+        expect(tenantAccessDbForRequest(actor.companyId)).toEqual({ tenant: true });
+        expect(getTenantPrisma).toHaveBeenCalledWith(actor.companyId);
     });
 });

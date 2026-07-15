@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     inventoryGetAll: vi.fn(),
     materialsGet: vi.fn(),
+    applyBom: vi.fn(),
     consume: vi.fn(),
     returnMaterial: vi.fn(),
 }));
@@ -13,6 +14,7 @@ vi.mock('../../services/api', () => ({
     inventoryAPI: { getAll: mocks.inventoryGetAll },
     workOrderMaterialsAPI: {
         get: mocks.materialsGet,
+        applyBom: mocks.applyBom,
         consume: mocks.consume,
         return: mocks.returnMaterial,
     },
@@ -38,7 +40,7 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 
-function renderMaterials() {
+function renderMaterials(partId = 'part-1') {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -47,6 +49,7 @@ function renderMaterials() {
             <WorkOrderMaterials
                 workOrderId="work-order-1"
                 facilityId="facility-1"
+                partId={partId}
                 canEdit
                 isFinished={false}
             />
@@ -86,5 +89,24 @@ describe('WorkOrderMaterials inventory state handling', () => {
         fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
         await waitFor(() => expect(mocks.inventoryGetAll).toHaveBeenCalledTimes(2));
         expect(await screen.findByText('inventory.emptyForFilters')).toBeInTheDocument();
+    });
+
+    it('uses one idempotency key while applying the BOM and blocks a second click', async () => {
+        const pending = deferred<{ data: unknown }>();
+        mocks.applyBom.mockReturnValue(pending.promise);
+        renderMaterials();
+
+        const button = await screen.findByRole('button', { name: 'workOrders.applyBom' });
+        fireEvent.click(button);
+        fireEvent.click(button);
+
+        await waitFor(() => expect(mocks.applyBom).toHaveBeenCalledTimes(1));
+        expect(mocks.applyBom.mock.calls[0][0]).toBe('work-order-1');
+        expect(mocks.applyBom.mock.calls[0][1]).toEqual({
+            idempotencyKey: expect.stringMatching(/^wo-bom-/),
+        });
+
+        pending.resolve({ data: {} });
+        await waitFor(() => expect(mocks.applyBom).toHaveBeenCalledTimes(1));
     });
 });

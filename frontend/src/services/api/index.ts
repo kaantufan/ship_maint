@@ -5,7 +5,7 @@ export { partsAPI, runningHoursAPI, bomAPI } from './parts';
 export { maintenanceAPI, maintenanceTypesAPI } from './maintenance';
 export { workOrdersAPI } from './workOrders';
 export { workOrderMaterialsAPI } from './workOrderMaterials';
-export type { WorkOrderMaterialLine, WorkOrderMaterialResponse, ConsumeMaterialInput, ReturnMaterialInput } from './workOrderMaterials';
+export type { WorkOrderMaterialLine, WorkOrderMaterialResponse, ApplyBomInput, ConsumeMaterialInput, ReturnMaterialInput } from './workOrderMaterials';
 export { inventoryAPI, suppliersAPI } from './inventory';
 export type {
     InventoryAdjustmentCommand,

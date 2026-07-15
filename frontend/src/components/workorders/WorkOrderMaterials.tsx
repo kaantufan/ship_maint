@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Package, Plus, CheckCircle } from '@phosphor-icons/react';
@@ -13,6 +13,7 @@ import { offlineMutationMessage } from '../../db/offlinePolicy';
 interface WorkOrderMaterialsProps {
     workOrderId: string;
     facilityId: string;
+    partId?: string | null;
     canEdit: boolean;
     isFinished: boolean;
 }
@@ -22,7 +23,7 @@ function newIdempotencyKey(prefix: string): string {
     return `${prefix}-${uuid || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`.slice(0, 128);
 }
 
-export default function WorkOrderMaterials({ workOrderId, facilityId, canEdit, isFinished }: WorkOrderMaterialsProps) {
+export default function WorkOrderMaterials({ workOrderId, facilityId, partId, canEdit, isFinished }: WorkOrderMaterialsProps) {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [showConsume, setShowConsume] = useState(false);
@@ -34,6 +35,8 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, canEdit, i
     const [returnQuantity, setReturnQuantity] = useState('1');
     const [returnReason, setReturnReason] = useState('');
     const [returnKey, setReturnKey] = useState(() => newIdempotencyKey('wo-return'));
+    const [bomKey, setBomKey] = useState(() => newIdempotencyKey('wo-bom'));
+    const bomRequestLocked = useRef(false);
 
     const materialsQuery = useQuery({
         queryKey: queryKeys.workOrders.materials(workOrderId),
@@ -87,6 +90,21 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, canEdit, i
         },
     });
 
+    const applyBomMutation = useMutation({
+        mutationFn: () => workOrderMaterialsAPI.applyBom(workOrderId, { idempotencyKey: bomKey }),
+        onSuccess: () => {
+            toast.success(t('workOrders.bomApplied', 'BOM materials consumed'));
+            bomRequestLocked.current = false;
+            setBomKey(newIdempotencyKey('wo-bom'));
+            invalidate();
+        },
+        onError: (error: any) => {
+            bomRequestLocked.current = false;
+            if (error.response?.status === 409) invalidate();
+            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('workOrders.applyBomFailed', 'Could not apply BOM materials'));
+        },
+    });
+
     const returnMutation = useMutation({
         mutationFn: () => {
             const line = lines.find((candidate) => candidate.id === returnLineId);
@@ -128,9 +146,28 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, canEdit, i
                     <Package size={16} /> {t('workOrders.materialsUsed', 'Materials Used')}
                 </h3>
                 {canEdit && !isFinished && (
-                    <button type="button" onClick={() => setShowConsume((visible) => !visible)} className="btn-secondary btn-sm flex items-center gap-1.5">
-                        <Plus size={14} /> {t('common.add', 'Add')}
-                    </button>
+                    <div className="flex items-center gap-2">
+                        {partId && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (bomRequestLocked.current) return;
+                                    bomRequestLocked.current = true;
+                                    applyBomMutation.mutate();
+                                }}
+                                disabled={applyBomMutation.isPending}
+                                className="btn-primary btn-sm flex items-center gap-1.5"
+                            >
+                                <Package size={14} />
+                                {applyBomMutation.isPending
+                                    ? t('workOrders.applyingBom', 'Applying BOM...')
+                                    : t('workOrders.applyBom', 'Apply BOM')}
+                            </button>
+                        )}
+                        <button type="button" onClick={() => setShowConsume((visible) => !visible)} className="btn-secondary btn-sm flex items-center gap-1.5">
+                            <Plus size={14} /> {t('common.add', 'Add')}
+                        </button>
+                    </div>
                 )}
             </div>
 

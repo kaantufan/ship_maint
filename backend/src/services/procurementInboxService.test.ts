@@ -48,4 +48,23 @@ describe('procurement inbox scope and disclosure', () => {
     expect((items[0] as any).actionUrl).toBe('/purchase-orders/po-1');
     expect((items[0] as any).actionUrl).not.toMatch(/^\/\//);
   });
+
+  it('returns requester-owned material requests with linked purchase-order summaries', async () => {
+    const client = db();
+    const request = {
+      id: '\u0001', companyId: 'company-1', facilityId: 'facility-1', requestedById: 'manager-1',
+      status: MaterialRequestStatus.APPROVED, reason: 'Need valve', createdAt: new Date(), updatedAt: new Date(),
+      facility: null, requestedBy: null, items: [], purchaseOrder: {
+        id: 'po-linked', companyId: 'company-1', facilityId: 'facility-1', poNumber: 'PO-LINKED',
+        status: PurchaseOrderStatus.PENDING_APPROVAL, vendorName: 'Vendor', totalAmount: 12, currency: 'USD',
+        materialRequestId: '\u0001', createdAt: new Date(), updatedAt: new Date(), facility: { id: 'facility-1', name: 'Workshop' }, items: [{ id: 'line' }],
+      },
+    };
+    client.materialRequest.findMany.mockResolvedValue([request]);
+    const items = await listProcurementInbox(client, manager, { view: 'my-requests', facilityId: 'facility-1' });
+    expect(items).toHaveLength(1);
+    expect((items[0] as any).purchaseOrder).toEqual(expect.objectContaining({ id: 'po-linked', actionUrl: '/purchase-orders/po-linked' }));
+    expect((items[0] as any).actionUrl).toBe('/');
+    expect(client.materialRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ facilityId: 'facility-1', requestedById: 'manager-1' }) }));
+  });
 });

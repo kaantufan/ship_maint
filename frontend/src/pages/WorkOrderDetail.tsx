@@ -461,6 +461,7 @@ export default function WorkOrderDetail() {
                     <WorkOrderMaterials
                         workOrderId={workOrder.id}
                         facilityId={workOrder.facilityId}
+                        partId={workOrder.partId}
                         canEdit={canEdit}
                         isFinished={isFinished}
                     />

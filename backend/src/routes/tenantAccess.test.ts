@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole, UserStatus } from '@prisma/client';
+import { HttpError } from '../utils/errors';
 
 const {
     getTenantPrisma,
@@ -122,5 +123,89 @@ describe('tenant access route contract', () => {
             UserRole.MANAGER,
         );
         expect(res.json).toHaveBeenCalledWith({ success: true, data });
+    });
+
+    it('covers every tenant-access mutation route with the server-side actor and version', async () => {
+        listTenantAccess.mockResolvedValue([{ id: 'target-1' }]);
+        getTenantAccessUser.mockResolvedValue({ id: 'target-1', accessRole: UserRole.TECHNICIAN });
+        createTenantAccess.mockResolvedValue({ id: 'created-1' });
+        changeTenantAccessState.mockResolvedValue({ id: 'target-1', status: UserStatus.PENDING });
+        changeTenantAccessFacilities.mockResolvedValue({ id: 'target-1', facilityIds: ['facility-1'] });
+        changeTenantOperationalRank.mockResolvedValue({ id: 'target-1', operationalRankId: 'rank-1' });
+        resetTenantAccessPassword.mockResolvedValue({ id: 'target-1' });
+        resendTenantAccessConfirmation.mockResolvedValue({ id: 'target-1' });
+
+        const listRes = response();
+        await handler('get', '/')({ user: reqUser, body: {}, params: {} } as any, listRes);
+        expect(listRes.json).toHaveBeenCalledWith({ success: true, data: [{ id: 'target-1' }] });
+
+        const getRes = response();
+        await handler('get', '/:id')({ user: reqUser, body: {}, params: { id: 'target-1' } } as any, getRes);
+        expect(getTenantAccessUser).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ companyId: 'company-1' }), 'target-1');
+
+        const createRes = response();
+        await handler('post', '/')({ user: reqUser, body: {
+            name: 'New User', email: 'new@example.com', accessRole: UserRole.TECHNICIAN,
+            operationalRankId: 'rank-1', facilityIds: ['facility-1'], partIds: ['part-1'],
+        } } as any, createRes);
+        expect(createRes.status).toHaveBeenCalledWith(201);
+        expect(createTenantAccess).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'admin-1' }), expect.objectContaining({ email: 'new@example.com' }));
+
+        const stateRes = response();
+        await handler('patch', '/:id/state')({ user: reqUser, params: { id: 'target-1' }, body: {
+            expectedVersion: 'v1', action: 'APPROVE', isActive: true, status: UserStatus.PENDING,
+        } } as any, stateRes);
+        expect(changeTenantAccessState).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v1', expect.objectContaining({ action: 'APPROVE' }));
+
+        const facilitiesRes = response();
+        await handler('patch', '/:id/facilities')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v2', facilityIds: ['facility-1'] } } as any, facilitiesRes);
+        expect(changeTenantAccessFacilities).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v2', ['facility-1']);
+
+        const rankRes = response();
+        await handler('patch', '/:id/operational-rank')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v3', operationalRankId: null } } as any, rankRes);
+        expect(changeTenantOperationalRank).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v3', null);
+
+        const resetRes = response();
+        await handler('post', '/:id/reset-password')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v4' } } as any, resetRes);
+        expect(resetTenantAccessPassword).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v4');
+
+        const resendRes = response();
+        await handler('post', '/:id/resend-confirmation')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v5' } } as any, resendRes);
+        expect(resendTenantAccessConfirmation).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v5');
+    });
+
+    it('rejects malformed bodies, target ids, versions, and operational ranks before services', async () => {
+        const cases: Array<[string, string, any, string]> = [
+            ['post', '/', [], 'INVALID_ACCESS_PAYLOAD'],
+            ['get', '/:id', {}, 'INVALID_TARGET_ID'],
+            ['patch', '/:id/role', { expectedVersion: 'v1', role: UserRole.ADMIN }, 'FIELD_MOVED_TO_TENANT_ACCESS'],
+            ['patch', '/:id/facilities', { expectedVersion: 'v1', facilityIds: [], unsupported: true }, 'INVALID_ACCESS_PAYLOAD'],
+            ['patch', '/:id/operational-rank', { expectedVersion: 'v1', operationalRankId: 7 }, 'INVALID_OPERATIONAL_RANK'],
+        ];
+        for (const [method, path, body, code] of cases) {
+            const res = response();
+            const params = path === '/:id' ? {} : path.includes('/:id/') ? { id: 'target-1' } : {};
+            await handler(method, path)({ user: reqUser, params, body } as any, res);
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.objectContaining({ code }) }));
+        }
+        const missingVersion = response();
+        await handler('post', '/:id/reset-password')({ user: reqUser, params: { id: 'target-1' }, body: {} } as any, missingVersion);
+        expect(missingVersion.status).toHaveBeenCalledWith(400);
+        expect(resetTenantAccessPassword).not.toHaveBeenCalled();
+    });
+
+    it('keeps route errors in the stable HttpError/500 envelopes', async () => {
+        changeTenantAccessRole.mockRejectedValueOnce(new HttpError(409, 'STALE_VERSION', 'reload'));
+        const typed = response();
+        await handler('patch', '/:id/role')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v1', accessRole: UserRole.MANAGER } } as any, typed);
+        expect(typed.status).toHaveBeenCalledWith(409);
+        expect(typed.json).toHaveBeenCalledWith(expect.objectContaining({ error: { code: 'STALE_VERSION', message: 'reload' } }));
+
+        listTenantAccess.mockRejectedValueOnce(new Error('database unavailable'));
+        const failed = response();
+        await handler('get', '/')({ user: reqUser, body: {}, params: {} } as any, failed);
+        expect(failed.status).toHaveBeenCalledWith(500);
+        expect(failed.json).toHaveBeenCalledWith(expect.objectContaining({ error: { code: 'TENANT_ACCESS_LIST_FAILED', message: 'Failed to list tenant access' } }));
     });
 });

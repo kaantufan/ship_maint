@@ -206,4 +206,76 @@ describe('tenantAdminRecoveryService', () => {
         await expect(recoverTenantAdmin(db, { ...validInput, role: UserRole.SUPER_ADMIN } as any))
             .rejects.toBeInstanceOf(TenantAdminRecoveryError);
     });
+
+    it('validates required fields, timestamps, password, and TOTP failures', async () => {
+        const { db } = makeDb();
+        await expect(recoverTenantAdmin(db, null as any)).rejects.toMatchObject({ code: 'RECOVERY_INPUT_INVALID' });
+        await expect(recoverTenantAdmin(db, { ...validInput, companyId: ' ' })).rejects.toMatchObject({ code: 'RECOVERY_COMPANY_REQUIRED' });
+        await expect(recoverTenantAdmin(db, { ...validInput, targetUserId: '' })).rejects.toMatchObject({ code: 'RECOVERY_TARGET_REQUIRED' });
+        await expect(recoverTenantAdmin(db, { ...validInput, platformAdminId: '' })).rejects.toMatchObject({ code: 'RECOVERY_PLATFORM_ADMIN_REQUIRED' });
+        await expect(recoverTenantAdmin(db, { ...validInput, password: '' })).rejects.toMatchObject({ code: 'RECOVERY_PASSWORD_REQUIRED' });
+        await expect(recoverTenantAdmin(db, { ...validInput, reason: 'x'.repeat(2001) })).rejects.toMatchObject({ code: 'RECOVERY_REASON_TOO_LONG' });
+        await expect(recoverTenantAdmin(db, { ...validInput, now: new Date('invalid') })).rejects.toMatchObject({ code: 'RECOVERY_TIMESTAMP_INVALID' });
+
+        bcryptCompare.mockResolvedValueOnce(false);
+        await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({ code: 'RECOVERY_PASSWORD_INVALID' });
+        bcryptCompare.mockRejectedValueOnce(new Error('bcrypt unavailable'));
+        await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({ code: 'RECOVERY_PASSWORD_INVALID' });
+
+        const totpDb = makeDb(target(), actor({ totpEnabled: true, totpSecret: 'secret' })).db;
+        totpVerify.mockReturnValueOnce({ valid: false });
+        await expect(recoverTenantAdmin(totpDb, { ...validInput, totpCode: '000000' }))
+            .rejects.toMatchObject({ code: 'RECOVERY_TOTP_INVALID' });
+        totpVerify.mockImplementationOnce(() => { throw new Error('totp unavailable'); });
+        await expect(recoverTenantAdmin(totpDb, { ...validInput, totpCode: '000000' }))
+            .rejects.toMatchObject({ code: 'RECOVERY_TOTP_INVALID' });
+    });
+
+    it('hides missing or legacy SUPER_ADMIN targets before opening a transaction', async () => {
+        const missing = makeDb(null as any);
+        await expect(recoverTenantAdmin(missing.db, validInput)).rejects.toMatchObject({
+            code: 'RECOVERY_TARGET_NOT_FOUND',
+        });
+        expect(missing.db.$transaction).not.toHaveBeenCalled();
+
+        const legacy = makeDb(target({ role: UserRole.SUPER_ADMIN }));
+        await expect(recoverTenantAdmin(legacy.db, validInput)).rejects.toMatchObject({
+            code: 'RECOVERY_LEGACY_SUPER_ADMIN_TARGET_FORBIDDEN',
+        });
+        expect(legacy.db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when actor or target changes under the transaction lock', async () => {
+        const actorChanged = makeDb();
+        actorChanged.tx.adminUser.findUnique.mockResolvedValueOnce(null);
+        await expect(recoverTenantAdmin(actorChanged.db, validInput)).rejects.toMatchObject({
+            code: 'RECOVERY_PLATFORM_ACTOR_FORBIDDEN',
+        });
+
+        const missingTarget = makeDb();
+        missingTarget.tx.user.findFirst.mockResolvedValueOnce(null);
+        await expect(recoverTenantAdmin(missingTarget.db, validInput)).rejects.toMatchObject({
+            code: 'RECOVERY_TARGET_NOT_FOUND',
+        });
+
+        const ineligibleTarget = makeDb();
+        ineligibleTarget.tx.user.findFirst.mockResolvedValueOnce(target({ isActive: false }));
+        await expect(recoverTenantAdmin(ineligibleTarget.db, validInput)).rejects.toMatchObject({
+            code: 'RECOVERY_TARGET_INELIGIBLE',
+        });
+
+        const alreadyAdmin = makeDb();
+        alreadyAdmin.tx.user.findFirst.mockResolvedValueOnce(target({ role: UserRole.ADMIN }));
+        await expect(recoverTenantAdmin(alreadyAdmin.db, validInput)).resolves.toMatchObject({
+            status: 'ALREADY_ACTIVE_ADMIN',
+        });
+        expect(alreadyAdmin.tx.user.updateMany).not.toHaveBeenCalled();
+
+        const changed = makeDb();
+        changed.tx.user.updateMany.mockResolvedValueOnce({ count: 0 });
+        await expect(recoverTenantAdmin(changed.db, validInput)).rejects.toMatchObject({
+            code: 'RECOVERY_TARGET_CHANGED',
+        });
+        expect(changed.tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
 });

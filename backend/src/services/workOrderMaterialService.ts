@@ -21,6 +21,7 @@ import {
 const MAX_BATCH_ITEMS = 50;
 const MAX_REASON_LENGTH = 1000;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
+const DEFAULT_BOM_APPLY_REASON = 'Planned BOM consumption';
 
 export type MaterialActor = {
     id: string;
@@ -37,6 +38,11 @@ export type ConsumeMaterialItem = {
 
 export type ConsumeMaterialsInput = {
     items: ConsumeMaterialItem[];
+    idempotencyKey: string;
+    reason?: string;
+};
+
+export type ApplyBomInput = {
     idempotencyKey: string;
     reason?: string;
 };
@@ -193,6 +199,20 @@ function normalizeReturnInput(input: unknown): ReturnMaterialInput {
     };
 }
 
+function normalizeApplyBomInput(input: unknown): Required<ApplyBomInput> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        fail(400, 'INVALID_MATERIAL_COMMAND', 'Request body must be an object');
+    }
+    const body = input as Record<string, unknown>;
+    assertExactFields(body, new Set(['idempotencyKey', 'reason']));
+    return {
+        idempotencyKey: ensureIdempotencyKey(body.idempotencyKey),
+        reason: body.reason === undefined || body.reason === null
+            ? DEFAULT_BOM_APPLY_REASON
+            : ensureReason(body.reason, false),
+    };
+}
+
 function stableHash(value: unknown): string {
     return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -208,6 +228,7 @@ async function loadWorkOrder(db: TenantPrismaClient, workOrderId: string, actor:
             id: true,
             companyId: true,
             facilityId: true,
+            partId: true,
             status: true,
             assignedToId: true,
             title: true,
@@ -230,6 +251,134 @@ async function loadWorkOrder(db: TenantPrismaClient, workOrderId: string, actor:
         if (!assignment) fail(403, 'FACILITY_FORBIDDEN', 'No access to this facility');
     }
     return { ...workOrder, facilityId };
+}
+
+type ActiveBomPart = { id: string; system: { facilityId: string } };
+
+async function loadActiveBomPart(
+    db: TenantPrismaClient,
+    workOrder: { companyId: string; facilityId: string; partId?: string | null },
+): Promise<ActiveBomPart> {
+    const partId = workOrder.partId;
+    if (!partId) {
+        fail(422, 'WORK_ORDER_PART_REQUIRED', 'A work order part is required to apply a BOM');
+    }
+    const activePartId = partId as string;
+
+    const part = await db.part.findFirst({
+        where: {
+            id: activePartId,
+            companyId: workOrder.companyId,
+            deletedAt: null,
+            system: {
+                companyId: workOrder.companyId,
+                facilityId: workOrder.facilityId,
+                deletedAt: null,
+                facility: {
+                    id: workOrder.facilityId,
+                    companyId: workOrder.companyId,
+                    deletedAt: null,
+                    isActive: true,
+                },
+            },
+        },
+        select: { id: true, system: { select: { facilityId: true } } },
+    }) as { id: string; system: { facilityId: string } } | null;
+    if (!part) {
+        throw new WorkOrderMaterialError(404, 'BOM_PARENT_NOT_FOUND', 'The work-order part is not active in its facility');
+    }
+    if (part.system.facilityId !== workOrder.facilityId) {
+        throw new WorkOrderMaterialError(404, 'BOM_PARENT_NOT_FOUND', 'The work-order part is not active in its facility');
+    }
+    return part;
+}
+
+/**
+ * Resolve the work order's operational BOM into the explicit consume payload.
+ *
+ * BOM rows are intentionally read with strict parent predicates and the
+ * inventory scope projected, then checked again in memory. A partially
+ * deleted, inactive, foreign, or cross-facility row therefore fails closed
+ * instead of silently consuming a subset of the planned materials.
+ */
+async function buildBomConsumeInput(
+    db: TenantPrismaClient,
+    workOrder: { id: string; companyId: string; facilityId: string; partId?: string | null },
+    input: Required<ApplyBomInput>,
+    activePart?: ActiveBomPart,
+): Promise<ConsumeMaterialsInput> {
+    const part = activePart ?? await loadActiveBomPart(db, workOrder);
+
+    const bomRows = await db.billOfMaterial.findMany({
+        where: {
+            companyId: workOrder.companyId,
+            partId: part.id,
+            part: {
+                companyId: workOrder.companyId,
+                deletedAt: null,
+                system: {
+                    companyId: workOrder.companyId,
+                    facilityId: workOrder.facilityId,
+                    deletedAt: null,
+                    facility: {
+                        id: workOrder.facilityId,
+                        companyId: workOrder.companyId,
+                        deletedAt: null,
+                        isActive: true,
+                    },
+                },
+            },
+        },
+        include: {
+            inventoryItem: {
+                select: {
+                    id: true,
+                    companyId: true,
+                    facilityId: true,
+                    deletedAt: true,
+                    name: true,
+                    partNumber: true,
+                    unit: true,
+                    version: true,
+                    facility: { select: { id: true, companyId: true, deletedAt: true, isActive: true } },
+                },
+            },
+        },
+        orderBy: { createdAt: 'asc' },
+    });
+
+    if (bomRows.length === 0) {
+        fail(422, 'BOM_NOT_DEFINED', 'No active BOM materials are defined for this work-order part');
+    }
+
+    const items = bomRows.map((row: any, index) => {
+        const item = row.inventoryItem;
+        if (
+            !item
+            || item.companyId !== workOrder.companyId
+            || item.facilityId !== workOrder.facilityId
+            || item.deletedAt !== null
+            || !item.facility
+            || item.facility.id !== workOrder.facilityId
+            || item.facility.companyId !== workOrder.companyId
+            || item.facility.deletedAt !== null
+            || item.facility.isActive !== true
+        ) {
+            fail(409, 'BOM_SCOPE_CONFLICT', 'A BOM inventory item is not active in the work-order facility');
+        }
+        const quantity = ensureDecimalQuantity(decimalToString(row.quantity), `BOM item ${index + 1} quantity`);
+        return {
+            inventoryItemId: item.id,
+            quantity,
+            expectedVersion: ensureVersion(item.version, `BOM item ${index + 1} version`),
+        };
+    });
+
+    return {
+        items,
+        idempotencyKey: input.idempotencyKey,
+        reason: input.reason,
+    };
 }
 
 function assertCanMutateWorkOrder(
@@ -275,6 +424,51 @@ async function getExistingCommand(
     }
     const result = command.result as Record<string, unknown>;
     if (result.commandId !== command.id || result.kind !== kind) {
+        fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Stored material command result failed integrity validation');
+    }
+    return { ...result, replayed: true };
+}
+
+/**
+ * Check an Apply BOM key before rebuilding the BOM payload. Inventory versions
+ * advance when the first command succeeds, so deriving the payload again on a
+ * retry would otherwise produce a different hash and turn a safe replay into
+ * an idempotency conflict. The persisted command is the source of truth for a
+ * completed retry; the active work-order/facility checks still run first.
+ */
+async function getExistingWorkOrderCommand(
+    db: TenantPrismaClient,
+    actor: MaterialActor,
+    workOrderId: string,
+    workOrderFacilityId: string,
+    idempotencyKey: string,
+) {
+    const command = await db.inventoryCommand.findFirst({
+        where: { idempotencyKey },
+        select: {
+            id: true,
+            actorId: true,
+            kind: true,
+            status: true,
+            result: true,
+            workOrderId: true,
+            workOrderFacilityId: true,
+        },
+    });
+    if (!command) return null;
+    if (
+        command.actorId !== actor.id
+        || command.kind !== InventoryCommandKind.WORK_ORDER_CONSUME
+        || command.workOrderId !== workOrderId
+        || command.workOrderFacilityId !== workOrderFacilityId
+    ) {
+        fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency key was already used for another command');
+    }
+    if (command.status !== InventoryCommandStatus.COMPLETED || !command.result) {
+        fail(409, 'MATERIAL_COMMAND_IN_PROGRESS', 'The same material command is still being processed');
+    }
+    const result = command.result as Record<string, unknown>;
+    if (result.commandId !== command.id || result.kind !== InventoryCommandKind.WORK_ORDER_CONSUME) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Stored material command result failed integrity validation');
     }
     return { ...result, replayed: true };
@@ -402,6 +596,39 @@ export async function getWorkOrderMaterials(
         lines: lines.map(serializeMaterialLine),
         movements: movements.map(serializeStockMovement),
     };
+}
+
+/**
+ * Apply the active part BOM as one explicit work-order consume command.
+ *
+ * The generated payload deliberately carries the inventory versions read with
+ * the BOM. `consumeWorkOrderMaterials` then owns the transaction, Decimal
+ * arithmetic, CAS update, immutable movement, audit command, and idempotency
+ * boundary. Repeating this request with the same key therefore replays the
+ * completed command instead of creating another movement.
+ */
+export async function applyBomToWorkOrder(
+    db: TenantPrismaClient,
+    workOrderId: string,
+    input: unknown,
+    actor: MaterialActor,
+) {
+    const normalized = normalizeApplyBomInput(input);
+    const workOrder = await loadWorkOrder(db, workOrderId, actor);
+    assertCanMutateWorkOrder(workOrder, actor, 'consume');
+    // Keep the parent guard before idempotency replay: a deleted/inactive BOM
+    // parent must fail closed even when the key belongs to an older command.
+    const activePart = await loadActiveBomPart(db, workOrder);
+    const existing = await getExistingWorkOrderCommand(
+        db,
+        actor,
+        workOrderId,
+        workOrder.facilityId,
+        normalized.idempotencyKey,
+    );
+    if (existing) return existing;
+    const consumeInput = await buildBomConsumeInput(db, workOrder, normalized, activePart);
+    return consumeWorkOrderMaterials(db, workOrderId, consumeInput, actor);
 }
 
 export async function consumeWorkOrderMaterials(

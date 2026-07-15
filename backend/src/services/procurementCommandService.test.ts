@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ProcurementCommandStatus, ProcurementCommandType, UserRole } from '@prisma/client';
-import { executeProcurementCommand, normalizedProcurementPayload, procurementPayloadHash } from './procurementCommandService';
+import { NotificationOutboxChannel, ProcurementAuditAction, ProcurementCommandStatus, ProcurementCommandType, UserRole } from '@prisma/client';
+import { executeProcurementCommand, normalizedProcurementPayload, procurementPayloadHash, writeProcurementAudit, writeProcurementOutbox } from './procurementCommandService';
 
 const actor = { id: 'actor', companyId: 'company', name: 'Actor', role: UserRole.TECHNICIAN } as const;
 const input = {
@@ -71,5 +71,75 @@ describe('procurement command idempotency', () => {
     expect(first.procurementCommand.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: ProcurementCommandStatus.FAILED, errorCode: 'PROCUREMENT_VERSION_CONFLICT' }),
     }));
+  });
+
+  it('rejects invalid command scopes, parents, versions, and tenant mismatches', async () => {
+    await expect(executeProcurementCommand(db(), actor, { ...input, companyId: '' }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_SCOPE_REQUIRED' });
+    await expect(executeProcurementCommand(db(), actor, { ...input, idempotencyKey: 'bad key' }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_IDEMPOTENCY_KEY' });
+    await expect(executeProcurementCommand(db(), actor, { ...input, purchaseOrderId: undefined, materialRequestId: undefined }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_PARENT_REQUIRED' });
+    await expect(executeProcurementCommand(db(), actor, { ...input, expectedVersion: 0 }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_VERSION' });
+    await expect(executeProcurementCommand(db(), actor, { ...input, companyId: 'other-company' }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_TENANT_MISMATCH' });
+  });
+
+  it('keeps pending/failed idempotency rows deterministic and handles a transaction race', async () => {
+    const pending = { id: 'pending', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.PENDING, result: null };
+    await expect(executeProcurementCommand(db(pending), actor, input, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_COMMAND_FAILED' });
+
+    const failed = { id: 'failed', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.FAILED, errorCode: 'BUSINESS_FAILED', result: null };
+    await expect(executeProcurementCommand(db(failed), actor, input, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'BUSINESS_FAILED' });
+
+    const raced = db();
+    const winner = { id: 'winner', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.COMPLETED, result: { status: 'DONE' } };
+    raced.tx.procurementCommand.findFirst.mockResolvedValue(winner);
+    const authorize = vi.fn().mockResolvedValue(undefined);
+    const replay = await executeProcurementCommand(raced, actor, input, authorize, async () => ({ status: 'NEVER' }));
+    expect(replay).toEqual({ result: winner.result, replayed: true, commandId: 'winner' });
+    expect(authorize).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles duplicate-key P2002 replay and command completion CAS failure', async () => {
+    const raced = db();
+    const winner = { id: 'winner', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.COMPLETED, result: { status: 'DONE' } };
+    raced.procurementCommand.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
+    raced.$transaction.mockRejectedValueOnce({ code: 'P2002' });
+    const replay = await executeProcurementCommand(raced, actor, input, async () => undefined, async () => ({ status: 'NEVER' }));
+    expect(replay.replayed).toBe(true);
+
+    const cas = db();
+    cas.tx.procurementCommand.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(executeProcurementCommand(cas, actor, input, async () => undefined, async () => ({ status: 'DONE' })))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_COMMAND_WRITE_FAILED' });
+    expect(cas.procurementCommand.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: ProcurementCommandStatus.FAILED }) }));
+  });
+
+  it('writes tenant-scoped audit and preference-aware outbox rows', async () => {
+    const tx: any = {
+      procurementAudit: { create: vi.fn().mockResolvedValue({}) },
+      user: { findMany: vi.fn().mockResolvedValue([{ id: 'manager', name: 'Manager', email: 'manager@example.test' }]) },
+      notificationPreference: { findMany: vi.fn().mockResolvedValue([{ userId: 'manager', channel: NotificationOutboxChannel.EMAIL, type: 'PURCHASE_ORDER_APPROVAL_REQUIRED', enabled: true }]) },
+      notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
+    };
+    await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: 'facility', purchaseOrderId: 'po', action: ProcurementAuditAction.APPROVE, toState: 'APPROVED' });
+    expect(tx.procurementAudit.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ purchaseOrderId: 'po', actorId: actor.id }) }));
+    await expect(writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: 'facility', action: ProcurementAuditAction.APPROVE }))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_AUDIT_PARENT_REQUIRED' });
+
+    await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'event-1', [
+      { userId: 'manager', actionUrl: '/purchase-orders/po', title: 'Approve', message: 'Approve', eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED' },
+      { userId: 'manager', channel: NotificationOutboxChannel.EMAIL, actionUrl: '/purchase-orders/po', title: 'Approve', message: 'Approve', eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED' },
+    ]);
+    expect(tx.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ companyId: actor.companyId, recipientId: 'manager', channel: NotificationOutboxChannel.EMAIL }) }));
+    expect(tx.notificationOutbox.create.mock.calls.some((call: any[]) => call[0].data.channel === NotificationOutboxChannel.IN_APP)).toBe(true);
+    await expect(writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'event-2', [{ userId: 'manager', actionUrl: '//evil', title: 'Bad', message: 'Bad', eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED' }]))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_ACTION_URL' });
+    await expect(writeProcurementOutbox(tx, actor, actor.companyId, 'facility', '', []))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_EVENT_REQUIRED' });
   });
 });

@@ -1,20 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
 
-const { sendMailMock, sseMock } = vi.hoisted(() => ({
+const { sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue(true),
   sseMock: vi.fn(),
+  companyFindManyMock: vi.fn().mockResolvedValue([]),
+  getTenantPrismaMock: vi.fn(),
 }));
 
 vi.mock('../config/email', () => ({ sendMail: sendMailMock }));
 vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock('../config/database', () => ({ prisma: { company: { findMany: vi.fn().mockResolvedValue([]) } } }));
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
+vi.mock('../config/database', () => ({ prisma: { company: { findMany: companyFindManyMock } } }));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: getTenantPrismaMock }));
 
 import {
   processNotificationOutboxRow,
   claimNotificationOutboxRows,
+  drainNotificationOutbox,
+  replayNotificationOutbox,
+  renewNotificationOutboxLease,
   NOTIFICATION_OUTBOX_MAX_ATTEMPTS,
 } from './notificationOutboxService';
 
@@ -44,6 +49,8 @@ describe('notification outbox processor', () => {
   beforeEach(() => {
     sendMailMock.mockReset().mockResolvedValue(true);
     sseMock.mockReset();
+    companyFindManyMock.mockReset().mockResolvedValue([]);
+    getTenantPrismaMock.mockReset();
   });
 
   it('upserts in-app delivery by outbox id and never duplicates the notification', async () => {
@@ -98,5 +105,61 @@ describe('notification outbox processor', () => {
     expect(sql).toContain('"companyId"');
     expect(tx.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ companyId: 'company-1' }) }));
     expect(claimed[0].lockToken).toEqual(expect.any(String));
+  });
+
+  it('suppresses disabled preferences, delivers email, and tolerates an SSE client failure', async () => {
+    const disabled = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: false }) } });
+    expect(await processNotificationOutboxRow(disabled, row({ channel: NotificationOutboxChannel.EMAIL }))).toBe('sent');
+    expect(sendMailMock).not.toHaveBeenCalled();
+
+    const email = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+    expect(await processNotificationOutboxRow(email, row({ channel: NotificationOutboxChannel.EMAIL }))).toBe('sent');
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'requester@example.test' }));
+
+    sseMock.mockImplementationOnce(() => { throw new Error('client disconnected'); });
+    const inApp = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+    expect(await processNotificationOutboxRow(inApp, row())).toBe('sent');
+    expect(inApp.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.status).toBe(NotificationOutboxStatus.SENT);
+  });
+
+  it('dead-letters malformed URLs and retries missing recipients/provider failures', async () => {
+    const invalidUrl = db();
+    expect(await processNotificationOutboxRow(invalidUrl, row({ actionUrl: '//external.example' }))).toBe('dead');
+    expect(invalidUrl.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toBe('INVALID_NOTIFICATION_ACTION_URL');
+
+    const missingEmail = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+    expect(await processNotificationOutboxRow(missingEmail, row({ channel: NotificationOutboxChannel.EMAIL, recipientEmailSnapshot: null }))).toBe('retry');
+    expect(missingEmail.notificationOutbox.updateMany.mock.calls.some((call: any[]) => String(call[0]?.data?.lastError).includes('NOTIFICATION_EMAIL_MISSING'))).toBe(true);
+
+    sendMailMock.mockResolvedValue(false);
+    const provider = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+    expect(await processNotificationOutboxRow(provider, row({ channel: NotificationOutboxChannel.EMAIL, attemptCount: 2 }))).toBe('retry');
+    expect(provider.notificationOutbox.updateMany.mock.calls.some((call: any[]) => String(call[0]?.data?.lastError).includes('NOTIFICATION_EMAIL_PROVIDER_FAILED'))).toBe(true);
+  });
+
+  it('supports fallback row claiming, lease renewal, drain orchestration, and replay', async () => {
+    const fallbackTx = {
+      notificationOutbox: {
+        findMany: vi.fn().mockResolvedValue([row({ status: NotificationOutboxStatus.PENDING, lockToken: null })]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const fallbackDb: any = { $transaction: vi.fn(async (cb: any) => cb(fallbackTx)) };
+    const claimed = await claimNotificationOutboxRows(fallbackDb, 'company-1', 500);
+    expect(claimed).toHaveLength(1);
+    expect(fallbackTx.notificationOutbox.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 100 }));
+
+    const renewed = db({ $executeRaw: vi.fn().mockResolvedValue(1) });
+    await expect(renewNotificationOutboxLease(renewed, { id: 'outbox-1', companyId: 'company-1', lockToken: 'lock-1' })).resolves.toBe(true);
+    const lost = db({ $executeRaw: vi.fn().mockResolvedValue(0) });
+    await expect(renewNotificationOutboxLease(lost, { id: 'outbox-1', companyId: 'company-1', lockToken: 'lock-1' })).resolves.toBe(false);
+
+    const empty = db({ notificationOutbox: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+    empty.$transaction = vi.fn(async (callback: any) => callback(empty));
+    getTenantPrismaMock.mockReturnValue(empty);
+    await expect(drainNotificationOutbox('company-1', { batchSize: 1, maxBatches: 1 })).resolves.toEqual({ claimed: 0, sent: 0, retried: 0, dead: 0 });
+    await expect(replayNotificationOutbox(empty, 'company-1', 'outbox-1')).resolves.toBe(true);
+    empty.notificationOutbox.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(replayNotificationOutbox(empty, 'company-1', 'outbox-1')).resolves.toBe(false);
   });
 });

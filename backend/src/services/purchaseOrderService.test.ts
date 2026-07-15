@@ -168,3 +168,233 @@ describe('purchaseOrderService.receive compatibility boundary', () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 });
+
+function lifecycleClient(overrides: Record<string, unknown> = {}) {
+  const purchaseOrder = {
+    findFirst: vi.fn().mockResolvedValue({
+      id: PO_ID,
+      companyId: COMPANY_ID,
+      facilityId: FACILITY_ID,
+      poNumber: 'PO-2026-ABC123',
+      vendorName: 'Supplier',
+      currency: 'EUR',
+      totalAmount: 12.5,
+      status: PurchaseOrderStatus.DRAFT,
+      items: [],
+      materialRequest: null,
+    }),
+    findMany: vi.fn().mockResolvedValue([]),
+    count: vi.fn().mockResolvedValue(0),
+    groupBy: vi.fn().mockResolvedValue([]),
+    aggregate: vi.fn().mockResolvedValue({ _count: { _all: 0 }, _sum: { totalAmount: null } }),
+    create: vi.fn().mockResolvedValue({ id: PO_ID, items: [] }),
+    update: vi.fn().mockResolvedValue({ id: PO_ID, poNumber: 'PO-2026-ABC123', items: [] }),
+    delete: vi.fn().mockResolvedValue({ id: PO_ID }),
+  };
+  return {
+    purchaseOrder,
+    facility: {
+      findMany: vi.fn().mockResolvedValue([]),
+      findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID, name: 'Main facility' }),
+    },
+    part: { findMany: vi.fn().mockResolvedValue([]) },
+    notification: { create: vi.fn().mockResolvedValue({ id: 'notification-1' }) },
+    ...overrides,
+  } as any;
+}
+
+describe('purchaseOrderService read and lifecycle coverage', () => {
+  it('builds tenant-scoped list filters and attaches facility names', async () => {
+    const db = lifecycleClient();
+    db.purchaseOrder.findMany.mockResolvedValue([{
+      id: PO_ID,
+      facilityId: FACILITY_ID,
+      status: PurchaseOrderStatus.DRAFT,
+      vendorName: 'Supplier',
+    }]);
+    db.purchaseOrder.count.mockResolvedValue(1);
+    db.facility.findMany.mockResolvedValue([{ id: FACILITY_ID, name: 'Main facility' }]);
+    const startDate = new Date('2026-01-01T00:00:00.000Z');
+    const endDate = new Date('2026-01-31T23:59:59.999Z');
+
+    await expect(purchaseOrderService.getAll(db, COMPANY_ID, {
+      status: PurchaseOrderStatus.DRAFT,
+      facilityId: FACILITY_ID,
+      facilityIds: [FACILITY_ID],
+      vendorName: 'Supplier',
+      search: 'abc',
+      startDate,
+      endDate,
+    }, { page: 2, limit: 10 })).resolves.toMatchObject({
+      total: 1,
+      page: 2,
+      limit: 10,
+      items: [{ facility: { id: FACILITY_ID, name: 'Main facility' } }],
+    });
+    expect(db.purchaseOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        companyId: COMPANY_ID,
+        facilityId: { in: [FACILITY_ID] },
+        vendorName: 'Supplier',
+        OR: expect.any(Array),
+        createdAt: { gte: startDate, lte: endDate },
+      }),
+      skip: 10,
+      take: 10,
+    }));
+    expect(db.purchaseOrder.count).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyId: COMPANY_ID }),
+    }));
+  });
+
+  it('returns a purchase order with its tenant facility or a stable not-found error', async () => {
+    const db = lifecycleClient();
+    db.purchaseOrder.findFirst.mockResolvedValueOnce({
+      id: PO_ID,
+      facilityId: FACILITY_ID,
+      items: [{ id: 'line-1', part: null }],
+    });
+    await expect(purchaseOrderService.getById(db, COMPANY_ID, PO_ID)).resolves.toMatchObject({
+      id: PO_ID,
+      facility: { id: FACILITY_ID, name: 'Main facility' },
+    });
+
+    db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
+    await expect(purchaseOrderService.getById(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'PURCHASE_ORDER_NOT_FOUND',
+    });
+  });
+
+  it('aggregates status and amount statistics with facility scope', async () => {
+    const db = lifecycleClient();
+    db.purchaseOrder.groupBy.mockResolvedValue([
+      { status: PurchaseOrderStatus.APPROVED, _count: { _all: 2 }, _sum: { totalAmount: 24.5 } },
+      { status: PurchaseOrderStatus.DRAFT, _count: { _all: 1 }, _sum: { totalAmount: null } },
+    ]);
+    db.purchaseOrder.aggregate.mockResolvedValue({ _count: { _all: 3 }, _sum: { totalAmount: 24.5 } });
+
+    await expect(purchaseOrderService.getStats(db, COMPANY_ID, FACILITY_ID, [FACILITY_ID])).resolves.toEqual({
+      totalOrders: 3,
+      totalAmount: 24.5,
+      byStatus: {
+        APPROVED: { count: 2, totalAmount: 24.5 },
+        DRAFT: { count: 1, totalAmount: 0 },
+      },
+    });
+    expect(db.purchaseOrder.groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      where: { companyId: COMPANY_ID, facilityId: { in: [FACILITY_ID] } },
+    }));
+  });
+
+  it('rejects a cross-facility part before creating the order', async () => {
+    const db = lifecycleClient();
+    db.part.findMany.mockResolvedValue([{ id: 'part-1', system: { facilityId: 'other-facility' } }]);
+    await expect(purchaseOrderService.create(db, COMPANY_ID, 'user-1', {
+      facilityId: FACILITY_ID,
+      vendorName: 'Supplier',
+      items: [{ partId: 'part-1', description: 'Bearing', quantity: '1', unitPrice: '10' }],
+    })).rejects.toMatchObject({ statusCode: 400 });
+    expect(db.purchaseOrder.create).not.toHaveBeenCalled();
+  });
+
+  it('creates a durable draft with actor snapshot and checked relation connects', async () => {
+    const db = lifecycleClient();
+    db.part.findMany.mockResolvedValue([{ id: 'part-1', system: { facilityId: FACILITY_ID } }]);
+    await purchaseOrderService.create(db, COMPANY_ID, 'user-1', {
+      id: 'command-po-1',
+      facilityId: FACILITY_ID,
+      vendorName: 'Supplier',
+      createdById: 'user-1',
+      createdByName: 'A Technician',
+      items: [{ partId: 'part-1', description: 'Bearing', quantity: '2', unitPrice: '10.25' }],
+    });
+    const args = db.purchaseOrder.create.mock.calls[0][0];
+    expect(args.data).toMatchObject({
+      id: 'command-po-1',
+      companyId: COMPANY_ID,
+      facilityId: FACILITY_ID,
+      status: PurchaseOrderStatus.DRAFT,
+      createdById: 'user-1',
+      createdByNameSnapshot: 'A Technician',
+    });
+    expect(args.data.items.create[0]).toMatchObject({
+      part: { connect: { id_companyId: { id: 'part-1', companyId: COMPANY_ID } } },
+      company: { connect: { id: COMPANY_ID } },
+      facility: { connect: { id_companyId: { id: FACILITY_ID, companyId: COMPANY_ID } } },
+    });
+  });
+
+  it('covers draft deletion and state guards', async () => {
+    const db = lifecycleClient();
+    await expect(purchaseOrderService.delete(db, COMPANY_ID, PO_ID)).resolves.toEqual({ success: true });
+    expect(db.purchaseOrder.delete).toHaveBeenCalledWith({ where: { id: PO_ID } });
+
+    db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
+    await expect(purchaseOrderService.delete(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 404 });
+    db.purchaseOrder.findFirst.mockResolvedValueOnce({ status: PurchaseOrderStatus.APPROVED });
+    await expect(purchaseOrderService.delete(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('submits a draft and rejects missing or already submitted orders', async () => {
+    const db = lifecycleClient();
+    db.purchaseOrder.update.mockResolvedValueOnce({ id: PO_ID, status: PurchaseOrderStatus.PENDING_APPROVAL, items: [] });
+    await expect(purchaseOrderService.submit(db, COMPANY_ID, PO_ID)).resolves.toMatchObject({
+      status: PurchaseOrderStatus.PENDING_APPROVAL,
+    });
+    expect(db.purchaseOrder.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: PO_ID },
+      data: { status: PurchaseOrderStatus.PENDING_APPROVAL },
+    }));
+
+    db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
+    await expect(purchaseOrderService.submit(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 404 });
+    db.purchaseOrder.findFirst.mockResolvedValueOnce({ status: PurchaseOrderStatus.APPROVED });
+    await expect(purchaseOrderService.submit(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('approves converted orders and keeps notification failures non-blocking', async () => {
+    const db = lifecycleClient();
+    db.purchaseOrder.findFirst.mockResolvedValue({
+      id: PO_ID,
+      status: PurchaseOrderStatus.PENDING_APPROVAL,
+      materialRequest: { id: 'request-1', requestedById: 'requester-1', facilityId: FACILITY_ID },
+    });
+    db.purchaseOrder.update.mockResolvedValue({ id: PO_ID, poNumber: 'PO-1', status: PurchaseOrderStatus.APPROVED, items: [] });
+    db.notification.create.mockRejectedValue(new Error('notification transport down'));
+    await expect(purchaseOrderService.approve(db, COMPANY_ID, PO_ID, 'manager-1')).resolves.toMatchObject({
+      status: PurchaseOrderStatus.APPROVED,
+    });
+    expect(db.notification.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ userId: 'requester-1', companyId: COMPANY_ID }),
+    }));
+
+    db.purchaseOrder.findFirst.mockResolvedValueOnce({ status: PurchaseOrderStatus.DRAFT });
+    await expect(purchaseOrderService.approve(db, COMPANY_ID, PO_ID, 'manager-1')).rejects.toMatchObject({ statusCode: 409 });
+    db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
+    await expect(purchaseOrderService.approve(db, COMPANY_ID, PO_ID, 'manager-1')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('orders approved POs, cancels allowed states, and blocks terminal states', async () => {
+    const db = lifecycleClient();
+    db.purchaseOrder.findFirst.mockResolvedValue({ status: PurchaseOrderStatus.APPROVED });
+    db.purchaseOrder.update.mockResolvedValue({ status: PurchaseOrderStatus.SENT, items: [] });
+    await expect(purchaseOrderService.order(db, COMPANY_ID, PO_ID)).resolves.toMatchObject({ status: PurchaseOrderStatus.SENT });
+
+    db.purchaseOrder.findFirst.mockResolvedValue({ status: PurchaseOrderStatus.PENDING_APPROVAL });
+    db.purchaseOrder.update.mockResolvedValue({ status: PurchaseOrderStatus.CANCELLED, items: [] });
+    await expect(purchaseOrderService.cancel(db, COMPANY_ID, PO_ID)).resolves.toMatchObject({ status: PurchaseOrderStatus.CANCELLED });
+    expect(db.purchaseOrder.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: { status: PurchaseOrderStatus.CANCELLED },
+    }));
+
+    for (const status of [PurchaseOrderStatus.SENT, PurchaseOrderStatus.RECEIVED, PurchaseOrderStatus.CANCELLED]) {
+      db.purchaseOrder.findFirst.mockResolvedValueOnce({ status });
+      await expect(purchaseOrderService.cancel(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 409 });
+    }
+    db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
+    await expect(purchaseOrderService.order(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 404 });
+    db.purchaseOrder.findFirst.mockResolvedValueOnce({ status: PurchaseOrderStatus.DRAFT });
+    await expect(purchaseOrderService.order(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 409 });
+  });
+});

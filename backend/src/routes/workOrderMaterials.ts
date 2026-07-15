@@ -3,6 +3,7 @@ import { param, validationResult } from 'express-validator';
 import { authenticate } from '../middleware/auth';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
+    applyBomToWorkOrder,
     consumeWorkOrderMaterials,
     getWorkOrderMaterials,
     returnWorkOrderMaterial,
@@ -41,6 +42,17 @@ router.get('/:id/materials', authenticate, idValidator, async (req: Request, res
         const actor = actorFromRequest(req);
         const data = await getWorkOrderMaterials(getTenantPrisma(actor.companyId), req.params.id, actor);
         res.json({ success: true, data });
+    } catch (error) {
+        sendMaterialError(res, error);
+    }
+});
+
+router.post('/:id/materials/apply-bom', authenticate, idValidator, async (req: Request, res: Response) => {
+    if (!validateParams(req, res)) return;
+    try {
+        const actor = actorFromRequest(req);
+        const data = await applyBomToWorkOrder(getTenantPrisma(actor.companyId), req.params.id, req.body, actor);
+        res.status(200).json({ success: true, data });
     } catch (error) {
         sendMaterialError(res, error);
     }

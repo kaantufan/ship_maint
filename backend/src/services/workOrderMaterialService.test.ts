@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Prisma, UserRole, WorkOrderStatus } from '@prisma/client';
+import { InventoryCommandKind, InventoryCommandStatus, Prisma, UserRole, WorkOrderStatus } from '@prisma/client';
 import {
+    applyBomToWorkOrder,
     consumeWorkOrderMaterials,
     getWorkOrderMaterials,
     returnWorkOrderMaterial,
@@ -23,7 +24,7 @@ function mockDb() {
         workOrder: {
             findFirst: vi.fn().mockResolvedValue({
                 id: workOrderId, companyId: actor.companyId, facilityId,
-                status: WorkOrderStatus.IN_PROGRESS, assignedToId: actor.id, title: 'Engine service',
+                status: WorkOrderStatus.IN_PROGRESS, assignedToId: actor.id, title: 'Engine service', partId: 'part-1',
             }),
         },
         facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment-1' }) },
@@ -38,6 +39,26 @@ function mockDb() {
         inventoryItem: {
             findFirst: vi.fn().mockResolvedValue(item),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        part: {
+            findFirst: vi.fn().mockResolvedValue({ id: 'part-1', system: { facilityId } }),
+        },
+        billOfMaterial: {
+            findMany: vi.fn().mockResolvedValue([{
+                id: 'bom-1',
+                quantity: decimal(2),
+                inventoryItem: {
+                    id: itemId,
+                    companyId: actor.companyId,
+                    facilityId,
+                    deletedAt: null,
+                    name: 'Spark plug',
+                    partNumber: 'SP-1',
+                    unit: 'adet',
+                    version: 1,
+                    facility: { id: facilityId, companyId: actor.companyId, deletedAt: null, isActive: true },
+                },
+            }]),
         },
         stockMovement: {
             create: vi.fn().mockResolvedValue({ id: 'movement-1' }),
@@ -88,6 +109,86 @@ describe('work-order material ledger', () => {
         expect(db.workOrderMaterialLine.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ workOrderId, inventoryItemId: itemId, issuedQuantity: decimal(2), returnedQuantity: decimal(0) }),
         }));
+    });
+
+    it('converts an active same-facility BOM into one explicit consume command', async () => {
+        const result = await applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bom-001',
+        }, actor);
+
+        expect(result).toEqual(expect.objectContaining({ kind: 'WORK_ORDER_CONSUME', replayed: false }));
+        expect(db.part.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'part-1', companyId: actor.companyId }),
+        }));
+        expect(db.billOfMaterial.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: actor.companyId,
+                partId: 'part-1',
+            }),
+        }));
+        expect(db.inventoryCommand.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                idempotencyKey: 'apply-bom-001',
+                kind: 'WORK_ORDER_CONSUME',
+                workOrderId,
+                workOrderFacilityId: facilityId,
+            }),
+        }));
+        expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
+        expect(db.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ quantity: decimal(2), source: 'WORK_ORDER_USE' }),
+        }));
+    });
+
+    it('replays an Apply BOM command with the same key without another movement', async () => {
+        const first = await applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bom-002',
+        }, actor);
+        const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
+        db.inventoryCommand.findFirst.mockImplementation(({ where }: any) => {
+            if (where?.id === 'command-1') {
+                return { id: 'command-1', companyId: actor.companyId, status: 'PENDING', workOrderFacilityId: facilityId };
+            }
+            if (where?.idempotencyKey === 'apply-bom-002') {
+                return {
+                    id: 'command-1', actorId: actor.id, kind: 'WORK_ORDER_CONSUME', payloadHash,
+                    status: 'COMPLETED', result: first, workOrderId, workOrderFacilityId: facilityId,
+                };
+            }
+            return null;
+        });
+
+        const replay = await applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bom-002',
+        }, actor);
+
+        expect(replay.replayed).toBe(true);
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
+        expect(db.billOfMaterial.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails closed when a BOM item belongs to another facility', async () => {
+        db.billOfMaterial.findMany.mockResolvedValue([{
+            id: 'bom-foreign',
+            quantity: decimal(1),
+            inventoryItem: {
+                id: itemId,
+                companyId: actor.companyId,
+                facilityId: 'foreign-facility',
+                deletedAt: null,
+                name: 'Foreign item',
+                partNumber: 'F-1',
+                unit: 'adet',
+                version: 1,
+                facility: { id: 'foreign-facility', companyId: actor.companyId, deletedAt: null, isActive: true },
+            },
+        }]);
+
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bom-003',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'BOM_SCOPE_CONFLICT' });
+        expect(db.$transaction).not.toHaveBeenCalled();
     });
 
     it('replays a completed same-actor command without touching stock again', async () => {
@@ -167,9 +268,17 @@ describe('work-order material ledger', () => {
     });
 
     it('lists material lines and immutable movements within the work-order facility', async () => {
-        db.workOrderMaterialLine.findMany = vi.fn().mockResolvedValue([]);
+        db.workOrderMaterialLine.findMany = vi.fn().mockResolvedValue([{
+            id: 'line-1', issuedQuantity: decimal(2), returnedQuantity: decimal(0),
+            inventoryItem: { id: itemId, name: 'Spark plug', unit: 'adet', currentStock: decimal(8) },
+        }]);
+        db.stockMovement.findMany.mockResolvedValue([{
+            id: 'movement-1', quantity: decimal(2), previousStock: decimal(10), newStock: decimal(8),
+        }]);
         const data = await getWorkOrderMaterials(db, workOrderId, actor);
         expect(data.workOrder).toEqual(expect.objectContaining({ id: workOrderId, facilityId }));
+        expect(data.lines[0]).toEqual(expect.objectContaining({ issuedQuantity: '2', returnedQuantity: '0' }));
+        expect(data.movements[0]).toEqual(expect.objectContaining({ quantity: '2', previousStock: '10', newStock: '8' }));
         expect(db.workOrderMaterialLine.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workOrderId } }));
         expect(db.stockMovement.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workOrderId } }));
     });
@@ -188,5 +297,81 @@ describe('work-order material ledger', () => {
                 facility: { deletedAt: null, isActive: true },
             },
         }));
+    });
+
+    it('rejects malformed commands, duplicate lines, unsafe keys, and unauthorized roles', async () => {
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {}, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'short',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [
+                { inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 },
+                { inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 },
+            ], idempotencyKey: 'consume-duplicate',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'consume-viewer',
+        }, { ...actor, role: UserRole.VIEWER })).rejects.toMatchObject({ code: 'MATERIAL_MUTATION_FORBIDDEN' });
+
+        db.workOrder.findFirst.mockResolvedValueOnce({
+            id: workOrderId, companyId: actor.companyId, facilityId, status: WorkOrderStatus.COMPLETED, assignedToId: actor.id, title: 'Engine service',
+        });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'consume-complete',
+        }, actor)).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_MATERIAL_READY' });
+    });
+
+    it('fails closed for missing facility scope and idempotency key reuse', async () => {
+        db.workOrder.findFirst.mockResolvedValueOnce({ id: workOrderId, companyId: actor.companyId, facilityId: null, status: WorkOrderStatus.OPEN, assignedToId: actor.id, title: 'No facility' });
+        await expect(getWorkOrderMaterials(db, workOrderId, actor)).rejects.toMatchObject({ code: 'WORK_ORDER_FACILITY_REQUIRED' });
+
+        db.workOrder.findFirst.mockResolvedValueOnce({ id: workOrderId, companyId: 'other-company', facilityId, status: WorkOrderStatus.OPEN, assignedToId: actor.id, title: 'Foreign' });
+        await expect(getWorkOrderMaterials(db, workOrderId, actor)).rejects.toMatchObject({ code: 'WORK_ORDER_FORBIDDEN' });
+
+        db.inventoryCommand.findFirst.mockResolvedValueOnce({ id: 'old-command', actorId: 'other-tech', kind: InventoryCommandKind.WORK_ORDER_CONSUME, payloadHash: 'other', status: InventoryCommandStatus.COMPLETED, result: {} });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'consume-reuse',
+        }, actor)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    it('maps return line, CAS, and cancelled-work-order conflicts before stock mutation', async () => {
+        await expect(returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
+            idempotencyKey: 'return-missing', reason: 'Return',
+        }, actor)).rejects.toMatchObject({ code: 'MATERIAL_LINE_NOT_FOUND' });
+
+        db.workOrderMaterialLine.findFirst.mockResolvedValue({ id: 'line-1', companyId: actor.companyId, workOrderId, inventoryItemId: itemId, issuedQuantity: decimal(2), returnedQuantity: decimal(0), version: 2 });
+        await expect(returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
+            idempotencyKey: 'return-version', reason: 'Return',
+        }, actor)).rejects.toMatchObject({ code: 'MATERIAL_LINE_VERSION_CONFLICT' });
+
+        db.workOrder.findFirst.mockResolvedValueOnce({ id: workOrderId, companyId: actor.companyId, facilityId, status: WorkOrderStatus.CANCELLED, assignedToId: actor.id, title: 'Cancelled' });
+        await expect(returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
+            idempotencyKey: 'return-cancelled', reason: 'Return',
+        }, actor)).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_MATERIAL_READY' });
+    });
+
+    it('handles missing inventory, existing material lines, and low-stock notifications', async () => {
+        db.inventoryItem.findFirst.mockResolvedValueOnce(null);
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'consume-missing',
+        }, actor)).rejects.toMatchObject({ code: 'INVENTORY_ITEM_NOT_FOUND' });
+
+        db.inventoryItem.findFirst.mockResolvedValue({
+            id: itemId, name: 'Spark plug', partNumber: 'SP-1', unit: 'adet',
+            currentStock: decimal(3), minimumStock: decimal(2), version: 1, facilityId,
+        });
+        db.workOrderMaterialLine.findFirst.mockResolvedValue({ id: 'line-1', issuedQuantity: decimal(1), returnedQuantity: decimal(0), version: 1 });
+        db.workOrderMaterialLine.updateMany.mockResolvedValue({ count: 1 });
+        db.workOrderMaterialLine.findFirst.mockResolvedValueOnce({ id: 'line-1', issuedQuantity: decimal(1), returnedQuantity: decimal(0), version: 1 });
+        db.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+        const result = await consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(2), expectedVersion: 1 }], idempotencyKey: 'consume-low-stock', reason: 'Service',
+        }, actor);
+        expect(result).toEqual(expect.objectContaining({ kind: 'WORK_ORDER_CONSUME' }));
+        expect(db.notification.createMany).toHaveBeenCalled();
     });
 });
