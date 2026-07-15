@@ -93,6 +93,8 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
       assert.match(html, new RegExp(`<html lang="${locale}" data-lang="${locale}">`));
       assert.match(html, /class="nav"/);
       assert.match(html, /class="foot"/);
+      assert.match(html, /href="https:\/\/app\.neryth\.com\/login"/);
+      assert.match(html, /(?:Giriş|Panele giriş|Log in|Open dashboard)/);
       assert.match(html, new RegExp(`rel="canonical" href="https://neryth\\.com${own.replaceAll('/', '\\/')}"`));
       assert.match(html, new RegExp(`hreflang="${locale === 'tr' ? 'en' : 'tr'}" href="https://neryth\\.com${counterpart.replaceAll('/', '\\/')}"`));
       assert.match(html, new RegExp(`class="[^"]*lang-switch[^"]*"[^>]*>[\\s\\S]*href="${counterpart.replaceAll('/', '\\/')}"`));

@@ -1,4 +1,4 @@
-import { ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
+import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 
 function route(id) {
@@ -37,6 +37,7 @@ function renderHeader({ locale, routeId }) {
   const about = href('about', locale);
   const contact = href('contact', locale);
   const home = href('home', locale);
+  const appLogin = `${APP_ORIGIN}/login`;
   const sectorLinks = [
     ['denizcilik', 'Denizcilik', 'Maritime', 'Sektör terminolojisi', 'Sector terminology'],
     ['havacilik', 'Havacılık', 'Aviation', 'Sektör terminolojisi', 'Sector terminology'],
@@ -53,7 +54,8 @@ function renderHeader({ locale, routeId }) {
   const noJsLinks = [
     [product, 'Ürün', 'Product'], [solutions, 'Çözümler', 'Solutions'], [pricing, 'Fiyatlandırma', 'Pricing'],
     [resources, 'Kaynaklar', 'Resources'], [about, 'Hakkımızda', 'About'], [contact, 'İletişim', 'Contact'],
-  ].map(([target, tr, en]) => `<a href="${target}">${bilingual(tr, en)}</a>`).join('');
+  ].map(([target, tr, en]) => `<a href="${target}">${bilingual(tr, en)}</a>`).join('')
+    + `<a href="${appLogin}">${bilingual('Panele giriş', 'Open dashboard')}</a>`;
 
   return `<nav class="nav" aria-label="${locale === 'tr' ? 'Ana navigasyon' : 'Primary navigation'}">
   <div class="nav-row">
@@ -81,6 +83,7 @@ ${dropdown}
     </ul>
     <div class="nav-cta">
       ${renderLanguageSwitch(locale, routeId)}
+      <a href="${appLogin}" class="lnk nav-login">${bilingual('Giriş', 'Log in')}</a>
       <a href="${contact}" class="btn btn-accent">${bilingual('Özel beta demosu iste', 'Request a private beta demo')} <span class="ar">→</span></a>
       <button class="nav-burger" id="burger" type="button" aria-label="${locale === 'tr' ? 'Menü' : 'Menu'}" aria-controls="drawer" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
@@ -103,6 +106,7 @@ ${dropdown}
   <a href="${about}">${bilingual('Hakkımızda', 'About')}</a>
   <div class="drawer-foot">
     ${renderLanguageSwitch(locale, routeId)}
+    <a href="${appLogin}" class="lnk nav-login">${bilingual('Panele giriş', 'Open dashboard')} →</a>
     <a href="${contact}" class="btn btn-accent">${bilingual('Özel beta demosu iste', 'Request a private beta demo')}</a>
   </div>
 </aside>`;
@@ -113,6 +117,7 @@ function renderFooter({ locale, routeId }) {
   const solutions = href('solutions', locale);
   const about = href('about', locale);
   const contact = href('contact', locale);
+  const appLogin = `${APP_ORIGIN}/login`;
   return `<footer class="foot" data-screen-label="Footer">
   <div class="rail">
     <div class="foot-grid">
@@ -139,6 +144,7 @@ function renderFooter({ locale, routeId }) {
       <div class="foot-col"><h5>${bilingual('Şirket', 'Company')}</h5><ul>
         <li><a href="${about}">${bilingual('Hakkımızda', 'About')}</a></li>
         <li><a href="${contact}">${bilingual('İletişim', 'Contact')}</a></li>
+        <li><a href="${appLogin}">${bilingual('Panele giriş', 'Open dashboard')}</a></li>
       </ul></div>
       <div class="foot-col foot-col--release"><h5>${bilingual('Yayın', 'Release')}</h5><ul>
         <li><span>${bilingual('Özel beta', 'Private beta')}</span></li>
