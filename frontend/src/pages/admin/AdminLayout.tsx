@@ -44,6 +44,7 @@ export default function AdminLayout() {
     const { t } = useTranslation();
     const {
         isAdminAuthenticated,
+        adminToken,
         adminUser,
         adminLogout,
         adminLogin,
@@ -60,6 +61,7 @@ export default function AdminLayout() {
     const mobileMenuRef = useRef<HTMLElement>(null);
     const mobileCloseRef = useRef<HTMLButtonElement>(null);
     const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+    const initialSessionRef = useRef(Boolean(isAdminAuthenticated && adminToken && adminUser));
 
     useEffect(() => {
         let cancelled = false;
@@ -67,7 +69,13 @@ export default function AdminLayout() {
         const bootstrap = async () => {
             try {
                 let me;
-                if (typeof adminAuthAPI.refreshSession === 'function') {
+                if (initialSessionRef.current) {
+                    // A fresh login already has a short-lived access token in
+                    // memory. Validate that token directly before attempting a
+                    // refresh; this avoids a refresh-cookie race immediately
+                    // after the password/passkey bootstrap redirects here.
+                    me = await adminAuthAPI.me();
+                } else if (typeof adminAuthAPI.refreshSession === 'function') {
                     const refreshed = await adminAuthAPI.refreshSession();
                     if (cancelled) return;
                     adminLogin(refreshed.accessToken, refreshed.user);
