@@ -33,6 +33,8 @@ describe('procurement command idempotency', () => {
     expect(procurementPayloadHash(input, actor)).toMatch(/^[a-f0-9]{64}$/);
     expect(normalizedProcurementPayload({ ...input, expectedVersion: 2 }, actor)).toContain('"expectedVersion":"2"');
     expect(() => normalizedProcurementPayload({ ...input, payload: { quantity: 0.1 } }, actor)).toThrowError(/canonical strings/);
+    expect(() => normalizedProcurementPayload({ ...input, payload: { unsupported: () => undefined } }, actor))
+      .toThrowError(/Unsupported procurement payload value/);
   });
 
   it('persists handler result and replays the stored result', async () => {
@@ -194,5 +196,105 @@ describe('procurement command idempotency', () => {
       .rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_ACTION_URL' });
     await expect(writeProcurementOutbox(tx, actor, actor.companyId, 'facility', '', []))
       .rejects.toMatchObject({ code: 'PROCUREMENT_EVENT_REQUIRED' });
+  });
+
+  it('locks and revalidates live actor, facility, and assignment rows', async () => {
+    const guarded = db();
+    guarded.tx.$queryRaw = vi.fn().mockResolvedValue([]);
+    guarded.tx.user = { findFirst: vi.fn().mockResolvedValue({ id: actor.id, role: actor.role }) };
+    guarded.tx.facility = { findFirst: vi.fn().mockResolvedValue({ id: input.facilityId }) };
+    guarded.tx.facilityAssignment = { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) };
+    await expect(executeProcurementCommand(guarded, actor, input, async () => undefined, async () => ({ ok: true })))
+      .resolves.toEqual(expect.objectContaining({ replayed: false }));
+    expect(guarded.tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(guarded.tx.facilityAssignment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyId: actor.companyId, facilityId: input.facilityId, userId: actor.id }),
+    }));
+
+    const admin = { ...actor, id: 'admin', role: UserRole.ADMIN };
+    const adminDb = db();
+    adminDb.tx.$queryRaw = vi.fn().mockResolvedValue([]);
+    adminDb.tx.user = { findFirst: vi.fn().mockResolvedValue({ id: admin.id, role: admin.role }) };
+    adminDb.tx.facility = { findFirst: vi.fn().mockResolvedValue({ id: input.facilityId }) };
+    adminDb.tx.facilityAssignment = { findFirst: vi.fn() };
+    await expect(executeProcurementCommand(adminDb, admin, { ...input, idempotencyKey: 'admin-key-1' }, async () => undefined, async () => ({ ok: true })))
+      .resolves.toEqual(expect.objectContaining({ replayed: false }));
+    expect(adminDb.tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(adminDb.tx.facilityAssignment.findFirst).not.toHaveBeenCalled();
+
+    const missingFacility = db();
+    missingFacility.tx.user = { findFirst: vi.fn().mockResolvedValue({ id: actor.id, role: actor.role }) };
+    missingFacility.tx.facility = { findFirst: vi.fn().mockResolvedValue(null) };
+    missingFacility.tx.facilityAssignment = { findFirst: vi.fn() };
+    await expect(executeProcurementCommand(missingFacility, actor, { ...input, idempotencyKey: 'missing-facility-1' }, async () => undefined, async () => ({ ok: true })))
+      .rejects.toMatchObject({ code: 'FACILITY_NOT_FOUND' });
+
+    const missingAssignment = db();
+    missingAssignment.tx.user = { findFirst: vi.fn().mockResolvedValue({ id: actor.id, role: actor.role }) };
+    missingAssignment.tx.facility = { findFirst: vi.fn().mockResolvedValue({ id: input.facilityId }) };
+    missingAssignment.tx.facilityAssignment = { findFirst: vi.fn().mockResolvedValue(null) };
+    await expect(executeProcurementCommand(missingAssignment, actor, { ...input, idempotencyKey: 'missing-assignment-1' }, async () => undefined, async () => ({ ok: true })))
+      .rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+  });
+
+  it('rejects unsupported canonical payload values and preserves original failures when marker persistence races', async () => {
+    expect(() => normalizedProcurementPayload({ ...input, payload: { unsupported: undefined } }, actor))
+      .toThrowError(/Unsupported procurement payload value/);
+    expect(() => normalizedProcurementPayload({ ...input, payload: { unsupported: Symbol('value') } }, actor))
+      .toThrowError(/Unsupported procurement payload value/);
+
+    const failedMarker = db();
+    failedMarker.procurementCommand.create.mockRejectedValueOnce({ code: 'P2002' });
+    await expect(executeProcurementCommand(
+      failedMarker,
+      actor,
+      { ...input, idempotencyKey: 'persist-race-1' },
+      async () => undefined,
+      async () => { throw Object.assign(new Error('business failure'), { code: 'BUSINESS_FAILURE' }); },
+    )).rejects.toMatchObject({ code: 'BUSINESS_FAILURE' });
+  });
+
+  it('handles transaction-race and P2002 winners that are mismatched or failed', async () => {
+    const raceMismatch = db();
+    raceMismatch.tx.procurementCommand.findFirst.mockResolvedValue({
+      id: 'race-mismatch', payloadHash: 'different', status: ProcurementCommandStatus.COMPLETED, result: {},
+    });
+    await expect(executeProcurementCommand(raceMismatch, actor, input, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_IDEMPOTENCY_KEY_REUSE' });
+
+    const raceFailed = db();
+    raceFailed.tx.procurementCommand.findFirst.mockResolvedValue({
+      id: 'race-failed', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.FAILED, errorCode: 'RACE_FAILED', result: null,
+    });
+    await expect(executeProcurementCommand(raceFailed, actor, input, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'RACE_FAILED' });
+
+    const p2002Mismatch = db();
+    p2002Mismatch.$transaction.mockRejectedValueOnce({ code: 'P2002' }).mockImplementationOnce(async (callback: (tx: any) => Promise<unknown>) => callback(p2002Mismatch.tx));
+    p2002Mismatch.tx.procurementCommand.findFirst.mockResolvedValue({
+      id: 'p2002-mismatch', payloadHash: 'different', status: ProcurementCommandStatus.COMPLETED, result: {},
+    });
+    await expect(executeProcurementCommand(p2002Mismatch, actor, { ...input, idempotencyKey: 'p2002-mismatch-1' }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_IDEMPOTENCY_KEY_REUSE' });
+
+    const p2002Failed = db();
+    p2002Failed.$transaction.mockRejectedValueOnce({ code: 'P2002' }).mockImplementationOnce(async (callback: (tx: any) => Promise<unknown>) => callback(p2002Failed.tx));
+    p2002Failed.tx.procurementCommand.findFirst.mockResolvedValue({
+      id: 'p2002-failed', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.FAILED, errorCode: 'P2002_FAILED', result: null,
+    });
+    await expect(executeProcurementCommand(p2002Failed, actor, { ...input, idempotencyKey: 'p2002-failed-1' }, async () => undefined, async () => ({})))
+      .rejects.toMatchObject({ code: 'P2002_FAILED' });
+  });
+
+  it('uses safe in-app defaults when notification preferences are unavailable', async () => {
+    const tx: any = {
+      user: { findMany: vi.fn().mockResolvedValue([{ id: 'manager', name: 'Manager', email: 'manager@example.test' }]) },
+      notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
+    };
+    await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'event-no-preferences', [
+      { userId: 'manager', actionUrl: '/purchase-orders/po', title: 'Approve', message: 'Approve', eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED' },
+    ]);
+    expect(tx.notificationOutbox.create).toHaveBeenCalledTimes(1);
+    expect(tx.notificationOutbox.create.mock.calls[0][0].data.channel).toBe(NotificationOutboxChannel.IN_APP);
   });
 });

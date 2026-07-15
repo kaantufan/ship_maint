@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
-import { resolveMaterialRequestApprovers, resolvePurchaseOrderApprovers, assertCanApproveMaterialRequest, assertCanApprovePurchaseOrder, resolvePurchaseOrderAllowedActions } from './procurementAuthorizationService';
+import {
+  resolveMaterialRequestApprovers,
+  resolvePurchaseOrderApprovers,
+  assertCanApproveMaterialRequest,
+  assertCanApprovePurchaseOrder,
+  resolvePurchaseOrderAllowedActions,
+  resolveMaterialRequestAllowedActions,
+} from './procurementAuthorizationService';
 
 const COMPANY_ID = 'company-1';
 const FACILITY_ID = 'facility-1';
@@ -127,5 +134,74 @@ describe('procurement approver resolver', () => {
       createdById: 'creator',
       submittedById: 'creator',
     })).resolves.toEqual(['CANCEL']);
+  });
+
+  it('advertises purchase-order actions by status, role, creator, and live approver scope', async () => {
+    const managerRows = [
+      { id: 'manager', role: UserRole.MANAGER, facilityAssignments: [{ id: 'manager-assignment' }] },
+      { id: 'approver', role: UserRole.MANAGER, facilityAssignments: [{ id: 'approver-assignment' }] },
+    ];
+    const manager = { id: 'manager', companyId: COMPANY_ID, name: 'Manager', role: UserRole.MANAGER };
+
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, manager), manager, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'DRAFT', createdById: 'manager', submittedById: null,
+    })).resolves.toEqual(['SUBMIT', 'CANCEL']);
+
+    const technician = { id: 'technician', companyId: COMPANY_ID, name: 'Tech', role: UserRole.TECHNICIAN };
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, technician), technician, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'DRAFT', createdById: 'other', submittedById: null,
+    })).resolves.toEqual([]);
+
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, manager), manager, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'PENDING_APPROVAL', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual(['APPROVE', 'REJECT', 'CANCEL']);
+
+    const noApprover = dbWith([], manager);
+    await expect(resolvePurchaseOrderAllowedActions(noApprover, manager, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'PENDING_APPROVAL', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual(['CANCEL']);
+
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, manager), manager, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'APPROVED', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual(['ORDER', 'CANCEL']);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, technician), technician, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'APPROVED', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual([]);
+
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, technician), technician, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'SENT', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual(['RECEIVE']);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, technician), technician, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'PARTIALLY_RECEIVED', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual(['RECEIVE']);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, manager), manager, {
+      companyId: 'other-company', facilityId: FACILITY_ID, status: 'DRAFT', createdById: 'manager', submittedById: null,
+    })).resolves.toEqual([]);
+  });
+
+  it('advertises material-request actions only when a current eligible approver exists', async () => {
+    const manager = { id: 'manager', companyId: COMPANY_ID, name: 'Manager', role: UserRole.MANAGER };
+    const requester = { id: REQUESTER_ID, companyId: COMPANY_ID, name: 'Requester', role: UserRole.TECHNICIAN };
+    const rows = [{ id: 'manager', role: UserRole.MANAGER, facilityAssignments: [{ id: 'assignment' }] }];
+    const request = { companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'DRAFT', requestedById: REQUESTER_ID };
+
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, requester), requester, request)).resolves.toEqual(['SUBMIT']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, request)).resolves.toEqual(['SUBMIT']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith([], requester), requester, request)).resolves.toEqual([]);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
+      ...request, status: 'PENDING_APPROVAL',
+    })).resolves.toEqual(['APPROVE', 'REJECT']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
+      ...request, status: 'APPROVED', purchaseOrder: null,
+    })).resolves.toEqual(['CONVERT']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
+      ...request, status: 'APPROVED', purchaseOrder: { id: 'po-1' },
+    })).resolves.toEqual([]);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, requester), requester, {
+      ...request, status: 'PENDING_APPROVAL',
+    })).resolves.toEqual([]);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
+      ...request, companyId: 'other-company',
+    })).resolves.toEqual([]);
   });
 });

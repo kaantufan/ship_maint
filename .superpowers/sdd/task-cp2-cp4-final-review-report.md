@@ -135,7 +135,7 @@ target-size/responsive checks.
 The final local/disposable verification set is:
 
 ```text
-backend full Vitest:     130 files, 2968 passed, 37 skipped (3005 total)
+backend full Vitest:     130 files, 2979 passed, 37 skipped (3016 total)
 frontend full Vitest:     104 files, 2159 passed
 backend tsc --noEmit:     PASS
 frontend tsc --noEmit:    PASS
@@ -151,7 +151,7 @@ API contract:              PASS (276 client calls / 345 routes)
 ops security:              PASS
 coverage governance tests: PASS
 coverage measurement:     PASS (backend/frontend LCOV present)
-coverage ratchet:          PASS (backend changed lines 93.11%; frontend 94.14%; anti-gaming PASS)
+coverage ratchet:          PASS (backend changed lines 93.95%; frontend 94.07%; anti-gaming PASS)
 disposable PostgreSQL forward migration: PASS (trigger function replacement; full Prisma deploy not run)
 git diff --check:          PASS
 ```

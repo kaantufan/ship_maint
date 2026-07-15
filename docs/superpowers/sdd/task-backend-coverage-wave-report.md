@@ -20,7 +20,7 @@ All checks below were run from the backend package in the isolated target worktr
 ```text
 npx vitest run
 130 test files passed, 1 skipped
-2968 tests passed, 37 skipped
+2979 tests passed, 37 skipped
 
 npx tsc --noEmit
 PASS
@@ -29,7 +29,7 @@ npm run lint
 PASS
 
 node scripts/check-coverage.cjs --measure --project backend
-lines 69.52% · functions 75.88% · branches 80.32%
+lines 69.82% · functions 75.89% · branches 80.68%
 ```
 
 The immutable base/head coverage checker reports the latest changed-line
@@ -46,8 +46,8 @@ procurement, and tenant-access file meets its policy threshold:
 | `routes/workOrderMaterials.ts` | 100% | new file ≥90% |
 | `services/materialRequestService.ts` | scoped-read/deprecation contract | changed file gate |
 | `services/notificationOutboxService.ts` | 91.16% | new file ≥90% |
-| `services/procurementAuthorizationService.ts` | 98.32% | new file ≥90% |
-| `services/procurementCommandService.ts` | 95.07% | new file ≥90% |
+| `services/procurementAuthorizationService.ts` | 99.50% | new file ≥90% |
+| `services/procurementCommandService.ts` | 98.49% | new file ≥90% |
 | `services/procurementInboxService.ts` | 100% | new file ≥90% |
 | `services/procurementNotificationPolicy.ts` | 97.78% | new file ≥90% |
 | `services/procurementReconciliationService.ts` | 95.28% | new file ≥90% |
@@ -56,7 +56,7 @@ procurement, and tenant-access file meets its policy threshold:
 | `services/purchaseReceiptService.ts` | 97.35% | new file ≥90% |
 | `services/tenantAccessService.ts` | 97.44% | new file ≥90% |
 | `services/tenantAdminRecoveryService.ts` | 96.67% | new file ≥90% |
-| `services/workOrderMaterialService.ts` | 90.28%+ | new file ≥90% |
+| `services/workOrderMaterialService.ts` | 94.27% | new file ≥90% |
 
 Anti-gaming diff scan: PASS. `git diff --check`: PASS.
 

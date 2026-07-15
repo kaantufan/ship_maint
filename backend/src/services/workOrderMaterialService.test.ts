@@ -568,4 +568,108 @@ describe('work-order material ledger', () => {
             idempotencyKey: 'apply-parent-foreign-001',
         }, actor)).rejects.toMatchObject({ status: 404, code: 'BOM_PARENT_NOT_FOUND' });
     });
+
+    it('rejects non-object command bodies and malformed item identifiers before any database write', async () => {
+        await expect(consumeWorkOrderMaterials(db, workOrderId, null, actor))
+            .rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(returnWorkOrderMaterial(db, workOrderId, [], actor))
+            .rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(applyBomToWorkOrder(db, workOrderId, [], actor))
+            .rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [null], idempotencyKey: 'consume-null-item',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: 42, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'consume-bad-item-id',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: 42, quantity: quantity(1), lineExpectedVersion: 1,
+            inventoryExpectedVersion: 1, idempotencyKey: 'return-bad-item-id', reason: 'Return',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+        await expect(applyBomToWorkOrder(db, workOrderId, {
+            idempotencyKey: 'apply-bad-reason', reason: 42,
+        } as any, actor)).rejects.toMatchObject({ code: 'INVALID_MATERIAL_COMMAND' });
+    });
+
+    it('locks and revalidates the live work-order actor and facility scope', async () => {
+        db.$queryRaw = vi.fn().mockResolvedValue([]);
+        db.user.findFirst = vi.fn().mockResolvedValue({ id: actor.id, role: actor.role });
+        const result = await consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'consume-live-locks',
+        }, actor);
+        expect(result).toEqual(expect.objectContaining({ kind: InventoryCommandKind.WORK_ORDER_CONSUME }));
+        expect(db.$queryRaw).toHaveBeenCalledTimes(8);
+        expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: actor.id, companyId: actor.companyId, isActive: true }),
+        }));
+    });
+
+    it('replays only a complete, integrity-valid material command', async () => {
+        const first = await consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'consume-integrity-check',
+        }, actor);
+        const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
+        db.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'command-1', actorId: actor.id, kind: InventoryCommandKind.WORK_ORDER_CONSUME,
+            payloadHash, status: InventoryCommandStatus.PENDING, result: null,
+            workOrderId, workOrderFacilityId: facilityId,
+        });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'consume-integrity-check',
+        }, actor)).rejects.toMatchObject({ code: 'MATERIAL_COMMAND_IN_PROGRESS' });
+
+        db.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'command-1', actorId: actor.id, kind: InventoryCommandKind.WORK_ORDER_CONSUME,
+            payloadHash, status: InventoryCommandStatus.COMPLETED, result: { ...first, commandId: 'wrong-command' },
+            workOrderId, workOrderFacilityId: facilityId,
+        });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'consume-integrity-check',
+        }, actor)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    it('maps a line-create P2002 race to a deterministic material-line conflict', async () => {
+        db.workOrderMaterialLine.create.mockRejectedValueOnce({ code: 'P2002' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'consume-line-race',
+        }, actor)).rejects.toMatchObject({ code: 'MATERIAL_LINE_CONFLICT' });
+    });
+
+    it('replays a return command after a duplicate-key race without another movement', async () => {
+        db.workOrderMaterialLine.findFirst.mockResolvedValue({
+            id: 'line-1', companyId: actor.companyId, workOrderId, inventoryItemId: itemId,
+            issuedQuantity: decimal(2), returnedQuantity: decimal(0), version: 1,
+        });
+        const seed = await returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1,
+            inventoryExpectedVersion: 1, idempotencyKey: 'return-p2002-winner', reason: 'Return',
+        }, actor);
+        const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
+        let lookups = 0;
+        db.inventoryCommand.findFirst.mockImplementation(({ where }: any) => {
+            if (where?.idempotencyKey !== 'return-p2002-winner') return null;
+            lookups += 1;
+            if (lookups === 1) return null;
+            return {
+                id: 'winner-return', actorId: actor.id, kind: InventoryCommandKind.WORK_ORDER_RETURN,
+                payloadHash, status: InventoryCommandStatus.COMPLETED,
+                result: { ...seed, commandId: 'winner-return' }, workOrderId, workOrderFacilityId: facilityId,
+            };
+        });
+        db.$transaction
+            .mockImplementationOnce(async (fn: (tx: any) => unknown) => fn(db))
+            .mockRejectedValueOnce({ code: 'P2002' })
+            .mockImplementationOnce(async (fn: (tx: any) => unknown) => fn(db));
+        const replay = await returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1,
+            inventoryExpectedVersion: 1, idempotencyKey: 'return-p2002-winner', reason: 'Return',
+        }, actor);
+        expect(replay).toEqual(expect.objectContaining({ replayed: true, commandId: 'winner-return' }));
+        expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
+    });
 });
