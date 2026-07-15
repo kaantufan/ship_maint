@@ -938,7 +938,17 @@ router.get('/me', async (req: Request, res: Response) => {
             res.status(401).json({ success: false, error: { code: 'INACTIVE', message: 'Admin user inactive or missing' } });
             return;
         }
-        res.json({ success: true, data: me });
+        // Keep this response aligned with /auth/admin/me. The frontend uses
+        // authLevel and sessionId to keep a recovery bootstrap session
+        // restricted while it enrolls the first passkey.
+        res.json({
+            success: true,
+            data: {
+                user: me,
+                authLevel: req.adminAuthLevel,
+                sessionId: req.adminSessionId,
+            },
+        });
     } catch (error) {
         logger.error('Failed to fetch admin /me', { error });
         res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load profile' } });
