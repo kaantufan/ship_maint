@@ -312,6 +312,32 @@ describe('validateConfig', () => {
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).toThrow('at least 32 characters');
     });
+
+    it('fails closed in production when dedicated admin secrets are missing', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
+        process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
+        process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('ADMIN_JWT_SECRET must be set');
+    });
+
+    it('accepts production admin security configuration when secrets are dedicated', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
+        process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
+        process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
+        process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
+        process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).not.toThrow();
+    });
 });
 
 // =====================================================================
