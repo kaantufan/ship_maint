@@ -158,6 +158,7 @@ vi.mock('../middleware/auth', () => ({
     checkFacilityAccess: vi.fn(),
     checkPartAccess: vi.fn(),
     hasPermission: vi.fn(),
+    requireAdminStepUp: vi.fn((_req: any, _res: any, next: any) => next()),
 }));
 
 vi.mock('../services/emailService', () => ({

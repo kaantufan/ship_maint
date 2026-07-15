@@ -51,6 +51,11 @@ vi.mock('@prisma/client', () => ({
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
         join: vi.fn((values: unknown[]) => values),
     },
+    AdminRole: {
+        SUPER_ADMIN: 'SUPER_ADMIN',
+        PLATFORM_ADMIN: 'PLATFORM_ADMIN',
+        PLATFORM_SUPPORT: 'PLATFORM_SUPPORT',
+    },
     LogAction: { UPDATE: 'UPDATE' },
     UserRole: {
         SUPER_ADMIN: 'SUPER_ADMIN',
