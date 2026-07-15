@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
@@ -21,7 +21,7 @@ import {
 import NerythLogo from '../../components/NerythLogo';
 import LanguageSelector from '../../components/LanguageSelector';
 import { Button } from '../../components/ui/button';
-import { createAdminTurnstileOptions } from '../../lib/turnstile';
+import AdminTurnstileWidget from '../../components/admin/AdminTurnstileWidget';
 
 type AdminLoginStage = 'credentials' | 'passkey' | 'recovery';
 
@@ -54,31 +54,7 @@ export default function AdminLogin() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [pendingChallenge, setPendingChallenge] = useState<AdminLoginChallenge | null>(null);
-    const turnstileRef = useRef<HTMLDivElement>(null);
     const [turnstileToken, setTurnstileToken] = useState('');
-
-    useEffect(() => {
-        if (!TURNSTILE_SITE_KEY) return;
-        const renderWidget = () => {
-            if (!turnstileRef.current || !window.turnstile) return;
-            window.turnstile.render(turnstileRef.current, createAdminTurnstileOptions(
-                TURNSTILE_SITE_KEY,
-                (token: string) => setTurnstileToken(token),
-                () => setTurnstileToken(''),
-                () => setTurnstileToken(''),
-            ));
-        };
-        if (window.turnstile) {
-            renderWidget();
-        } else {
-            const script = document.createElement('script');
-            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad';
-            script.async = true;
-            script.defer = true;
-            window.onTurnstileLoad = renderWidget;
-            document.head.appendChild(script);
-        }
-    }, []);
 
     const securityNotice = useMemo(() => {
         if (enforcementMode === 'required') {
@@ -93,10 +69,12 @@ export default function AdminLogin() {
         };
     }, [enforcementMode, t]);
 
-    const resetTurnstile = () => {
+    const handleTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
+    const clearTurnstileToken = useCallback(() => setTurnstileToken(''), []);
+    const resetTurnstile = useCallback(() => {
         if (window.turnstile) window.turnstile.reset();
-        setTurnstileToken('');
-    };
+        clearTurnstileToken();
+    }, [clearTurnstileToken]);
 
     const handlePasswordStep = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -303,7 +281,14 @@ export default function AdminLogin() {
                                         </button>
                                     </div>
                                 </div>
-                                {TURNSTILE_SITE_KEY && <div className="flex justify-center"><div ref={turnstileRef} /></div>}
+                                {TURNSTILE_SITE_KEY && (
+                                    <AdminTurnstileWidget
+                                        sitekey={TURNSTILE_SITE_KEY}
+                                        onToken={handleTurnstileToken}
+                                        onError={clearTurnstileToken}
+                                        onExpired={clearTurnstileToken}
+                                    />
+                                )}
                                 <div className="space-y-3">
                                     <Button type="submit" loading={loading} fullWidth aria-label={t('auth.signIn')}>
                                         {loading ? t('auth.signingIn') : t('admin.login.continueToPasskey')}
