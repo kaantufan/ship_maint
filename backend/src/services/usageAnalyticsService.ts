@@ -76,7 +76,10 @@ export async function getUsageOverview(filters: UsageFilters = {}) {
         }) : [],
     ]);
     const companyMap = new Map(companies.map((company) => [company.id, company]));
-    const userMap = new Map(users.map((user) => [user.id, user]));
+    // The grouping key is companyId + userId. Keep the same composite key for
+    // enrichment so a malformed/cross-tenant row can never borrow a user's
+    // name or email from another company.
+    const userMap = new Map(users.map((user) => [`${user.companyId}:${user.id}`, user]));
     const groupTotals = (group: any) => ({
         requests: group._sum.requestCount || 0,
         errors: group._sum.errorCount || 0,
@@ -93,7 +96,7 @@ export async function getUsageOverview(filters: UsageFilters = {}) {
             user: group.userId
                 ? filters.supportSafe
                     ? { id: group.userId, name: 'User', email: '', companyId: group.companyId }
-                    : userMap.get(group.userId) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId }
+                    : userMap.get(`${group.companyId}:${group.userId}`) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId }
                 : null,
             company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' },
             ...groupTotals(group),

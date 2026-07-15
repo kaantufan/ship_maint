@@ -14,6 +14,7 @@ import { getRedisConnection } from '../queues';
 
 const CHALLENGE_TTL_SECONDS = 5 * 60;
 const CHALLENGE_PREFIX = 'admin:webauthn:login:';
+const REGISTRATION_CHALLENGE_PREFIX = 'admin:webauthn:registration:';
 const memoryChallenges = new Map<string, { adminUserId: string; challenge: string; expiresAt: number }>();
 const memoryRegistrationChallenges = new Map<string, { adminUserId: string; sessionId: string; challenge: string; expiresAt: number }>();
 
@@ -33,6 +34,7 @@ async function storeChallenge(loginId: string, adminUserId: string, challenge: s
         await redis.set(challengeKey(loginId), JSON.stringify({ adminUserId, challenge }), 'EX', CHALLENGE_TTL_SECONDS);
         return;
     }
+    if (config.nodeEnv === 'production') throw new Error('ADMIN_WEBAUTHN_UNAVAILABLE');
     memoryChallenges.set(loginId, { adminUserId, challenge, expiresAt: Date.now() + CHALLENGE_TTL_SECONDS * 1000 });
 }
 
@@ -47,10 +49,40 @@ async function consumeChallenge(loginId: string): Promise<{ adminUserId: string;
         return raw ? JSON.parse(raw) as { adminUserId: string; challenge: string } : null;
     }
 
+    if (config.nodeEnv === 'production') return null;
+
     const entry = memoryChallenges.get(loginId);
     memoryChallenges.delete(loginId);
     if (!entry || entry.expiresAt <= Date.now()) return null;
     return { adminUserId: entry.adminUserId, challenge: entry.challenge };
+}
+
+type RegistrationChallenge = { adminUserId: string; sessionId: string; challenge: string };
+
+async function storeRegistrationChallenge(loginId: string, value: RegistrationChallenge): Promise<void> {
+    const redis = getRedisConnection();
+    if (redis) {
+        await redis.set(`${REGISTRATION_CHALLENGE_PREFIX}${loginId}`, JSON.stringify(value), 'EX', CHALLENGE_TTL_SECONDS);
+        return;
+    }
+    if (config.nodeEnv === 'production') throw new Error('ADMIN_WEBAUTHN_UNAVAILABLE');
+    memoryRegistrationChallenges.set(loginId, { ...value, expiresAt: Date.now() + CHALLENGE_TTL_SECONDS * 1000 });
+}
+
+async function consumeRegistrationChallenge(loginId: string): Promise<RegistrationChallenge | null> {
+    const redis = getRedisConnection();
+    if (redis) {
+        const key = `${REGISTRATION_CHALLENGE_PREFIX}${loginId}`;
+        const getdel = (redis as unknown as { getdel?: (key: string) => Promise<string | null> }).getdel;
+        const raw = getdel ? await getdel.call(redis, key) : await redis.get(key);
+        if (!getdel && raw) await redis.del(key);
+        return raw ? JSON.parse(raw) as RegistrationChallenge : null;
+    }
+    if (config.nodeEnv === 'production') return null;
+    const entry = memoryRegistrationChallenges.get(loginId);
+    memoryRegistrationChallenges.delete(loginId);
+    if (!entry || entry.expiresAt <= Date.now()) return null;
+    return { adminUserId: entry.adminUserId, sessionId: entry.sessionId, challenge: entry.challenge };
 }
 
 export async function createAdminAuthenticationChallenge(adminUserId: string): Promise<AdminLoginChallenge> {
@@ -148,11 +180,10 @@ export async function createAdminPasskeyRegistrationOptions(
         },
     });
     const loginId = crypto.randomUUID();
-    memoryRegistrationChallenges.set(loginId, {
+    await storeRegistrationChallenge(loginId, {
         adminUserId: admin.id,
         sessionId,
         challenge: options.challenge,
-        expiresAt: Date.now() + CHALLENGE_TTL_SECONDS * 1000,
     });
     return { loginId, options };
 }
@@ -163,9 +194,8 @@ export async function verifyAdminPasskeyRegistration(
     response: RegistrationResponseJSON,
     name: string,
 ) {
-    const challenge = memoryRegistrationChallenges.get(loginId);
-    memoryRegistrationChallenges.delete(loginId);
-    if (!challenge || challenge.expiresAt <= Date.now() || challenge.sessionId !== sessionId) {
+    const challenge = await consumeRegistrationChallenge(loginId);
+    if (!challenge || challenge.sessionId !== sessionId) {
         throw new Error('ADMIN_WEBAUTHN_REGISTRATION_CHALLENGE_INVALID');
     }
     const verification = await verifyRegistrationResponse({

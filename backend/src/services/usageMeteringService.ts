@@ -7,7 +7,9 @@ import logger from '../config/logger';
 import { evaluateUsageThresholds } from './usageAnalyticsService';
 
 const USAGE_INDEX_KEY = 'neryth:usage:v1:index';
-const USAGE_KEY_TTL_SECONDS = 2 * 60 * 60;
+// Keep a two-day replay window so a temporarily stalled flush worker does not
+// silently erase usage before it can be persisted.
+const USAGE_KEY_TTL_SECONDS = 48 * 60 * 60;
 const RESERVOIR_LIMIT = 128;
 
 export interface UsageObservation {
@@ -50,11 +52,9 @@ function normalizeRoute(req: Request): string {
     const mounted = `${(req as any).baseUrl || ''}${typeof route === 'string' ? route : ''}`;
     if (mounted && mounted !== '/') return mounted.slice(0, 180);
 
-    return (req.originalUrl || req.path || '/api/unknown')
-        .split('?')[0]
-        .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ':id')
-        .replace(/\/\d+(?=\/|$)/g, '/:id')
-        .slice(0, 180);
+    // An unmatched path may contain emails, slugs, or other user-controlled
+    // identifiers. Do not put that raw value into usage telemetry.
+    return '/api/UNMATCHED';
 }
 
 function attributionKey(observation: Pick<UsageObservation, 'facilityId' | 'userId' | 'routeTemplate' | 'method'>): string {

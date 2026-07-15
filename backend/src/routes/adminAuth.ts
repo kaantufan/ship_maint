@@ -174,16 +174,38 @@ router.post('/admin/login/recovery',
             const errors = validationResult(req);
             if (!errors.isEmpty()) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Recovery input is invalid.' } }); return; }
             const email = String(req.body.email).toLowerCase();
+            const ipAddress = requestIp(req);
+            const limit = checkAdminLoginLimit(email, ipAddress);
+            if (!limit.allowed) {
+                res.status(429).json({ success: false, error: { code: 'ADMIN_LOGIN_RATE_LIMITED', message: 'Too many login attempts.' }, retryAfterMs: limit.retryAfterMs });
+                return;
+            }
+            const turnstile = await verifyTurnstile(req.body.turnstileToken, ipAddress, 'admin-login');
+            if (!turnstile.success) {
+                recordAdminLoginFailure(email, ipAddress);
+                res.status(401).json({ success: false, error: { code: 'TURNSTILE_FAILED', message: 'Bot verification failed.' } });
+                return;
+            }
             const admin = await prisma.adminUser.findUnique({ where: { email }, include: { recoveryCodes: { where: { usedAt: null } } } });
             if (!admin || !admin.isActive || !(await bcrypt.compare(String(req.body.password), admin.passwordHash))) {
+                recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }
             const matching = await Promise.all(admin.recoveryCodes.map(async (code) => ({ code, valid: await bcrypt.compare(String(req.body.recoveryCode), code.codeHash) })));
             const candidate = matching.find((entry) => entry.valid)?.code;
-            if (!candidate) { res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_INVALID', message: 'Recovery code is invalid or already used.' } }); return; }
+            if (!candidate) {
+                recordAdminLoginFailure(email, ipAddress);
+                res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_INVALID', message: 'Recovery code is invalid or already used.' } });
+                return;
+            }
             const consumed = await prisma.adminRecoveryCode.updateMany({ where: { id: candidate.id, usedAt: null }, data: { usedAt: new Date() } });
-            if (consumed.count !== 1) { res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_REUSED', message: 'Recovery code is invalid or already used.' } }); return; }
-            const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.RECOVERY, userAgent: requestUserAgent(req), ipAddress: requestIp(req) });
+            if (consumed.count !== 1) {
+                recordAdminLoginFailure(email, ipAddress);
+                res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_REUSED', message: 'Recovery code is invalid or already used.' } });
+                return;
+            }
+            clearAdminLoginFailures(email, ipAddress);
+            const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.RECOVERY, userAgent: requestUserAgent(req), ipAddress });
             setSessionCookies(res, created.session.id, created.refreshToken);
             res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, created.session), recoveryRestricted: true, user: publicAdmin(admin) } });
         } catch (error) {
@@ -271,7 +293,7 @@ router.post('/admin/session/logout', authenticateAdmin, async (req: Request, res
     clearSessionCookies(res); res.json({ success: true, data: { loggedOut: true } });
 });
 
-router.post('/admin/session/logout-all', authenticateAdmin, async (req: Request, res: Response) => {
+router.post('/admin/session/logout-all', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
     if (req.adminUser?.id) await revokeAllAdminSessions(req.adminUser.id, 'manual_logout_all');
     clearSessionCookies(res); res.json({ success: true, data: { loggedOut: true } });
 });

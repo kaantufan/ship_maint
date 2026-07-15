@@ -30,7 +30,10 @@ export async function getAiUsageOverview(filters: AiUsageFilters = {}) {
         }) : [],
     ]);
     const companyMap = new Map(companyRows.map((row) => [row.id, row]));
-    const userMap = new Map(userRows.map((row) => [row.id, row]));
+    // Preserve the company boundary during enrichment. User IDs are globally
+    // unique today, but the composite key prevents a future join or malformed
+    // ledger row from attaching another tenant's identity to this aggregate.
+    const userMap = new Map(userRows.map((row) => [`${row.companyId}:${row.id}`, row]));
     const totalTokens = rows.reduce((sumValue, row) => sumValue + row.totalTokens, 0);
     const totalCost = rows.reduce((sumValue, row) => sumValue + Number(row.costUsd), 0);
     const successful = rows.filter((row) => row.success).length;
@@ -42,7 +45,7 @@ export async function getAiUsageOverview(filters: AiUsageFilters = {}) {
             user: group.userId
                 ? filters.supportSafe
                     ? { id: group.userId, name: 'User', email: '', companyId: group.companyId }
-                    : userMap.get(group.userId) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId }
+                    : userMap.get(`${group.companyId}:${group.userId}`) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId }
                 : null,
             company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' },
             ...sum(group),

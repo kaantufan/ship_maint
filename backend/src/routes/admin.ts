@@ -692,7 +692,7 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
 );
 
 // Verify domain DNS
-router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: Response) => {
+router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
@@ -772,7 +772,7 @@ router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: R
 });
 
 // Delete domain
-router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Response) => {
+router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
@@ -1021,6 +1021,8 @@ router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAd
 
 // PATCH /admin/users/:id — update role / isActive / name (SUPER_ADMIN only)
 router.patch('/users/:id',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     body('role').optional().isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
     body('isActive').optional().isBoolean(),
@@ -1078,6 +1080,8 @@ router.patch('/users/:id',
 
 // POST /admin/users/:id/reset-password — generate new password (SUPER_ADMIN only)
 router.post('/users/:id/reset-password',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     body('newPassword').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/),
     async (req: Request, res: Response) => {
@@ -1113,6 +1117,8 @@ router.post('/users/:id/reset-password',
 
 // DELETE /admin/users/:id — hard delete (SUPER_ADMIN only, cannot delete self)
 router.delete('/users/:id',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     async (req: Request, res: Response) => {
         if (!requireSuperAdmin(req, res)) return;

@@ -6,12 +6,16 @@ const {
     mockChunkText,
     mockGenerateEmbedding,
     mockGetSignedUrl,
+    mockAssertAiQuotaAvailable,
+    mockLogAiCost,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockExtractText: vi.fn().mockResolvedValue('canonical document text'),
     mockChunkText: vi.fn().mockReturnValue(['canonical chunk']),
     mockGenerateEmbedding: vi.fn().mockResolvedValue([0.1, 0.2]),
     mockGetSignedUrl: vi.fn().mockResolvedValue('https://storage.example/signed'),
+    mockAssertAiQuotaAvailable: vi.fn().mockResolvedValue(null),
+    mockLogAiCost: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('bullmq', () => ({
@@ -30,6 +34,21 @@ vi.mock('../services/ai/documentProcessor', () => ({
 }));
 vi.mock('../services/ai/embeddingService', () => ({
     generateEmbedding: mockGenerateEmbedding,
+}));
+vi.mock('../services/ai/quotaService', () => ({
+    assertAiQuotaAvailable: mockAssertAiQuotaAvailable,
+}));
+vi.mock('../services/ai/costTracker', () => ({
+    estimateCost: vi.fn().mockReturnValue(0.001),
+    logAiCost: mockLogAiCost,
+}));
+vi.mock('../config/aiConfig', () => ({
+    getModelInfo: vi.fn().mockReturnValue({
+        provider: 'openai',
+        embeddingModel: 'text-embedding-3-small',
+        chatModel: 'gpt-4o-mini',
+        dimensions: 1536,
+    }),
 }));
 vi.mock('../services/storageService', () => ({
     getStorageService: () => ({ getSignedUrl: mockGetSignedUrl }),
@@ -98,6 +117,8 @@ describe('document worker facility containment', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockAssertAiQuotaAvailable.mockResolvedValue(null);
+        mockLogAiCost.mockResolvedValue(undefined);
         db = database();
         mockGetTenantPrisma.mockReturnValue(db);
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -121,6 +142,31 @@ describe('document worker facility containment', () => {
         const insertArgs = db.$executeRaw.mock.calls[1];
         expect(insertArgs).toContain('facility-a');
         expect(insertArgs).not.toContain('facility-forged');
+    });
+
+    it('reserves and records embedding usage for the queued job actor', async () => {
+        const release = vi.fn().mockResolvedValue(undefined);
+        mockAssertAiQuotaAvailable.mockResolvedValue({ release });
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+
+        await processDocumentJob(job());
+
+        expect(mockAssertAiQuotaAvailable).toHaveBeenCalledWith(
+            'company-1',
+            'user-1',
+            expect.any(Number),
+            0.001,
+        );
+        expect(mockLogAiCost).toHaveBeenCalledWith(expect.objectContaining({
+            companyId: 'company-1',
+            facilityId: 'facility-a',
+            userId: 'user-1',
+            operation: 'embedding',
+            provider: 'openai',
+            model: 'text-embedding-3-small',
+            success: true,
+        }));
+        expect(release).toHaveBeenCalledOnce();
     });
 
     it('re-resolves the facility after slow embedding work before the atomic write', async () => {

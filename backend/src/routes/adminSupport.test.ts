@@ -1,0 +1,162 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockReq, createMockRes } from '../__tests__/helpers';
+
+const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
+    const mockPrisma = {
+        supportThread: {
+            findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        supportMessage: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        adminUser: { findFirst: vi.fn().mockResolvedValue(null) },
+    };
+    const mockTenantDb = {
+        supportMessage: {
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+            create: vi.fn().mockResolvedValue({ id: 'message-1' }),
+        },
+        supportThread: { update: vi.fn().mockResolvedValue({ id: 'thread-1' }) },
+        notification: { create: vi.fn().mockResolvedValue({ id: 'notification-1' }) },
+        $transaction: vi.fn().mockResolvedValue([
+            { id: 'message-1' },
+            { id: 'thread-1' },
+            { id: 'notification-1' },
+        ]),
+    };
+    return { mockPrisma, mockTenantDb, mockGetTenantPrisma: vi.fn(() => mockTenantDb) };
+});
+
+vi.mock('../config/database', () => ({ prisma: mockPrisma }));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
+vi.mock('../middleware/adminAuthorization', () => ({
+    requireAdminPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+    requireAdminStepUp: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
+import router from './adminSupport';
+
+function getHandler(method: string, path: string): Function {
+    const layer = (router as any).stack.find((entry: any) =>
+        entry.route?.path === path && entry.route?.methods[method],
+    );
+    if (!layer) throw new Error(`No route found for ${method.toUpperCase()} ${path}`);
+    const handlers = layer.route.stack.map((entry: any) => entry.handle);
+    return handlers[handlers.length - 1];
+}
+
+function admin(role: 'PLATFORM_SUPPORT' | 'PLATFORM_ADMIN' = 'PLATFORM_SUPPORT') {
+    return { id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role };
+}
+
+describe('admin support authorization and tenant writes', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockPrisma.supportThread.findMany.mockResolvedValue([]);
+        mockPrisma.supportThread.findFirst.mockResolvedValue(null);
+        mockPrisma.adminUser.findFirst.mockResolvedValue(null);
+        mockTenantDb.$transaction.mockResolvedValue([
+            { id: 'message-1' },
+            { id: 'thread-1' },
+            { id: 'notification-1' },
+        ]);
+    });
+
+    it('limits PLATFORM_SUPPORT thread lists to the assigned admin', async () => {
+        const handler = getHandler('get', '/threads');
+        const req = createMockReq({ adminUser: admin(), query: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(mockPrisma.supportThread.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { assignedAdminId: 'admin-1', companyId: undefined, status: undefined },
+        }));
+    });
+
+    it('does not reveal an unassigned thread to PLATFORM_SUPPORT', async () => {
+        const handler = getHandler('get', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin(),
+            params: { id: 'thread-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('SUPPORT_THREAD_NOT_FOUND');
+        expect(mockGetTenantPrisma).not.toHaveBeenCalled();
+    });
+
+    it('lets a platform admin read any thread without exposing an assignment filter', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1',
+            companyId: 'company-1',
+            createdByUserId: 'user-1',
+            company: { id: 'company-1', name: 'Company' },
+            createdByUser: { id: 'user-1', name: 'User', email: 'user@example.invalid' },
+            messages: [],
+        });
+        const handler = getHandler('get', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin('PLATFORM_ADMIN'),
+            params: { id: 'thread-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(mockPrisma.supportThread.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'thread-1' },
+        }));
+        expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
+        expect(mockTenantDb.supportMessage.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { threadId: 'thread-1', senderAdminId: null, readAt: null },
+        }));
+    });
+
+    it('writes replies and notifications through the resolved tenant client', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1',
+            companyId: 'company-1',
+            createdByUserId: 'user-1',
+            status: 'OPEN',
+        });
+        const handler = getHandler('post', '/threads/:id/reply');
+        const req = createMockReq({
+            adminUser: admin(),
+            params: { id: 'thread-1' },
+            body: { body: 'We are investigating this.' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
+        expect(mockTenantDb.supportMessage.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ companyId: 'company-1', threadId: 'thread-1', senderAdminId: 'admin-1' }),
+        }));
+        expect(mockTenantDb.notification.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+        }));
+        expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(201);
+    });
+
+    it('does not let PLATFORM_SUPPORT change thread assignment', async () => {
+        const handler = getHandler('patch', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin(),
+            params: { id: 'thread-1' },
+            body: { assignedAdminId: 'admin-2' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
+        expect(mockPrisma.supportThread.findFirst).not.toHaveBeenCalled();
+        expect(mockGetTenantPrisma).not.toHaveBeenCalled();
+    });
+});

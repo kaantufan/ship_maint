@@ -468,7 +468,8 @@ export async function getActivityLogs(
     userId?: string,
     action?: string,
     startDate?: Date,
-    endDate?: Date
+    endDate?: Date,
+    options: { supportSafe?: boolean } = {},
 ): Promise<ActivityLogsData> {
     const where: any = {};
 
@@ -504,17 +505,23 @@ export async function getActivityLogs(
         prisma.activityLog.count({ where })
     ]);
 
+    const supportSafe = options.supportSafe === true;
+
     return {
         logs: logs.map(log => ({
             id: log.id,
             action: log.action,
             entityType: log.entityType,
             entityId: log.entityId,
-            description: log.description,
-            metadata: log.metadata,
-            ipAddress: log.ipAddress,
+            description: supportSafe ? 'Activity recorded' : log.description,
+            metadata: supportSafe ? null : log.metadata,
+            ipAddress: supportSafe ? null : log.ipAddress,
             createdAt: log.createdAt,
-            user: log.user,
+            user: log.user
+                ? supportSafe
+                    ? { id: log.user.id, name: 'User', email: '' }
+                    : log.user
+                : null,
             company: log.company
         })),
         totalCount

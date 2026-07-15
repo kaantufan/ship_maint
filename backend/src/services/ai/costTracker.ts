@@ -34,7 +34,9 @@ const ANTHROPIC_PRICING: Record<string, ModelPricing> = {
     'claude-3-opus-20240229': { inputPer1K: 0.015, outputPer1K: 0.075 },
 };
 
-// Ollama is self-hosted → $0 external cost (electricity/GPU ignored here)
+// Ollama pricing is intentionally explicit. A self-hosted provider may have
+// zero external spend, but an unknown model must still fail closed for cost
+// quotas instead of silently becoming an unmetered path.
 const OLLAMA_PRICING: Record<string, ModelPricing> = {};
 
 /**
@@ -76,7 +78,7 @@ export function estimateCost(
             break;
     }
 
-    if (!pricing) return provider === 'ollama' ? 0 : null;
+    if (!pricing) return null;
 
     const inputCost = (inputTokens / 1000) * pricing.inputPer1K;
     const outputCost = (outputTokens / 1000) * pricing.outputPer1K;
@@ -128,7 +130,10 @@ export async function logAiCost(input: LogAiCostInput): Promise<void> {
                 costUsd,
                 durationMs: input.durationMs ?? null,
                 success: input.success ?? true,
-                errorMessage: input.errorMessage ?? null,
+                // Provider errors can contain prompts, document fragments, or
+                // upstream request details. Keep the ledger operationally
+                // useful without persisting raw provider text.
+                errorMessage: input.success === false ? 'AI provider request failed' : null,
             },
         });
     } catch (error) {

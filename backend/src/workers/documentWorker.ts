@@ -5,6 +5,9 @@ import { queueConnection, DocumentJobData, QUEUE_NAMES } from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { extractText, chunkText } from '../services/ai/documentProcessor';
 import { generateEmbedding } from '../services/ai/embeddingService';
+import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
+import { estimateCost, logAiCost } from '../services/ai/costTracker';
+import { getModelInfo } from '../config/aiConfig';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
@@ -120,6 +123,7 @@ async function lockDocumentParents(
 async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentProcessingResult> {
     const startTime = Date.now();
     const { documentId, companyId } = job.data;
+    let quotaReservation: AiQuotaReservation | null = null;
 
     logger.info('Starting document processing', {
         jobId: job.id,
@@ -211,6 +215,19 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             documentId,
             chunkCount: chunks.length,
         });
+
+        // The worker is the execution authority for async embeddings. Reserve
+        // quota immediately before the first provider call so queued jobs,
+        // retries, and jobs created outside the HTTP route cannot bypass the
+        // same hard-stop policy as chat and streaming requests.
+        const embeddingTokens = chunks.reduce((total, chunk) => total + Math.max(1, Math.ceil(chunk.length / 4)), 0);
+        const modelInfo = getModelInfo();
+        quotaReservation = await assertAiQuotaAvailable(
+            companyId,
+            job.data.uploadedById,
+            embeddingTokens,
+            estimateCost(modelInfo.provider, modelInfo.embeddingModel, embeddingTokens, 0),
+        );
 
         // Generate every external embedding before opening the final DB
         // transaction. A partial provider failure leaves the prior index intact.
@@ -337,6 +354,19 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         });
         const embeddingsCreated = preparedEmbeddings.length;
 
+        await logAiCost({
+            companyId,
+            facilityId: committedFacilityId,
+            userId: job.data.uploadedById,
+            provider: modelInfo.provider,
+            model: modelInfo.embeddingModel,
+            operation: 'embedding',
+            inputTokens: embeddingTokens,
+            outputTokens: 0,
+            durationMs: Date.now() - startTime,
+            success: true,
+        });
+
         // Update progress to complete
         await job.updateProgress(100);
 
@@ -370,6 +400,8 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         });
 
         throw error; // Re-throw for BullMQ retry handling
+    } finally {
+        await quotaReservation?.release();
     }
 }
 

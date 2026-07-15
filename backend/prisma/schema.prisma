@@ -55,6 +55,7 @@ model AdminUser {
   webauthnCredentials AdminWebAuthnCredential[]
   recoveryCodes       AdminRecoveryCode[]
   sessions            AdminSession[]
+  assignedSupportThreads SupportThread[] @relation("SupportThreadAssignment")
 
   @@map("admin_users")
 }
@@ -2289,6 +2290,7 @@ model SupportThread {
   id                 String              @id @default(uuid())
   companyId          String
   createdByUserId    String
+  assignedAdminId    String?
   subject            String
   status             SupportThreadStatus @default(OPEN)
   lastMessageAt      DateTime            @default(now())
@@ -2297,10 +2299,12 @@ model SupportThread {
 
   company       Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   createdByUser User    @relation("SupportThreadCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  assignedAdmin AdminUser? @relation("SupportThreadAssignment", fields: [assignedAdminId], references: [id], onDelete: SetNull)
   messages      SupportMessage[]
 
   @@index([companyId, status, lastMessageAt])
   @@index([companyId, createdByUserId, lastMessageAt])
+  @@index([assignedAdminId, status, lastMessageAt])
   @@map("support_threads")
 }
 
