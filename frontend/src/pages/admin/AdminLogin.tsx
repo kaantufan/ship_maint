@@ -21,6 +21,7 @@ import {
 import NerythLogo from '../../components/NerythLogo';
 import LanguageSelector from '../../components/LanguageSelector';
 import { Button } from '../../components/ui/button';
+import { createAdminTurnstileOptions } from '../../lib/turnstile';
 
 type AdminLoginStage = 'credentials' | 'passkey' | 'recovery';
 
@@ -60,13 +61,12 @@ export default function AdminLogin() {
         if (!TURNSTILE_SITE_KEY) return;
         const renderWidget = () => {
             if (!turnstileRef.current || !window.turnstile) return;
-            window.turnstile.render(turnstileRef.current, {
-                sitekey: TURNSTILE_SITE_KEY,
-                theme: 'light',
-                callback: (token: string) => setTurnstileToken(token),
-                'error-callback': () => setTurnstileToken(''),
-                'expired-callback': () => setTurnstileToken(''),
-            });
+            window.turnstile.render(turnstileRef.current, createAdminTurnstileOptions(
+                TURNSTILE_SITE_KEY,
+                (token: string) => setTurnstileToken(token),
+                () => setTurnstileToken(''),
+                () => setTurnstileToken(''),
+            ));
         };
         if (window.turnstile) {
             renderWidget();
