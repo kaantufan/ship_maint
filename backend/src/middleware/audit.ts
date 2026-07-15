@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import { LogAction, Prisma } from '@prisma/client';
 import logger from '../config/logger';
+import { redactSafeMetadata, setActivityContext, writeActivityEvent } from '../services/activityEventService';
 
 /**
  * Audit logging utility.
@@ -30,7 +31,7 @@ export const logActivity = async (
                 entityType,
                 entityId,
                 description,
-                metadata: metadata || undefined,
+                metadata: redactSafeMetadata(metadata),
                 companyId: companyId || '',
                 ipAddress: ipAddress || undefined
             }
@@ -70,29 +71,28 @@ export const auditMiddleware = (
         res.json = (body: any) => {
             // Log only successful mutations
             if (res.statusCode >= 200 && res.statusCode < 300 && req.user) {
-                const action = req.method === 'POST' ? LogAction.CREATE
-                    : req.method === 'DELETE' ? LogAction.DELETE
-                    : LogAction.UPDATE;
-
                 const clientIp = getClientIp(req);
 
                 setImmediate(() => {
-                    logActivity(
-                        req.user!.id,
-                        action,
-                        req.baseUrl + req.path,
-                        req.params.id || null,
-                        `${req.method} ${req.originalUrl}`,
-                        {
+                    const existingContext = req.activityContext;
+                    setActivityContext(req, {
+                        ...(existingContext || {
+                            eventCode: 'GENERIC_MUTATION',
+                            category: 'SYSTEM',
+                            entityType: 'Mutation',
+                        }),
+                        safeMetadata: {
+                            ...(existingContext?.safeMetadata && typeof existingContext.safeMetadata === 'object'
+                                ? existingContext.safeMetadata
+                                : {}),
                             statusCode: res.statusCode,
                             ip: clientIp,
                             isGodSession: req.isGodSession || false,
-                            godAdminId: req.godAdminId || undefined
+                            godAdminId: req.godAdminId || undefined,
                         },
-                        req.user!.companyId,
-                        clientIp,
-                        req.user!.name
-                    ).catch((err) => logger.warn('Audit log write failed', { error: err?.message }));
+                    });
+
+                    writeActivityEvent(req, 'SUCCESS').catch((err) => logger.warn('Audit log write failed', { error: err?.message }));
                 });
             }
 

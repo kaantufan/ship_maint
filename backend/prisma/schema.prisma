@@ -1691,6 +1691,12 @@ model ActivityLog {
   description String
   metadata    Json?
   ipAddress   String?
+  eventCode   String?
+  category    String?
+  entityLabel String?
+  facilityId  String?
+  requestId   String?
+  outcome     String?
   createdAt   DateTime  @default(now())
 
   userId           String?
@@ -1702,6 +1708,10 @@ model ActivityLog {
 
   @@index([companyId])
   @@index([userId])
+  @@index([companyId, createdAt])
+  @@index([companyId, userId, createdAt])
+  @@index([companyId, eventCode, createdAt])
+  @@index([facilityId, createdAt])
   @@map("activity_logs")
 }
 

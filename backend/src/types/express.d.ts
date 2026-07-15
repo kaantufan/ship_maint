@@ -1,5 +1,7 @@
 export {};
 
+import type { ActivityContext } from '../services/activityEventService';
+
 declare global {
     namespace Express {
         interface Request {
@@ -7,6 +9,7 @@ declare global {
             adminAuthLevel?: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
             adminStepUpAt?: Date;
             requestId?: string;
+            activityContext?: ActivityContext;
         }
     }
 }
