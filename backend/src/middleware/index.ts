@@ -8,4 +8,5 @@ export { sanitizeInput, enforceJsonContentType, validatePayloadStructure } from 
 export { requireRole } from './requireRole';
 export { checkFacilityFeature } from './checkFacilityFeature';
 export { facilityResolver } from './facilityResolver';
+export { requireAdminPermission, requireAdminStepUp as requireFreshAdminStepUp } from './adminAuthorization';
 export * from './validators';

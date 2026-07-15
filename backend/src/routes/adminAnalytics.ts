@@ -9,6 +9,7 @@ import { query, param, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { authenticateAdmin } from '../middleware/auth';
+import { requireAdminPermission } from '../middleware/adminAuthorization';
 import { PeriodType } from '../types/analytics';
 import {
     getOverviewStats,
@@ -85,7 +86,7 @@ function handleValidationErrors(req: Request, res: Response): boolean {
 // 1. GET /api/admin/analytics/overview
 // ============================================
 
-router.get('/overview',
+router.get('/overview', requireAdminPermission('usage.read'),
     authenticateAdmin,
     async (req: Request, res: Response) => {
         try {
@@ -117,7 +118,7 @@ router.get('/overview',
 // 2. GET /api/admin/analytics/users
 // ============================================
 
-router.get('/users',
+router.get('/users', requireAdminPermission('usage.read'),
     authenticateAdmin,
     query('period')
         .optional()
@@ -290,7 +291,7 @@ router.get('/feedback',
 // 6. GET /api/admin/analytics/activity-logs
 // ============================================
 
-router.get('/activity-logs',
+router.get('/activity-logs', requireAdminPermission('activity.read'),
     authenticateAdmin,
     query('limit')
         .optional()
@@ -403,7 +404,7 @@ router.get('/companies/:id/users',
 // ============================================
 // AI USAGE ANALYTICS — token + cost breakdown
 // ============================================
-router.get('/ai-usage',
+router.get('/ai-usage', requireAdminPermission('aiUsage.read'),
     authenticateAdmin,
     async (req: Request, res: Response) => {
     try {

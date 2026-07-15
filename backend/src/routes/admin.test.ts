@@ -83,7 +83,9 @@ vi.mock('../middleware/auth', () => ({
     authenticateAdmin: (req: any, _res: any, next: any) => next()}));
 
 vi.mock('../middleware', () => ({
-    authenticateAdmin: (req: any, _res: any, next: any) => next()}));
+    authenticateAdmin: (req: any, _res: any, next: any) => next(),
+    requireAdminPermission: () => (_req: any, _res: any, next: any) => next(),
+    requireFreshAdminStepUp: () => (_req: any, _res: any, next: any) => next()}));
 
 // ============================================
 // Import the router under test

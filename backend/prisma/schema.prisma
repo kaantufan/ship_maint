@@ -161,14 +161,20 @@ model LoginAttempt {
 
 // Platform seviyesi audit log
 model AdminAuditLog {
-  id              String   @id @default(uuid())
+  id              String          @id @default(uuid())
   action          String // TENANT_CREATE, TENANT_SUSPEND, DOMAIN_VERIFY, IMPERSONATE, etc.
   targetCompanyId String?
   targetUserId    String?
   description     String
   metadata        Json?
+  requestId       String?
+  sessionId       String?
+  userAgent       String?
+  authLevel       AdminAuthLevel?
+  result          String?
+  beforeAfter     Json?
   ipAddress       String?
-  createdAt       DateTime @default(now())
+  createdAt       DateTime        @default(now())
 
   adminUserId String
   adminUser   AdminUser @relation(fields: [adminUserId], references: [id])
@@ -176,6 +182,8 @@ model AdminAuditLog {
   @@index([adminUserId])
   @@index([targetCompanyId])
   @@index([createdAt])
+  @@index([sessionId, createdAt])
+  @@index([targetCompanyId, createdAt])
   @@map("admin_audit_logs")
 }
 
