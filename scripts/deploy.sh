@@ -10,6 +10,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+# shellcheck source=scripts/lib/deploy-rollback.sh
+source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 SKIP_BACKUP=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
@@ -20,14 +22,41 @@ APP_REPLACEMENT_ATTEMPTED=false
 DEPLOY_COMMITTED=false
 BACKEND_IMAGE_ID=""
 BACKEND_IMAGE_REF=""
+BACKEND_ROLLBACK_IMAGE_REF=""
 WORKER_IMAGE_ID=""
 WORKER_IMAGE_REF=""
+WORKER_ROLLBACK_IMAGE_REF=""
 FRONTEND_IMAGE_ID=""
 FRONTEND_IMAGE_REF=""
+FRONTEND_ROLLBACK_IMAGE_REF=""
+ROLLBACK_TAG_SHA=""
+ROLLBACK_COMPOSE_OVERRIDE=""
+ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
 RUNNING_RELEASE_SHA="unknown"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 DEPLOYED_SHA_FILE="${STATE_DIR}/deployed-sha"
 CLOUDFLARE_AUTH_FILE=""
+
+cleanup_rollback_compose_override() {
+    if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
+        rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE_STAGING"
+        ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
+    fi
+    if [ -n "$ROLLBACK_COMPOSE_OVERRIDE" ]; then
+        rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE"
+        ROLLBACK_COMPOSE_OVERRIDE=""
+    fi
+}
+
+cleanup_deploy_temp_files() {
+    if [ -n "$CLOUDFLARE_AUTH_FILE" ]; then
+        rm -f -- "$CLOUDFLARE_AUTH_FILE"
+        CLOUDFLARE_AUTH_FILE=""
+    fi
+    cleanup_rollback_compose_override
+}
+
+trap cleanup_deploy_temp_files EXIT
 
 usage() {
     sed -n '2,7p' "$0" | sed 's/^# //'
@@ -70,15 +99,6 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-restore_image_ref() {
-    local image_id="$1"
-    local image_ref="$2"
-
-    if [ -n "$image_id" ] && [ -n "$image_ref" ]; then
-        docker image tag "$image_id" "$image_ref"
-    fi
-}
-
 current_service_image() {
     local service="$1"
     local container_id
@@ -86,6 +106,40 @@ current_service_image() {
     container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
     [ -n "$container_id" ] || return 1
     docker inspect --format '{{.Image}}' "$container_id"
+}
+
+verify_image_ref_id() {
+    local image_ref="$1"
+    local expected_id="$2"
+    local actual_id
+
+    actual_id="$(docker image inspect --format '{{.Id}}' "$image_ref" 2>/dev/null)" || return 1
+    [ "$actual_id" = "$expected_id" ]
+}
+
+prepare_rollback_compose_override() {
+    ROLLBACK_COMPOSE_OVERRIDE="${STATE_DIR}/rollback-compose-${ROLLBACK_TAG_SHA}-$$.json"
+    ROLLBACK_COMPOSE_OVERRIDE_STAGING="${ROLLBACK_COMPOSE_OVERRIDE}.tmp"
+
+    if ! (
+        umask 077
+        set -o noclobber
+        : > "$ROLLBACK_COMPOSE_OVERRIDE"
+    ) || ! chmod 600 "$ROLLBACK_COMPOSE_OVERRIDE"; then
+        echo "Could not create the owner-only rollback Compose override path." >&2
+        cleanup_rollback_compose_override
+        return 1
+    fi
+
+    if ! write_rollback_compose_override \
+        "$ROLLBACK_COMPOSE_OVERRIDE" \
+        "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" \
+        "$BACKEND_ROLLBACK_IMAGE_REF" \
+        "$WORKER_ROLLBACK_IMAGE_REF" \
+        "$FRONTEND_ROLLBACK_IMAGE_REF"; then
+        cleanup_rollback_compose_override
+        return 1
+    fi
 }
 
 wait_for_health() {
@@ -254,6 +308,11 @@ reconcile_cron() {
     fi
 }
 
+prune_unused_build_cache() {
+    echo "🧹 Pruning all unused BuildKit cache..."
+    docker builder prune --all --force
+}
+
 prune_old_rollback_images() {
     local image_ref
 
@@ -271,14 +330,13 @@ prune_old_rollback_images() {
         esac
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^neryth-rollback-' || true)
 
-    docker image prune --force --filter "until=168h" >/dev/null 2>&1 || \
-        echo "⚠️  Old untagged image cleanup failed; deployment remains healthy."
+    docker image prune --force >/dev/null 2>&1 || \
+        echo "⚠️  Untagged image cleanup failed; deployment remains healthy."
 }
 
 deployment_failed() {
     local exit_code="${1:-1}"
     local marker_sha=""
-    local restore_failed=false
     local backend_rollback_id
     local worker_rollback_id
     local frontend_rollback_id
@@ -303,16 +361,13 @@ deployment_failed() {
     echo "   Attempted commit: ${NEW_SHA}"
 
     if [ "$IMAGES_SNAPSHOTTED" = true ]; then
-        echo "↩️  Restoring pre-deploy image references..."
-        restore_image_ref "$BACKEND_IMAGE_ID" "$BACKEND_IMAGE_REF" || restore_failed=true
-        restore_image_ref "$WORKER_IMAGE_ID" "$WORKER_IMAGE_REF" || restore_failed=true
-        restore_image_ref "$FRONTEND_IMAGE_ID" "$FRONTEND_IMAGE_REF" || restore_failed=true
-
-        if [ "$restore_failed" = true ]; then
-            echo "❌ CRITICAL: one or more pre-deploy image references could not be restored."
-        elif [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
-            echo "↩️  Recreating application services from the pre-deploy images..."
-            if WORKER_READINESS_REQUIRED=false docker compose -f "$COMPOSE_FILE" up -d --force-recreate --no-build backend worker frontend; then
+        if [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
+            echo "↩️  Recreating application services from immutable pre-deploy image tags..."
+            if ! prepare_rollback_compose_override; then
+                echo "❌ CRITICAL: rollback Compose override could not be created."
+            elif WORKER_READINESS_REQUIRED=false docker compose \
+                -f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE" \
+                up -d --no-build --force-recreate backend worker frontend; then
                 backend_rollback_id="$(current_service_image backend || true)"
                 worker_rollback_id="$(current_service_image worker || true)"
                 frontend_rollback_id="$(current_service_image frontend || true)"
@@ -328,6 +383,7 @@ deployment_failed() {
             else
                 echo "❌ Automatic application image rollback failed."
             fi
+            cleanup_rollback_compose_override
         fi
     fi
 
@@ -412,6 +468,7 @@ fi
 
 OLD_SHA="$(git rev-parse HEAD)"
 mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
 
 if [ -f "$DEPLOYED_SHA_FILE" ]; then
     RUNNING_RELEASE_SHA="$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE" | tr '[:upper:]' '[:lower:]')"
@@ -509,20 +566,28 @@ FRONTEND_IMAGE_ID="${FRONTEND_SNAPSHOT%%|*}"
 FRONTEND_IMAGE_REF="${FRONTEND_SNAPSHOT#*|}"
 ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"
 ROLLBACK_TAG_SHA="${ROLLBACK_TAG_SHA:0:12}"
-docker image tag "$BACKEND_IMAGE_ID" "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
-docker image tag "$WORKER_IMAGE_ID" "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
-docker image tag "$FRONTEND_IMAGE_ID" "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
+BACKEND_ROLLBACK_IMAGE_REF="neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
+WORKER_ROLLBACK_IMAGE_REF="neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
+FRONTEND_ROLLBACK_IMAGE_REF="neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
+docker image tag "$BACKEND_IMAGE_ID" "$BACKEND_ROLLBACK_IMAGE_REF"
+docker image tag "$WORKER_IMAGE_ID" "$WORKER_ROLLBACK_IMAGE_REF"
+docker image tag "$FRONTEND_IMAGE_ID" "$FRONTEND_ROLLBACK_IMAGE_REF"
+if ! verify_image_ref_id "$BACKEND_ROLLBACK_IMAGE_REF" "$BACKEND_IMAGE_ID" || \
+   ! verify_image_ref_id "$WORKER_ROLLBACK_IMAGE_REF" "$WORKER_IMAGE_ID" || \
+   ! verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID"; then
+    echo "❌ Immutable rollback tags do not match the running service image IDs."
+    false
+fi
 IMAGES_SNAPSHOTTED=true
 
-# Avoid a no-cache build exhausting the host. Only stale, unused BuildKit cache
-# is pruned; running images and named volumes are untouched.
-MIN_FREE_DISK_GB="${DEPLOY_MIN_FREE_GB:-10}"
+# Avoid a no-cache build exhausting the host. All unused BuildKit cache is
+# pruned; running images, rollback tags, and named volumes are untouched.
+MIN_FREE_DISK_GB="${DEPLOY_MIN_FREE_GB:-20}"
 if [[ ! "$MIN_FREE_DISK_GB" =~ ^[0-9]+$ ]] || [ "$MIN_FREE_DISK_GB" -lt 1 ]; then
     echo "❌ DEPLOY_MIN_FREE_GB must be a positive integer."
     false
 fi
-echo "🧹 Pruning unused BuildKit cache older than 7 days..."
-docker builder prune --force --filter "until=168h"
+prune_unused_build_cache
 AVAILABLE_KB="$(df -Pk "$PROJECT_DIR" | awk 'NR==2 {print $4}')"
 REQUIRED_KB=$((MIN_FREE_DISK_GB * 1024 * 1024))
 if [ "$AVAILABLE_KB" -lt "$REQUIRED_KB" ]; then
@@ -579,6 +644,7 @@ fi
 
 # The new release is now the durable runtime state. Keep exactly one complete
 # rollback image set and discard older tags so disk usage cannot grow forever.
+prune_unused_build_cache
 prune_old_rollback_images
 printf '%s\n' "$NEW_SHA" > "${DEPLOYED_SHA_FILE}.tmp"
 mv "${DEPLOYED_SHA_FILE}.tmp" "$DEPLOYED_SHA_FILE"

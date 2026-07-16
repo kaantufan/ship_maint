@@ -262,15 +262,39 @@ git commit -m "fix(ops): bound local backup retention"
 
 **Interfaces:**
 - Consumes: Task 1 and Task 2 commits.
-- Produces: a reviewed, exact-SHA deploy candidate.
+- Produces: a reviewed bootstrap SHA that activates the hardened deploy runner, followed by a reviewed final SHA that changes the production image topology.
 
 - [ ] **Step 1: Run the full relevant gate**
 
+Resolve both release commits from the clean Task 1 branch while its tip is final B. B must remain the direct child of bootstrap A:
+
+```bash
+set -Eeuo pipefail
+BOOTSTRAP_SHA="$(git rev-parse HEAD^)"
+FINAL_SHA="$(git rev-parse HEAD)"
+test -z "$(git status --porcelain)"
+test "$(git rev-parse "${FINAL_SHA}^")" = "$BOOTSTRAP_SHA"
+git merge-base --is-ancestor "$BOOTSTRAP_SHA" "$FINAL_SHA"
+test "$(git rev-list --count "${BOOTSTRAP_SHA}..${FINAL_SHA}")" -eq 1
+```
+
+Run the deploy/rollback gates from a clean checkout of `$BOOTSTRAP_SHA`, before the shared-image Compose change exists:
+
+```bash
+node --test scripts/deploy-rollback.test.cjs
+bash -n scripts/deploy.sh scripts/lib/deploy-rollback.sh
+npm run check:ops-security
+git diff --check "${BOOTSTRAP_SHA}^..${BOOTSTRAP_SHA}"
+```
+
+Then return to the Task 1 branch at `$FINAL_SHA` and run the final release gates with the shared-image contracts active:
+
 ```bash
 npm run check:ops-security
+node --test scripts/deploy-rollback.test.cjs
 node --test scripts/backup-retention.test.cjs
-bash -n scripts/deploy.sh scripts/backup.sh scripts/lib/backup-retention.sh scripts/monitor.sh
-git diff --check HEAD~2..HEAD
+bash -n scripts/deploy.sh scripts/backup.sh scripts/lib/deploy-rollback.sh scripts/lib/backup-retention.sh scripts/monitor.sh
+git diff --check "${BOOTSTRAP_SHA}..${FINAL_SHA}"
 ```
 
 - [ ] **Step 2: Review failure and rollback paths**
@@ -281,9 +305,75 @@ Confirm from the final diff that active images, named volumes, the current rollb
 
 Run a production Compose build in the clean release environment. Confirm backend and worker resolve to the same image ID, backend/worker start healthy, migration tooling remains readable as the `node` user, and the backend image no longer contains the 607 MB recursive ownership layer.
 
-- [ ] **Step 4: Push and exact-SHA deploy**
+- [ ] **Step 4: Push and deploy the two exact SHAs in order**
 
-Push `codex/server-disk-retention-hardening`, deploy that immutable SHA with `scripts/deploy.sh --branch codex/server-disk-retention-hardening --expected-sha <full-sha>`, and run `scripts/monitor.sh`.
+Run this block from the clean Task 1 branch while its local tip is final B. The first push deliberately advances the remote release branch only to bootstrap A. The server then checks out that exact remote ref before starting `scripts/deploy.sh`, so the bootstrap transition executes A's hardened runner while retaining the existing two-image Compose topology.
+
+```bash
+set -Eeuo pipefail
+
+RELEASE_BRANCH="codex/server-disk-retention-hardening"
+BOOTSTRAP_SHA="$(git rev-parse HEAD^)"
+FINAL_SHA="$(git rev-parse HEAD)"
+
+test -z "$(git status --porcelain)"
+test "$(git rev-parse "${BOOTSTRAP_SHA}^{commit}")" = "$BOOTSTRAP_SHA"
+test "$(git rev-parse "${FINAL_SHA}^{commit}")" = "$FINAL_SHA"
+test "$(git rev-parse "${FINAL_SHA}^")" = "$BOOTSTRAP_SHA"
+git merge-base --is-ancestor "$BOOTSTRAP_SHA" "$FINAL_SHA"
+test "$(git rev-list --count "${BOOTSTRAP_SHA}..${FINAL_SHA}")" -eq 1
+
+# Phase 1: the remote branch must point to A, not B, while A is deployed.
+git push origin "${BOOTSTRAP_SHA}:refs/heads/${RELEASE_BRANCH}"
+REMOTE_SHA="$(git ls-remote --heads origin "refs/heads/${RELEASE_BRANCH}" | awk '{print $1}')"
+test "$REMOTE_SHA" = "$BOOTSTRAP_SHA"
+
+ssh neryth bash -s -- "$RELEASE_BRANCH" "$BOOTSTRAP_SHA" <<'REMOTE'
+set -Eeuo pipefail
+release_branch="$1"
+bootstrap_sha="$2"
+cd /home/kaan/neryth
+
+test -z "$(git status --porcelain)"
+git fetch --prune origin "$release_branch"
+test "$(git rev-parse "origin/${release_branch}^{commit}")" = "$bootstrap_sha"
+git switch -C "$release_branch" "origin/$release_branch"
+test "$(git rev-parse HEAD)" = "$bootstrap_sha"
+
+./scripts/deploy.sh --branch "$release_branch" --expected-sha "$bootstrap_sha"
+./scripts/monitor.sh
+test "$(tr -d '[:space:]' < "$HOME/.local/state/neryth/deployed-sha")" = "$bootstrap_sha"
+REMOTE
+
+# Phase 2 starts only after A is healthy and its durable marker equals A.
+# This is a normal fast-forward push from direct parent A to direct child B.
+git push origin "${FINAL_SHA}:refs/heads/${RELEASE_BRANCH}"
+REMOTE_SHA="$(git ls-remote --heads origin "refs/heads/${RELEASE_BRANCH}" | awk '{print $1}')"
+test "$REMOTE_SHA" = "$FINAL_SHA"
+
+ssh neryth bash -s -- "$RELEASE_BRANCH" "$BOOTSTRAP_SHA" "$FINAL_SHA" <<'REMOTE'
+set -Eeuo pipefail
+release_branch="$1"
+bootstrap_sha="$2"
+final_sha="$3"
+cd /home/kaan/neryth
+
+test -z "$(git status --porcelain)"
+test "$(git rev-parse HEAD)" = "$bootstrap_sha"
+test "$(tr -d '[:space:]' < "$HOME/.local/state/neryth/deployed-sha")" = "$bootstrap_sha"
+git fetch --prune origin "$release_branch"
+test "$(git rev-parse "origin/${release_branch}^{commit}")" = "$final_sha"
+test "$(git rev-parse "origin/${release_branch}^")" = "$bootstrap_sha"
+
+# The process starts from A; A's runner fetches and exact-SHA deploys B.
+./scripts/deploy.sh --branch "$release_branch" --expected-sha "$final_sha"
+./scripts/monitor.sh
+test "$(git rev-parse HEAD)" = "$final_sha"
+test "$(tr -d '[:space:]' < "$HOME/.local/state/neryth/deployed-sha")" = "$final_sha"
+REMOTE
+```
+
+Do not push B before the bootstrap deploy and marker checks have completed. If the remote branch already points to B, do not attempt the A deploy: the phase-1 push or the explicit remote-SHA assertion must fail and the operator must stop instead of rewriting the remote backward.
 
 - [ ] **Step 5: Verify live disk invariants**
 
