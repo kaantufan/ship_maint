@@ -28,6 +28,26 @@ const qrBatchLimiter = rateLimit({
 router.use(qrRateLimiter);
 
 const VALID_ENTITY_TYPES: QREntityType[] = ['facility', 'system', 'part'];
+const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+
+function isValidQrItem(value: unknown): value is { entityType: QREntityType; entityId: string } {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const item = value as Record<string, unknown>;
+    return typeof item.entityType === 'string' &&
+        VALID_ENTITY_TYPES.includes(item.entityType as QREntityType) &&
+        typeof item.entityId === 'string' &&
+        UUID_PATTERN.test(item.entityId);
+}
+
+function setQrMediaHeaders(res: Response, contentType: string, filename: string): void {
+    res.set({
+        'Content-Type': contentType,
+        'Content-Disposition': `inline; filename="${filename}"`,
+        'Cache-Control': 'private, no-store',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+    });
+}
 
 /**
  * Resolve entity name for labeling (used in batch/labels)
@@ -74,6 +94,11 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         if (!VALID_ENTITY_TYPES.includes(entityType as QREntityType)) {
             return res.status(400).json({ error: `Invalid entity type. Valid types: ${VALID_ENTITY_TYPES.join(', ')}` });
         }
+        if (!UUID_PATTERN.test(entityId)) {
+            return res.status(400).json({
+                error: { code: 'INVALID_QR_ENTITY_ID', message: 'Invalid entity identifier' },
+            });
+        }
 
         // Verify entity exists
         const db = getTenantPrisma(user.companyId) as any;
@@ -94,10 +119,7 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
             { width: width ? Math.max(50, Math.min(2000, Number(width) || 200)) : 200 }
         );
 
-        res.set({
-            'Content-Type': 'image/png',
-            'Content-Disposition': `inline; filename="${entityType}-${entityId.substring(0, 8)}.png"`,
-            'Cache-Control': 'public, max-age=86400'});
+        setQrMediaHeaders(res, 'image/png', `${entityType}-${entityId.substring(0, 8)}.png`);
         res.send(buffer);
     } catch (error) {
         logger.error('Failed to generate QR PNG', { error });
@@ -118,6 +140,11 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
         if (!VALID_ENTITY_TYPES.includes(entityType as QREntityType)) {
             return res.status(400).json({ error: `Invalid entity type` });
         }
+        if (!UUID_PATTERN.test(entityId)) {
+            return res.status(400).json({
+                error: { code: 'INVALID_QR_ENTITY_ID', message: 'Invalid entity identifier' },
+            });
+        }
 
         const db = getTenantPrisma(user.companyId) as any;
         const name = await resolveEntityName(db, entityType as QREntityType, entityId);
@@ -131,10 +158,7 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
 
         const svg = await generateQRSvg(entityType as QREntityType, entityId, company?.subdomain);
 
-        res.set({
-            'Content-Type': 'image/svg+xml',
-            'Content-Disposition': `inline; filename="${entityType}-${entityId.substring(0, 8)}.svg"`,
-            'Cache-Control': 'public, max-age=86400'});
+        setQrMediaHeaders(res, 'image/svg+xml', `${entityType}-${entityId.substring(0, 8)}.svg`);
         res.send(svg);
     } catch (error) {
         logger.error('Failed to generate QR SVG', { error });
@@ -159,6 +183,17 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         if (items.length > 200) {
             return res.status(400).json({ error: 'Maximum of 200 QR codes can be generated at once' });
         }
+        if (!items.every(isValidQrItem)) {
+            return res.status(400).json({
+                error: { code: 'INVALID_QR_BATCH_ITEM', message: 'Every item must contain a valid entity type and UUID' },
+            });
+        }
+        const uniqueItems = new Set(items.map((item) => `${item.entityType}:${item.entityId}`));
+        if (uniqueItems.size !== items.length) {
+            return res.status(400).json({
+                error: { code: 'DUPLICATE_QR_BATCH_ITEM', message: 'Duplicate QR items are not allowed' },
+            });
+        }
 
         const db = getTenantPrisma(user.companyId) as any;
         const company = await db.company.findFirst({
@@ -181,7 +216,10 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         // Stream ZIP
         res.set({
             'Content-Type': 'application/zip',
-            'Content-Disposition': 'attachment; filename="qr-codes.zip"'});
+            'Content-Disposition': 'attachment; filename="qr-codes.zip"',
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+        });
 
         const archive = archiver('zip', { zlib: { level: 6 } });
         // run-2 #16 — an unhandled archive 'error' event crashes the whole process.
@@ -216,6 +254,11 @@ async function getFacilityLabels(req: Request, res: Response) {
     try {
         const user = req.user!;
         const { facilityId } = req.params;
+        if (!UUID_PATTERN.test(facilityId)) {
+            return res.status(400).json({
+                error: { code: 'INVALID_QR_FACILITY_ID', message: 'Invalid facility identifier' },
+            });
+        }
         const db = getTenantPrisma(user.companyId) as any;
 
         const facility = await db.facility.findFirst({
@@ -271,6 +314,7 @@ async function getFacilityLabels(req: Request, res: Response) {
         }
 
         // Return JSON data (frontend will render the print view)
+        res.set('Cache-Control', 'private, no-store');
         res.json({
             facility: { id: facility.id, name: facility.name, identifier: facility.identifier },
             labels,
@@ -294,6 +338,11 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
         if (!VALID_ENTITY_TYPES.includes(entityType as QREntityType)) {
             return res.status(400).json({ error: `Invalid entity type` });
         }
+        if (!UUID_PATTERN.test(entityId)) {
+            return res.status(400).json({
+                error: { code: 'INVALID_QR_ENTITY_ID', message: 'Invalid entity identifier' },
+            });
+        }
 
         const db = getTenantPrisma(user.companyId) as any;
         const name = await resolveEntityName(db, entityType as QREntityType, entityId);
@@ -316,6 +365,7 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
             generateQRSvg(entityType as QREntityType, entityId, company?.subdomain),
         ]);
 
+        res.set('Cache-Control', 'private, no-store');
         res.json({
             entityType,
             entityId,

@@ -6,6 +6,7 @@ import { queryKeys } from '../services/queryKeys';
 import { QrCode, DownloadSimple as Download, X, Copy, Check } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { renderQrPrintDocument } from '../lib/qrPrint';
 
 interface QRCodeButtonProps {
     entityType: 'facility' | 'system' | 'part';
@@ -70,20 +71,19 @@ export default function QRCodeButton({
         if (!qrInfo?.pngDataUrl) return;
         const printWindow = window.open('', '_blank', 'width=400,height=500');
         if (!printWindow) return;
-        printWindow.document.write(`
-            <html>
-            <head><title>${t('qr.title')} - ${qrInfo.entityName || entityId}</title></head>
-            <body style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;font-family:sans-serif;">
-                <img src="${qrInfo.pngDataUrl}" style="width:250px;height:250px;" />
-                <p style="margin-top:16px;font-size:14px;font-weight:bold;">${qrInfo.entityName || ''}</p>
-                <p style="font-size:11px;color:#666;">${entityType.toUpperCase()}</p>
-            </body>
-            </html>
-        `);
-        printWindow.document.close();
-        printWindow.onload = () => {
+        renderQrPrintDocument(printWindow.document, {
+            entityName: qrInfo.entityName || entityId,
+            entityType,
+            pngDataUrl: qrInfo.pngDataUrl,
+            title: t('qr.title'),
+        });
+        const print = () => {
+            printWindow.focus();
             printWindow.print();
         };
+        const printImage = printWindow.document.querySelector('img');
+        if (printImage?.complete) print();
+        else if (printImage) printImage.addEventListener('load', print, { once: true });
     };
 
     return (

@@ -4,6 +4,9 @@ import logger from '../config/logger';
 
 export type QREntityType = 'facility' | 'system' | 'part';
 
+const COMPANY_SUBDOMAIN_PATTERN = /^(?!-)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const FORBIDDEN_SVG_MARKUP = /<(?:script|foreignObject|iframe|object|embed)\b|\bon[a-z]+\s*=|\b(?:href|xlink:href)\s*=/i;
+
 interface QRGenerateOptions {
     width?: number;
     margin?: number;
@@ -16,11 +19,20 @@ interface QRGenerateOptions {
  * Otherwise:            {APP_URL}/scan/{entityType}/{entityId}
  */
 export function buildScanUrl(entityType: QREntityType, entityId: string, companySubdomain?: string): string {
-    if (config.appDomain && companySubdomain) {
+    const scanPath = `/scan/${entityType}/${encodeURIComponent(entityId)}`;
+    if (config.appDomain && companySubdomain && COMPANY_SUBDOMAIN_PATTERN.test(companySubdomain)) {
         const protocol = config.cookieSecure ? 'https' : 'http';
-        return `${protocol}://${companySubdomain}.${config.appDomain}/scan/${entityType}/${entityId}`;
+        return new URL(scanPath, `${protocol}://${companySubdomain}.${config.appDomain}`).toString();
     }
-    return `${config.appUrl}/scan/${entityType}/${entityId}`;
+    return new URL(scanPath, config.appUrl).toString();
+}
+
+function assertSafeGeneratedSvg(svg: string): string {
+    const trimmed = svg.trimStart();
+    if (!trimmed.startsWith('<svg') || FORBIDDEN_SVG_MARKUP.test(trimmed)) {
+        throw new Error('QR SVG generator returned unsafe markup');
+    }
+    return svg;
 }
 
 /**
@@ -72,7 +84,7 @@ export async function generateQRSvg(
         errorCorrectionLevel: 'M',
     });
 
-    return svg;
+    return assertSafeGeneratedSvg(svg);
 }
 
 /**
