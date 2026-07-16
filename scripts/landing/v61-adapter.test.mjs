@@ -138,6 +138,7 @@ test('home showcase and product tour publish every authored animated widget', as
   for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-parts', 'w-mobile', 'w-cert', 'w-rep']) {
     assert.match(product, new RegExp(`class="${widget}(?: |")`), widget);
   }
+  assert.match(product, /class="wmock mobile-device-stage">[\s\S]*class="w-mobile go"/, 'mobile scenario uses a dedicated device stage');
   assert.equal((product.match(/class="ts-pane"/g) ?? []).length, 7);
 
   assert.match(product, /data-dashboard-scenes/);
