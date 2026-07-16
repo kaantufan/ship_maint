@@ -325,6 +325,7 @@ const forbiddenPublicCopyCases = [
   ['English synthetic adverb', '<main>Synthetically generated record</main>'],
   ['Turkish sentetik label', '<main>Sentetik veri</main>'],
   ['Turkic uppercase dotted-I sentetik label', '<main>SENTETİK VERİ</main>'],
+  ['Turkic uppercase dotted-I entity sentetik label', '<main>SENTET&Idot;K VERİ</main>'],
   ['Turkish sentetik plural', '<main>Sentetikler hazır</main>'],
   ['Turkish sentetik noun', '<main>Sentetiklik değerlendirmesi</main>'],
   ['Turkish sentetik accusative noun', '<main>Sentetikliği değerlendirin</main>'],

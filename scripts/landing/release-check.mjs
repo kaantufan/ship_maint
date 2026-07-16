@@ -9,7 +9,7 @@ import { hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
 const namedEntities = Object.freeze({
   af: '\u2061', amp: '&', applyfunction: '\u2061', apos: "'", bsol: '\\', colon: ':', comma: ',', equals: '=', gt: '>',
   emsp: '\u2003', emsp13: '\u2004', emsp14: '\u2005', ensp: '\u2002', hairsp: '\u200a',
-  ic: '\u2063', invisibletimes: '\u2062', invisiblecomma: '\u2063', it: '\u2062', lpar: '(', lrm: '\u200e', lt: '<',
+  ic: '\u2063', idot: '\u0130', invisibletimes: '\u2062', invisiblecomma: '\u2063', it: '\u2062', lpar: '(', lrm: '\u200e', lt: '<',
   mediumspace: '\u205f', nbsp: ' ', negativeverythinspace: '\u200b', negativethinspace: '\u200b',
   negativemediumspace: '\u200b', negativethickspace: '\u200b', newline: '\n', nobreak: '\u2060', num: '#',
   numsp: '\u2007', period: '.', puncsp: '\u2008', quot: '"', rlm: '\u200f', rpar: ')', semi: ';', shy: '\u00ad',
