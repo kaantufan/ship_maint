@@ -6,7 +6,7 @@ test('home retains the approved warm-editorial composition and exact hero master
   await expect(hero).toBeVisible();
   await expect.poll(async () => hero.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth === 1500 && node.naturalHeight === 837)).toBe(true);
   await expect(page.locator('.hero h1')).toBeVisible();
-  await expect(page.locator('.showcase [data-showcase-panel]:visible')).toHaveCount(1);
+  await expect(page.locator('[data-product-area]')).toHaveCount(3);
   const palette = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
     return { bg: style.getPropertyValue('--bg').trim(), ink: style.getPropertyValue('--ink').trim(), accent: style.getPropertyValue('--accent').trim() };
@@ -17,7 +17,8 @@ test('home retains the approved warm-editorial composition and exact hero master
 test('product and solutions preserve photographic frames and authored content', async ({ page }) => {
   await page.goto('/tr/urun/');
   await expect(page.locator('.band-photo img')).toBeVisible();
-  await expect(page.locator('[data-tour-panel]')).toHaveCount(7);
+  await expect(page.locator('[data-product-area]')).toHaveCount(4);
+  await expect(page.locator('main [role="tabpanel"]')).toHaveCount(0);
   await page.goto('/tr/cozumler/');
   expect(await page.locator('img[src*="/assets/"][src$=".jpg"]').count()).toBeGreaterThanOrEqual(1);
   await expect(page.locator('h1')).toBeVisible();

@@ -50,61 +50,37 @@ const trPages = Object.freeze({
   }),
 });
 
-const trUniversalCapabilities = Object.freeze([]);
-
-const trSectorModuleLabels = Object.freeze({});
-
-const sectorAvailability = Object.freeze({ universal: 'all-sectors', sectorDependent: 'sector-dependent' });
-
-function trSector({ name, proofLine, terms, moduleIds = [], imageKey = null, href }) {
+function trSector({ name, proofLine, imageKey = null, href }) {
   return Object.freeze({
     name,
     proofLine,
-    terms: Object.freeze(terms),
-    universalCapabilities: trUniversalCapabilities,
-    sectorDependentModules: Object.freeze(moduleIds.map((id) => Object.freeze({ id, label: trSectorModuleLabels[id] }))),
-    availability: sectorAvailability,
     imageKey,
     href,
   });
 }
 
 const trSectorAtlas = Object.freeze({
-  default: trSector({ name: 'Genel', proofLine: 'Neryth’i genel bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-default' }),
-  maritime: trSector({ name: 'Denizcilik', proofLine: 'Neryth’i denizcilik bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-maritime' }),
-  aviation: trSector({ name: 'Havacılık', proofLine: 'Neryth’i havacılık bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-aviation' }),
-  manufacturing: trSector({ name: 'Üretim', proofLine: 'Neryth’i üretim bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-manufacturing' }),
-  facility: trSector({ name: 'Tesis Yönetimi', proofLine: 'Neryth’i tesis yönetimi ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-facility' }),
-  transportation: trSector({ name: 'Ulaşım', proofLine: 'Neryth’i ulaşım bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-transportation' }),
-  energy: trSector({ name: 'Enerji', proofLine: 'Neryth’i enerji bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-energy' }),
-  telecommunications: trSector({ name: 'Telekomünikasyon', proofLine: 'Neryth’i telekomünikasyon bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-telecommunications' }),
-  agriculture: trSector({ name: 'Tarım', proofLine: 'Neryth’i tarım bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-agriculture' }),
-  construction: trSector({ name: 'İnşaat', proofLine: 'Neryth’i inşaat bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-construction' }),
-  water: trSector({ name: 'Su ve Atık Su', proofLine: 'Neryth’i su ve atık su bakım ekipleri için inceleyin.', terms: [], href: '/tr/cozumler/#sector-water' }),
+  default: trSector({ name: 'Genel', proofLine: 'Neryth’i bakım ekipleri için inceleyin.', href: '/tr/cozumler/#sector-default' }),
+  maritime: trSector({ name: 'Denizcilik', proofLine: 'Denizcilik yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-maritime' }),
+  aviation: trSector({ name: 'Havacılık', proofLine: 'Havacılık yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-aviation' }),
+  manufacturing: trSector({ name: 'Üretim', proofLine: 'Üretim yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-manufacturing' }),
+  facility: trSector({ name: 'Tesis Yönetimi', proofLine: 'Tesis yönetimi yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-facility' }),
+  transportation: trSector({ name: 'Ulaşım', proofLine: 'Ulaşım yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-transportation' }),
+  energy: trSector({ name: 'Enerji', proofLine: 'Enerji yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-energy' }),
+  telecommunications: trSector({ name: 'Telekomünikasyon', proofLine: 'Telekomünikasyon yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-telecommunications' }),
+  agriculture: trSector({ name: 'Tarım', proofLine: 'Tarım yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-agriculture' }),
+  construction: trSector({ name: 'İnşaat', proofLine: 'İnşaat yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-construction' }),
+  water: trSector({ name: 'Su ve Atık Su', proofLine: 'Su ve atık su yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-water' }),
 });
 
 const trProduct = Object.freeze({
   kicker: 'Ürün alanları',
   lead: 'Bakım işinin ortak görünümü.',
-  viewLabel: 'Ürün görünümü',
-  proofStrip: Object.freeze(['Planlama', 'Saha', 'Görünürlük']),
   modules: Object.freeze([
-    Object.freeze({ name: 'İş emirleri', title: 'Bakım işlerini görünür tutun.', body: 'Ekiplerin ortak görünüm üzerinden ilerlemesini sağlayın.' }),
-    Object.freeze({ name: 'Planlama', title: 'Ekip planını net tutun.', body: 'Planlı işleri tek yerde inceleyin.' }),
-    Object.freeze({ name: 'Kontroller', title: 'Saha kayıtlarını düzenli tutun.', body: 'Kontrolleri ekip için görünür hale getirin.' }),
-    Object.freeze({ name: 'Malzemeler', title: 'Bakım ihtiyaçlarını takip edin.', body: 'Malzeme görünümünü işe yakın tutun.' }),
-    Object.freeze({ name: 'Operasyon desteği', title: 'Bakım sorularını netleştirin.', body: 'Önemli noktaları ekibinizle gözden geçirin.' }),
-    Object.freeze({ name: 'Görünürlük', title: 'Operasyonu daha net görün.', body: 'Ekip iletişimini ortak görünümle destekleyin.' }),
-    Object.freeze({ name: 'Saha', title: 'Saha çalışmasını görünür tutun.', body: 'Ekiplerin güncel kayıt üzerinden ilerlemesini sağlayın.' }),
-    Object.freeze({ name: 'Sektör uyumu', title: 'Neryth’i bağlamınız için değerlendirin.', body: 'Ürünü ekibiniz için inceleyin.' }),
-  ]),
-  proofTitle: 'Neryth ürün görünümünü inceleyin.',
-  proofLead: 'Ürün alanları arasında kendi hızınızda ilerleyin.',
-  proofTabs: Object.freeze([
-    Object.freeze({ id: 'work-orders', label: 'İş emirleri', title: 'Bakım işleri', body: 'Planlanan ve tamamlanan işleri görünür tutun.' }),
-    Object.freeze({ id: 'operations-support', label: 'Asistan', title: 'Operasyon desteği', body: 'Önemli bakım sorularını netleştirin.' }),
-    Object.freeze({ id: 'checks', label: 'Kontroller', title: 'Saha kontrolleri', body: 'Saha kayıtlarını düzenli tutun.' }),
-    Object.freeze({ id: 'summaries', label: 'Özetler', title: 'Operasyon görünümü', body: 'Operasyonu daha net görün.' }),
+    Object.freeze({ name: 'Planlama' }),
+    Object.freeze({ name: 'Saha' }),
+    Object.freeze({ name: 'Ekip' }),
+    Object.freeze({ name: 'Görünürlük' }),
   ]),
   ctaTitle: 'Neryth’in ekibinize uygunluğunu değerlendirin.',
   ctaBody: 'Gizli bilgi paylaşmadan ihtiyaçlarınızı konuşmak için bizimle iletişime geçin.',
@@ -194,9 +170,6 @@ export const tr = Object.freeze({
     }),
     field: Object.freeze({ title: 'Bakım ekipleri için daha net bir görünüm.', items: ['Planlama', 'Saha', 'Görünürlük'] }),
     sectors: Object.freeze({ title: 'Desteklenen sektörleri inceleyin.', atlasTitle: 'Sektörünüzü bulun.', featured: ['Denizcilik', 'Havacılık', 'Üretim', 'Enerji', 'Su ve Atık Su'] }),
-    workOrder: Object.freeze({ title: 'Bakım işlerini görünür tutun.', states: ['Güncel iş', 'Planlı iş', 'Ekip görünümü'] }),
-    assistant: Object.freeze({ title: 'Bakım sorularını netleştirin.', citation: 'Ekip incelemesi' }),
-    trust: Object.freeze({ title: 'Ekibiniz için ortak bir bakış.', items: ['Planlama', 'Saha', 'Ekip'] }),
     proof: Object.freeze({ title: 'Ürünü inceleyin.', body: 'Neryth’i kendi hızınızda inceleyin.', items: Object.freeze(['Planlama', 'Saha', 'Görünürlük']) }),
     closing: Object.freeze({ title: 'Neryth’in ekibinize uygunluğunu değerlendirin.', primary: 'E-posta oluştur', secondary: 'Neryth’i inceleyin' }),
   }),

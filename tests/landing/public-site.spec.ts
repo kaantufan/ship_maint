@@ -73,28 +73,15 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
   }
 });
 
-test('home and product panels stay user controlled and keyboard operable during scenario playback', async ({ page }) => {
+test('home and product expose concise static product areas without invented operational detail', async ({ page }) => {
   await page.goto('/tr/');
-  const homeTabs = page.locator('[data-showcase-tab]');
-  await expect(homeTabs).toHaveCount(4);
-  await expect(page.locator('[data-showcase-panel]:visible')).toHaveCount(1);
-  await homeTabs.nth(1).click();
-  await expect(homeTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
-  await homeTabs.nth(1).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(homeTabs.nth(2)).toBeFocused();
-  const selected = await homeTabs.evaluateAll((tabs) => tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'));
-  await page.waitForTimeout(350);
-  expect(await homeTabs.evaluateAll((tabs) => tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'))).toBe(selected);
+  await expect(page.locator('[data-product-area]')).toHaveCount(3);
+  await expect(page.locator('main [role="tabpanel"]')).toHaveCount(0);
 
   await page.goto('/tr/urun/');
-  const tourTabs = page.locator('[data-tour-tab]');
-  await expect(tourTabs).toHaveCount(7);
-  await expect(page.locator('[data-tour-panel]:visible')).toHaveCount(1);
-  await tourTabs.nth(5).click();
-  await expect(tourTabs.nth(5)).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('End');
-  await expect(tourTabs.last()).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-product-area]')).toHaveCount(4);
+  await expect(page.locator('main [role="tabpanel"]')).toHaveCount(0);
+  expect(await page.locator('main').innerText()).not.toMatch(/\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
 });
 
 test('mobile drawer and skip link preserve focus', async ({ page }) => {
@@ -113,7 +100,7 @@ test('mobile drawer and skip link preserve focus', async ({ page }) => {
   await expect(trigger).toBeFocused();
 });
 
-test('no-JavaScript mode retains all commercial copy, navigation, and authored panels', async ({ browser }) => {
+test('no-JavaScript mode retains all commercial copy, navigation, and static product areas', async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   for (const route of PUBLIC_ROUTES) {
@@ -124,8 +111,8 @@ test('no-JavaScript mode retains all commercial copy, navigation, and authored p
     await expect(page.locator('footer.foot')).toBeVisible();
   }
   await page.goto('/tr/urun/');
-  await expect(page.locator('[data-tour-panel]')).toHaveCount(7);
-  for (const panel of await page.locator('[data-tour-panel]').all()) await expect(panel).toBeVisible();
+  await expect(page.locator('[data-product-area]')).toHaveCount(4);
+  for (const area of await page.locator('[data-product-area]').all()) await expect(area).toBeVisible();
   await context.close();
 });
 

@@ -99,7 +99,7 @@ ${dropdown}
     <a href="${solutions}#denizcilik">${bilingual('Denizcilik', 'Maritime')}</a>
     <a href="${solutions}#havacilik">${bilingual('Havacılık', 'Aviation')}</a>
     <a href="${solutions}#uretim">${bilingual('Üretim', 'Manufacturing')}</a>
-    <a href="${solutions}">${bilingual('Tümü (11)', 'All (11)')}</a>
+    <a href="${solutions}">${bilingual('Tüm sektörler', 'All sectors')}</a>
   </div>
   <a href="${pricing}">${bilingual('Fiyatlandırma', 'Pricing')}</a>
   <a href="${resources}">${bilingual('Kaynaklar', 'Resources')}</a>
@@ -115,9 +115,8 @@ ${dropdown}
 function renderFooter({ locale, routeId }) {
   const product = href('product', locale);
   const solutions = href('solutions', locale);
-  const about = href('about', locale);
+  const pricing = href('pricing', locale);
   const contact = href('contact', locale);
-  const appLogin = `${APP_ORIGIN}/login`;
   return `<footer class="foot" data-screen-label="Footer">
   <div class="rail">
     <div class="foot-grid">
@@ -129,26 +128,11 @@ function renderFooter({ locale, routeId }) {
           <a class="lnk" href="mailto:${SALES_EMAIL}?subject=%C3%9Cr%C3%BCn%20notlar%C4%B1%20%2F%20Product%20notes">${bilingual('E-posta ile bilgi isteyin', 'Ask for updates by e-mail')} →</a>
         </div>
       </div>
-      <div class="foot-col"><h5>${bilingual('Ürün', 'Product')}</h5><ul>
-        <li><a href="${product}">${bilingual('Genel bakış', 'Overview')}</a></li>
-        <li><a href="${product}#moduller">${bilingual('İş emirleri', 'Work orders')}</a></li>
-        <li><a href="${product}#moduller">${bilingual('Planlı bakım', 'PM &amp; calendar')}</a></li>
-        <li><a href="${product}#moduller">${bilingual('Parça &amp; stok', 'Parts &amp; inventory')}</a></li>
-      </ul></div>
-      <div class="foot-col"><h5>${bilingual('Çözümler', 'Solutions')}</h5><ul>
-        <li><a href="${solutions}#denizcilik">${bilingual('Denizcilik', 'Maritime')}</a></li>
-        <li><a href="${solutions}#uretim">${bilingual('Üretim', 'Manufacturing')}</a></li>
-        <li><a href="${solutions}#enerji">${bilingual('Enerji', 'Energy')}</a></li>
-        <li><a href="${solutions}">${bilingual('Tüm sektörler', 'All sectors')}</a></li>
-      </ul></div>
-      <div class="foot-col"><h5>${bilingual('Şirket', 'Company')}</h5><ul>
-        <li><a href="${about}">${bilingual('Hakkımızda', 'About')}</a></li>
+      <div class="foot-col"><h5>${bilingual('Sayfalar', 'Pages')}</h5><ul>
+        <li><a href="${product}">${bilingual('Ürün', 'Product')}</a></li>
+        <li><a href="${solutions}">${bilingual('Çözümler', 'Solutions')}</a></li>
+        <li><a href="${pricing}">${bilingual('Fiyatlandırma', 'Pricing')}</a></li>
         <li><a href="${contact}">${bilingual('İletişim', 'Contact')}</a></li>
-        <li><a href="${appLogin}">${bilingual('Panele giriş', 'Open dashboard')}</a></li>
-      </ul></div>
-      <div class="foot-col foot-col--release"><h5>${bilingual('Yayın', 'Release')}</h5><ul>
-        <li><span>${bilingual('Özel beta', 'Private beta')}</span></li>
-        <li><span>${bilingual('Ticari sayfalar', 'Commercial pages')}</span></li>
       </ul></div>
     </div>
     <div class="foot-strip">

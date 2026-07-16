@@ -108,7 +108,7 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
 
 test('home hero voyage uses an approved vessel photograph and bilingual static fallback', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
-  await buildLanding({ outDir, publish: false });
+  const result = await buildLanding({ outDir, publish: false });
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
   for (const locale of ['tr', 'en']) {
     const html = await readFile(path.join(outDir, outputPath(homeRoute, locale)), 'utf8');
@@ -119,33 +119,25 @@ test('home hero voyage uses an approved vessel photograph and bilingual static f
   }
 });
 
-test('home showcase and product tour publish every authored animated widget', async () => {
-  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-widgets-'));
-  await buildLanding({ outDir, publish: false });
+test('home and product publish only concise static product areas', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-product-areas-'));
+  const result = await buildLanding({ outDir, publish: false });
 
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
   const productRoute = ROUTES.find(({ id }) => id === 'product');
   const home = await readFile(path.join(outDir, outputPath(homeRoute, 'tr')), 'utf8');
   const product = await readFile(path.join(outDir, outputPath(productRoute, 'tr')), 'utf8');
 
-  assert.equal((home.match(/data-showcase-panel/g) ?? []).length, 4);
-  assert.equal((home.match(/data-widget-scenario=/g) ?? []).length, 4);
-  for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-rep']) assert.match(home, new RegExp(`class="${widget}(?: |")`));
-  for (const overlay of ['sc-spot', 'sc-grid-ov', 'sc-cursor']) assert.match(home, new RegExp(`class="${overlay}"`));
-
-  assert.equal((product.match(/data-tour-panel/g) ?? []).length, 7);
-  assert.equal((product.match(/data-widget-scenario=/g) ?? []).length, 7);
-  for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-parts', 'w-mobile', 'w-cert', 'w-rep']) {
-    assert.match(product, new RegExp(`class="${widget}(?: |")`), widget);
+  assert.equal((home.match(/data-product-area/g) ?? []).length, 3);
+  assert.equal((product.match(/data-product-area/g) ?? []).length, 4);
+  for (const html of [home, product]) {
+    assert.doesNotMatch(html, /data-(?:showcase|widget-scenario|product-tour|tour-panel|dashboard-scenes|dashboard-panel)/i);
+    const publicCopy = html.replace(/<[^>]+>/g, ' ');
+    assert.doesNotMatch(publicCopy, /\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
   }
-  assert.match(product, /class="wmock mobile-device-stage">[\s\S]*class="w-mobile go"/, 'mobile scenario uses a dedicated device stage');
-  assert.equal((product.match(/class="ts-pane"/g) ?? []).length, 7);
-
-  assert.match(product, /data-dashboard-scenes/);
-  assert.equal((product.match(/data-dashboard-tab/g) ?? []).length, 4);
-  assert.equal((product.match(/data-dashboard-panel/g) ?? []).length, 4);
-  assert.equal((product.match(/class="dp(?: on)?"/g) ?? []).length, 4);
-  assert.equal((product.match(/class="dn-scene(?: on)?"/g) ?? []).length, 4);
+  for (const asset of ['css/widgets.css', 'css/tour.css', 'js/widget-scenarios.js', 'js/widgets.js', 'js/tour.js']) {
+    assert.equal(result.assetMap[asset], undefined, asset);
+  }
 });
 
 test('about founder cards are deliberately photo-free', async () => {
@@ -168,7 +160,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
     assert.match(html, /href="mailto:sales@neryth\.com\?subject=[^"&]+(?:&amp;body=[^"]+)?"/);
     assert.doesNotMatch(html, /<(?:form|input|select|textarea)\b/i);
   }
-  for (const key of ['js/widget-scenarios.js', 'js/widgets.js', 'js/tour.js']) {
+  for (const key of ['js/bootstrap.js', 'js/v6.js']) {
     const script = await readFile(path.join(outDir, result.assetMap[key]), 'utf8');
     assert.match(script, /classList/);
     assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|createElement|document\.write|fetch\s*\(|XMLHttpRequest|localStorage|sessionStorage/i);

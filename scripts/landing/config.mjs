@@ -55,14 +55,14 @@ const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, d
 
 export const V61_PAGES = Object.freeze({
   home: page({
-    source: 'pages/home.html', styles: ['css/v6.css', 'css/widgets.css'], scripts: ['js/widget-scenarios.js', 'js/widgets.js'],
+    source: 'pages/home.html', styles: ['css/v6.css'],
     titleTr: 'Neryth | Bakım ekipleri için ortak çalışma alanı',
     titleEn: 'Neryth | A shared workspace for maintenance teams',
     descriptionTr: 'Bakım işlerini planlayın, ilerlemeyi görün ve ekiplerinizi aynı çalışma alanında buluşturun.',
     descriptionEn: 'Plan maintenance work, see progress, and bring teams together in one workspace.',
   }),
   product: page({
-    source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/widgets.css', 'css/tour.css'], scripts: ['js/widget-scenarios.js', 'js/tour.js'],
+    source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css'],
     titleTr: 'Ürün | Neryth bakım çalışma alanı', titleEn: 'Product | Neryth maintenance workspace',
     descriptionTr: 'Bakım işlerini planlamak, koordine etmek ve gözden geçirmek için Neryth’i inceleyin.',
     descriptionEn: 'Explore Neryth for planning, coordinating, and reviewing maintenance work.',
