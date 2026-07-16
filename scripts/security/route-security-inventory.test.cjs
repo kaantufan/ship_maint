@@ -80,6 +80,12 @@ const FIXTURE_FILES = {
       res.status(500).json({ error: 'wrong status family' });
       return true;
     }
+    function conditionalRejectInvalidRequest(req, res) {
+      const errors = validationResult(req);
+      if (errors.isEmpty()) return false;
+      if (featureFlag) { res.status(400).json({ error: 'conditional rejection' }); return true; }
+      return false;
+    }
     const rejectInvalidArrow = (req, res) => {
       const errors = validationResult(req);
       if (errors.isEmpty()) return false;
@@ -94,11 +100,21 @@ const FIXTURE_FILES = {
     router.post('/validation/is-empty-only', authenticate, validateIsEmptyOnly, async (req, res) => { const errors = validationResult(req); errors.isEmpty(); await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/five-hundred', authenticate, validateFiveHundred, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(500).json({ error: 'wrong status family' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/direct-inline', authenticate, validateDirectInline, async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(409).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/equality-inline', authenticate, validateEqualityInline, async (req, res) => { const errors = validationResult(req); if (errors.isEmpty() === false) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/compound-condition', authenticate, validateCompoundCondition, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty() && featureFlag) { res.status(400).json({ error: 'conditional rejection' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/double-negation', authenticate, validateDoubleNegation, async (req, res) => { const errors = validationResult(req); if (!!errors.isEmpty()) { res.status(400).json({ error: 'rejects valid input' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/nested-condition', authenticate, validateNestedCondition, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { if (featureFlag) { res.status(400).json({ error: 'conditional rejection' }); return; } } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/nested-callback-return', authenticate, validateNestedCallbackReturn, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); callbacks.forEach(() => { return; }); } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/short-circuit-status', authenticate, validateShortCircuitStatus, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { featureFlag && res.status(400).json({ error: 'conditional rejection' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/unreachable-status', authenticate, validateUnreachableStatus, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { return; res.status(400).json({ error: 'unreachable' }); } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/asi-unreachable-status', authenticate, validateAsiUnreachableStatus, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { return
+      res.status(400).json({ error: 'unreachable after ASI' }); } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/local-helper', authenticate, validateLocalHelper, async (req, res) => { if (rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/local-arrow', authenticate, validateLocalArrow, async (req, res) => { if (rejectInvalidArrow(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/imported-helper', authenticate, validateImportedHelper, async (req, res) => { if (importedRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/namespaced-helper', authenticate, validateNamespacedHelper, async (req, res) => { if (validators.rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/similar-helper', authenticate, validateSimilarHelper, async (req, res) => { if (similarRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/conditional-helper', authenticate, validateConditionalHelper, async (req, res) => { if (conditionalRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/helper-result-ignored', authenticate, validateIgnoredHelperResult, async (req, res) => { rejectInvalidRequest(req, res); await writeActivityEvent({}); res.json({ success: true }); });
     router.put('/:id/custom', authenticate, canManagePersonnelMiddleware, validateCustomUpdate, auditLog('PERSONNEL_CUSTOM'), updatePersonnel);
     router.get('/guard/purchase', authenticate, requirePurchaseOrderAccess, guardedHandler);
@@ -355,6 +371,7 @@ test('requires fail-closed validationResult consumption after route validators',
     '/api/personnel',
     '/api/personnel/:id',
     '/api/personnel/validation/direct-inline',
+    '/api/personnel/validation/equality-inline',
     '/api/personnel/validation/local-helper',
     '/api/personnel/validation/local-arrow',
   ]) {
@@ -376,6 +393,28 @@ test('requires fail-closed validationResult consumption after route validators',
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.validated, false, `${routePath} must fail closed`);
     assert.equal(route.securityStatus, 'FAIL', `${routePath} cannot pass on a validator chain alone`);
+    assert.match(route.evidence.reasons.join(' '), /validationResult consumption/);
+  }
+});
+
+test('rejects adversarial conditional validation consumption patterns', (t) => {
+  const rootDir = writeFixture(FIXTURE_FILES);
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  for (const routePath of [
+    '/api/personnel/validation/compound-condition',
+    '/api/personnel/validation/double-negation',
+    '/api/personnel/validation/nested-condition',
+    '/api/personnel/validation/nested-callback-return',
+    '/api/personnel/validation/short-circuit-status',
+    '/api/personnel/validation/unreachable-status',
+    '/api/personnel/validation/asi-unreachable-status',
+    '/api/personnel/validation/conditional-helper',
+  ]) {
+    const route = routeBy(inventory, 'POST', routePath);
+    assert.equal(route.validated, false, `${routePath} has a conditional validation bypass`);
+    assert.equal(route.securityStatus, 'FAIL');
     assert.match(route.evidence.reasons.join(' '), /validationResult consumption/);
   }
 });

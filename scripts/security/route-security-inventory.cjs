@@ -244,62 +244,129 @@ function validationResultAliases(tokens) {
   return aliases;
 }
 
+function isValidationIsEmptyExpression(tokens, aliases) {
+  return (
+    tokens.length === 5
+    && tokens[0]?.type === 'identifier'
+    && aliases.has(tokens[0].value)
+    && tokens[1]?.value === '.'
+    && tokens[2]?.value === 'isEmpty'
+    && tokens[3]?.value === '('
+    && tokens[4]?.value === ')'
+  ) || (
+    tokens.length === 8
+    && exactValidationResultCall(tokens, 0)
+    && tokens[4]?.value === '.'
+    && tokens[5]?.value === 'isEmpty'
+    && tokens[6]?.value === '('
+    && tokens[7]?.value === ')'
+  );
+}
+
 function validationConditionState(tokens, aliases) {
-  for (let index = 0; index < tokens.length; index += 1) {
-    let expressionStart = index;
-    let isEmptyIndex = -1;
-
-    if (
-      tokens[index]?.type === 'identifier'
-      && aliases.has(tokens[index].value)
-      && tokens[index + 1]?.value === '.'
-      && tokens[index + 2]?.value === 'isEmpty'
-      && tokens[index + 3]?.value === '('
-      && tokens[index + 4]?.value === ')'
-    ) {
-      isEmptyIndex = index + 2;
-    } else if (
-      exactValidationResultCall(tokens, index)
-      && tokens[index + 4]?.value === '.'
-      && tokens[index + 5]?.value === 'isEmpty'
-      && tokens[index + 6]?.value === '('
-      && tokens[index + 7]?.value === ')'
-    ) {
-      isEmptyIndex = index + 5;
-    }
-
-    if (isEmptyIndex === -1) continue;
-    while (tokens[expressionStart - 1]?.value === '(') expressionStart -= 1;
-    return tokens[expressionStart - 1]?.value === '!' ? 'not-empty' : 'empty';
+  if (isValidationIsEmptyExpression(tokens, aliases)) return 'empty';
+  if (tokens[0]?.value === '!' && isValidationIsEmptyExpression(tokens.slice(1), aliases)) {
+    return 'not-empty';
   }
+  if (
+    tokens.length >= 4
+    && tokens.at(-4)?.value === '='
+    && tokens.at(-3)?.value === '='
+    && tokens.at(-2)?.value === '='
+    && tokens.at(-1)?.value === 'false'
+    && isValidationIsEmptyExpression(tokens.slice(0, -4), aliases)
+  ) return 'not-empty';
   return null;
 }
 
-function hasClientErrorStatus(tokens) {
-  for (let index = 0; index < tokens.length - 5; index += 1) {
-    if (
-      tokens[index]?.type !== 'identifier'
-      || !['res', 'response'].includes(tokens[index].value)
-      || tokens[index - 1]?.value === '.'
-      || tokens[index + 1]?.value !== '.'
-      || tokens[index + 2]?.value !== 'status'
-      || tokens[index + 3]?.value !== '('
-    ) continue;
+function topLevelTokenIndexes(tokens) {
+  const indexes = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
 
-    const closeIndex = matchingTokenIndex(tokens, index + 3, '(', ')');
-    if (closeIndex === -1) continue;
-    const statusCode = tokens.slice(index + 4, closeIndex).map((token) => token.value).join('');
-    if (/^4\d\d$/.test(statusCode)) return true;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const value = tokens[index].value;
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) indexes.push(index);
+    if (value === '(') parenDepth += 1;
+    else if (value === ')') parenDepth -= 1;
+    else if (value === '[') bracketDepth += 1;
+    else if (value === ']') bracketDepth -= 1;
+    else if (value === '{') braceDepth += 1;
+    else if (value === '}') braceDepth -= 1;
+  }
+
+  return indexes;
+}
+
+function isClientErrorStatusAt(tokens, index) {
+  if (
+    tokens[index]?.type !== 'identifier'
+    || !['res', 'response'].includes(tokens[index].value)
+    || tokens[index - 1]?.value === '.'
+    || tokens[index + 1]?.value !== '.'
+    || tokens[index + 2]?.value !== 'status'
+    || tokens[index + 3]?.value !== '('
+  ) return false;
+
+  const closeIndex = matchingTokenIndex(tokens, index + 3, '(', ')');
+  if (closeIndex === -1) return false;
+  const statusCode = tokens.slice(index + 4, closeIndex).map((token) => token.value).join('');
+  return /^4\d\d$/.test(statusCode);
+}
+
+const CONDITIONAL_CONTROL_TOKENS = new Set(['if', 'else', 'for', 'while', 'do', 'switch', 'try', 'catch', 'finally', 'with']);
+
+function hasTopLevelConditionalControl(tokens, topLevel) {
+  for (let offset = 0; offset < topLevel.length; offset += 1) {
+    const index = topLevel[offset];
+    if (CONDITIONAL_CONTROL_TOKENS.has(tokens[index].value) || tokens[index].value === '?') return true;
+    const nextIndex = topLevel[offset + 1];
+    if (
+      nextIndex === index + 1
+      && ((tokens[index].value === '&' && tokens[nextIndex].value === '&')
+        || (tokens[index].value === '|' && tokens[nextIndex].value === '|'))
+    ) return true;
   }
   return false;
 }
 
-function hasReturn(tokens, expectedBoolean = null) {
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (tokens[index].value !== 'return') continue;
-    if (expectedBoolean === null || tokens[index + 1]?.value === String(expectedBoolean)) return true;
+function hasUnconditionalClientErrorTermination(tokens, expectedReturnBoolean = null) {
+  const topLevel = topLevelTokenIndexes(tokens);
+  if (hasTopLevelConditionalControl(tokens, topLevel)) return false;
+
+  const clientErrorIndexes = topLevel.filter((index) => isClientErrorStatusAt(tokens, index));
+  if (clientErrorIndexes.length === 0) return false;
+
+  const returns = topLevel.filter((index) => tokens[index].value === 'return');
+  const throws = topLevel.filter((index) => tokens[index].value === 'throw');
+  if (expectedReturnBoolean === null) {
+    return [...returns, ...throws].some((terminationIndex) => clientErrorIndexes.some((statusIndex) => (
+      statusIndex < terminationIndex
+      || (
+        terminationIndex < statusIndex
+        && tokens[terminationIndex].line === tokens[statusIndex].line
+        && !tokens.slice(terminationIndex + 1, statusIndex).some((token) => token.value === ';')
+      )
+    )));
   }
-  return false;
+  if (throws.length > 0 || returns.length !== 1) return false;
+  const returnIndex = returns[0];
+  return tokens[returnIndex + 1]?.value === String(expectedReturnBoolean)
+    && clientErrorIndexes.every((index) => index < returnIndex);
+}
+
+function isUnconditionalReturnBoolean(tokens, value) {
+  const meaningful = tokens.filter((token) => token.value !== ';');
+  return meaningful.length === 2
+    && meaningful[0].value === 'return'
+    && meaningful[1].value === String(value);
+}
+
+function isUnconditionalHandlerTermination(tokens) {
+  const meaningful = tokens.filter((token) => token.value !== ';');
+  return meaningful.length === 1
+    && ['return', 'throw'].includes(meaningful[0].value);
 }
 
 function consequentRange(tokens, startIndex) {
@@ -333,13 +400,12 @@ function hasInlineValidationConsumption(source) {
 
     if (
       state === 'not-empty'
-      && hasClientErrorStatus(consequentTokens)
-      && (hasReturn(consequentTokens) || consequentTokens.some((token) => token.value === 'throw'))
+      && hasUnconditionalClientErrorTermination(consequentTokens)
     ) return true;
 
-    if (state === 'empty' && hasReturn(consequentTokens, false)) {
+    if (state === 'empty' && isUnconditionalReturnBoolean(consequentTokens, false)) {
       const rejectedPath = tokens.slice(consequent.next);
-      if (hasClientErrorStatus(rejectedPath) && hasReturn(rejectedPath, true)) return true;
+      if (hasUnconditionalClientErrorTermination(rejectedPath, true)) return true;
     }
   }
 
@@ -419,7 +485,7 @@ function handlerCallsValidationConsumer(handler, consumerNames) {
 
     const consequent = consequentRange(tokens, conditionClose + 1);
     if (!consequent) continue;
-    if (hasReturn(tokens.slice(consequent.start, consequent.end))) return true;
+    if (isUnconditionalHandlerTermination(tokens.slice(consequent.start, consequent.end))) return true;
   }
 
   return false;
