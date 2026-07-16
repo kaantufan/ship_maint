@@ -46,3 +46,4 @@ cd066986fb8fed4cd6ea017ac3435afc917811d5:backend/prisma/migrations/2026071412410
 cd066986fb8fed4cd6ea017ac3435afc917811d5:backend/src/__tests__/workOrderMaterialMigrationContract.test.ts:generic-api-key:35
 d71d945c93ba9e4b250f1dce18f901dd8e89e571:backend/src/services/workOrderMaterialService.test.ts:generic-api-key:481
 d71d945c93ba9e4b250f1dce18f901dd8e89e571:backend/src/services/workOrderMaterialService.test.ts:generic-api-key:486
+3cb231c58f8c2e980caadfbb1b38a3f72ff0bc86:backend/src/config/logger.security.test.ts:private-key:34

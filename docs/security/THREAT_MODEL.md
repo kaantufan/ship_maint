@@ -2,7 +2,7 @@
 
 Status: **baseline review complete; G2 RED**
 Review date: 2026-07-16
-Target: Neryth v7.6 at `361b9490d69f9ac43591508355cd95ad481584a7`
+Target: Neryth v7.6 branch `security_test_16_tem`; implementation evidence refreshed through `f3b628d`
 Scope authority: `docs/security/SECURITY_TEST_SCOPE.md`
 
 This document describes trust boundaries and abuse cases. It does not claim
@@ -75,7 +75,7 @@ authority. Workers must re-resolve ownership from trusted storage before use.
 | Tenant to facility | `facilityId`, parent object ID, assignment list | Resolve the object's facility in the same company and authorize assignment | `backend/src/middleware/facilityResolver.ts`; `backend/src/middleware/facilityAccess.ts` |
 | API to cache/queue | Cache key, job name and serialized IDs | Keys/payloads carry `companyId`; facility work carries `facilityId`; worker re-resolves | `backend/src/queues/index.ts`; `backend/src/workers/` |
 | API/worker to storage | File bytes, key, signed URL, metadata | Size/type/content controls, generated keys, tenant/facility ownership, short signature lifetime | `backend/src/services/storageService.ts`; current antivirus and complete type-validation proof are missing |
-| API to provider | Prompt, recipient, URL, webhook body, telemetry | Data minimization, explicit destination policy, no secrets, bounded retries/cost | AI DLP/consent and webhook DNS pinning remain open concerns |
+| API to provider | Prompt, recipient, URL, webhook body, telemetry | Data minimization, explicit destination policy, no secrets, bounded retries/cost | Webhook DNS is pinned in source; AI DLP/consent and production deployment evidence remain open concerns |
 | Browser principal to persistent cache | API response, session identity, service worker revision | Network-only API policy, principal-scoped IndexedDB, purge on auth/build transition | `frontend/vite.config.ts`; `frontend/src/utils/cacheSecurity.ts` |
 
 ## HTTP route inventory boundary
@@ -86,14 +86,14 @@ with the legacy `/api/...` alias into one canonical row. Public access requires
 an exact `METHOD /path` entry in `PUBLIC_ROUTES`; there is no prefix or regular
 expression allowlist.
 
-The 2026-07-16 static baseline contains **385 canonical rows: 156 PASS, 98
+The refreshed 2026-07-16 static baseline contains **385 canonical rows: 159 PASS, 95
 FAIL, and 131 UNKNOWN**. Therefore G2 is RED. Exact reason counts follow; a row
 can contribute more than one reason. These counts are generated evidence, not
 waivers.
 
 | Count | Exact reason |
 |---:|---|
-| 121 | mutation has no provable route-level validation |
+| 115 | mutation has no provable route-level validation |
 | 58 | mutation has no provable successful `req.user`/`res.json` or explicit audit path |
 | 58 | unresolved custom security guard semantics: `requireNonRecoveryAdminSession` |
 | 44 | unresolved custom security guard semantics: `requireAdminPermission` |
@@ -137,13 +137,13 @@ tested even though it is explicitly listed as public at the HTTP auth layer.
 | Socket.IO | `backend/src/socket/socketServer.ts:378-712`; auth in `socket/middleware/socketAuth.ts:130-254`; client uses `/ws` in `frontend/src/hooks/useSocket.ts:66-76` | Forged handshake, stale JWT, cross-company or cross-facility room join, event spoofing, oversized/flooded events | Authenticate before room join; derive company room from verified token; authorize facility rooms; revoke/disconnect on identity change; origin allowlist and bounded events | **FAIL pending runtime proof**: app/client `/ws` differs from Caddy `/socket.io/*`; live 101/origin/path proof is absent |
 | BullMQ | Payload types and enqueue paths in `backend/src/queues/index.ts:88-165,203-379`; worker registry in `backend/src/workers/index.ts:34-65` | Forged/stale IDs, cross-tenant job execution, replay, queue flood, poisoned document/AI task | Payload schema and size, `companyId` plus `facilityId`, idempotency, bounded attempts/backoff, worker-side ownership re-resolution | **PARTIAL**: document and prediction workers re-resolve scopes; full job matrix is not yet named/proven |
 | pg-boss | `backend/src/services/jobQueue.ts:11-181` | Arbitrary job names/payloads, duplicate schedules, retry storm, stale tenant context | Closed job-name registry, payload validation, idempotency, tenant-aware handler, bounded retry/retention | **FAIL**: arbitrary enqueue surface and complete payload contract test are not proven |
-| Upload and signed URL | Multer boundaries in `routes/documents.ts`, `routes/manuals.ts`, `routes/maintenance.ts`; signing/verification in `services/storageService.ts:137-221` | Polyglot/magic-byte bypass, SVG/script injection, decompression bomb, path traversal, foreign signed URL, cache leak | Per-route size/type/magic validation, image rewrite/SVG sanitation, generated key, constant-time signature, short expiry, no-store/private headers, tenant/facility recheck | **FAIL**: antivirus, compressed-size and complete all-route validation proof are missing |
+| Upload and signed URL | Multer boundaries; `utils/fileContentValidation.ts`; signing/verification in `services/storageService.ts` | Polyglot/magic-byte bypass, SVG/script injection, decompression bomb, path traversal, foreign signed URL, cache leak | Per-route size/type/magic validation, OOXML entry/path/expanded-size/ratio bounds, generated key, constant-time signature, short expiry, no-store/private headers, tenant/facility recheck | **PARTIAL / HOLD**: signature and OOXML container controls are covered by 204 focused tests; antivirus/quarantine, metadata stripping and complete all-route proof remain open |
 | Export and PDF | `routes/reports.ts:248-288,507-558`; `services/reporting/pdfGenerator.ts:17-83`; `workers/pdfWorker.ts:428-619` | Formula/template injection, foreign scope export, SSRF in rendered HTML, browser/resource DoS, stale queued authorization | Rebuild export query under tenant/facility scope, safe templates, network-disabled renderer, payload limits/timeouts, worker recheck | **FAIL** pending export action matrix and renderer egress test |
 | Service worker and cache | `frontend/vite.config.ts:14-119`; `frontend/src/main.tsx:44-66`; `frontend/src/utils/cacheSecurity.ts:1-88`; `frontend/src/db/offlineDatabase.ts:90-317` | Shared-principal API cache, stale authorization after logout/role change, cross-tenant IndexedDB data, cache deception | Network-only API, principal fingerprint in persistent rows, purge/unregister on mismatch, no-store protected responses | **PARTIAL**: purge is tested; whole offline object/action isolation is not |
 | Inbound webhook | Public HMAC endpoint `routes/integrations.ts:270-450`; limiter/replay storage `:27-60` | Signature oracle, timing leak, replay, timestamp bypass, body parser mismatch, flood | Raw canonical body, constant-time HMAC, bounded timestamp/replay key, limiter, payload schema, tenant integration lookup | **FAIL** pending complete alias/CSRF/body canonicalization test |
-| Outbound webhook | Management in `routes/webhooks.ts:24-325`; delivery in `services/webhookService.ts:96-351`; URL checks in `utils/urlValidator.ts:9-199` | SSRF, DNS rebinding, redirect to private IP, secret leak, retry amplification | Resolve and pin approved IP, validate every redirect or disable redirects, destination allowlist, encrypted secret, bounded retry and audit | **FAIL / P1 concern**: validation is followed by ordinary `fetch(url)` and does not pin DNS result |
+| Outbound webhook | Management in `routes/webhooks.ts`; delivery in `services/webhookService.ts`; `utils/urlValidator.ts`; `utils/safeOutboundRequest.ts` | SSRF, DNS rebinding, redirect to private IP, secret leak, retry amplification | Resolve and pin approved IP, preserve TLS hostname, disable redirects, reject URL credentials, bound timeout/response, encrypt secret and audit | **SOURCE PASS / DEPLOY HOLD**: 167 focused tests cover pinned `undici.Agent` lookup and redirect refusal; production deployment and broad egress policy remain unproven |
 | Custom domain / on-demand TLS | Domain mutation and ask handler `routes/admin.ts:618-890`; public ask mount `routes/index.ts:125-126`; Caddy on-demand config `Caddyfile:14-22,225-315` | Unauthorized certificate issuance, domain takeover, enumeration, CORS trust expansion, ACME exhaustion | Fresh admin step-up, proof of domain control, verified-only ask response, rate limit, exact hostname normalization, audit | **UNKNOWN** until dynamic Caddy ask and certificate lifecycle are exercised in an authorized lab |
-| Sentry, logs and audit | `config/sentry.ts:13-134`; `config/logger.ts:9-145`; `middleware/audit.ts:61-103`; frontend `utils/sentry.ts:14-80` | Token/PII leakage, log injection, cross-tenant telemetry, missing platform-admin audit, attacker-controlled cardinality | Central redaction, safe metadata allowlist, actor and tenant/facility attribution, protected sink, retention and alerting | **FAIL**: global audit requires `req.user` plus successful `res.json`, leaving public/API-key/platform-admin and other response paths unproven |
+| Sentry, logs and audit | `config/sentry.ts`; `config/logger.ts`; `middleware/audit.ts`; frontend Sentry utilities | Token/PII leakage, log injection, cross-tenant telemetry, missing platform-admin audit, attacker-controlled cardinality | Structured and free-form redaction, safe metadata allowlist, actor and tenant/facility attribution, protected sink, retention and alerting | **PARTIAL / HOLD**: logger free-form secret/email redaction has focused tests; public/API-key/platform-admin actors, non-JSON response paths, sink immutability and alert coverage remain unproven |
 | AI providers and RAG | Provider config `config/aiConfig.ts:10-174`; clients `services/ai/aiProviderService.ts:134-256`; prompt/RAG `services/ai/chatService.ts` and `ragPipeline.ts:562-615` | Prompt injection, indirect poisoned document, cross-tenant/facility vector retrieval, PII/provider leakage, output XSS, unbounded concurrency/cost | `companyId` + `facilityId` retrieval, source provenance, prompt separation, output encoding, DLP/consent before egress, bounded queue/time/token/cost | **FAIL / P1 concern**: structured DLP/consent and bounded provider queue proof are absent |
 
 ## Priority abuse cases

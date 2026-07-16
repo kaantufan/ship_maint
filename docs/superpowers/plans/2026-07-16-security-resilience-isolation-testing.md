@@ -4,6 +4,8 @@
 
 **Goal:** Neryth'i bot, otomasyon, hesap ele geçirme, tenant/facility veri sızıntısı, yetki yükseltme, backend/API/LLM istismarı, secret/kaynak kodu sızıntısı ve sunucu saldırılarına karşı ölçülebilir biçimde doğrulamak; kontrollerin performans maliyetini düşük ve görünür tutmak.
 
+**Execution rule:** Tekil bir ortam, yetki veya korumalı-dosya blokajı bütün hedefi durdurmaz. İlgili adım `HOLD_EVIDENCE` veya `SKIPPED_PROTECTED` olarak bulgu defterine yazılır; bağımsız güvenli işler devam eder. P0/P1 bulguları yine release/deploy kararını durdurur. 2026-07-16 yürütme sonucu: audit ve kaynak-kod hardening paketi tamamlandı, release kararı `HOLD`; güncel kanıt `docs/audits/SECURITY_TEST_REPORT_2026-07.md` ve `docs/security/FINDINGS_LEDGER.md` içindedir.
+
 **Architecture:** Savunma; Cloudflare edge, origin firewall ve Caddy, Express middleware, tenant/facility authorization, PostgreSQL/Redis, worker/queue, dosya depolama ve OpenAI/RAG katmanlarında defense-in-depth olarak ele alınır. Testler önce disposable local/staging ortamında yapılır; production yalnız pasif dış yüzey kontrolü ve kısa, bounded smoke için kullanılır. Her düzeltme bağımsız bir ajan tarafından uygulanır ve o düzeltmeyi yazmamış ikinci bir ajan tarafından yeniden saldırı testiyle doğrulanır.
 
 **Tech Stack:** Node.js 22.13+, TypeScript 5.9, Express 4.18, Prisma 5.9/client 5.22, PostgreSQL 16 + pgvector, Redis 7, BullMQ 5, React 18/Vite 7, Vitest 3, Playwright, k6, Cloudflare WAF/DDoS/Rate Limiting, Caddy, Docker Compose, GitHub Actions, OWASP ZAP, Gitleaks, Trivy, CodeQL, Syft/CycloneDX.
@@ -62,8 +64,8 @@ Bu bölüm drift-prone'dur; yürütme başında yeniden doğrulanmalıdır.
 - Firewall ruleset sudo olmadan okunamadı. Dışarıdan origin 200 görülebildiği için 80/443 origin lock efektif değil.
 - Caddy, CF-Connecting-IP değerini backend'e taşıyor; Express de bu header'ı req.ip olarak kabul ediyor. Origin kilitlenmeden bu header spoof edilerek IP bazlı rate limit/audit güvenilirliği bozulabilir.
 - Express rate limiter'lar default memory store kullanıyor. Restart ve çoklu instance halinde sayaçlar paylaşımlı/değerli değil.
-- SECRET_ENCRYPTION_KEY zorunlu değil; backend/src/utils/encryption.ts anahtar yoksa integration/webhook secret'larını plaintext saklamaya düşebiliyor. Production fail-closed config, mevcut satırların tespiti ve rotasyonu olmadan secret gate PASS olamaz.
-- Webhook URL validation DNS çözümlemesi yapıyor fakat gerçek fetch'i doğrulanan IP'ye pinlemiyor. Validation ile bağlantı arasındaki DNS rebinding TOCTOU ve redirect zinciri P1/HOLD kabul edilir.
+- Başlangıçta SECRET_ENCRYPTION_KEY yokken plaintext fallback vardı. Kaynak artık production'da fail-closed; mevcut satırların tespiti, key provisioning, rotasyon ve deploy kanıtı olmadan secret gate PASS olamaz.
+- Başlangıçta webhook validation ile bağlantı arasında DNS-rebinding TOCTOU vardı. Kaynak artık doğrulanmış public IP'ye pinli bağlantı kurup redirect'i reddediyor; production deploy ve geniş egress policy kanıtı açık kalır.
 - Normal user login/refresh akışları HttpOnly cookie yanında raw access/refresh tokenlarını JSON response body'de de döndürüyor. Hedef sözleşme cookie-only ve client/log/APM token sızıntısının sıfırlanmasıdır.
 - TOTP secret, password reset token ve email verification token saklama/consume modeli ayrıca doğrulanmalıdır; TOTP envelope encryption, tek kullanımlık tokenlar hash + TTL + atomic consume gerektirir.
 - User JWT doğrulaması admin JWT kadar katı algorithm/issuer/audience/type/jti claim kontrolüne sahip değildir.
@@ -698,11 +700,11 @@ Attack test measures block/challenge/reject effectiveness; it is not mixed into 
 - [ ] **Step 4: Run alternating A/B cycles**
 
 ~~~bash
-NERYTH_BASE_URL=https://security-staging-control.neryth.com NERYTH_STRESS_PROFILE=security NERYTH_RATE_LIMIT_MODE=isolated stress-test/scripts/run-all.sh
-NERYTH_BASE_URL=https://security-staging-candidate.neryth.com NERYTH_STRESS_PROFILE=security NERYTH_RATE_LIMIT_MODE=isolated stress-test/scripts/run-all.sh
+NERYTH_BASE_URL=https://security-staging.neryth.com NERYTH_STRESS_PROFILE=security NERYTH_PROTECTION_REVISION=control NERYTH_RATE_LIMIT_MODE=isolated stress-test/scripts/run-all.sh
+NERYTH_BASE_URL=https://security-staging.neryth.com NERYTH_STRESS_PROFILE=security NERYTH_PROTECTION_REVISION=candidate NERYTH_RATE_LIMIT_MODE=isolated stress-test/scripts/run-all.sh
 ~~~
 
-Repeat control/candidate alternation five times. Both hostnames point to the same immutable app build and equivalent data; only the protection ruleset differs.
+Repeat control/candidate alternation five times on the exact attested staging hostname and immutable app/data snapshot; only the protection revision differs.
 
 - [ ] **Step 5: Capture origin cost**
 

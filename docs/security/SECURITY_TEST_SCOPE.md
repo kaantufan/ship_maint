@@ -203,7 +203,7 @@ authorize a wider delete.
 
 ## Evidence handling and retention
 
-- Raw evidence is stored only under `output/security/raw/<runId>/`, which is
+- Raw evidence is stored only under `reports/security/raw/<runId>/`, which is
   covered by the repository's ignored `output/` path.
 - Create raw evidence files with mode **0600** and parent directories with mode
   **0700**; use a restrictive process mask and reject symlink targets.
