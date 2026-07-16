@@ -5,7 +5,7 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
+const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
             count: vi.fn().mockResolvedValue(0),
@@ -53,7 +53,13 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
         error: vi.fn(),
         debug: vi.fn()};
 
-    return { mockPrisma, mockBcrypt, mockJwt, mockLogger };
+    return {
+        mockPrisma,
+        mockBcrypt,
+        mockJwt,
+        mockLogger,
+        mockDnsResolveCname: vi.fn((_domain: string, callback: Function) => callback(null, [])),
+    };
 });
 
 // ============================================
@@ -78,6 +84,11 @@ vi.mock('bcryptjs', () => ({
 
 vi.mock('jsonwebtoken', () => ({
     default: mockJwt}));
+
+vi.mock('dns', () => ({
+    default: { resolveCname: mockDnsResolveCname },
+    resolveCname: mockDnsResolveCname,
+}));
 
 vi.mock('../middleware/auth', () => ({
     authenticateAdmin: (req: any, _res: any, next: any) => next()}));
@@ -145,6 +156,37 @@ async function runRoute(method: string, path: string, req: any, res: any) {
     await handlers[handlers.length - 1](req, res);
 }
 
+async function runExpressRoute(method: string, path: string, req: any, res: any) {
+    const handlers = getHandlers(method, path);
+
+    const dispatch = async (index: number): Promise<void> => {
+        if (index >= handlers.length) return;
+
+        await new Promise<void>((resolve, reject) => {
+            let nextCalled = false;
+            const next = (error?: unknown) => {
+                if (nextCalled) return;
+                nextCalled = true;
+                if (error) {
+                    reject(error);
+                    return;
+                }
+                dispatch(index + 1).then(resolve, reject);
+            };
+
+            try {
+                Promise.resolve(handlers[index](req, res, next)).then(() => {
+                    if (!nextCalled) resolve();
+                }, reject);
+            } catch (error) {
+                reject(error);
+            }
+        });
+    };
+
+    await dispatch(0);
+}
+
 // ============================================
 // Mock admin user attached to requests
 // ============================================
@@ -153,6 +195,9 @@ const MOCK_ADMIN_USER = {
     email: 'admin@platform.com',
     name: 'Platform Admin',
     role: AdminRole.SUPER_ADMIN};
+
+const VALID_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+const VALID_DOMAIN_ID = '22222222-2222-4222-8222-222222222222';
 
 function buildAdminReq(overrides: Record<string, any> = {}) {
     return createMockReq({
@@ -177,6 +222,222 @@ describe('Admin Routes', () => {
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+    });
+
+    describe('tenant management validation boundaries', () => {
+        afterEach(() => {
+            delete process.env.ENABLE_CUSTOM_DOMAINS;
+        });
+
+        it('rejects malformed tenant identifiers before any database or audit call', async () => {
+            const routes = [
+                ['get', '/tenants/:id', {}],
+                ['patch', '/tenants/:id', { name: 'Valid tenant name' }],
+                ['post', '/tenants/:id/suspend', { reason: 'Security review' }],
+                ['post', '/tenants/:id/activate', {}],
+                ['post', '/tenants/:id/impersonate', { confirmPassword: 'ValidAdminPassword123' }],
+                ['post', '/tenants/:id/domains', { domain: 'portal.example.com' }],
+            ] as const;
+
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            for (const [method, path, body] of routes) {
+                vi.clearAllMocks();
+                const req = buildAdminReq({
+                    method: method.toUpperCase(),
+                    params: { id: 'not-a-uuid' },
+                    body,
+                    adminUser: path.endsWith('/impersonate')
+                        ? { ...MOCK_ADMIN_USER, role: AdminRole.PLATFORM_ADMIN }
+                        : MOCK_ADMIN_USER,
+                });
+                const res = createMockRes();
+
+                await runExpressRoute(method, path, req, res);
+
+                expect(res.statusCode, `${method.toUpperCase()} ${path}`).toBe(400);
+                expect(res.body.error).toEqual(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+                expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+                expect(mockPrisma.company.update).not.toHaveBeenCalled();
+                expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+                expect(mockBcrypt.compare).not.toHaveBeenCalled();
+                expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+                expect(mockPrisma.godAuditLog.create).not.toHaveBeenCalled();
+            }
+        });
+
+        it.each([
+            ['name', { name: 'x' }],
+            ['plan', { plan: 'unlimited' }],
+            ['maxUsers', { maxUsers: 0 }],
+            ['maxFacilities', { maxFacilities: 0 }],
+            ['status', { status: 'deleted' }],
+            ['logoUrl', { logoUrl: 'javascript:alert(1)' }],
+            ['billingEmail', { billingEmail: 'not-an-email' }],
+            ['subscriptionStartDate', { subscriptionStartDate: 'next Tuesday' }],
+            ['subscriptionEndDate', { subscriptionEndDate: '31/31/9999' }],
+            ['trialEndsAt', { trialEndsAt: 'never' }],
+            ['features', { features: ['not', 'an', 'object'] }],
+        ])('rejects invalid PATCH %s before update/audit', async (_field, body) => {
+            const req = buildAdminReq({ method: 'PATCH', params: { id: VALID_TENANT_ID }, body });
+            const res = createMockRes();
+
+            await runExpressRoute('patch', '/tenants/:id', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it('rejects an oversized suspension reason before update/audit', async () => {
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { reason: 'x'.repeat(1001) },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/suspend', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['missing password', {}],
+            ['non-string password', { confirmPassword: 42 }],
+            ['short password', { confirmPassword: 'short' }],
+            ['oversized password', { confirmPassword: 'x'.repeat(201) }],
+            ['invalid target user', { confirmPassword: 'ValidAdminPassword123', targetUserId: 'not-a-uuid' }],
+        ])('rejects impersonation %s before password, database, or audit work', async (_case, body) => {
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body,
+                adminUser: { ...MOCK_ADMIN_USER, role: AdminRole.PLATFORM_ADMIN },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/impersonate', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.godAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['invalid tenant id on verify', 'post', '/tenants/:id/domains/:domainId/verify', { id: 'bad', domainId: VALID_DOMAIN_ID }],
+            ['invalid domain id on verify', 'post', '/tenants/:id/domains/:domainId/verify', { id: VALID_TENANT_ID, domainId: 'bad' }],
+            ['invalid tenant id on delete', 'delete', '/tenants/:id/domains/:domainId', { id: 'bad', domainId: VALID_DOMAIN_ID }],
+            ['invalid domain id on delete', 'delete', '/tenants/:id/domains/:domainId', { id: VALID_TENANT_ID, domainId: 'bad' }],
+        ])('rejects %s before database, DNS, or audit work', async (_case, method, path, params) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const req = buildAdminReq({ method: method.toUpperCase(), params, body: {} });
+            const res = createMockRes();
+
+            await runExpressRoute(method, path, req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.tenantDomain.findUnique).not.toHaveBeenCalled();
+            expect(mockDnsResolveCname).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['not an FQDN', 'localhost'],
+            ['URL instead of host', 'https://example.com'],
+            ['oversized host', `${'a'.repeat(250)}.com`],
+        ])('rejects domain body %s before database/audit', async (_case, domain) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { domain },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.tenantDomain.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it('normalizes an accepted custom domain before persistence', async () => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            mockPrisma.company.findUnique.mockResolvedValue({ id: VALID_TENANT_ID, name: 'Acme' });
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+            mockPrisma.tenantDomain.create.mockResolvedValue({
+                id: VALID_DOMAIN_ID,
+                domain: 'portal.example.com',
+                companyId: VALID_TENANT_ID,
+                verified: false,
+            });
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { domain: '  PoRtAl.Example.COM  ' },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(mockPrisma.tenantDomain.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ domain: 'portal.example.com' }),
+            }));
+        });
+
+        it('sanitizes the complete accepted PATCH contract before persistence', async () => {
+            mockPrisma.company.update.mockImplementation(async ({ data }: any) => ({
+                id: VALID_TENANT_ID,
+                name: data.name,
+                ...data,
+            }));
+            const features = { customDomain: true, apiAccess: false };
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: VALID_TENANT_ID },
+                body: {
+                    name: '  Valid Tenant  ',
+                    plan: 'enterprise',
+                    maxUsers: '120',
+                    maxFacilities: '25',
+                    status: 'active',
+                    logoUrl: 'branding/logos/company-1.png',
+                    billingEmail: '  BILLING@EXAMPLE.COM  ',
+                    subscriptionStartDate: '2026-07-17T00:00:00.000Z',
+                    subscriptionEndDate: '2027-07-17T00:00:00.000Z',
+                    trialEndsAt: null,
+                    features,
+                },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('patch', '/tenants/:id', req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: VALID_TENANT_ID },
+                data: {
+                    name: 'Valid Tenant',
+                    plan: 'enterprise',
+                    maxUsers: 120,
+                    maxFacilities: 25,
+                    status: 'active',
+                    logoUrl: 'branding/logos/company-1.png',
+                    billingEmail: 'BILLING@EXAMPLE.COM',
+                    subscriptionStartDate: new Date('2026-07-17T00:00:00.000Z'),
+                    subscriptionEndDate: new Date('2027-07-17T00:00:00.000Z'),
+                    trialEndsAt: null,
+                    features,
+                },
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe('GET /me', () => {

@@ -154,7 +154,7 @@ vi.mock('../socket/socketServer', () => ({
 vi.mock('../middleware/auth', () => ({
     invalidateUserCache: mockInvalidateUserCache,
     authenticate: vi.fn(),
-    authenticateAdmin: vi.fn(),
+    authenticateAdmin: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(),
     checkFacilityAccess: vi.fn(),
     checkPartAccess: vi.fn(),
@@ -238,6 +238,47 @@ function getHandler(method: string, path: string): Function {
     // The route stack contains validators + middleware + handler. Get the last one (the actual handler).
     const handlers = layer.route.stack.map((s: any) => s.handle);
     return handlers[handlers.length - 1];
+}
+
+function getHandlers(method: string, path: string): Function[] {
+    const layer = (router as any).stack.find((l: any) =>
+        l.route?.path === path && l.route?.methods[method]
+    );
+    if (!layer) {
+        throw new Error(`No route found for ${method.toUpperCase()} ${path}`);
+    }
+    return layer.route.stack.map((s: any) => s.handle);
+}
+
+async function runExpressRoute(method: string, path: string, req: any, res: any) {
+    const handlers = getHandlers(method, path);
+
+    const dispatch = async (index: number): Promise<void> => {
+        if (index >= handlers.length) return;
+
+        await new Promise<void>((resolve, reject) => {
+            let nextCalled = false;
+            const next = (error?: unknown) => {
+                if (nextCalled) return;
+                nextCalled = true;
+                if (error) {
+                    reject(error);
+                    return;
+                }
+                dispatch(index + 1).then(resolve, reject);
+            };
+
+            try {
+                Promise.resolve(handlers[index](req, res, next)).then(() => {
+                    if (!nextCalled) resolve();
+                }, reject);
+            } catch (error) {
+                reject(error);
+            }
+        });
+    };
+
+    await dispatch(0);
 }
 
 // ============================================
@@ -352,6 +393,35 @@ describe('Auth Routes', () => {
         mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
         mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
         mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+    });
+
+    describe('POST /admin/2fa/disable validation boundary', () => {
+        it.each([
+            ['missing code', {}],
+            ['non-string code', { totpCode: 123456 }],
+            ['short code', { totpCode: '12345' }],
+            ['oversized code', { totpCode: '123456789' }],
+            ['non-numeric code', { totpCode: 'abcdef' }],
+        ])('rejects %s before reading or mutating the admin record', async (_case, body) => {
+            const req = createMockReq({
+                method: 'POST',
+                body,
+                adminUser: {
+                    id: '11111111-1111-4111-8111-111111111111',
+                    email: 'admin@example.com',
+                    role: 'PLATFORM_ADMIN',
+                } as any,
+            });
+            const res = buildRes();
+
+            await runExpressRoute('post', '/admin/2fa/disable', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+            expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.adminUser.update).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
     });
 
     // ==========================================

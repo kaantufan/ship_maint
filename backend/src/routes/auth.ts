@@ -537,9 +537,20 @@ router.post('/admin/2fa/verify',
 router.post('/admin/2fa/disable',
     authenticateAdmin,
     requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
+    body('totpCode').exists().bail().isString().bail().matches(/^\d{6,8}$/),
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    success: false,
+                    error: {
+                        code: 'VALIDATION_ERROR',
+                        message: 'Request validation failed',
+                    },
+                });
+                return;
+            }
             const adminId = (req as any).adminUser?.id;
             const { totpCode } = req.body;
             const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });

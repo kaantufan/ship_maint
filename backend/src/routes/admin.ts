@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
@@ -15,6 +15,37 @@ import { setImpersonationAuthCookie } from '../utils/userAuthCookies';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
+
+function rejectInvalidRequest(req: Request, res: Response): boolean {
+    const errors = validationResult(req);
+    if (errors.isEmpty()) return false;
+
+    res.status(400).json({
+        success: false,
+        error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Request validation failed',
+        },
+    });
+    return true;
+}
+
+function enforceValidRequest(req: Request, res: Response, next: NextFunction): void {
+    if (!rejectInvalidRequest(req, res)) next();
+}
+
+function isAllowedLogoReference(value: unknown): boolean {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return false;
+
+    try {
+        return new URL(value).protocol === 'https:';
+    } catch {
+        const segments = value.split('/');
+        return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value)
+            && !segments.includes('..')
+            && !value.includes('//');
+    }
+}
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
 // Do NOT add it here again to avoid double-execution
@@ -147,7 +178,10 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
 });
 
 // Get tenant detail
-router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Request, res: Response) => {
+router.get('/tenants/:id', requireAdminPermission('tenant.read'),
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidRequest(req, res)) return;
     try {
         const tenant = await prisma.company.findUnique({
             where: { id: req.params.id },
@@ -360,12 +394,20 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
 
 // Update tenant
 router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
-    body('name').optional().isString(),
+    param('id').isUUID(),
+    body('name').optional().isString().trim().isLength({ min: 2, max: 200 }),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
-    body('maxUsers').optional().isInt({ min: 1 }),
-    body('maxFacilities').optional().isInt({ min: 1 }),
-    body('status').optional().isIn(['active', 'suspended', 'trial']),
+    body('maxUsers').optional().isInt({ min: 1, max: 100000 }).toInt(),
+    body('maxFacilities').optional().isInt({ min: 1, max: 10000 }).toInt(),
+    body('status').optional().isIn(['active', 'suspended', 'trial', 'cancelled']),
+    body('logoUrl').optional({ nullable: true }).custom(isAllowedLogoReference),
+    body('billingEmail').optional({ nullable: true, checkFalsy: true }).trim().isEmail(),
+    body('subscriptionStartDate').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
+    body('subscriptionEndDate').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
+    body('trialEndsAt').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
+    body('features').optional().isObject({ strict: true }).custom((value) => JSON.stringify(value).length <= 65536),
     async (req: Request, res: Response) => {
+        if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;
         try {
             const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
@@ -400,8 +442,10 @@ router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFre
 
 // Suspend tenant
 router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
-    body('reason').optional().isString(),
+    param('id').isUUID(),
+    body('reason').optional({ checkFalsy: true }).isString().trim().isLength({ max: 1000 }),
     async (req: Request, res: Response) => {
+        if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;
         try {
             const tenant = await prisma.company.update({
@@ -433,7 +477,10 @@ router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), req
 );
 
 // Activate tenant
-router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
+router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidRequest(req, res)) return;
     if (!requireTenantManager(req, res)) return;
     try {
         const tenant = await prisma.company.update({
@@ -473,7 +520,13 @@ const impersonateLimiter = rateLimit({
 
 // Enhanced Impersonate — can target any user in a tenant (God shadow mode)
 // Requires PLATFORM_ADMIN role and password re-verification
-router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersonate'), requireFreshAdminStepUp(), impersonateLimiter, async (req: Request, res: Response) => {
+router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersonate'), requireFreshAdminStepUp(),
+    param('id').isUUID(),
+    body('confirmPassword').exists().bail().isString().bail().isLength({ min: 8, max: 200 }),
+    body('targetUserId').optional({ checkFalsy: true }).isUUID(),
+    enforceValidRequest,
+    impersonateLimiter,
+    async (req: Request, res: Response) => {
     try {
         // Only PLATFORM_ADMIN can impersonate
         if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
@@ -619,20 +672,20 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
 
 // Add custom domain to tenant
 router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
-    body('domain').isString().isFQDN(),
+    param('id').isUUID(),
+    body('domain').isString().bail().trim().toLowerCase().isLength({ min: 4, max: 253 }).isFQDN({
+        require_tld: true,
+        allow_underscores: false,
+        allow_trailing_dot: false,
+    }),
     async (req: Request, res: Response) => {
+        if (rejectInvalidRequest(req, res)) return;
         if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
             res.status(404).json({ success: false, error: 'Not found' });
             return;
         }
         if (!requireTenantManager(req, res)) return;
         try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid domain format' });
-                return;
-            }
-
             const { domain } = req.body;
             const companyId = req.params.id;
 
@@ -694,7 +747,11 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
 );
 
 // Verify domain DNS
-router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
+router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+    param('id').isUUID(),
+    param('domainId').isUUID(),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidRequest(req, res)) return;
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
@@ -774,7 +831,11 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
 });
 
 // Delete domain
-router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
+router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+    param('id').isUUID(),
+    param('domainId').isUUID(),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidRequest(req, res)) return;
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
