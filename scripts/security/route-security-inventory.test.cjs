@@ -8,6 +8,7 @@ const test = require('node:test');
 
 const {
   buildInventory,
+  MIDDLEWARE_CAPABILITY_REGISTRY,
   normalizeApiPath,
 } = require('./route-security-inventory.cjs');
 
@@ -76,12 +77,35 @@ const FIXTURE_FILES = {
     router.get('/guard/work-order', authenticate, requireWorkOrderFacilityAccess, guardedHandler);
     router.get('/guard/photo', authenticate, authorizeMaintenancePhotoWriteMiddleware, guardedHandler);
     router.get('/guard/non-recovery', authenticateAdmin, requireNonRecoveryAdminSession, guardedHandler);
+    router.get('/guard/admin-permission', authenticateAdmin, requireAdminPermission('tenant.read'), guardedHandler);
+    router.get('/guard/admin-step-up', authenticateAdmin, requireAdminStepUp(), guardedHandler);
+    router.get('/guard/fresh-admin-step-up', authenticateAdmin, requireFreshAdminStepUp(), guardedHandler);
+    router.get('/guard/privileged-analytics', authenticateAdmin, requirePrivilegedAnalyticsAccess, guardedHandler);
+    router.get('/guard/admin-permission-only', requireAdminPermission('tenant.read'), guardedHandler);
+    router.get('/guard/role-only', requireRole('ADMIN'), guardedHandler);
+    router.get('/guard/platform-admin-only', requirePlatformAdmin, guardedHandler);
+    router.get('/guard/exact-tenant-admin-only', requireExactTenantAdmin, guardedHandler);
+    router.get('/guard/non-recovery-only', requireNonRecoveryAdminSession, guardedHandler);
+    router.get('/guard/privileged-analytics-only', requirePrivilegedAnalyticsAccess, guardedHandler);
+    router.get('/guard/has-permission', authenticate, hasPermission('widget.read'), guardedHandler);
+    router.get('/guard/api-permission', authenticateApiKey, requireApiPermission('widget.read'), guardedHandler);
+    router.get('/guard/auth-lookalike', authenticateAdminPreview, guardedHandler);
+    router.get('/guard/similar-admin-step-up', authenticateAdmin, requireAdminBackupStepUp(), guardedHandler);
+    router.get('/guard/similar-analytics', authenticateAdmin, requireAnotherPrivilegedAnalyticsAccess, guardedHandler);
     router.get('/guard/generic-access', authenticate, requireTenantObjectAccess, guardedHandler);
     router.get('/guard/generic-authorize', authenticate, authorizeWidgetMiddleware, guardedHandler);
     router.get('/guard/generic-session', authenticate, requireStrongSession, guardedHandler);
     router.get('/guard/generic-capability', authenticate, requireWidgetCapability, guardedHandler);
     router.get('/known/non-security-helper', authenticate, requirementNormalizer, guardedHandler);
     router.get(dynamicPath, authenticate, dynamicHandler);
+    router.post('/audit/admin-log', authenticateAdmin, validateAuditWrite, async (_req, res) => { await prisma.adminAuditLog.create({ data: {} }); res.send('ok'); });
+    router.post('/audit/god-log', authenticateAdmin, validateAuditWrite, async (_req, res) => { await prisma.godAuditLog.create({ data: {} }); res.send('ok'); });
+    router.post('/audit/writer', authenticateAdmin, validateAuditWrite, async (_req, res) => { await writeAdminAudit({}); res.send('ok'); });
+    router.post('/audit/login-attempt', authenticateAdmin, validateAuditWrite, async (_req, res) => { await authService.recordLoginAttempt('user', 'ip', true); res.send('ok'); });
+    router.post('/audit/logger-info', authenticateAdmin, validateAuditWrite, async (_req, res) => { logger.info('changed'); res.send('ok'); });
+    router.post('/audit/random-name', authenticateAdmin, validateAuditWrite, async (_req, res) => { await persistSecurityAudit({}); res.send('ok'); });
+    router.post('/audit/namespaced-writer', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.writeAdminAudit({}); res.send('ok'); });
+    router.post('/audit/shadow-prisma', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.prisma.adminAuditLog.create({ data: {} }); res.send('ok'); });
     export default router;
   `,
   'backend/src/routes/facilities.ts': `
@@ -99,6 +123,38 @@ const FIXTURE_FILES = {
 test('normalizes legacy and v1 aliases to one canonical API path', () => {
   assert.equal(normalizeApiPath('/api/v1/personnel'), '/api/personnel');
   assert.equal(normalizeApiPath('/api/personnel'), '/api/personnel');
+});
+
+test('publishes exact middleware capabilities without treating authorization guards as authenticators', () => {
+  const expectedFields = ['audit', 'auth', 'facility', 'role', 'stepUp', 'validation'];
+  for (const name of [
+    'requireAdminPermission',
+    'requireAdminStepUp',
+    'requireFreshAdminStepUp',
+    'requireNonRecoveryAdminSession',
+    'requirePrivilegedAnalyticsAccess',
+  ]) {
+    assert.deepEqual(Object.keys(MIDDLEWARE_CAPABILITY_REGISTRY[name]).sort(), expectedFields);
+  }
+
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireAdminPermission.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireAdminPermission.role, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireRole.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireRole.role, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requirePlatformAdmin.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requirePlatformAdmin.role, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireExactTenantAdmin.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireExactTenantAdmin.role, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireAdminStepUp.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireAdminStepUp.stepUp, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireFreshAdminStepUp.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireFreshAdminStepUp.stepUp, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireNonRecoveryAdminSession.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireNonRecoveryAdminSession.stepUp, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requirePrivilegedAnalyticsAccess.auth, false);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requirePrivilegedAnalyticsAccess.role, true);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.hasPermission, undefined);
+  assert.equal(MIDDLEWARE_CAPABILITY_REGISTRY.requireApiPermission, undefined);
 });
 
 test('combines route, router mount, direct app endpoint, limiter and audit evidence', (t) => {
@@ -169,7 +225,6 @@ test('combines route, router mount, direct app endpoint, limiter and audit evide
     ['/api/personnel/guard/purchase', 'requirePurchaseOrderAccess'],
     ['/api/personnel/guard/work-order', 'requireWorkOrderFacilityAccess'],
     ['/api/personnel/guard/photo', 'authorizeMaintenancePhotoWriteMiddleware'],
-    ['/api/personnel/guard/non-recovery', 'requireNonRecoveryAdminSession'],
     ['/api/personnel/guard/generic-access', 'requireTenantObjectAccess'],
     ['/api/personnel/guard/generic-authorize', 'authorizeWidgetMiddleware'],
     ['/api/personnel/guard/generic-session', 'requireStrongSession'],
@@ -181,7 +236,72 @@ test('combines route, router mount, direct app endpoint, limiter and audit evide
     assert.match(route.evidence.reasons.join(' '), new RegExp(guard));
   }
 
+  for (const routePath of [
+    '/api/personnel/guard/non-recovery',
+    '/api/personnel/guard/admin-permission',
+    '/api/personnel/guard/admin-step-up',
+    '/api/personnel/guard/fresh-admin-step-up',
+    '/api/personnel/guard/privileged-analytics',
+  ]) {
+    const route = routeBy(inventory, 'GET', routePath);
+    assert.equal(route.auth, true, `${routePath} inherits authenticateAdmin`);
+    assert.equal(route.securityStatus, 'PASS', `${routePath} has exact reviewed semantics`);
+  }
+
+  for (const routePath of [
+    '/api/personnel/guard/admin-permission-only',
+    '/api/personnel/guard/role-only',
+    '/api/personnel/guard/platform-admin-only',
+    '/api/personnel/guard/exact-tenant-admin-only',
+    '/api/personnel/guard/non-recovery-only',
+    '/api/personnel/guard/privileged-analytics-only',
+    '/api/personnel/guard/auth-lookalike',
+  ]) {
+    const route = routeBy(inventory, 'GET', routePath);
+    assert.equal(route.auth, false, `${routePath} must not manufacture authentication`);
+    assert.equal(route.securityStatus, 'FAIL', `${routePath} fails for missing authentication, not unknown semantics`);
+    assert.match(route.evidence.reasons.join(' '), /missing auth/);
+    assert.doesNotMatch(route.evidence.reasons.join(' '), /unresolved custom security guard semantics/);
+  }
+
+  for (const [routePath, guard] of [
+    ['/api/personnel/guard/similar-admin-step-up', 'requireAdminBackupStepUp'],
+    ['/api/personnel/guard/similar-analytics', 'requireAnotherPrivilegedAnalyticsAccess'],
+    ['/api/personnel/guard/has-permission', 'hasPermission'],
+    ['/api/personnel/guard/api-permission', 'requireApiPermission'],
+  ]) {
+    const route = routeBy(inventory, 'GET', routePath);
+    assert.equal(route.securityStatus, 'UNKNOWN', `${guard} must not inherit similar-name semantics`);
+    assert.match(route.evidence.reasons.join(' '), new RegExp(guard));
+  }
+
   assert.equal(routeBy(inventory, 'GET', '/api/personnel/known/non-security-helper').securityStatus, 'PASS');
+});
+
+test('recognizes only reviewed exact audit callsites in handlers', (t) => {
+  const rootDir = writeFixture(FIXTURE_FILES);
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  for (const routePath of [
+    '/api/personnel/audit/admin-log',
+    '/api/personnel/audit/god-log',
+    '/api/personnel/audit/writer',
+    '/api/personnel/audit/login-attempt',
+  ]) {
+    assert.equal(routeBy(inventory, 'POST', routePath).audited, true, `${routePath} has reviewed audit evidence`);
+  }
+
+  for (const routePath of [
+    '/api/personnel/audit/logger-info',
+    '/api/personnel/audit/random-name',
+    '/api/personnel/audit/namespaced-writer',
+    '/api/personnel/audit/shadow-prisma',
+  ]) {
+    const route = routeBy(inventory, 'POST', routePath);
+    assert.equal(route.audited, false, `${routePath} must not count as an audit`);
+    assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
+  }
 });
 
 test('fails closed for unallowlisted public routes and mutation guard gaps', (t) => {

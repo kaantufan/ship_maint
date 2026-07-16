@@ -40,23 +40,50 @@ const PUBLIC_ROUTES = Object.freeze([
   'POST /api/integrations/webhook/receive',
 ]);
 
-const AUTH_MIDDLEWARE = new Set([
-  'authenticate',
-  'authenticateAdmin',
-  'authenticateAny',
-  'authenticateApiKey',
-  'externalApiKeyAuth',
-  'requirePlatformAdmin',
-  'requireExactTenantAdmin',
-]);
+function middlewareCapabilities(overrides = {}) {
+  return Object.freeze({
+    auth: false,
+    role: false,
+    facility: false,
+    validation: false,
+    audit: false,
+    stepUp: false,
+    ...overrides,
+  });
+}
 
-const FACILITY_MIDDLEWARE = new Set([
-  'facilityResolver',
-  'checkFacilityAccess',
-  'requireFacilityAccess',
-  'resolveSLAContext',
-  'resolveResourceSLAContext',
-]);
+// Security middleware semantics are reviewed by exact identifier. A similar
+// name must not inherit capabilities: new guards stay UNKNOWN until a reviewer
+// adds their complete capability record here.
+const MIDDLEWARE_CAPABILITY_REGISTRY = Object.freeze({
+  authenticate: middlewareCapabilities({ auth: true }),
+  authenticateAdmin: middlewareCapabilities({ auth: true }),
+  authenticateAny: middlewareCapabilities({ auth: true }),
+  authenticateApiKey: middlewareCapabilities({ auth: true }),
+  externalApiKeyAuth: middlewareCapabilities({ auth: true }),
+  requirePlatformAdmin: middlewareCapabilities({ role: true }),
+  requireExactTenantAdmin: middlewareCapabilities({ role: true }),
+  requireRole: middlewareCapabilities({ role: true }),
+
+  // These guards authorize an already established admin identity/session. They
+  // do not parse or verify credentials and therefore cannot replace
+  // authenticateAdmin on their own.
+  requireAdminPermission: middlewareCapabilities({ role: true }),
+  requireAdminStepUp: middlewareCapabilities({ stepUp: true }),
+  requireFreshAdminStepUp: middlewareCapabilities({ stepUp: true }),
+  requireNonRecoveryAdminSession: middlewareCapabilities(),
+  requirePrivilegedAnalyticsAccess: middlewareCapabilities({ role: true }),
+
+  facilityResolver: middlewareCapabilities({ facility: true }),
+  checkFacilityAccess: middlewareCapabilities({ facility: true }),
+  requireFacilityAccess: middlewareCapabilities({ facility: true }),
+  resolveSLAContext: middlewareCapabilities({ facility: true }),
+  resolveResourceSLAContext: middlewareCapabilities({ facility: true }),
+
+  auditLog: middlewareCapabilities({ audit: true }),
+  logAdminActivity: middlewareCapabilities({ audit: true }),
+  auditMiddleware: middlewareCapabilities({ audit: true }),
+});
 
 const GENERIC_STRUCTURE_VALIDATORS = new Set([
   'enforceJsonContentType',
@@ -322,15 +349,12 @@ function expressionName(expression) {
   return expression.trim().replace(/^\.\.\./, '').split(/[.([]/, 1)[0].trim();
 }
 
+function capabilitiesForExpression(expression) {
+  return MIDDLEWARE_CAPABILITY_REGISTRY[expressionName(expression)] || null;
+}
+
 function isAuthMiddleware(expression) {
-  const name = expressionName(expression);
-  return AUTH_MIDDLEWARE.has(name)
-    || name === 'requireRole'
-    || name === 'hasPermission'
-    || name === 'requireAdminPermission'
-    || name === 'requireApiPermission'
-    || name.startsWith('requireAdminStepUp')
-    || name.startsWith('requireFreshAdminStepUp');
+  return capabilitiesForExpression(expression)?.auth === true;
 }
 
 function roleFromMiddleware(expression) {
@@ -346,7 +370,7 @@ function unresolvedAuthorizationMiddleware(expression) {
   const name = expressionName(expression);
   if (!name) return false;
   if (name === 'requireRole') return roleFromMiddleware(expression) === null;
-  if (['requireExactTenantAdmin', 'requirePlatformAdmin'].includes(name)) return false;
+  if (MIDDLEWARE_CAPABILITY_REGISTRY[name]) return false;
 
   return /^authorize[A-Z]/.test(name)
     || /^can[A-Z].*Middleware$/.test(name)
@@ -357,15 +381,13 @@ function unresolvedAuthorizationMiddleware(expression) {
 }
 
 function isFacilityMiddleware(expression) {
-  const name = expressionName(expression);
-  return FACILITY_MIDDLEWARE.has(name)
-    || name.startsWith('requireFacility')
-    || name.startsWith('resolveResourceSLAContext');
+  return capabilitiesForExpression(expression)?.facility === true;
 }
 
 function isValidationMiddleware(expression) {
   const name = expressionName(expression);
   if (!name || GENERIC_STRUCTURE_VALIDATORS.has(name)) return false;
+  if (capabilitiesForExpression(expression)?.validation === true) return true;
   return name.startsWith('validate')
     || ['body', 'param', 'query', 'check', 'oneOf', 'matchedData'].includes(name);
 }
@@ -376,12 +398,22 @@ function isRateLimitMiddleware(expression) {
 }
 
 function isExplicitAuditMiddleware(expression) {
-  const name = expressionName(expression);
-  return name === 'auditLog' || name === 'logAdminActivity';
+  return expressionName(expression) !== 'auditMiddleware'
+    && capabilitiesForExpression(expression)?.audit === true;
 }
 
 function handlerHasExplicitAudit(handler) {
-  return /\b(?:writeActivityEvent|logActivity|adminActivityLog\.create|activityLog\.create)\s*\(/.test(handler);
+  const reviewedAuditCallsites = [
+    /(?<![\w$.])writeActivityEvent\s*\(/,
+    /(?<![\w$.])logActivity\s*\(/,
+    /(?<![\w$.])(?:prisma|tx)\s*\.\s*activityLog\s*\.\s*create\s*\(/,
+    /(?<![\w$.])prisma\s*\.\s*adminActivityLog\s*\.\s*create\s*\(/,
+    /(?<![\w$.])prisma\s*\.\s*adminAuditLog\s*\.\s*create\s*\(/,
+    /(?<![\w$.])prisma\s*\.\s*godAuditLog\s*\.\s*create\s*\(/,
+    /(?<![\w$.])writeAdminAudit\s*\(/,
+    /(?<![\w$.])authService\s*\.\s*recordLoginAttempt\s*\(/,
+  ];
+  return reviewedAuditCallsites.some((pattern) => pattern.test(handler));
 }
 
 function middlewareEvidence(expression) {
@@ -697,6 +729,7 @@ function runCli() {
 }
 
 module.exports = {
+  MIDDLEWARE_CAPABILITY_REGISTRY,
   PUBLIC_ROUTES,
   buildInventory,
   normalizeApiPath,
