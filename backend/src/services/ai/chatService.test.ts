@@ -8,6 +8,8 @@ const {
     mockAIProviderService,
     mockRAGPipeline,
     mockLogger,
+    mockGetModelInfo,
+    mockAIConfig,
 } = vi.hoisted(() => {
     const mockPrisma = {
         aiUsageQuota: {
@@ -68,11 +70,40 @@ const {
         debug: vi.fn(),
     };
 
+    const mockGetModelInfo = vi.fn(() => ({
+        provider: 'openai' as 'openai' | 'anthropic' | 'ollama',
+        chatModel: 'gpt-4o-mini',
+        embeddingModel: 'text-embedding-3-small',
+        dimensions: 1536,
+    }));
+
+    const mockAIConfig = {
+        provider: 'openai' as 'openai' | 'anthropic' | 'ollama',
+        openai: {
+            apiKey: 'test-key',
+            chatModel: 'gpt-4o-mini',
+            embeddingModel: 'text-embedding-3-small',
+        },
+        anthropic: {
+            apiKey: 'test-anthropic-key',
+            chatModel: 'claude-3-haiku-20240307',
+        },
+        ollama: {
+            baseUrl: 'http://127.0.0.1:11434',
+            chatModel: 'llama3.3:8b',
+            embeddingModel: 'qwen3-embedding:8b',
+        },
+        embeddings: { dimensions: 1536, chunkSize: 1000, chunkOverlap: 200, batchSize: 100 },
+        rateLimit: { maxConcurrent: 3, maxRequestsPerMinute: 60, tokenBudgetPerDay: 1000000 },
+    };
+
     return {
         mockTenantPrisma,
         mockAIProviderService,
         mockRAGPipeline,
         mockLogger,
+        mockGetModelInfo,
+        mockAIConfig,
         mockPrisma,
     };
 });
@@ -86,16 +117,7 @@ vi.mock('../../config/tenantPrisma', () => ({
 }));
 
 vi.mock('../../config/aiConfig', () => ({
-    getAIConfig: vi.fn(() => ({
-        provider: 'openai',
-        openai: {
-            apiKey: 'test-key',
-            chatModel: 'gpt-4o-mini',
-            embeddingModel: 'text-embedding-3-small',
-        },
-        embeddings: { dimensions: 1536, chunkSize: 1000, chunkOverlap: 200, batchSize: 100 },
-        rateLimit: { maxConcurrent: 3, maxRequestsPerMinute: 60, tokenBudgetPerDay: 1000000 },
-    })),
+    getAIConfig: vi.fn(() => mockAIConfig),
     aiConfig: {
         provider: 'openai',
         openai: { apiKey: 'test-key', chatModel: 'gpt-4o-mini', embeddingModel: 'text-embedding-3-small' },
@@ -105,12 +127,7 @@ vi.mock('../../config/aiConfig', () => ({
         MANUAL: 'MANUAL',
         MAINTENANCE: 'MAINTENANCE',
     },
-    getModelInfo: vi.fn(() => ({
-        provider: 'openai',
-        chatModel: 'gpt-4o-mini',
-        embeddingModel: 'text-embedding-3-small',
-        embeddingDimensions: 1536,
-    })),
+    getModelInfo: mockGetModelInfo,
     CHATBOT_SYSTEM_PROMPTS: {
         HELP: 'You are a helpful assistant.',
         MANUAL: 'You are a technical manual assistant.',
@@ -193,6 +210,14 @@ describe('Chat Service', () => {
         });
         mockAIProviderService.getSystemPrompt.mockReturnValue('System prompt here');
         mockAIProviderService.withRateLimit.mockImplementation((fn: () => any) => fn());
+        mockAIConfig.provider = 'openai';
+        mockAIConfig.ollama.baseUrl = 'http://127.0.0.1:11434';
+        mockGetModelInfo.mockReturnValue({
+            provider: 'openai',
+            chatModel: 'gpt-4o-mini',
+            embeddingModel: 'text-embedding-3-small',
+            dimensions: 1536,
+        });
     });
 
     afterEach(() => {
@@ -353,6 +378,134 @@ describe('Chat Service', () => {
                 chat('Question?', 'HELP', 'company-1', 'user-1')
             ).rejects.toThrow(ChatServiceError);
         });
+
+        it('masks current text, history and RAG context before an external chat call', async () => {
+            const sentinelEmail = 'engineer@example.com';
+            const sentinelToken = 'sk-proj-abcdefghijklmnopqrstuvwxyz012345';
+            const input = `Inspect pump P-101 for ${sentinelEmail} using ${sentinelToken}`;
+            const invoke = vi.fn().mockResolvedValue({ content: 'Safe answer' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: `Pump P-101 manual owner ${sentinelEmail}`,
+                sources: [{ content: 'Pump P-101 manual', similarity: 0.9 }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'existing-conv',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [
+                    { role: 'user', content: `Earlier contact ${sentinelEmail}`, timestamp: 'now' },
+                    { role: 'assistant', content: `Earlier token ${sentinelToken}`, timestamp: 'now' },
+                ],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'existing-conv' });
+
+            await chat(
+                input,
+                'MAINTENANCE',
+                'company-1',
+                'user-1',
+                { conversationId: 'existing-conv', facilityId: 'facility-1' },
+            );
+
+            const providerPayload = JSON.stringify(invoke.mock.calls[0][0]);
+            expect(providerPayload).toContain('pump P-101');
+            expect(providerPayload).not.toContain(sentinelEmail);
+            expect(providerPayload).not.toContain(sentinelToken);
+            const emailPlaceholders = providerPayload.match(/\[REDACTED:[a-f0-9]{16}\]/g) ?? [];
+            expect(emailPlaceholders.length).toBeGreaterThanOrEqual(4);
+            expect(new Set(emailPlaceholders).size).toBeGreaterThanOrEqual(2);
+            expect(mockRAGPipeline.retrieveContext).toHaveBeenCalledWith(input, 'company-1', {
+                facilityId: 'facility-1',
+                topK: 5,
+                maxContextLength: 6000,
+            });
+        });
+
+        it('does not echo provider-bound text through chat errors or logs', async () => {
+            const sentinel = 'provider-secret@example.com';
+            mockAIProviderService.createChatModel.mockReturnValue({
+                invoke: vi.fn().mockRejectedValue(new Error(`Rejected input ${sentinel}`)),
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+
+            const error = await chat(
+                `Question from ${sentinel}`,
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false },
+            ).catch(value => value);
+
+            expect(error).toBeInstanceOf(ChatServiceError);
+            expect(error.message).not.toContain(sentinel);
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(sentinel);
+        });
+
+        it('uses explicit local Ollama policy without transmission masking', async () => {
+            const input = 'Inspect pump P-101 for engineer@example.com';
+            const invoke = vi.fn().mockResolvedValue({ content: 'Local answer' });
+            mockGetModelInfo.mockReturnValue({
+                provider: 'ollama',
+                chatModel: 'llama3.3:8b',
+                embeddingModel: 'qwen3-embedding:8b',
+                dimensions: 1536,
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            await chat(input, 'HELP', 'company-1', 'user-1', { enableRAG: false });
+
+            expect(JSON.stringify(invoke.mock.calls[0][0])).toContain('engineer@example.com');
+        });
+
+        it('masks transmission to a remote Ollama endpoint', async () => {
+            const sentinel = 'remote-owner@example.com';
+            const invoke = vi.fn().mockResolvedValue({ content: 'Remote answer' });
+            mockAIConfig.provider = 'ollama';
+            mockAIConfig.ollama.baseUrl = 'http://10.20.30.40:11434';
+            mockGetModelInfo.mockReturnValue({
+                provider: 'ollama',
+                chatModel: 'llama3.3:8b',
+                embeddingModel: 'qwen3-embedding:8b',
+                dimensions: 1536,
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            await chat(
+                `Inspect pump P-101 for ${sentinel}`,
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false },
+            );
+
+            const providerPayload = JSON.stringify(invoke.mock.calls[0][0]);
+            expect(providerPayload).toContain('pump P-101');
+            expect(providerPayload).not.toContain(sentinel);
+        });
     });
 
     // ==========================================
@@ -398,6 +551,38 @@ describe('Chat Service', () => {
             const finalChunk = chunks[chunks.length - 1];
             expect(finalChunk.done).toBe(true);
             expect(finalChunk.sources).toBeDefined();
+        });
+
+        it('masks sensitive text before an external streaming call', async () => {
+            const sentinel = 'stream-owner@example.com';
+            const streamModel = vi.fn().mockImplementation(async () => (
+                async function* () {
+                    yield { content: 'Safe local response' };
+                }
+            )());
+            mockAIProviderService.createChatModel.mockReturnValue({ stream: streamModel });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            for await (const _chunk of streamChat(
+                `Inspect pump P-101 for ${sentinel}`,
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false },
+            )) {
+                // Consume the stream so the provider call and persistence complete.
+            }
+
+            const providerPayload = JSON.stringify(streamModel.mock.calls[0][0]);
+            expect(providerPayload).toContain('pump P-101');
+            expect(providerPayload).not.toContain(sentinel);
         });
     });
 

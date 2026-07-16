@@ -23,6 +23,7 @@ import {
     ProgressCallback,
 } from './embeddingService';
 import { ErrorCode } from '../../utils/errors';
+import { getModelInfo } from '../../config/aiConfig';
 import logger from '../../config/logger';
 import {
     DOCUMENT_FACILITY_INCLUDE,
@@ -199,16 +200,14 @@ async function storeEmbeddings(
         });
 
         return stored;
-    } catch (error) {
+    } catch {
         logger.error('Failed to store embeddings', {
             companyId,
             documentId,
-            error: error instanceof Error ? error.message : String(error),
+            facilityId,
+            event: 'AI_EMBEDDING_STORE_FAILED',
         });
-        throw new RAGPipelineError(
-            `Failed to store embeddings: ${error instanceof Error ? error.message : String(error)}`,
-            ErrorCode.DATABASE_ERROR
-        );
+        throw new RAGPipelineError('Failed to store embeddings', ErrorCode.DATABASE_ERROR);
     }
 }
 
@@ -238,16 +237,13 @@ export async function clearDocumentEmbeddings(
         });
 
         return result;
-    } catch (error) {
+    } catch {
         logger.error('Failed to clear embeddings', {
             companyId,
             documentId,
-            error: error instanceof Error ? error.message : String(error),
+            event: 'AI_EMBEDDING_CLEAR_FAILED',
         });
-        throw new RAGPipelineError(
-            `Failed to clear embeddings: ${error instanceof Error ? error.message : String(error)}`,
-            ErrorCode.DATABASE_ERROR
-        );
+        throw new RAGPipelineError('Failed to clear embeddings', ErrorCode.DATABASE_ERROR);
     }
 }
 
@@ -344,11 +340,10 @@ export async function ingestDocument(
             filePath,
             documentId,
             companyId,
-            error: error instanceof Error ? error.message : String(error),
+            facilityId: options.facilityId,
+            event: 'AI_DOCUMENT_INGESTION_FAILED',
         });
-        throw new RAGPipelineError(
-            `Document ingestion failed: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new RAGPipelineError('Document ingestion failed');
     }
 }
 
@@ -446,15 +441,15 @@ export async function ingestTextContent(
             storedChunks: stored,
             processingTimeMs: processingTime,
         };
-    } catch (error) {
+    } catch {
         logger.error('Text content ingestion failed', {
             documentId,
             companyId,
-            error: error instanceof Error ? error.message : String(error),
+            facilityId: options.facilityId,
+            contentLength: content.length,
+            event: 'AI_TEXT_INGESTION_FAILED',
         });
-        throw new RAGPipelineError(
-            `Text content ingestion failed: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new RAGPipelineError('Text content ingestion failed');
     }
 }
 
@@ -486,7 +481,9 @@ export async function searchVectors(
     const db = getTenantPrisma(companyId);
     await assertActiveFacility(db, companyId, facilityId);
 
+    let provider = 'unavailable';
     try {
+        provider = getModelInfo().provider;
         // Generate query embedding
         const embedding = await generateEmbedding(query);
         const vectorString = `[${embedding.join(',')}]`;
@@ -536,7 +533,7 @@ export async function searchVectors(
         );
 
         // Parse and filter results
-        return results
+        const filteredResults = results
             .filter(r => r.similarity >= similarityThreshold)
             .map(r => ({
                 id: r.id,
@@ -545,16 +542,24 @@ export async function searchVectors(
                 similarity: r.similarity,
                 metadata: JSON.parse(r.metadata || '{}'),
             }));
-    } catch (error) {
+
+        logger.info('Vector search completed', {
+            companyId,
+            facilityId,
+            provider,
+            queryLength: query.length,
+            resultCount: filteredResults.length,
+        });
+        return filteredResults;
+    } catch {
         logger.error('Vector search failed', {
             companyId,
-            query: query.substring(0, 100),
-            error: error instanceof Error ? error.message : String(error),
+            facilityId,
+            provider,
+            queryLength: query.length,
+            event: 'AI_VECTOR_SEARCH_FAILED',
         });
-        throw new RAGPipelineError(
-            `Vector search failed: ${error instanceof Error ? error.message : String(error)}`,
-            ErrorCode.DATABASE_ERROR
-        );
+        throw new RAGPipelineError('Vector search failed', ErrorCode.DATABASE_ERROR);
     }
 }
 
@@ -686,15 +691,13 @@ export async function getDocumentEmbeddingStats(
             chunkCount: Number(r.chunk_count),
             lastUpdated: r.last_updated,
         }));
-    } catch (error) {
+    } catch {
         logger.error('Failed to get embedding stats', {
             companyId,
-            error: error instanceof Error ? error.message : String(error),
+            facilityId,
+            event: 'AI_EMBEDDING_STATS_FAILED',
         });
-        throw new RAGPipelineError(
-            `Failed to get stats: ${error instanceof Error ? error.message : String(error)}`,
-            ErrorCode.DATABASE_ERROR
-        );
+        throw new RAGPipelineError('Failed to get stats', ErrorCode.DATABASE_ERROR);
     }
 }
 
