@@ -22,6 +22,8 @@ BACKEND_IMAGE_ID=""
 BACKEND_IMAGE_REF=""
 WORKER_IMAGE_ID=""
 WORKER_IMAGE_REF=""
+APP_IMAGE_REF="neryth-app"
+APP_ROLLBACK_IMAGE_ID=""
 FRONTEND_IMAGE_ID=""
 FRONTEND_IMAGE_REF=""
 RUNNING_RELEASE_SHA="unknown"
@@ -254,6 +256,11 @@ reconcile_cron() {
     fi
 }
 
+prune_unused_build_cache() {
+    echo "🧹 Pruning all unused BuildKit cache..."
+    docker builder prune --all --force
+}
+
 prune_old_rollback_images() {
     local image_ref
 
@@ -262,6 +269,7 @@ prune_old_rollback_images() {
         case "$image_ref" in
             "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"|\
             "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"|\
+            "neryth-rollback-app:${ROLLBACK_TAG_SHA}"|\
             "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}")
                 ;;
             *)
@@ -271,8 +279,23 @@ prune_old_rollback_images() {
         esac
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^neryth-rollback-' || true)
 
-    docker image prune --force --filter "until=168h" >/dev/null 2>&1 || \
-        echo "⚠️  Old untagged image cleanup failed; deployment remains healthy."
+    docker image prune --force >/dev/null 2>&1 || \
+        echo "⚠️  Untagged image cleanup failed; deployment remains healthy."
+}
+
+select_shared_app_rollback_image() {
+    local candidate_id
+
+    for candidate_id in "$BACKEND_IMAGE_ID" "$WORKER_IMAGE_ID"; do
+        [ -n "$candidate_id" ] || continue
+        if docker run --rm --entrypoint /bin/sh "$candidate_id" -c \
+            'test -r /app/dist/index.js && test -r /app/dist/workers/index.js && node --check /app/dist/index.js >/dev/null && node --check /app/dist/workers/index.js >/dev/null'; then
+            APP_ROLLBACK_IMAGE_ID="$candidate_id"
+            return 0
+        fi
+    done
+
+    return 1
 }
 
 deployment_failed() {
@@ -306,6 +329,7 @@ deployment_failed() {
         echo "↩️  Restoring pre-deploy image references..."
         restore_image_ref "$BACKEND_IMAGE_ID" "$BACKEND_IMAGE_REF" || restore_failed=true
         restore_image_ref "$WORKER_IMAGE_ID" "$WORKER_IMAGE_REF" || restore_failed=true
+        restore_image_ref "$APP_ROLLBACK_IMAGE_ID" "$APP_IMAGE_REF" || restore_failed=true
         restore_image_ref "$FRONTEND_IMAGE_ID" "$FRONTEND_IMAGE_REF" || restore_failed=true
 
         if [ "$restore_failed" = true ]; then
@@ -316,8 +340,8 @@ deployment_failed() {
                 backend_rollback_id="$(current_service_image backend || true)"
                 worker_rollback_id="$(current_service_image worker || true)"
                 frontend_rollback_id="$(current_service_image frontend || true)"
-                if [ "$backend_rollback_id" != "$BACKEND_IMAGE_ID" ] || \
-                   [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
+                if [ "$backend_rollback_id" != "$APP_ROLLBACK_IMAGE_ID" ] || \
+                   [ "$worker_rollback_id" != "$APP_ROLLBACK_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
                 elif wait_for_health "Rollback" 12 false false; then
@@ -507,22 +531,26 @@ WORKER_IMAGE_ID="${WORKER_SNAPSHOT%%|*}"
 WORKER_IMAGE_REF="${WORKER_SNAPSHOT#*|}"
 FRONTEND_IMAGE_ID="${FRONTEND_SNAPSHOT%%|*}"
 FRONTEND_IMAGE_REF="${FRONTEND_SNAPSHOT#*|}"
+if ! select_shared_app_rollback_image; then
+    echo "❌ Neither running application image can safely serve both backend and worker rollback commands."
+    false
+fi
 ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"
 ROLLBACK_TAG_SHA="${ROLLBACK_TAG_SHA:0:12}"
 docker image tag "$BACKEND_IMAGE_ID" "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
 docker image tag "$WORKER_IMAGE_ID" "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
+docker image tag "$APP_ROLLBACK_IMAGE_ID" "neryth-rollback-app:${ROLLBACK_TAG_SHA}"
 docker image tag "$FRONTEND_IMAGE_ID" "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
 IMAGES_SNAPSHOTTED=true
 
-# Avoid a no-cache build exhausting the host. Only stale, unused BuildKit cache
-# is pruned; running images and named volumes are untouched.
-MIN_FREE_DISK_GB="${DEPLOY_MIN_FREE_GB:-10}"
+# Avoid a no-cache build exhausting the host. All unused BuildKit cache is
+# pruned; running images, rollback tags, and named volumes are untouched.
+MIN_FREE_DISK_GB="${DEPLOY_MIN_FREE_GB:-20}"
 if [[ ! "$MIN_FREE_DISK_GB" =~ ^[0-9]+$ ]] || [ "$MIN_FREE_DISK_GB" -lt 1 ]; then
     echo "❌ DEPLOY_MIN_FREE_GB must be a positive integer."
     false
 fi
-echo "🧹 Pruning unused BuildKit cache older than 7 days..."
-docker builder prune --force --filter "until=168h"
+prune_unused_build_cache
 AVAILABLE_KB="$(df -Pk "$PROJECT_DIR" | awk 'NR==2 {print $4}')"
 REQUIRED_KB=$((MIN_FREE_DISK_GB * 1024 * 1024))
 if [ "$AVAILABLE_KB" -lt "$REQUIRED_KB" ]; then
@@ -579,6 +607,7 @@ fi
 
 # The new release is now the durable runtime state. Keep exactly one complete
 # rollback image set and discard older tags so disk usage cannot grow forever.
+prune_unused_build_cache
 prune_old_rollback_images
 printf '%s\n' "$NEW_SHA" > "${DEPLOYED_SHA_FILE}.tmp"
 mv "${DEPLOYED_SHA_FILE}.tmp" "$DEPLOYED_SHA_FILE"

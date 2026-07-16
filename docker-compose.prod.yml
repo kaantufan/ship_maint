@@ -45,6 +45,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    image: neryth-app
     restart: always
     depends_on:
       db:
@@ -140,9 +141,7 @@ services:
       start_period: 30s
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
+    image: neryth-app
     restart: always
     command: ["node", "dist/workers/index.js"]
     depends_on:
