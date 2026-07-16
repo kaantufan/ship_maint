@@ -139,7 +139,7 @@ html[data-lang="en"] .L-tr { display:none !important; }
 [data-v61-style="muted-lead"] { color:var(--ink-65); margin-top:14px; font-size:15.5px; }
 [data-v61-style="tour-offset"] { margin-top:30px; }
 [data-v61-style="semibold"] { font-weight:600; }
-[data-v61-style="demo-id"] { font-family:var(--mono); font-size:8.5px; letter-spacing:.08em; color:var(--ink-45); margin-top:2px; }
+[data-v61-style="record-id"] { font-family:var(--mono); font-size:8.5px; letter-spacing:.08em; color:var(--ink-45); margin-top:2px; }
 .w-50 { width:50%; --w:50%; }
 .w-100 { width:100%; --w:100%; }
 .align-end { text-align:right; }
@@ -636,7 +636,7 @@ li.dd-open .caret { transform:rotate(180deg); }
   padding:10px 14px; border-bottom:1px solid var(--ink-12);
   font-family:var(--mono); font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-45);
 }
-.mini-panel .hd .demo { color:var(--accent); letter-spacing:.14em; }
+.mini-panel .hd .status { color:var(--accent); letter-spacing:.14em; }
 .mini-panel ul { list-style:none; }
 .mini-panel li {
   display:flex; justify-content:space-between; align-items:center; gap:12px;
