@@ -53,6 +53,13 @@ test('build emits noindex gateways, compatibility redirects, and no legal routes
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
 });
 
+test('build does not publish an ownership marker inside the public document root', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-marker-'));
+  const result = await buildLanding({ outDir, publish: false });
+  assert.ok(!result.files.includes('.generated-by-neryth-landing'));
+  await assert.rejects(() => access(path.join(outDir, '.generated-by-neryth-landing')));
+});
+
 test('all runtime assets and generated icons are content hashed', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-assets-'));
   const result = await buildLanding({ outDir, publish: false });

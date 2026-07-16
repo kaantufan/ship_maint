@@ -172,9 +172,9 @@ test('release check rejects private review trees, masters, and unapproved PNG fi
   }
 });
 
-test('release check enforces the exact public artifact extension and dotfile allowlist', async () => {
+test('release check enforces the exact public artifact extension and rejects all dotfiles', async () => {
   for (const file of [
-    '.env', 'secret.env', 'secret.bin', 'hero.tiff', 'hero.bmp', 'hero.psd',
+    '.env', '.generated-by-neryth-landing', 'secret.env', 'secret.bin', 'hero.tiff', 'hero.bmp', 'hero.psd',
     'secret.sqlite', 'credentials.yml', 'claims.md', 'backup.sql', 'review.pdf',
   ]) {
     const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
@@ -307,6 +307,80 @@ test('release scanner rejects normalized claims, local paths, tokens, and encryp
   for (const [index, payload] of payloads.entries()) {
     assert.throws(() => auditReleaseText(payload, `claim-${index}.html`), /forbidden content/i);
   }
+});
+
+const forbiddenPublicCopyCases = [
+  ['English demo label', '<main>Request a demo</main>'],
+  ['Turkish demo inflection', '<main>Demodan önce görüşelim</main>'],
+  ['English synthetic label', '<main>Synthetic data</main>'],
+  ['Turkish sentetik label', '<main>Sentetik veri</main>'],
+  ['Turkish temsili label', '<main>Temsili kayıt</main>'],
+  ['English illustrative label', '<main>Illustrative record</main>'],
+  ['English sample-data label', '<main>Sample record</main>'],
+  ['Turkish sample-data label', '<main>Örnek kayıt</main>'],
+  ['RBAC disclosure', '<main>RBAC permissions</main>'],
+  ['provider disclosure', '<main>OpenAI assistant</main>'],
+  ['model disclosure', '<main>GPT, LLM and RAG</main>'],
+  ['database disclosure', '<main>pgvector with Prisma</main>'],
+  ['queue disclosure', '<main>Redis and BullMQ</main>'],
+  ['token disclosure', '<main>JWT authentication</main>'],
+  ['integration disclosure', '<main>API and webhook access</main>'],
+  ['processor disclosure', '<main>Subprocessor list</main>'],
+  ['Turkish processor disclosure', '<main>Alt işleyen listesi</main>'],
+  ['multi-tenant disclosure', '<main>Multi-tenant architecture</main>'],
+  ['tenant-isolation disclosure', '<main>Tenant isolation</main>'],
+  ['exact English sector count', '<main>Built for 11 sectors</main>'],
+  ['exact Turkish sector count', '<main>11 sektör için</main>'],
+  ['exact English role count', '<main>Supports 6 roles</main>'],
+  ['exact Turkish role count', '<main>6 rol bulunur</main>'],
+  ['manual-excerpt disclosure', '<main>Relevant manual excerpt</main>'],
+  ['Turkish manual-excerpt disclosure', '<main>Kılavuz parçaları</main>'],
+  ['em-dash prose', '<main>Bakım — tek yerde</main>'],
+  ['en-dash prose', '<main>Maintenance – one place</main>'],
+  ['ASCII prose dash', '<main>Maintenance - one place</main>'],
+  ['entity-obfuscated label', '<main>Syn&#x74;hetic data</main>'],
+  ['control-obfuscated architecture term', '<main>R\u200bAG assistant</main>'],
+  ['tag-separated disclosure', '<main>Manual <span>excerpt</span></main>'],
+];
+
+for (const [name, payload] of forbiddenPublicCopyCases) {
+  test(`release scanner rejects public copy disclosure: ${name}`, () => {
+    assert.throws(() => auditReleaseText(payload, 'public-copy.html'), /forbidden content/);
+  });
+}
+
+test('public copy policy stays scoped to HTML prose and bounded terms', () => {
+  assert.doesNotThrow(() => auditReleaseText('<main>Paragraphs, fragments and sample collection schedules.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Coverage for 2025 - 2026</main><a href="/feature-guides/product-tour/">Read</a>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('main { --content-gap: 1rem; margin: calc(2rem - 1px); }', 'safe.css'));
+  assert.doesNotThrow(() => auditReleaseText('const API = client; const range = end - start;', 'safe.js'));
+});
+
+test('public copy policy rejects demo and synthetic identifiers in text assets', () => {
+  for (const [file, payload] of [
+    ['site.css', '.demo-panel { display: block; }'],
+    ['site.js', 'const synthetic_state = true;'],
+    ['site.js', 'const demoRequest = true;'],
+    ['site.js', 'const syntheticData = true;'],
+    ['site.js', 'const statusSentetik = true;'],
+    ['site.svg', '<svg><g id="sentetik-veri"></g></svg>'],
+  ]) {
+    assert.throws(() => auditReleaseText(payload, file), /forbidden content/);
+  }
+});
+
+test('public copy policy opt-out is explicit and cannot be triggered by a spoofed path', () => {
+  const payload = '<main>Request a demo</main>';
+  assert.throws(() => auditReleaseText(payload, 'v61-source/pages/spoofed.html'), /forbidden content/);
+  assert.doesNotThrow(() => auditReleaseText(payload, 'v61-source/pages/authoring.html', { publicCopy: false }));
+  assert.throws(
+    () => auditReleaseText('<script>eval("unsafe")</script>', 'v61-source/pages/authoring.html', { publicCopy: false }),
+    /inline executable|unsafe executable|forbidden content/,
+  );
+  assert.throws(
+    () => auditReleaseText('<main>JWT_SECRET=unsafe-secret-value</main>', 'v61-source/pages/authoring.html', { publicCopy: false }),
+    /forbidden content/,
+  );
 });
 
 test('release scanner accepts entity-separated safe rel values', () => {

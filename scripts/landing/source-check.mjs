@@ -38,7 +38,7 @@ export async function checkLandingSources(inputs = sourceInputs) {
     if (forbiddenSourceName.test(file.relative)) throw new Error(`Landing source audit rejects private material: ${file.relative}`);
     assertAuditableSourcePath(file.relative);
     if (!isSourceTextArtifact(file.relative)) continue;
-    auditReleaseText(await readFile(file.absolute, 'utf8'), file.relative);
+    auditReleaseText(await readFile(file.absolute, 'utf8'), file.relative, { publicCopy: false });
     audited += 1;
   }
   return Object.freeze({ checked: files.length, audited });

@@ -1,7 +1,5 @@
 import path from 'node:path';
 
-export const GENERATED_MARKER = '.generated-by-neryth-landing';
-
 export const PUBLIC_ARTIFACT_EXTENSIONS = Object.freeze(new Set([
   '.html', '.css', '.js', '.avif', '.webp', '.jpg', '.png', '.svg',
   '.woff2', '.ico', '.webmanifest', '.xml', '.txt',
@@ -52,7 +50,6 @@ function assertApprovedBinary(normalized, patterns, context) {
 
 export function assertPublicArtifactPath(file) {
   const normalized = normalizedPath(file);
-  if (normalized === GENERATED_MARKER) return normalized;
   assertNoDotfile(normalized);
   const extension = path.posix.extname(normalized).toLowerCase();
   if (!PUBLIC_ARTIFACT_EXTENSIONS.has(extension)) {
@@ -89,7 +86,7 @@ export function assertAuditableSourcePath(file) {
 
 export function isPublicTextArtifact(file) {
   const normalized = normalizedPath(file);
-  return normalized === GENERATED_MARKER || PUBLIC_TEXT_EXTENSIONS.has(path.posix.extname(normalized).toLowerCase());
+  return PUBLIC_TEXT_EXTENSIONS.has(path.posix.extname(normalized).toLowerCase());
 }
 
 export function isSourceTextArtifact(file) {

@@ -32,6 +32,26 @@ const forbiddenText = [
   /googletagmanager|google-analytics|\bgtag\s*\(/i,
   /document\s*\.\s*cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/i,
 ];
+const forbiddenPublicIdentifiers = [
+  /(?:^|[^\p{L}\p{N}])(?:demo|synthetic|sentetik)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:[dD]emo|[sS]ynthetic|[sS]entetik)(?=\p{Lu})/u,
+  /(?<=\p{Ll})(?:Demo|Synthetic|Sentetik)(?=$|[^\p{L}\p{N}]|\p{Lu})/u,
+];
+const forbiddenHtmlDisclosure = [
+  /(?:^|[^\p{L}\p{N}])(?:demo(?:s|su|sü|sunu|sünü|dan|den|ya|ye|yu|yü|nun|nün|lar|ları|larda|lardan)?|synthetic|sentetik(?:tir|te|ten)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:RBAC|OpenAI|GPT|LLM|RAG|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:webhooks?|subprocessors?)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:11\s+(?:sectors?|sektör)|6\s+(?:roles?|rol))(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:manual\s+excerpts?|kılavuz\s+parçalar(?:ı|i))(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:sample\s+(?:data|records?)|(?:data|records?)\s+sample)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:örnek\s+(?:veri(?:ler|leri)?|kayıt(?:lar|ları)?)|(?:veri|kayıt)\s+örne(?:k|ği))(?=$|[^\p{L}\p{N}])/iu,
+];
+const forbiddenHtmlProsePunctuation = [
+  /[–—]/u,
+  /\p{L}\s+-\s+\p{L}/u,
+];
 const allowedHosts = new Set(['neryth.com', 'app.neryth.com', 'schema.org']);
 const navigationHosts = new Set(['neryth.com', 'app.neryth.com']);
 const allowedNamespaceUrls = new Set([
@@ -93,7 +113,11 @@ function normalizeSecurityText(value) {
 }
 
 function visibleSecurityText(value) {
-  return normalizeSecurityText(value).replace(/<\/?[a-z][^>]*>/gi, '').replace(/\s+/g, ' ');
+  return normalizeSecurityText(value)
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)\s*>/gi, ' ')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/\s+/g, ' ');
 }
 
 function normalizeRelative(file) {
@@ -472,17 +496,25 @@ function assertAllowedOrigins(body, file) {
   }
 }
 
-export function auditReleaseText(body, file = 'unknown') {
+export function auditReleaseText(body, file = 'unknown', { publicCopy = true } = {}) {
   const normalizedBody = normalizeSecurityText(body);
   const visibleBody = visibleSecurityText(body);
-  if (forbiddenText.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody))) {
+  const extension = path.posix.extname(file).toLowerCase();
+  const hasForbiddenGeneralText = forbiddenText.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody));
+  const hasForbiddenIdentifier = publicCopy
+    && forbiddenPublicIdentifiers.some((pattern) => pattern.test(normalizedBody));
+  const hasForbiddenHtmlCopy = publicCopy && extension === '.html' && (
+    forbiddenHtmlDisclosure.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody))
+    || forbiddenHtmlProsePunctuation.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody))
+  );
+  if (hasForbiddenGeneralText || hasForbiddenIdentifier || hasForbiddenHtmlCopy) {
     throw new Error(`forbidden content: ${file}`);
   }
   // HTML character references are decoded by the browser in attribute values,
   // not into new markup. Parse raw markup and decode each attribute in
   // parseAttributes() so escaped documentation cannot become a synthetic tag.
   assertSafeHtml(String(body), file);
-  if (path.posix.extname(file).toLowerCase() === '.css') assertSafeCss(String(body), file);
+  if (extension === '.css') assertSafeCss(String(body), file);
   assertSafeExecutableText(normalizedBody, file);
   assertAllowedOrigins(normalizedBody, file);
 }
