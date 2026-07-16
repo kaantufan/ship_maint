@@ -8,10 +8,12 @@ import { hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
 
 const namedEntities = Object.freeze({
   af: '\u2061', amp: '&', applyfunction: '\u2061', apos: "'", bsol: '\\', colon: ':', comma: ',', equals: '=', gt: '>',
-  ic: '\u2063', invisibletimes: '\u2062', invisiblecomma: '\u2063', it: '\u2062',
-  lpar: '(', lrm: '\u200e', lt: '<', nbsp: ' ', negativeverythinspace: '\u200b', negativethinspace: '\u200b',
+  emsp: '\u2003', emsp13: '\u2004', emsp14: '\u2005', ensp: '\u2002', hairsp: '\u200a',
+  ic: '\u2063', invisibletimes: '\u2062', invisiblecomma: '\u2063', it: '\u2062', lpar: '(', lrm: '\u200e', lt: '<',
+  mediumspace: '\u205f', nbsp: ' ', negativeverythinspace: '\u200b', negativethinspace: '\u200b',
   negativemediumspace: '\u200b', negativethickspace: '\u200b', newline: '\n', nobreak: '\u2060', num: '#',
-  period: '.', quot: '"', rlm: '\u200f', rpar: ')', semi: ';', shy: '\u00ad', sol: '/', tab: '\t',
+  numsp: '\u2007', period: '.', puncsp: '\u2008', quot: '"', rlm: '\u200f', rpar: ')', semi: ';', shy: '\u00ad',
+  sol: '/', tab: '\t', thickspace: '\u205f\u200a', thinspace: '\u2009', thinsp: '\u2009', verythinspace: '\u200a',
   zerowidthspace: '\u200b', zwj: '\u200d', zwnj: '\u200c',
 });
 
@@ -39,14 +41,16 @@ const forbiddenPublicIdentifiers = [
   /(?:^|[^\p{L}\p{N}])(?:demo|synthetic|sentetik)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=\p{Lu}|\p{N})/u,
   /(?<=\p{Ll})(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=$|[^\p{L}\p{N}]|\p{Lu}|\p{N})/u,
+  /(?:^|[^\p{L}\p{N}])(?:DEMO|SYNTHETIC|SENTETIK)(?:URL|ID|API)(?=$|[^\p{L}\p{N}])/u,
+  /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?:URL|ID|API)(?=$|[^\p{L}\p{N}])/u,
 ];
 const forbiddenHtmlDisclosure = [
-  /(?:^|[^\p{L}\p{N}])(?:demo(?:\d+|s|su|sü|sunu|sünü|muz|yla|yle|da|de|dan|den|ya|ye|yu|yü|nun|nün|lar(?:ımız|ı|da|dan)?|ler(?:imiz|i|de|den)?)?|synthetic|sentetik(?:tir|te|ten|ler(?:imiz|i|de|den)?)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:RBAC|OpenAI|GPT|LLM|RAG|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:demo(?:\d+|s|su|sü|sunu|sünü|muz(?:u|a)?|yla|yle|da|de|dan|den|ya|ye|yu|yü|nun|nün|lar(?:ımız(?:ı|a)?|ı|da|dan)?|ler(?:imiz|i|de|den)?)?|synthetic(?:ally|s)?|sentetik(?:tir|te|ten|ler(?:imiz|i|de|den)?|lik(?:ten|le)?|liği(?:n)?)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:RBAC|Open[\s.·/]*AI|GPT|LLM|R[\s.·/]*A[\s.·/]*G|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:webhooks?|subprocessors?)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+[\p{L}\p{M}]+){0,2}\s*sectors?|(?:11|on\s*bir)(?:\s+[\p{L}\p{M}]+){0,2}\s*sektör|(?:6|six)(?:\s+[\p{L}\p{M}]+){0,2}\s*roles?|(?:6|altı)(?:\s+[\p{L}\p{M}]+){0,2}\s*rol)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+(?:supported|operational|configurable)){0,2}\s*sectors?|(?:11|on\s*bir)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}\s*sektör|(?:6|six)(?:\s+(?:supported|operational|configurable)){0,2}\s*roles?|(?:6|altı)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}\s*rol)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:manual\s*excerpts?|kılavuz\s*parçalar(?:ı|i))(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:sample[\s-]+(?:data|records?)|(?:data|records?)[\s-]+sample)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:örnek[\s-]+(?:veri(?:ler|leri)?|kayıt(?:lar|ları)?)|(?:veri|kayıt)[\s-]+örne(?:k|ği))(?=$|[^\p{L}\p{N}])/iu,
@@ -92,7 +96,7 @@ export function decodeSecurityEntities(value) {
         const codePoint = Number.parseInt(valueDecimal, 10);
         return Number.isSafeInteger(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : match;
       })
-      .replace(/&([a-z]+);/gi, (match, name) => namedEntities[name.toLowerCase()] ?? match);
+      .replace(/&([a-z][a-z0-9]*);/gi, (match, name) => namedEntities[name.toLowerCase()] ?? match);
     if (next === decoded) break;
     decoded = next;
   }

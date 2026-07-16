@@ -315,10 +315,19 @@ const forbiddenPublicCopyCases = [
   ['Turkish demo location inflection', '<main>Demoda görüşelim</main>'],
   ['Turkish demo plural inflection', '<main>Demolarımız hazır</main>'],
   ['Turkish demo possessive inflection', '<main>Demomuz hazır</main>'],
+  ['Turkish demo accusative inflection', '<main>Demomuzu değerlendirin</main>'],
+  ['Turkish demo dative inflection', '<main>Demomuza katılın</main>'],
+  ['Turkish demo plural accusative inflection', '<main>Demolarımızı değerlendirin</main>'],
   ['Turkish demo connective inflection', '<main>Demoyla başlayın</main>'],
   ['English synthetic label', '<main>Synthetic data</main>'],
+  ['English synthetic adverb', '<main>Synthetically generated record</main>'],
   ['Turkish sentetik label', '<main>Sentetik veri</main>'],
   ['Turkish sentetik plural', '<main>Sentetikler hazır</main>'],
+  ['Turkish sentetik noun', '<main>Sentetiklik değerlendirmesi</main>'],
+  ['Turkish sentetik accusative noun', '<main>Sentetikliği değerlendirin</main>'],
+  ['Turkish sentetik genitive noun', '<main>Sentetikliğin etkisi</main>'],
+  ['Turkish sentetik connective noun', '<main>Sentetiklikle karşılaştırın</main>'],
+  ['Turkish sentetik ablative noun', '<main>Sentetiklikten kaçının</main>'],
   ['Turkish temsili label', '<main>Temsili kayıt</main>'],
   ['English illustrative label', '<main>Illustrative record</main>'],
   ['English sample-data label', '<main>Sample record</main>'],
@@ -328,6 +337,9 @@ const forbiddenPublicCopyCases = [
   ['RBAC disclosure', '<main>RBAC permissions</main>'],
   ['provider disclosure', '<main>OpenAI assistant</main>'],
   ['model disclosure', '<main>GPT, LLM and RAG</main>'],
+  ['spaced provider disclosure', '<main>Open AI assistant</main>'],
+  ['spaced model disclosure', '<main>R A G assistant</main>'],
+  ['dotted model disclosure', '<main>R.A.G. pipeline</main>'],
   ['database disclosure', '<main>pgvector with Prisma</main>'],
   ['queue disclosure', '<main>Redis and BullMQ</main>'],
   ['token disclosure', '<main>JWT authentication</main>'],
@@ -340,6 +352,7 @@ const forbiddenPublicCopyCases = [
   ['qualified English sector count', '<main>Built for 11 supported sectors</main>'],
   ['operational English sector count', '<main>Built for 11 operational sectors</main>'],
   ['two-qualifier English sector count', '<main>Built for 11 supported operational sectors</main>'],
+  ['configurable English sector count', '<main>Built for 11 configurable sectors</main>'],
   ['worded English sector count', '<main>Built for eleven sectors</main>'],
   ['exact Turkish sector count', '<main>11 sektör için</main>'],
   ['qualified Turkish sector count', '<main>11 farklı sektör için</main>'],
@@ -348,6 +361,7 @@ const forbiddenPublicCopyCases = [
   ['worded English role count', '<main>Supports six roles</main>'],
   ['qualified English role count', '<main>Supports 6 operational roles</main>'],
   ['two-qualifier English role count', '<main>Supports six supported operational roles</main>'],
+  ['configurable English role count', '<main>Supports 6 configurable roles</main>'],
   ['exact Turkish role count', '<main>6 rol bulunur</main>'],
   ['worded Turkish role count', '<main>Altı rol bulunur</main>'],
   ['qualified Turkish role count', '<main>Altı farklı rol bulunur</main>'],
@@ -408,6 +422,30 @@ test('release scanner removes named HTML invisible characters before copy matchi
   }
 });
 
+test('release scanner canonicalizes named HTML whitespace inside spaced architecture terms', () => {
+  const entityNames = [
+    'ThinSpace',
+    'VeryThinSpace',
+    'hairsp',
+    'MediumSpace',
+    'ThickSpace',
+    'emsp',
+    'ensp',
+    'emsp13',
+    'emsp14',
+    'numsp',
+    'puncsp',
+    'thinsp',
+  ];
+  for (const entity of entityNames) {
+    assert.throws(
+      () => auditReleaseText(`<main>R&${entity};A&${entity};G assistant</main>`, 'public-copy.html'),
+      /forbidden content/,
+      entity,
+    );
+  }
+});
+
 test('public copy policy stays scoped to HTML prose and bounded terms', () => {
   assert.doesNotThrow(() => auditReleaseText('<main>Paragraphs, fragments and sample collection schedules.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<main>Coverage for 2025 - 2026</main><a href="/feature-guides/product-tour/">Read</a>', 'safe.html'));
@@ -416,6 +454,10 @@ test('public copy policy stays scoped to HTML prose and bounded terms', () => {
   assert.doesNotThrow(() => auditReleaseText('<a href="/maintenance—operations/">Read</a>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<script type="application/ld+json">{"range":"2025–2026"}</script>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<main>Democracy and demographic research.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Sentetikasyon yaklaşımı.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Open air, paragraphs and fragments.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>11 assets across sectors and 6 technicians with roles.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('const DEMOCRACY = true; const DEMOGRAPHIC = true;', 'safe.js'));
   assert.doesNotThrow(() => auditReleaseText('main { --content-gap: 1rem; margin: calc(2rem - 1px); }', 'safe.css'));
   assert.doesNotThrow(() => auditReleaseText('const API = client; const range = end - start;', 'safe.js'));
 });
@@ -433,6 +475,10 @@ test('public copy policy rejects demo and synthetic identifiers in text assets',
     ['site.js', 'const demoID = true;'],
     ['site.js', 'const syntheticAPI = true;'],
     ['site.js', 'const statusSentetikID = true;'],
+    ['site.js', 'const DEMOURL = true;'],
+    ['site.js', 'const statusDEMOID = true;'],
+    ['site.js', 'const SYNTHETICAPI = true;'],
+    ['site.js', 'const SENTETIKID = true;'],
     ['site.svg', '<svg><g id="sentetik-veri"></g></svg>'],
   ]) {
     assert.throws(() => auditReleaseText(payload, file), /forbidden content/);
