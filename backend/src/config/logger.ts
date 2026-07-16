@@ -31,12 +31,29 @@ const SENSITIVE_KEY_PATTERN =
 const PII_KEY_PATTERN = /(email|phone|mobile|tel|address|ipaddress|ip[-_]?address)/i;
 // Catches plain emails inside any string field (including templated messages)
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const BEARER_REGEX = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
+const JWT_REGEX = /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g;
+const PROVIDER_CREDENTIAL_REGEX = /\b(?:sk|rk|pk|appl|secret)[_-][A-Za-z0-9_-]{16,}\b/gi;
+const SENSITIVE_ASSIGNMENT_REGEX = /\b((?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|pwd)=)[^&\s]+/gi;
+const URL_CREDENTIAL_REGEX = /(\b[a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:)[^@\s/]+(@)/gi;
+const PRIVATE_KEY_BLOCK_REGEX = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g;
 
 function maskEmail(email: string): string {
     const [local, domain] = email.split('@');
     if (!domain) return '[email]';
     const lead = local.slice(0, 2);
     return `${lead}***@${domain}`;
+}
+
+export function redactFreeForm(value: string): string {
+    return value
+        .replace(PRIVATE_KEY_BLOCK_REGEX, '[redacted-private-key]')
+        .replace(BEARER_REGEX, '$1[redacted]')
+        .replace(JWT_REGEX, '[redacted-jwt]')
+        .replace(PROVIDER_CREDENTIAL_REGEX, '[redacted-credential]')
+        .replace(SENSITIVE_ASSIGNMENT_REGEX, '$1[redacted]')
+        .replace(URL_CREDENTIAL_REGEX, '$1[redacted]$2')
+        .replace(EMAIL_REGEX, email => maskEmail(email));
 }
 
 function redactValue(key: string, value: unknown): unknown {
@@ -52,8 +69,7 @@ function redactValue(key: string, value: unknown): unknown {
         return '[redacted]';
     }
     if (typeof value === 'string') {
-        // Catch emails embedded in free-form strings.
-        return value.replace(EMAIL_REGEX, m => maskEmail(m));
+        return redactFreeForm(value);
     }
     if (Array.isArray(value)) return value.map((v, i) => redactValue(String(i), v));
     if (typeof value === 'object') return redactObject(value as Record<string, unknown>);
@@ -71,7 +87,7 @@ function redactObject(obj: Record<string, unknown>): Record<string, unknown> {
 const redactSensitive = winston.format((info: Logform.TransformableInfo) => {
     // The `message` field can be a string or an object — handle both.
     if (typeof info.message === 'string') {
-        info.message = info.message.replace(EMAIL_REGEX, (m: string) => maskEmail(m));
+        info.message = redactFreeForm(info.message);
     }
     // Walk meta — preserve well-known structural keys (level/timestamp/...).
     const reserved = new Set(['level', 'message', 'timestamp', 'service']);
@@ -83,10 +99,10 @@ const redactSensitive = winston.format((info: Logform.TransformableInfo) => {
 })();
 
 const devFormat = combine(
-    redactSensitive,
-    colorize(),
     timestamp({ format: 'HH:mm:ss' }),
     errors({ stack: true }),
+    redactSensitive,
+    colorize(),
     printf(({ level, message, timestamp, tenantId, userId, requestId, ...meta }) => {
         const ctx = [
             tenantId ? `tenant:${tenantId}` : null,
@@ -100,9 +116,9 @@ const devFormat = combine(
 );
 
 const prodFormat = combine(
-    redactSensitive,
     timestamp(),
     errors({ stack: true }),
+    redactSensitive,
     json()
 );
 
