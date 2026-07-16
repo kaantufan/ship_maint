@@ -2,6 +2,13 @@
 
 Status: prepared from read-only evidence; no provider mutation has occurred.
 
+Provider contract references:
+
+- Backblaze Object Lock documentation states that updated default retention does
+  not affect existing files: https://www.backblaze.com/docs/cloud-storage-object-lock
+- Existing file versions require `b2_update_file_retention`, authorized by
+  `writeFileRetentions`: https://www.backblaze.com/apidocs/b2-update-file-retention
+
 ## Current verified state
 
 - Bucket: `neryth-prod-backups` (`f052f4bffd95b6b991de0116`).
