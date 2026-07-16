@@ -29,7 +29,7 @@ Approval authorizes these exact external changes:
 4. Create a bucket-scoped runtime key with only:
    `listBuckets,listFiles,readFiles,writeFiles,readBucketRetentions,readBucketEncryption`.
 5. Create a temporary bucket-scoped retention-migration key with only:
-   `listBuckets,listFiles,readFileRetentions,writeFileRetentions`.
+   `listBuckets,listFiles,readFileRetentions,writeFileRetentions,readBucketRetentions`.
 6. Apply 90-day Governance retention to every exact current version ID for the
    76 pre-existing `.gpg` objects and read every setting back. Plaintext versions
    are deliberately excluded so the later approved cleanup remains possible.

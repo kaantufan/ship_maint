@@ -186,7 +186,8 @@ Expected: mocked external providers and loggers contain no sentinel PII/secret s
   - Plaintext current/hidden deletion will happen only after every migrated set is independently verified.
 - [ ] After explicit approval, enable Object Lock and 90-day default Governance retention; install exact lifecycle rules for `db/`, `uploads/`, and `manifests/`.
 - [ ] Create a temporary bucket-restricted retention-migration key with only
-  `listBuckets,listFiles,readFileRetentions,writeFileRetentions`; enumerate the
+  `listBuckets,listFiles,readFileRetentions,writeFileRetentions,readBucketRetentions`;
+  enumerate the
   exact current version IDs for every retained pre-existing `.gpg` object, apply
   Governance retention until at least 90 days from cutover, read each setting
   back, and fail closed on any missing, duplicate, plaintext, or unexpected path.
