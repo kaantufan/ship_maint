@@ -25,6 +25,7 @@ No confirmed P0 was found inside the exercised scope. This is not proof that an 
 | SEC-SSRF-001 | P1 | FIXED_SOURCE | Webhook validation and connection were separated, allowing DNS rebinding and redirects. Outbound connections now use the validated public IP through a pinned `undici.Agent`, preserve TLS hostname, refuse redirects and embedded credentials, and bound time/response size. | Focused outbound/webhook suite: 167 passed |
 | SEC-LOG-001 | P1 | FIXED_SOURCE | Free-form error text could carry bearer tokens, JWTs, provider credentials, URL passwords, query secrets, private-key blocks and email addresses. Redaction now runs after error stack normalization. | Logger security suite: 3 passed |
 | SEC-QR-001 | P1 | FIXED_SOURCE | QR identifiers, tenant subdomains, generated SVG and print rendering had weak output boundaries. Inputs are validated, SVG active/external references are refused, responses are non-cacheable/sandboxed, and frontend printing no longer uses `document.write`. | Backend QR: 8 passed; frontend QR print: 2 passed |
+| SEC-QRPRINT-XSS-002 | P1 | FIXED_SOURCE | Stored facility, system and part labels reached a same-origin print document through raw HTML composition. Batch printing now prevalidates PNG data URLs, builds the popup DOM with `createElement`, writes every stored value through `textContent`, clears `window.opener`, opens before the first asynchronous boundary and waits for images before printing. | Frontend renderer/component: 5 passed; typecheck and focused lint passed; independent review approved |
 | SEC-MULTIPART-001 | P1 | FIXED_SOURCE | Multipart parser dependency was below the selected secure baseline. It was upgraded without broad dependency churn. | npm audit and upload regression suites |
 
 ## Open release blockers
@@ -56,6 +57,6 @@ No confirmed P0 was found inside the exercised scope. This is not proof that an 
 
 ## Evidence limits
 
-- The latest upload, logger, QR and SSRF fixes have focused test evidence but no successful independent-agent replay; reviewer attempts were interrupted or blocked by tool policy. They are not represented as independently verified.
+- The QR print stored-XSS remediation has a successful independent-agent replay. The earlier upload, logger, QR service and SSRF fixes have focused test evidence but no equivalent final independent-agent replay and are not represented as independently verified.
 - Active ZAP, authenticated Playwright security flows, WAF/bot corpus, five-plus-five A/B performance, backup restore, secret rotation, external pentest and protected production changes were skipped.
 - Passing dependency and focused tests does not override SEC-ROUTE-001 or the release `HOLD` decision.

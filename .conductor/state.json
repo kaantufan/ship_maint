@@ -25,13 +25,13 @@
     },
     "sec_auditor_cia": {
       "cadence_h": 8,
-      "last_run": null,
-      "last_delta_summary": null,
-      "last_git_head": null,
+      "last_run": "2026-07-16T16:29:59.878Z",
+      "last_delta_summary": "Forced CIA audit at 83f87cfc326db4c18f684712f2150a82bce147e3: RED; 1 new P1 QRPrintSheet stored XSS; existing route/auth/edge/rate/LLM P1 holds remain; root/backend/frontend npm audit clean.",
+      "last_git_head": "83f87cfc326db4c18f684712f2150a82bce147e3",
       "status": "idle",
-      "next_eligible_at": "2026-05-24T21:00:00+03:00",
+      "next_eligible_at": "2026-07-17T00:29:59.878Z",
       "consecutive_failures": 0,
-      "report_path": null,
+      "report_path": "reports/conductor/sec_auditor_cia/20260716T162959Z.md",
       "carry_over_p1_counter": {}
     },
     "ux_council": {

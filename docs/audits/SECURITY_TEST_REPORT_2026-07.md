@@ -18,7 +18,7 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 | Upload/content trust | PASS for implemented parsers | 204 focused tests; signature, OOXML traversal/entry/expanded-size/compression-ratio limits and invalid-upload cleanup |
 | Webhook/SSRF | PASS for implemented helper | 167 focused tests; public-IP validation, DNS pin, original TLS hostname, manual redirects, bounded response/time, no embedded credentials |
 | Secret/log/artifact | PARTIAL PASS | Gitleaks full history after exact fixture allowlist; free-form logger 3/3; production artifact gate; no production backup/image-layer secret claim |
-| QR/output | PASS for changed paths | Backend 8/8 and frontend 2/2 focused tests; no active SVG references, no `document.write`, private no-store response contract |
+| QR/output | PASS for changed paths | Backend 8/8 plus frontend renderer/component 5/5; no active SVG references or HTML string sinks; stored hostile values remain inert `textContent`; popup activation and image-settle printing independently replayed |
 | Dependency audit | PASS for root/backend/frontend | `npm audit --audit-level=high`: zero vulnerabilities in all three package trees |
 | Filesystem/image configuration | HOLD | Trivy source scan: 11 dependency findings in off-limits `god-dashboard`; one protected Dockerfile misconfiguration; running server images separately have fixed HIGH/CRITICAL CVEs |
 | Edge/bot/WAF | HOLD | Direct origin remains reachable; no authorized WAF/firewall mutation or staging bot corpus |
@@ -34,7 +34,7 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 - File-content validation rejects MIME/extension confusion and hostile OOXML containers.
 - Outbound webhooks connect to the already validated IP and refuse redirects/credential-bearing URLs.
 - Logger redaction covers structured and free-form secret shapes.
-- QR routes/services/printing apply strict input and output boundaries.
+- QR routes/services apply strict input and output boundaries; batch printing prevalidates PNG data URLs and constructs the popup exclusively with DOM APIs and `textContent`.
 - Bounded k6 profiles refuse production and require a short-lived signed staging attestation; the comparator refuses incomplete or incomparable cohorts.
 - A lockout-safe origin-hardening runbook was prepared without modifying protected infrastructure.
 
@@ -86,7 +86,7 @@ No latency number is fabricated. Acceptance requires five alternating control an
 - Production key provisioning, legacy secret re-encryption, rotation and exact-SHA deploy.
 - Backup restore/tabletop and destructive failure injection.
 - External pentest.
-- Full independent-agent replay of the final upload/logger/QR/SSRF patches.
+- Full independent-agent replay of the final upload/logger/QR service/SSRF patches. The later QR print stored-XSS patch was independently replayed and approved.
 - Complete Semgrep warning triage and a deterministic repository-owned SAST ruleset without partial-parse gaps.
 
 ## Release gate
