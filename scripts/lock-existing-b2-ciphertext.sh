@@ -18,6 +18,7 @@ APPLY=false
 BUCKET_NAME="${B2_BUCKET:-}"
 EXPECTED_COUNT="${B2_RETENTION_EXPECTED_COUNT:-}"
 EVIDENCE_PATH=""
+EVIDENCE_PARENT=""
 TEMP_DIR=""
 MUTATION_PHASE_STARTED=false
 MUTATION_ATTEMPTED_COUNT=0
@@ -59,10 +60,24 @@ cleanup() {
     exit "$status"
 }
 
+handle_signal() {
+    local signal_name="$1"
+    local exit_code="$2"
+
+    if [ "$MUTATION_PHASE_STARTED" = true ] &&
+       [ "$FAILURE_EVIDENCE_EMITTED" = false ] &&
+       declare -F emit_failure_evidence >/dev/null 2>&1; then
+        emit_failure_evidence \
+            "Interrupted by ${signal_name}; provider state may be partially mutated or unverified." \
+            "$CURRENT_FAILURE_PATH" || true
+    fi
+    exit "$exit_code"
+}
+
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'handle_signal SIGHUP 129' HUP
+trap 'handle_signal SIGINT 130' INT
+trap 'handle_signal SIGTERM 143' TERM
 
 trim_spaces() {
     local value="$1"
@@ -196,9 +211,15 @@ for temp_file in \
 done
 
 if [ -n "$EVIDENCE_PATH" ]; then
+    local_mode=""
+    local_owner=""
+    current_uid="$(id -u)"
     [ ! -e "$EVIDENCE_PATH" ] && [ ! -L "$EVIDENCE_PATH" ] || fail 'Evidence path already exists or is a symlink.'
-    evidence_parent="$(dirname "$EVIDENCE_PATH")"
-    [ -d "$evidence_parent" ] && [ ! -L "$evidence_parent" ] || fail 'Evidence parent must be a real directory.'
+    EVIDENCE_PARENT="$(dirname "$EVIDENCE_PATH")"
+    [ -d "$EVIDENCE_PARENT" ] && [ ! -L "$EVIDENCE_PARENT" ] || fail 'Evidence parent must be a real directory.'
+    read -r local_mode local_owner < <(file_mode_and_owner "$EVIDENCE_PARENT")
+    [ "$local_owner" = "$current_uid" ] || fail 'Evidence parent must be owned by the current user.'
+    (( (8#$local_mode & 8#022) == 0 )) || fail 'Evidence parent must not be writable by group or others.'
 fi
 
 printf 'machine api.backblazeb2.com\nlogin %s\npassword %s\n' \
@@ -398,9 +419,16 @@ validate_and_select_targets() {
 
 publish_evidence() {
     local source_path="$1"
+    local staged_path=""
     if [ -n "$EVIDENCE_PATH" ]; then
-        cp "$source_path" "$EVIDENCE_PATH" || return 1
-        chmod 600 "$EVIDENCE_PATH" || return 1
+        staged_path="$(mktemp "${EVIDENCE_PARENT}/.neryth-b2-retention-evidence.XXXXXX")" || return 1
+        chmod 600 "$staged_path" || { rm -f -- "$staged_path"; return 1; }
+        cp "$source_path" "$staged_path" || { rm -f -- "$staged_path"; return 1; }
+        chmod 600 "$staged_path" || { rm -f -- "$staged_path"; return 1; }
+        # A hard link is an atomic, no-clobber publication on the same filesystem.
+        # If another path (including a symlink) appears after validation, ln fails.
+        ln -- "$staged_path" "$EVIDENCE_PATH" || { rm -f -- "$staged_path"; return 1; }
+        rm -f -- "$staged_path" || return 1
     fi
     cat "$source_path"
 }

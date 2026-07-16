@@ -67,6 +67,13 @@ changed while implementing and testing this task.
   - emits a separate machine-readable failure record if an apply becomes
     partial or unverified, including attempted/succeeded/verified counts and the
     failed path without credential or token material;
+  - converts `HUP`, `INT`, and `TERM` received after mutation starts into the
+    same partial/unverified failure evidence before exiting with the
+    signal-specific status;
+  - publishes an optional evidence file only beneath a current-user-owned,
+    non-group/other-writable real directory, using a `0600` staged inode and an
+    atomic no-clobber hard link so a raced path or symlink is never followed or
+    overwritten;
   - uses a `0700` temporary directory, `0600` files, and cleanup traps for
     `EXIT`, `HUP`, `INT`, and `TERM`.
 - `scripts/lock-existing-b2-ciphertext.test.cjs`
@@ -125,7 +132,10 @@ The isolated test suite covers:
 - hide markers, duplicate targets, malformed IDs/names, and unexpected GPG paths;
 - missing apply approval;
 - partial API failure and update-response/readback mismatch;
-- partial-failure evidence and temporary-directory cleanup;
+- partial-failure evidence, `SIGTERM` interruption evidence, and
+  temporary-directory cleanup;
+- atomic owner-only evidence publication plus unsafe-parent and symlink
+  rejection;
 - shared-lock contention;
 - secret non-disclosure in stdout, stderr, and curl arguments;
 - `0700` temporary-directory and `0600` API-file modes;
@@ -145,7 +155,7 @@ git diff --check
 gitleaks detect --no-banner --redact --pipe < <each changed file>
 ```
 
-The focused suite passed 27/27 tests. The existing operational security suite
+The focused suite passed 31/31 tests. The existing operational security suite
 also passed 23/23 tests and its static contract check. All three changed files
 passed individual Gitleaks pipe scans with no findings. A full repository-history
 Gitleaks scan still reports 56 pre-existing findings; this task neither modifies

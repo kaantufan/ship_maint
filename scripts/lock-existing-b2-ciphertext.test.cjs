@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const repoRoot = path.resolve(__dirname, '..');
 const scriptPath = path.join(__dirname, 'lock-existing-b2-ciphertext.sh');
@@ -123,6 +123,9 @@ if (endpoint === 'b2_authorize_account') {
 
 fs.writeFileSync(statePath, JSON.stringify(state));
 fs.writeFileSync(outputPath, JSON.stringify(response));
+if (endpoint === 'b2_update_file_retention' && scenario.updateResponseDelayMs) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.updateResponseDelayMs);
+}
 process.stdout.write(String(status));
 `;
 
@@ -238,6 +241,28 @@ const test = (name, fn) => tests.push({ name, fn });
 function assertFailed(runResult, pattern) {
   assert.notEqual(runResult.result.status, 0, runResult.result.stdout);
   assert.match(runResult.result.stderr, pattern);
+}
+
+function waitFor(predicate, timeoutMs = 3000) {
+  const startedAt = Date.now();
+  return new Promise((resolve, reject) => {
+    const poll = () => {
+      try {
+        if (predicate()) {
+          resolve();
+          return;
+        }
+      } catch {
+        // The fixture may be between atomic writes; retry until timeout.
+      }
+      if (Date.now() - startedAt >= timeoutMs) {
+        reject(new Error('Timed out waiting for asynchronous fixture state.'));
+        return;
+      }
+      setTimeout(poll, 20);
+    };
+    poll();
+  });
 }
 
 test('default mode performs a read-only inventory and emits evidence', () => {
@@ -390,6 +415,57 @@ test('a partial provider failure stops further retention updates', () => {
   assert.equal(fs.existsSync(path.dirname(netrcPath)), false, 'temporary directory survived failure cleanup');
 });
 
+test('SIGTERM during an uncertain provider mutation emits owner-only failure evidence', async () => {
+  const scenario = baseScenario();
+  scenario.updateResponseDelayMs = 750;
+  const fixture = setup(scenario);
+  const evidenceDir = path.join(fixture.temp, 'evidence');
+  fs.mkdirSync(evidenceDir, { mode: 0o700 });
+  const evidencePath = path.join(evidenceDir, 'cutover.json');
+  const child = spawn('bash', [
+    scriptPath,
+    '--expected-count', '2',
+    '--apply',
+    '--evidence', evidencePath,
+  ], {
+    cwd: repoRoot,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      PATH: `${fixture.bin}:${process.env.PATH}`,
+      B2_BUCKET: bucketName,
+      B2_RETENTION_APPLICATION_KEY_ID: applicationKeyId,
+      B2_RETENTION_APPLICATION_KEY: applicationKey,
+      B2_RETENTION_CUTOVER_APPROVED: 'true',
+      B2_RETENTION_BACKUP_DIR: path.join(fixture.temp, 'backups'),
+      FAKE_B2_SCENARIO: fixture.scenarioPath,
+      FAKE_B2_STATE: fixture.statePath,
+      FAKE_B2_LOG: fixture.logPath,
+    },
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+
+  await waitFor(() => {
+    if (!fs.existsSync(fixture.statePath)) return false;
+    const state = JSON.parse(fs.readFileSync(fixture.statePath, 'utf8'));
+    return state.updateCalls === 1;
+  });
+  child.kill('SIGTERM');
+  const result = await new Promise((resolve) => {
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+
+  assert.equal(result.signal, null);
+  assert.equal(result.code, 143, stderr);
+  const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
+  assert.equal(evidence.status, 'failed');
+  assert.equal(evidence.mutationAttemptedCount, 1);
+  assert.equal(evidence.mutationMayHaveOccurred, true);
+  assert.match(evidence.failureReason, /SIGTERM/);
+  assert.equal(fs.statSync(evidencePath).mode & 0o777, 0o600);
+});
+
 test('a retention readback mismatch fails the completed cutover', () => {
   const scenario = baseScenario();
   scenario.readbackMismatch = true;
@@ -528,6 +604,42 @@ test('an owner-only credential file is accepted without disclosing it', () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(`${result.stdout}${result.stderr}`.includes(applicationKey), false);
+});
+
+test('evidence is atomically published as a new owner-only regular file', () => {
+  const fixture = setup(baseScenario());
+  const evidenceDir = path.join(fixture.temp, 'evidence');
+  fs.mkdirSync(evidenceDir, { mode: 0o700 });
+  const evidencePath = path.join(evidenceDir, 'inventory.json');
+  const outcome = run({ args: ['--evidence', evidencePath] });
+  assert.equal(outcome.result.status, 0, outcome.result.stderr);
+  assert.equal(fs.lstatSync(evidencePath).isFile(), true);
+  assert.equal(fs.statSync(evidencePath).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(evidencePath, 'utf8')), JSON.parse(outcome.result.stdout));
+});
+
+test('evidence parent writable by group or others is rejected before API calls', () => {
+  const fixture = setup(baseScenario());
+  const evidenceDir = path.join(fixture.temp, 'unsafe-evidence');
+  fs.mkdirSync(evidenceDir, { mode: 0o777 });
+  fs.chmodSync(evidenceDir, 0o777);
+  const outcome = run({ args: ['--evidence', path.join(evidenceDir, 'inventory.json')] });
+  assertFailed(outcome, /must not be writable by group or others/i);
+  assert.equal(outcome.calls.length, 0);
+});
+
+test('an existing evidence symlink is never followed or replaced', () => {
+  const fixture = setup(baseScenario());
+  const evidenceDir = path.join(fixture.temp, 'evidence');
+  fs.mkdirSync(evidenceDir, { mode: 0o700 });
+  const victimPath = path.join(evidenceDir, 'victim.txt');
+  const evidencePath = path.join(evidenceDir, 'inventory.json');
+  fs.writeFileSync(victimPath, 'unchanged');
+  fs.symlinkSync(victimPath, evidencePath);
+  const outcome = run({ args: ['--evidence', evidencePath] });
+  assertFailed(outcome, /already exists or is a symlink/i);
+  assert.equal(fs.readFileSync(victimPath, 'utf8'), 'unchanged');
+  assert.equal(outcome.calls.length, 0);
 });
 
 test('a credential file readable by group or others is rejected before API calls', () => {
