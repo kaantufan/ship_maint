@@ -177,15 +177,29 @@ Expected: mocked external providers and loggers contain no sentinel PII/secret s
 - [ ] Present one approval packet containing:
   - Object Lock is irreversible once enabled on the existing bucket.
   - Default Governance retention will be 90 days.
+  - Default retention is not retroactive; every retained pre-existing encrypted
+    file version will receive an explicit 90-day Governance retention update.
   - Prefix lifecycle rules will hide at 90 days and delete hidden versions after 30 additional days.
   - The old broad key will be revoked only after new-key backup/restore succeeds.
+  - A temporary bucket-restricted retention-migration key will be revoked after
+    all pre-existing encrypted version IDs are locked and independently read back.
   - Plaintext current/hidden deletion will happen only after every migrated set is independently verified.
 - [ ] After explicit approval, enable Object Lock and 90-day default Governance retention; install exact lifecycle rules for `db/`, `uploads/`, and `manifests/`.
+- [ ] Create a temporary bucket-restricted retention-migration key with only
+  `listBuckets,listFiles,readFileRetentions,writeFileRetentions`; enumerate the
+  exact current version IDs for every retained pre-existing `.gpg` object, apply
+  Governance retention until at least 90 days from cutover, read each setting
+  back, and fail closed on any missing, duplicate, plaintext, or unexpected path.
+- [ ] Prove all pre-existing retained ciphertext versions are protected before
+  treating the bucket as immutable; default bucket retention alone is not evidence.
 - [ ] Re-run attestation and require exact native-B2 type, `hard_delete=false`, exact unique capability allowlist, private bucket, SSE-B2, Object Lock, default retention, and lifecycle equality.
 - [ ] Run one new production signed/encrypted backup and controlled-host restore validation using the new key.
 - [ ] Backfill signed provenance for all encrypted sets. On the controlled host, decrypt every one of the 24 same-set-ID encrypted pairs, validate `pg_restore --list` plus uploads archive policy, and byte/hash-compare each result to its plaintext counterpart before any plaintext deletion; also restore-check at least one GPG-only historical set.
 - [ ] Prove all retained set IDs have complete ciphertext pairs plus signed manifests and remote hash/size equality.
-- [ ] After a second explicit destructive-phase approval, delete plaintext current versions, verify/delete hidden plaintext versions according to retention policy, and revoke the old broad key.
+- [ ] Revoke the temporary retention-migration key after its per-version evidence
+  is complete. After a second explicit destructive-phase approval, delete plaintext
+  current versions, verify/delete hidden plaintext versions according to retention
+  policy, and revoke the old broad key.
 - [ ] Verify inventory has zero plaintext objects, zero unexpected hidden plaintext versions, and the reconciled daily backup cron remains installed and green.
 
 **Provider verification:**

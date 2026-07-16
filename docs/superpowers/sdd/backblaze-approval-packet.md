@@ -23,11 +23,20 @@ Approval authorizes these exact external changes:
 
 1. Enable Object Lock on the existing bucket. Backblaze documents this as irreversible for the bucket.
 2. Set default Object Lock retention to Governance mode for 90 days.
+   Default retention is not retroactive; existing encrypted versions remain
+   mutable until they receive an explicit per-file retention update.
 3. Install exactly three prefix lifecycle rules for `db/`, `uploads/`, and `manifests/`: hide current versions after 90 days, then delete hidden versions after 30 additional days.
 4. Create a bucket-scoped runtime key with only:
    `listBuckets,listFiles,readFiles,writeFiles,readBucketRetentions,readBucketEncryption`.
-5. Configure production rclone as native `type=b2` with explicit `hard_delete=false`.
-6. Clear or raise the provider download cap only as needed to run the bounded migration and restore verification; do not remove spend alerts unrelated to this transfer.
+5. Create a temporary bucket-scoped retention-migration key with only:
+   `listBuckets,listFiles,readFileRetentions,writeFileRetentions`.
+6. Apply 90-day Governance retention to every exact current version ID for the
+   76 pre-existing `.gpg` objects and read every setting back. Plaintext versions
+   are deliberately excluded so the later approved cleanup remains possible.
+7. Revoke the temporary retention-migration key immediately after complete
+   per-version evidence is recorded.
+8. Configure production rclone as native `type=b2` with explicit `hard_delete=false`.
+9. Clear or raise the provider download cap only as needed to run the bounded migration and restore verification; do not remove spend alerts unrelated to this transfer.
 
 Stage A does **not** authorize plaintext deletion or old-key revocation. The new key must first pass policy attestation, signed encrypted backup, remote integrity, and controlled-host restore checks.
 
@@ -48,4 +57,6 @@ The destructive command must stop on any inventory mismatch, unsigned set, resto
 - Native rclone configuration and the new runtime credential can be rolled back before old-key revocation.
 - Lifecycle rules can be changed prospectively, but versions already expired/deleted by lifecycle cannot be recovered.
 - Object Lock cannot be disabled once enabled on this bucket.
+- Default bucket retention protects only later uploads/copies; the 76 existing
+  ciphertext versions are immutable only after the explicit per-version update succeeds.
 - Governance-retained objects cannot be deleted before expiry without a separately privileged bypass capability; the runtime key intentionally does not have it.
