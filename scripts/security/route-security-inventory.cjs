@@ -76,12 +76,9 @@ const MIDDLEWARE_CAPABILITY_REGISTRY = Object.freeze({
 
   facilityResolver: middlewareCapabilities({ facility: true }),
   checkFacilityAccess: middlewareCapabilities({ facility: true }),
-  requireFacilityAccess: middlewareCapabilities({ facility: true }),
   resolveSLAContext: middlewareCapabilities({ facility: true }),
   resolveResourceSLAContext: middlewareCapabilities({ facility: true }),
 
-  auditLog: middlewareCapabilities({ audit: true }),
-  logAdminActivity: middlewareCapabilities({ audit: true }),
   auditMiddleware: middlewareCapabilities({ audit: true }),
 });
 
@@ -359,16 +356,21 @@ function isAuthMiddleware(expression) {
 
 function roleFromMiddleware(expression) {
   const normalized = expression.trim();
+  const name = expressionName(normalized);
+  if (name !== 'requireRole' && name !== 'requireExactTenantAdmin' && name !== 'requirePlatformAdmin') {
+    return null;
+  }
   const roleMatch = normalized.match(/requireRole\(\s*(?:UserRole\.)?['"]?([A-Z_]+)['"]?\s*\)/);
-  if (roleMatch) return roleMatch[1];
-  if (/\brequireExactTenantAdmin\b/.test(normalized)) return 'ADMIN';
-  if (/\brequirePlatformAdmin\b/.test(normalized)) return 'PLATFORM_ADMIN';
+  if (name === 'requireRole' && roleMatch) return roleMatch[1];
+  if (name === 'requireExactTenantAdmin' && /^requireExactTenantAdmin$/.test(normalized)) return 'ADMIN';
+  if (name === 'requirePlatformAdmin' && /^requirePlatformAdmin$/.test(normalized)) return 'PLATFORM_ADMIN';
   return null;
 }
 
 function unresolvedAuthorizationMiddleware(expression) {
   const name = expressionName(expression);
   if (!name) return false;
+  if (/\.\s*(?:authorize|can|has|require)[A-Z][A-Za-z0-9_$]*/.test(expression)) return true;
   if (name === 'requireRole') return roleFromMiddleware(expression) === null;
   if (MIDDLEWARE_CAPABILITY_REGISTRY[name]) return false;
 

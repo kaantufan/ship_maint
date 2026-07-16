@@ -69,9 +69,9 @@ const FIXTURE_FILES = {
   'backend/src/routes/personnel.ts': `
     const router = Router();
     router.get('/', authenticate, listPersonnel);
-    router.post('/', authenticate, requireRole('ADMIN'), validatePersonnelCreate, personnelLimiter, auditLog('PERSONNEL_CREATE'), createPersonnel);
+    router.post('/', authenticate, requireRole('ADMIN'), validatePersonnelCreate, personnelLimiter, async (_req, res) => { await writeActivityEvent({}); res.json({ success: true }); });
     router.patch('/:id/nickname', authenticate, updateNickname);
-    router.delete('/:id', authenticate, requireRole(UserRole.ADMIN), validateUUID('id'), auditLog('PERSONNEL_DELETE'), deletePersonnel);
+    router.delete('/:id', authenticate, requireRole(UserRole.ADMIN), validateUUID('id'), async (_req, res) => { await writeActivityEvent({}); res.json({ success: true }); });
     router.put('/:id/custom', authenticate, canManagePersonnelMiddleware, validateCustomUpdate, auditLog('PERSONNEL_CUSTOM'), updatePersonnel);
     router.get('/guard/purchase', authenticate, requirePurchaseOrderAccess, guardedHandler);
     router.get('/guard/work-order', authenticate, requireWorkOrderFacilityAccess, guardedHandler);
@@ -90,6 +90,9 @@ const FIXTURE_FILES = {
     router.get('/guard/has-permission', authenticate, hasPermission('widget.read'), guardedHandler);
     router.get('/guard/api-permission', authenticateApiKey, requireApiPermission('widget.read'), guardedHandler);
     router.get('/guard/auth-lookalike', authenticateAdminPreview, guardedHandler);
+    router.get('/guard/namespaced-role', authenticate, fake.requireRole('ADMIN'), guardedHandler);
+    router.get('/guard/namespaced-exact-admin', authenticate, fake.requireExactTenantAdmin, guardedHandler);
+    router.get('/guard/phantom-facility', authenticate, requireFacilityAccess, guardedHandler);
     router.get('/guard/similar-admin-step-up', authenticateAdmin, requireAdminBackupStepUp(), guardedHandler);
     router.get('/guard/similar-analytics', authenticateAdmin, requireAnotherPrivilegedAnalyticsAccess, guardedHandler);
     router.get('/guard/generic-access', authenticate, requireTenantObjectAccess, guardedHandler);
@@ -106,6 +109,8 @@ const FIXTURE_FILES = {
     router.post('/audit/random-name', authenticateAdmin, validateAuditWrite, async (_req, res) => { await persistSecurityAudit({}); res.send('ok'); });
     router.post('/audit/namespaced-writer', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.writeAdminAudit({}); res.send('ok'); });
     router.post('/audit/shadow-prisma', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.prisma.adminAuditLog.create({ data: {} }); res.send('ok'); });
+    router.post('/audit/phantom-middleware', authenticateAdmin, validateAuditWrite, auditLog('CHANGE'), handler);
+    router.post('/audit/phantom-admin-middleware', authenticateAdmin, validateAuditWrite, logAdminActivity('CHANGE'), handler);
     export default router;
   `,
   'backend/src/routes/facilities.ts': `
@@ -269,11 +274,17 @@ test('combines route, router mount, direct app endpoint, limiter and audit evide
     ['/api/personnel/guard/similar-analytics', 'requireAnotherPrivilegedAnalyticsAccess'],
     ['/api/personnel/guard/has-permission', 'hasPermission'],
     ['/api/personnel/guard/api-permission', 'requireApiPermission'],
+    ['/api/personnel/guard/namespaced-role', 'fake'],
+    ['/api/personnel/guard/namespaced-exact-admin', 'fake'],
+    ['/api/personnel/guard/phantom-facility', 'requireFacilityAccess'],
   ]) {
     const route = routeBy(inventory, 'GET', routePath);
     assert.equal(route.securityStatus, 'UNKNOWN', `${guard} must not inherit similar-name semantics`);
     assert.match(route.evidence.reasons.join(' '), new RegExp(guard));
   }
+
+  assert.equal(routeBy(inventory, 'GET', '/api/personnel/guard/namespaced-role').minimumRole, null);
+  assert.equal(routeBy(inventory, 'GET', '/api/personnel/guard/namespaced-exact-admin').minimumRole, null);
 
   assert.equal(routeBy(inventory, 'GET', '/api/personnel/known/non-security-helper').securityStatus, 'PASS');
 });
@@ -297,6 +308,8 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
     '/api/personnel/audit/random-name',
     '/api/personnel/audit/namespaced-writer',
     '/api/personnel/audit/shadow-prisma',
+    '/api/personnel/audit/phantom-middleware',
+    '/api/personnel/audit/phantom-admin-middleware',
   ]) {
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.audited, false, `${routePath} must not count as an audit`);
