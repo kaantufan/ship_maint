@@ -177,7 +177,7 @@ router.post('/', async (req: Request, res: Response) => {
 
         // Cloudflare Turnstile bot protection
         const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
-        const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress);
+        const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress, 'user-registration');
         if (!turnstileResult.success) {
             logger.warn('[Register] Turnstile verification failed', {
                 email,

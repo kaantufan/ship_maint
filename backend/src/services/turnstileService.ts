@@ -38,6 +38,10 @@ export async function verifyTurnstile(
     const turnstileConfig = config.turnstile ?? {
         secretKey: process.env.TURNSTILE_SECRET_KEY || '',
         expectedHostname: process.env.TURNSTILE_EXPECTED_HOSTNAME || '',
+        expectedHostnames: (process.env.TURNSTILE_EXPECTED_HOSTNAMES || process.env.TURNSTILE_EXPECTED_HOSTNAME || '')
+            .split(',')
+            .map((hostname) => hostname.trim())
+            .filter(Boolean),
         expectedAction: process.env.TURNSTILE_EXPECTED_ACTION || configuredAction,
         // Legacy unit-test config mocks do not have the new turnstile object;
         // production config always includes it and is validated at startup.
@@ -54,7 +58,11 @@ export async function verifyTurnstile(
         return { success: true };
     }
 
-    if (!turnstileConfig.expectedHostname || !configuredAction) {
+    const expectedHostnames = turnstileConfig.expectedHostnames?.length
+        ? turnstileConfig.expectedHostnames
+        : [turnstileConfig.expectedHostname].filter(Boolean);
+
+    if (expectedHostnames.length === 0 || !configuredAction) {
         return { success: false, reason: 'turnstile-contract-not-configured' };
     }
 
@@ -90,7 +98,7 @@ export async function verifyTurnstile(
             return { success: false, reason: data['error-codes']?.join(',') || 'invalid-token' };
         }
 
-        if (data.hostname !== turnstileConfig.expectedHostname) {
+        if (!data.hostname || !expectedHostnames.includes(data.hostname)) {
             return { success: false, reason: 'hostname-mismatch' };
         }
 

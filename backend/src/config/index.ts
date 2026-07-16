@@ -59,6 +59,10 @@ export const config = {
     turnstile: {
         secretKey: process.env.TURNSTILE_SECRET_KEY || '',
         expectedHostname: process.env.TURNSTILE_EXPECTED_HOSTNAME || '',
+        expectedHostnames: (process.env.TURNSTILE_EXPECTED_HOSTNAMES || process.env.TURNSTILE_EXPECTED_HOSTNAME || '')
+            .split(',')
+            .map((hostname) => hostname.trim())
+            .filter(Boolean),
         expectedAction: process.env.TURNSTILE_EXPECTED_ACTION || (process.env.NODE_ENV === 'production' ? '' : 'admin-login'),
         allowNonProductionBypass: process.env.TURNSTILE_ALLOW_NON_PRODUCTION_BYPASS === 'true',
     },
@@ -123,8 +127,8 @@ export function validateConfig(): void {
         if (config.adminSessionHmacSecret.length < 32 || config.adminSessionHmacSecret === config.jwtSecret) {
             throw new Error('ADMIN_SESSION_HMAC_SECRET must be a dedicated 32+ character secret in production.');
         }
-        if (!config.turnstile.secretKey || !config.turnstile.expectedHostname || !config.turnstile.expectedAction) {
-            throw new Error('Production admin auth requires Turnstile secret, expected hostname, and expected action.');
+        if (!config.turnstile.secretKey || config.turnstile.expectedHostnames.length === 0 || !config.turnstile.expectedAction) {
+            throw new Error('Production auth requires Turnstile secret, expected hostname(s), and expected action.');
         }
     }
 

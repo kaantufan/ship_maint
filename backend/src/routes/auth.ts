@@ -123,7 +123,7 @@ router.post('/login',
             const userAgent = req.headers['user-agent'] || '';
 
             // Cloudflare Turnstile bot protection (active when TURNSTILE_SECRET_KEY set)
-            const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress);
+            const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress, 'user-login');
             if (!turnstileResult.success) {
                 logger.warn('[Login] Turnstile verification failed', {
                     identifier,
