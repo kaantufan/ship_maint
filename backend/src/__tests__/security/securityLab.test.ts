@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign as signPayload } from 'node:crypto';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { format } from 'node:util';
@@ -20,6 +20,7 @@ import {
     assertSafeSecurityTarget,
     createSecurityLab,
     createSecurityLocalListenerPreflight,
+    securityStagingAttestationSigningPayload,
     type SecurityExecutionChallenge,
     type SecurityExecutionPreflight,
     type SecurityLabAuthAdapter,
@@ -30,13 +31,14 @@ import {
     type SecurityPreflightProvider,
     type SecurityStagingEvidence,
     type SecurityStagingPreflight,
+    type SecurityStagingUnsignedAttestation,
 } from './securityLab';
 
 interface SecurityLabBridgeModule {
     createPlaywrightSecurityLab(options: {
         adapters: SecurityLabAdapters;
         environment: Readonly<Record<string, string | undefined>>;
-        preflight: SecurityPreflightProvider;
+        preflight?: SecurityPreflightProvider;
         store: SecurityLabStore;
     }): Promise<SecurityLabFixture>;
     securityTargetFromEnvironment(environment: Readonly<Record<string, string | undefined>>): string;
@@ -49,8 +51,16 @@ function loadSecurityLabBridge(): Promise<SecurityLabBridgeModule> {
 let localListener: ReturnType<typeof createServer>;
 let LOCAL_TARGET = '';
 const SAFE_DATABASE = 'postgresql://security_user:security_password@db/neryth_security_test';
+const STAGING_TARGET = 'https://security-staging.neryth.com';
+const STAGING_ISSUER_ID = 'security-issuer-unit-tests';
+const previousStagingIssuer = process.env.SECURITY_STAGING_ATTESTATION_ISSUER;
+const previousStagingPublicKey = process.env.SECURITY_STAGING_ATTESTATION_PUBLIC_KEY;
+const stagingKeyPair = generateKeyPairSync('ed25519');
+const stagingPublicKey = stagingKeyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
 
 beforeAll(async () => {
+    process.env.SECURITY_STAGING_ATTESTATION_ISSUER = STAGING_ISSUER_ID;
+    process.env.SECURITY_STAGING_ATTESTATION_PUBLIC_KEY = stagingPublicKey;
     localListener = createServer((_request, response) => {
         response.writeHead(204).end();
     });
@@ -64,10 +74,15 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-    if (!localListener?.listening) return;
-    await new Promise<void>((resolve, reject) => {
-        localListener.close((error) => error ? reject(error) : resolve());
-    });
+    if (localListener?.listening) {
+        await new Promise<void>((resolve, reject) => {
+            localListener.close((error) => error ? reject(error) : resolve());
+        });
+    }
+    if (previousStagingIssuer === undefined) delete process.env.SECURITY_STAGING_ATTESTATION_ISSUER;
+    else process.env.SECURITY_STAGING_ATTESTATION_ISSUER = previousStagingIssuer;
+    if (previousStagingPublicKey === undefined) delete process.env.SECURITY_STAGING_ATTESTATION_PUBLIC_KEY;
+    else process.env.SECURITY_STAGING_ATTESTATION_PUBLIC_KEY = previousStagingPublicKey;
 });
 
 function localPreflight(): SecurityPreflightProvider {
@@ -89,18 +104,43 @@ function fabricatedLocalPreflight(challenge: SecurityExecutionChallenge): Securi
     });
 }
 
-function stagingPreflight(challenge: SecurityExecutionChallenge): SecurityStagingPreflight {
+function stagingChallenge(target = STAGING_TARGET): SecurityExecutionChallenge {
+    return Object.freeze({
+        ownershipNonce: randomBytes(32).toString('hex'),
+        runId: `security-${randomBytes(12).toString('hex')}`,
+        target,
+    });
+}
+
+function stagingPreflight(
+    challenge: SecurityExecutionChallenge,
+    overrides: Partial<SecurityStagingUnsignedAttestation> = {},
+): SecurityStagingPreflight {
+    const issuedAt = Date.now();
     const evidence = Object.freeze(
-        SECURITY_STAGING_EVIDENCE_KINDS.map((kind, index) =>
-            Object.freeze({ kind, recordId: `security-evidence-${String(index + 1).repeat(32)}` }),
+        SECURITY_STAGING_EVIDENCE_KINDS.map((kind) =>
+            Object.freeze({ kind, recordId: `security-evidence-${randomBytes(16).toString('hex')}` }),
         ),
     ) as unknown as SecurityStagingEvidence;
-    return Object.freeze({
+    const unsigned = Object.freeze({
+        attestationId: `security-attestation-${randomBytes(16).toString('hex')}`,
         evidence,
+        expiresAt: issuedAt + 60_000,
+        issuedAt,
+        issuerId: STAGING_ISSUER_ID,
         kind: 'security-staging' as const,
         ownershipNonce: challenge.ownershipNonce,
         runId: challenge.runId,
         target: challenge.target,
+        ...overrides,
+    });
+    return Object.freeze({
+        ...unsigned,
+        signature: signPayload(
+            null,
+            Buffer.from(securityStagingAttestationSigningPayload(unsigned), 'utf8'),
+            stagingKeyPair.privateKey,
+        ).toString('base64url'),
     });
 }
 
@@ -384,16 +424,40 @@ describe('disposable two-tenant fixture', () => {
 });
 
 describe('Playwright security lab bridge', () => {
-    it('uses a safe loopback default and permits only the exact staging hostname', async () => {
+    it('uses a safe loopback default and refuses staging without verified attestation', async () => {
         const { securityTargetFromEnvironment } = await loadSecurityLabBridge();
 
         expect(securityTargetFromEnvironment({})).toBe('http://127.0.0.1:4173');
         expect(() => securityTargetFromEnvironment({ SECURITY_BASE_URL: 'https://example.com' })).toThrow();
-        expect(
+        expect(() =>
             securityTargetFromEnvironment({
                 SECURITY_BASE_URL: 'https://security-staging.neryth.com',
             }),
-        ).toBe('https://security-staging.neryth.com');
+        ).toThrow('preflight');
+    });
+
+    it('uses the same signed staging attestation for Playwright and fixture gates exactly once', async () => {
+        const { createPlaywrightSecurityLab, securityTargetFromEnvironment } = await loadSecurityLabBridge();
+        const attestation = stagingPreflight(stagingChallenge());
+        const environment = {
+            SECURITY_BASE_URL: STAGING_TARGET,
+            SECURITY_DATABASE_URL: SAFE_DATABASE,
+            SECURITY_STAGING_ATTESTATION: JSON.stringify(attestation),
+        };
+        const store = new InMemorySecurityLabStore();
+
+        expect(securityTargetFromEnvironment(environment)).toBe(STAGING_TARGET);
+        const fixture = await createPlaywrightSecurityLab({
+            adapters: DISABLED_SECURITY_LAB_ADAPTERS,
+            environment,
+            store,
+        });
+
+        expect(fixture.runId).toBe(attestation.runId);
+        expect(store.countAll()).toBe(62);
+        expect(() => securityTargetFromEnvironment(environment)).toThrow('preflight');
+        await fixture.teardown();
+        expect(store.countAll()).toBe(0);
     });
 
     it('refuses fixture creation before store access when the disposable database gate is absent', async () => {
@@ -423,7 +487,13 @@ describe('Playwright security lab bridge', () => {
         expect(configSource).toContain("'../../output/security/playwright'");
         expect(configSource).toContain("preserveOutput: 'never'");
         expect(configSource).toContain("reporter: 'line'");
-        expect(configSource).toContain('baseURL: securityTargetFromEnvironment()');
+        expect(configSource).toContain(
+            'const stagingPreflight = securityStagingPreflightFromEnvironment(securityEnvironment)',
+        );
+        expect(configSource).toContain(
+            'baseURL: securityTargetFromEnvironment(securityEnvironment, stagingPreflight)',
+        );
+        expect(configSource).not.toContain('process.env.SECURITY_BASE_URL');
         expect(configSource).toContain("screenshot: 'off'");
         expect(configSource).toContain("trace: 'off'");
         expect(configSource).toContain("video: 'off'");
@@ -553,29 +623,175 @@ describe('review hardening regressions', () => {
     });
 
     it.each(SECURITY_STAGING_EVIDENCE_KINDS)('requires immutable staging preflight evidence %s', async (kind) => {
+        const challenge = stagingChallenge();
+        const valid = stagingPreflight(challenge);
+        const evidence = Object.freeze(
+            valid.evidence.map((record) =>
+                record.kind === kind
+                    ? Object.freeze({ ...record, recordId: 'unrecorded' })
+                    : record,
+            ),
+        ) as unknown as SecurityStagingEvidence;
         await expect(
             createSecurityLab({
                 ...labOptions(new InMemorySecurityLabStore()),
-                preflight: (challenge) => {
-                    const valid = stagingPreflight({
-                        ...challenge,
-                        target: 'https://security-staging.neryth.com',
-                    });
-                    const evidence = Object.freeze(
-                        valid.evidence.map((record) =>
-                            record.kind === kind
-                                ? Object.freeze({ ...record, recordId: 'unrecorded' })
-                                : record,
-                        ),
-                    ) as unknown as SecurityStagingEvidence;
-                    return Object.freeze({
-                        ...valid,
-                        evidence,
-                    }) as SecurityExecutionPreflight;
-                },
-                target: 'https://security-staging.neryth.com',
+                preflight: undefined,
+                stagingPreflight: stagingPreflight(challenge, { evidence }),
+                target: STAGING_TARGET,
             }),
         ).rejects.toThrow('preflight');
+    });
+
+    it('rejects duplicate staging evidence identities before any rows are created', async () => {
+        const store = new InMemorySecurityLabStore();
+        const challenge = stagingChallenge();
+        const evidence = Object.freeze(
+            SECURITY_STAGING_EVIDENCE_KINDS.map((kind) =>
+                Object.freeze({ kind, recordId: `security-evidence-${'1'.repeat(32)}` }),
+            ),
+        ) as unknown as SecurityStagingEvidence;
+
+        await expect(
+            createSecurityLab({
+                ...labOptions(store),
+                preflight: undefined,
+                stagingPreflight: stagingPreflight(challenge, { evidence }),
+                target: STAGING_TARGET,
+            }),
+        ).rejects.toThrow('preflight');
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('consumes a valid staging fixture attestation exactly once', async () => {
+        const attestation = stagingPreflight(stagingChallenge());
+        const firstStore = new InMemorySecurityLabStore();
+        const replayStore = new InMemorySecurityLabStore();
+        const fixture = await createSecurityLab({
+            ...labOptions(firstStore),
+            preflight: undefined,
+            stagingPreflight: attestation,
+            target: STAGING_TARGET,
+        });
+
+        await expect(createSecurityLab({
+            ...labOptions(replayStore),
+            preflight: undefined,
+            stagingPreflight: attestation,
+            target: STAGING_TARGET,
+        })).rejects.toThrow('preflight');
+        expect(firstStore.countAll()).toBe(62);
+        expect(replayStore.countAll()).toBe(0);
+
+        await fixture.teardown();
+        expect(firstStore.countAll()).toBe(0);
+    });
+
+    it('rejects a correctly signed stale staging attestation with redacted zero-row failure', async () => {
+        const now = Date.now();
+        const attestation = stagingPreflight(stagingChallenge(), {
+            expiresAt: now - 60_000,
+            issuedAt: now - 120_000,
+        });
+        const store = new InMemorySecurityLabStore();
+        let message = '';
+
+        try {
+            await createSecurityLab({
+                ...labOptions(store),
+                preflight: undefined,
+                stagingPreflight: attestation,
+                target: STAGING_TARGET,
+            });
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+
+        expect(message).toContain('preflight refused');
+        expect(message).not.toContain(STAGING_TARGET);
+        expect(message).not.toContain(attestation.signature);
+        expect(message).not.toContain(attestation.attestationId);
+        expect(message).not.toContain(attestation.evidence[0].recordId);
+        expect(message).not.toContain(attestation.issuerId);
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('rejects a correctly signed staging attestation bound to the wrong target', async () => {
+        const attestation = stagingPreflight(stagingChallenge(`${STAGING_TARGET}/wrong-target`));
+        const store = new InMemorySecurityLabStore();
+
+        await expect(createSecurityLab({
+            ...labOptions(store),
+            preflight: undefined,
+            stagingPreflight: attestation,
+            target: STAGING_TARGET,
+        })).rejects.toThrow('preflight');
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('rejects caller self-attestation signed by an untrusted issuer key', async () => {
+        const attackerKeyPair = generateKeyPairSync('ed25519');
+        const trustedShape = stagingPreflight(stagingChallenge());
+        const unsigned = Object.freeze({
+            attestationId: trustedShape.attestationId,
+            evidence: trustedShape.evidence,
+            expiresAt: trustedShape.expiresAt,
+            issuedAt: trustedShape.issuedAt,
+            issuerId: trustedShape.issuerId,
+            kind: trustedShape.kind,
+            ownershipNonce: trustedShape.ownershipNonce,
+            runId: trustedShape.runId,
+            target: trustedShape.target,
+        });
+        const selfAttested = Object.freeze({
+            ...unsigned,
+            signature: signPayload(
+                null,
+                Buffer.from(securityStagingAttestationSigningPayload(unsigned), 'utf8'),
+                attackerKeyPair.privateKey,
+            ).toString('base64url'),
+        });
+        const store = new InMemorySecurityLabStore();
+
+        await expect(createSecurityLab({
+            ...labOptions(store),
+            preflight: undefined,
+            stagingPreflight: selfAttested,
+            target: STAGING_TARGET,
+        })).rejects.toThrow('preflight');
+        expect(store.countAll()).toBe(0);
+    });
+
+    it.each([
+        ['runId', `security-${'f'.repeat(24)}`],
+        ['issuerId', 'security-issuer-impostor'],
+    ] as const)('rejects a signed staging attestation whose %s binding is changed', async (field, value) => {
+        const signed = stagingPreflight(stagingChallenge());
+        const tampered = Object.freeze({ ...signed, [field]: value });
+        const store = new InMemorySecurityLabStore();
+
+        await expect(createSecurityLab({
+            ...labOptions(store),
+            preflight: undefined,
+            stagingPreflight: tampered,
+            target: STAGING_TARGET,
+        })).rejects.toThrow('preflight');
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('never invokes a caller-supplied staging self-attestation callback', async () => {
+        const store = new InMemorySecurityLabStore();
+        const callerAttestation = vi.fn((challenge: SecurityExecutionChallenge) =>
+            stagingPreflight({ ...challenge, target: STAGING_TARGET }),
+        );
+
+        await expect(createSecurityLab({
+            ...labOptions(store),
+            preflight: callerAttestation,
+            stagingPreflight: undefined,
+            target: STAGING_TARGET,
+        })).rejects.toThrow('preflight');
+        expect(callerAttestation).not.toHaveBeenCalled();
+        expect(store.countAll()).toBe(0);
     });
 
     it('rejects adapter getters, proxies, inherited values and nested extras without leaking thrown credentials', async () => {

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, randomUUID, verify as verifySignature } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { Server as NetServer } from 'node:net';
 import { types as utilTypes } from 'node:util';
@@ -423,9 +423,16 @@ export type SecurityStagingEvidence = readonly [
 ];
 
 export interface SecurityStagingPreflight extends SecurityExecutionChallenge {
+    readonly attestationId: string;
     readonly evidence: SecurityStagingEvidence;
+    readonly expiresAt: number;
+    readonly issuedAt: number;
+    readonly issuerId: string;
     readonly kind: 'security-staging';
+    readonly signature: string;
 }
+
+export type SecurityStagingUnsignedAttestation = Omit<SecurityStagingPreflight, 'signature'>;
 
 export type SecurityExecutionPreflight = SecurityLocalListenerPreflight | SecurityStagingPreflight;
 export type SecurityPreflightProvider = (challenge: SecurityExecutionChallenge) => SecurityExecutionPreflight;
@@ -443,6 +450,17 @@ interface SecurityLocalListenerProofRecord extends SecurityExecutionChallenge {
 }
 
 const localListenerProofRegistry = new WeakMap<object, SecurityLocalListenerProofRecord>();
+const SECURITY_STAGING_ATTESTATION_VERSION = 'neryth-security-staging-v1';
+const SECURITY_STAGING_ATTESTATION_MAX_LIFETIME_MS = 5 * 60 * 1_000;
+const SECURITY_STAGING_ATTESTATION_CLOCK_SKEW_MS = 5_000;
+type SecurityStagingAttestationConsumer = 'fixture' | 'playwright';
+
+interface SecurityStagingAttestationConsumption {
+    readonly consumers: Set<SecurityStagingAttestationConsumer>;
+    readonly expiresAt: number;
+}
+
+const stagingAttestationConsumption = new Map<string, SecurityStagingAttestationConsumption>();
 
 export interface SecurityFixtureExecutionInput {
     readonly databaseUrl: string;
@@ -480,16 +498,147 @@ function isExactStagingEvidence(value: unknown): value is SecurityStagingEvidenc
             return false;
         }
         if (Reflect.ownKeys(value).join(',') !== '0,1,2,3,4,length') return false;
-        return SECURITY_STAGING_EVIDENCE_KINDS.every((kind, index) => {
+        const recordIds = new Set<string>();
+        const exactRecords = SECURITY_STAGING_EVIDENCE_KINDS.every((kind, index) => {
             const record = value[index];
-            return isExactFrozenDataRecord(record, ['kind', 'recordId']) &&
+            const exact = isExactFrozenDataRecord(record, ['kind', 'recordId']) &&
                 record.kind === kind &&
                 typeof record.recordId === 'string' &&
                 /^security-evidence-[a-f0-9]{32}$/u.test(record.recordId);
+            if (exact) recordIds.add(record.recordId as string);
+            return exact;
         });
+        return exactRecords && recordIds.size === SECURITY_STAGING_EVIDENCE_KINDS.length;
     } catch {
         return false;
     }
+}
+
+export function securityStagingAttestationSigningPayload(
+    attestation: SecurityStagingUnsignedAttestation,
+): string {
+    return JSON.stringify([
+        SECURITY_STAGING_ATTESTATION_VERSION,
+        attestation.attestationId,
+        attestation.issuerId,
+        attestation.issuedAt,
+        attestation.expiresAt,
+        attestation.kind,
+        attestation.runId,
+        attestation.ownershipNonce,
+        attestation.target,
+        attestation.evidence.map((record) => [record.kind, record.recordId]),
+    ]);
+}
+
+function refuseStagingPreflight(): never {
+    throw new Error('Security staging preflight refused: independent signed verification is required.');
+}
+
+function consumeVerifiedStagingAttestation(
+    expectedTarget: URL,
+    expectedOwnership: Pick<SecurityLabOwnership, 'ownershipNonce' | 'runId'>,
+    preflight: SecurityStagingPreflight,
+    consumer: SecurityStagingAttestationConsumer,
+): void {
+    try {
+        const exactKeys = [
+            'attestationId',
+            'evidence',
+            'expiresAt',
+            'issuedAt',
+            'issuerId',
+            'kind',
+            'ownershipNonce',
+            'runId',
+            'signature',
+            'target',
+        ];
+        const now = Date.now();
+        if (
+            !isExactFrozenDataRecord(preflight, exactKeys) ||
+            preflight.kind !== 'security-staging' ||
+            preflight.runId !== expectedOwnership.runId ||
+            preflight.ownershipNonce !== expectedOwnership.ownershipNonce ||
+            preflight.target !== expectedTarget.origin ||
+            !/^security-attestation-[a-f0-9]{32}$/u.test(preflight.attestationId) ||
+            !/^security-issuer-[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])?$/u.test(preflight.issuerId) ||
+            !/^security-[a-f0-9]{24}$/u.test(preflight.runId) ||
+            !/^[a-f0-9]{64}$/u.test(preflight.ownershipNonce) ||
+            !/^[A-Za-z0-9_-]{86}$/u.test(preflight.signature) ||
+            !Number.isSafeInteger(preflight.issuedAt) ||
+            !Number.isSafeInteger(preflight.expiresAt) ||
+            preflight.issuedAt > now + SECURITY_STAGING_ATTESTATION_CLOCK_SKEW_MS ||
+            preflight.issuedAt < now - SECURITY_STAGING_ATTESTATION_MAX_LIFETIME_MS ||
+            preflight.expiresAt <= now ||
+            preflight.expiresAt <= preflight.issuedAt ||
+            preflight.expiresAt - preflight.issuedAt > SECURITY_STAGING_ATTESTATION_MAX_LIFETIME_MS ||
+            !isExactStagingEvidence(preflight.evidence)
+        ) {
+            return refuseStagingPreflight();
+        }
+
+        const trustedIssuerId = process.env.SECURITY_STAGING_ATTESTATION_ISSUER?.trim();
+        const trustedPublicKey = process.env.SECURITY_STAGING_ATTESTATION_PUBLIC_KEY?.trim();
+        if (
+            !trustedIssuerId ||
+            trustedIssuerId !== preflight.issuerId ||
+            !trustedPublicKey ||
+            !/^[A-Za-z0-9_-]{40,256}$/u.test(trustedPublicKey)
+        ) {
+            return refuseStagingPreflight();
+        }
+
+        const publicKey = createPublicKey({
+            format: 'der',
+            key: Buffer.from(trustedPublicKey, 'base64url'),
+            type: 'spki',
+        });
+        if (publicKey.asymmetricKeyType !== 'ed25519') return refuseStagingPreflight();
+        const signingPayload = securityStagingAttestationSigningPayload(preflight);
+        if (!verifySignature(
+            null,
+            Buffer.from(signingPayload, 'utf8'),
+            publicKey,
+            Buffer.from(preflight.signature, 'base64url'),
+        )) {
+            return refuseStagingPreflight();
+        }
+
+        for (const [key, record] of stagingAttestationConsumption) {
+            if (record.expiresAt <= now) stagingAttestationConsumption.delete(key);
+        }
+        const replayKey = createHash('sha256')
+            .update(preflight.issuerId)
+            .update('\0')
+            .update(preflight.attestationId)
+            .digest('hex');
+        const consumption = stagingAttestationConsumption.get(replayKey) ?? {
+            consumers: new Set<SecurityStagingAttestationConsumer>(),
+            expiresAt: preflight.expiresAt,
+        };
+        if (consumption.consumers.has(consumer)) return refuseStagingPreflight();
+        consumption.consumers.add(consumer);
+        stagingAttestationConsumption.set(replayKey, consumption);
+    } catch {
+        return refuseStagingPreflight();
+    }
+}
+
+export function authorizeSecurityStagingPlaywrightTarget(
+    rawTarget: string,
+    preflight: SecurityStagingPreflight,
+): string {
+    const target = assertSafeSecurityTarget(rawTarget);
+    if (normalizeHostname(target.hostname) !== 'security-staging.neryth.com') return refuseStagingPreflight();
+    let ownership: Pick<SecurityLabOwnership, 'ownershipNonce' | 'runId'>;
+    try {
+        ownership = { ownershipNonce: preflight.ownershipNonce, runId: preflight.runId };
+    } catch {
+        return refuseStagingPreflight();
+    }
+    consumeVerifiedStagingAttestation(target, ownership, preflight, 'playwright');
+    return target.origin;
 }
 
 interface LiveSecurityLocalListener {
@@ -571,16 +720,12 @@ export function assertSafeSecurityFixtureExecution(input: SecurityFixtureExecuti
 
     if (normalizeHostname(target.hostname) === 'security-staging.neryth.com') {
         const preflight = input.preflight;
-        if (
-            !isExactFrozenDataRecord(preflight, [...expectedBaseKeys, 'evidence']) ||
-            preflight.kind !== 'security-staging' ||
-            preflight.runId !== input.ownership.runId ||
-            preflight.ownershipNonce !== input.ownership.ownershipNonce ||
-            preflight.target !== target.origin ||
-            !isExactStagingEvidence(preflight.evidence)
-        ) {
-            throw new Error('Security staging preflight refused: immutable five-part verification is required.');
-        }
+        consumeVerifiedStagingAttestation(
+            target,
+            input.ownership,
+            preflight as SecurityStagingPreflight,
+            'fixture',
+        );
         return Object.freeze({ assertReadyForWrite: () => undefined });
     }
 
@@ -775,7 +920,8 @@ export interface CreateSecurityLabOptions {
     readonly adapters: SecurityLabAdapters;
     readonly authAdapter?: SecurityLabAuthAdapter;
     readonly databaseUrl: string;
-    readonly preflight: SecurityPreflightProvider;
+    readonly preflight?: SecurityPreflightProvider;
+    readonly stagingPreflight?: SecurityStagingPreflight;
     readonly store: SecurityLabStore;
     readonly tokenFactory?: (identity: SecurityIdentity) => SecurityTokenMaterial;
     readonly target: string;
@@ -1435,12 +1581,25 @@ export async function createSecurityLab(options: CreateSecurityLabOptions): Prom
         throw new Error('Security lab database binding refused.');
     }
     const target = assertSafeSecurityTarget(options.target);
-    const runId = makeRunId();
-    const ownershipNonce = randomHex(32);
-    const challenge = Object.freeze({ ownershipNonce, runId, target: target.origin });
+    const isSecurityStaging = normalizeHostname(target.hostname) === 'security-staging.neryth.com';
+    let runId: string;
+    let ownershipNonce: string;
     let preflight: SecurityExecutionPreflight;
     try {
-        preflight = options.preflight(challenge);
+        if (isSecurityStaging) {
+            if (!options.stagingPreflight) throw new Error('missing staging attestation');
+            preflight = options.stagingPreflight;
+            runId = preflight.runId;
+            ownershipNonce = preflight.ownershipNonce;
+        } else {
+            if (options.stagingPreflight || typeof options.preflight !== 'function') {
+                throw new Error('invalid local preflight');
+            }
+            runId = makeRunId();
+            ownershipNonce = randomHex(32);
+            const challenge = Object.freeze({ ownershipNonce, runId, target: target.origin });
+            preflight = options.preflight(challenge);
+        }
     } catch {
         throw new Error('Security lab preflight refused: exact execution proof is required.');
     }
