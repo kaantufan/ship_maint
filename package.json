@@ -27,6 +27,7 @@
     "check:upsert": "node backend/scripts/check-upsert-scope.cjs",
     "check:api-contract": "node scripts/check-api-contract.cjs",
     "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/monitor.sh && node scripts/check-ops-security.cjs",
+    "check:production-artifacts": "node scripts/check-production-artifacts.cjs",
     "check:coverage": "node scripts/check-coverage.cjs",
     "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
     "check:route-security": "node scripts/security/route-security-inventory.cjs --format json --out output/security/route-security-inventory.json --check",

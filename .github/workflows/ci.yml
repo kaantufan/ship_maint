@@ -197,6 +197,9 @@ jobs:
           npm ci
           npm run build
 
+      - name: Reject source maps, tests, and private build artifacts
+        run: npm run check:production-artifacts
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:

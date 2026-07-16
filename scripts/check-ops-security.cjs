@@ -17,6 +17,7 @@ for (const entry of [
   'frontend/coverage',
   'backend/prisma/seed.ts',
   'backend/prisma/data-migration.ts',
+  'landing_page/node_modules',
   'test-results',
 ]) {
   requireMatch(dockerignore.split(/\r?\n/).includes(entry), `.dockerignore must exclude ${entry}`);
