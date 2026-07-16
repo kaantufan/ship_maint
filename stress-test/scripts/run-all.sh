@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-K6=${K6:-"$HOME/bin/k6"}
+K6=${K6:-k6}
 REPORT_DIR=stress-test/reports
 BASE_URL=${NERYTH_BASE_URL:-https://app.neryth.com}
 PROFILE=${NERYTH_STRESS_PROFILE:-smoke}
