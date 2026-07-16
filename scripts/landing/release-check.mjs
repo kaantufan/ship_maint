@@ -7,9 +7,12 @@ import { APPROVED_V61_IMAGES } from './config.mjs';
 import { hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
 
 const namedEntities = Object.freeze({
-  amp: '&', apos: "'", bsol: '\\', colon: ':', comma: ',', equals: '=', gt: '>',
-  lpar: '(', lt: '<', nbsp: ' ', newline: '\n', num: '#', period: '.', quot: '"',
-  rpar: ')', semi: ';', shy: '\u00ad', sol: '/', tab: '\t',
+  af: '\u2061', amp: '&', applyfunction: '\u2061', apos: "'", bsol: '\\', colon: ':', comma: ',', equals: '=', gt: '>',
+  ic: '\u2063', invisibletimes: '\u2062', invisiblecomma: '\u2063', it: '\u2062',
+  lpar: '(', lrm: '\u200e', lt: '<', nbsp: ' ', negativeverythinspace: '\u200b', negativethinspace: '\u200b',
+  negativemediumspace: '\u200b', negativethickspace: '\u200b', newline: '\n', nobreak: '\u2060', num: '#',
+  period: '.', quot: '"', rlm: '\u200f', rpar: ')', semi: ';', shy: '\u00ad', sol: '/', tab: '\t',
+  zerowidthspace: '\u200b', zwj: '\u200d', zwnj: '\u200c',
 });
 
 const forbiddenText = [
@@ -34,16 +37,16 @@ const forbiddenText = [
 ];
 const forbiddenPublicIdentifiers = [
   /(?:^|[^\p{L}\p{N}])(?:demo|synthetic|sentetik)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=\p{Lu}\p{Ll}|\p{N})/u,
-  /(?<=\p{Ll})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=$|[^\p{L}\p{N}]|\p{Lu}\p{Ll}|\p{N})/u,
+  /(?:^|[^\p{L}\p{N}])(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=\p{Lu}|\p{N})/u,
+  /(?<=\p{Ll})(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=$|[^\p{L}\p{N}]|\p{Lu}|\p{N})/u,
 ];
 const forbiddenHtmlDisclosure = [
-  /(?:^|[^\p{L}\p{N}])(?:demo(?:\d+|s|su|sü|sunu|sünü|da|de|dan|den|ya|ye|yu|yü|nun|nün|lar(?:ımız|ı|da|dan)?|ler(?:imiz|i|de|den)?)?|synthetic|sentetik(?:tir|te|ten|ler(?:imiz|i|de|den)?)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:demo(?:\d+|s|su|sü|sunu|sünü|muz|yla|yle|da|de|dan|den|ya|ye|yu|yü|nun|nün|lar(?:ımız|ı|da|dan)?|ler(?:imiz|i|de|den)?)?|synthetic|sentetik(?:tir|te|ten|ler(?:imiz|i|de|den)?)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:RBAC|OpenAI|GPT|LLM|RAG|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:webhooks?|subprocessors?)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:11\s+(?:supported\s+)?sectors?|11\s+(?:farklı\s+)?sektör|(?:6|six)\s+roles?|(?:6|altı)\s+rol)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+[\p{L}\p{M}]+){0,2}\s*sectors?|(?:11|on\s*bir)(?:\s+[\p{L}\p{M}]+){0,2}\s*sektör|(?:6|six)(?:\s+[\p{L}\p{M}]+){0,2}\s*roles?|(?:6|altı)(?:\s+[\p{L}\p{M}]+){0,2}\s*rol)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:manual\s*excerpts?|kılavuz\s*parçalar(?:ı|i))(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:sample[\s-]+(?:data|records?)|(?:data|records?)[\s-]+sample)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:örnek[\s-]+(?:veri(?:ler|leri)?|kayıt(?:lar|ları)?)|(?:veri|kayıt)[\s-]+örne(?:k|ği))(?=$|[^\p{L}\p{N}])/iu,
@@ -116,13 +119,21 @@ function normalizeSecurityText(value) {
   }).join('').replace(/\s+/g, ' ');
 }
 
-function visibleSecurityText(value) {
+function canonicalVisibleSecurityText(value, blockBoundary) {
   return normalizeSecurityText(value)
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(new RegExp(`<\\/?(?:${htmlBlockTags})\\b[^>]*>`, 'gi'), htmlBlockBoundary)
+    .replace(new RegExp(`<\\/?(?:${htmlBlockTags})\\b[^>]*>`, 'gi'), blockBoundary)
     .replace(/<\/?[a-z][^>]*>/gi, '')
     .replace(/\s+/g, ' ');
+}
+
+function visibleSecurityText(value) {
+  return canonicalVisibleSecurityText(value, htmlBlockBoundary);
+}
+
+function joinedVisibleSecurityText(value) {
+  return canonicalVisibleSecurityText(value, '');
 }
 
 function normalizeRelative(file) {
@@ -513,12 +524,15 @@ function identifierSecurityText(normalizedBody, extension) {
 function auditText(body, file, publicCopy) {
   const normalizedBody = normalizeSecurityText(body);
   const visibleBody = visibleSecurityText(body);
+  const joinedVisibleBody = joinedVisibleSecurityText(body);
   const extension = path.posix.extname(file).toLowerCase();
   const hasForbiddenGeneralText = forbiddenText.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody));
   const hasForbiddenIdentifier = publicCopy
     && forbiddenPublicIdentifiers.some((pattern) => pattern.test(identifierSecurityText(normalizedBody, extension)));
   const hasForbiddenHtmlCopy = publicCopy && extension === '.html' && (
-    forbiddenHtmlDisclosure.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody))
+    forbiddenHtmlDisclosure.some((pattern) => (
+      pattern.test(normalizedBody) || pattern.test(visibleBody) || pattern.test(joinedVisibleBody)
+    ))
     || forbiddenHtmlProsePunctuation.some((pattern) => pattern.test(visibleBody))
   );
   if (hasForbiddenGeneralText || hasForbiddenIdentifier || hasForbiddenHtmlCopy) {
@@ -537,8 +551,30 @@ export function auditReleaseText(body, file = 'unknown') {
   auditText(body, file, true);
 }
 
+const approvedSourceAuditPaths = new Set([
+  'templates/v61-layout.mjs',
+  'templates/gateway.mjs',
+  'config.mjs',
+  'escape-html.mjs',
+]);
+
+function assertApprovedSourceAuditPath(file) {
+  if (typeof file !== 'string') throw new TypeError('Landing source audit path must be a string');
+  const normalized = file.replaceAll('\\', '/');
+  const segments = normalized.split('/');
+  const isSafeRelativePath = normalized
+    && !normalized.startsWith('/')
+    && segments.every((segment) => segment && segment !== '.' && segment !== '..' && !segment.startsWith('.'));
+  const isApprovedPath = approvedSourceAuditPaths.has(normalized)
+    || (normalized.startsWith('v61-source/') && normalized.length > 'v61-source/'.length);
+  if (!isSafeRelativePath || !isApprovedPath) {
+    throw new Error(`forbidden landing source audit path: ${file}`);
+  }
+  return normalized;
+}
+
 export function auditSourceText(body, file = 'unknown') {
-  auditText(body, file, false);
+  auditText(body, assertApprovedSourceAuditPath(file), false);
 }
 
 export async function checkRelease(rootDir, manifest) {

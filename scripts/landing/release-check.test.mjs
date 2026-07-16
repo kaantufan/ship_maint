@@ -314,6 +314,8 @@ const forbiddenPublicCopyCases = [
   ['Turkish demo inflection', '<main>Demodan önce görüşelim</main>'],
   ['Turkish demo location inflection', '<main>Demoda görüşelim</main>'],
   ['Turkish demo plural inflection', '<main>Demolarımız hazır</main>'],
+  ['Turkish demo possessive inflection', '<main>Demomuz hazır</main>'],
+  ['Turkish demo connective inflection', '<main>Demoyla başlayın</main>'],
   ['English synthetic label', '<main>Synthetic data</main>'],
   ['Turkish sentetik label', '<main>Sentetik veri</main>'],
   ['Turkish sentetik plural', '<main>Sentetikler hazır</main>'],
@@ -336,12 +338,19 @@ const forbiddenPublicCopyCases = [
   ['tenant-isolation disclosure', '<main>Tenant isolation</main>'],
   ['exact English sector count', '<main>Built for 11 sectors</main>'],
   ['qualified English sector count', '<main>Built for 11 supported sectors</main>'],
+  ['operational English sector count', '<main>Built for 11 operational sectors</main>'],
+  ['two-qualifier English sector count', '<main>Built for 11 supported operational sectors</main>'],
+  ['worded English sector count', '<main>Built for eleven sectors</main>'],
   ['exact Turkish sector count', '<main>11 sektör için</main>'],
   ['qualified Turkish sector count', '<main>11 farklı sektör için</main>'],
+  ['worded Turkish sector count', '<main>On bir sektör için</main>'],
   ['exact English role count', '<main>Supports 6 roles</main>'],
   ['worded English role count', '<main>Supports six roles</main>'],
+  ['qualified English role count', '<main>Supports 6 operational roles</main>'],
+  ['two-qualifier English role count', '<main>Supports six supported operational roles</main>'],
   ['exact Turkish role count', '<main>6 rol bulunur</main>'],
   ['worded Turkish role count', '<main>Altı rol bulunur</main>'],
+  ['qualified Turkish role count', '<main>Altı farklı rol bulunur</main>'],
   ['manual-excerpt disclosure', '<main>Relevant manual excerpt</main>'],
   ['Turkish manual-excerpt disclosure', '<main>Kılavuz parçaları</main>'],
   ['em-dash prose', '<main>Bakım — tek yerde</main>'],
@@ -355,10 +364,14 @@ const forbiddenPublicCopyCases = [
   ['control-obfuscated architecture term', '<main>R\u200bAG assistant</main>'],
   ['combining-grapheme-obfuscated architecture term', '<main>R&#x034F;AG assistant</main>'],
   ['isolate-obfuscated architecture term', '<main>R&#x2066;AG assistant</main>'],
+  ['named zero-width-space-obfuscated architecture term', '<main>R&ZeroWidthSpace;AG assistant</main>'],
+  ['named invisible-times-obfuscated architecture term', '<main>R&InvisibleTimes;AG assistant</main>'],
   ['comment-separated architecture term', '<main>R<!-- hidden -->AG assistant</main>'],
   ['template-separated architecture term', '<main>R<template>hidden</template>AG assistant</main>'],
   ['script-separated architecture term', '<main>R<script type="application/ld+json">{"safe":true}</script>AG assistant</main>'],
   ['style-separated architecture term', '<main>R<style>.hidden{display:none}</style>AG assistant</main>'],
+  ['block-split architecture term', '<div>Open</div><div>AI</div>'],
+  ['block-split count disclosure', '<div>11</div><div>sectors</div>'],
   ['noscript disclosure', '<noscript>Manual<span>excerpt</span></noscript>'],
   ['number-suffixed identifier', '<main id="demo2">Preview</main>'],
   ['mixed-case camel identifier', '<main id="DeMoRequest">Preview</main>'],
@@ -371,6 +384,30 @@ for (const [name, payload] of forbiddenPublicCopyCases) {
   });
 }
 
+test('release scanner removes named HTML invisible characters before copy matching', () => {
+  const entityNames = [
+    'ZeroWidthSpace',
+    'NegativeVeryThinSpace',
+    'NegativeThinSpace',
+    'NegativeMediumSpace',
+    'NegativeThickSpace',
+    'zwnj',
+    'zwj',
+    'lrm',
+    'rlm',
+    'NoBreak',
+    'ApplyFunction',
+    'af',
+    'InvisibleTimes',
+    'it',
+    'InvisibleComma',
+    'ic',
+  ];
+  for (const entity of entityNames) {
+    assert.throws(() => auditReleaseText(`<main>R&${entity};AG assistant</main>`, 'public-copy.html'), /forbidden content/, entity);
+  }
+});
+
 test('public copy policy stays scoped to HTML prose and bounded terms', () => {
   assert.doesNotThrow(() => auditReleaseText('<main>Paragraphs, fragments and sample collection schedules.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<main>Coverage for 2025 - 2026</main><a href="/feature-guides/product-tour/">Read</a>', 'safe.html'));
@@ -378,7 +415,7 @@ test('public copy policy stays scoped to HTML prose and bounded terms', () => {
   assert.doesNotThrow(() => auditReleaseText('<main>Safe</main><!-- Maintenance — one place -->', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<a href="/maintenance—operations/">Read</a>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<script type="application/ld+json">{"range":"2025–2026"}</script>', 'safe.html'));
-  assert.doesNotThrow(() => auditReleaseText('<div>Manual</div><div>excerpt</div>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Democracy and demographic research.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('main { --content-gap: 1rem; margin: calc(2rem - 1px); }', 'safe.css'));
   assert.doesNotThrow(() => auditReleaseText('const API = client; const range = end - start;', 'safe.js'));
 });
@@ -392,6 +429,10 @@ test('public copy policy rejects demo and synthetic identifiers in text assets',
     ['site.js', 'const statusSentetik = true;'],
     ['site.css', '.\\64 emo-panel { display: block; }'],
     ['site.js', 'const d\\u0065moRequest = true;'],
+    ['site.js', 'const demoURL = true;'],
+    ['site.js', 'const demoID = true;'],
+    ['site.js', 'const syntheticAPI = true;'],
+    ['site.js', 'const statusSentetikID = true;'],
     ['site.svg', '<svg><g id="sentetik-veri"></g></svg>'],
   ]) {
     assert.throws(() => auditReleaseText(payload, file), /forbidden content/);
@@ -403,6 +444,10 @@ test('public copy policy has separate fail-closed public and authoring entrypoin
   assert.throws(() => auditReleaseText(payload, 'v61-source/pages/spoofed.html'), /forbidden content/);
   assert.throws(() => auditReleaseText(payload, 'public.html', { publicCopy: false }), /forbidden content/);
   assert.doesNotThrow(() => auditSourceText(payload, 'v61-source/pages/authoring.html'));
+  assert.doesNotThrow(() => auditSourceText(payload, 'templates/v61-layout.mjs'));
+  assert.throws(() => auditSourceText(payload, 'public.html'), /forbidden.*source.*path/i);
+  assert.throws(() => auditSourceText(payload, 'templates/layout.mjs'), /forbidden.*source.*path/i);
+  assert.throws(() => auditSourceText(payload, 'v61-source/../public.html'), /forbidden.*source.*path/i);
   assert.throws(
     () => auditSourceText('<script>eval("unsafe")</script>', 'v61-source/pages/authoring.html'),
     /inline executable|unsafe executable|forbidden content/,
