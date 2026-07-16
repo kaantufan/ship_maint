@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockConfig } = vi.hoisted(() => ({
     mockConfig: {
@@ -57,18 +57,29 @@ vi.mock('../../config/logger', () => ({
     default: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
-import { createEmbeddingModel } from './aiProviderService';
+import { createChatModel, createEmbeddingModel } from './aiProviderService';
 
 interface OpenAIEmbeddingInternals {
     clientConfig: { baseURL?: string };
 }
 
-describe('OpenAI embedding constructor integration contract', () => {
+interface OpenAIChatInternals {
+    clientConfig: { baseURL?: string };
+}
+
+interface AnthropicChatInternals {
+    apiUrl?: string;
+}
+
+describe('AI provider constructor integration contracts', () => {
     beforeEach(() => {
         mockConfig.provider = 'openai';
         mockConfig.openai.apiKey = 'sk-contract-test';
         mockConfig.openai.baseUrl = 'https://direct-proxy.example/v1';
+        mockConfig.anthropic.baseUrl = undefined;
     });
+
+    afterEach(() => vi.unstubAllEnvs());
 
     it('applies the configured base URL to the real direct OpenAI client', () => {
         const model = createEmbeddingModel() as unknown as OpenAIEmbeddingInternals;
@@ -83,5 +94,24 @@ describe('OpenAI embedding constructor integration contract', () => {
         const model = createEmbeddingModel() as unknown as OpenAIEmbeddingInternals;
 
         expect(model.clientConfig.baseURL).toBe('https://fallback-proxy.example/v1');
+    });
+
+    it('applies the explicit OpenAI chat base URL independently of vendor environment fallback', () => {
+        vi.stubEnv('OPENAI_BASE_URL', 'https://wrong-openai-env.example/v1');
+        mockConfig.openai.baseUrl = 'https://configured-openai-chat.example/v1';
+
+        const model = createChatModel() as unknown as OpenAIChatInternals;
+
+        expect(model.clientConfig.baseURL).toBe('https://configured-openai-chat.example/v1');
+    });
+
+    it('applies the typed Anthropic chat API URL independently of vendor environment fallback', () => {
+        vi.stubEnv('ANTHROPIC_BASE_URL', 'https://wrong-anthropic-env.example');
+        mockConfig.provider = 'anthropic';
+        mockConfig.anthropic.baseUrl = 'https://configured-anthropic-chat.example';
+
+        const model = createChatModel() as unknown as AnthropicChatInternals;
+
+        expect(model.apiUrl).toBe('https://configured-anthropic-chat.example');
     });
 });
