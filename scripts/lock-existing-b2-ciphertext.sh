@@ -198,6 +198,9 @@ load_bucket_from_dotenv
 if [ "$APPLY" = true ] && [ "${B2_RETENTION_CUTOVER_APPROVED:-false}" != true ]; then
     fail 'Mutation approval is missing; set B2_RETENTION_CUTOVER_APPROVED=true with --apply.'
 fi
+if [ "$APPLY" = true ] && [ -z "$EVIDENCE_PATH" ]; then
+    fail 'Apply mode requires a durable owner-only --evidence destination.'
+fi
 
 load_credentials
 
@@ -238,7 +241,7 @@ if [ "$APPLY" = true ]; then
     flock -n 8 || fail 'Another backup or retention cutover holds .backup.lock.'
 fi
 
-curl_status="$(curl -sS --connect-timeout 10 --max-time 30 --retry 2 \
+curl_status="$(curl -q -sS --connect-timeout 10 --max-time 30 --retry 2 \
     -o "${TEMP_DIR}/auth.json" -w '%{http_code}' \
     --netrc-file "${TEMP_DIR}/netrc" \
     'https://api.backblazeb2.com/b2api/v4/b2_authorize_account')" ||
@@ -279,7 +282,7 @@ api_post() {
     local retry_count="$4"
     local status
 
-    status="$(curl -sS --connect-timeout 10 --max-time 45 --retry "$retry_count" \
+    status="$(curl -q -sS --connect-timeout 10 --max-time 45 --retry "$retry_count" \
         -o "$response_file" -w '%{http_code}' \
         --header "@${TEMP_DIR}/authorization.headers" \
         --data-binary "@${request_file}" \
@@ -368,10 +371,11 @@ validate_and_select_targets() {
         and (.fileName | split("/") | all(. != "" and . != "." and . != ".."))
         and (.fileRetention.isClientAuthorizedToRead == true)
         and (.fileRetention.value | type == "object")
-        and ((.fileRetention.value.mode == null)
-          or (.fileRetention.value.mode == "governance"))
-        and ((.fileRetention.value.retainUntilTimestamp == null)
-          or (.fileRetention.value.retainUntilTimestamp | type == "number" and floor == . and . >= 0))
+        and (((.fileRetention.value.mode == null)
+              and (.fileRetention.value.retainUntilTimestamp == null))
+          or ((.fileRetention.value.mode == "governance")
+              and (.fileRetention.value.retainUntilTimestamp
+                | type == "number" and floor == . and . >= 0)))
       )
     ' "$inventory" >/dev/null || fail 'Inventory contains a malformed, unauthorized, or unsupported file version.'
 

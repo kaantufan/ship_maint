@@ -209,9 +209,29 @@ function setup(scenario = baseScenario()) {
   return { temp, bin, scenarioPath, statePath, logPath };
 }
 
-function run({ scenario = baseScenario(), args = [], env = {}, script = scriptPath, cwd = repoRoot } = {}) {
+function run({
+  scenario = baseScenario(),
+  args = [],
+  env = {},
+  script = scriptPath,
+  cwd = repoRoot,
+  autoApplyEvidence = true,
+} = {}) {
   const fixture = setup(scenario);
-  const result = spawnSync('bash', [script, '--expected-count', '2', ...args], {
+  const effectiveArgs = [...args];
+  let evidencePath = null;
+  if (
+    autoApplyEvidence
+    && effectiveArgs.includes('--apply')
+    && env.B2_RETENTION_CUTOVER_APPROVED === 'true'
+    && !effectiveArgs.includes('--evidence')
+  ) {
+    const evidenceDirectory = path.join(fixture.temp, 'evidence');
+    fs.mkdirSync(evidenceDirectory, { mode: 0o700 });
+    evidencePath = path.join(evidenceDirectory, 'cutover.json');
+    effectiveArgs.push('--evidence', evidencePath);
+  }
+  const result = spawnSync('bash', [script, '--expected-count', '2', ...effectiveArgs], {
     cwd,
     encoding: 'utf8',
     env: {
@@ -232,7 +252,7 @@ function run({ scenario = baseScenario(), args = [], env = {}, script = scriptPa
     : null;
   const calls = fs.readFileSync(fixture.logPath, 'utf8').trim()
     .split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  return { result, fixture, state, calls };
+  return { result, fixture, state, calls, evidencePath };
 }
 
 const tests = [];
@@ -391,6 +411,16 @@ test('--apply without the separate approval environment gate is rejected before 
   assert.equal(outcome.calls.length, 0);
 });
 
+test('--apply with approval still requires a durable evidence destination before API calls', () => {
+  const outcome = run({
+    args: ['--apply'],
+    env: { B2_RETENTION_CUTOVER_APPROVED: 'true' },
+    autoApplyEvidence: false,
+  });
+  assertFailed(outcome, /requires a durable owner-only --evidence/i);
+  assert.equal(outcome.calls.length, 0);
+});
+
 test('a partial provider failure stops further retention updates', () => {
   const scenario = baseScenario();
   scenario.updateFailureAt = 2;
@@ -477,12 +507,32 @@ test('a retention readback mismatch fails the completed cutover', () => {
   assertFailed(outcome, /readback did not verify/i);
 });
 
+test('retention mode and timestamp must form one supported tuple', () => {
+  for (const value of [
+    { mode: null, retainUntilTimestamp: Date.now() + 86400000 },
+    { mode: 'governance', retainUntilTimestamp: null },
+  ]) {
+    const scenario = baseScenario();
+    scenario.pagesBefore[0].files[0].fileRetention.value = value;
+    const outcome = run({ scenario });
+    assertFailed(outcome, /unsupported file version/i);
+    assert.equal(outcome.calls.some((call) => call.endpoint === 'b2_update_file_retention'), false);
+  }
+});
+
 test('apply refuses to run while the shared backup lock is held', () => {
   const scenario = baseScenario();
   const fixture = setup(scenario);
   const backupDir = path.join(fixture.temp, 'backups');
+  const evidenceDir = path.join(fixture.temp, 'evidence');
   fs.mkdirSync(backupDir);
-  const result = spawnSync('bash', [scriptPath, '--expected-count', '2', '--apply'], {
+  fs.mkdirSync(evidenceDir, { mode: 0o700 });
+  const result = spawnSync('bash', [
+    scriptPath,
+    '--expected-count', '2',
+    '--apply',
+    '--evidence', path.join(evidenceDir, 'cutover.json'),
+  ], {
     cwd: repoRoot,
     encoding: 'utf8',
     env: {
@@ -514,6 +564,9 @@ test('credentials and authorization tokens never appear in output or curl argv',
   for (const observation of outcome.state.observedSecurity) {
     assert.equal(observation.fileMode, 0o600);
     assert.equal(observation.directoryMode, 0o700);
+  }
+  for (const call of outcome.calls) {
+    assert.equal(call.args[0], '-q', `curl default config was not disabled for ${call.endpoint}`);
   }
 });
 

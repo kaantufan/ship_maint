@@ -14,8 +14,9 @@ the bucket's default-retention configuration.
 
 The tool is inventory-only by default. It cannot mutate provider state unless
 the operator supplies both the exact `--apply` flag and
-`B2_RETENTION_CUTOVER_APPROVED=true`. It does not contain upload, copy, hide,
-delete, key-management, or governance-bypass operations.
+`B2_RETENTION_CUTOVER_APPROVED=true`, plus a validated durable `--evidence`
+destination. It does not contain upload, copy, hide, delete, key-management, or
+governance-bypass operations.
 
 No production, Backblaze, Git remote, package manifest, or shared library was
 changed while implementing and testing this task.
@@ -31,6 +32,8 @@ changed while implementing and testing this task.
     intentionally proves that the approved apply credential has no drift;
   - uses a `0600` netrc file and header file so neither application credentials
     nor authorization tokens enter process arguments;
+  - starts every curl invocation with `-q`, preventing user-level `.curlrc`
+    trace, proxy, or transport directives from changing the audited request;
   - authorizes through Native API v4 and requires one exact allowed bucket,
     explicit null/empty prefix, and the unique capability set
     `listBuckets,listFiles,readBucketRetentions,readFileRetentions,writeFileRetentions`;
@@ -41,6 +44,9 @@ changed while implementing and testing this task.
   - rejects hide markers, non-upload actions, malformed IDs/names, unreadable or
     unsupported retention metadata, duplicate ciphertext names/IDs, incomplete
     pairs, and ciphertext-looking paths outside the exact allowlist;
+  - accepts retention metadata only as the coherent pairs `null/null` or
+    `governance/integer timestamp`, preventing malformed metadata from being
+    promoted into an unintended long-lived lock;
   - selects only
     `db/db_<safeSet>.dump.gpg` and
     `uploads/uploads_<safeSet>.tar.gz.gpg`, where `<safeSet>` matches the
@@ -131,13 +137,16 @@ The isolated test suite covers:
 - explicit count mismatch and incomplete pair mismatch;
 - hide markers, duplicate targets, malformed IDs/names, and unexpected GPG paths;
 - missing apply approval;
+- approved apply without a durable evidence destination;
 - partial API failure and update-response/readback mismatch;
+- malformed retention mode/timestamp tuples;
 - partial-failure evidence, `SIGTERM` interruption evidence, and
   temporary-directory cleanup;
 - atomic owner-only evidence publication plus unsafe-parent and symlink
   rejection;
 - shared-lock contention;
 - secret non-disclosure in stdout, stderr, and curl arguments;
+- `.curlrc` isolation through a first-argument `-q` assertion on every request;
 - `0700` temporary-directory and `0600` API-file modes;
 - owner-only credential-file operation and permissive-mode rejection;
 - non-executable dotenv parsing;
@@ -155,7 +164,7 @@ git diff --check
 gitleaks detect --no-banner --redact --pipe < <each changed file>
 ```
 
-The focused suite passed 31/31 tests. The existing operational security suite
+The focused suite passed 33/33 tests. The existing operational security suite
 also passed 23/23 tests and its static contract check. All three changed files
 passed individual Gitleaks pipe scans with no findings. A full repository-history
 Gitleaks scan still reports 56 pre-existing findings; this task neither modifies
