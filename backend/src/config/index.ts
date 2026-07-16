@@ -130,6 +130,17 @@ export function validateConfig(): void {
         if (!config.turnstile.secretKey || config.turnstile.expectedHostnames.length === 0 || !config.turnstile.expectedAction) {
             throw new Error('Production auth requires Turnstile secret, expected hostname(s), and expected action.');
         }
+        const secretEncryptionKey = process.env.SECRET_ENCRYPTION_KEY || process.env.ENCRYPTION_KEY || '';
+        if (secretEncryptionKey.length < 32) {
+            throw new Error('SECRET_ENCRYPTION_KEY must be set to a dedicated 32+ character secret in production.');
+        }
+        if (
+            secretEncryptionKey === config.jwtSecret ||
+            secretEncryptionKey === config.adminJwtSecret ||
+            secretEncryptionKey === config.adminSessionHmacSecret
+        ) {
+            throw new Error('SECRET_ENCRYPTION_KEY must be independent from authentication secrets in production.');
+        }
     }
 
     // B-16: In production, Sentry is strongly recommended. Warn loudly if missing.

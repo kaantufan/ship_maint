@@ -331,12 +331,44 @@ describe('validateConfig', () => {
         process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
         process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
         process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
+        process.env.SECRET_ENCRYPTION_KEY = 'a-dedicated-data-encryption-key-32chars';
         process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
         process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
         process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('fails closed in production when the data-encryption key is missing', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
+        process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
+        process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
+        process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
+        process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+        delete process.env.SECRET_ENCRYPTION_KEY;
+        delete process.env.ENCRYPTION_KEY;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('SECRET_ENCRYPTION_KEY must be set');
+    });
+
+    it('rejects reusing an authentication secret as the data-encryption key', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
+        process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
+        process.env.SECRET_ENCRYPTION_KEY = process.env.JWT_SECRET;
+        process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
+        process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
+        process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('must be independent');
     });
 });
 
