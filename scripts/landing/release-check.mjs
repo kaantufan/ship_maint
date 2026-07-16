@@ -47,12 +47,12 @@ const forbiddenPublicIdentifiers = [
   /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
 ];
 const forbiddenHtmlDisclosure = [
-  /(?:^|[^\p{L}\p{N}])(?:demo(?:\d+|s|su|sü|sunu|sünü|muz(?:u|a)?|yla|yle|da|de|dan|den|ya|ye|yu|yü|nun|nün|lar(?:ımız(?:ı|a)?|ı|da|dan)?|ler(?:imiz|i|de|den)?)?|synthetic(?:ally|s)?|sentetik(?:tir|te|ten|ler(?:imiz|i|de|den)?|lik(?:ten|le)?|liği(?:n)?)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:RBAC|Open[\s.·/]*AI|GPT|LLM|R[\s.·/]*A[\s.·/]*G|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:RBAC|Open(?:AI|\s+AI|[.\-/·]AI)|GPT|LLM|R(?:\s+|[.\-/·]?)A(?:\s+|[.\-/·]?)G|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:webhooks?|subprocessors?)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+(?:supported|operational|configurable)){0,2}\s*sectors?|(?:11|on\s*bir)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}\s*sektör|(?:6|six)(?:\s+(?:supported|operational|configurable)){0,2}\s*roles?|(?:6|altı)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}\s*rol)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+(?:supported|operational|configurable)){0,2}(?:\s*-\s*|\s*)sectors?|(?:11|on\s*bir)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}(?:\s*-\s*|\s*)sektör(?:ler)?|(?:6|six)(?:\s+(?:supported|operational|configurable)){0,2}(?:\s*-\s*|\s*)roles?|(?:6|altı)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}(?:\s*-\s*|\s*)rol(?:ler)?)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:manual\s*excerpts?|kılavuz\s*parçalar(?:ı|i))(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:sample[\s-]+(?:data|records?)|(?:data|records?)[\s-]+sample)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:örnek[\s-]+(?:veri(?:ler|leri)?|kayıt(?:lar|ları)?)|(?:veri|kayıt)[\s-]+örne(?:k|ği))(?=$|[^\p{L}\p{N}])/iu,
@@ -61,6 +61,15 @@ const forbiddenHtmlProsePunctuation = [
   /\p{L}\s*[–—]\s*\p{L}/u,
   /\p{L}\s+-\s+\p{L}/u,
 ];
+const allowedMarketingStemLexemes = new Set(['democracy', 'demographic', 'sentetikasyon']);
+
+function hasForbiddenMarketingStem(value) {
+  for (const match of value.matchAll(/(?:^|[^\p{L}\p{N}])((?:demo|synthetic|sentetik)[\p{L}\p{N}]*)/giu)) {
+    if (!allowedMarketingStemLexemes.has(match[1].toLowerCase())) return true;
+  }
+  return false;
+}
+
 const htmlBlockTags = 'address|article|aside|blockquote|dd|div|dl|dt|fieldset|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul';
 const htmlBlockBoundary = '\u241e';
 const allowedHosts = new Set(['neryth.com', 'app.neryth.com', 'schema.org']);
@@ -536,7 +545,10 @@ function auditText(body, file, publicCopy) {
   const hasForbiddenIdentifier = publicCopy
     && forbiddenPublicIdentifiers.some((pattern) => pattern.test(identifierSecurityText(normalizedBody, extension)));
   const hasForbiddenHtmlCopy = publicCopy && extension === '.html' && (
-    forbiddenHtmlDisclosure.some((pattern) => (
+    hasForbiddenMarketingStem(normalizedBody)
+    || hasForbiddenMarketingStem(visibleBody)
+    || hasForbiddenMarketingStem(joinedVisibleBody)
+    || forbiddenHtmlDisclosure.some((pattern) => (
       pattern.test(normalizedBody) || pattern.test(visibleBody) || pattern.test(joinedVisibleBody)
     ))
     || forbiddenHtmlProsePunctuation.some((pattern) => pattern.test(visibleBody))

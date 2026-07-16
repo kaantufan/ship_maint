@@ -315,9 +315,11 @@ const forbiddenPublicCopyCases = [
   ['Turkish demo location inflection', '<main>Demoda görüşelim</main>'],
   ['Turkish demo plural inflection', '<main>Demolarımız hazır</main>'],
   ['Turkish demo possessive inflection', '<main>Demomuz hazır</main>'],
+  ['Turkish demo possessive location chain', '<main>Demomuzda inceleyin</main>'],
   ['Turkish demo accusative inflection', '<main>Demomuzu değerlendirin</main>'],
   ['Turkish demo dative inflection', '<main>Demomuza katılın</main>'],
   ['Turkish demo plural accusative inflection', '<main>Demolarımızı değerlendirin</main>'],
+  ['Turkish demo plural possessive location chain', '<main>Demolarımızda inceleyin</main>'],
   ['Turkish demo connective inflection', '<main>Demoyla başlayın</main>'],
   ['English synthetic label', '<main>Synthetic data</main>'],
   ['English synthetic adverb', '<main>Synthetically generated record</main>'],
@@ -325,6 +327,7 @@ const forbiddenPublicCopyCases = [
   ['Turkish sentetik plural', '<main>Sentetikler hazır</main>'],
   ['Turkish sentetik noun', '<main>Sentetiklik değerlendirmesi</main>'],
   ['Turkish sentetik accusative noun', '<main>Sentetikliği değerlendirin</main>'],
+  ['Turkish sentetik dative noun', '<main>Sentetikliğe yaklaşın</main>'],
   ['Turkish sentetik genitive noun', '<main>Sentetikliğin etkisi</main>'],
   ['Turkish sentetik connective noun', '<main>Sentetiklikle karşılaştırın</main>'],
   ['Turkish sentetik ablative noun', '<main>Sentetiklikten kaçının</main>'],
@@ -338,7 +341,14 @@ const forbiddenPublicCopyCases = [
   ['provider disclosure', '<main>OpenAI assistant</main>'],
   ['model disclosure', '<main>GPT, LLM and RAG</main>'],
   ['spaced provider disclosure', '<main>Open AI assistant</main>'],
+  ['hyphenated provider disclosure', '<main>Open-AI assistant</main>'],
+  ['dotted provider disclosure', '<main>Open.AI assistant</main>'],
+  ['slashed provider disclosure', '<main>Open/AI assistant</main>'],
+  ['middle-dot provider disclosure', '<main>Open·AI assistant</main>'],
   ['spaced model disclosure', '<main>R A G assistant</main>'],
+  ['hyphenated model disclosure', '<main>R-A-G assistant</main>'],
+  ['slashed model disclosure', '<main>R/A/G assistant</main>'],
+  ['middle-dot model disclosure', '<main>R·A·G assistant</main>'],
   ['dotted model disclosure', '<main>R.A.G. pipeline</main>'],
   ['database disclosure', '<main>pgvector with Prisma</main>'],
   ['queue disclosure', '<main>Redis and BullMQ</main>'],
@@ -349,6 +359,7 @@ const forbiddenPublicCopyCases = [
   ['multi-tenant disclosure', '<main>Multi-tenant architecture</main>'],
   ['tenant-isolation disclosure', '<main>Tenant isolation</main>'],
   ['exact English sector count', '<main>Built for 11 sectors</main>'],
+  ['hyphenated singular English sector count', '<main>Built for 11-sector coverage</main>'],
   ['qualified English sector count', '<main>Built for 11 supported sectors</main>'],
   ['operational English sector count', '<main>Built for 11 operational sectors</main>'],
   ['two-qualifier English sector count', '<main>Built for 11 supported operational sectors</main>'],
@@ -358,6 +369,7 @@ const forbiddenPublicCopyCases = [
   ['qualified Turkish sector count', '<main>11 farklı sektör için</main>'],
   ['worded Turkish sector count', '<main>On bir sektör için</main>'],
   ['exact English role count', '<main>Supports 6 roles</main>'],
+  ['hyphenated singular English role count', '<main>Supports 6-role access</main>'],
   ['worded English role count', '<main>Supports six roles</main>'],
   ['qualified English role count', '<main>Supports 6 operational roles</main>'],
   ['two-qualifier English role count', '<main>Supports six supported operational roles</main>'],
@@ -456,6 +468,7 @@ test('public copy policy stays scoped to HTML prose and bounded terms', () => {
   assert.doesNotThrow(() => auditReleaseText('<main>Democracy and demographic research.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<main>Sentetikasyon yaklaşımı.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<main>Open air, paragraphs and fragments.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Keep communication open. AI guidance is optional.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('<main>11 assets across sectors and 6 technicians with roles.</main>', 'safe.html'));
   assert.doesNotThrow(() => auditReleaseText('const DEMOCRACY = true; const DEMOGRAPHIC = true;', 'safe.js'));
   assert.doesNotThrow(() => auditReleaseText('main { --content-gap: 1rem; margin: calc(2rem - 1px); }', 'safe.css'));
