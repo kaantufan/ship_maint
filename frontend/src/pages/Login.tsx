@@ -12,6 +12,7 @@ import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
+import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -48,6 +49,7 @@ export default function Login() {
         defaultValues: { identifier: '', password: '' },
     });
     const turnstileRef = useRef<HTMLDivElement>(null);
+    const turnstileWidgetIdRef = useRef<string>();
     const [turnstileToken, setTurnstileToken] = useState<string>('');
 
     // S0-T2: Clear any cached form state on mount (post-logout autofill leak fix).
@@ -57,31 +59,44 @@ export default function Login() {
         reset({ identifier: '', password: '' });
     }, [reset]);
 
-    // Load + render Cloudflare Turnstile widget
+    // Load + render Cloudflare Turnstile widget. The action is intentionally
+    // distinct from admin-login so the backend can enforce the correct flow.
     useEffect(() => {
-        if (!TURNSTILE_SITE_KEY) return;
+        if (!TURNSTILE_SITE_KEY) return undefined;
+
+        let mounted = true;
 
         const renderWidget = () => {
-            if (!turnstileRef.current || !window.turnstile) return;
-            window.turnstile.render(turnstileRef.current, {
-                sitekey: TURNSTILE_SITE_KEY,
-                theme: 'light',
-                callback: (token: string) => setTurnstileToken(token),
-                'error-callback': () => setTurnstileToken(''),
-                'expired-callback': () => setTurnstileToken(''),
-            });
+            if (!mounted || !turnstileRef.current || !window.turnstile || turnstileWidgetIdRef.current) return;
+            turnstileWidgetIdRef.current = window.turnstile.render(
+                turnstileRef.current,
+                createTurnstileOptions(
+                    TURNSTILE_SITE_KEY,
+                    USER_TURNSTILE_ACTION,
+                    (token: string) => setTurnstileToken(token),
+                    () => setTurnstileToken(''),
+                    () => setTurnstileToken(''),
+                ),
+            );
         };
 
         if (window.turnstile) {
             renderWidget();
         } else {
             const script = document.createElement('script');
-            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad';
+            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
             script.async = true;
             script.defer = true;
-            window.onTurnstileLoad = renderWidget;
+            script.onload = renderWidget;
             document.head.appendChild(script);
         }
+
+        return () => {
+            mounted = false;
+            const turnstile = window.turnstile as typeof window.turnstile & { remove?: (widgetId?: string) => void };
+            if (turnstileWidgetIdRef.current && turnstile?.remove) turnstile.remove(turnstileWidgetIdRef.current);
+            turnstileWidgetIdRef.current = undefined;
+        };
     }, []);
 
     const onSubmit = async (data: LoginForm) => {
@@ -105,7 +120,7 @@ export default function Login() {
             const message = typeof errPayload === 'string' ? errPayload : errPayload?.message || t('auth.loginFailed');
             toast.error(message);
             // Reset Turnstile on auth error to prevent token reuse
-            if (window.turnstile) window.turnstile.reset();
+            if (window.turnstile) window.turnstile.reset(turnstileWidgetIdRef.current);
             setTurnstileToken('');
         } finally {
             setIsLoading(false);

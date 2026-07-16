@@ -6,6 +6,7 @@ vi.mock('../config', () => ({
         turnstile: {
             secretKey: 'turnstile-secret',
             expectedHostname: 'admin.example.test',
+            expectedHostnames: ['admin.example.test', 'app.example.test'],
             expectedAction: 'admin-login',
             allowNonProductionBypass: false,
         },
@@ -47,5 +48,15 @@ describe('verifyTurnstile', () => {
     it('accepts only a matching successful response', async () => {
         fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: true, hostname: 'admin.example.test', action: 'admin-login' }) });
         await expect(verifyTurnstile('token', '127.0.0.1')).resolves.toEqual({ success: true });
+    });
+
+    it('accepts an allowed app hostname with the route-specific action', async () => {
+        fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: true, hostname: 'app.example.test', action: 'user-login' }) });
+        await expect(verifyTurnstile('token', '127.0.0.1', 'user-login')).resolves.toEqual({ success: true });
+    });
+
+    it('rejects a valid token from a hostname outside the allow-list', async () => {
+        fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: true, hostname: 'other.example.test', action: 'user-login' }) });
+        await expect(verifyTurnstile('token', '127.0.0.1', 'user-login')).resolves.toMatchObject({ success: false, reason: 'hostname-mismatch' });
     });
 });
