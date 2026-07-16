@@ -176,18 +176,16 @@
   - **Duration**: boş bırak
 - [ ] **4.11** **Create New Key** tıkla
 
-- [ ] **4.12** Açılan ekranda **3 değer** göreceksin — **HEMEN KOPYALA** (bir daha gösterilmez):
+- [ ] **4.12** Açılan ekranda **3 değer** göreceksin — **HEMEN güvenli parola kasasına kaydet** (application key bir daha gösterilmez):
   ```
-  keyID:           0123456789abcdef0000000000  ← B2_ACCOUNT_ID
-  applicationKey:  K004abcdefghijklmnopqrstuvw ← B2_APPLICATION_KEY
+  keyID:           0123456789abcdef0000000000
+  applicationKey:  K004abcdefghijklmnopqrstuvw
   S3 Endpoint:     https://s3.us-west-002.backblazeb2.com
   ```
 
-- [ ] **4.13** Not defterine kaydet:
+- [ ] **4.13** Bucket adını deployment `.env` dosyasına ekle; key ID ve application key'i `.env`, shell history veya düz metin notlara koyma. Bunlar yalnız owner-only rclone config'e 4.16 adımında girilecek:
   ```
   B2_BUCKET=neryth-prod-backups
-  B2_ACCOUNT_ID=0123456789abcdef0000000000
-  B2_APPLICATION_KEY=K004abcdefghijklmnopqrstuvw
   ```
 
 ### 4D. rclone kurulum (sunucuda yapılacak — 9. bölümden sonra)
@@ -215,9 +213,9 @@ Not: Bunu **sunucu kurduktan sonra** (Bölüm 9) yapacaksın. Şimdilik "4D'ye s
 
   Storage> 6                    ← "Backblaze B2" seçeneği (numara değişebilir, "b2" yaz)
 
-  account> [4.13'teki B2_ACCOUNT_ID'yi yapıştır]
+  account> [parola kasasındaki keyID'yi yapıştır]
 
-  key> [4.13'teki B2_APPLICATION_KEY'i yapıştır]
+  key> [parola kasasındaki applicationKey'i yapıştır]
 
   hard_delete> false
 
@@ -230,6 +228,12 @@ Not: Bunu **sunucu kurduktan sonra** (Bölüm 9) yapacaksın. Şimdilik "4D'ye s
   q                             ← config'den çık
   ```
 
+  Ardından config'in yalnız sahibi tarafından okunabildiğini doğrula:
+  ```bash
+  chmod 600 ~/.config/rclone/rclone.conf
+  stat -c '%a %U:%G' ~/.config/rclone/rclone.conf
+  ```
+
 - [ ] **4.17** Test et:
   ```bash
   rclone ls b2-backup:neryth-prod-backups
@@ -238,11 +242,19 @@ Not: Bunu **sunucu kurduktan sonra** (Bölüm 9) yapacaksın. Şimdilik "4D'ye s
 
 - [ ] **4.18** Manuel test backup:
   ```bash
-  echo "test-$(date)" > /tmp/test.txt
-  rclone copy /tmp/test.txt b2-backup:neryth-prod-backups/test/
-  rclone ls b2-backup:neryth-prod-backups/test/   # "test.txt" görünmeli
-  rclone delete b2-backup:neryth-prod-backups/test/test.txt   # temizlik
+  # Production bucket'ına yazan her işlem backup ile aynı kilidi almalı.
+  flock /home/kaan/neryth/backups/.backup.lock bash -c '
+    echo "test-$(date)" > /tmp/test.txt
+    rclone copy /tmp/test.txt b2-backup:neryth-prod-backups/test/
+    rclone ls b2-backup:neryth-prod-backups/test/
+    rclone delete b2-backup:neryth-prod-backups/test/test.txt
+  '
   ```
+
+- [ ] **4.19** Bucket ayarlarında iki lifecycle kuralı oluştur ve kaydet:
+  - `db/`: current dosyaları otomatik gizleme kapalı; hidden sürümleri **30 gün** sonra sil.
+  - `uploads/`: current dosyaları otomatik gizleme kapalı; hidden sürümleri **30 gün** sonra sil.
+  - Ardından deployment `.env` dosyasında `B2_HIDDEN_VERSION_GRACE_DAYS=30` ve `B2_ORPHAN_GRACE_DAYS=14` değerlerini kullan. Backup scripti bu kuralları Backblaze API'sinden canlı doğrulayamazsa remote retention çalışmaz; yeni şifreli yedek yine yüklenir.
 
 ### Sorun çıkarsa
 - "401 unauthorized" → keyID/applicationKey yanlış. App Keys sayfasında yeni key oluştur.

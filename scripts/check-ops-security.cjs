@@ -74,6 +74,7 @@ const lockIndex = backup.indexOf('flock -n 8');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
 requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source live B2 lifecycle verification');
 requireMatch(backup.includes('BACKUP_KIND="${BACKUP_KIND:-scheduled}"') && /scheduled\|predeploy\)/.test(backup), 'Backup kind must default to scheduled and reject unknown classes');
 for (const setting of [
   'BACKUP_SCHEDULED_MAX_SETS:-7',
@@ -100,20 +101,63 @@ requireMatch(
     partialSetCleanup.includes('rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP"'),
   'Backup creation must remove finalized partial sets until both DB and uploads archives are accepted',
 );
-requireMatch(!/rclone delete "b2-backup:\$\{B2_BUCKET\}\/"/.test(backup), 'Remote retention must never delete from the bucket root');
-requireMatch(/B2_BUCKET\}\/db\//.test(backup) && /B2_BUCKET\}\/uploads\//.test(backup), 'Remote retention must be scoped to DB and upload prefixes');
+requireMatch(
+  backup.includes('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_RETENTION_MANIFEST"') &&
+    backup.includes('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_ORPHAN_RECHECK_MANIFEST"') &&
+    (backup.match(/rclone delete "b2-backup:\$\{B2_BUCKET\}\//g) || []).length === 2,
+  'Remote retention may address the bucket root only through exact generated pair and orphan manifests',
+);
+requireMatch(
+  backup.includes('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only') &&
+    backup.includes('-f "${SCRIPT_DIR}/lib/remote-backup-retention.jq"'),
+  'Remote retention inventory must avoid provider metadata calls and use the reviewed complete-pair planner',
+);
+requireMatch(
+  backup.includes('B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7') &&
+    backup.includes('B2_ORPHAN_GRACE_DAYS must be at least 7'),
+  'Remote hidden-version and orphan cleanup must enforce a conservative minimum grace period',
+);
+requireMatch(
+  /B2_BUCKET is set but BACKUP_GPG_RECIPIENT is missing; refusing plaintext off-site backup/.test(backup) &&
+    !/off-site archives are not application-layer encrypted/.test(backup),
+  'A configured off-site target must fail closed when application-layer encryption is unavailable',
+);
+requireMatch(
+  /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/.test(backup) && /\{40\}.*\{64\}/.test(backup),
+  'Off-site encryption must pin a full OpenPGP fingerprint rather than a mutable UID or short key ID',
+);
 const firstOffsiteCopyIndex = backup.indexOf('rclone copy "${UPLOAD_DB}"');
 const secondOffsiteCopyIndex = backup.indexOf('rclone copy "${UPLOAD_UPLOADS}"');
-const remoteUploadsPruneIndex = backup.indexOf('rclone delete "b2-backup:${B2_BUCKET}/uploads/"');
+const lifecycleVerificationIndex = backup.indexOf('if verify_b2_hidden_version_lifecycle');
+const remotePairDeleteIndex = backup.indexOf('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_RETENTION_MANIFEST"');
+const remotePairPostcheckIndex = backup.indexOf('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_POSTCHECK"');
+const remoteOrphanRecheckIndex = backup.indexOf('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_ORPHAN_RECHECK_INVENTORY"');
+const remoteOrphanPlanCompareIndex = backup.indexOf('cmp -s "$REMOTE_ORPHAN_MANIFEST" "$REMOTE_ORPHAN_RECHECK_MANIFEST"');
+const remoteOrphanDeleteIndex = backup.indexOf('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_ORPHAN_RECHECK_MANIFEST"');
+const remoteOrphanPostcheckIndex = backup.lastIndexOf('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_POSTCHECK"');
 const encryptedCopyCleanupIndex = backup.indexOf('if [ "$UPLOAD_DB" != "$DB_BACKUP" ] && [ "$UPLOAD_UPLOADS" != "$UPLOADS_BACKUP" ]');
 const localRetentionIndex = backup.indexOf('prune_local_backup_sets \\');
 requireMatch(
-  firstOffsiteCopyIndex >= 0 &&
+  lockIndex >= 0 &&
+    lockIndex < firstOffsiteCopyIndex &&
+    firstOffsiteCopyIndex >= 0 &&
     firstOffsiteCopyIndex < secondOffsiteCopyIndex &&
-    secondOffsiteCopyIndex < remoteUploadsPruneIndex &&
-    remoteUploadsPruneIndex < encryptedCopyCleanupIndex &&
+    secondOffsiteCopyIndex < lifecycleVerificationIndex &&
+    lifecycleVerificationIndex < remotePairDeleteIndex &&
+    remotePairDeleteIndex < remotePairPostcheckIndex &&
+    remotePairPostcheckIndex < remoteOrphanRecheckIndex &&
+    remoteOrphanRecheckIndex < remoteOrphanPlanCompareIndex &&
+    remoteOrphanPlanCompareIndex < remoteOrphanDeleteIndex &&
+    remoteOrphanDeleteIndex < remoteOrphanPostcheckIndex &&
+    remoteOrphanPostcheckIndex < encryptedCopyCleanupIndex &&
     encryptedCopyCleanupIndex < localRetentionIndex,
-  'Encrypted-copy cleanup and local retention must run only after both uploads and optional remote retention succeed',
+  'The shared backup lock must cover uploads, lifecycle-gated pair/orphan retention, encrypted cleanup, and local retention',
+);
+requireMatch(
+  backup.includes('grep -Fxf "$REMOTE_RETENTION_MANIFEST" "$REMOTE_RETENTION_POSTCHECK"') &&
+    backup.includes('grep -Fxf "$REMOTE_ORPHAN_RECHECK_MANIFEST" "$REMOTE_RETENTION_POSTCHECK"') &&
+    !backup.includes('rclone backend cleanup-hidden'),
+  'Remote retention must postcheck pair and orphan manifests while preserving hidden recovery versions',
 );
 const encryptedCopyCleanup = backup.slice(encryptedCopyCleanupIndex, localRetentionIndex);
 requireMatch(
@@ -142,11 +186,43 @@ for (const pattern of [
   requireMatch(backupRetention.includes(pattern), `Retention library must bound ${pattern}`);
 }
 
+const remoteBackupRetention = read('scripts/lib/remote-backup-retention.jq');
+requireMatch(
+  remoteBackupRetention.includes('index($uploads_path)') &&
+    remoteBackupRetention.includes('set_epoch') &&
+    remoteBackupRetention.includes('unique[]'),
+  'Remote retention planner must require an exact uploads counterpart and an old safe set timestamp',
+);
+const remoteBackupOrphans = read('scripts/lib/remote-backup-orphans.jq');
+requireMatch(
+  remoteBackupOrphans.includes('index($counterpart)') &&
+    remoteBackupOrphans.includes('set_epoch') &&
+    remoteBackupOrphans.includes('unique[]'),
+  'Remote orphan planner must select only old safe-ID objects missing their exact counterpart',
+);
+const b2Lifecycle = read('scripts/lib/b2-lifecycle.sh');
+requireMatch(
+  b2Lifecycle.includes('b2_authorize_account') &&
+    b2Lifecycle.includes('b2_list_buckets') &&
+    b2Lifecycle.includes('def overlaps($namespace; $rule_prefix)') &&
+    b2Lifecycle.includes('daysFromUploadingToHiding != null') &&
+    b2Lifecycle.includes('| min) == $grace'),
+  'B2 lifecycle verification must read the live provider policy and require the effective hidden-version-only grace',
+);
+requireMatch(
+  b2Lifecycle.includes('--netrc-file "$netrc_file"') &&
+    b2Lifecycle.includes('--header "@${authorization_header}"') &&
+    !/curl[^\n]*(?:-u|--user)\b/.test(b2Lifecycle),
+  'B2 lifecycle verification must keep application credentials and authorization tokens out of process argv',
+);
+
 const productionEnv = read('.env.production.example');
 for (const setting of [
   'BACKUP_SCHEDULED_MAX_SETS=7',
   'BACKUP_PREDEPLOY_MAX_SETS=3',
   'BACKUP_LEGACY_MAX_SETS=3',
+  'B2_HIDDEN_VERSION_GRACE_DAYS=30',
+  'B2_ORPHAN_GRACE_DAYS=14',
 ]) {
   requireMatch(productionEnv.split(/\r?\n/).includes(setting), `.env.production.example must document ${setting}`);
 }
@@ -158,6 +234,35 @@ requireMatch(
     restoreOffsite.includes('predeploy_20260716_120000') &&
     restoreOffsite.includes('Legacy timestamp-only IDs remain accepted'),
   'Off-site restore help must document scheduled, predeploy, and legacy set ID forms',
+);
+requireMatch(restoreOffsite.includes('umask 077'), 'Off-site restore must create encrypted and plaintext artifacts owner-only');
+requireMatch(
+  restoreOffsite.includes('[ -L "${BACKUP_DIR}" ]') && restoreOffsite.includes('chmod 700 "${BACKUP_DIR}"'),
+  'Off-site restore must reject a symlinked backup directory and enforce owner-only directory mode',
+);
+requireMatch(
+  /flock is required for concurrency-safe off-site restores/.test(restoreOffsite) && restoreOffsite.includes('flock -n 8'),
+  'Off-site restore must serialize artifact creation with an owner-only lock',
+);
+requireMatch(
+  restoreOffsite.includes('ALLOW_PLAINTEXT_OFFSITE_RESTORE:-false') &&
+    restoreOffsite.includes('plaintext off-site restore requires ALLOW_PLAINTEXT_OFFSITE_RESTORE=true'),
+  'Legacy plaintext off-site restore must require an explicit operator override',
+);
+requireMatch(
+  restoreOffsite.includes('RESTORE_COMPLETE=false') &&
+    restoreOffsite.includes('trap cleanup_restore_partials EXIT') &&
+    restoreOffsite.includes('if [ "$DB_OUTPUT_CREATED" = true ]; then rm -f -- "$DB_OUTPUT"; fi') &&
+    restoreOffsite.includes('if [ "$UPLOADS_GPG_OUTPUT_CREATED" = true ]; then rm -f -- "$UPLOADS_GPG_OUTPUT"; fi'),
+  'Off-site restore must remove partial final and temporary artifacts on failure',
+);
+requireMatch(
+  restoreOffsite.includes('pg_restore --list "$DB_TEMP"') &&
+    restoreOffsite.includes('tar -tzf "$UPLOADS_TEMP"') &&
+    restoreOffsite.includes('mv -n -- "$source_path" "$destination_path"') &&
+    restoreOffsite.indexOf('chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"') < restoreOffsite.indexOf('commit_restore_artifact()') &&
+    !restoreOffsite.includes('chmod 600 "$destination_path"'),
+  'Off-site restore must validate and mode temporary archives before the no-clobber final move',
 );
 
 const compose = read('docker-compose.prod.yml');

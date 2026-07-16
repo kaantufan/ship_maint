@@ -129,17 +129,17 @@ html[data-lang="en"] .L-tr { display:none !important; }
 [data-rv-delay="300"] { --rv-d:300ms; }
 [data-rv-delay="320"] { --rv-d:320ms; }
 [data-rv-delay="360"] { --rv-d:360ms; }
-[data-v61-style="compact-bottom"] { padding-bottom:clamp(40px,6vh,64px); }
-[data-v61-style="soft-background"] { background:var(--bg-2); }
-[data-v61-style="flush-block"] { padding-block:0; }
-[data-v61-style="no-bottom-border"] { border-bottom:0; }
-[data-v61-style="section-heading"] { font-size:clamp(2rem,3.6vw,3rem); margin-top:18px; }
-[data-v61-style="subsection-heading-16"] { font-size:clamp(1.8rem,3vw,2.6rem); margin-top:16px; }
-[data-v61-style="subsection-heading-18"] { font-size:clamp(1.8rem,3vw,2.6rem); margin-top:18px; }
-[data-v61-style="muted-lead"] { color:var(--ink-65); margin-top:14px; font-size:15.5px; }
-[data-v61-style="tour-offset"] { margin-top:30px; }
-[data-v61-style="semibold"] { font-weight:600; }
-[data-v61-style="record-id"] { font-family:var(--mono); font-size:8.5px; letter-spacing:.08em; color:var(--ink-45); margin-top:2px; }
+[data-layout-style="compact-bottom"] { padding-bottom:clamp(40px,6vh,64px); }
+[data-layout-style="soft-background"] { background:var(--bg-2); }
+[data-layout-style="flush-block"] { padding-block:0; }
+[data-layout-style="no-bottom-border"] { border-bottom:0; }
+[data-layout-style="section-heading"] { font-size:clamp(2rem,3.6vw,3rem); margin-top:18px; }
+[data-layout-style="subsection-heading-16"] { font-size:clamp(1.8rem,3vw,2.6rem); margin-top:16px; }
+[data-layout-style="subsection-heading-18"] { font-size:clamp(1.8rem,3vw,2.6rem); margin-top:18px; }
+[data-layout-style="muted-lead"] { color:var(--ink-65); margin-top:14px; font-size:15.5px; }
+[data-layout-style="tour-offset"] { margin-top:30px; }
+[data-layout-style="semibold"] { font-weight:600; }
+[data-layout-style="record-id"] { font-family:var(--mono); font-size:8.5px; letter-spacing:.08em; color:var(--ink-45); margin-top:2px; }
 .w-50 { width:50%; --w:50%; }
 .w-100 { width:100%; --w:100%; }
 .align-end { text-align:right; }

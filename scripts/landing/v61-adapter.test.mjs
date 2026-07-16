@@ -105,7 +105,7 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
       assert.doesNotMatch(html, /chrome\.js|preview-tweaks|postMessage|localStorage|sessionStorage/i);
     }
   }
-  assert.match(result.assetMap['css/v6.css'], /^assets\/v6\.[a-f0-9]{10}\.css$/);
+  assert.match(result.assetMap['css/v6.css'], /^assets\/site\.[a-f0-9]{10}\.css$/);
   assert.match(result.assetMap['fonts/neryth-display-latin-ext.woff2'], /^assets\/neryth-display-latin-ext\.[a-f0-9]{10}\.woff2$/);
 });
 
@@ -195,8 +195,10 @@ test('tracked landing source and generated output contain no fixed-duration, pre
       const body = await readFile(path.join(root, file), 'utf8');
       assert.doesNotMatch(body, forbiddenDuration, `${label}:${file}`);
       assert.doesNotMatch(body, /fonts\.googleapis\.com|fonts\.gstatic\.com|preview-tweaks|data-preview-only|\/Users\//i, `${label}:${file}`);
+      if (label === 'output') assert.doesNotMatch(body, /v6\.1|data-v61-/i, `${label}:${file}`);
     }
   }
   const publicFiles = (await walk(outDir)).join('\n');
   assert.doesNotMatch(publicFiles, /(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)/i);
+  assert.doesNotMatch(publicFiles, /(?:^|\/)v6\.[a-f0-9]{10}\.(?:css|js)$/im);
 });

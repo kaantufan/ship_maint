@@ -20,6 +20,10 @@ const PUBLIC_FILE_MODE = 0o644;
 const v61SourceDir = path.join(repoRoot, 'scripts/landing/v61-source');
 const publicSourceDir = path.join(v61SourceDir, 'assets');
 const privateSourceFiles = new Set();
+const publicAssetNames = Object.freeze({
+  'css/v6.css': 'site.css',
+  'js/v6.js': 'interface.js',
+});
 const legalReleaseGate = Object.freeze({
   status: 'HOLD',
   missingDocuments: Object.freeze(['privacy', 'terms', 'cookies', 'security', 'dpa']),
@@ -359,7 +363,11 @@ async function renderFiles(outDir, fsOps) {
     const body = path.extname(source.relative) === '.css'
       ? rewriteCssAssetReferences(original, source, assetMap)
       : original;
-    const emitted = await emitHashedBody({ body, sourcePath: source.absolute, outputDir: outDir });
+    const publicAssetName = publicAssetNames[source.relative];
+    const publicSourcePath = publicAssetName
+      ? path.join(path.dirname(source.absolute), publicAssetName)
+      : source.absolute;
+    const emitted = await emitHashedBody({ body, sourcePath: publicSourcePath, outputDir: outDir });
     if (emittedAssets.has(emitted)) throw new Error(`Landing asset filename collision: ${emitted}`);
     emittedAssets.add(emitted);
     const baseName = path.basename(source.relative);

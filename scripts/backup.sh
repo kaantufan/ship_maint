@@ -8,6 +8,7 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "${SCRIPT_DIR}/lib/backup-retention.sh"
+source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="${PROJECT_DIR}/backups"
 DATE=$(date +%Y%m%d_%H%M%S)
@@ -36,6 +37,12 @@ DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.tmp"
 UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.tmp"
 GPG_DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.gpg.tmp"
 GPG_UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.gpg.tmp"
+REMOTE_RETENTION_INVENTORY=""
+REMOTE_RETENTION_MANIFEST=""
+REMOTE_RETENTION_POSTCHECK=""
+REMOTE_ORPHAN_MANIFEST=""
+REMOTE_ORPHAN_RECHECK_INVENTORY=""
+REMOTE_ORPHAN_RECHECK_MANIFEST=""
 LOCAL_SET_COMPLETE=false
 
 require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
@@ -44,10 +51,25 @@ require_positive_integer BACKUP_PREDEPLOY_MAX_SETS "$BACKUP_PREDEPLOY_MAX_SETS"
 require_positive_integer BACKUP_LEGACY_MAX_SETS "$BACKUP_LEGACY_MAX_SETS"
 if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ]; then
     require_positive_integer B2_REMOTE_RETAIN_DAYS "$B2_REMOTE_RETAIN_DAYS"
+    B2_HIDDEN_VERSION_GRACE_DAYS="${B2_HIDDEN_VERSION_GRACE_DAYS:-30}"
+    B2_ORPHAN_GRACE_DAYS="${B2_ORPHAN_GRACE_DAYS:-14}"
+    require_positive_integer B2_HIDDEN_VERSION_GRACE_DAYS "$B2_HIDDEN_VERSION_GRACE_DAYS"
+    require_positive_integer B2_ORPHAN_GRACE_DAYS "$B2_ORPHAN_GRACE_DAYS"
+    if [ "$B2_HIDDEN_VERSION_GRACE_DAYS" -lt 7 ]; then
+        echo "❌ B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7."
+        exit 2
+    fi
+    if [ "$B2_ORPHAN_GRACE_DAYS" -lt 7 ]; then
+        echo "❌ B2_ORPHAN_GRACE_DAYS must be at least 7."
+        exit 2
+    fi
 fi
 
 cleanup_partial_backups() {
     rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"
+    for retention_temp in "$REMOTE_RETENTION_INVENTORY" "$REMOTE_RETENTION_MANIFEST" "$REMOTE_RETENTION_POSTCHECK" "$REMOTE_ORPHAN_MANIFEST" "$REMOTE_ORPHAN_RECHECK_INVENTORY" "$REMOTE_ORPHAN_RECHECK_MANIFEST"; do
+        if [ -n "$retention_temp" ]; then rm -f -- "$retention_temp"; fi
+    done
     if [ "$LOCAL_SET_COMPLETE" != true ]; then
         rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP" "${DB_BACKUP}.gpg" "${UPLOADS_BACKUP}.gpg"
     fi
@@ -122,26 +144,35 @@ if [ -n "${B2_BUCKET:-}" ] && command -v rclone &> /dev/null; then
     UPLOAD_DB="$DB_BACKUP"
     UPLOAD_UPLOADS="$UPLOADS_BACKUP"
 
-    # Optional: GPG encryption before upload. If a recipient is configured,
-    # encryption must fail closed rather than silently uploading plaintext.
-    if [ -n "${BACKUP_GPG_RECIPIENT:-}" ]; then
-        if ! command -v gpg >/dev/null 2>&1; then
-            echo "❌ BACKUP_GPG_RECIPIENT is set but gpg is unavailable."
-            exit 1
-        fi
-
-        echo "🔐 Encrypting backups for off-site upload..."
-        gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
-            -o "$GPG_DB_TEMP" "${UPLOAD_DB}"
-        gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
-            -o "$GPG_UPLOADS_TEMP" "${UPLOAD_UPLOADS}"
-        mv "$GPG_DB_TEMP" "${UPLOAD_DB}.gpg"
-        mv "$GPG_UPLOADS_TEMP" "${UPLOAD_UPLOADS}.gpg"
-        UPLOAD_DB="${UPLOAD_DB}.gpg"
-        UPLOAD_UPLOADS="${UPLOAD_UPLOADS}.gpg"
-    else
-        echo "⚠️  BACKUP_GPG_RECIPIENT is unset; off-site archives are not application-layer encrypted."
+    # A configured off-site target must never receive plaintext archives. Run
+    # this after the local set is complete so an off-site misconfiguration or
+    # outage cannot prevent a fresh local recovery point.
+    if [ -z "${BACKUP_GPG_RECIPIENT:-}" ]; then
+        echo "❌ B2_BUCKET is set but BACKUP_GPG_RECIPIENT is missing; refusing plaintext off-site backup."
+        exit 1
     fi
+    if [[ ! "$BACKUP_GPG_RECIPIENT" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+        echo "❌ BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint."
+        exit 1
+    fi
+    if ! command -v gpg >/dev/null 2>&1; then
+        echo "❌ B2_BUCKET is set but gpg is unavailable; refusing plaintext off-site backup."
+        exit 1
+    fi
+    if ! gpg --batch --list-keys "${BACKUP_GPG_RECIPIENT}" >/dev/null 2>&1; then
+        echo "❌ BACKUP_GPG_RECIPIENT does not resolve to an installed public key."
+        exit 1
+    fi
+
+    echo "🔐 Encrypting backups for off-site upload..."
+    gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
+        -o "$GPG_DB_TEMP" "${UPLOAD_DB}"
+    gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
+        -o "$GPG_UPLOADS_TEMP" "${UPLOAD_UPLOADS}"
+    mv "$GPG_DB_TEMP" "${UPLOAD_DB}.gpg"
+    mv "$GPG_UPLOADS_TEMP" "${UPLOAD_UPLOADS}.gpg"
+    UPLOAD_DB="${UPLOAD_DB}.gpg"
+    UPLOAD_UPLOADS="${UPLOAD_UPLOADS}.gpg"
 
     # Upload to B2 (rclone remote name: b2-backup)
     rclone copy "${UPLOAD_DB}" "b2-backup:${B2_BUCKET}/db/" --progress --transfers 4
@@ -151,15 +182,71 @@ if [ -n "${B2_BUCKET:-}" ] && command -v rclone &> /dev/null; then
     echo "   DB:      ${UPLOAD_DB##*/}"
     echo "   Uploads: ${UPLOAD_UPLOADS##*/}"
 
-    # Optional: remote retention (B2 lifecycle rule olarak da yapılabilir)
+    # Optional remote retention. Current objects are hidden first by B2, so the
+    # provider lifecycle must be verified live before any deletion is attempted.
     if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ]; then
-        echo "🧹 Pruning B2 files older than ${B2_REMOTE_RETAIN_DAYS} days..."
-        rclone delete "b2-backup:${B2_BUCKET}/db/" \
-            --min-age "${B2_REMOTE_RETAIN_DAYS}d" \
-            --include 'db_*.dump' --include 'db_*.dump.gpg'
-        rclone delete "b2-backup:${B2_BUCKET}/uploads/" \
-            --min-age "${B2_REMOTE_RETAIN_DAYS}d" \
-            --include 'uploads_*.tar.gz' --include 'uploads_*.tar.gz.gpg'
+        if ! command -v jq >/dev/null 2>&1; then
+            echo "❌ jq is required for complete-set remote retention."
+            exit 1
+        fi
+        if verify_b2_hidden_version_lifecycle \
+            "b2-backup" "$B2_BUCKET" "$B2_HIDDEN_VERSION_GRACE_DAYS"; then
+            echo "🧹 Pruning complete B2 sets older than ${B2_REMOTE_RETAIN_DAYS} days..."
+            REMOTE_RETENTION_INVENTORY=$(mktemp "${BACKUP_DIR}/.b2-retention-inventory.XXXXXX")
+            REMOTE_RETENTION_MANIFEST=$(mktemp "${BACKUP_DIR}/.b2-retention-manifest.XXXXXX")
+            REMOTE_RETENTION_POSTCHECK=$(mktemp "${BACKUP_DIR}/.b2-retention-postcheck.XXXXXX")
+            REMOTE_ORPHAN_MANIFEST=$(mktemp "${BACKUP_DIR}/.b2-orphan-manifest.XXXXXX")
+            REMOTE_ORPHAN_RECHECK_INVENTORY=$(mktemp "${BACKUP_DIR}/.b2-orphan-recheck-inventory.XXXXXX")
+            REMOTE_ORPHAN_RECHECK_MANIFEST=$(mktemp "${BACKUP_DIR}/.b2-orphan-recheck-manifest.XXXXXX")
+            cutoff_epoch=$(date -u -d "${B2_REMOTE_RETAIN_DAYS} days ago" +%s)
+            orphan_cutoff_epoch=$(date -u -d "${B2_ORPHAN_GRACE_DAYS} days ago" +%s)
+            # Use the immutable timestamp encoded in each safe set ID. Asking
+            # the S3 compatibility layer for per-object metadata adds HEAD
+            # requests that can fail independently of ordinary list operations.
+            rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_INVENTORY"
+            jq -Rrs --argjson cutoff "$cutoff_epoch" \
+                -f "${SCRIPT_DIR}/lib/remote-backup-retention.jq" \
+                "$REMOTE_RETENTION_INVENTORY" > "$REMOTE_RETENTION_MANIFEST"
+            jq -Rrs --argjson cutoff "$orphan_cutoff_epoch" \
+                -f "${SCRIPT_DIR}/lib/remote-backup-orphans.jq" \
+                "$REMOTE_RETENTION_INVENTORY" > "$REMOTE_ORPHAN_MANIFEST"
+
+            if [ -s "$REMOTE_RETENTION_MANIFEST" ]; then
+                rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_RETENTION_MANIFEST"
+                rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_POSTCHECK"
+                if grep -Fxf "$REMOTE_RETENTION_MANIFEST" "$REMOTE_RETENTION_POSTCHECK" >/dev/null; then
+                    echo "❌ Remote retention left part of a selected backup pair current; hidden versions were preserved."
+                    exit 1
+                fi
+            fi
+
+            if [ -s "$REMOTE_ORPHAN_MANIFEST" ]; then
+                # All Neryth remote writers use the same backup lock. Re-list
+                # immediately before deletion and require an identical orphan
+                # plan so a newly completed pair can never be hidden from a
+                # stale inventory.
+                rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_ORPHAN_RECHECK_INVENTORY"
+                jq -Rrs --argjson cutoff "$orphan_cutoff_epoch" \
+                    -f "${SCRIPT_DIR}/lib/remote-backup-orphans.jq" \
+                    "$REMOTE_ORPHAN_RECHECK_INVENTORY" > "$REMOTE_ORPHAN_RECHECK_MANIFEST"
+                if cmp -s "$REMOTE_ORPHAN_MANIFEST" "$REMOTE_ORPHAN_RECHECK_MANIFEST"; then
+                    echo "🧹 Hiding safe-ID B2 orphans older than ${B2_ORPHAN_GRACE_DAYS} days..."
+                    rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_ORPHAN_RECHECK_MANIFEST"
+                    rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_POSTCHECK"
+                    if grep -Fxf "$REMOTE_ORPHAN_RECHECK_MANIFEST" "$REMOTE_RETENTION_POSTCHECK" >/dev/null; then
+                        echo "❌ Remote orphan cleanup left a selected object current; hidden versions were preserved."
+                        exit 1
+                    fi
+                else
+                    echo "⚠️  Remote inventory changed before orphan cleanup; deletion safely skipped."
+                fi
+            fi
+
+            # The provider lifecycle expires hidden versions only after the
+            # verified grace period. Never run cleanup-hidden from this host.
+        else
+            echo "ℹ️  Remote retention safely deferred; the new encrypted set remains available."
+        fi
     fi
 
     # Keep encrypted copies when either upload or remote retention fails. With
