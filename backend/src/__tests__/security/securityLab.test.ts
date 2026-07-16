@@ -5,7 +5,7 @@ import path from 'node:path';
 import { format } from 'node:util';
 
 import type { PrismaClient } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
     DISABLED_SECURITY_LAB_ADAPTERS,
@@ -19,6 +19,7 @@ import {
     assertSafeSecurityFixtureExecution,
     assertSafeSecurityTarget,
     createSecurityLab,
+    createSecurityLocalListenerPreflight,
     type SecurityExecutionChallenge,
     type SecurityExecutionPreflight,
     type SecurityLabAuthAdapter,
@@ -26,6 +27,7 @@ import {
     type SecurityLabFixture,
     type SecurityLabOwnership,
     type SecurityLabStore,
+    type SecurityPreflightProvider,
     type SecurityStagingEvidence,
     type SecurityStagingPreflight,
 } from './securityLab';
@@ -34,7 +36,7 @@ interface SecurityLabBridgeModule {
     createPlaywrightSecurityLab(options: {
         adapters: SecurityLabAdapters;
         environment: Readonly<Record<string, string | undefined>>;
-        preflight: typeof localPreflight;
+        preflight: SecurityPreflightProvider;
         store: SecurityLabStore;
     }): Promise<SecurityLabFixture>;
     securityTargetFromEnvironment(environment: Readonly<Record<string, string | undefined>>): string;
@@ -44,14 +46,40 @@ function loadSecurityLabBridge(): Promise<SecurityLabBridgeModule> {
     return vi.importActual<SecurityLabBridgeModule>('../../../../tests/security/securityLab');
 }
 
-const LOCAL_TARGET = 'http://127.0.0.1:4173';
+let localListener: ReturnType<typeof createServer>;
+let LOCAL_TARGET = '';
 const SAFE_DATABASE = 'postgresql://security_user:security_password@db/neryth_security_test';
 
-function localPreflight(challenge: SecurityExecutionChallenge): SecurityExecutionPreflight {
+beforeAll(async () => {
+    localListener = createServer((_request, response) => {
+        response.writeHead(204).end();
+    });
+    await new Promise<void>((resolve, reject) => {
+        localListener.once('error', reject);
+        localListener.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = localListener.address();
+    if (!address || typeof address === 'string') throw new Error('Test listener did not expose a TCP port.');
+    LOCAL_TARGET = `http://127.0.0.1:${address.port}`;
+});
+
+afterAll(async () => {
+    if (!localListener?.listening) return;
+    await new Promise<void>((resolve, reject) => {
+        localListener.close((error) => error ? reject(error) : resolve());
+    });
+});
+
+function localPreflight(): SecurityPreflightProvider {
+    return createSecurityLocalListenerPreflight(localListener);
+}
+
+function fabricatedLocalPreflight(challenge: SecurityExecutionChallenge): SecurityExecutionPreflight {
     const target = new URL(challenge.target);
     return Object.freeze({
         host: target.hostname,
         kind: 'local-listener' as const,
+        listenerProof: Object.freeze({}),
         owned: true as const,
         ownershipNonce: challenge.ownershipNonce,
         port: Number(target.port),
@@ -80,7 +108,7 @@ function labOptions(store: SecurityLabStore) {
     return {
         adapters: DISABLED_SECURITY_LAB_ADAPTERS,
         databaseUrl: SAFE_DATABASE,
-        preflight: localPreflight,
+        preflight: localPreflight(),
         store,
         target: LOCAL_TARGET,
     } as const;
@@ -148,7 +176,7 @@ describe('security lab safety gates', () => {
         expect(() => assertSafeSecurityFixtureExecution({
             databaseUrl: SAFE_DATABASE,
             ownership,
-            preflight: localPreflight(localChallenge),
+            preflight: localPreflight()(localChallenge),
             target: LOCAL_TARGET,
         })).not.toThrow();
     });
@@ -376,7 +404,7 @@ describe('Playwright security lab bridge', () => {
             createPlaywrightSecurityLab({
                 adapters: DISABLED_SECURITY_LAB_ADAPTERS,
                 environment: {},
-                preflight: localPreflight,
+                preflight: localPreflight(),
                 store,
             }),
         ).rejects.toThrow('database');
@@ -415,22 +443,113 @@ describe('review hardening regressions', () => {
         await expect(
             createSecurityLab({
                 ...labOptions(new InMemorySecurityLabStore()),
-                preflight: (challenge) => ({ ...localPreflight(challenge) }),
+                preflight: fabricatedLocalPreflight,
+            }),
+        ).rejects.toThrow('live run-owned proof');
+        await expect(
+            createSecurityLab({
+                ...labOptions(new InMemorySecurityLabStore()),
+                preflight: (challenge) => {
+                    const valid = localPreflight()(challenge);
+                    return Object.freeze({ ...valid, processId: process.pid + 1 });
+                },
             }),
         ).rejects.toThrow('preflight');
         await expect(
             createSecurityLab({
                 ...labOptions(new InMemorySecurityLabStore()),
-                preflight: (challenge) =>
-                    Object.freeze({ ...localPreflight(challenge), processId: process.pid + 1 }),
+                preflight: (challenge) => {
+                    const valid = localPreflight()(challenge);
+                    return Object.freeze({ ...valid, owned: false as never });
+                },
             }),
         ).rejects.toThrow('preflight');
+    });
+
+    it('rejects a proof whose real listener closed before the challenge', async () => {
+        const listener = createServer((_request, response) => response.writeHead(204).end());
+        await new Promise<void>((resolve, reject) => {
+            listener.once('error', reject);
+            listener.listen(0, '127.0.0.1', () => resolve());
+        });
+        const address = listener.address();
+        if (!address || typeof address === 'string') throw new Error('Test listener did not expose a TCP port.');
+        const target = `http://127.0.0.1:${address.port}`;
+        const preflight = createSecurityLocalListenerPreflight(listener);
+        await new Promise<void>((resolve, reject) => {
+            listener.close((error) => error ? reject(error) : resolve());
+        });
+        const store = new InMemorySecurityLabStore();
+        let message = '';
+        try {
+            await createSecurityLab({ ...labOptions(store), preflight, target });
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+
+        expect(message).toContain('preflight refused');
+        expect(message).not.toContain(target);
+        expect(message).not.toContain(String(address.port));
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('rechecks listener liveness inside the transaction before the first write', async () => {
+        const listener = createServer((_request, response) => response.writeHead(204).end());
+        await new Promise<void>((resolve, reject) => {
+            listener.once('error', reject);
+            listener.listen(0, '127.0.0.1', () => resolve());
+        });
+        const address = listener.address();
+        if (!address || typeof address === 'string') throw new Error('Test listener did not expose a TCP port.');
+        const target = `http://127.0.0.1:${address.port}`;
+        let releasePreparation!: () => void;
+        let preparationStarted!: () => void;
+        const preparationGate = new Promise<void>((resolve) => {
+            releasePreparation = resolve;
+        });
+        const started = new Promise<void>((resolve) => {
+            preparationStarted = resolve;
+        });
+        let preparationCount = 0;
+        const authAdapter: SecurityLabAuthAdapter = {
+            issue: async () => ({ accessToken: 'access', csrfToken: 'csrf', refreshToken: 'refresh' }),
+            prepareIdentity: async () => {
+                if (preparationCount++ === 0) {
+                    preparationStarted();
+                    await preparationGate;
+                }
+                return { password: 'synthetic-password', passwordHash: 'synthetic-password-hash' };
+            },
+        };
+        const store = new InMemorySecurityLabStore();
+        const creation = createSecurityLab({
+            ...labOptions(store),
+            authAdapter,
+            preflight: createSecurityLocalListenerPreflight(listener),
+            target,
+        });
+        await started;
+        await new Promise<void>((resolve, reject) => {
+            listener.close((error) => error ? reject(error) : resolve());
+        });
+        releasePreparation();
+
+        await expect(creation).rejects.toThrow('fixture creation failed');
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('consumes each live listener provider exactly once', async () => {
+        const preflight = localPreflight();
+        const firstStore = new InMemorySecurityLabStore();
+        const secondStore = new InMemorySecurityLabStore();
+        const fixture = await createSecurityLab({ ...labOptions(firstStore), preflight });
+
         await expect(
-            createSecurityLab({
-                ...labOptions(new InMemorySecurityLabStore()),
-                preflight: (challenge) => Object.freeze({ ...localPreflight(challenge), owned: false as never }),
-            }),
-        ).rejects.toThrow('preflight');
+            createSecurityLab({ ...labOptions(secondStore), preflight }),
+        ).rejects.toThrow('preflight refused');
+        expect(firstStore.countAll()).toBe(62);
+        expect(secondStore.countAll()).toBe(0);
+        await fixture.teardown();
     });
 
     it.each(SECURITY_STAGING_EVIDENCE_KINDS)('requires immutable staging preflight evidence %s', async (kind) => {
@@ -750,7 +869,7 @@ describe('real PostgreSQL security lab integration', () => {
                 adapters: DISABLED_SECURITY_LAB_ADAPTERS,
                 authAdapter: new NerythApplicationSecurityAuthAdapter(databaseUrl),
                 databaseUrl,
-                preflight: localPreflight,
+                preflight: createSecurityLocalListenerPreflight(listener),
                 store: new PrismaSecurityLabStore(prisma, databaseUrl),
                 target,
             });
@@ -853,7 +972,7 @@ describe('real PostgreSQL security lab integration', () => {
                 unexpectedFixture = await createSecurityLab({
                     adapters: DISABLED_SECURITY_LAB_ADAPTERS,
                     databaseUrl: claimedDatabaseUrl,
-                    preflight: localPreflight,
+                    preflight: createSecurityLocalListenerPreflight(listener),
                     store: new PrismaSecurityLabStore(actualPrisma, claimedDatabaseUrl),
                     target,
                 });

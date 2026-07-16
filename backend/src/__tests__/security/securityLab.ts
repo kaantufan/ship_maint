@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { Server as NetServer } from 'node:net';
 import { types as utilTypes } from 'node:util';
 
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -394,6 +395,7 @@ export interface SecurityExecutionChallenge {
 export interface SecurityLocalListenerPreflight extends SecurityExecutionChallenge {
     readonly host: string;
     readonly kind: 'local-listener';
+    readonly listenerProof: object;
     readonly owned: true;
     readonly port: number;
     readonly processId: number;
@@ -427,6 +429,20 @@ export interface SecurityStagingPreflight extends SecurityExecutionChallenge {
 
 export type SecurityExecutionPreflight = SecurityLocalListenerPreflight | SecurityStagingPreflight;
 export type SecurityPreflightProvider = (challenge: SecurityExecutionChallenge) => SecurityExecutionPreflight;
+
+export interface SecurityFixtureExecutionGuard {
+    assertReadyForWrite(): void;
+}
+
+interface SecurityLocalListenerProofRecord extends SecurityExecutionChallenge {
+    readonly host: string;
+    readonly port: number;
+    readonly processId: number;
+    readonly server: NetServer;
+    state: 'ISSUED' | 'VERIFIED';
+}
+
+const localListenerProofRegistry = new WeakMap<object, SecurityLocalListenerProofRecord>();
 
 export interface SecurityFixtureExecutionInput {
     readonly databaseUrl: string;
@@ -476,7 +492,79 @@ function isExactStagingEvidence(value: unknown): value is SecurityStagingEvidenc
     }
 }
 
-export function assertSafeSecurityFixtureExecution(input: SecurityFixtureExecutionInput): void {
+interface LiveSecurityLocalListener {
+    readonly host: string;
+    readonly port: number;
+}
+
+function liveSecurityLocalListener(server: NetServer): LiveSecurityLocalListener | null {
+    try {
+        if (utilTypes.isProxy(server) || !(server instanceof NetServer) || !server.listening) return null;
+        const address = NetServer.prototype.address.call(server);
+        if (!address || typeof address === 'string') return null;
+        const host = normalizeHostname(address.address);
+        if (!['127.0.0.1', '::1'].includes(host) || !Number.isSafeInteger(address.port) || address.port < 1) {
+            return null;
+        }
+        return Object.freeze({ host, port: address.port });
+    } catch {
+        return null;
+    }
+}
+
+function localTargetMatchesListener(target: URL, listener: LiveSecurityLocalListener): boolean {
+    const targetHost = normalizeHostname(target.hostname);
+    const hostMatches = targetHost === 'localhost'
+        ? ['127.0.0.1', '::1'].includes(listener.host)
+        : targetHost === listener.host;
+    return hostMatches && Number(target.port) === listener.port;
+}
+
+function refuseLocalListenerProof(): never {
+    throw new Error('Security local listener preflight refused: live run-owned proof is required.');
+}
+
+export function createSecurityLocalListenerPreflight(server: NetServer): SecurityPreflightProvider {
+    if (!liveSecurityLocalListener(server)) return refuseLocalListenerProof();
+    let issued = false;
+    return (challenge): SecurityLocalListenerPreflight => {
+        if (issued) return refuseLocalListenerProof();
+        issued = true;
+        const target = assertSafeSecurityTarget(challenge.target);
+        const listener = liveSecurityLocalListener(server);
+        if (
+            !listener ||
+            normalizeHostname(target.hostname) === 'security-staging.neryth.com' ||
+            !localTargetMatchesListener(target, listener)
+        ) {
+            return refuseLocalListenerProof();
+        }
+        const listenerProof = Object.freeze({});
+        localListenerProofRegistry.set(listenerProof, {
+            host: listener.host,
+            ownershipNonce: challenge.ownershipNonce,
+            port: listener.port,
+            processId: process.pid,
+            runId: challenge.runId,
+            server,
+            state: 'ISSUED',
+            target: target.origin,
+        });
+        return Object.freeze({
+            host: listener.host,
+            kind: 'local-listener',
+            listenerProof,
+            owned: true,
+            ownershipNonce: challenge.ownershipNonce,
+            port: listener.port,
+            processId: process.pid,
+            runId: challenge.runId,
+            target: target.origin,
+        });
+    };
+}
+
+export function assertSafeSecurityFixtureExecution(input: SecurityFixtureExecutionInput): SecurityFixtureExecutionGuard {
     assertSafeSecurityDatabase(input.databaseUrl);
     const target = assertSafeSecurityTarget(input.target);
     const expectedBaseKeys = ['kind', 'ownershipNonce', 'runId', 'target'];
@@ -493,7 +581,7 @@ export function assertSafeSecurityFixtureExecution(input: SecurityFixtureExecuti
         ) {
             throw new Error('Security staging preflight refused: immutable five-part verification is required.');
         }
-        return;
+        return Object.freeze({ assertReadyForWrite: () => undefined });
     }
 
     const preflight = input.preflight;
@@ -501,6 +589,7 @@ export function assertSafeSecurityFixtureExecution(input: SecurityFixtureExecuti
         !isExactFrozenDataRecord(preflight, [
             ...expectedBaseKeys,
             'host',
+            'listenerProof',
             'owned',
             'port',
             'processId',
@@ -509,13 +598,53 @@ export function assertSafeSecurityFixtureExecution(input: SecurityFixtureExecuti
         preflight.runId !== input.ownership.runId ||
         preflight.ownershipNonce !== input.ownership.ownershipNonce ||
         preflight.target !== target.origin ||
-        preflight.host !== normalizeHostname(target.hostname) ||
         preflight.port !== Number(target.port) ||
         preflight.processId !== process.pid ||
-        preflight.owned !== true
+        preflight.owned !== true ||
+        !preflight.listenerProof ||
+        typeof preflight.listenerProof !== 'object' ||
+        utilTypes.isProxy(preflight.listenerProof) ||
+        !Object.isFrozen(preflight.listenerProof) ||
+        !localTargetMatchesListener(target, { host: preflight.host, port: preflight.port })
     ) {
-        throw new Error('Security local listener preflight refused: exact run-owned listener proof is required.');
+        return refuseLocalListenerProof();
     }
+
+    const proof = preflight.listenerProof;
+    const proofRecord = localListenerProofRegistry.get(proof);
+    const listener = proofRecord ? liveSecurityLocalListener(proofRecord.server) : null;
+    if (
+        !proofRecord ||
+        proofRecord.state !== 'ISSUED' ||
+        proofRecord.runId !== input.ownership.runId ||
+        proofRecord.ownershipNonce !== input.ownership.ownershipNonce ||
+        proofRecord.target !== target.origin ||
+        proofRecord.host !== preflight.host ||
+        proofRecord.port !== preflight.port ||
+        proofRecord.processId !== process.pid ||
+        !listener ||
+        !localTargetMatchesListener(target, listener)
+    ) {
+        return refuseLocalListenerProof();
+    }
+    proofRecord.state = 'VERIFIED';
+
+    return Object.freeze({
+        assertReadyForWrite: (): void => {
+            const activeRecord = localListenerProofRegistry.get(proof);
+            const activeListener = activeRecord ? liveSecurityLocalListener(activeRecord.server) : null;
+            if (
+                activeRecord !== proofRecord ||
+                proofRecord.state !== 'VERIFIED' ||
+                !activeListener ||
+                !localTargetMatchesListener(target, activeListener)
+            ) {
+                localListenerProofRegistry.delete(proof);
+                return refuseLocalListenerProof();
+            }
+            localListenerProofRegistry.delete(proof);
+        },
+    });
 }
 
 function snapshotSafeAdapters(adapters: SecurityLabAdapters): Readonly<Record<'ai' | 'mail' | 'storage', SecurityLabAdapterMode>> {
@@ -1315,7 +1444,7 @@ export async function createSecurityLab(options: CreateSecurityLabOptions): Prom
     } catch {
         throw new Error('Security lab preflight refused: exact execution proof is required.');
     }
-    assertSafeSecurityFixtureExecution({
+    const executionGuard = assertSafeSecurityFixtureExecution({
         databaseUrl: options.databaseUrl,
         ownership: { ownershipNonce, runId },
         preflight,
@@ -1373,6 +1502,7 @@ export async function createSecurityLab(options: CreateSecurityLabOptions): Prom
 
     try {
         await options.store.transaction(ownership, async (transaction) => {
+            executionGuard.assertReadyForWrite();
             for (const row of rows) await transaction.insert(row);
         });
     } catch {

@@ -16,6 +16,7 @@ export {
     assertSafeSecurityDatabase,
     assertSafeSecurityFixtureExecution,
     assertSafeSecurityTarget,
+    createSecurityLocalListenerPreflight,
 } from '../../backend/src/__tests__/security/securityLab';
 
 export type {
@@ -28,6 +29,7 @@ export type {
     SecurityLabRole,
     SecurityLabStore,
     SecurityObjectFamily,
+    SecurityPreflightProvider,
     SecurityRequestContext,
     SecurityStagingEvidence,
     SecurityStagingPreflight,
