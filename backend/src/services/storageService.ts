@@ -105,36 +105,46 @@ export class S3StorageService implements IStorageService {
  * Signed URLs are simulated using HMAC tokens with expiry.
  */
 export class LocalStorageService implements IStorageService {
-    private basePath: string;
+    private readonly basePath: string;
+    private readonly baseRealPath: string;
 
-    constructor() {
-        this.basePath = path.isAbsolute(config.uploadDir)
-            ? config.uploadDir
-            : path.join(process.cwd(), config.uploadDir);
+    constructor(uploadDir: string = config.uploadDir) {
+        this.basePath = path.isAbsolute(uploadDir)
+            ? uploadDir
+            : path.join(process.cwd(), uploadDir);
         
         // Ensure base directory exists
         if (!fs.existsSync(this.basePath)) {
             fs.mkdirSync(this.basePath, { recursive: true });
         }
+        this.baseRealPath = fs.realpathSync(this.basePath);
     }
 
     async upload(tenantId: string, category: string, filename: string, buffer: Buffer, _contentType: string): Promise<string> {
-        const ext = path.extname(filename);
+        const safeTenantId = this.assertSafePathSegment(tenantId);
+        const safeCategory = this.assertSafePathSegment(category);
+        const rawExtension = path.extname(filename);
+        const ext = /^\.[a-z0-9]{1,16}$/iu.test(rawExtension) ? rawExtension.toLowerCase() : '';
         const uniqueName = `${crypto.randomUUID()}${ext}`;
-        const key = `${tenantId}/${category}/${uniqueName}`;
+        const key = `${safeTenantId}/${safeCategory}/${uniqueName}`;
 
-        const fullDir = path.join(this.basePath, tenantId, category);
+        const fullDir = this.resolveLexicalKey(`${safeTenantId}/${safeCategory}`);
         if (!fs.existsSync(fullDir)) {
             fs.mkdirSync(fullDir, { recursive: true });
         }
+        const realDir = fs.realpathSync(fullDir);
+        if (!this.isInsideBase(realDir)) {
+            throw new Error('Invalid local storage path');
+        }
 
-        const fullPath = path.join(this.basePath, key);
-        fs.writeFileSync(fullPath, buffer);
+        const fullPath = path.join(realDir, uniqueName);
+        fs.writeFileSync(fullPath, buffer, { flag: 'wx', mode: 0o600 });
 
         return key;
     }
 
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {
+        this.resolveLexicalKey(key);
         // Generate a signed token for local download
         const expiry = Date.now() + expiresInSeconds * 1000;
         const payload = `${key}:${expiry}`;
@@ -147,15 +157,13 @@ export class LocalStorageService implements IStorageService {
     }
 
     async delete(key: string): Promise<void> {
-        const fullPath = path.join(this.basePath, key);
-        if (fs.existsSync(fullPath)) {
-            fs.unlinkSync(fullPath);
-        }
+        const fullPath = this.resolveExistingFile(key);
+        if (fullPath) fs.unlinkSync(fullPath);
     }
 
     async getFileSize(key: string): Promise<number> {
-        const fullPath = path.join(this.basePath, key);
-        if (!fs.existsSync(fullPath)) return 0;
+        const fullPath = this.resolveExistingFile(key);
+        if (!fullPath) return 0;
         const stats = fs.statSync(fullPath);
         return stats.size;
     }
@@ -196,18 +204,62 @@ export class LocalStorageService implements IStorageService {
         if (sigBuf.length !== expBuf.length) return null;
         if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
 
-        // Path traversal guard — the resolved path must stay inside basePath.
-        // Key normally looks like `<tenantId>/<category>/<uuid>.ext`; a key
-        // containing `../` could escape basePath if path.join collapses it.
-        const fullPath = path.resolve(path.join(this.basePath, key));
-        const baseResolved = path.resolve(this.basePath);
-        if (!fullPath.startsWith(baseResolved + path.sep) && fullPath !== baseResolved) {
+        return this.resolveExistingFile(key);
+    }
+
+    private assertSafePathSegment(segment: string): string {
+        if (
+            typeof segment !== 'string' ||
+            segment.length === 0 ||
+            segment === '.' ||
+            segment === '..' ||
+            segment.includes('/') ||
+            segment.includes('\\') ||
+            segment.includes('\0')
+        ) {
+            throw new Error('Invalid local storage path');
+        }
+        return segment;
+    }
+
+    private resolveLexicalKey(key: string): string {
+        if (typeof key !== 'string' || key.length === 0 || path.isAbsolute(key) || key.includes('\0')) {
+            throw new Error('Invalid local storage path');
+        }
+        const segments = key.split(/[\\/]/u);
+        if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) {
+            throw new Error('Invalid local storage path');
+        }
+        const candidate = path.resolve(this.basePath, ...segments);
+        if (!this.isInside(this.basePath, candidate)) {
+            throw new Error('Invalid local storage path');
+        }
+        return candidate;
+    }
+
+    private resolveExistingFile(key: string): string | null {
+        let lexicalPath: string;
+        try {
+            lexicalPath = this.resolveLexicalKey(key);
+        } catch {
             return null;
         }
+        if (!fs.existsSync(lexicalPath)) return null;
+        const lexicalStats = fs.lstatSync(lexicalPath);
+        if (lexicalStats.isSymbolicLink()) return null;
+        const realPath = fs.realpathSync(lexicalPath);
+        if (!this.isInsideBase(realPath)) return null;
+        const realStats = fs.statSync(realPath);
+        if (!realStats.isFile()) return null;
+        return realPath;
+    }
 
-        if (!fs.existsSync(fullPath)) return null;
+    private isInsideBase(candidate: string): boolean {
+        return this.isInside(this.baseRealPath, candidate);
+    }
 
-        return fullPath;
+    private isInside(base: string, candidate: string): boolean {
+        return candidate === base || candidate.startsWith(`${base}${path.sep}`);
     }
 }
 

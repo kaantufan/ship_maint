@@ -12,6 +12,8 @@ const {
     mockWriteFileSync,
     mockUnlinkSync,
     mockStatSync,
+    mockLstatSync,
+    mockRealpathSync,
     mockPrisma,
     mockTenantDb,
     mockEnqueueJob,
@@ -23,7 +25,9 @@ const {
     const mockMkdirSync = vi.fn();
     const mockWriteFileSync = vi.fn();
     const mockUnlinkSync = vi.fn();
-    const mockStatSync = vi.fn().mockReturnValue({ size: 1024 });
+    const mockStatSync = vi.fn().mockReturnValue({ size: 1024, isFile: () => true });
+    const mockLstatSync = vi.fn().mockReturnValue({ isSymbolicLink: () => false });
+    const mockRealpathSync = vi.fn((value: string) => value);
     const mockPrisma: any = {
         webhookSubscription: {
             findUnique: vi.fn().mockResolvedValue(null),
@@ -46,6 +50,8 @@ const {
         mockWriteFileSync,
         mockUnlinkSync,
         mockStatSync,
+        mockLstatSync,
+        mockRealpathSync,
         mockPrisma,
         mockTenantDb,
         mockEnqueueJob,
@@ -80,12 +86,16 @@ vi.mock('fs', async (importOriginal) => {
             writeFileSync: mockWriteFileSync,
             unlinkSync: mockUnlinkSync,
             statSync: mockStatSync,
+            lstatSync: mockLstatSync,
+            realpathSync: mockRealpathSync,
         },
         existsSync: mockExistsSync,
         mkdirSync: mockMkdirSync,
         writeFileSync: mockWriteFileSync,
         unlinkSync: mockUnlinkSync,
         statSync: mockStatSync,
+        lstatSync: mockLstatSync,
+        realpathSync: mockRealpathSync,
     };
 });
 
@@ -424,7 +434,9 @@ describe('storageService - LocalStorageService', () => {
         mockMkdirSync.mockReset();
         mockWriteFileSync.mockReset();
         mockUnlinkSync.mockReset();
-        mockStatSync.mockReset().mockReturnValue({ size: 2048 });
+        mockStatSync.mockReset().mockReturnValue({ size: 2048, isFile: () => true });
+        mockLstatSync.mockReset().mockReturnValue({ isSymbolicLink: () => false });
+        mockRealpathSync.mockReset().mockImplementation((value: string) => value);
 
         service = new LocalStorageService();
     });
@@ -467,6 +479,23 @@ describe('storageService - LocalStorageService', () => {
             const key = await service.upload('tenant-abc', 'manuals', 'guide.docx', Buffer.from('d'), 'application/octet-stream');
             expect(key).toMatch(/^tenant-abc\/manuals\//);
             expect(key).toMatch(/\.docx$/);
+        });
+
+        it('rejects tenant/category traversal before creating or writing a file', async () => {
+            await expect(service.upload('../escape', 'documents', 'report.pdf', Buffer.from('x'), 'application/pdf'))
+                .rejects.toThrow('Invalid local storage path');
+            await expect(service.upload('tenant', '../escape', 'report.pdf', Buffer.from('x'), 'application/pdf'))
+                .rejects.toThrow('Invalid local storage path');
+            expect(mockWriteFileSync).not.toHaveBeenCalled();
+        });
+
+        it('rejects a symlinked destination directory that resolves outside the upload root', async () => {
+            mockRealpathSync.mockImplementation((value: string) =>
+                value === '/tmp/test-uploads' ? value : '/tmp/outside');
+
+            await expect(service.upload('tenant', 'documents', 'report.pdf', Buffer.from('x'), 'application/pdf'))
+                .rejects.toThrow('Invalid local storage path');
+            expect(mockWriteFileSync).not.toHaveBeenCalled();
         });
     });
 
@@ -529,6 +558,13 @@ describe('storageService - LocalStorageService', () => {
 
             expect(mockUnlinkSync).not.toHaveBeenCalled();
         });
+
+        it('does not unlink a traversal key or symbolic link', async () => {
+            await service.delete('../outside');
+            mockLstatSync.mockReturnValue({ isSymbolicLink: () => true });
+            await service.delete('tenant/docs/link.pdf');
+            expect(mockUnlinkSync).not.toHaveBeenCalled();
+        });
     });
 
     // ── getFileSize ─────────────────────────────────────────────
@@ -536,7 +572,7 @@ describe('storageService - LocalStorageService', () => {
     describe('getFileSize', () => {
         it('returns the file size from fs.statSync', async () => {
             mockExistsSync.mockReturnValue(true);
-            mockStatSync.mockReturnValue({ size: 4096 });
+            mockStatSync.mockReturnValue({ size: 4096, isFile: () => true });
 
             const size = await service.getFileSize('tenant-1/file.pdf');
 
@@ -605,6 +641,29 @@ describe('storageService - LocalStorageService', () => {
 
             const result = service.verifyAndGetPath(key, String(expiry), signature);
             expect(result).toBeNull();
+        });
+
+        it('returns null for a validly signed traversal key', () => {
+            const key = '../outside.pdf';
+            const expiry = Date.now() + 60000;
+            const signature = crypto
+                .createHmac('sha256', 'test-secret-key-for-hmac-signing')
+                .update(`${key}:${expiry}`)
+                .digest('hex');
+
+            expect(service.verifyAndGetPath(key, String(expiry), signature)).toBeNull();
+        });
+
+        it('returns null when a signed in-root path is a symlink', () => {
+            const key = 'tenant/cat/link.pdf';
+            const expiry = Date.now() + 60000;
+            const signature = crypto
+                .createHmac('sha256', 'test-secret-key-for-hmac-signing')
+                .update(`${key}:${expiry}`)
+                .digest('hex');
+            mockLstatSync.mockReturnValue({ isSymbolicLink: () => true });
+
+            expect(service.verifyAndGetPath(key, String(expiry), signature)).toBeNull();
         });
     });
 });
