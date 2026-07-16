@@ -277,7 +277,7 @@ verify_b2_immutable_backup_policy() (
         "$application_key_id" "$application_key" > "$netrc_file"
     unset application_key_id application_key
 
-    http_status=$(curl -sS --connect-timeout 10 --max-time 30 --retry 2 \
+    http_status=$(command curl -q -sS --connect-timeout 10 --max-time 30 --retry 2 \
         -o "$authorization_response" -w '%{http_code}' \
         --netrc-file "$netrc_file" \
         'https://api.backblazeb2.com/b2api/v4/b2_authorize_account')
@@ -312,7 +312,7 @@ verify_b2_immutable_backup_policy() (
     jq -n --arg accountId "$account_id" --arg bucketName "$bucket_name" \
         '{accountId: $accountId, bucketName: $bucketName}' > "$request_body"
 
-    http_status=$(curl -sS --connect-timeout 10 --max-time 30 --retry 2 \
+    http_status=$(command curl -q -sS --connect-timeout 10 --max-time 30 --retry 2 \
         -o "$bucket_response" -w '%{http_code}' \
         --header "@${authorization_header}" \
         --data-binary "@${request_body}" \

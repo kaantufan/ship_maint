@@ -194,6 +194,10 @@ requireMatch(
     !/curl[^\n]*(?:-u|--user)\b/.test(b2Lifecycle),
   'B2 lifecycle verification must keep application credentials and authorization tokens out of process argv',
 );
+requireMatch(
+  (b2Lifecycle.match(/command curl -q -sS/g) || []).length === 2,
+  'Every B2 lifecycle verifier request must ignore user curlrc before processing any other option',
+);
 
 const existingCiphertextRetention = read('scripts/lock-existing-b2-ciphertext.sh');
 const retentionEvidenceIndex = existingCiphertextRetention.indexOf('EVIDENCE_STAGING_PATH="$(mktemp');

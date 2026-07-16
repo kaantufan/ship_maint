@@ -85,6 +85,20 @@ describe('providerDataBoundary', () => {
         expect(result).toContain('asset=P-101 bearing=6205-2RS');
     });
 
+    it('masks multi-word unquoted credentials through a trustworthy assignment boundary', () => {
+        const password = ['correct', 'horse', 'battery', 'staple'].join(' ');
+        const passphrase = ['violet', 'river', 'sunset'].join(' ');
+        const input = `password: ${password} asset=P-101\npassphrase=${passphrase}; bearing=6205-2RS`;
+        const result = prepareProviderData(input, externalChat);
+
+        for (const segment of [...password.split(' '), ...passphrase.split(' ')]) {
+            expect(result).not.toContain(segment);
+        }
+        expect(result).toContain(' asset=P-101');
+        expect(result).toContain('; bearing=6205-2RS');
+        expect(result.match(/\[REDACTED:[a-f0-9]{16}\]/g)).toHaveLength(2);
+    });
+
     it('masks JSON credentials containing escaped quotes and backslashes', () => {
         const escapedQuoteSecret = 'verySecret"remainingSecret';
         const escapedBackslashSecret = 'path\\remainingSecret';

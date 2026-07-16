@@ -32,6 +32,7 @@ const TRUNCATION_MARKER = '\n[TRUNCATED]';
 
 const CREDENTIAL_KEY = [
     'password',
+    'passphrase',
     'passwd',
     'pwd',
     'secret',
@@ -51,7 +52,7 @@ const CREDENTIAL_KEY = [
     'redis[_-]?url',
     'connection[_-]?string',
     'dsn',
-    '[a-z0-9]+(?:[_-][a-z0-9]+)*[_-](?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key)',
+    '[a-z0-9]+(?:[_-][a-z0-9]+)*[_-](?:password|passphrase|passwd|pwd|secret|token|api[_-]?key|private[_-]?key)',
 ].join('|');
 const CREDENTIAL_ASSIGNMENT_PATTERN = new RegExp(
     `["']?\\b(${CREDENTIAL_KEY})\\b["']?\\s*[:=]\\s*`,
@@ -178,6 +179,24 @@ function isCredentialValueBoundary(value: string, quoteIndex: number): boolean {
     return nextCharacter === undefined || /[\s,;}\]]/.test(nextCharacter);
 }
 
+function findUnquotedCredentialEnd(value: string, valueStart: number): number {
+    let cursor = valueStart;
+    while (cursor < value.length) {
+        if (/[\n,;}{\]]/.test(value[cursor])) return cursor;
+
+        if (/\s/.test(value[cursor])) {
+            let nextToken = cursor;
+            while (nextToken < value.length && /[\t ]/.test(value[nextToken])) nextToken++;
+            const remaining = value.slice(nextToken);
+            if (/^["']?[A-Za-z0-9][A-Za-z0-9_.-]*["']?\s*[:=]/.test(remaining)) {
+                return cursor;
+            }
+        }
+        cursor++;
+    }
+    return cursor;
+}
+
 function maskCredentialAssignments(value: string): string {
     const output: string[] = [];
     let copiedUntil = 0;
@@ -235,10 +254,7 @@ function maskCredentialAssignments(value: string): string {
             }
         }
 
-        let assignmentEnd = valueStart;
-        while (assignmentEnd < value.length && !/[\s,;}{\]]/.test(value[assignmentEnd])) {
-            assignmentEnd++;
-        }
+        const assignmentEnd = findUnquotedCredentialEnd(value, valueStart);
         if (assignmentEnd === valueStart) continue;
 
         output.push(value.slice(copiedUntil, valueStart));

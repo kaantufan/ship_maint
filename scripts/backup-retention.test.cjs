@@ -671,6 +671,10 @@ exit 41
     writeExecutable(path.join(fakeBinDirectory, 'curl'), `#!/bin/bash
 output=''
 url=''
+if [ "\${1:-}" != -q ]; then
+  exit 43
+fi
+shift
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) output="$2"; shift 2; continue ;;
