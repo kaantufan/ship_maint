@@ -324,9 +324,11 @@ const forbiddenPublicCopyCases = [
   ['English synthetic label', '<main>Synthetic data</main>'],
   ['English synthetic adverb', '<main>Synthetically generated record</main>'],
   ['Turkish sentetik label', '<main>Sentetik veri</main>'],
+  ['Turkic uppercase dotted-I sentetik label', '<main>SENTETİK VERİ</main>'],
   ['Turkish sentetik plural', '<main>Sentetikler hazır</main>'],
   ['Turkish sentetik noun', '<main>Sentetiklik değerlendirmesi</main>'],
   ['Turkish sentetik accusative noun', '<main>Sentetikliği değerlendirin</main>'],
+  ['Turkic uppercase dotted-I sentetik inflection', '<main>SENTETİKLİĞİ değerlendirin</main>'],
   ['Turkish sentetik dative noun', '<main>Sentetikliğe yaklaşın</main>'],
   ['Turkish sentetik genitive noun', '<main>Sentetikliğin etkisi</main>'],
   ['Turkish sentetik connective noun', '<main>Sentetiklikle karşılaştırın</main>'],
@@ -475,6 +477,27 @@ test('public copy policy stays scoped to HTML prose and bounded terms', () => {
   assert.doesNotThrow(() => auditReleaseText('const API = client; const range = end - start;', 'safe.js'));
 });
 
+test('public copy policy permits bounded non-marketing demo stem families', () => {
+  for (const term of [
+    'demonstrate',
+    'demonstrated',
+    'demonstration',
+    'demonstrations',
+    'demographic',
+    'demographics',
+    'democratic',
+    'democratically',
+    'demolition',
+    'demolitions',
+    'demote',
+    'demoted',
+    'sentetikasyon',
+    'sentetikasyonun',
+  ]) {
+    assert.doesNotThrow(() => auditReleaseText(`<main>${term}</main>`, 'safe.html'), term);
+  }
+});
+
 test('public copy policy rejects demo and synthetic identifiers in text assets', () => {
   for (const [file, payload] of [
     ['site.css', '.demo-panel { display: block; }'],
@@ -492,6 +515,7 @@ test('public copy policy rejects demo and synthetic identifiers in text assets',
     ['site.js', 'const statusDEMOID = true;'],
     ['site.js', 'const SYNTHETICAPI = true;'],
     ['site.js', 'const SENTETIKID = true;'],
+    ['site.js', 'const SENTETİKID = true;'],
     ['site.js', 'const DEMORequest = true;'],
     ['site.js', 'const statusDEMORequest = true;'],
     ['site.js', 'const SYNTHETICRecord = true;'],

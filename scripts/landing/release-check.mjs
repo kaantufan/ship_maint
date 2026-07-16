@@ -61,11 +61,19 @@ const forbiddenHtmlProsePunctuation = [
   /\p{L}\s*[–—]\s*\p{L}/u,
   /\p{L}\s+-\s+\p{L}/u,
 ];
-const allowedMarketingStemLexemes = new Set(['democracy', 'demographic', 'sentetikasyon']);
+const allowedMarketingStemFamilies = [
+  /^demonstr(?:able|ably|at(?:e|es|ed|ing|ion|ions|ive|ives|ively))$/u,
+  /^demograph(?:ic|ics|ical|ically|y|ies)$/u,
+  /^democra(?:cy|cies|t|ts|tic|tically|tize|tizes|tized|tizing|tization|tizations)$/u,
+  /^demoli(?:sh|shes|shed|shing|tion|tions|tionist|tionists)$/u,
+  /^demot(?:e|es|ed|ing|ion|ions)$/u,
+  /^sentetikasyon\p{L}*$/u,
+];
 
 function hasForbiddenMarketingStem(value) {
   for (const match of value.matchAll(/(?:^|[^\p{L}\p{N}])((?:demo|synthetic|sentetik)[\p{L}\p{N}]*)/giu)) {
-    if (!allowedMarketingStemLexemes.has(match[1].toLowerCase())) return true;
+    const token = match[1].toLowerCase();
+    if (!allowedMarketingStemFamilies.some((pattern) => pattern.test(token))) return true;
   }
   return false;
 }
@@ -117,6 +125,7 @@ export function decodeSecurityEntities(value) {
 function normalizeSecurityText(value) {
   const normalized = decodeSecurityEntities(value)
     .normalize('NFKC')
+    .replace(/\u0130/g, 'I')
     .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
   return [...normalized].filter((character) => {
     const codePoint = character.codePointAt(0);
