@@ -5,6 +5,7 @@ import path from 'node:path';
 import { format } from 'node:util';
 
 import type { PrismaClient } from '@prisma/client';
+import type { NextFunction, Request, Response } from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1136,6 +1137,44 @@ describe('real PostgreSQL security lab integration', () => {
             const bcrypt = (await import('bcryptjs')).default;
             expect(await bcrypt.compare(credentials.password, storedAdmin.passwordHash)).toBe(true);
 
+            const { authenticate, _clearUserCacheForTesting } = await import('../../middleware/auth');
+            const authenticateBoundary = async (tenantId: string) => {
+                const request = {
+                    cookies: {},
+                    headers: { authorization: `Bearer ${accessToken}` },
+                    tenantId,
+                } as unknown as Request;
+                const responseState: { body?: unknown; statusCode: number } = { statusCode: 200 };
+                const response = {
+                    json: vi.fn((body: unknown) => {
+                        responseState.body = body;
+                        return response;
+                    }),
+                    status: vi.fn((statusCode: number) => {
+                        responseState.statusCode = statusCode;
+                        return response;
+                    }),
+                } as unknown as Response;
+                const next = vi.fn() as unknown as NextFunction;
+
+                await authenticate(request, response, next);
+                return { next, request, responseState };
+            };
+
+            _clearUserCacheForTesting();
+            const accepted = await authenticateBoundary(admin.companyId);
+            expect(accepted.responseState).toEqual({ statusCode: 200 });
+            expect(accepted.next).toHaveBeenCalledOnce();
+            expect(accepted.request.user).toMatchObject({
+                companyId: admin.companyId,
+                id: admin.id,
+                role: 'ADMIN',
+            });
+
+            const crossTenant = await authenticateBoundary(fixture.companies.companyB.id);
+            expect(crossTenant.next).not.toHaveBeenCalled();
+            expect(crossTenant.responseState).toMatchObject({ statusCode: 403 });
+
             expect(await fixture.teardown()).toEqual({ deletedRows: 96, remainingRows: 0 });
             expect(await fixture.teardown()).toEqual({ deletedRows: 0, remainingRows: 0 });
             expect(await Promise.all([
@@ -1145,6 +1184,18 @@ describe('real PostgreSQL security lab integration', () => {
                 prisma.purchaseOrder.count({ where }),
                 prisma.refreshToken.count({ where }),
             ])).toEqual([0, 0, 0, 0, 0]);
+
+            _clearUserCacheForTesting();
+            const afterTeardown = await authenticateBoundary(admin.companyId);
+            expect(afterTeardown.next).not.toHaveBeenCalled();
+            expect(afterTeardown.responseState).toMatchObject({
+                body: {
+                    error: {
+                        code: 'ACCOUNT_NOT_ELIGIBLE',
+                    },
+                },
+                statusCode: 401,
+            });
             fixture = undefined;
         } finally {
             if (fixture) await fixture.teardown().catch(() => undefined);
