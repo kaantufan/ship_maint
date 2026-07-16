@@ -15,6 +15,7 @@ import {
     resolveWorkOrderParent,
 } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
+import { hasExpectedUploadContent } from '../utils/fileContentValidation';
 
 const router = Router();
 const storageService = getStorageService();
@@ -70,6 +71,19 @@ const upload = multer({
     },
     limits: { fileSize: 10 * 1024 * 1024 }
 });
+
+function validateDocumentUploadContent(req: Request, res: Response, next: NextFunction): void {
+    if (!req.file || hasExpectedUploadContent(req.file)) {
+        next();
+        return;
+    }
+    res.status(400).json({
+        error: {
+            code: 'FILE_CONTENT_MISMATCH',
+            message: 'File content does not match its declared type',
+        },
+    });
+}
 
 type AuthenticatedUser = NonNullable<Request['user']>;
 
@@ -165,6 +179,7 @@ router.post(
     uploadLimiter,
     authorizeMaintenanceDocumentUpload,
     upload.single('file'),
+    validateDocumentUploadContent,
     async (req: Request, res: Response) => {
         let storageKey: string | null = null;
         let documentCreated = false;
@@ -178,7 +193,6 @@ router.post(
                 res.status(400).json({ success: false, error: 'No file uploaded' });
                 return;
             }
-
             const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
             assertMaintenanceDocumentWrite(user, parent);
 
@@ -253,6 +267,7 @@ router.post(
     uploadLimiter,
     authorizeWorkOrderDocumentUpload,
     upload.single('file'),
+    validateDocumentUploadContent,
     async (req: Request, res: Response) => {
         let storageKey: string | null = null;
         let documentCreated = false;
@@ -266,7 +281,6 @@ router.post(
                 res.status(400).json({ success: false, error: 'No file uploaded' });
                 return;
             }
-
             const parent = await resolveWorkOrderParent(db, user, workOrderId);
             assertWorkOrderDocumentWrite(user, parent);
 

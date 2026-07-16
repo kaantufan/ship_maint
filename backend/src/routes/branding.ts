@@ -12,7 +12,7 @@
  *   POST /api/branding/login-bg  — Login background image upload
  *   DELETE /api/branding/logo    — Delete logo
  */
-import { Router, Request, Response } from 'express';
+import { NextFunction, Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../config/database';
@@ -22,6 +22,7 @@ import { requireRole } from '../middleware/requireRole';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import DOMPurify from 'isomorphic-dompurify';
+import { hasExpectedUploadContent } from '../utils/fileContentValidation';
 
 
 // P0-6: Sanitize SVG uploads — strip <script>, event handlers, javascript: URIs.
@@ -69,6 +70,19 @@ const upload = multer({
     },
     limits: { fileSize: 5 * 1024 * 1024 }, // 5MB max
 });
+
+function validateBrandingUploadContent(req: Request, res: Response, next: NextFunction): void {
+    if (!req.file || hasExpectedUploadContent(req.file)) {
+        next();
+        return;
+    }
+    res.status(400).json({
+        error: {
+            code: 'FILE_CONTENT_MISMATCH',
+            message: 'File content does not match its declared type',
+        },
+    });
+}
 
 // Hex color validation
 const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -293,7 +307,7 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: Request, res: Re
  * POST /branding/logo
  * ADMIN only — upload company logo.
  */
-router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), validateBrandingUploadContent, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         let file = req.file;
@@ -335,7 +349,7 @@ router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), 
  * POST /branding/favicon
  * ADMIN only — upload favicon.
  */
-router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), validateBrandingUploadContent, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         let file = req.file;
@@ -374,7 +388,7 @@ router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'
  * POST /branding/login-bg
  * ADMIN only — upload login background image.
  */
-router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), validateBrandingUploadContent, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         let file = req.file;

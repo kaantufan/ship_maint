@@ -654,5 +654,8 @@ describe('manual authenticated media containment', () => {
         expect(middlewareNames.indexOf('manualUploadRateLimiter')).toBeLessThan(
             middlewareNames.indexOf('middleware'),
         );
+        expect(middlewareNames.indexOf('validateManualUploadContent')).toBe(
+            middlewareNames.indexOf('middleware') + 1,
+        );
     });
 });

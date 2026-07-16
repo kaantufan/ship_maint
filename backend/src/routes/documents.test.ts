@@ -719,6 +719,40 @@ describe('Documents Routes', () => {
             expect(cbOk).toHaveBeenCalledWith(null, true);
         });
 
+        it('rejects spoofed bytes in the post-multer content gate before the handler', () => {
+            const stack = getRouteStack(documentsRouter, 'post', '/upload/wo/:workOrderId');
+            const uploadIndex = stack.findIndex((middleware: any) => middleware.multipartUpload === true);
+            const validatorIndex = stack.findIndex(
+                (middleware: any) => middleware.name === 'validateDocumentUploadContent',
+            );
+            expect(uploadIndex).toBeGreaterThanOrEqual(0);
+            expect(validatorIndex).toBe(uploadIndex + 1);
+
+            const validator = stack[validatorIndex];
+            const rejectedRequest = createMockReq() as any;
+            rejectedRequest.file = {
+                buffer: Buffer.from('MZ executable'),
+                mimetype: 'application/pdf',
+                originalname: 'spoofed.pdf',
+            };
+            const rejectedResponse = createMockRes();
+            const rejectedNext = vi.fn();
+            validator(rejectedRequest, rejectedResponse, rejectedNext);
+            expect(rejectedResponse.statusCode).toBe(400);
+            expect(rejectedResponse.body).toMatchObject({ error: { code: 'FILE_CONTENT_MISMATCH' } });
+            expect(rejectedNext).not.toHaveBeenCalled();
+
+            const acceptedRequest = createMockReq() as any;
+            acceptedRequest.file = {
+                buffer: Buffer.from('%PDF-1.7\n'),
+                mimetype: 'application/pdf',
+                originalname: 'report.pdf',
+            };
+            const acceptedNext = vi.fn();
+            validator(acceptedRequest, createMockRes(), acceptedNext);
+            expect(acceptedNext).toHaveBeenCalledOnce();
+        });
+
         it('returns 500 on internal error during upload', async () => {
             mockDb.workOrder.findFirst.mockResolvedValue({ id: 'wo-1', facilityId: 'facility-1' });
             mockDb.document.create.mockRejectedValue(new Error('DB error'));

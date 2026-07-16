@@ -766,6 +766,17 @@ describe('Branding Routes', () => {
     describe('POST /logo', () => {
         const handler = getRouteHandler(brandingRouter, 'post', '/logo');
 
+        it.each(['/logo', '/favicon', '/login-bg'])(
+            'wires the declared-content gate immediately before the %s upload handler',
+            (routePath) => {
+                const layer = (brandingRouter as any).stack.find(
+                    (entry: any) => entry.route?.path === routePath && entry.route.methods.post,
+                );
+                const middlewareNames = layer.route.stack.map((entry: any) => entry.handle.name);
+                expect(middlewareNames.at(-2)).toBe('validateBrandingUploadContent');
+            },
+        );
+
         it('reads and updates logo state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
                 findUnique: vi.fn().mockResolvedValue({ logoUrl: null }),

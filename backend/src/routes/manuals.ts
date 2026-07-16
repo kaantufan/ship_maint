@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { NextFunction, Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, requireRole, checkFacilityAccess, hasPermission } from '../middleware';
 import { DocumentCategory } from '@prisma/client';
@@ -20,6 +20,7 @@ import {
     resolveDocumentFacilityScope,
 } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
+import { hasExpectedUploadContent } from '../utils/fileContentValidation';
 
 const MANUAL_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/manuals');
 const MANUAL_MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -68,6 +69,41 @@ const upload = multer({
         }
     }
 });
+
+async function validateManualUploadContent(req: Request, res: Response, next: NextFunction): Promise<void> {
+    if (!req.file) {
+        next();
+        return;
+    }
+    try {
+        // Multer has already enforced MANUAL_MAX_FILE_SIZE, so reading the complete
+        // file here is bounded and lets OOXML validation inspect the central directory.
+        const uploadBuffer = await fs.promises.readFile(req.file.path);
+        if (hasExpectedUploadContent({
+            buffer: uploadBuffer,
+            mimetype: req.file.mimetype,
+            originalname: req.file.originalname,
+        })) {
+            next();
+            return;
+        }
+        try { await fs.promises.unlink(req.file.path); } catch { /* best-effort */ }
+        res.status(400).json({
+            error: {
+                code: 'FILE_CONTENT_MISMATCH',
+                message: 'File content does not match its declared type',
+            },
+        });
+    } catch {
+        try { await fs.promises.unlink(req.file.path); } catch { /* best-effort */ }
+        res.status(500).json({
+            error: {
+                code: 'FILE_CONTENT_VALIDATION_FAILED',
+                message: 'File content validation failed',
+            },
+        });
+    }
+}
 
 const manualUploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -406,6 +442,7 @@ router.post(
     hasPermission('DOCUMENT_MANAGE'),
     manualUploadLimiter,
     upload.single('file'),
+    validateManualUploadContent,
     async (req: Request, res: Response) => {
         let docCreated = false;
         const cleanupUpload = async () => {
