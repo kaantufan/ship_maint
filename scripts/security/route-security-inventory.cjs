@@ -1,0 +1,711 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete']);
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// This is deliberately an exact method + normalized-path allowlist. Public
+// access must be reviewed here; path prefixes and regular expressions are not
+// accepted because they can silently bless newly added endpoints.
+const PUBLIC_ROUTES = Object.freeze([
+  'GET /robots.txt',
+  'GET /api/health',
+  'GET /api/health/live',
+  'GET /api/health/ready',
+  'GET /api/internal/check-domain',
+  'GET /api/csrf-token',
+  'GET /api/files/download',
+  'GET /api/auth/branding',
+  'GET /api/auth/verify-email',
+  'POST /api/auth/login',
+  'POST /api/auth/refresh',
+  'POST /api/auth/logout',
+  'POST /api/auth/verify-email',
+  'POST /api/auth/set-password',
+  'POST /api/auth/forgot-password',
+  'POST /api/auth/reset-password',
+  'POST /api/auth/admin/login',
+  'POST /api/auth/admin/login/passkey/verify',
+  'POST /api/auth/admin/login/recovery',
+  'POST /api/auth/admin/session/refresh',
+  'GET /api/register/check-subdomain/:subdomain',
+  'POST /api/register',
+  'GET /api/scan/:entityType/:entityId',
+  'GET /api/branding/public',
+  'POST /api/devices/confirm-delete',
+  'POST /api/error-report',
+  'POST /api/integrations/webhook/receive',
+]);
+
+const AUTH_MIDDLEWARE = new Set([
+  'authenticate',
+  'authenticateAdmin',
+  'authenticateAny',
+  'authenticateApiKey',
+  'externalApiKeyAuth',
+  'requirePlatformAdmin',
+  'requireExactTenantAdmin',
+]);
+
+const FACILITY_MIDDLEWARE = new Set([
+  'facilityResolver',
+  'checkFacilityAccess',
+  'requireFacilityAccess',
+  'resolveSLAContext',
+  'resolveResourceSLAContext',
+]);
+
+const GENERIC_STRUCTURE_VALIDATORS = new Set([
+  'enforceJsonContentType',
+  'sanitizeInput',
+  'validatePayloadStructure',
+]);
+
+function normalizeSlashes(value) {
+  const normalized = value.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  if (normalized === '/') return '/';
+  return normalized.length > 1 ? normalized.replace(/\/$/, '') : normalized;
+}
+
+function combinePaths(prefix, suffix) {
+  const left = prefix && prefix !== '/' ? prefix : '';
+  const right = suffix && suffix !== '/' ? suffix : '';
+  return normalizeSlashes(`/${left}/${right}`);
+}
+
+function normalizeApiPath(routePath) {
+  const normalized = normalizeSlashes(routePath || '/');
+  if (normalized === '/api/v1') return '/api';
+  if (normalized.startsWith('/api/v1/')) return `/api/${normalized.slice('/api/v1/'.length)}`;
+  return normalized;
+}
+
+function relativeFile(rootDir, filePath) {
+  return path.relative(rootDir, filePath).split(path.sep).join('/');
+}
+
+function decodeQuoted(raw) {
+  const body = raw.slice(1, -1);
+  return body.replace(/\\(['"`\\/bfnrt])/g, (_match, escaped) => {
+    const controls = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+    return controls[escaped] || escaped;
+  });
+}
+
+function tokenize(source) {
+  const tokens = [];
+  let index = 0;
+  let line = 1;
+
+  const push = (type, value, start, end, tokenLine, raw = source.slice(start, end)) => {
+    tokens.push({ type, value, start, end, line: tokenLine, raw });
+  };
+
+  while (index < source.length) {
+    const char = source[index];
+    if (/\s/.test(char)) {
+      if (char === '\n') line += 1;
+      index += 1;
+      continue;
+    }
+
+    if (char === '/' && source[index + 1] === '/') {
+      index += 2;
+      while (index < source.length && source[index] !== '\n') index += 1;
+      continue;
+    }
+
+    if (char === '/' && source[index + 1] === '*') {
+      index += 2;
+      while (index < source.length && !(source[index] === '*' && source[index + 1] === '/')) {
+        if (source[index] === '\n') line += 1;
+        index += 1;
+      }
+      index = Math.min(index + 2, source.length);
+      continue;
+    }
+
+    if (char === '"' || char === "'") {
+      const start = index;
+      const tokenLine = line;
+      const quote = char;
+      index += 1;
+      while (index < source.length) {
+        if (source[index] === '\\') {
+          index += 2;
+          continue;
+        }
+        if (source[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (source[index] === '\n') line += 1;
+        index += 1;
+      }
+      const raw = source.slice(start, index);
+      push('string', decodeQuoted(raw), start, index, tokenLine, raw);
+      continue;
+    }
+
+    if (char === '`') {
+      const start = index;
+      const tokenLine = line;
+      let dynamic = false;
+      index += 1;
+      while (index < source.length) {
+        if (source[index] === '\\') {
+          index += 2;
+          continue;
+        }
+        if (source[index] === '$' && source[index + 1] === '{') dynamic = true;
+        if (source[index] === '`') {
+          index += 1;
+          break;
+        }
+        if (source[index] === '\n') line += 1;
+        index += 1;
+      }
+      const raw = source.slice(start, index);
+      push(dynamic ? 'template' : 'string', dynamic ? raw : decodeQuoted(raw), start, index, tokenLine, raw);
+      continue;
+    }
+
+    if (/[A-Za-z_$]/.test(char)) {
+      const start = index;
+      const tokenLine = line;
+      index += 1;
+      while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index += 1;
+      push('identifier', source.slice(start, index), start, index, tokenLine);
+      continue;
+    }
+
+    push('punctuation', char, index, index + 1, line);
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function splitCallArguments(tokens, openIndex) {
+  const args = [];
+  let start = openIndex + 1;
+  let parenDepth = 1;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+
+  for (let index = openIndex + 1; index < tokens.length; index += 1) {
+    const value = tokens[index].value;
+    if (value === '(') parenDepth += 1;
+    else if (value === ')') parenDepth -= 1;
+    else if (value === '[') bracketDepth += 1;
+    else if (value === ']') bracketDepth -= 1;
+    else if (value === '{') braceDepth += 1;
+    else if (value === '}') braceDepth -= 1;
+
+    if (parenDepth === 0) {
+      if (index > start) args.push([start, index - 1]);
+      return { args, closeIndex: index };
+    }
+
+    if (value === ',' && parenDepth === 1 && bracketDepth === 0 && braceDepth === 0) {
+      if (index > start) args.push([start, index - 1]);
+      start = index + 1;
+    }
+  }
+
+  return { args, closeIndex: tokens.length - 1, unclosed: true };
+}
+
+function expressionFromRange(source, tokens, range) {
+  if (!range) return '';
+  return source.slice(tokens[range[0]].start, tokens[range[1]].end).trim();
+}
+
+function singleIdentifier(tokens, range) {
+  if (!range || range[0] !== range[1]) return null;
+  return tokens[range[0]].type === 'identifier' ? tokens[range[0]].value : null;
+}
+
+function literalPath(tokens, range) {
+  if (!range || range[0] !== range[1]) return null;
+  return tokens[range[0]].type === 'string' ? tokens[range[0]].value : null;
+}
+
+function routerVariables(tokens) {
+  const variables = new Set();
+  for (let index = 0; index < tokens.length - 4; index += 1) {
+    if (!['const', 'let', 'var'].includes(tokens[index].value)) continue;
+    if (tokens[index + 1].type !== 'identifier' || tokens[index + 2].value !== '=') continue;
+    if (tokens[index + 3].value === 'Router' && tokens[index + 4].value === '(') {
+      variables.add(tokens[index + 1].value);
+    }
+  }
+  return variables;
+}
+
+function defaultExportIdentifier(tokens) {
+  for (let index = 0; index < tokens.length - 2; index += 1) {
+    if (tokens[index].value === 'export' && tokens[index + 1].value === 'default' && tokens[index + 2].type === 'identifier') {
+      return tokens[index + 2].value;
+    }
+  }
+  return null;
+}
+
+function defaultImports(source, filePath) {
+  const imports = new Map();
+  const pattern = /import\s+([A-Za-z_$][\w$]*)(?:\s*,\s*\{[^}]*\})?\s+from\s+['"](\.\.?\/[^'"]+)['"]\s*;/g;
+  for (const match of source.matchAll(pattern)) {
+    const unresolved = path.resolve(path.dirname(filePath), match[2]);
+    const candidates = [`${unresolved}.ts`, path.join(unresolved, 'index.ts')];
+    const resolved = candidates.find((candidate) => fs.existsSync(candidate));
+    if (resolved) imports.set(match[1], resolved);
+  }
+  return imports;
+}
+
+function parseSourceFile(rootDir, filePath, includeApp = false) {
+  const source = fs.readFileSync(filePath, 'utf8');
+  const tokens = tokenize(source);
+  const routers = routerVariables(tokens);
+  if (includeApp) routers.add('app');
+  const operations = new Map([...routers].map((router) => [router, []]));
+
+  for (let index = 0; index < tokens.length - 3; index += 1) {
+    const owner = tokens[index].value;
+    const method = tokens[index + 2].value;
+    if (!routers.has(owner) || tokens[index + 1].value !== '.' || tokens[index + 3].value !== '(') continue;
+    if (method !== 'use' && !HTTP_METHODS.has(method)) continue;
+
+    const parsed = splitCallArguments(tokens, index + 3);
+    const args = parsed.args;
+    if (args.length === 0) continue;
+    operations.get(owner).push({
+      owner,
+      method,
+      args,
+      line: tokens[index].line,
+      position: tokens[index].start,
+      source,
+      tokens,
+      filePath,
+      unclosed: Boolean(parsed.unclosed),
+    });
+    index = parsed.closeIndex;
+  }
+
+  return {
+    filePath,
+    relativePath: relativeFile(rootDir, filePath),
+    source,
+    tokens,
+    imports: defaultImports(source, filePath),
+    routers,
+    defaultExport: defaultExportIdentifier(tokens),
+    operations,
+  };
+}
+
+function listRouteFiles(rootDir) {
+  const routeDir = path.join(rootDir, 'backend/src/routes');
+  if (!fs.existsSync(routeDir)) return [];
+  return fs.readdirSync(routeDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts'))
+    .map((entry) => path.join(routeDir, entry.name))
+    .sort();
+}
+
+function expressionName(expression) {
+  return expression.trim().replace(/^\.\.\./, '').split(/[.([]/, 1)[0].trim();
+}
+
+function isAuthMiddleware(expression) {
+  const name = expressionName(expression);
+  return AUTH_MIDDLEWARE.has(name)
+    || name === 'requireRole'
+    || name === 'hasPermission'
+    || name === 'requireAdminPermission'
+    || name === 'requireApiPermission'
+    || name.startsWith('requireAdminStepUp')
+    || name.startsWith('requireFreshAdminStepUp');
+}
+
+function roleFromMiddleware(expression) {
+  const normalized = expression.trim();
+  const roleMatch = normalized.match(/requireRole\(\s*(?:UserRole\.)?['"]?([A-Z_]+)['"]?\s*\)/);
+  if (roleMatch) return roleMatch[1];
+  if (/\brequireExactTenantAdmin\b/.test(normalized)) return 'ADMIN';
+  if (/\brequirePlatformAdmin\b/.test(normalized)) return 'PLATFORM_ADMIN';
+  return null;
+}
+
+function unresolvedAuthorizationMiddleware(expression) {
+  const name = expressionName(expression);
+  if (!name) return false;
+  if (name === 'requireRole') return roleFromMiddleware(expression) === null;
+  if (['requireAdminPermission', 'requireApiPermission', 'hasPermission', 'canManagePersonnelMiddleware'].includes(name)) {
+    return true;
+  }
+  return /(?:Capability|Permission)$/.test(name)
+    || (/^requireExact.*Role$/.test(name) && roleFromMiddleware(expression) === null)
+    || /^can[A-Z].*Middleware$/.test(name);
+}
+
+function isFacilityMiddleware(expression) {
+  const name = expressionName(expression);
+  return FACILITY_MIDDLEWARE.has(name)
+    || name.startsWith('requireFacility')
+    || name.startsWith('resolveResourceSLAContext');
+}
+
+function isValidationMiddleware(expression) {
+  const name = expressionName(expression);
+  if (!name || GENERIC_STRUCTURE_VALIDATORS.has(name)) return false;
+  return name.startsWith('validate')
+    || ['body', 'param', 'query', 'check', 'oneOf', 'matchedData'].includes(name);
+}
+
+function isRateLimitMiddleware(expression) {
+  const name = expressionName(expression);
+  return /(?:Limiter|RateLimit|RateLimiter)$/.test(name) || /^rateLimit$/i.test(name);
+}
+
+function isExplicitAuditMiddleware(expression) {
+  const name = expressionName(expression);
+  return name === 'auditLog' || name === 'logAdminActivity';
+}
+
+function handlerHasExplicitAudit(handler) {
+  return /\b(?:writeActivityEvent|logActivity|adminActivityLog\.create|activityLog\.create)\s*\(/.test(handler);
+}
+
+function middlewareEvidence(expression) {
+  const compact = expression.replace(/\s+/g, ' ').trim();
+  if (compact.length <= 160) return compact;
+  const name = expressionName(compact);
+  return name ? `${name}(...)` : '<inline-middleware>';
+}
+
+function pathHasPrefix(routePath, prefix) {
+  const normalizedRoute = normalizeSlashes(routePath);
+  const normalizedPrefix = normalizeSlashes(prefix);
+  return normalizedPrefix === '/'
+    || normalizedRoute === normalizedPrefix
+    || normalizedRoute.startsWith(`${normalizedPrefix}/`);
+}
+
+function securityForVariant(variant, publicRoutes) {
+  const method = variant.method.toUpperCase();
+  const canonicalPath = normalizeApiPath(variant.path);
+  const key = `${method} ${canonicalPath}`;
+  const publicRoute = publicRoutes.has(key);
+  const middleware = variant.middleware;
+  const auth = middleware.some(isAuthMiddleware);
+  const roles = middleware.map(roleFromMiddleware).filter(Boolean);
+  const minimumRole = roles.length === 0 ? null : roles[roles.length - 1];
+  const facilityGuard = middleware.some(isFacilityMiddleware);
+  const validated = middleware.some(isValidationMiddleware);
+  const rateLimited = middleware.some(isRateLimitMiddleware);
+  const hasGlobalAudit = middleware.some((expression) => expressionName(expression) === 'auditMiddleware');
+  const hasUserAuthentication = middleware.some((expression) => expressionName(expression) === 'authenticate');
+  const handlerUsesJson = /\.json\s*\(/.test(variant.handler);
+  const audited = MUTATION_METHODS.has(method) && (
+    middleware.some(isExplicitAuditMiddleware)
+    || handlerHasExplicitAudit(variant.handler)
+    || (hasGlobalAudit && hasUserAuthentication && handlerUsesJson)
+  );
+  const unresolvedAuthorization = middleware
+    .filter(unresolvedAuthorizationMiddleware)
+    .map(expressionName)
+    .filter(Boolean);
+  const reasons = [...variant.reasons];
+
+  if (variant.dynamic) {
+    reasons.push('unresolved dynamic route path');
+  } else {
+    if (!auth && !publicRoute) reasons.push('missing auth and no exact PUBLIC_ROUTE allowlist entry');
+    if (MUTATION_METHODS.has(method)) {
+      if (!validated) reasons.push('mutation has no provable route-level validation');
+      if (!audited) reasons.push('mutation has no provable successful req.user/res.json or explicit audit path');
+      if (!auth && publicRoute && !rateLimited) reasons.push('public mutation has no provable rate limiter');
+    }
+    for (const name of unresolvedAuthorization) {
+      reasons.push(`unresolved minimum role or permission semantics: ${name}`);
+    }
+  }
+
+  return {
+    ...variant,
+    method,
+    canonicalPath,
+    publicRoute,
+    auth,
+    minimumRole,
+    facilityGuard,
+    validated,
+    rateLimited,
+    audited,
+    securityStatus: variant.dynamic || unresolvedAuthorization.length > 0
+      ? 'UNKNOWN'
+      : (reasons.length > 0 ? 'FAIL' : 'PASS'),
+    reasons: [...new Set(reasons)].sort(),
+  };
+}
+
+function weakestRole(variants) {
+  const roles = variants.map((variant) => variant.minimumRole);
+  if (roles.some((role) => role === null)) return null;
+  const unique = [...new Set(roles)];
+  return unique.length === 1 ? unique[0] : unique.sort().join('|');
+}
+
+function mergeVariants(variants) {
+  const aliases = [...new Set(variants.map((variant) => variant.path))].sort();
+  const reasons = [...new Set(variants.flatMap((variant) => variant.reasons))];
+  const statuses = new Set(variants.map((variant) => variant.securityStatus));
+  const securityStatus = statuses.has('UNKNOWN') ? 'UNKNOWN' : (statuses.has('FAIL') ? 'FAIL' : 'PASS');
+  const all = (field) => variants.every((variant) => variant[field]);
+
+  if (new Set(variants.map((variant) => variant.minimumRole)).size > 1) {
+    reasons.push('alias security mismatch for minimumRole');
+  }
+
+  for (const field of ['auth', 'facilityGuard', 'validated', 'rateLimited', 'audited']) {
+    const values = new Set(variants.map((variant) => variant[field]));
+    if (values.size > 1) reasons.push(`alias security mismatch for ${field}`);
+  }
+
+  return {
+    method: variants[0].method,
+    path: variants[0].canonicalPath,
+    auth: all('auth'),
+    minimumRole: weakestRole(variants),
+    facilityGuard: all('facilityGuard'),
+    validated: all('validated'),
+    rateLimited: all('rateLimited'),
+    audited: all('audited'),
+    securityStatus: reasons.some((reason) => reason.startsWith('alias security mismatch')) && securityStatus === 'PASS'
+      ? 'FAIL'
+      : securityStatus,
+    evidence: {
+      aliases,
+      sources: [...new Set(variants.map((variant) => `${variant.source}:${variant.line}`))].sort(),
+      middleware: [...new Set(variants.flatMap((variant) => variant.middleware).map(middlewareEvidence))].sort(),
+      reasons: [...new Set(reasons)].sort(),
+      occurrences: variants.length,
+      publicRoute: variants.every((variant) => variant.publicRoute),
+    },
+  };
+}
+
+function buildInventory({ rootDir = process.cwd(), publicRoutes = PUBLIC_ROUTES } = {}) {
+  const absoluteRoot = path.resolve(rootDir);
+  const indexFile = path.join(absoluteRoot, 'backend/src/index.ts');
+  if (!fs.existsSync(indexFile)) throw new Error(`Missing backend entrypoint: ${indexFile}`);
+
+  const files = [indexFile, ...listRouteFiles(absoluteRoot)];
+  const parsedFiles = new Map(files.map((filePath) => [filePath, parseSourceFile(absoluteRoot, filePath, filePath === indexFile)]));
+  const defaultRouters = new Map();
+  for (const parsed of parsedFiles.values()) {
+    if (parsed.defaultExport && parsed.routers.has(parsed.defaultExport)) {
+      defaultRouters.set(parsed.filePath, parsed.defaultExport);
+    }
+  }
+
+  const variants = [];
+  const visitedOperations = new Set();
+  const publicRouteSet = new Set(publicRoutes);
+
+  const visit = (filePath, routerName, prefix, inheritedRules, mountMiddleware, stack) => {
+    const parsed = parsedFiles.get(filePath);
+    if (!parsed || !parsed.operations.has(routerName)) return;
+    const nodeKey = `${filePath}#${routerName}`;
+    if (stack.includes(nodeKey)) {
+      variants.push({
+        method: 'UNKNOWN',
+        path: combinePaths(prefix, '/__router_cycle__'),
+        middleware: mountMiddleware,
+        handler: '',
+        source: parsed.relativePath,
+        line: 1,
+        dynamic: true,
+        reasons: ['router mount cycle'],
+      });
+      return;
+    }
+
+    const localRules = [...inheritedRules];
+    const operations = [...parsed.operations.get(routerName)].sort((a, b) => a.position - b.position);
+    for (const operation of operations) {
+      visitedOperations.add(`${filePath}:${routerName}:${operation.position}`);
+      const firstPath = literalPath(operation.tokens, operation.args[0]);
+      const hasLiteralPath = firstPath !== null;
+      const expressions = operation.args.map((range) => expressionFromRange(operation.source, operation.tokens, range));
+
+      if (operation.method === 'use') {
+        const middlewareStart = hasLiteralPath ? 1 : 0;
+        const candidateRange = operation.args[operation.args.length - 1];
+        const candidate = singleIdentifier(operation.tokens, candidateRange);
+        let target = null;
+        if (candidate && parsed.routers.has(candidate)) {
+          target = { filePath, routerName: candidate };
+        } else if (candidate && parsed.imports.has(candidate)) {
+          const targetFile = parsed.imports.get(candidate);
+          const targetRouter = defaultRouters.get(targetFile);
+          if (targetRouter) target = { filePath: targetFile, routerName: targetRouter };
+        }
+
+        if (target) {
+          const mountPath = hasLiteralPath ? firstPath : '/';
+          const guards = expressions.slice(middlewareStart, -1);
+          visit(
+            target.filePath,
+            target.routerName,
+            combinePaths(prefix, mountPath),
+            localRules,
+            [...mountMiddleware, ...guards],
+            [...stack, nodeKey],
+          );
+        } else {
+          const rulePath = hasLiteralPath ? combinePaths(prefix, firstPath) : prefix;
+          const ruleMiddleware = expressions.slice(middlewareStart);
+          localRules.push({ path: rulePath, middleware: ruleMiddleware });
+        }
+        continue;
+      }
+
+      const dynamic = !hasLiteralPath;
+      const localPath = dynamic ? '/__dynamic_route__' : firstPath;
+      const routePath = combinePaths(prefix, localPath);
+      const applicable = localRules
+        .filter((rule) => pathHasPrefix(routePath, rule.path))
+        .flatMap((rule) => rule.middleware);
+      const routeMiddleware = expressions.slice(1, -1);
+      variants.push({
+        method: operation.method,
+        path: routePath,
+        middleware: [...applicable, ...mountMiddleware, ...routeMiddleware],
+        handler: expressions.at(-1) || '',
+        source: parsed.relativePath,
+        line: operation.line,
+        dynamic: dynamic || operation.unclosed,
+        reasons: operation.unclosed ? ['unclosed route call'] : [],
+      });
+    }
+  };
+
+  visit(indexFile, 'app', '/', [], [], []);
+
+  // A registered route that is not reachable from app.use('/api', routes) is
+  // inventory evidence, not something to silently omit.
+  for (const parsed of parsedFiles.values()) {
+    for (const [routerName, operations] of parsed.operations.entries()) {
+      for (const operation of operations) {
+        if (operation.method === 'use') continue;
+        const operationKey = `${parsed.filePath}:${routerName}:${operation.position}`;
+        if (visitedOperations.has(operationKey)) continue;
+        variants.push({
+          method: operation.method,
+          path: `/__unmounted__/${path.basename(parsed.filePath, '.ts')}/__dynamic_route__`,
+          middleware: [],
+          handler: '',
+          source: parsed.relativePath,
+          line: operation.line,
+          dynamic: true,
+          reasons: ['route registration is not reachable from the Express app mount graph'],
+        });
+      }
+    }
+  }
+
+  // Non-standard app mounters cannot be expanded by this static parser. Keep a
+  // fail-closed marker so Bull Board or future dynamic registrars stay visible.
+  const appParsed = parsedFiles.get(indexFile);
+  const dynamicMountPattern = /\b(mount[A-Za-z0-9_$]+)\s*\(\s*app\b/g;
+  for (const match of appParsed.source.matchAll(dynamicMountPattern)) {
+    const line = appParsed.source.slice(0, match.index).split('\n').length;
+    variants.push({
+      method: 'UNKNOWN',
+      path: `/__dynamic_mount__/${match[1]}`,
+      middleware: [],
+      handler: '',
+      source: appParsed.relativePath,
+      line,
+      dynamic: true,
+      reasons: [`dynamic app mount ${match[1]} requires manual inventory`],
+    });
+  }
+
+  const securedVariants = variants.map((variant) => securityForVariant(variant, publicRouteSet));
+  const groups = new Map();
+  for (const variant of securedVariants) {
+    const key = `${variant.method} ${variant.canonicalPath}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(variant);
+  }
+
+  const routes = [...groups.values()]
+    .map(mergeVariants)
+    .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+  const summary = {
+    total: routes.length,
+    pass: routes.filter((route) => route.securityStatus === 'PASS').length,
+    fail: routes.filter((route) => route.securityStatus === 'FAIL').length,
+    unknown: routes.filter((route) => route.securityStatus === 'UNKNOWN').length,
+  };
+
+  return {
+    schemaVersion: 1,
+    generatedFrom: files.map((filePath) => relativeFile(absoluteRoot, filePath)).sort(),
+    publicRouteAllowlist: [...publicRouteSet].sort(),
+    summary,
+    routes,
+  };
+}
+
+function parseCli(argv) {
+  const options = { format: 'json', out: null, check: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    if (argv[index] === '--format') options.format = argv[++index];
+    else if (argv[index] === '--out') options.out = argv[++index];
+    else if (argv[index] === '--check') options.check = true;
+    else throw new Error(`Unknown argument: ${argv[index]}`);
+  }
+  if (options.format !== 'json') throw new Error(`Unsupported format: ${options.format}`);
+  return options;
+}
+
+function runCli() {
+  const options = parseCli(process.argv.slice(2));
+  const inventory = buildInventory({ rootDir: process.cwd() });
+  const serialized = `${JSON.stringify(inventory, null, 2)}\n`;
+  if (options.out) {
+    const outputPath = path.resolve(options.out);
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    fs.writeFileSync(outputPath, serialized, { encoding: 'utf8', mode: 0o600 });
+  } else {
+    process.stdout.write(serialized);
+  }
+  if (options.check && (inventory.summary.fail > 0 || inventory.summary.unknown > 0)) {
+    process.exitCode = 1;
+  }
+}
+
+module.exports = {
+  PUBLIC_ROUTES,
+  buildInventory,
+  normalizeApiPath,
+  tokenize,
+};
+
+if (require.main === module) {
+  try {
+    runCli();
+  } catch (error) {
+    process.stderr.write(`route-security-inventory: ${error.message}\n`);
+    process.exitCode = 2;
+  }
+}

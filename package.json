@@ -29,6 +29,7 @@
     "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/monitor.sh && node scripts/check-ops-security.cjs",
     "check:coverage": "node scripts/check-coverage.cjs",
     "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
+    "check:route-security": "node scripts/security/route-security-inventory.cjs --format json --out output/security/route-security-inventory.json --check",
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
     "test:e2e": "playwright test",
     "test:user-audit": "bash scripts/run-user-testing-audit.sh",
