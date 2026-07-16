@@ -19,6 +19,7 @@ BUCKET_NAME="${B2_BUCKET:-}"
 EXPECTED_COUNT="${B2_RETENTION_EXPECTED_COUNT:-}"
 EVIDENCE_PATH=""
 EVIDENCE_PARENT=""
+EVIDENCE_STAGING_PATH=""
 TEMP_DIR=""
 MUTATION_PHASE_STARTED=false
 MUTATION_ATTEMPTED_COUNT=0
@@ -56,6 +57,9 @@ cleanup() {
     trap - EXIT HUP INT TERM
     if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
         rm -rf -- "$TEMP_DIR"
+    fi
+    if [ -n "$EVIDENCE_STAGING_PATH" ]; then
+        rm -f -- "$EVIDENCE_STAGING_PATH"
     fi
     exit "$status"
 }
@@ -211,7 +215,11 @@ if [ -n "$EVIDENCE_PATH" ]; then
     [ -d "$EVIDENCE_PARENT" ] && [ ! -L "$EVIDENCE_PARENT" ] || fail 'Evidence parent must be a real directory.'
     read -r local_mode local_owner < <(file_mode_and_owner "$EVIDENCE_PARENT")
     [ "$local_owner" = "$current_uid" ] || fail 'Evidence parent must be owned by the current user.'
+    (( (8#$local_mode & 8#200) != 0 )) || fail 'Evidence parent must be writable by its owner.'
     (( (8#$local_mode & 8#022) == 0 )) || fail 'Evidence parent must not be writable by group or others.'
+    EVIDENCE_STAGING_PATH="$(mktemp "${EVIDENCE_PARENT}/.neryth-b2-retention-evidence.XXXXXX")" ||
+        fail 'Evidence publication could not be reserved before provider access.'
+    chmod 600 "$EVIDENCE_STAGING_PATH" || fail 'Evidence publication reservation could not be secured.'
 fi
 
 load_credentials
@@ -423,16 +431,15 @@ validate_and_select_targets() {
 
 publish_evidence() {
     local source_path="$1"
-    local staged_path=""
     if [ -n "$EVIDENCE_PATH" ]; then
-        staged_path="$(mktemp "${EVIDENCE_PARENT}/.neryth-b2-retention-evidence.XXXXXX")" || return 1
-        chmod 600 "$staged_path" || { rm -f -- "$staged_path"; return 1; }
-        cp "$source_path" "$staged_path" || { rm -f -- "$staged_path"; return 1; }
-        chmod 600 "$staged_path" || { rm -f -- "$staged_path"; return 1; }
+        [ -n "$EVIDENCE_STAGING_PATH" ] && [ -f "$EVIDENCE_STAGING_PATH" ] && [ ! -L "$EVIDENCE_STAGING_PATH" ] || return 1
+        cp "$source_path" "$EVIDENCE_STAGING_PATH" || return 1
+        chmod 600 "$EVIDENCE_STAGING_PATH" || return 1
         # A hard link is an atomic, no-clobber publication on the same filesystem.
         # If another path (including a symlink) appears after validation, ln fails.
-        ln -- "$staged_path" "$EVIDENCE_PATH" || { rm -f -- "$staged_path"; return 1; }
-        rm -f -- "$staged_path" || return 1
+        ln -- "$EVIDENCE_STAGING_PATH" "$EVIDENCE_PATH" || return 1
+        rm -f -- "$EVIDENCE_STAGING_PATH" || return 1
+        EVIDENCE_STAGING_PATH=""
     fi
     cat "$source_path"
 }
