@@ -4,20 +4,32 @@
 # This helper never mutates the provider and never prints credential material.
 require_safe_b2_rclone_environment() {
     local remote_name="${1:-}"
-    local normalized_remote variable_name
+    local environment_remote normalized_environment_remote variable_name
 
     [[ "$remote_name" =~ ^[A-Za-z0-9_-]+$ ]] || {
         echo "⚠️  Immutable B2 policy rejected: unsafe rclone remote name." >&2
         return 1
     }
-    normalized_remote=$(printf '%s' "$remote_name" | tr '[:lower:]-' '[:upper:]_')
+    # rclone documents remote-specific environment configuration only for names
+    # convertible to letters, digits, and underscores. Reject both the literal
+    # uppercase spelling and the shell-safe hyphen-to-underscore spelling so a
+    # hyphenated remote cannot bypass this guard across rclone versions.
+    environment_remote=$(printf '%s' "$remote_name" | tr '[:lower:]' '[:upper:]')
+    normalized_environment_remote=$(printf '%s' "$remote_name" | tr '[:lower:]-' '[:upper:]_')
 
-    # Backend options override named-remote config at runtime. Reject the entire
-    # backend/remote-specific surfaces so attestation and every later transfer
-    # necessarily resolve the same backend, identity, endpoint, and SSE policy.
+    # Backend and named-remote options override the pinned config at runtime.
+    # The listed backend-generic aliases cover every B2 option whose identity,
+    # endpoint, retention/version, SSE-C, or checksum semantics are attested.
+    # Reject only those global aliases; unrelated tuning knobs remain allowed.
     while IFS='=' read -r variable_name _; do
         case "$variable_name" in
-            RCLONE_B2_*|RCLONE_CONFIG_"${normalized_remote}"_*)
+            RCLONE_CONFIG|\
+            RCLONE_ACCOUNT|RCLONE_KEY|RCLONE_HARD_DELETE|\
+            RCLONE_ENDPOINT|RCLONE_DOWNLOAD_URL|RCLONE_TEST_MODE|\
+            RCLONE_VERSIONS|RCLONE_VERSION_AT|RCLONE_SSE_CUSTOMER_*|\
+            RCLONE_DISABLE_CHECKSUM|\
+            RCLONE_B2_*|RCLONE_CONFIG_"${environment_remote}"_*|\
+            RCLONE_CONFIG_"${normalized_environment_remote}"_*)
                 echo "⚠️  Immutable B2 policy rejected: an rclone environment override changes the effective remote contract." >&2
                 return 1
                 ;;
