@@ -14,6 +14,45 @@ const backupManifestLibrary = path.join(root, 'scripts/lib/backup-manifest.sh');
 const backupScript = path.join(root, 'scripts/backup.sh');
 const restoreOffsiteScript = path.join(root, 'scripts/restore-offsite.sh');
 
+const backendGenericRcloneContractOverrides = [
+  ['ACCOUNT', 'other-account'],
+  ['KEY', 'other-key'],
+  ['HARD_DELETE', 'true'],
+  ['ENDPOINT', 'https://attacker.invalid'],
+  ['DOWNLOAD_URL', 'https://attacker.invalid'],
+  ['TEST_MODE', 'force_cap_exceeded'],
+  ['VERSIONS', 'true'],
+  ['VERSION_AT', '2026-07-01T00:00:00Z'],
+  ['SSE_CUSTOMER_ALGORITHM', 'AES256'],
+  ['SSE_CUSTOMER_KEY', 'other-sse-key'],
+  ['SSE_CUSTOMER_KEY_BASE64', 'fixture'],
+  ['SSE_CUSTOMER_KEY_MD5', 'fixture'],
+  ['DISABLE_CHECKSUM', 'true'],
+];
+
+const rcloneRemoteEnvironmentNames = (remoteName) => [...new Set([
+  remoteName.toUpperCase(),
+  remoteName.toUpperCase().replaceAll('-', '_'),
+])];
+
+const rcloneContractOverrideScenarios = (remoteName) => [
+  { RCLONE_CONFIG: '/tmp/attacker-rclone.conf' },
+  ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+    [`RCLONE_${suffix}`]: value,
+  })),
+  ...rcloneRemoteEnvironmentNames(remoteName).flatMap((environmentRemote) => [
+    { [`RCLONE_CONFIG_${environmentRemote}_TYPE`]: 's3' },
+    ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+      [`RCLONE_CONFIG_${environmentRemote}_${suffix}`]: value,
+    })),
+  ]),
+  { RCLONE_B2_ACCOUNT: 'other-account' },
+  { RCLONE_B2_KEY: 'other-key' },
+  { RCLONE_B2_ENDPOINT: 'https://attacker.invalid' },
+  { RCLONE_B2_SSE_CUSTOMER_KEY: 'other-sse-key' },
+  { RCLONE_B2_DISABLE_CHECKSUM: 'true' },
+];
+
 const fileNamesForSet = (setId) => [
   `db_${setId}.dump`,
   `db_${setId}.dump.gpg`,
@@ -384,6 +423,58 @@ test('configured off-site backup rejects mutable or abbreviated GPG recipient id
       fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
     }
   }
+});
+
+test('configured off-site backup rejects every effective rclone contract override before provider transfer', () => {
+  const fingerprint = 'A'.repeat(40);
+
+  for (const environment of rcloneContractOverrideScenarios('b2-backup')) {
+    const harness = createBackupHarness('neryth-backup-rclone-override-');
+    const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
+    try {
+      installSuccessfulLocalBackupCommands(harness.fakeBinDirectory);
+      installFakeBackupGpg(harness.fakeBinDirectory, fingerprint);
+      writeExecutable(
+        path.join(harness.fakeBinDirectory, 'rclone'),
+        `#!/bin/bash\ntouch "${rcloneMarker}"\nexit 97\n`,
+      );
+
+      const result = spawnSync('bash', [harness.harnessBackupScript], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          ...environment,
+          BACKUP_GPG_RECIPIENT: fingerprint,
+          BACKUP_SIGNING_FINGERPRINT: fingerprint,
+          B2_BUCKET: 'configured-private-bucket',
+          PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+        },
+      });
+
+      assert.equal(result.status, 1, `${JSON.stringify(environment)}\n${result.stdout}\n${result.stderr}`);
+      assert.match(`${result.stdout}${result.stderr}`, /rclone environment override/i);
+      assert.equal(fs.existsSync(rcloneMarker), false, JSON.stringify(environment));
+    } finally {
+      fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+    }
+  }
+});
+
+test('rclone contract guard permits unrelated global tuning knobs', () => {
+  const result = spawnSync(
+    'bash',
+    ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; require_safe_b2_rclone_environment b2-backup'],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        B2_LIFECYCLE_LIBRARY: b2LifecycleLibrary,
+        RCLONE_STATS: '5s',
+      },
+    },
+  );
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
 
 test('provider policy failure keeps one encrypted signed local set and still applies bounded retention', () => {

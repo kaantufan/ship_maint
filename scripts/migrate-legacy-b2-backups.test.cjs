@@ -19,6 +19,45 @@ const realTar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).
 const realPython = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
 const realNode = process.execPath;
 
+const backendGenericRcloneContractOverrides = [
+  ['ACCOUNT', 'other-account'],
+  ['KEY', 'other-key'],
+  ['HARD_DELETE', 'true'],
+  ['ENDPOINT', 'https://attacker.invalid'],
+  ['DOWNLOAD_URL', 'https://attacker.invalid'],
+  ['TEST_MODE', 'force_cap_exceeded'],
+  ['VERSIONS', 'true'],
+  ['VERSION_AT', '2026-07-01T00:00:00Z'],
+  ['SSE_CUSTOMER_ALGORITHM', 'AES256'],
+  ['SSE_CUSTOMER_KEY', 'other-sse-key'],
+  ['SSE_CUSTOMER_KEY_BASE64', 'fixture'],
+  ['SSE_CUSTOMER_KEY_MD5', 'fixture'],
+  ['DISABLE_CHECKSUM', 'true'],
+];
+
+const rcloneRemoteEnvironmentNames = (remoteName) => [...new Set([
+  remoteName.toUpperCase(),
+  remoteName.toUpperCase().replaceAll('-', '_'),
+])];
+
+const rcloneContractOverrideScenarios = (remoteName) => [
+  { RCLONE_CONFIG: '/tmp/attacker-rclone.conf' },
+  ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+    [`RCLONE_${suffix}`]: value,
+  })),
+  ...rcloneRemoteEnvironmentNames(remoteName).flatMap((environmentRemote) => [
+    { [`RCLONE_CONFIG_${environmentRemote}_TYPE`]: 's3' },
+    ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+      [`RCLONE_CONFIG_${environmentRemote}_${suffix}`]: value,
+    })),
+  ]),
+  { RCLONE_B2_ACCOUNT: 'other-account' },
+  { RCLONE_B2_KEY: 'other-key' },
+  { RCLONE_B2_ENDPOINT: 'https://attacker.invalid' },
+  { RCLONE_B2_SSE_CUSTOMER_KEY: 'other-sse-key' },
+  { RCLONE_B2_DISABLE_CHECKSUM: 'true' },
+];
+
 const writeExecutable = (filePath, contents) => fs.writeFileSync(filePath, contents, { mode: 0o755 });
 const remotePath = (harness, relativePath) => path.join(harness.remoteDirectory, relativePath);
 const listMigrationTemp = (harness) => fs.readdirSync(harness.tempParent)
@@ -794,24 +833,17 @@ test('--all is serial and stops at the first malformed candidate set', () => {
   }
 });
 
-test('rejects rclone backend, identity, endpoint, and SSE overrides before any transfer', () => {
-  const overrides = [
-    { RCLONE_CONFIG_FIXTURE_TYPE: 's3' },
-    { RCLONE_CONFIG_FIXTURE_ACCOUNT: 'other-account' },
-    { RCLONE_CONFIG_FIXTURE_KEY: 'other-key' },
-    { RCLONE_CONFIG_FIXTURE_ENDPOINT: 'https://attacker.invalid' },
-    { RCLONE_CONFIG_FIXTURE_SSE_CUSTOMER_ALGORITHM: 'AES256' },
-    { RCLONE_B2_ACCOUNT: 'other-account' },
-    { RCLONE_B2_KEY: 'other-key' },
-    { RCLONE_B2_ENDPOINT: 'https://attacker.invalid' },
-    { RCLONE_B2_SSE_CUSTOMER_KEY: 'other-sse-key' },
-  ];
+test('rejects every effective rclone contract override before any transfer', () => {
+  const remoteName = 'fixture-backup';
 
-  for (const environment of overrides) {
+  for (const environment of rcloneContractOverrideScenarios(remoteName)) {
     const harness = createHarness();
     try {
       addPlaintextPair(harness);
-      const result = runMigration(harness, ['--set', setId], environment);
+      const result = runMigration(harness, ['--set', setId], {
+        ...environment,
+        B2_REMOTE_NAME: remoteName,
+      });
       assert.notEqual(result.status, 0, `${JSON.stringify(environment)}\n${result.stdout}\n${result.stderr}`);
       assert.match(result.stderr, /rclone environment override/i);
       const log = fs.existsSync(harness.rcloneLog) ? fs.readFileSync(harness.rcloneLog, 'utf8') : '';
