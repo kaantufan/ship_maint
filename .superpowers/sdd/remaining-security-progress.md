@@ -1,0 +1,34 @@
+# Remaining security blockers progress
+
+Base production SHA: `023ac8f69f700a558bbd97d68e0f4f4d3ac5d568`
+
+## Checkpoints
+
+- [x] Production/remote/deployed-marker SHA equality verified
+- [x] Root disk usage verified at 25% (18G used, 56G available)
+- [x] GitHub issues #2 and #3 confirmed open
+- [x] Detailed implementation plan written
+- [ ] Backup migration task implemented, reviewed, and focused tests green
+- [ ] AI limiter task implemented, reviewed, and focused tests green
+- [ ] AI privacy boundary task implemented, reviewed, and focused tests green
+- [ ] Backblaze reversible preparation complete
+- [ ] Irreversible Backblaze approval packet accepted
+- [ ] Immutable cutover and legacy migration verified
+- [ ] All task commits integrated with zero unresolved P0/P1/P2 findings
+- [ ] Full quality gates and Conductor CIA audit green
+- [ ] Exact-SHA production deploy and live closure complete
+
+## Safety ledger
+
+- User's dirty worktree: `/Users/kaantufan/Desktop/neryth` — read-only for this workflow.
+- Integration worktree: `/private/tmp/neryth-remaining-security`.
+- No plaintext deletion, hidden-version deletion, Object Lock enablement, lifecycle mutation, or credential revocation without the explicit approval gate.
+- Secrets and decrypted backup contents must never appear in reports, Git history, or tool output.
+
+## Evidence
+
+- Production/server/remote SHA: `023ac8f69f700a558bbd97d68e0f4f4d3ac5d568`.
+- Production disk: 77G total, 18G used, 56G available, 25%.
+- Open provider/migration tracker: GitHub issue #2.
+- Open AI security tracker: GitHub issue #3.
+
