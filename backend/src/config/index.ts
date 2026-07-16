@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { validateAIQueueConfigEnvironment } from './aiConfig';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -105,6 +106,8 @@ export const config = {
 
 // Validate required config
 export function validateConfig(): void {
+    validateAIQueueConfigEnvironment();
+
     if (!config.databaseUrl) {
         throw new Error('DATABASE_URL is required. Set it as an environment variable.');
     }

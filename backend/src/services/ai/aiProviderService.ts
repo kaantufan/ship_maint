@@ -28,89 +28,82 @@ export class AIProviderError extends Error {
     }
 }
 
-/** Rate limit tracking for token usage */
+type QueuedRequestState = 'queued' | 'admitted' | 'timed_out';
+
+interface QueuedRequest {
+    resolve: () => void;
+    reject: (error: AIProviderError) => void;
+    deadlineMs: number;
+    provider: AIProvider;
+    state: QueuedRequestState;
+}
+
+interface DailyTokenReservation {
+    windowId: number;
+    tokens: number;
+    state: 'reserved' | 'committed' | 'released';
+}
+
+/** Rate limit tracking for admission and token usage. */
 interface RateLimitState {
     activeRequests: number;
     requestsThisMinute: number;
     tokensToday: number;
+    reservedTokensToday: number;
+    dayWindowId: number;
     lastMinuteReset: Date;
     lastDayReset: Date;
-    queue: Array<() => void>;
+    queue: QueuedRequest[];
+    wakeTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const rateLimitState: RateLimitState = {
     activeRequests: 0,
     requestsThisMinute: 0,
     tokensToday: 0,
+    reservedTokensToday: 0,
+    dayWindowId: 0,
     lastMinuteReset: new Date(),
     lastDayReset: new Date(),
     queue: [],
+    wakeTimer: null,
 };
+
+const MINUTE_WINDOW_MS = 60000;
+const DAY_WINDOW_MS = 86400000;
 
 /**
  * Reset rate limit counters if needed based on time windows.
  */
-function resetRateLimitsIfNeeded(): void {
-    const now = new Date();
+function resetRateLimitsIfNeeded(nowMs: number = Date.now()): void {
     // Reset minute counter
-    const minuteDiff = now.getTime() - rateLimitState.lastMinuteReset.getTime();
-    if (minuteDiff >= 60000) {
+    const minuteDiff = nowMs - rateLimitState.lastMinuteReset.getTime();
+    if (minuteDiff >= MINUTE_WINDOW_MS) {
         rateLimitState.requestsThisMinute = 0;
-        rateLimitState.lastMinuteReset = now;
+        rateLimitState.lastMinuteReset = new Date(nowMs);
     }
 
     // Reset day counter
-    const dayDiff = now.getTime() - rateLimitState.lastDayReset.getTime();
-    if (dayDiff >= 86400000) {
+    const dayDiff = nowMs - rateLimitState.lastDayReset.getTime();
+    if (dayDiff >= DAY_WINDOW_MS) {
         rateLimitState.tokensToday = 0;
-        rateLimitState.lastDayReset = now;
+        rateLimitState.reservedTokensToday = 0;
+        rateLimitState.dayWindowId += 1;
+        rateLimitState.lastDayReset = new Date(nowMs);
     }
 }
 
-/**
- * Acquire rate limit slot with queuing.
- */
-async function acquireRateLimitSlot(): Promise<void> {
-    const config = getAIConfig();
-
+function reserveDailyTokenBudget(
+    tokenEstimate: number,
+    config: ReturnType<typeof getAIConfig>
+): DailyTokenReservation | null {
     resetRateLimitsIfNeeded();
+    if (tokenEstimate <= 0) return null;
 
-    // Check if we're at capacity
-    if (rateLimitState.activeRequests >= config.rateLimit.maxConcurrent ||
-        rateLimitState.requestsThisMinute >= config.rateLimit.maxRequestsPerMinute) {
-        // Queue this request
-        await new Promise<void>(resolve => {
-            rateLimitState.queue.push(resolve);
-        });
-        // Recursively check again after being dequeued
-        return acquireRateLimitSlot();
-    }
-
-    rateLimitState.activeRequests++;
-    rateLimitState.requestsThisMinute++;
-}
-
-/**
- * Release rate limit slot and process queue.
- */
-function releaseRateLimitSlot(): void {
-    rateLimitState.activeRequests--;
-
-    // Process queued requests
-    if (rateLimitState.queue.length > 0) {
-        const next = rateLimitState.queue.shift();
-        if (next) next();
-    }
-}
-
-/**
- * Execute a function with rate limiting.
- */
-export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: number): Promise<T> {
-    const config = getAIConfig();
-
-    // Check daily token budget
-    if (estimatedTokens && rateLimitState.tokensToday + estimatedTokens > config.rateLimit.tokenBudgetPerDay) {
+    const projectedUsage = rateLimitState.tokensToday +
+        rateLimitState.reservedTokensToday +
+        tokenEstimate;
+    if (projectedUsage > config.rateLimit.tokenBudgetPerDay) {
         throw new AIProviderError(
             'Daily token budget exceeded',
             config.provider,
@@ -118,17 +111,222 @@ export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: n
         );
     }
 
-    await acquireRateLimitSlot();
+    rateLimitState.reservedTokensToday += tokenEstimate;
+    return {
+        windowId: rateLimitState.dayWindowId,
+        tokens: tokenEstimate,
+        state: 'reserved',
+    };
+}
+
+function releaseDailyTokenReservation(reservation: DailyTokenReservation | null): void {
+    if (!reservation || reservation.state !== 'reserved') return;
+
+    resetRateLimitsIfNeeded();
+    if (reservation.windowId === rateLimitState.dayWindowId) {
+        rateLimitState.reservedTokensToday = Math.max(
+            0,
+            rateLimitState.reservedTokensToday - reservation.tokens
+        );
+    }
+    reservation.state = 'released';
+}
+
+function commitDailyTokenReservation(reservation: DailyTokenReservation | null): void {
+    if (!reservation || reservation.state !== 'reserved') return;
+
+    resetRateLimitsIfNeeded();
+    if (reservation.windowId === rateLimitState.dayWindowId) {
+        rateLimitState.reservedTokensToday = Math.max(
+            0,
+            rateLimitState.reservedTokensToday - reservation.tokens
+        );
+        rateLimitState.tokensToday += reservation.tokens;
+    }
+    reservation.state = 'committed';
+}
+
+function hasAdmissionCapacity(config: ReturnType<typeof getAIConfig>): boolean {
+    return rateLimitState.activeRequests < config.rateLimit.maxConcurrent &&
+        rateLimitState.requestsThisMinute < config.rateLimit.maxRequestsPerMinute;
+}
+
+function reserveAdmissionSlot(): void {
+    rateLimitState.activeRequests += 1;
+    rateLimitState.requestsThisMinute += 1;
+}
+
+function clearWakeTimer(): void {
+    if (rateLimitState.wakeTimer) {
+        clearTimeout(rateLimitState.wakeTimer);
+        rateLimitState.wakeTimer = null;
+    }
+}
+
+function expireQueuedRequests(nowMs: number): void {
+    for (let index = 0; index < rateLimitState.queue.length;) {
+        const waiter = rateLimitState.queue[index];
+        if (waiter.state !== 'queued') {
+            rateLimitState.queue.splice(index, 1);
+            continue;
+        }
+        if (waiter.deadlineMs > nowMs) {
+            index += 1;
+            continue;
+        }
+
+        rateLimitState.queue.splice(index, 1);
+        waiter.state = 'timed_out';
+        waiter.reject(new AIProviderError(
+            'AI provider queue wait timed out',
+            waiter.provider,
+            ErrorCode.RATE_LIMITED
+        ));
+    }
+}
+
+function scheduleNextWake(nowMs: number): void {
+    clearWakeTimer();
+    if (rateLimitState.queue.length === 0) return;
+
+    const config = getAIConfig();
+    let nextWakeMs = rateLimitState.queue[0].deadlineMs;
+    for (let index = 1; index < rateLimitState.queue.length; index += 1) {
+        nextWakeMs = Math.min(nextWakeMs, rateLimitState.queue[index].deadlineMs);
+    }
+
+    if (rateLimitState.requestsThisMinute >= config.rateLimit.maxRequestsPerMinute) {
+        nextWakeMs = Math.min(
+            nextWakeMs,
+            rateLimitState.lastMinuteReset.getTime() + MINUTE_WINDOW_MS
+        );
+    }
+
+    rateLimitState.wakeTimer = setTimeout(() => {
+        rateLimitState.wakeTimer = null;
+        runAdmissionScheduler();
+    }, Math.max(1, nextWakeMs - nowMs));
+    rateLimitState.wakeTimer.unref();
+}
+
+/**
+ * The single queue wake-up scheduler. Releases call it synchronously and the
+ * timer calls it for queue deadlines or minute-window rollover.
+ */
+function runAdmissionScheduler(): void {
+    clearWakeTimer();
+    const nowMs = Date.now();
+    const config = getAIConfig();
+
+    resetRateLimitsIfNeeded(nowMs);
+    expireQueuedRequests(nowMs);
+
+    while (rateLimitState.queue.length > 0 && hasAdmissionCapacity(config)) {
+        const waiter = rateLimitState.queue.shift();
+        if (!waiter || waiter.state !== 'queued') continue;
+
+        waiter.state = 'admitted';
+        reserveAdmissionSlot();
+        waiter.resolve();
+    }
+
+    scheduleNextWake(nowMs);
+}
+
+/** Acquire one rate-limit slot or join the bounded FIFO queue. */
+function acquireRateLimitSlot(): Promise<void> {
+    const config = getAIConfig();
+
+    runAdmissionScheduler();
+
+    // Never bypass existing waiters, even if capacity became available between
+    // scheduler runs.
+    if (rateLimitState.queue.length === 0 && hasAdmissionCapacity(config)) {
+        reserveAdmissionSlot();
+        return Promise.resolve();
+    }
+
+    if (rateLimitState.queue.length >= config.rateLimit.maxQueuedRequests) {
+        throw new AIProviderError(
+            'AI provider request queue is full',
+            config.provider,
+            ErrorCode.RATE_LIMITED
+        );
+    }
+
+    return new Promise<void>((resolve, reject) => {
+        rateLimitState.queue.push({
+            resolve,
+            reject,
+            deadlineMs: Date.now() + config.rateLimit.maxQueueWaitMs,
+            provider: config.provider,
+            state: 'queued',
+        });
+        runAdmissionScheduler();
+    });
+}
+
+/**
+ * Release rate limit slot and process queue.
+ */
+function releaseRateLimitSlot(): void {
+    if (rateLimitState.activeRequests > 0) {
+        rateLimitState.activeRequests -= 1;
+    }
+    runAdmissionScheduler();
+}
+
+/**
+ * Execute a function with rate limiting.
+ */
+export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: number): Promise<T> {
+    const config = getAIConfig();
+    const tokenEstimate = estimatedTokens && estimatedTokens > 0 ? estimatedTokens : 0;
+    const tokenReservation = reserveDailyTokenBudget(tokenEstimate, config);
+    let slotAcquired = false;
 
     try {
+        // Queue overflow throws synchronously so its token reservation is released
+        // before another request can observe transient reserved capacity.
+        const admission = acquireRateLimitSlot();
+        await admission;
+        slotAcquired = true;
+
         const result = await fn();
-        if (estimatedTokens) {
-            rateLimitState.tokensToday += estimatedTokens;
-        }
+        commitDailyTokenReservation(tokenReservation);
         return result;
+    } catch (error) {
+        releaseDailyTokenReservation(tokenReservation);
+        throw error;
     } finally {
-        releaseRateLimitSlot();
+        if (slotAcquired) {
+            releaseRateLimitSlot();
+        }
     }
+}
+
+/** Reset module state between deterministic unit tests. */
+export function resetRateLimitStateForTesting(): void {
+    clearWakeTimer();
+    const pendingWaiters = rateLimitState.queue.splice(0);
+    for (const waiter of pendingWaiters) {
+        if (waiter.state !== 'queued') continue;
+        waiter.state = 'timed_out';
+        waiter.reject(new AIProviderError(
+            'AI provider rate limit state reset',
+            waiter.provider,
+            ErrorCode.RATE_LIMITED
+        ));
+    }
+
+    const now = new Date();
+    rateLimitState.activeRequests = 0;
+    rateLimitState.requestsThisMinute = 0;
+    rateLimitState.tokensToday = 0;
+    rateLimitState.reservedTokensToday = 0;
+    rateLimitState.dayWindowId += 1;
+    rateLimitState.lastMinuteReset = now;
+    rateLimitState.lastDayReset = now;
 }
 
 /**
@@ -282,9 +480,11 @@ export function getRateLimitStatus(): {
         maxConcurrent: number;
         maxRequestsPerMinute: number;
         tokenBudgetPerDay: number;
+        maxQueuedRequests: number;
+        maxQueueWaitMs: number;
     };
 } {
-    resetRateLimitsIfNeeded();
+    runAdmissionScheduler();
     const config = getAIConfig();
 
     return {
@@ -296,6 +496,8 @@ export function getRateLimitStatus(): {
             maxConcurrent: config.rateLimit.maxConcurrent,
             maxRequestsPerMinute: config.rateLimit.maxRequestsPerMinute,
             tokenBudgetPerDay: config.rateLimit.tokenBudgetPerDay,
+            maxQueuedRequests: config.rateLimit.maxQueuedRequests,
+            maxQueueWaitMs: config.rateLimit.maxQueueWaitMs,
         },
     };
 }
