@@ -90,7 +90,10 @@
         path /urun.html /cozumler.html /fiyatlandirma.html /kaynaklar.html /hakkimizda.html /iletisim.html
     }
     handle @landing_html {
-        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        # Prevent Cloudflare from rewriting static HTML with email-decoder or
+        # JavaScript-detection runtime. The landing CSP intentionally permits
+        # only authored, self-hosted code.
+        header Cache-Control "no-store, no-cache, must-revalidate, no-transform, max-age=0"
         header CDN-Cache-Control "no-store"
         file_server
     }

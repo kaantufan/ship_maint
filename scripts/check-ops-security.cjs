@@ -357,12 +357,22 @@ requireMatch(deploy.includes('wait_for_health "Rollback" 12 false'), 'Rollback h
 requireMatch(monitor.includes('LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"'), 'Health monitor must probe the apex landing host');
 requireMatch(monitor.includes('check_landing()'), 'Health monitor must validate the public landing');
 requireMatch(monitor.includes('expected_lang'), 'Health monitor must validate the visible TR/EN locale');
+requireMatch(
+  monitor.includes('/cdn-cgi/(scripts|challenge-platform)/|__CF[$]cv[$]params') &&
+    monitor.includes('html_cache_lc" != *no-transform*'),
+  'Health monitor must reject Cloudflare HTML runtime injection and require no-transform',
+);
 requireMatch(monitor.includes('/__neryth_monitor_unknown__/'), 'Health monitor must validate a real unknown-path 404');
 requireMatch(monitor.includes('max-age=31536000') && monitor.includes('immutable'), 'Health monitor must validate immutable landing asset caching');
 requireMatch(monitor.includes('image/') && monitor.includes('font/'), 'Health monitor must accept immutable landing image and font assets');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false false'), 'Rollback health must disable both landing and service-worker checks');
 
 const caddy = read('Caddyfile');
+const landingHtmlHandler = caddy.slice(caddy.indexOf('handle @landing_html {'), caddy.indexOf('@landing_meta path'));
+requireMatch(
+  landingHtmlHandler.includes('header Cache-Control "no-store, no-cache, must-revalidate, no-transform, max-age=0"'),
+  'Landing HTML must prevent Cloudflare email and JavaScript-detection rewriting with no-transform',
+);
 const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
 requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
 requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');

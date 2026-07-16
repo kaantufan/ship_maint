@@ -106,6 +106,9 @@ check_landing() {
     local status
     local content_type
     local expected_lang
+    local html_header_response
+    local html_cache_control
+    local html_cache_lc
     local asset_path=""
     local asset_response
     local asset_headers
@@ -135,6 +138,18 @@ check_landing() {
         fi
         if ! grep -Fq "$expected_lang" <<<"$body" || ! grep -Fq 'class="nav"' <<<"$body"; then
             log "❌ Landing ${locale}: FAILED (locale or navigation marker missing)"
+            return 1
+        fi
+        if grep -Eq '/cdn-cgi/(scripts|challenge-platform)/|__CF[$]cv[$]params' <<<"$body"; then
+            log "❌ Landing ${locale}: Cloudflare injected unauthored runtime into HTML"
+            return 1
+        fi
+        html_header_response=$(curl --silent --show-error --dump-header - --output /dev/null \
+            --max-time 10 "$url" 2>/dev/null || true)
+        html_cache_control=$(grep -i '^cache-control:' <<<"$html_header_response" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
+        html_cache_lc=$(tr '[:upper:]' '[:lower:]' <<<"$html_cache_control")
+        if [[ "$html_cache_lc" != *no-store* || "$html_cache_lc" != *no-transform* ]]; then
+            log "❌ Landing ${locale}: transformation-safe cache policy missing (Cache-Control=${html_cache_control:-missing})"
             return 1
         fi
         if [ "$locale" = "tr" ]; then
@@ -183,7 +198,7 @@ check_landing() {
         fi
     done
 
-    log "✅ Landing TR/EN, immutable asset, and HOLD/unknown 404 checks: OK"
+    log "✅ Landing TR/EN, no-transform HTML, immutable asset, and HOLD/unknown 404 checks: OK"
     return 0
 }
 
