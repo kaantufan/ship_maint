@@ -242,7 +242,10 @@ describe('authenticate middleware', () => {
         await authenticate(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.error).toContain('does not match');
+        expect(res.body.error).toMatchObject({
+            code: 'TENANT_TOKEN_MISMATCH',
+            message: expect.stringContaining('does not match'),
+        });
     });
 
     it('returns 401 for expired token', async () => {
