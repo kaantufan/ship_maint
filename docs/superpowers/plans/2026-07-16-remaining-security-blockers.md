@@ -244,7 +244,7 @@ Expected: clean tree, no conflict artifacts, all changes traceable to plan tasks
 - [ ] Frontend: build, full Vitest suite, ESLint.
 - [ ] Root: strict i18n parity, i18n leak, raw SQL, upsert, API contract, landing release suite, and canonical Playwright E2E.
 - [ ] Ops: backup/manifest/migration tests, `bash -n`, ShellCheck where available, gitleaks, and secret grep on the complete diff.
-- [ ] Run the `source-command-conductor-sec` skill with `force=true`, write its CIA report under `reports/conductor/sec_auditor_cia/`, and require zero unresolved P0/P1/P2 findings.
+- [ ] Run the `source-command-conductor-sec` skill with `force=true`, write its CIA report under `reports/conductor/sec/`, and require zero unresolved P0/P1/P2 findings.
 - [ ] Run one final independent broad review against OWASP API 2023, OWASP LLM risks, multi-tenant/facility isolation, availability, and backup recovery.
 
 **Commands:**
