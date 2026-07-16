@@ -1216,6 +1216,34 @@ describe('Admin Routes', () => {
             );
         });
 
+        it('does not set a shadow cookie when the mandatory audit write fails', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Acme Corp', subdomain: 'acme' });
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'tenant-admin-1',
+                email: 'admin@acme.com',
+                name: 'Acme Admin',
+                role: 'ADMIN',
+                companyId: 't-1',
+                isActive: true,
+                rank: null,
+            });
+            mockPrisma.godAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+
+            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const res = createMockRes() as any;
+            res.cookie = vi.fn();
+            res.clearCookie = vi.fn();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({ success: false, error: 'Impersonation failed' });
+            expect(res.cookie).not.toHaveBeenCalled();
+            expect(res.clearCookie).not.toHaveBeenCalled();
+        });
+
         it('fails closed before setting a cookie when production APP_URL is insecure', async () => {
             Object.assign(mockConfig, {
                 nodeEnv: 'production',

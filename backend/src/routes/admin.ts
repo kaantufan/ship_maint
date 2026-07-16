@@ -661,7 +661,6 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
             config.jwtSecret,
             userAccessTokenSignOptions('15m')
         );
-        setImpersonationAuthCookie(res, token, req.hostname);
 
         // Log to GodAuditLog (NOT AdminAuditLog — invisible to tenants)
         await prisma.godAuditLog.create({
@@ -680,6 +679,10 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
                 }
             }
         });
+
+        // A shadow session must never exist without its mandatory platform
+        // audit record. Attach the cookie only after the audit write commits.
+        setImpersonationAuthCookie(res, token, req.hostname);
 
         res.json({
             success: true,
