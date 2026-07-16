@@ -14,7 +14,8 @@ const backupManifestLibrary = path.join(root, 'scripts/lib/backup-manifest.sh');
 const backupScript = path.join(root, 'scripts/backup.sh');
 const restoreOffsiteScript = path.join(root, 'scripts/restore-offsite.sh');
 
-const backendGenericRcloneContractOverrides = [
+const policyRelevantB2RcloneContractOverrides = [
+  ['TYPE', 's3'],
   ['ACCOUNT', 'other-account'],
   ['KEY', 'other-key'],
   ['HARD_DELETE', 'true'],
@@ -23,11 +24,77 @@ const backendGenericRcloneContractOverrides = [
   ['TEST_MODE', 'force_cap_exceeded'],
   ['VERSIONS', 'true'],
   ['VERSION_AT', '2026-07-01T00:00:00Z'],
+  ['LIFECYCLE', '1'],
   ['SSE_CUSTOMER_ALGORITHM', 'AES256'],
   ['SSE_CUSTOMER_KEY', 'other-sse-key'],
   ['SSE_CUSTOMER_KEY_BASE64', 'fixture'],
   ['SSE_CUSTOMER_KEY_MD5', 'fixture'],
   ['DISABLE_CHECKSUM', 'true'],
+  ['ENCODING', 'Slash,Del,Ctl,InvalidUtf8,Dot'],
+];
+
+const policyRelevantGlobalRcloneContractOverrides = [
+  ['DRY_RUN', 'true'],
+  ['NO_CHECK_DEST', 'true'],
+  ['NO_CHECK_CERTIFICATE', 'true'],
+  ['IGNORE_EXISTING', 'true'],
+  ['IGNORE_CHECKSUM', 'true'],
+  ['IGNORE_SIZE', 'true'],
+  ['SIZE_ONLY', 'true'],
+  ['FILTER', '- **'],
+  ['FILTER_FROM', '/tmp/other-filter'],
+  ['INCLUDE', '*.gpg'],
+  ['INCLUDE_FROM', '/tmp/other-include'],
+  ['EXCLUDE', '*'],
+  ['EXCLUDE_FROM', '/tmp/other-exclude'],
+  ['EXCLUDE_IF_PRESENT', '.skip-backup'],
+  ['FILES_FROM', '/tmp/other-files'],
+  ['FILES_FROM_RAW', '/tmp/other-raw-files'],
+  ['DELETE_EXCLUDED', 'true'],
+  ['MIN_SIZE', '1G'],
+  ['MAX_SIZE', '1B'],
+  ['MIN_AGE', '1d'],
+  ['MAX_AGE', '1s'],
+  ['HASH_FILTER', '1/2'],
+  ['MAX_DEPTH', '0'],
+  ['METADATA_INCLUDE', 'x-test=*'],
+  ['METADATA_INCLUDE_FROM', '/tmp/other-metadata-include'],
+  ['METADATA_EXCLUDE', '*'],
+  ['METADATA_EXCLUDE_FROM', '/tmp/other-metadata-exclude'],
+  ['METADATA_FILTER', '- **'],
+  ['METADATA_FILTER_FROM', '/tmp/other-metadata-filter'],
+  ['COMPARE_DEST', 'b2-backup:other'],
+  ['COPY_DEST', 'b2-backup:other'],
+  ['BACKUP_DIR', 'b2-backup:other'],
+  ['SUFFIX', '.other'],
+  ['SUFFIX_KEEP_EXTENSION', 'true'],
+  ['UPDATE', 'true'],
+  ['NO_UPDATE_MODTIME', 'true'],
+  ['NO_UPDATE_DIR_MODTIME', 'true'],
+  ['NO_TRAVERSE', 'true'],
+  ['IMMUTABLE', 'false'],
+  ['INPLACE', 'true'],
+  ['INTERACTIVE', 'true'],
+  ['OFFLINE', 'true'],
+  ['IGNORE_TIMES', 'true'],
+  ['FIX_CASE', 'true'],
+  ['NAME_TRANSFORM', 'prefix=other'],
+  ['NO_UNICODE_NORMALIZATION', 'true'],
+  ['REFRESH_TIMES', 'true'],
+  ['DISABLE', 'copy'],
+  ['DUMP', 'auth'],
+  ['DUMP_AUTH', 'true'],
+  ['DUMP_HEADERS', 'true'],
+  ['DUMP_BODIES', 'true'],
+  ['DUMP_REQUESTS', 'true'],
+  ['DUMP_RESPONSES', 'true'],
+  ['CA_CERT', '/tmp/other-ca.pem'],
+  ['CLIENT_CERT', '/tmp/other-client.pem'],
+  ['CLIENT_KEY', '/tmp/other-client.key'],
+  ['CLIENT_PASS', 'other-client-pass'],
+  ['HEADER', 'Authorization: other'],
+  ['HEADER_UPLOAD', 'X-Backup-Test: other'],
+  ['HEADER_DOWNLOAD', 'X-Backup-Test: other'],
 ];
 
 const rcloneRemoteEnvironmentNames = (remoteName) => [...new Set([
@@ -37,20 +104,36 @@ const rcloneRemoteEnvironmentNames = (remoteName) => [...new Set([
 
 const rcloneContractOverrideScenarios = (remoteName) => [
   { RCLONE_CONFIG: '/tmp/attacker-rclone.conf' },
-  ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+  ...policyRelevantGlobalRcloneContractOverrides.map(([suffix, value]) => ({
     [`RCLONE_${suffix}`]: value,
   })),
+  ...policyRelevantB2RcloneContractOverrides.map(([suffix, value]) => ({
+    [`RCLONE_${suffix}`]: value,
+  })),
+  ...policyRelevantB2RcloneContractOverrides.map(([suffix, value]) => ({
+    [`RCLONE_B2_${suffix}`]: value,
+  })),
   ...rcloneRemoteEnvironmentNames(remoteName).flatMap((environmentRemote) => [
-    { [`RCLONE_CONFIG_${environmentRemote}_TYPE`]: 's3' },
-    ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+    ...policyRelevantB2RcloneContractOverrides.map(([suffix, value]) => ({
       [`RCLONE_CONFIG_${environmentRemote}_${suffix}`]: value,
     })),
+    { [`RCLONE_CONFIG_${environmentRemote}_GLOBAL_DRY_RUN`]: 'true' },
+    { [`RCLONE_CONFIG_${environmentRemote}_OVERRIDE_NO_CHECK_CERTIFICATE`]: 'true' },
+    { [`RCLONE_CONFIG_${environmentRemote}_GLOBAL_B2_ENCODING`]: 'Slash,Del,Ctl,InvalidUtf8,Dot' },
   ]),
-  { RCLONE_B2_ACCOUNT: 'other-account' },
-  { RCLONE_B2_KEY: 'other-key' },
-  { RCLONE_B2_ENDPOINT: 'https://attacker.invalid' },
-  { RCLONE_B2_SSE_CUSTOMER_KEY: 'other-sse-key' },
-  { RCLONE_B2_DISABLE_CHECKSUM: 'true' },
+];
+
+const unrelatedRcloneTuningScenarios = (remoteName) => [
+  { RCLONE_STATS: '5s' },
+  { RCLONE_BWLIMIT: '10M' },
+  { RCLONE_TRANSFERS: '8' },
+  { RCLONE_CHECKERS: '8' },
+  { RCLONE_B2_CHUNK_SIZE: '128M' },
+  { RCLONE_B2_UPLOAD_CONCURRENCY: '8' },
+  ...rcloneRemoteEnvironmentNames(remoteName).flatMap((environmentRemote) => [
+    { [`RCLONE_CONFIG_${environmentRemote}_CHUNK_SIZE`]: '128M' },
+    { [`RCLONE_CONFIG_${environmentRemote}_UPLOAD_CONCURRENCY`]: '8' },
+  ]),
 ];
 
 const fileNamesForSet = (setId) => [
@@ -460,21 +543,58 @@ test('configured off-site backup rejects every effective rclone contract overrid
   }
 });
 
-test('rclone contract guard permits unrelated global tuning knobs', () => {
-  const result = spawnSync(
-    'bash',
-    ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; require_safe_b2_rclone_environment b2-backup'],
-    {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        B2_LIFECYCLE_LIBRARY: b2LifecycleLibrary,
-        RCLONE_STATS: '5s',
+test('rclone contract guard permits unrelated global, B2, and named-remote tuning knobs', () => {
+  for (const environment of unrelatedRcloneTuningScenarios('b2-backup')) {
+    const result = spawnSync(
+      'bash',
+      ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; require_safe_b2_rclone_environment b2-backup'],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          ...environment,
+          B2_LIFECYCLE_LIBRARY: b2LifecycleLibrary,
+        },
       },
-    },
-  );
+    );
 
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(result.status, 0, `${JSON.stringify(environment)}\n${result.stdout}\n${result.stderr}`);
+  }
+});
+
+test('configured off-site backup permits unrelated rclone tuning before provider inspection', () => {
+  const fingerprint = 'A'.repeat(40);
+
+  for (const environment of unrelatedRcloneTuningScenarios('b2-backup')) {
+    const harness = createBackupHarness('neryth-backup-rclone-tuning-');
+    const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
+    try {
+      installSuccessfulLocalBackupCommands(harness.fakeBinDirectory);
+      installFakeBackupGpg(harness.fakeBinDirectory, fingerprint);
+      writeExecutable(
+        path.join(harness.fakeBinDirectory, 'rclone'),
+        `#!/bin/bash\ntouch "${rcloneMarker}"\nexit 97\n`,
+      );
+
+      const result = spawnSync('bash', [harness.harnessBackupScript], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          ...environment,
+          BACKUP_GPG_RECIPIENT: fingerprint,
+          BACKUP_SIGNING_FINGERPRINT: fingerprint,
+          B2_BUCKET: 'configured-private-bucket',
+          PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+        },
+      });
+
+      assert.equal(result.status, 1, `${JSON.stringify(environment)}\n${result.stdout}\n${result.stderr}`);
+      assert.equal(fs.existsSync(rcloneMarker), true, JSON.stringify(environment));
+      assert.doesNotMatch(`${result.stdout}${result.stderr}`, /rclone environment override/i);
+    } finally {
+      fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+    }
+  }
 });
 
 test('provider policy failure keeps one encrypted signed local set and still applies bounded retention', () => {
@@ -684,6 +804,28 @@ printf '200'
     const hardDeleteOverride = runVerification({ extraEnvironment: { RCLONE_B2_HARD_DELETE: 'true' } });
     assert.equal(hardDeleteOverride.status, 1);
     assert.match(`${hardDeleteOverride.stdout}${hardDeleteOverride.stderr}`, /environment override/);
+
+    for (const unsafeConfigLine of [
+      'lifecycle = 1',
+      'encoding = Slash,Del,Ctl,InvalidUtf8,Dot',
+      'global.dry_run = true',
+      'override.no_check_certificate = true',
+      'global.b2_encoding = Slash,Del,Ctl,InvalidUtf8,Dot',
+    ]) {
+      const unsafeConfig = runVerification({
+        config: validConfig.replace('hard_delete = false\n', `hard_delete = false\n${unsafeConfigLine}\n`),
+      });
+      assert.equal(unsafeConfig.status, 1, unsafeConfigLine);
+      assert.match(unsafeConfig.stdout, /encoding, or global overrides are forbidden/);
+    }
+
+    const explicitDefaultEncoding = runVerification({
+      config: validConfig.replace(
+        'hard_delete = false\n',
+        'hard_delete = false\nlifecycle = 0\nencoding = Slash,BackSlash,Del,Ctl,InvalidUtf8,Dot\n',
+      ),
+    });
+    assert.equal(explicitDefaultEncoding.status, 0, explicitDefaultEncoding.stderr);
   } finally {
     fs.rmSync(fixtureDirectory, { force: true, recursive: true });
   }
