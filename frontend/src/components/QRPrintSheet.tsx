@@ -74,6 +74,16 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
         let printWindow: Window | null = null;
 
         try {
+            // Open synchronously while the click still carries user activation.
+            // Safari and strict popup policies may reject a window opened after
+            // the dynamic import and QR generation promises have settled.
+            printWindow = window.open('about:blank', '_blank', 'width=800,height=1000');
+            if (!printWindow) {
+                toast.error(i18t('qrPrint.popupBlocked'));
+                return;
+            }
+            printWindow.opener = null;
+
             // run-8c — jsdelivr CDN script is blocked by prod CSP (Caddyfile script-src
             // 'self' ...). Generate QR data URLs client-side with the bundled `qrcode`
             // package instead and embed them as <img> (CSP img-src 'self' data: blob:).
@@ -81,13 +91,6 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
             const dataUrls = await Promise.all(
                 printLabels.map((l: any) => QRCode.toDataURL(l.scanUrl, { width: 160, margin: 1 }))
             );
-
-            printWindow = window.open('about:blank', '_blank', 'width=800,height=1000');
-            if (!printWindow) {
-                toast.error(i18t('qrPrint.popupBlocked'));
-                return;
-            }
-            printWindow.opener = null;
 
             const images = renderQrPrintSheetDocument(printWindow.document, {
                 title: i18t('qrPrint.title'),
