@@ -66,12 +66,19 @@ esac
 };
 
 const installFakeBackupGpg = (fakeBinDirectory, fingerprint = 'A'.repeat(40)) => {
+  const encryptionSubkeyFingerprint = 'D'.repeat(40);
   writeExecutable(path.join(fakeBinDirectory, 'gpg'), `#!/bin/bash
 set -euo pipefail
 case " $* " in
   *" --with-colons "*" --list-secret-keys "*)
     printf 'sec:u:2048:1:0000000000000000:0:0:::::::\\n'
     printf 'fpr:::::::::${fingerprint}:\\n'
+    ;;
+  *" --with-colons "*" --list-keys "*)
+    printf 'pub:u:2048:1:0000000000000000:0:0:::::c::::\\n'
+    printf 'fpr:::::::::${fingerprint}:\\n'
+    printf 'sub:u:2048:1:1111111111111111:0:0:::::e::::\\n'
+    printf 'fpr:::::::::${encryptionSubkeyFingerprint}:\\n'
     ;;
   *" --list-secret-keys "*|*" --list-keys "*)
     exit 0
@@ -585,7 +592,7 @@ printf '200'
 
     const hardDeleteOverride = runVerification({ extraEnvironment: { RCLONE_B2_HARD_DELETE: 'true' } });
     assert.equal(hardDeleteOverride.status, 1);
-    assert.match(hardDeleteOverride.stdout, /environment override/);
+    assert.match(`${hardDeleteOverride.stdout}${hardDeleteOverride.stderr}`, /environment override/);
   } finally {
     fs.rmSync(fixtureDirectory, { force: true, recursive: true });
   }

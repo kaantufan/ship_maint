@@ -83,6 +83,87 @@ _backup_manifest_require_fingerprint() {
     }
 }
 
+# Resolve one exact usable encryption subkey under the configured primary. The
+# optional second argument pins a specific encryption subkey when more than one
+# usable subkey exists. Output is: PRIMARY_FINGERPRINT<TAB>ENCRYPTION_FINGERPRINT.
+resolve_backup_encryption_recipient() {
+    local configured_fingerprint="${1:-}"
+    local explicit_subkey_fingerprint="${2:-}"
+    local normalized_configured normalized_explicit key_listing resolution
+
+    [[ "$configured_fingerprint" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]] || {
+        echo "BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint." >&2
+        return 1
+    }
+    if [ -n "$explicit_subkey_fingerprint" ] \
+        && [[ ! "$explicit_subkey_fingerprint" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+        echo "BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT must be a pinned full GPG fingerprint." >&2
+        return 1
+    fi
+    normalized_configured=$(printf '%s' "$configured_fingerprint" | tr '[:lower:]' '[:upper:]')
+    normalized_explicit=$(printf '%s' "$explicit_subkey_fingerprint" | tr '[:lower:]' '[:upper:]')
+    key_listing=$(gpg --batch --with-colons --fixed-list-mode --fingerprint \
+        --list-options no-show-unusable-subkeys --list-keys "$normalized_configured" 2>/dev/null) || {
+        echo "BACKUP_GPG_RECIPIENT does not resolve to an installed public key." >&2
+        return 1
+    }
+
+    resolution=$(awk -F: -v configured="$normalized_configured" -v explicit="$normalized_explicit" '
+        function usable(caps) { return caps ~ /[eE]/ && caps !~ /D/ }
+        $1 == "pub" { kind = "pub"; caps = $12; next }
+        $1 == "sub" { kind = "sub"; caps = $12; next }
+        $1 == "fpr" && kind == "pub" {
+            primary = toupper($10)
+            kind = ""
+            next
+        }
+        $1 == "fpr" && kind == "sub" {
+            fingerprint = toupper($10)
+            sub_count += 1
+            sub_fingerprint[sub_count] = fingerprint
+            sub_caps[sub_count] = caps
+            kind = ""
+            next
+        }
+        END {
+            if (primary == "") exit 1
+            configured_is_primary = configured == primary
+            configured_is_sub = 0
+            for (i = 1; i <= sub_count; i += 1) {
+                if (sub_fingerprint[i] == configured) configured_is_sub = 1
+            }
+            if (!configured_is_primary && !configured_is_sub) exit 1
+
+            selected = ""
+            if (explicit != "") {
+                for (i = 1; i <= sub_count; i += 1) {
+                    if (sub_fingerprint[i] == explicit && usable(sub_caps[i])) selected = explicit
+                }
+            } else if (configured_is_sub) {
+                for (i = 1; i <= sub_count; i += 1) {
+                    if (sub_fingerprint[i] == configured && usable(sub_caps[i])) selected = configured
+                }
+            } else {
+                usable_subkeys = 0
+                for (i = 1; i <= sub_count; i += 1) {
+                    if (usable(sub_caps[i])) {
+                        usable_subkeys += 1
+                        selected = sub_fingerprint[i]
+                    }
+                }
+                if (usable_subkeys > 1) selected = ""
+            }
+            if (selected == "") exit 1
+            print primary "\t" selected
+        }
+    ' <<< "$key_listing") || {
+        echo "BACKUP_GPG_RECIPIENT must resolve to one usable encryption subkey; set an explicit encryption subkey fingerprint when ambiguous." >&2
+        return 1
+    }
+    unset key_listing
+    printf '%s\n' "$resolution"
+}
+
 _backup_manifest_write_canonical() {
     local set_id="$1"
     local database_ciphertext="$2"

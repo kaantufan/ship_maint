@@ -47,6 +47,7 @@ GPG_DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.gpg.tmp"
 GPG_UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.gpg.tmp"
 MANIFEST_TEMP="${BACKUP_DIR}/.backup_${BACKUP_SET_ID}_$$.manifest.json.tmp"
 MANIFEST_SIGNATURE_TEMP="${BACKUP_DIR}/.backup_${BACKUP_SET_ID}_$$.manifest.json.asc.tmp"
+RCLONE_CONTRACT_CONFIG="${BACKUP_DIR}/.rclone-contract.$$.conf"
 LOCAL_SET_COMPLETE=false
 
 require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
@@ -75,7 +76,7 @@ fi
 
 cleanup_partial_backups() {
     rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" \
-        "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP"
+        "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP" "$RCLONE_CONTRACT_CONFIG"
     if [ "$LOCAL_SET_COMPLETE" != true ]; then
         rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP" "$DB_GPG_BACKUP" "$UPLOADS_GPG_BACKUP" \
             "$MANIFEST_BACKUP" "$MANIFEST_SIGNATURE_BACKUP"
@@ -111,10 +112,14 @@ if [[ ! "${BACKUP_GPG_RECIPIENT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; t
     echo "❌ BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint."
     exit 1
 fi
-if ! gpg --batch --list-keys "$BACKUP_GPG_RECIPIENT" >/dev/null 2>&1; then
-    echo "❌ BACKUP_GPG_RECIPIENT does not resolve to an installed public key."
+if ! BACKUP_ENCRYPTION_KEY_INFO=$(resolve_backup_encryption_recipient \
+    "$BACKUP_GPG_RECIPIENT" "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}"); then
+    echo "❌ BACKUP_GPG_RECIPIENT does not resolve to one pinned usable encryption subkey."
     exit 1
 fi
+IFS=$'\t' read -r BACKUP_ENCRYPTION_PRIMARY_FINGERPRINT BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT \
+    <<< "$BACKUP_ENCRYPTION_KEY_INFO"
+unset BACKUP_ENCRYPTION_KEY_INFO
 if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
     echo "❌ BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint."
     exit 1
@@ -151,9 +156,9 @@ if [ ! -s "$UPLOADS_TEMP" ] || ! tar -tzf "$UPLOADS_TEMP" >/dev/null; then
 fi
 
 echo "🔐 Encrypting the verified local recovery set..."
-gpg --batch --yes --trust-model always --encrypt -r "$BACKUP_GPG_RECIPIENT" \
+gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT}!" \
     -o "$GPG_DB_TEMP" "$DB_TEMP"
-gpg --batch --yes --trust-model always --encrypt -r "$BACKUP_GPG_RECIPIENT" \
+gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT}!" \
     -o "$GPG_UPLOADS_TEMP" "$UPLOADS_TEMP"
 if [ ! -s "$GPG_DB_TEMP" ] || [ ! -s "$GPG_UPLOADS_TEMP" ]; then
     echo "❌ GPG produced an empty encrypted backup artifact."
@@ -195,22 +200,24 @@ if [ -n "${B2_BUCKET:-}" ]; then
         echo "❌ B2_BUCKET is set but rclone is not installed."
         exit 1
     fi
+    pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT_CONFIG"
     if ! verify_b2_immutable_backup_policy \
         "$B2_REMOTE_NAME" "$B2_BUCKET" \
-        "$B2_REMOTE_RETAIN_DAYS" "$B2_HIDDEN_VERSION_GRACE_DAYS"; then
+        "$B2_REMOTE_RETAIN_DAYS" "$B2_HIDDEN_VERSION_GRACE_DAYS" \
+        "$RCLONE_CONTRACT_CONFIG"; then
         echo "❌ Off-site upload refused: immutable provider policy is not verified."
         exit 1
     fi
 
     echo "☁️  Uploading signed encrypted set to immutable Backblaze storage..."
-    rclone copyto "$DB_GPG_BACKUP" \
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$DB_GPG_BACKUP" \
         "${B2_REMOTE_NAME}:${B2_BUCKET}/db/${DB_GPG_BACKUP##*/}" --progress
-    rclone copyto "$UPLOADS_GPG_BACKUP" \
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$UPLOADS_GPG_BACKUP" \
         "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/${UPLOADS_GPG_BACKUP##*/}" --progress
-    rclone copyto "$MANIFEST_BACKUP" \
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_BACKUP" \
         "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/${MANIFEST_BACKUP##*/}" --progress
     # The detached signature is the final commit marker for a complete set.
-    rclone copyto "$MANIFEST_SIGNATURE_BACKUP" \
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_SIGNATURE_BACKUP" \
         "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/${MANIFEST_SIGNATURE_BACKUP##*/}" --progress
     echo "✅ Signed encrypted off-site set committed."
 else

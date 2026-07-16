@@ -2,6 +2,79 @@
 
 # Verify the complete immutable off-site contract before an upload is allowed.
 # This helper never mutates the provider and never prints credential material.
+require_safe_b2_rclone_environment() {
+    local remote_name="${1:-}"
+    local normalized_remote variable_name
+
+    [[ "$remote_name" =~ ^[A-Za-z0-9_-]+$ ]] || {
+        echo "⚠️  Immutable B2 policy rejected: unsafe rclone remote name." >&2
+        return 1
+    }
+    normalized_remote=$(printf '%s' "$remote_name" | tr '[:lower:]-' '[:upper:]_')
+
+    # Backend options override named-remote config at runtime. Reject the entire
+    # backend/remote-specific surfaces so attestation and every later transfer
+    # necessarily resolve the same backend, identity, endpoint, and SSE policy.
+    while IFS='=' read -r variable_name _; do
+        case "$variable_name" in
+            RCLONE_B2_*|RCLONE_CONFIG_"${normalized_remote}"_*)
+                echo "⚠️  Immutable B2 policy rejected: an rclone environment override changes the effective remote contract." >&2
+                return 1
+                ;;
+        esac
+    done < <(env)
+}
+
+pin_b2_rclone_contract() (
+    set -euo pipefail
+    umask 077
+
+    local remote_name="${1:-}"
+    local output_path="${2:-}"
+    local output_directory temporary_path section_count
+
+    temporary_path=''
+    cleanup_rclone_contract_snapshot() {
+        if [ -n "$temporary_path" ]; then
+            rm -f -- "$temporary_path"
+        fi
+    }
+    trap cleanup_rclone_contract_snapshot EXIT
+    trap 'cleanup_rclone_contract_snapshot; exit 129' HUP
+    trap 'cleanup_rclone_contract_snapshot; exit 130' INT
+    trap 'cleanup_rclone_contract_snapshot; exit 143' TERM
+
+    require_safe_b2_rclone_environment "$remote_name" || return 1
+    if [ -z "$output_path" ] || [ -e "$output_path" ] || [ -L "$output_path" ]; then
+        echo "⚠️  Immutable B2 policy rejected: unsafe rclone contract snapshot path." >&2
+        return 1
+    fi
+    output_directory=$(dirname -- "$output_path")
+    if [ -L "$output_directory" ] || [ ! -d "$output_directory" ]; then
+        echo "⚠️  Immutable B2 policy rejected: rclone snapshot directory is unsafe." >&2
+        return 1
+    fi
+    temporary_path=$(mktemp "${output_path}.tmp.XXXXXX")
+    chmod 600 "$temporary_path"
+    if ! command rclone config show "$remote_name" > "$temporary_path" 2>/dev/null; then
+        echo "⚠️  Immutable B2 policy rejected: rclone contract snapshot failed." >&2
+        return 1
+    fi
+    section_count=$(awk '/^\[[^]]+\]$/ { count += 1 } END { print count + 0 }' "$temporary_path")
+    if [ "$section_count" -ne 1 ] \
+        || ! grep -Fxq "[${remote_name}]" "$temporary_path"; then
+        echo "⚠️  Immutable B2 policy rejected: rclone snapshot is not one exact named remote." >&2
+        return 1
+    fi
+    if ! mv -n -- "$temporary_path" "$output_path" || [ -e "$temporary_path" ]; then
+        echo "⚠️  Immutable B2 policy rejected: rclone snapshot destination appeared concurrently." >&2
+        return 1
+    fi
+    temporary_path=''
+    chmod 600 "$output_path"
+    trap - EXIT HUP INT TERM
+)
+
 verify_b2_immutable_backup_policy() (
     set -euo pipefail
 
@@ -9,9 +82,12 @@ verify_b2_immutable_backup_policy() (
     local bucket_name="$2"
     local current_retention_days="$3"
     local hidden_version_grace_days="$4"
+    local contract_config_path="${5:-}"
     local netrc_file authorization_response authorization_header request_body bucket_response
     local remote_config application_key_id application_key api_url account_id authorization_token http_status
-    local remote_type hard_delete
+    local remote_type hard_delete versions endpoint download_url test_mode version_at
+    local sse_algorithm sse_key sse_key_base64 sse_key_md5 disable_checksum
+    local -a rclone_command=(command rclone)
 
     for command_name in rclone curl jq; do
         if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -20,18 +96,42 @@ verify_b2_immutable_backup_policy() (
         fi
     done
 
-    remote_config=$(rclone config show "$remote_name" 2>/dev/null) || {
+    require_safe_b2_rclone_environment "$remote_name" || return 1
+
+    if [ -n "$contract_config_path" ]; then
+        if [ -L "$contract_config_path" ] || [ ! -f "$contract_config_path" ]; then
+            echo "⚠️  Cannot verify immutable B2 policy: pinned rclone contract is unsafe."
+            return 1
+        fi
+        rclone_command+=(--config "$contract_config_path")
+    fi
+
+    remote_config=$("${rclone_command[@]}" config show "$remote_name" 2>/dev/null) || {
         echo "⚠️  Cannot verify immutable B2 policy: rclone remote is unreadable."
         return 1
     }
     remote_type=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "type" { print $2 }')
     hard_delete=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "hard_delete" { print $2 }')
+    versions=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "versions" { print $2; exit }')
+    endpoint=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "endpoint" { print $2; exit }')
+    download_url=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "download_url" { print $2; exit }')
+    test_mode=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "test_mode" { print $2; exit }')
+    version_at=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "version_at" { print $2; exit }')
+    sse_algorithm=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_algorithm" { print $2; exit }')
+    sse_key=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key" { print $2; exit }')
+    sse_key_base64=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_base64" { print $2; exit }')
+    sse_key_md5=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_md5" { print $2; exit }')
+    disable_checksum=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "disable_checksum" { print $2; exit }')
     if [ "$remote_type" != b2 ] || [ "$hard_delete" != false ]; then
         echo "⚠️  Immutable B2 policy rejected: remote must use type=b2 with explicit hard_delete=false."
         return 1
     fi
-    if env | grep -E '^RCLONE_.*HARD_DELETE=' | grep -Evi '=(false|0)$' >/dev/null; then
-        echo "⚠️  Immutable B2 policy rejected: an environment override enables hard delete."
+    if { [ -n "$versions" ] && [ "$versions" != false ]; } \
+        || [ -n "$endpoint" ] || [ -n "$download_url" ] || [ -n "$test_mode" ] \
+        || [ -n "$version_at" ] || [ -n "$sse_algorithm" ] || [ -n "$sse_key" ] \
+        || [ -n "$sse_key_base64" ] || [ -n "$sse_key_md5" ] \
+        || { [ -n "$disable_checksum" ] && [ "$disable_checksum" != false ]; }; then
+        echo "⚠️  Immutable B2 policy rejected: endpoint, version, SSE-C, test, or checksum overrides are forbidden."
         return 1
     fi
 

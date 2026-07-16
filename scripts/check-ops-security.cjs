@@ -124,7 +124,9 @@ requireMatch(
 requireMatch(
   /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/.test(backup) &&
     /BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint/.test(backup) &&
-    /\{40\}.*\{64\}/.test(backup),
+    /\{40\}.*\{64\}/.test(backup) &&
+    backup.includes('resolve_backup_encryption_recipient') &&
+    backup.includes('"${BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT}!"'),
   'Encryption and signing identities must use pinned full OpenPGP fingerprints',
 );
 requireMatch(
@@ -132,16 +134,18 @@ requireMatch(
   'Provider hidden-version cleanup must enforce a conservative minimum grace period',
 );
 const localRetentionIndex = backup.indexOf('prune_local_backup_sets \\');
+const rcloneContractIndex = backup.indexOf('pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT_CONFIG"');
 const immutablePolicyIndex = backup.indexOf('if ! verify_b2_immutable_backup_policy');
-const firstOffsiteCopyIndex = backup.indexOf('rclone copyto "$DB_GPG_BACKUP"');
-const secondOffsiteCopyIndex = backup.indexOf('rclone copyto "$UPLOADS_GPG_BACKUP"');
-const manifestOffsiteCopyIndex = backup.indexOf('rclone copyto "$MANIFEST_BACKUP"');
-const signatureOffsiteCopyIndex = backup.indexOf('rclone copyto "$MANIFEST_SIGNATURE_BACKUP"');
+const firstOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$DB_GPG_BACKUP"');
+const secondOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$UPLOADS_GPG_BACKUP"');
+const manifestOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_BACKUP"');
+const signatureOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_SIGNATURE_BACKUP"');
 requireMatch(
   lockIndex >= 0 &&
     lockIndex < localSetCompleteIndex &&
     localSetCompleteIndex < localRetentionIndex &&
-    localRetentionIndex < immutablePolicyIndex &&
+    localRetentionIndex < rcloneContractIndex &&
+    rcloneContractIndex < immutablePolicyIndex &&
     immutablePolicyIndex < firstOffsiteCopyIndex &&
     firstOffsiteCopyIndex < secondOffsiteCopyIndex &&
     secondOffsiteCopyIndex < manifestOffsiteCopyIndex &&
@@ -149,8 +153,8 @@ requireMatch(
   'Local bounds must run before provider verification, and detached signature must be the final off-site commit marker',
 );
 requireMatch(
-  !/rclone\s+(?:delete|purge|cleanup|sync|move)\b/.test(backup) &&
-    !/rclone\s+backend\s+cleanup/.test(backup),
+  !/\brclone\b[^\n]*(?:delete|purge|cleanup|sync|move)\b/.test(backup) &&
+    !/\brclone\b[^\n]*backend\s+cleanup/.test(backup),
   'Production backup host must be append-only and contain no remote mutation beyond copyto',
 );
 
@@ -166,7 +170,12 @@ requireMatch(
 );
 const b2Lifecycle = read('scripts/lib/b2-lifecycle.sh');
 requireMatch(
-  b2Lifecycle.includes('b2_authorize_account') &&
+  b2Lifecycle.includes('require_safe_b2_rclone_environment') &&
+    b2Lifecycle.includes('pin_b2_rclone_contract() (') &&
+    b2Lifecycle.includes('umask 077') &&
+    b2Lifecycle.includes('temporary_path=$(mktemp "${output_path}.tmp.XXXXXX")') &&
+    b2Lifecycle.includes('chmod 600 "$temporary_path"') &&
+    b2Lifecycle.includes('b2_authorize_account') &&
     b2Lifecycle.includes('b2_list_buckets') &&
     b2Lifecycle.includes('remote_type" != b2') &&
     b2Lifecycle.includes('hard_delete" != false') &&
@@ -200,6 +209,7 @@ requireMatch(
 
 const productionEnv = read('.env.production.example');
 for (const setting of [
+  'BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT=',
   'BACKUP_SCHEDULED_MAX_SETS=7',
   'BACKUP_PREDEPLOY_MAX_SETS=3',
   'BACKUP_LEGACY_MAX_SETS=3',
