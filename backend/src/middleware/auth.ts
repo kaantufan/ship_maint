@@ -313,10 +313,10 @@ export const authenticate = async (
         // CRITICAL: Tenant-Token Cross-Validation
         // God sessions bypass tenant-token cross-validation (they impersonate across tenants)
         if (!req.isGodSession && req.tenantId && user.companyId !== req.tenantId) {
-            res.status(403).json({
-                success: false,
-                error: 'Access denied: token does not match this domain'
-            });
+            res.status(403).json(buildErrorResponse(
+                'TENANT_TOKEN_MISMATCH',
+                'Access denied: token does not match this domain',
+            ));
             return;
         }
 
