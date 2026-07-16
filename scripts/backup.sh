@@ -7,6 +7,7 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/lib/backup-retention.sh"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="${PROJECT_DIR}/backups"
 DATE=$(date +%Y%m%d_%H%M%S)
@@ -18,25 +19,41 @@ fi
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-neryth}"
+BACKUP_KIND="${BACKUP_KIND:-scheduled}"
+case "$BACKUP_KIND" in
+    scheduled|predeploy) ;;
+    *) echo "❌ BACKUP_KIND must be scheduled or predeploy."; exit 2 ;;
+esac
 RETAIN_DAYS="${BACKUP_RETAIN_DAYS:-30}"
+BACKUP_SCHEDULED_MAX_SETS="${BACKUP_SCHEDULED_MAX_SETS:-7}"
+BACKUP_PREDEPLOY_MAX_SETS="${BACKUP_PREDEPLOY_MAX_SETS:-3}"
+BACKUP_LEGACY_MAX_SETS="${BACKUP_LEGACY_MAX_SETS:-3}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
-DB_BACKUP="${BACKUP_DIR}/db_${DATE}.dump"
-UPLOADS_BACKUP="${BACKUP_DIR}/uploads_${DATE}.tar.gz"
-DB_TEMP="${BACKUP_DIR}/.db_${DATE}_$$.dump.tmp"
-UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${DATE}_$$.tar.gz.tmp"
-GPG_DB_TEMP="${BACKUP_DIR}/.db_${DATE}_$$.dump.gpg.tmp"
-GPG_UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${DATE}_$$.tar.gz.gpg.tmp"
+BACKUP_SET_ID="${BACKUP_KIND}_${DATE}"
+DB_BACKUP="${BACKUP_DIR}/db_${BACKUP_SET_ID}.dump"
+UPLOADS_BACKUP="${BACKUP_DIR}/uploads_${BACKUP_SET_ID}.tar.gz"
+DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.tmp"
+UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.tmp"
+GPG_DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.gpg.tmp"
+GPG_UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.gpg.tmp"
+LOCAL_SET_COMPLETE=false
 
-if [[ ! "$RETAIN_DAYS" =~ ^[1-9][0-9]*$ ]]; then
-    echo "❌ BACKUP_RETAIN_DAYS must be a positive integer."
-    exit 2
+require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
+require_positive_integer BACKUP_SCHEDULED_MAX_SETS "$BACKUP_SCHEDULED_MAX_SETS"
+require_positive_integer BACKUP_PREDEPLOY_MAX_SETS "$BACKUP_PREDEPLOY_MAX_SETS"
+require_positive_integer BACKUP_LEGACY_MAX_SETS "$BACKUP_LEGACY_MAX_SETS"
+if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ]; then
+    require_positive_integer B2_REMOTE_RETAIN_DAYS "$B2_REMOTE_RETAIN_DAYS"
 fi
 
 cleanup_partial_backups() {
-    rm -f "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"
+    rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"
+    if [ "$LOCAL_SET_COMPLETE" != true ]; then
+        rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP" "${DB_BACKUP}.gpg" "${UPLOADS_BACKUP}.gpg"
+    fi
 }
 
-echo "📦 Starting backup — ${DATE}"
+echo "📦 Starting ${BACKUP_KIND} backup — ${DATE}"
 
 # Create backup directory
 mkdir -p "${BACKUP_DIR}"
@@ -70,9 +87,6 @@ fi
 # Verify that PostgreSQL can parse the custom-format archive before accepting it.
 docker compose -f "${COMPOSE_FILE}" exec -T db pg_restore --list \
     < "$DB_TEMP" >/dev/null
-mv "$DB_TEMP" "$DB_BACKUP"
-
-echo "✅ Database backup: db_${DATE}.dump ($(du -h "$DB_BACKUP" | cut -f1))"
 
 # Uploads backup
 echo "📁 Backing up uploads..."
@@ -84,18 +98,16 @@ if [ ! -s "$UPLOADS_TEMP" ] || ! tar -tzf "$UPLOADS_TEMP" >/dev/null; then
     echo "❌ Uploads backup is empty or invalid."
     exit 1
 fi
+mv "$DB_TEMP" "$DB_BACKUP"
 mv "$UPLOADS_TEMP" "$UPLOADS_BACKUP"
+LOCAL_SET_COMPLETE=true
 
-echo "✅ Uploads backup: uploads_${DATE}.tar.gz ($(du -h "$UPLOADS_BACKUP" | cut -f1))"
-
-# Clean up old backups
-echo "🧹 Cleaning backups older than ${RETAIN_DAYS} days..."
-find "${BACKUP_DIR}" \( -name "db_*.dump" -o -name "db_*.dump.gpg" \) -mtime "+${RETAIN_DAYS}" -delete
-find "${BACKUP_DIR}" \( -name "uploads_*.tar.gz" -o -name "uploads_*.tar.gz.gpg" \) -mtime "+${RETAIN_DAYS}" -delete
+echo "✅ Database backup: db_${BACKUP_SET_ID}.dump ($(du -h "$DB_BACKUP" | cut -f1))"
+echo "✅ Uploads backup: uploads_${BACKUP_SET_ID}.tar.gz ($(du -h "$UPLOADS_BACKUP" | cut -f1))"
 
 echo "✅ Local backup verified!"
 echo "   Location: ${BACKUP_DIR}"
-echo "   Files: db_${DATE}.dump, uploads_${DATE}.tar.gz"
+echo "   Files: db_${BACKUP_SET_ID}.dump, uploads_${BACKUP_SET_ID}.tar.gz"
 
 # ════════════════════════════════════════════════════════
 # A-11: Off-site backup (Backblaze B2 via rclone)
@@ -106,11 +118,6 @@ echo "   Files: db_${DATE}.dump, uploads_${DATE}.tar.gz"
 
 if [ -n "${B2_BUCKET:-}" ] && command -v rclone &> /dev/null; then
     echo "☁️  Uploading to Backblaze B2..."
-
-    if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ] && [[ ! "$B2_REMOTE_RETAIN_DAYS" =~ ^[1-9][0-9]*$ ]]; then
-        echo "❌ B2_REMOTE_RETAIN_DAYS must be a positive integer."
-        exit 2
-    fi
 
     UPLOAD_DB="$DB_BACKUP"
     UPLOAD_UPLOADS="$UPLOADS_BACKUP"
@@ -154,6 +161,12 @@ if [ -n "${B2_BUCKET:-}" ] && command -v rclone &> /dev/null; then
             --min-age "${B2_REMOTE_RETAIN_DAYS}d" \
             --include 'uploads_*.tar.gz' --include 'uploads_*.tar.gz.gpg'
     fi
+
+    # Keep encrypted copies when either upload or remote retention fails. With
+    # set -e, this point is reached only after the complete off-site workflow.
+    if [ "$UPLOAD_DB" != "$DB_BACKUP" ] && [ "$UPLOAD_UPLOADS" != "$UPLOADS_BACKUP" ]; then
+        rm -f -- "$UPLOAD_DB" "$UPLOAD_UPLOADS"
+    fi
 else
     if [ -n "${B2_BUCKET:-}" ]; then
         echo "❌ B2_BUCKET is set but rclone is not installed."
@@ -163,5 +176,12 @@ else
         echo "ℹ️  B2_BUCKET not set — off-site upload skipped (local-only backup)."
     fi
 fi
+
+echo "🧹 Applying local backup retention..."
+prune_local_backup_sets \
+    "$BACKUP_DIR" "$RETAIN_DAYS" \
+    "$BACKUP_SCHEDULED_MAX_SETS" \
+    "$BACKUP_PREDEPLOY_MAX_SETS" \
+    "$BACKUP_LEGACY_MAX_SETS"
 
 echo "✅ Backup workflow complete!"

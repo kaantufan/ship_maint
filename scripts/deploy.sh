@@ -501,7 +501,7 @@ echo ""
 # Create a recoverable snapshot before changing code or containers.
 if [ "$SKIP_BACKUP" = false ]; then
     echo "📦 Creating pre-deploy backup..."
-    "${SCRIPT_DIR}/backup.sh"
+    BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
 else
     echo "ℹ️  Pre-deploy backup skipped by explicit request."
 fi

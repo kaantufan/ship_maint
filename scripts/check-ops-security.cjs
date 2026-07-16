@@ -24,6 +24,7 @@ for (const entry of [
 
 const deploy = read('scripts/deploy.sh');
 requireMatch(!/--fresh|dist\/prisma\/seed/.test(deploy), 'Production deploy must never expose or execute the development seed');
+requireMatch(deploy.includes('BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"'), 'Deploy backups must use the independent predeploy retention class');
 requireMatch(/flock is required for concurrency-safe production deployments/.test(deploy), 'Production deploy must fail closed without flock');
 requireMatch(deploy.includes('docker builder prune --all --force'), 'Deploy must remove all unused BuildKit cache around no-cache builds');
 requireMatch(!deploy.includes('until=168h'), 'Deploy cleanup must not retain seven days of no-cache build waste');
@@ -72,16 +73,102 @@ const backup = read('scripts/backup.sh');
 const lockIndex = backup.indexOf('flock -n 8');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
 requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
+requireMatch(backup.includes('BACKUP_KIND="${BACKUP_KIND:-scheduled}"') && /scheduled\|predeploy\)/.test(backup), 'Backup kind must default to scheduled and reject unknown classes');
+for (const setting of [
+  'BACKUP_SCHEDULED_MAX_SETS:-7',
+  'BACKUP_PREDEPLOY_MAX_SETS:-3',
+  'BACKUP_LEGACY_MAX_SETS:-3',
+]) {
+  requireMatch(backup.includes(setting), `Backup workflow must define bounded setting ${setting}`);
+}
 requireMatch(backup.includes('chmod 700 "${BACKUP_DIR}"'), 'Backup directory must be owner-only even when it already exists');
 requireMatch(backup.includes('find "${BACKUP_DIR}" -maxdepth 1 -type f -exec chmod 600 {} +'), 'Historical backup files must be repaired to owner-only permissions');
 requireMatch(/_\$\$\.(?:dump|tar\.gz)/.test(backup), 'Backup temporary names must be process-unique');
+requireMatch(backup.includes('rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"'), 'Backup temp cleanup must terminate rm options before process-derived paths');
+const localSetIncompleteIndex = backup.indexOf('LOCAL_SET_COMPLETE=false');
+const finalDatabaseMoveIndex = backup.indexOf('mv "$DB_TEMP" "$DB_BACKUP"');
+const finalUploadsMoveIndex = backup.indexOf('mv "$UPLOADS_TEMP" "$UPLOADS_BACKUP"');
+const localSetCompleteIndex = backup.indexOf('LOCAL_SET_COMPLETE=true');
+const partialSetCleanup = backup.slice(backup.indexOf('cleanup_partial_backups()'), backup.indexOf('\necho "📦 Starting'));
+requireMatch(
+  localSetIncompleteIndex >= 0 &&
+    localSetIncompleteIndex < finalDatabaseMoveIndex &&
+    finalDatabaseMoveIndex < finalUploadsMoveIndex &&
+    finalUploadsMoveIndex < localSetCompleteIndex &&
+    partialSetCleanup.includes('if [ "$LOCAL_SET_COMPLETE" != true ]') &&
+    partialSetCleanup.includes('rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP"'),
+  'Backup creation must remove finalized partial sets until both DB and uploads archives are accepted',
+);
 requireMatch(!/rclone delete "b2-backup:\$\{B2_BUCKET\}\/"/.test(backup), 'Remote retention must never delete from the bucket root');
 requireMatch(/B2_BUCKET\}\/db\//.test(backup) && /B2_BUCKET\}\/uploads\//.test(backup), 'Remote retention must be scoped to DB and upload prefixes');
+const firstOffsiteCopyIndex = backup.indexOf('rclone copy "${UPLOAD_DB}"');
+const secondOffsiteCopyIndex = backup.indexOf('rclone copy "${UPLOAD_UPLOADS}"');
+const remoteUploadsPruneIndex = backup.indexOf('rclone delete "b2-backup:${B2_BUCKET}/uploads/"');
+const encryptedCopyCleanupIndex = backup.indexOf('if [ "$UPLOAD_DB" != "$DB_BACKUP" ] && [ "$UPLOAD_UPLOADS" != "$UPLOADS_BACKUP" ]');
+const localRetentionIndex = backup.indexOf('prune_local_backup_sets \\');
+requireMatch(
+  firstOffsiteCopyIndex >= 0 &&
+    firstOffsiteCopyIndex < secondOffsiteCopyIndex &&
+    secondOffsiteCopyIndex < remoteUploadsPruneIndex &&
+    remoteUploadsPruneIndex < encryptedCopyCleanupIndex &&
+    encryptedCopyCleanupIndex < localRetentionIndex,
+  'Encrypted-copy cleanup and local retention must run only after both uploads and optional remote retention succeed',
+);
+const encryptedCopyCleanup = backup.slice(encryptedCopyCleanupIndex, localRetentionIndex);
+requireMatch(
+  encryptedCopyCleanup.includes('rm -f -- "$UPLOAD_DB" "$UPLOAD_UPLOADS"'),
+  'Post-upload cleanup must remove only the temporary encrypted upload copies',
+);
+requireMatch(
+  !backup.includes('find "${BACKUP_DIR}" \\( -name "db_*.dump"') &&
+    !backup.includes('find "${BACKUP_DIR}" \\( -name "uploads_*.tar.gz"'),
+  'Backup workflow must not run the legacy age-only deletion block before off-site upload',
+);
+
+const backupRetention = read('scripts/lib/backup-retention.sh');
+requireMatch(backupRetention.includes('remove_backup_set()'), 'Retention library must delete complete backup sets through one guarded function');
+requireMatch(
+  backupRetention.includes('_backup_set_is_complete()') &&
+    backupRetention.includes('[ -f "${backup_dir}/db_${set_id}.dump" ]') &&
+    backupRetention.includes('[ -f "${backup_dir}/uploads_${set_id}.tar.gz" ]'),
+  'Retention quotas must consider only complete DB and uploads archive pairs',
+);
+for (const pattern of [
+  'db_scheduled_[0-9]*.dump',
+  'db_predeploy_[0-9]*.dump',
+  'db_[0-9]*.dump',
+]) {
+  requireMatch(backupRetention.includes(pattern), `Retention library must bound ${pattern}`);
+}
+
+const productionEnv = read('.env.production.example');
+for (const setting of [
+  'BACKUP_SCHEDULED_MAX_SETS=7',
+  'BACKUP_PREDEPLOY_MAX_SETS=3',
+  'BACKUP_LEGACY_MAX_SETS=3',
+]) {
+  requireMatch(productionEnv.split(/\r?\n/).includes(setting), `.env.production.example must document ${setting}`);
+}
+
+const restoreOffsite = read('scripts/restore-offsite.sh');
+requireMatch(restoreOffsite.includes('Usage: $0 SET_ID'), 'Off-site restore help must request the full backup set ID');
+requireMatch(
+  restoreOffsite.includes('scheduled_20260716_030000') &&
+    restoreOffsite.includes('predeploy_20260716_120000') &&
+    restoreOffsite.includes('Legacy timestamp-only IDs remain accepted'),
+  'Off-site restore help must document scheduled, predeploy, and legacy set ID forms',
+);
 
 const compose = read('docker-compose.prod.yml');
+requireMatch((compose.match(/dockerfile:\s*Dockerfile\.backend/g) || []).length === 1, 'Production must build Dockerfile.backend exactly once');
+requireMatch((compose.match(/^\s+image:\s+neryth-app\s*$/gm) || []).length === 2, 'Backend and worker must reuse the same neryth-app image');
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
 requireMatch(directUrls.every((line) => line.includes('APP_DB_USER') && !line.includes('POSTGRES_USER')), 'Long-running services must not receive the PostgreSQL owner credential');
+
+const backendDockerfile = read('Dockerfile.backend');
+requireMatch(!/chown -R node:node[^\n]*node_modules/.test(backendDockerfile), 'Backend image must not duplicate node_modules in a recursive chown layer');
 
 const rollbackHelper = read('scripts/lib/deploy-rollback.sh');
 const rollbackPreparation = deploy.slice(deploy.indexOf('prepare_rollback_compose_override()'), deploy.indexOf('\nwait_for_health()'));
