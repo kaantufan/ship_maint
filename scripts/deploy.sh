@@ -10,6 +10,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+# shellcheck source=scripts/lib/deploy-rollback.sh
+source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 SKIP_BACKUP=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
@@ -22,14 +24,26 @@ BACKEND_IMAGE_ID=""
 BACKEND_IMAGE_REF=""
 WORKER_IMAGE_ID=""
 WORKER_IMAGE_REF=""
-APP_IMAGE_REF="neryth-app"
-APP_ROLLBACK_IMAGE_ID=""
 FRONTEND_IMAGE_ID=""
 FRONTEND_IMAGE_REF=""
+ROLLBACK_COMPOSE_OVERRIDE=""
 RUNNING_RELEASE_SHA="unknown"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 DEPLOYED_SHA_FILE="${STATE_DIR}/deployed-sha"
 CLOUDFLARE_AUTH_FILE=""
+
+cleanup_deploy_temp_files() {
+    if [ -n "$CLOUDFLARE_AUTH_FILE" ]; then
+        rm -f "$CLOUDFLARE_AUTH_FILE"
+        CLOUDFLARE_AUTH_FILE=""
+    fi
+    if [ -n "$ROLLBACK_COMPOSE_OVERRIDE" ]; then
+        rm -f "$ROLLBACK_COMPOSE_OVERRIDE"
+        ROLLBACK_COMPOSE_OVERRIDE=""
+    fi
+}
+
+trap cleanup_deploy_temp_files EXIT
 
 usage() {
     sed -n '2,7p' "$0" | sed 's/^# //'
@@ -269,7 +283,6 @@ prune_old_rollback_images() {
         case "$image_ref" in
             "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"|\
             "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"|\
-            "neryth-rollback-app:${ROLLBACK_TAG_SHA}"|\
             "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}")
                 ;;
             *)
@@ -281,21 +294,6 @@ prune_old_rollback_images() {
 
     docker image prune --force >/dev/null 2>&1 || \
         echo "⚠️  Untagged image cleanup failed; deployment remains healthy."
-}
-
-select_shared_app_rollback_image() {
-    local candidate_id
-
-    for candidate_id in "$BACKEND_IMAGE_ID" "$WORKER_IMAGE_ID"; do
-        [ -n "$candidate_id" ] || continue
-        if docker run --rm --entrypoint /bin/sh "$candidate_id" -c \
-            'test -r /app/dist/index.js && test -r /app/dist/workers/index.js && node --check /app/dist/index.js >/dev/null && node --check /app/dist/workers/index.js >/dev/null'; then
-            APP_ROLLBACK_IMAGE_ID="$candidate_id"
-            return 0
-        fi
-    done
-
-    return 1
 }
 
 deployment_failed() {
@@ -329,19 +327,23 @@ deployment_failed() {
         echo "↩️  Restoring pre-deploy image references..."
         restore_image_ref "$BACKEND_IMAGE_ID" "$BACKEND_IMAGE_REF" || restore_failed=true
         restore_image_ref "$WORKER_IMAGE_ID" "$WORKER_IMAGE_REF" || restore_failed=true
-        restore_image_ref "$APP_ROLLBACK_IMAGE_ID" "$APP_IMAGE_REF" || restore_failed=true
         restore_image_ref "$FRONTEND_IMAGE_ID" "$FRONTEND_IMAGE_REF" || restore_failed=true
 
         if [ "$restore_failed" = true ]; then
             echo "❌ CRITICAL: one or more pre-deploy image references could not be restored."
         elif [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
             echo "↩️  Recreating application services from the pre-deploy images..."
-            if WORKER_READINESS_REQUIRED=false docker compose -f "$COMPOSE_FILE" up -d --force-recreate --no-build backend worker frontend; then
+            if ! ROLLBACK_COMPOSE_OVERRIDE="$(create_rollback_compose_override \
+                "$BACKEND_IMAGE_REF" "$WORKER_IMAGE_REF" "$FRONTEND_IMAGE_REF")"; then
+                echo "❌ CRITICAL: rollback Compose override could not be created."
+            elif WORKER_READINESS_REQUIRED=false docker compose \
+                -f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE" \
+                up -d --no-build --force-recreate backend worker frontend; then
                 backend_rollback_id="$(current_service_image backend || true)"
                 worker_rollback_id="$(current_service_image worker || true)"
                 frontend_rollback_id="$(current_service_image frontend || true)"
-                if [ "$backend_rollback_id" != "$APP_ROLLBACK_IMAGE_ID" ] || \
-                   [ "$worker_rollback_id" != "$APP_ROLLBACK_IMAGE_ID" ] || \
+                if [ "$backend_rollback_id" != "$BACKEND_IMAGE_ID" ] || \
+                   [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
                 elif wait_for_health "Rollback" 12 false false; then
@@ -351,6 +353,10 @@ deployment_failed() {
                 fi
             else
                 echo "❌ Automatic application image rollback failed."
+            fi
+            if [ -n "$ROLLBACK_COMPOSE_OVERRIDE" ]; then
+                rm -f "$ROLLBACK_COMPOSE_OVERRIDE"
+                ROLLBACK_COMPOSE_OVERRIDE=""
             fi
         fi
     fi
@@ -531,15 +537,10 @@ WORKER_IMAGE_ID="${WORKER_SNAPSHOT%%|*}"
 WORKER_IMAGE_REF="${WORKER_SNAPSHOT#*|}"
 FRONTEND_IMAGE_ID="${FRONTEND_SNAPSHOT%%|*}"
 FRONTEND_IMAGE_REF="${FRONTEND_SNAPSHOT#*|}"
-if ! select_shared_app_rollback_image; then
-    echo "❌ Neither running application image can safely serve both backend and worker rollback commands."
-    false
-fi
 ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"
 ROLLBACK_TAG_SHA="${ROLLBACK_TAG_SHA:0:12}"
 docker image tag "$BACKEND_IMAGE_ID" "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
 docker image tag "$WORKER_IMAGE_ID" "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
-docker image tag "$APP_ROLLBACK_IMAGE_ID" "neryth-rollback-app:${ROLLBACK_TAG_SHA}"
 docker image tag "$FRONTEND_IMAGE_ID" "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
 IMAGES_SNAPSHOTTED=true
 

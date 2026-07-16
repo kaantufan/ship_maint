@@ -88,24 +88,42 @@ requireMatch(directUrls.every((line) => line.includes('APP_DB_USER') && !line.in
 const backendDockerfile = read('Dockerfile.backend');
 requireMatch(!/chown -R node:node[^\n]*node_modules/.test(backendDockerfile), 'Backend image must not duplicate node_modules in a recursive chown layer');
 
-const sharedRollbackSelector = deploy.slice(deploy.indexOf('select_shared_app_rollback_image()'), deploy.indexOf('\ndeployment_failed()'));
+const rollbackHelper = read('scripts/lib/deploy-rollback.sh');
 const rollbackFunction = deploy.slice(deploy.indexOf('deployment_failed()'), deploy.indexOf("\ntrap 'deployment_failed"));
-requireMatch(deploy.includes('APP_IMAGE_REF="neryth-app"'), 'Deploy rollback must target the shared Compose application image reference');
 requireMatch(
-  sharedRollbackSelector.includes('docker run --rm --entrypoint /bin/sh "$candidate_id"') &&
-    sharedRollbackSelector.includes('/app/dist/index.js') &&
-    sharedRollbackSelector.includes('/app/dist/workers/index.js'),
-  'Deploy must verify one previous image can run both backend and worker before sharing it for rollback',
-);
-requireMatch(deploy.includes('"neryth-rollback-app:${ROLLBACK_TAG_SHA}"'), 'Deploy must preserve the verified shared application rollback image');
-requireMatch(
-  rollbackFunction.includes('restore_image_ref "$APP_ROLLBACK_IMAGE_ID" "$APP_IMAGE_REF"'),
-  'Rollback must restore the shared Compose application image reference',
+  !deploy.includes('select_shared_app_rollback_image') &&
+    !deploy.includes('APP_ROLLBACK_IMAGE_ID') &&
+    !deploy.includes('neryth-rollback-app'),
+  'Deploy must not collapse distinct service snapshots into one shared rollback image',
 );
 requireMatch(
-  rollbackFunction.includes('[ "$backend_rollback_id" != "$APP_ROLLBACK_IMAGE_ID" ]') &&
-    rollbackFunction.includes('[ "$worker_rollback_id" != "$APP_ROLLBACK_IMAGE_ID" ]'),
-  'Rollback must verify backend and worker both use the selected shared application image',
+  rollbackFunction.includes('restore_image_ref "$BACKEND_IMAGE_ID" "$BACKEND_IMAGE_REF"') &&
+    rollbackFunction.includes('restore_image_ref "$WORKER_IMAGE_ID" "$WORKER_IMAGE_REF"') &&
+    rollbackFunction.includes('restore_image_ref "$FRONTEND_IMAGE_ID" "$FRONTEND_IMAGE_REF"'),
+  'Rollback must restore every service Config.Image reference from its own snapshot ID',
+);
+requireMatch(
+  rollbackFunction.includes('-f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE"') &&
+    rollbackFunction.includes('up -d --no-build --force-recreate backend worker frontend'),
+  'Rollback must recreate services from the base Compose file plus the exact-image override without building',
+);
+requireMatch(
+  rollbackFunction.includes('[ "$backend_rollback_id" != "$BACKEND_IMAGE_ID" ]') &&
+    rollbackFunction.includes('[ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ]') &&
+    rollbackFunction.includes('[ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]'),
+  'Rollback must verify each recreated service against its own original snapshot ID',
+);
+requireMatch(
+  rollbackHelper.includes('chmod 600 "$override_file"') &&
+    rollbackHelper.includes('backend: { image: $backend }') &&
+    rollbackHelper.includes('worker: { image: $worker }') &&
+    rollbackHelper.includes('frontend: { image: $frontend }'),
+  'Rollback override must be owner-only and contain an exact per-service image mapping',
+);
+requireMatch(
+  deploy.includes('trap cleanup_deploy_temp_files EXIT') &&
+    rollbackFunction.includes('rm -f "$ROLLBACK_COMPOSE_OVERRIDE"'),
+  'Rollback override must be removed after use and on every deploy exit path',
 );
 
 const seed = read('backend/prisma/seed.ts');
