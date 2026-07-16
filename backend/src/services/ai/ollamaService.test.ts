@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockLogger } = vi.hoisted(() => ({
   mockLogger: {
+    info: vi.fn(),
     warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
   },
 }));
 
@@ -11,11 +14,13 @@ vi.mock('../../config/logger', () => ({
 }));
 
 const originalOllamaBaseUrl = process.env.OLLAMA_BASE_URL;
+const originalAIProvider = process.env.AI_PROVIDER;
 
 describe('legacy Ollama service provider boundary', () => {
   beforeEach(() => {
     vi.resetModules();
     mockLogger.warn.mockClear();
+    process.env.AI_PROVIDER = 'ollama';
   });
 
   afterEach(() => {
@@ -23,6 +28,11 @@ describe('legacy Ollama service provider boundary', () => {
       delete process.env.OLLAMA_BASE_URL;
     } else {
       process.env.OLLAMA_BASE_URL = originalOllamaBaseUrl;
+    }
+    if (originalAIProvider === undefined) {
+      delete process.env.AI_PROVIDER;
+    } else {
+      process.env.AI_PROVIDER = originalAIProvider;
     }
     vi.unstubAllGlobals();
   });

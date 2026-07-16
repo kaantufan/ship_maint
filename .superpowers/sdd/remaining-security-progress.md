@@ -10,7 +10,7 @@ Base production SHA: `023ac8f69f700a558bbd97d68e0f4f4d3ac5d568`
 - [x] Detailed implementation plan written
 - [ ] Backup migration task implemented, reviewed, and focused tests green
 - [x] AI limiter task implemented, independently reviewed, integrated, and focused tests green
-- [ ] AI privacy boundary task implemented, reviewed, and focused tests green
+- [x] AI privacy boundary task implemented, independently reviewed, integrated, and focused tests green
 - [ ] Backblaze reversible preparation complete
 - [ ] Irreversible Backblaze approval packet accepted
 - [ ] Immutable cutover and legacy migration verified
@@ -32,5 +32,6 @@ Base production SHA: `023ac8f69f700a558bbd97d68e0f4f4d3ac5d568`
 - Open provider/migration tracker: GitHub issue #2.
 - Open AI security tracker: GitHub issue #3.
 - Integrated AI limiter verification: 106 focused tests, typecheck, and lint passed.
+- Combined limiter/privacy verification: 208 focused tests, typecheck, and lint passed.
 - Preliminary full gate: backend 3,061 tests, frontend 2,181 tests, and landing 126 browser tests passed.
 - Live defensive verifier against the production landing/app/admin hosts: 59 passed, 0 failed.
