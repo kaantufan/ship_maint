@@ -19,8 +19,7 @@ import {
 import toast from 'react-hot-toast';
 import { tenantsAPI } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
-import { useAdminStore } from '../../store/adminStore';
-import { useAuthStore } from '../../store/authStore';
+import { assignBrowserLocation } from '../../lib/browserNavigation';
 import AdminDialog from './AdminDialog';
 
 interface TenantDomain {
@@ -84,8 +83,6 @@ export default function TenantDetailPage() {
     const { t, i18n } = useTranslation();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
-    const { startImpersonation } = useAdminStore();
-    const { login: authLogin } = useAuthStore();
 
     const [tenant, setTenant] = useState<TenantDetail | null>(null);
     const [loading, setLoading] = useState(true);
@@ -210,10 +207,11 @@ export default function TenantDetailPage() {
         setDialogError(null);
         try {
             const result = await tenantsAPI.impersonate(id, { confirmPassword });
-            if (!result?.success || !result.data?.user) throw new Error(t('common.operationFailed'));
-            startImpersonation(tenant.name);
-            authLogin(result.data.user);
-            navigate('/');
+            const redirectUrl = result?.data?.redirectUrl;
+            if (!result?.success || typeof redirectUrl !== 'string') {
+                throw new Error(t('common.operationFailed'));
+            }
+            assignBrowserLocation(redirectUrl);
         } catch (impersonateError) {
             setDialogError(apiErrorMessage(impersonateError, t('common.operationFailed')));
         } finally {

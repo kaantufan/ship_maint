@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
-import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
 import { useFacilityStore } from '../store/facilityStore';
 import {
@@ -53,7 +52,6 @@ export default function Layout() {
     const { user, logout, updateUser } = useAuthStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
-    const { impersonation, stopImpersonation } = useAdminStore();
     const { initialize } = useNetworkStore();
     const { branding } = useBranding();
     const navigate = useNavigate();
@@ -200,7 +198,6 @@ export default function Layout() {
         } catch {
             // Swallow network errors — user wants out, log them out locally either way
         }
-        if (impersonation.isImpersonating) stopImpersonation();
         logout();
         // Belt-and-suspenders: nuke persisted Zustand slice so a stale
         // `{ user, isAuthenticated: true }` cannot survive in localStorage.
@@ -218,14 +215,13 @@ export default function Layout() {
         } catch {
             // Fail closed locally even when the server cannot be reached.
         }
-        stopImpersonation();
         logout();
         try {
             localStorage.removeItem('auth-storage');
         } catch {
             // Private browsing can make localStorage unavailable.
         }
-        navigate('/admin');
+        navigate('/login');
     };
 
     const handleQrScan = async (code: string) => {
@@ -292,9 +288,9 @@ export default function Layout() {
             <OfflineBanner />
 
             {/* ===== Impersonation banner ===== */}
-            {impersonation.isImpersonating && (
+            {user?.sessionType === 'impersonation' && (
                 <div className="fixed top-0 left-0 right-0 z-[60] bg-n-accent text-white text-center py-2 text-sm font-medium">
-                    {i18t('layout.impersonating', { name: impersonation.impersonatedCompanyName })}
+                    {i18t('layout.impersonating', { name: user.companyName })}
                     <button
                         onClick={handleExitImpersonation}
                         className="ml-4 px-2.5 py-0.5 bg-white/20 text-white rounded-lg text-xs hover:bg-white/30 transition-colors"

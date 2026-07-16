@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../store/authStore';
-import { useAdminStore } from '../store/adminStore';
 import {
     refreshAndHydrateSession,
     SessionSupersededError,
@@ -35,7 +34,8 @@ export function useSocket(): UseSocketReturn {
     const socketRef = useRef<Socket | null>(null);
     const recoveringTokenRef = useRef(false);
     const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-    const isImpersonating = useAdminStore((state) => state.impersonation.isImpersonating);
+    const sessionType = useAuthStore((state) => state.user?.sessionType);
+    const isImpersonating = sessionType === 'impersonation';
 
     const disconnect = useCallback(() => {
         if (socketRef.current) {
@@ -122,7 +122,7 @@ export function useSocket(): UseSocketReturn {
                 window.setTimeout(() => {
                     if (
                         useAuthStore.getState().isAuthenticated
-                        && !useAdminStore.getState().impersonation.isImpersonating
+                        && useAuthStore.getState().user?.sessionType !== 'impersonation'
                     ) socket.connect();
                 }, 10_000);
                 return;

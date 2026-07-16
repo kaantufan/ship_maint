@@ -20,6 +20,7 @@ vi.mock('./components/RequireCapability', () => ({
 vi.mock('./pages/Login', () => ({ default: () => <div data-testid="login">login</div> }));
 vi.mock('./pages/Register', () => ({ default: () => <div data-testid="register">register</div> }));
 vi.mock('./pages/NotFound', () => ({ default: () => <div data-testid="not-found">not found</div> }));
+vi.mock('./pages/ImpersonationEntry', () => ({ default: () => <div data-testid="impersonation-entry">impersonation entry</div> }));
 vi.mock('./pages/admin/AdminLogin', () => ({ default: () => <div data-testid="admin-login">admin login</div> }));
 vi.mock('./pages/admin/AdminLayout', async () => {
     const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
@@ -84,10 +85,25 @@ describe('App host surfaces', () => {
         expect(await screen.findByTestId('not-found')).toBeInTheDocument();
     });
 
+    it('does not expose the tenant impersonation entry on the admin host', async () => {
+        useHostname('admin.neryth.test');
+        window.history.pushState({}, '', '/impersonation');
+        render(<App />);
+        expect(await screen.findByTestId('not-found')).toBeInTheDocument();
+        expect(screen.queryByTestId('impersonation-entry')).not.toBeInTheDocument();
+    });
+
     it('selects the tenant route tree on a non-admin host', async () => {
         useHostname('app.neryth.test');
         window.history.pushState({}, '', '/login');
         render(<App />);
         expect(await screen.findByTestId('login')).toBeInTheDocument();
+    });
+
+    it('exposes the cookie-hydration entry only on a tenant host', async () => {
+        useHostname('app.neryth.test');
+        window.history.pushState({}, '', '/impersonation');
+        render(<App />);
+        expect(await screen.findByTestId('impersonation-entry')).toBeInTheDocument();
     });
 });

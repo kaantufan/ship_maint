@@ -26,12 +26,6 @@ import { parseQuantityDecimalString } from '../lib/decimalString';
 
 const layoutMocks = vi.hoisted(() => ({
     navigate: vi.fn(),
-    stopImpersonation: vi.fn(),
-    impersonation: {
-        isImpersonating: false,
-        originalAdminToken: null,
-        impersonatedCompanyName: null as string | null,
-    },
 }));
 
 // ─── Stub every complex dependency ───────────────────────────────────────────
@@ -63,13 +57,6 @@ vi.mock('framer-motion', () => ({
         },
     }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
-
-vi.mock('../store/adminStore', () => ({
-    useAdminStore: () => ({
-        impersonation: layoutMocks.impersonation,
-        stopImpersonation: layoutMocks.stopImpersonation,
-    }),
 }));
 
 vi.mock('../store/networkStore', () => ({
@@ -237,8 +224,6 @@ function mockViewport(isDesktop: boolean) {
 
 beforeEach(() => {
     vi.clearAllMocks();
-    layoutMocks.impersonation.isImpersonating = false;
-    layoutMocks.impersonation.impersonatedCompanyName = null;
     mockViewport(true);
     vi.mocked(authAPI.me).mockResolvedValue({ data: { company: null } } as never);
     clearInventoryCommandRegistry();
@@ -250,23 +235,26 @@ beforeEach(() => {
 });
 
 describe('Layout — cookie-only logout', () => {
-    it('revokes the shadow cookie before clearing local impersonation state', async () => {
-        layoutMocks.impersonation.isImpersonating = true;
-        layoutMocks.impersonation.impersonatedCompanyName = 'Tenant One';
+    it('revokes the shadow cookie before clearing the tenant session', async () => {
         const order: string[] = [];
         vi.mocked(authAPI.logout).mockImplementation(async () => {
             order.push('server');
         });
-        layoutMocks.stopImpersonation.mockImplementation(() => {
-            order.push('local');
+        const unsubscribe = useAuthStore.subscribe((state, previous) => {
+            if (previous.isAuthenticated && !state.isAuthenticated) order.push('local');
         });
-        renderLayout('ADMIN');
+        renderLayout('ADMIN', {
+            ...makeUser('ADMIN'),
+            companyName: 'Tenant One',
+            sessionType: 'impersonation',
+        });
 
         fireEvent.click(screen.getByRole('button', { name: 'auth.exitImpersonation' }));
 
-        await waitFor(() => expect(layoutMocks.navigate).toHaveBeenCalledWith('/admin'));
+        await waitFor(() => expect(layoutMocks.navigate).toHaveBeenCalledWith('/login'));
         expect(order).toEqual(['server', 'local']);
         expect(useAuthStore.getState().isAuthenticated).toBe(false);
+        unsubscribe();
     });
 });
 

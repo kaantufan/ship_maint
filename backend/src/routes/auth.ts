@@ -307,7 +307,8 @@ router.post('/login',
                         companyId: currentUser.companyId,
                         companyName: currentUser.company.name,
                         terminology: currentUser.company.terminology || {},
-                        emailVerified: currentUser.emailVerified
+                        emailVerified: currentUser.emailVerified,
+                        sessionType: 'user'
                     }
                 }
             });
@@ -698,6 +699,7 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
             success: true,
             data: {
                 ...user,
+                sessionType: req.isGodSession ? 'impersonation' : 'user',
                 capabilities: {
                     ...getRoleCapabilities(user.role),
                     ...getActorCapabilities({ role: user.role, rank: user.rank }),

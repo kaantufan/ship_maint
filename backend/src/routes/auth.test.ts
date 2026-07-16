@@ -1392,6 +1392,7 @@ describe('Auth Routes', () => {
             expect(res.body.data.id).toBe('user-1');
             expect(res.body.data.email).toBe('test@example.com');
             expect(res.body.data.company.name).toBe('Test Corp');
+            expect(res.body.data.sessionType).toBe('user');
             expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
@@ -1408,6 +1409,35 @@ describe('Auth Routes', () => {
                     }),
                 })
             );
+        });
+
+        it('marks an authenticated shadow session authoritatively', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'user-1',
+                email: 'test@example.com',
+                username: 'testuser',
+                name: 'Test User',
+                role: 'ADMIN',
+                emailVerified: true,
+                rankId: null,
+                rank: null,
+                companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.000Z'),
+                company: { name: 'Test Corp', terminology: {}, status: 'active', plan: 'PROFESSIONAL', trialEndsAt: null },
+                facilityAssignments: [],
+                partAssignments: [],
+            });
+            const req = createMockReq({
+                method: 'GET',
+                user: createMockUser(),
+                isGodSession: true,
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.data.sessionType).toBe('impersonation');
         });
 
         it('should include facility and part assignments', async () => {

@@ -566,6 +566,7 @@ describe('getRankDisplayName()', () => {
 describe('authStore persistence (partialize)', () => {
     it('partialize strips tokens and sensitive fields', () => {
         const user = makeUser('ADMIN', {
+            sessionType: 'impersonation',
             facilityAssignments: [{ facilityId: 'facility-a' }],
             partAssignments: [{ partId: 'part-a' }],
         });
@@ -583,6 +584,7 @@ describe('authStore persistence (partialize)', () => {
         if (stored.state) {
             expect(stored.state.isAuthenticated).toBe(true);
             expect(stored.state.user?.id).toBe('u-1');
+            expect(stored.state.user?.sessionType).toBe('impersonation');
             expect(stored.state.user?.facilityAssignments).toEqual([{ facilityId: 'facility-a' }]);
             expect(stored.state.user?.partAssignments).toEqual([{ partId: 'part-a' }]);
         }

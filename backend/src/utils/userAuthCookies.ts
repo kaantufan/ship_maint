@@ -14,6 +14,30 @@ function cookieDomainForHost(requestHostname?: string): string | undefined {
         : undefined;
 }
 
+/**
+ * Browser auth cookies may cross from the admin host to the tenant entry host
+ * only when they are the same host or both are covered by the configured
+ * platform cookie domain. This prevents returning a redirect whose shadow
+ * cookie the destination can never receive.
+ */
+export function userAuthCookieCanReachHost(
+    requestHostname: string | undefined,
+    targetHostname: string,
+): boolean {
+    if (!requestHostname) return false;
+
+    const source = requestHostname.toLowerCase();
+    const target = targetHostname.toLowerCase();
+    if (source === target) return true;
+
+    const domain = config.cookieDomain.trim().replace(/^\./, '').toLowerCase();
+    if (!domain) return false;
+
+    const isCovered = (hostname: string) =>
+        hostname === domain || hostname.endsWith(`.${domain}`);
+    return isCovered(source) && isCovered(target);
+}
+
 function baseCookieOptions(requestHostname?: string) {
     return {
         httpOnly: true,

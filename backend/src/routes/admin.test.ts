@@ -5,7 +5,7 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname } = vi.hoisted(() => {
+const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockConfig } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
             count: vi.fn().mockResolvedValue(0),
@@ -58,6 +58,14 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname } = vi.
         mockBcrypt,
         mockJwt,
         mockLogger,
+        mockConfig: {
+            jwtSecret: 'test-secret-key-at-least-16-chars',
+            nodeEnv: 'development',
+            appUrl: 'http://localhost:5173',
+            appDomain: 'test-platform.com',
+            cookieSecure: false,
+            cookieDomain: '',
+        },
         mockDnsResolveCname: vi.fn((_domain: string, callback: Function) => callback(null, [])),
     };
 });
@@ -69,12 +77,7 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma}));
 
 vi.mock('../config', () => ({
-    config: {
-        jwtSecret: 'test-secret-key-at-least-16-chars',
-        nodeEnv: 'development',
-        appDomain: 'test-platform.com',
-        cookieSecure: false,
-        cookieDomain: ''}}));
+    config: mockConfig}));
 
 vi.mock('../config/logger', () => ({
     default: mockLogger}));
@@ -212,6 +215,12 @@ function buildAdminReq(overrides: Record<string, any> = {}) {
 describe('Admin Routes', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        Object.assign(mockConfig, {
+            nodeEnv: 'development',
+            appUrl: 'http://localhost:5173',
+            cookieSecure: false,
+            cookieDomain: '',
+        });
         // Restore default mock return values
         mockPrisma.company.count.mockResolvedValue(0);
         mockPrisma.company.findUnique.mockResolvedValue(null);
@@ -1095,9 +1104,8 @@ describe('Admin Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data).not.toHaveProperty('token');
             expect(res.body.data).not.toHaveProperty('refreshToken');
-            expect(res.body.data.user.id).toBe('tenant-admin-1');
-            expect(res.body.data.user.email).toBe('admin@acme.com');
-            expect(res.body.data.user.companyName).toBe('Acme Corp');
+            expect(res.body.data).not.toHaveProperty('user');
+            expect(res.body.data.redirectUrl).toBe('http://localhost:5173/impersonation');
             expect(res.body.data.subdomain).toBe('acme');
             expect(res.body.data.expiresIn).toBe('15m');
             expect(res.clearCookie).toHaveBeenCalledWith(
@@ -1127,6 +1135,35 @@ describe('Admin Routes', () => {
                         action: 'IMPERSONATE',
                         targetUserId: 'tenant-admin-1'})})
             );
+        });
+
+        it('fails closed before setting a cookie when production APP_URL is insecure', async () => {
+            Object.assign(mockConfig, {
+                nodeEnv: 'production',
+                appUrl: 'http://app.neryth.test',
+                cookieSecure: true,
+                cookieDomain: '.neryth.test',
+            });
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Acme', subdomain: 'acme' });
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'user-1', email: 'admin@acme.test', name: 'Admin', role: 'ADMIN',
+                companyId: 't-1', isActive: true, rank: null,
+            });
+            const req = buildImpersonateReq({
+                params: { id: 't-1' },
+                hostname: 'admin.neryth.test',
+            });
+            const res = createMockRes() as any;
+            res.cookie = vi.fn();
+            res.clearCookie = vi.fn();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.cookie).not.toHaveBeenCalled();
+            expect(mockJwt.sign).not.toHaveBeenCalled();
         });
 
         it('should return 403 when not PLATFORM_ADMIN', async () => {

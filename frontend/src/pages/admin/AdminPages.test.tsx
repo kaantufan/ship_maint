@@ -4,7 +4,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useAdminStore } from '../../store/adminStore';
-import { useAuthStore } from '../../store/authStore';
 
 const mocks = vi.hoisted(() => {
     const t = (key: string, values?: Record<string, unknown>) => {
@@ -44,6 +43,7 @@ const mocks = vi.hoisted(() => {
             resetPassword: vi.fn(),
         },
         toast: { success: vi.fn(), error: vi.fn() },
+        assignBrowserLocation: vi.fn(),
     };
 });
 
@@ -62,6 +62,9 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('react-hot-toast', () => ({ default: mocks.toast }));
 vi.mock('../../components/LanguageSelector', () => ({ default: () => null }));
+vi.mock('../../lib/browserNavigation', () => ({
+    assignBrowserLocation: mocks.assignBrowserLocation,
+}));
 
 import AdminDialog from './AdminDialog';
 import AdminLayout from './AdminLayout';
@@ -127,7 +130,6 @@ function renderQuery(ui: ReactNode, initialEntries = ['/']) {
 
 function resetStores() {
     useAdminStore.setState({ adminToken: 'admin-token', adminUser, isAdminAuthenticated: true });
-    useAuthStore.setState({ user: null, isAuthenticated: false });
 }
 
 beforeEach(() => {
@@ -150,7 +152,7 @@ beforeEach(() => {
     mocks.tenantsAPI.update.mockResolvedValue({ success: true });
     mocks.tenantsAPI.suspend.mockResolvedValue({ success: true });
     mocks.tenantsAPI.activate.mockResolvedValue({ success: true });
-    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
+    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { redirectUrl: 'https://app.neryth.test/impersonation' } });
     mocks.tenantsAPI.addDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.verifyDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.removeDomain.mockResolvedValue({ success: true });
@@ -413,15 +415,7 @@ describe('Tenant detail', () => {
         fireEvent.change(within(impersonateDialog).getByLabelText('auth.password'), { target: { value: 'ConfirmPassword123' } });
         fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
         await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
-        expect(screen.getByTestId('location')).toHaveTextContent('/');
-        expect(useAuthStore.getState()).toMatchObject({
-            isAuthenticated: true,
-            user: { id: 'user-1', companyId: 'tenant-1' },
-        });
-        expect(useAdminStore.getState().impersonation).toMatchObject({
-            isImpersonating: true,
-            impersonatedCompanyName: 'Northwind Marine',
-        });
+        expect(mocks.assignBrowserLocation).toHaveBeenCalledWith('https://app.neryth.test/impersonation');
     });
 
     it('activates a suspended tenant and handles a missing tenant', async () => {

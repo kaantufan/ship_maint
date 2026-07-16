@@ -55,6 +55,7 @@ const MaterialRequestDetail = lazy(() => import('./pages/MaterialRequestDetail')
 // Faz 3 — Missing user-facing pages
 const SLAs = lazy(() => import('./pages/SLAs'));
 const Checklists = lazy(() => import('./pages/Checklists'));
+const ImpersonationEntry = lazy(() => import('./pages/ImpersonationEntry'));
 
 // Admin Pages (lazy)
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -167,6 +168,7 @@ function TenantRoutes() {
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
+            <Route path="/impersonation" element={<AnimatedPage><ImpersonationEntry /></AnimatedPage>} />
             <Route path="/onboarding" element={
                 <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
             } />
@@ -270,6 +272,7 @@ function FullRoutes() {
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
+            <Route path="/impersonation" element={<AnimatedPage><ImpersonationEntry /></AnimatedPage>} />
             <Route path="/onboarding" element={
                 <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
             } />

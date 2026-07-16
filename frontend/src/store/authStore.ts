@@ -108,6 +108,8 @@ export interface User {
     rank?: RankInfo | null;
     companyId: string;
     companyName: string;
+    /** Non-secret, server-authoritative browser session classification. */
+    sessionType?: 'user' | 'impersonation';
     terminology?: Partial<Terminology>;
     emailVerified?: boolean;
     /** Server-authoritative global capability map; never trusted for API auth. */
@@ -162,6 +164,7 @@ function authorizationPrincipalSignature(user: User): string {
         id: user.id,
         companyId: user.companyId,
         role: user.role,
+        sessionType: user.sessionType ?? 'user',
         rankId: user.rankId ?? null,
         rank: user.rank
             ? {
@@ -364,6 +367,7 @@ export const useAuthStore = create<AuthState>()(
                           rankId: state.user.rankId,
                           rank: state.user.rank,
                           companyId: state.user.companyId,
+                          sessionType: state.user.sessionType,
                           facilityAssignments: persistedFacilityAssignments(
                               state.user.facilityAssignments,
                           ),

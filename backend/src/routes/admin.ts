@@ -11,7 +11,10 @@ import { config } from '../config';
 import logger from '../config/logger';
 import { requireAdminPermission, requireFreshAdminStepUp } from '../middleware';
 import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
-import { setImpersonationAuthCookie } from '../utils/userAuthCookies';
+import {
+    setImpersonationAuthCookie,
+    userAuthCookieCanReachHost,
+} from '../utils/userAuthCookies';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -45,6 +48,30 @@ function isAllowedLogoReference(value: unknown): boolean {
             && !segments.includes('..')
             && !value.includes('//');
     }
+}
+
+function buildImpersonationRedirectUrl(requestHostname: string | undefined): string {
+    let appUrl: URL;
+    try {
+        appUrl = new URL(config.appUrl);
+    } catch {
+        throw new Error('APP_URL must be an absolute URL');
+    }
+
+    if (appUrl.username || appUrl.password) {
+        throw new Error('APP_URL must not contain credentials');
+    }
+    if (config.nodeEnv === 'production' && appUrl.protocol !== 'https:') {
+        throw new Error('APP_URL must use HTTPS in production');
+    }
+    if (config.nodeEnv === 'production' && appUrl.hostname.toLowerCase().startsWith('admin.')) {
+        throw new Error('APP_URL must point to the tenant application host');
+    }
+    if (!userAuthCookieCanReachHost(requestHostname, appUrl.hostname)) {
+        throw new Error('User auth cookie cannot reach the configured APP_URL host');
+    }
+
+    return new URL('/impersonation', appUrl).toString();
 }
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
@@ -612,6 +639,10 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
             }
         }
 
+        // Validate the destination before minting or setting the shadow cookie.
+        // A host/domain mismatch must fail closed without leaving a 15-minute
+        // cookie stranded on the admin origin.
+        const redirectUrl = buildImpersonationRedirectUrl(req.hostname);
         const token = jwt.sign(
             {
                 userId: targetUser.id,
@@ -648,14 +679,7 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
         res.json({
             success: true,
             data: {
-                user: {
-                    id: targetUser.id,
-                    email: targetUser.email,
-                    name: targetUser.name,
-                    role: targetUser.role,
-                    companyId: targetUser.companyId,
-                    companyName: company.name
-                },
+                redirectUrl,
                 subdomain: company.subdomain,
                 expiresIn: '15m'
             }

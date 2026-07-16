@@ -58,7 +58,11 @@ beforeEach(() => {
     mockIo.mockReturnValue(mockSocketInstance as any);
     // Set authenticated state
     useAuthStore.setState({
-                        user: null,
+        user: {
+            id: 'user-1', email: 'user@example.test', name: 'User',
+            role: 'ADMIN', companyId: 'company-1', companyName: 'Company',
+            sessionType: 'user',
+        },
         isAuthenticated: true,
     });
     vi.clearAllMocks();
@@ -105,6 +109,14 @@ describe('useSocket — not authenticated', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('useSocket — authenticated', () => {
+    it('does not establish realtime for an impersonation session', () => {
+        useAuthStore.setState((state) => ({
+            user: state.user ? { ...state.user, sessionType: 'impersonation' } : null,
+        }));
+        renderHook(() => useSocket());
+        expect(mockIo).not.toHaveBeenCalled();
+    });
+
     it('connects with cookies and does not expose a bearer in the handshake', () => {
         renderHook(() => useSocket());
         const options = mockIo.mock.calls[0]?.[1];
