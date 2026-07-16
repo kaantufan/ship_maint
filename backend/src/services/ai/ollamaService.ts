@@ -1,4 +1,8 @@
 import logger from '../../config/logger';
+import {
+  prepareProviderData,
+  resolveProviderDataBoundaryPolicy,
+} from './providerDataBoundary';
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
 const EMBEDDING_MODEL = process.env.OLLAMA_EMBEDDING_MODEL || 'qwen3-embedding:8b';
@@ -30,10 +34,14 @@ const MOCK_EMBEDDING_SIZE = 1024;
 export async function generateEmbedding(text: string): Promise<number[]> {
   return withRateLimit(async () => {
     try {
+      const boundaryPolicy = resolveProviderDataBoundaryPolicy('ollama', 'embedding', {
+        ollamaBaseUrl: OLLAMA_BASE_URL,
+      });
+      const providerText = prepareProviderData(text, boundaryPolicy);
       const response = await fetch(`${OLLAMA_BASE_URL}/api/embed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: EMBEDDING_MODEL, input: text }),
+        body: JSON.stringify({ model: EMBEDDING_MODEL, input: providerText }),
       });
 
       if (!response.ok) {
@@ -42,10 +50,8 @@ export async function generateEmbedding(text: string): Promise<number[]> {
 
       const data = await response.json() as { embeddings: number[][] };
       return data.embeddings[0];
-    } catch (error) {
-      logger.warn('Failed to generate embedding from Ollama, returning mock embedding', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+    } catch {
+      logger.warn('Ollama embedding request failed; returning a zero vector');
       return new Array(MOCK_EMBEDDING_SIZE).fill(0);
     }
   });
@@ -59,13 +65,22 @@ export async function chatCompletion(
 ): Promise<{ content: string; totalTokens: number }> {
   return withRateLimit(async () => {
     try {
+      const boundaryPolicy = resolveProviderDataBoundaryPolicy('ollama', 'chat', {
+        ollamaBaseUrl: OLLAMA_BASE_URL,
+      });
       const allMessages: Array<{ role: string; content: string }> = [];
 
       if (systemPrompt) {
-        allMessages.push({ role: 'system', content: systemPrompt });
+        allMessages.push({
+          role: 'system',
+          content: prepareProviderData(systemPrompt, boundaryPolicy),
+        });
       }
 
-      allMessages.push(...messages);
+      allMessages.push(...messages.map(message => ({
+        ...message,
+        content: prepareProviderData(message.content, boundaryPolicy),
+      })));
 
       const response = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
         method: 'POST',
@@ -94,10 +109,8 @@ export async function chatCompletion(
         content: data.message.content,
         totalTokens: evalCount + promptEvalCount,
       };
-    } catch (error) {
-      logger.warn('Ollama chat completion failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+    } catch {
+      logger.warn('Ollama chat completion request failed');
       return {
         content: 'AI service temporarily unavailable. Please try again.',
         totalTokens: 0,

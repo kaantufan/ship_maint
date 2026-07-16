@@ -88,6 +88,15 @@ vi.mock('./documentLoader', () => mockDocumentLoader);
 
 vi.mock('./embeddingService', () => mockEmbeddingService);
 
+vi.mock('../../config/aiConfig', () => ({
+    getModelInfo: vi.fn(() => ({
+        provider: 'openai',
+        chatModel: 'gpt-4o-mini',
+        embeddingModel: 'text-embedding-3-small',
+        dimensions: 1536,
+    })),
+}));
+
 vi.mock('../../config/logger', () => ({
     default: mockLogger,
 }));
@@ -395,11 +404,25 @@ describe('RAG Pipeline Service', () => {
         });
 
         it('should throw RAGPipelineError on search failure', async () => {
-            mockEmbeddingService.generateEmbedding.mockRejectedValue(new Error('Embedding failed'));
+            const sentinel = 'query-secret@example.com';
+            mockEmbeddingService.generateEmbedding.mockRejectedValue(
+                new Error(`Embedding failed for ${sentinel}`),
+            );
 
-            await expect(searchVectors('query', 'company-1', {
+            const error = await searchVectors(`query for ${sentinel}`, 'company-1', {
                 facilityId: 'facility-1',
-            })).rejects.toThrow(RAGPipelineError);
+            }).catch(value => value);
+
+            expect(error).toBeInstanceOf(RAGPipelineError);
+            expect(error.message).not.toContain(sentinel);
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(sentinel);
+            expect(mockLogger.error).toHaveBeenCalledWith('Vector search failed', {
+                companyId: 'company-1',
+                facilityId: 'facility-1',
+                provider: 'openai',
+                queryLength: `query for ${sentinel}`.length,
+                event: 'AI_VECTOR_SEARCH_FAILED',
+            });
         });
 
         it('rejects inactive facilities before generating a query embedding', async () => {
