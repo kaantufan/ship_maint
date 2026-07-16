@@ -344,6 +344,9 @@ export async function chat(
 ): Promise<ChatCompletionResult> {
     const startTime = Date.now();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
+    let providerCompleted = false;
+    let costPersisted = false;
+    let reservationRetained = false;
 
     try {
         const modelInfo = getModelInfo();
@@ -427,6 +430,7 @@ export async function chat(
             () => model.invoke(messages),
             message.length / 4 + (context.content?.length || 0) / 4
         ) as { content: string | unknown };
+        providerCompleted = true;
 
         const content = typeof response.content === 'string'
             ? response.content
@@ -462,7 +466,8 @@ export async function chat(
             hasContext: !!context.content,
         });
 
-        // A-02: Persist AI cost log (non-blocking, tenant-scoped)
+        // A-02: Hard-stop quota paths require durable cost accounting before
+        // their conservative Redis reservation may be released.
         const completedModelInfo = getModelInfo();
         await logAiCost({
             companyId,
@@ -476,8 +481,8 @@ export async function chat(
             outputTokens: Math.ceil(completionTokens),
             durationMs: duration,
             success: true,
-        });
-        await quotaReservation?.release();
+        }, { strict: quotaReservation !== null });
+        costPersisted = true;
 
         return {
             content: finalContent,
@@ -507,8 +512,6 @@ export async function chat(
             success: false,
             errorMessage: 'AI provider request failed',
         });
-        await quotaReservation?.release();
-
         if (error instanceof ChatServiceError || error instanceof HttpError) {
             throw error;
         }
@@ -522,6 +525,12 @@ export async function chat(
             event: 'AI_CHAT_PROVIDER_REQUEST_FAILED',
         });
         throw new ChatServiceError('Chat completion failed');
+    } finally {
+        if (quotaReservation && providerCompleted && !costPersisted) {
+            quotaReservation.retainUntilExpiry();
+            reservationRetained = true;
+        }
+        if (!reservationRetained) await quotaReservation?.release();
     }
 }
 
@@ -544,6 +553,9 @@ export async function* streamChat(
 ): AsyncGenerator<StreamingChunk> {
     const startTime = Date.now();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
+    let providerCompleted = false;
+    let costPersisted = false;
+    let reservationRetained = false;
 
     try {
         const modelInfo = getModelInfo();
@@ -621,7 +633,8 @@ export async function* streamChat(
                 messages,
                 options.abortSignal ? { signal: options.abortSignal } : undefined
             ),
-            providerTokenEstimate
+            providerTokenEstimate,
+            { signal: options.abortSignal }
         );
 
         for await (const chunk of stream) {
@@ -636,6 +649,7 @@ export async function* streamChat(
                 done: false,
             };
         }
+        providerCompleted = true;
 
         // Calculate confidence
         const confidence = calculateConfidence(context);
@@ -674,7 +688,8 @@ export async function* streamChat(
             outputTokens: Math.ceil(fullContent.length / 4),
             durationMs: Date.now() - startTime,
             success: true,
-        });
+        }, { strict: quotaReservation !== null });
+        costPersisted = true;
 
         const duration = Date.now() - startTime;
         logger.info('Streaming chat completed', {
@@ -702,7 +717,11 @@ export async function* streamChat(
         }
         throw new ChatServiceError('Streaming chat failed');
     } finally {
-        await quotaReservation?.release();
+        if (quotaReservation && providerCompleted && !costPersisted) {
+            quotaReservation.retainUntilExpiry();
+            reservationRetained = true;
+        }
+        if (!reservationRetained) await quotaReservation?.release();
     }
 }
 

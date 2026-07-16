@@ -2,180 +2,177 @@
 
 ## Commit identity
 
-- Base SHA: `8954be8f15f54c0eb8c2b4e758a466f6e0e89de2`
+- Original implementation base SHA: `8954be8f15f54c0eb8c2b4e758a466f6e0e89de2`
+- Independent-review follow-up base SHA: `c9f25ce8a52646f52e7cd74e667d85307b6d67c2`
 - Branch: `codex/remaining-ai-integration-fixes`
 - Final commit SHA: recorded in the controller handoff after this report is committed (a commit cannot embed its own content-derived SHA).
 - Worktree: `/private/tmp/neryth-remaining-ai-integration-fixes`
 
 ## Findings closed
 
-### 1. Streaming provider admission now owns the complete iteration
+### 1. Streaming provider admission owns the complete iteration and reacts to aborts
 
 - `backend/src/services/ai/aiProviderService.ts`
-  - Extracted an idempotent shared admission lease that owns the concurrency slot and daily-token reservation together.
-  - Added `withRateLimitAsyncIterable`, which acquires before creating the provider iterable and holds the lease until the iterable finishes, throws, or is closed by `return()` after consumer cancellation.
-  - Successful full consumption commits the estimate exactly once. Provider factory/iteration failure, queue overflow, queue timeout, and consumer cancellation release the reservation exactly once.
-  - Preserved bounded FIFO admission, minute-window scheduling, and aggregate content-free status.
+  - Uses one idempotent lease for the concurrency slot and daily-token reservation.
+  - Holds that lease until the provider iterable completes, throws, is aborted, or is closed by consumer `return()`.
+  - Makes queued admission `AbortSignal`-aware: an aborted waiter is removed from its exact FIFO position, its timer/listener is detached, and later waiters keep their order.
+  - Races an active provider `next()` against abort without creating an ignored promise chain. A later provider rejection remains observed, so it cannot become an unhandled rejection.
+  - Requests provider iterator closure on abort without waiting forever for a transport whose `iterator.return()` hangs. Application admission settles promptly while the late close failure remains observed.
+  - Commits the estimate only after complete provider iteration; all incomplete paths release it exactly once.
 - `backend/src/services/ai/aiProviderService.test.ts`
-  - Proves a queued request cannot enter while a stream is between chunks.
-  - Proves FIFO wake-up after full completion, queue overflow, queue timeout, provider throw, early consumer `return()`, provider-generator closure, released token capacity, and zero pending waiters/active slots.
+  - Covers bounded FIFO admission, queue overflow/timeout, queued abort, active abort, provider failure, early return, released token capacity, and clean counters.
+  - Includes the hostile combination of a hanging `iterator.return()` and a late rejected `next()` and asserts prompt settlement with no `unhandledRejection`.
 
-### 2. Streaming persistence, cost, and quota finalization are ordered safely
+### 2. SSE reservation ownership starts before quota acquisition
 
-- `backend/src/services/ai/chatService.ts`
-  - Routes provider streaming through `withRateLimitAsyncIterable` with one prompt-derived token estimate.
-  - Persists the conversation and AI cost record before yielding the terminal `done` chunk. A route/client that stops on `done` can no longer skip required side effects.
-  - Moved monthly quota release to one outer `finally`; success, provider error, persistence error, cost error, route break, and early consumer cancellation share the same single release site.
-  - Added an internal abort signal option and kept stream failure logs content-free.
 - `backend/src/routes/ai.ts`
-  - Uses an `AbortController` tied to the response `close` event. A disconnected SSE client aborts provider work and closes the service iterator.
-  - Cleanup is idempotent, removes the listener, clears the heartbeat, and avoids writes after a confirmed disconnect.
-  - Stream-route failures use a constant event code rather than reflecting provider error text.
-- `backend/src/services/ai/chatService.test.ts`
-  - Proves save and cost logging are complete before `done` is observed.
-  - Proves quota release exactly once on route-style break, provider failure, persistence failure, and early iterator cancellation.
-  - Proves an early cancellation closes the underlying provider iterable and provider error content does not enter logs.
+  - Registers the response `close` listener before starting the asynchronous monthly-quota reservation.
+  - Tracks whether the reservation is still route-owned or has been handed to `streamChat`.
+  - If the client disconnects while quota acquisition is pending, the eventual reservation is released once and provider streaming never starts.
+  - Header setup and `flushHeaders()` are inside the same ownership boundary. A synchronous header/flush failure releases the route-owned reservation once and does not leak raw error content.
+  - Cleanup is idempotent, clears the heartbeat, removes the close listener, closes the service iterator, and avoids writes/end calls after confirmed disconnect.
 - `backend/src/routes/aiStatusStream.test.ts`
-  - Proves the route breaks on `done`, closes the iterator, does not write later chunks, and releases the passed reservation through service finalization.
-  - Proves early SSE disconnect aborts the signal, closes the iterator, releases once, and suppresses the terminal event on the dead connection.
+  - Covers disconnect during quota acquisition, `setHeader` failure, `flushHeaders` failure, disconnect after handoff, terminal `done`, exact release, and content-free logging.
 
-### 3. AI status polling is bounded, single-flight, and content-free
+### 3. Quota-backed chat requires durable cost accounting before release
 
-- `backend/src/routes/ai.ts`
-  - Added an authenticated per-user status limiter: 12 requests per minute with the existing API error envelope.
-  - Uses provider health metadata for both model names and returns no tenant/user data.
-  - Status failures log only a constant event code and return the existing `{ error: { code, message } }` contract.
-- `backend/src/services/ai/aiProviderService.ts`
-  - Added a five-second provider-config-keyed cache and one in-flight promise per active configuration, including brief failure caching.
-  - Routes the static `health check` embedding through the shared admission controller with a three-token estimate.
-  - Returns a constant failure message; provider endpoints, credentials, response bodies, and exception text are not exposed.
-  - Cache keys contain provider/model/base-URL selectors and only a credential-presence boolean, never credential values.
+- `backend/src/services/ai/costTracker.ts`
+  - Keeps the existing best-effort mode for non-quota callers.
+  - Adds strict mode for quota-backed chat. A rejected or ambiguous database insert raises a constant, content-free `AI_COST_PERSISTENCE_FAILED` error.
+  - Does not retry the insert because the current ledger has no idempotency key; a blind retry could double-charge usage.
+- `backend/src/services/ai/quotaService.ts`
+  - Adds an idempotent `retainUntilExpiry()` settlement state.
+  - A retained reservation cannot later be released accidentally; Redis expiry at the monthly boundary remains the bounded fail-closed fallback.
 - `backend/src/services/ai/chatService.ts`
-  - Propagates the actual configured embedding model into the status response.
-- Tests prove concurrent probe coalescing, rapid success caching, TTL expiry/re-probe, brief failure caching, shared slot/token accounting, content-free failures, per-user route limiting, error-contract preservation, and absence of tenant/user identifiers.
+  - Persists conversation and cost before yielding terminal `done`.
+  - Releases quota for failures before provider completion, provider errors, and early provider-stream cancellation.
+  - Retains quota until expiry when the provider has completed but durable cost accounting has not, including conversation-persistence failure, strict cost-write failure, and consumer cancellation in the post-provider/pre-persistence warning phase.
+  - Releases quota after durable cost persistence. Settlement is centralized in `finally` and remains exact once.
+- Tests prove best-effort versus strict cost behavior, exact release/retention transitions, no terminal `done` on persistence failure, and the full provider/persistence/cancellation matrix.
 
-### 4. Embedding fallback configuration and dormant Ollama estimates are consistent
+### 4. OpenAI-compatible embedding base URLs follow the real LangChain contract
 
 - `backend/src/services/ai/aiProviderService.ts`
-  - Anthropic's OpenAI embedding fallback now forwards the configured OpenAI `baseURL` exactly, matching the direct OpenAI path.
-- `backend/src/services/ai/ollamaService.ts`
-  - The dormant direct Ollama embedding/chat exports now provide conservative character-based estimates to the shared controller.
-  - Empty/minimal calls reserve at least one token; chat includes both the optional system prompt and all message content.
-- `backend/src/services/ai/aiProviderService.test.ts`
-  - Proves the exact fallback proxy URL is passed to `OpenAIEmbeddings`.
-  - Proves legacy Ollama calls share bounded concurrency and commit the expected six estimated tokens for the test payloads.
-- `backend/src/services/ai/index.ts`
-  - Exports the streaming-safe shared admission helper with the existing AI service surface.
+  - Both direct OpenAI embeddings and Anthropic's OpenAI embedding fallback pass the configured proxy through `configuration: { baseURL }`.
+  - This matches `@langchain/openai` 0.5.18; the previously reviewed top-level `baseURL` shape is ignored by that runtime.
+- `backend/src/services/ai/aiProviderOpenAIContract.test.ts`
+  - Does not mock `@langchain/openai`.
+  - Instantiates the actual 0.5.18 `OpenAIEmbeddings` class for both paths and verifies its runtime client configuration contains the exact proxy URL.
+
+### 5. Status polling, privacy boundaries, and legacy estimates remain bounded
+
+- Provider status uses a five-second configuration-keyed single-flight cache, shared admission, failure caching, constant errors, and credential-presence-only cache selectors.
+- The authenticated per-user status route remains limited to 12 requests per minute and returns no tenant/user data.
+- Provider-bound masking and company/facility RAG filters remain unchanged and covered by the focused boundary tests.
+- Dormant direct Ollama chat/embedding calls continue to use conservative, minimum-one token estimates through the shared controller.
 
 ## Failure modes handled
 
-- A provider `AsyncIterable` cannot escape the shared controller while it is still producing chunks.
-- Queue overflow and timeout never call the stream factory and release their daily reservation.
-- Provider throw and consumer `return()` close the provider iterator, release the slot, and leave no waiter behind.
-- A client cannot observe terminal `done` before conversation persistence and cost logging succeed.
-- Persistence failure withholds `done`; every generator exit still releases monthly quota once.
-- SSE disconnect aborts the provider signal and does not attempt an `end` or error event on the closed response.
-- Rapid or concurrent status polling cannot create unbounded provider probes.
-- Failed health probes are briefly cached and cannot reflect provider exception content.
-- Status responses contain global provider/model availability only, with no tenant or user payload.
-- Anthropic embedding fallback cannot silently bypass a configured OpenAI-compatible proxy.
-- Legacy Ollama calls no longer bypass daily token accounting with a missing estimate.
+- A provider iterable cannot escape admission while still producing chunks.
+- Queue timeout, overflow, and queued abort do not call the provider factory or strand a token reservation.
+- Abort settles application capacity even when provider cleanup hangs; late provider rejection is still observed.
+- SSE disconnect can happen before, during, or after quota acquisition without leaking a reservation or starting unwanted provider work.
+- Header initialization failure cannot strand a route-owned reservation.
+- A client cannot observe terminal `done` before conversation and cost persistence complete.
+- Pre-provider/provider-error/early-provider-cancel paths release quota; post-provider missing-durability paths retain it until bounded expiry.
+- Ambiguous cost inserts are not retried without an idempotency contract.
+- Provider, persistence, stream, and route failures do not reflect exception text or request content into logs/responses.
+- A configured OpenAI-compatible proxy is honored by the real embedding constructor on both provider paths.
 
 ## Verification evidence
 
-All commands ran in `/private/tmp/neryth-remaining-ai-integration-fixes` or its `backend` directory. No verification command used production services.
+All commands ran in `/private/tmp/neryth-remaining-ai-integration-fixes` or its `backend` directory. No verification command called production or an external AI provider.
 
-1. Isolated dependencies and generated client:
-
-   ```bash
-   cd backend && npm ci && npx prisma generate
-   ```
-
-   Exit `0`; 1,009 packages installed, audit reported 0 vulnerabilities, and Prisma Client 5.22.0 was generated inside the isolated worktree.
-
-2. Final combined AI regression:
+1. Focused AI/config/route regression:
 
    ```bash
-   cd backend && npm test -- --run \
+   cd backend && npx vitest run \
      src/config/config.test.ts \
+     src/services/ai/aiProviderOpenAIContract.test.ts \
      src/services/ai/aiProviderService.test.ts \
      src/services/ai/providerDataBoundary.test.ts \
      src/services/ai/chatService.test.ts \
+     src/services/ai/costTracker.test.ts \
+     src/services/ai/quotaService.test.ts \
      src/services/ai/ragPipeline.test.ts \
      src/services/ai/embeddingService.test.ts \
      src/services/ai/ollamaService.test.ts \
      src/routes/aiStatusStream.test.ts
    ```
 
-   Exit `0`: 8 files, 222 tests passed.
+   Exit `0`: 11 files and 241 tests passed.
 
-3. Full backend suite:
+2. Full backend suite:
 
    ```bash
    cd backend && npm test
    ```
 
-   Exit `0`: 146 files passed, 1 suite skipped; 3,108 tests passed and 37 were intentionally skipped.
+   Exit `0`: 148 files passed, 1 suite skipped; 3,124 tests passed and 37 were intentionally skipped.
 
-4. Backend typecheck and production build:
+3. Backend typecheck, build, and lint:
 
    ```bash
    cd backend && npx tsc --noEmit
    cd backend && npm run build
-   ```
-
-   Both exited `0` with no diagnostics.
-
-5. Backend lint:
-
-   ```bash
    cd backend && npm run lint
    ```
 
-   Exit `0`; no diagnostics.
+   All exited `0` with no diagnostics.
 
-6. Tenant-scope static gates:
+4. Tenant-scope static gates and dependency audit:
 
    ```bash
    npm run check:raw-sql
    npm run check:upsert
+   npm audit --prefix backend --audit-level=high
    ```
 
-   Both exited `0`. Raw SQL scanned 325 TypeScript files and all 13 call sites were scoped or explicitly exempted. Upsert scanned 325 files and all 6 call sites contained `companyId` in `where` and `create`.
+   All exited `0`. Raw SQL scanned 327 TypeScript files and all 13 call sites were scoped or explicitly exempted. Upsert scanned 327 files and all 6 call sites contained `companyId` in `where` and `create`. The backend audit reported 0 vulnerabilities.
 
-7. Diff hygiene:
+5. Live security verifier:
+
+   ```bash
+   cd backend && npm run verify:security
+   ```
+
+   This was invoked but is not a valid pass/fail signal in the isolated worktree because no backend was listening on `http://localhost:3001`. HTTP-dependent probes returned status `0`; its generated output was not retained and the repository's tracked snapshot was restored unchanged. No security claim is based on this unavailable live target.
+
+6. Diff hygiene and secret scan:
 
    ```bash
    git diff --check
+   git diff --binary c9f25ce8a52646f52e7cd74e667d85307b6d67c2 | gitleaks stdin --no-banner --redact
    ```
 
-   Exit `0`; no whitespace errors.
+   Both exited `0`; the diff had no whitespace errors and Gitleaks scanned the complete follow-up patch with no leaks found.
 
-The first full-suite/build attempt deliberately reused the main checkout's installed dependencies and exposed that they were stale relative to this branch's schema and package lock (`@simplewebauthn/server` missing and generated Prisma enums/models absent). No application assertion in the AI scope failed. The symlink was replaced with an isolated `npm ci` plus local `prisma generate`; the final full suite and build above then passed. The main checkout's dependency tree was not modified.
+The worktree uses an isolated `backend/node_modules` installed with `npm ci` and a locally generated Prisma Client. The main checkout's dependencies and source tree were not modified.
 
 ## Self-review
 
-- Confirmed every acquired shared lease has one idempotent settlement path and every async iterable exit reaches it.
-- Confirmed a stream's daily estimate is committed only after full provider iteration; cancellation and provider failure return the reservation.
-- Confirmed `streamChat` has one monthly quota release statement in its outer `finally` and no earlier release remains.
-- Confirmed persistence and cost logging precede the terminal chunk and failure prevents `done`.
-- Confirmed the route passes the abort signal into the service, listens on the response rather than request-body completion, and removes its close listener during cleanup.
-- Confirmed health cache keys never include API-key values and cached values contain no tenant/user fields.
-- Confirmed health failures, stream failures, and route failures do not log raw provider exceptions or request/response content.
-- Confirmed provider-boundary masking and company/facility RAG filters remain unchanged; all prior boundary/RAG/embedding suites are included in the 222-test combined gate.
-- Confirmed Anthropic fallback forwards `baseURL` without normalization or rewriting.
-- Confirmed legacy Ollama retained the reviewed privacy boundary while adding only conservative estimates to the already shared controller.
-- Fixed two test-only static typing issues found during the first build review, then reran typecheck, build, focused tests, and the full suite.
+- Confirmed each admission waiter detaches its abort listener on admit, timeout, reset, or abort.
+- Confirmed active abort has no ignored promise chain and does not await a potentially unbounded provider close.
+- Confirmed every SSE reservation has exactly one current owner and the ownership transfer occurs only after the service iterable is created.
+- Confirmed route cleanup remains idempotent across close, header failure, stream failure, and normal completion.
+- Confirmed quota settlement distinguishes provider completion from durable persistence instead of treating all exceptions alike.
+- Confirmed retention also runs when async-generator `return()` jumps directly to `finally` after provider completion.
+- Confirmed strict persistence errors and all new logs are constant/content-free.
+- Confirmed no insert retry was introduced without an idempotency key or schema migration.
+- Confirmed the real installed `@langchain/openai` constructor, not only a permissive mock, proves proxy configuration.
+- Confirmed provider-bound privacy masking, tenant/facility RAG scope, RBAC, schema, migrations, and infrastructure remain untouched.
 
 ## Residual risks and limits
 
-- Admission counters and the five-second health cache are process-local. A multi-process deployment still multiplies provider concurrency and status probes by process count; a distributed limiter/cache is a separate architecture change.
-- Provider health retains its existing embedding-probe semantics; it does not perform a paid chat completion. A healthy embedding backend therefore does not prove that a separate Anthropic chat endpoint is reachable.
-- SSE cancellation requests provider abort through LangChain and also closes the iterator. A transport that ignores `AbortSignal` may take longer to release its own network resources, although application admission/quota cleanup still follows iterator closure.
-- Character-based token estimates are intentionally conservative approximations, not tokenizer-exact billing.
-- No frontend files or user-facing translations changed, so frontend/i18n gates were not part of this backend-only task.
+- Admission counters and the five-second health cache are process-local. A multi-process deployment still multiplies provider concurrency and probes by process count; a distributed limiter/cache is a separate architecture change.
+- Retaining a reservation after an ambiguous cost insert can temporarily overcount quota if the database committed but the client observed failure. This is the intentional fail-closed choice until the ledger gains an idempotency key; retention is bounded by the reservation's monthly Redis expiry.
+- Provider health retains embedding-probe semantics and does not prove a separate Anthropic chat endpoint is reachable.
+- On abort, application capacity is released promptly even if the provider transport ignores `AbortSignal`; that transport may continue consuming its own network resources until it notices cancellation or times out.
+- Character-based token estimates are conservative approximations, not tokenizer-exact billing.
+- `verify:security` requires a running local backend and could not be evaluated in this isolated verification pass.
+- No frontend files or user-facing strings changed, so frontend/i18n gates were outside this backend-only scope.
 - Verification used Node `v24.6.0`; the repository's supported floor and CI runtime remain Node `22.13`.
 
 ## Forbidden-action confirmation
 
-No production command, deployment, push, external provider mutation, database migration, schema edit, infrastructure edit, tenant/facility authorization change, secret output, destructive external operation, or modification of `/Users/kaantufan/Desktop/neryth` occurred. All implementation and generated dependency artifacts remained in the isolated worktree.
+No production command, deployment, push, external provider mutation, database migration, schema edit, infrastructure edit, tenant/facility authorization change, secret output, or destructive external operation occurred. All implementation and generated dependency artifacts remained in the isolated worktree.

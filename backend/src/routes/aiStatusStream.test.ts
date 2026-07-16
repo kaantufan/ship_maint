@@ -85,9 +85,16 @@ function jsonResponse() {
 function streamResponse() {
   const res: any = new EventEmitter();
   res.writableEnded = false;
+  res.headersSent = false;
+  res.statusCode = 200;
   res.setHeader = vi.fn();
   res.flushHeaders = vi.fn();
   res.write = vi.fn().mockReturnValue(true);
+  res.status = vi.fn((statusCode: number) => {
+    res.statusCode = statusCode;
+    return res;
+  });
+  res.json = vi.fn().mockReturnValue(res);
   res.end = vi.fn(() => {
     res.writableEnded = true;
   });
@@ -240,4 +247,49 @@ describe('AI status and streaming route hardening', () => {
     expect(release).toHaveBeenCalledOnce();
     expect(res.write.mock.calls.flat().join('')).not.toContain('event: end');
   });
+
+  it('releases an acquired reservation when the client disconnects during quota checking', async () => {
+    let resolveQuota!: (reservation: { release: () => Promise<void> }) => void;
+    const quotaResult = new Promise<{ release: () => Promise<void> }>(resolve => {
+      resolveQuota = resolve;
+    });
+    const release = vi.fn().mockResolvedValue(undefined);
+    mockAssertAiQuotaAvailable.mockReturnValue(quotaResult);
+    const res = streamResponse();
+
+    const handlerPromise = routeHandler('post', '/chat/stream')(
+      request({ message: 'Question?', chatbotType: 'HELP' }),
+      res,
+    );
+    await Promise.resolve();
+    res.emit('close');
+    resolveQuota({ release });
+    await handlerPromise;
+
+    expect(release).toHaveBeenCalledOnce();
+    expect(mockStreamChat).not.toHaveBeenCalled();
+    expect(res.setHeader).not.toHaveBeenCalled();
+    expect(res.end).not.toHaveBeenCalled();
+  });
+
+  it.each(['setHeader', 'flushHeaders'] as const)(
+    'releases an unhanded reservation exactly once when SSE %s fails',
+    async failingMethod => {
+      const release = vi.fn().mockResolvedValue(undefined);
+      mockAssertAiQuotaAvailable.mockResolvedValue({ release });
+      const res = streamResponse();
+      res[failingMethod].mockImplementationOnce(() => {
+        throw new Error('socket header setup failed');
+      });
+
+      await routeHandler('post', '/chat/stream')(
+        request({ message: 'Question?', chatbotType: 'HELP' }),
+        res,
+      );
+
+      expect(release).toHaveBeenCalledOnce();
+      expect(mockStreamChat).not.toHaveBeenCalled();
+      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('socket header setup failed');
+    },
+  );
 });

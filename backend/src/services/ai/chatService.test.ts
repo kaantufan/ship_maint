@@ -524,6 +524,43 @@ describe('Chat Service', () => {
             expect(providerPayload).toContain('pump P-101');
             expect(providerPayload).not.toContain(sentinel);
         });
+
+        it('retains hard-stop quota when completed provider usage cannot be durably costed', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            mockAIProviderService.createChatModel.mockReturnValue({
+                invoke: vi.fn().mockResolvedValue({ content: 'Completed answer' }),
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+            mockLogAiCost.mockImplementation((_input, options) => options?.strict
+                ? Promise.reject(new Error('strict cost persistence failed'))
+                : Promise.resolve());
+
+            await expect(chat(
+                'Question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    enableRAG: false,
+                    quotaReservation: { release, retainUntilExpiry },
+                },
+            )).rejects.toThrow('Chat completion failed');
+
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({ success: true }),
+                { strict: true },
+            );
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
+            expect(release).not.toHaveBeenCalled();
+        });
     });
 
     // ==========================================
@@ -605,6 +642,7 @@ describe('Chat Service', () => {
 
         it('persists messages and cost before done, then releases quota on consumer break', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
             const mockModel = {
                 stream: vi.fn().mockResolvedValue((async function* () {
                     yield { content: 'Complete response' };
@@ -626,7 +664,7 @@ describe('Chat Service', () => {
                 'HELP',
                 'company-1',
                 'user-1',
-                { enableRAG: false, quotaReservation: { release } },
+                { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
             )) {
                 observed.push(chunk);
                 if (chunk.done) {
@@ -634,17 +672,19 @@ describe('Chat Service', () => {
                     expect(mockLogAiCost).toHaveBeenCalledWith(expect.objectContaining({
                         companyId: 'company-1',
                         success: true,
-                    }));
+                    }), { strict: true });
                     break;
                 }
             }
 
             expect(observed[observed.length - 1]).toMatchObject({ done: true });
             expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
         });
 
         it('releases quota and closes the provider stream on early consumer cancellation', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
             const providerClosed = vi.fn();
             const mockModel = {
                 stream: vi.fn().mockResolvedValue((async function* () {
@@ -670,7 +710,7 @@ describe('Chat Service', () => {
                 'HELP',
                 'company-1',
                 'user-1',
-                { enableRAG: false, quotaReservation: { release } },
+                { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
             );
             await expect(iterator.next()).resolves.toMatchObject({
                 value: { content: 'First chunk', done: false },
@@ -680,12 +720,60 @@ describe('Chat Service', () => {
 
             expect(providerClosed).toHaveBeenCalledOnce();
             expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+        });
+
+        it('retains quota when the consumer returns after provider completion but before durable finalization', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'Provider response' };
+                })()),
+            });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: 'Low similarity context',
+                sources: [{ content: 'Source', similarity: 0.1 }],
+                totalTokens: 10,
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            const iterator = streamChat(
+                'Question?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                {
+                    enableRAG: true,
+                    facilityId: 'facility-1',
+                    quotaReservation: { release, retainUntilExpiry },
+                },
+            );
+            await expect(iterator.next()).resolves.toMatchObject({
+                value: { content: 'Provider response', done: false },
+            });
+            await expect(iterator.next()).resolves.toMatchObject({
+                value: expect.objectContaining({ content: expect.stringContaining('Low confidence') }),
+            });
+            await iterator.return(undefined);
+
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
+            expect(release).not.toHaveBeenCalled();
             expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();
             expect(mockLogAiCost).not.toHaveBeenCalled();
         });
 
         it('releases quota exactly once on provider failure without logging provider content', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
             const mockModel = {
                 stream: vi.fn().mockResolvedValue((async function* () {
                     throw new Error('secret provider response body');
@@ -706,18 +794,20 @@ describe('Chat Service', () => {
                     'HELP',
                     'company-1',
                     'user-1',
-                    { enableRAG: false, quotaReservation: { release } },
+                    { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
                 )) {
                     // Consume until the provider rejects.
                 }
             }).rejects.toThrow('Streaming chat failed');
 
             expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
             expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('secret provider response body');
         });
 
-        it('withholds done and releases quota exactly once when persistence fails', async () => {
+        it('withholds done and retains quota when persistence fails after provider completion', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
             const mockModel = {
                 stream: vi.fn().mockResolvedValue((async function* () {
                     yield { content: 'Response before persistence' };
@@ -740,7 +830,7 @@ describe('Chat Service', () => {
                     'HELP',
                     'company-1',
                     'user-1',
-                    { enableRAG: false, quotaReservation: { release } },
+                    { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
                 )) {
                     observed.push(chunk);
                 }
@@ -748,7 +838,53 @@ describe('Chat Service', () => {
 
             expect(observed).not.toContainEqual(expect.objectContaining({ done: true }));
             expect(mockLogAiCost).not.toHaveBeenCalled();
-            expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
+            expect(release).not.toHaveBeenCalled();
+        });
+
+        it('withholds done and retains quota when strict cost persistence is ambiguous', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'Fully generated response' };
+                })()),
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+            mockLogAiCost.mockImplementation((_input, options) => options?.strict
+                ? Promise.reject(new Error('ambiguous cost insert'))
+                : Promise.resolve());
+            const observed: any[] = [];
+
+            await expect(async () => {
+                for await (const chunk of streamChat(
+                    'Question?',
+                    'HELP',
+                    'company-1',
+                    'user-1',
+                    {
+                        enableRAG: false,
+                        quotaReservation: { release, retainUntilExpiry },
+                    },
+                )) {
+                    observed.push(chunk);
+                }
+            }).rejects.toThrow('Streaming chat failed');
+
+            expect(observed).not.toContainEqual(expect.objectContaining({ done: true }));
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({ success: true }),
+                { strict: true },
+            );
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
+            expect(release).not.toHaveBeenCalled();
         });
     });
 
