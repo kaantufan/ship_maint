@@ -77,53 +77,59 @@ for required_command in rclone node; do
     fi
 done
 
-validate_native_b2_remote() {
-    local remote_config remote_type hard_delete versions remote_environment_name environment_override
-    local config_hard_delete_name config_versions_name config_hard_delete config_versions normalized_override
+RCLONE_CONTRACT_CONFIG=''
+run_pinned_b2_rclone() {
+    if [ -z "$RCLONE_CONTRACT_CONFIG" ] || [ -L "$RCLONE_CONTRACT_CONFIG" ] \
+        || [ ! -f "$RCLONE_CONTRACT_CONFIG" ]; then
+        echo "Pinned rclone contract is unavailable or unsafe." >&2
+        return 1
+    fi
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" "$@"
+}
 
-    remote_config=$(rclone config show "$B2_REMOTE_NAME" 2>/dev/null) || {
+validate_native_b2_remote() {
+    local remote_config remote_type hard_delete versions endpoint download_url test_mode version_at
+    local sse_algorithm sse_key sse_key_base64 sse_key_md5 disable_checksum
+
+    require_safe_b2_rclone_environment "$B2_REMOTE_NAME" || return 1
+
+    remote_config=$(run_pinned_b2_rclone config show "$B2_REMOTE_NAME" 2>/dev/null) || {
         echo "Native B2 remote configuration is unreadable." >&2
         return 1
     }
     remote_type=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "type" { print $2; exit }')
     hard_delete=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "hard_delete" { print $2; exit }')
     versions=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "versions" { print $2; exit }')
+    endpoint=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "endpoint" { print $2; exit }')
+    download_url=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "download_url" { print $2; exit }')
+    test_mode=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "test_mode" { print $2; exit }')
+    version_at=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "version_at" { print $2; exit }')
+    sse_algorithm=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_algorithm" { print $2; exit }')
+    sse_key=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key" { print $2; exit }')
+    sse_key_base64=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_base64" { print $2; exit }')
+    sse_key_md5=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_md5" { print $2; exit }')
+    disable_checksum=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "disable_checksum" { print $2; exit }')
     unset remote_config
 
     if [ "$remote_type" != b2 ] || [ "$hard_delete" != false ]; then
         echo "Migration requires a native type=b2 remote with hard_delete=false." >&2
         return 1
     fi
-    if [ -n "$versions" ] && [ "$versions" != false ]; then
-        echo "The B2 remote must not enable versions mode globally." >&2
+    if { [ -n "$versions" ] && [ "$versions" != false ]; } \
+        || [ -n "$endpoint" ] || [ -n "$download_url" ] || [ -n "$test_mode" ] \
+        || [ -n "$version_at" ] || [ -n "$sse_algorithm" ] || [ -n "$sse_key" ] \
+        || [ -n "$sse_key_base64" ] || [ -n "$sse_key_md5" ] \
+        || { [ -n "$disable_checksum" ] && [ "$disable_checksum" != false ]; }; then
+        echo "The B2 remote must not configure endpoint, version, SSE-C, test, or checksum overrides." >&2
         return 1
     fi
-
-    remote_environment_name=$(printf '%s' "$B2_REMOTE_NAME" | tr '[:lower:]-' '[:upper:]_')
-    config_hard_delete_name="RCLONE_CONFIG_${remote_environment_name}_HARD_DELETE"
-    config_versions_name="RCLONE_CONFIG_${remote_environment_name}_VERSIONS"
-    config_hard_delete="${!config_hard_delete_name-}"
-    config_versions="${!config_versions_name-}"
-    for environment_override in \
-        "${RCLONE_B2_HARD_DELETE:-}" \
-        "${RCLONE_B2_VERSIONS:-}" \
-        "$config_hard_delete" \
-        "$config_versions"; do
-        normalized_override=$(printf '%s' "$environment_override" | tr '[:upper:]' '[:lower:]')
-        case "$normalized_override" in
-            ''|false|0) ;;
-            *)
-                echo "An rclone environment override violates safe native B2 mode." >&2
-                return 1
-                ;;
-        esac
-    done
 }
-validate_native_b2_remote
 
 TEMP_DIR=''
 CURRENT_SET=''
 STAGING_REMOTE_PATHS=()
+ENCRYPTION_PRIMARY_FINGERPRINT=''
+ENCRYPTION_RECIPIENT_FINGERPRINT=''
 
 emit_evidence() {
     local status="$1"
@@ -135,8 +141,15 @@ emit_evidence() {
     fi
     EVIDENCE_STATUS="$status" EVIDENCE_SET_ID="$set_id" EVIDENCE_DETAIL="$detail" \
         EVIDENCE_STAGING_PATHS="$staging_paths" \
+        EVIDENCE_ANALYSIS_FILE="${ANALYSIS_FILE:-}" \
         EVIDENCE_MODE="$MODE" node - <<'NODE'
+const fs = require('node:fs');
 const stagingPaths = (process.env.EVIDENCE_STAGING_PATHS || '').split('\n').filter(Boolean);
+let inventory = {};
+const analysisFile = process.env.EVIDENCE_ANALYSIS_FILE;
+if (analysisFile && fs.existsSync(analysisFile)) {
+  inventory = JSON.parse(fs.readFileSync(analysisFile, 'utf8'));
+}
 const evidence = {
   version: 1,
   mode: process.env.EVIDENCE_MODE,
@@ -146,6 +159,11 @@ const evidence = {
   plaintext_deleted: false,
   retained_encrypted_staging_count: stagingPaths.length,
   retained_encrypted_staging_paths: stagingPaths,
+  unexpected_total_count: inventory.unexpected_total_count ?? null,
+  current_unexpected_plaintext_count: inventory.current_unexpected_plaintext_count ?? null,
+  historical_unexpected_plaintext_count: inventory.historical_unexpected_plaintext_count ?? null,
+  current_unexpected_other_count: inventory.current_unexpected_other_count ?? null,
+  historical_unexpected_other_count: inventory.historical_unexpected_other_count ?? null,
 };
 process.stdout.write(`NERYTH_BACKUP_MIGRATION_EVIDENCE=${JSON.stringify(evidence)}\n`);
 NODE
@@ -154,6 +172,9 @@ NODE
 cleanup() {
     local exit_status=$?
     trap - EXIT HUP INT TERM
+    if [ "$exit_status" -ne 0 ]; then
+        emit_evidence failed "$CURRENT_SET" 'fail_closed' || exit_status=1
+    fi
     if [ -n "$TEMP_DIR" ]; then
         case "${TEMP_DIR##*/}" in
             neryth-b2-migrate.*) rm -rf -- "$TEMP_DIR" ;;
@@ -162,9 +183,6 @@ cleanup() {
                 exit_status=1
                 ;;
         esac
-    fi
-    if [ "$exit_status" -ne 0 ]; then
-        emit_evidence failed "$CURRENT_SET" 'fail_closed'
     fi
     exit "$exit_status"
 }
@@ -180,17 +198,20 @@ if [ -L "$TEMP_PARENT" ] || [ ! -d "$TEMP_PARENT" ]; then
 fi
 TEMP_DIR=$(mktemp -d "${TEMP_PARENT%/}/neryth-b2-migrate.XXXXXX")
 chmod 700 "$TEMP_DIR"
+RCLONE_CONTRACT_CONFIG="${TEMP_DIR}/rclone-contract.conf"
+pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT_CONFIG"
+validate_native_b2_remote
 CURRENT_INVENTORY="${TEMP_DIR}/current.json"
 VERSION_INVENTORY="${TEMP_DIR}/versions.json"
 ANALYSIS_FILE="${TEMP_DIR}/analysis.json"
 
 build_inventory() {
-    if ! rclone lsjson "$REMOTE_ROOT" --recursive --files-only --hash \
+    if ! run_pinned_b2_rclone lsjson "$REMOTE_ROOT" --recursive --files-only --hash \
         --hash-type SHA-1 --no-modtime --no-mimetype > "$CURRENT_INVENTORY"; then
         echo "Remote B2 inventory failed; no migration action was taken." >&2
         return 1
     fi
-    if ! rclone lsjson "$REMOTE_ROOT" --recursive --files-only --hash \
+    if ! run_pinned_b2_rclone lsjson "$REMOTE_ROOT" --recursive --files-only --hash \
         --hash-type SHA-1 --no-modtime --no-mimetype --b2-versions > "$VERSION_INVENTORY"; then
         echo "Remote B2 version inventory failed; current/hidden ambiguity cannot be ruled out." >&2
         return 1
@@ -217,6 +238,21 @@ const patterns = [
 const versionSuffix = /-v[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9]{3}(?=\.[^/]+$)/;
 const sets = new Map();
 const staging = [];
+const unexpected = {
+  current_plaintext: [],
+  current_other: [],
+  historical_plaintext: [],
+  historical_other: [],
+};
+let canonicalCurrentCount = 0;
+let canonicalHistoricalCount = 0;
+const namespacePattern = /^(?:db|uploads|manifests)\//;
+const currentPaths = new Set();
+const stagingPatterns = [
+  new RegExp(`^db/\\.migration-${safeId}-[0-9]{8}T[0-9]{6}Z\\.[0-9]+\\.[A-Za-z0-9]{6}\\.dump\\.gpg$`),
+  new RegExp(`^uploads/\\.migration-${safeId}-[0-9]{8}T[0-9]{6}Z\\.[0-9]+\\.[A-Za-z0-9]{6}\\.tar\\.gz\\.gpg$`),
+  new RegExp(`^manifests/\\.migration-${safeId}-[0-9]{8}T[0-9]{6}Z\\.[0-9]+\\.[A-Za-z0-9]{6}\\.manifest\\.json(?:\\.asc)?$`),
+];
 const ensureSet = (setId) => {
   if (!sets.has(setId)) {
     const artifacts = {};
@@ -237,36 +273,58 @@ const requireObject = (item) => {
     throw new Error('malformed inventory object');
   }
 };
+const objectMetadata = (item, pathValue = item.Path) => {
+  const sha1 = item.Hashes && item.Hashes['SHA-1'];
+  return {
+    path: pathValue,
+    size: item.Size,
+    sha1: typeof sha1 === 'string' ? sha1.toLowerCase() : '',
+  };
+};
+const isExpectedStaging = (objectPath) => stagingPatterns.some((pattern) => pattern.test(objectPath));
+const looksPlaintext = (objectPath) =>
+  (objectPath.startsWith('db/') || objectPath.startsWith('uploads/')) && !objectPath.endsWith('.gpg');
+const recordUnexpected = (scope, item) => {
+  const category = looksPlaintext(item.Path) ? 'plaintext' : 'other';
+  unexpected[`${scope}_${category}`].push(objectMetadata(item));
+};
 
 for (const item of current) {
   requireObject(item);
-  if (/(^|\/)\.migration-/.test(item.Path)) {
-    const sha1 = item.Hashes && item.Hashes['SHA-1'];
-    const expectedArtifact = /^(?:db\/\.migration-.*\.dump\.gpg|uploads\/\.migration-.*\.tar\.gz\.gpg|manifests\/\.migration-.*\.manifest\.json(?:\.asc)?)$/.test(item.Path);
-    staging.push({
-      path: item.Path,
-      size: item.Size,
-      sha1: typeof sha1 === 'string' ? sha1.toLowerCase() : '',
-      expected_encrypted_or_provenance_artifact: expectedArtifact,
-    });
-  }
+  if (!namespacePattern.test(item.Path)) continue;
+  currentPaths.add(item.Path);
   const classification = classify(item.Path);
-  if (!classification) continue;
-  const sha1 = item.Hashes && item.Hashes['SHA-1'];
-  ensureSet(classification.setId).artifacts[classification.kind].current.push({
-    path: item.Path,
-    size: item.Size,
-    sha1: typeof sha1 === 'string' ? sha1.toLowerCase() : '',
-  });
+  if (classification) {
+    ensureSet(classification.setId).artifacts[classification.kind].current.push(objectMetadata(item));
+    canonicalCurrentCount += 1;
+  } else if (isExpectedStaging(item.Path)) {
+    staging.push({ ...objectMetadata(item), scope: 'current', expected_encrypted_or_provenance_artifact: true });
+  } else {
+    recordUnexpected('current', item);
+  }
 }
+
 for (const item of versions) {
   requireObject(item);
   const canonicalPath = item.Path.replace(versionSuffix, '');
+  if (canonicalPath === item.Path) {
+    if (namespacePattern.test(item.Path) && !currentPaths.has(item.Path)) {
+      recordUnexpected('historical', item);
+    }
+    continue;
+  }
+  if (!namespacePattern.test(canonicalPath)) continue;
   const classification = classify(canonicalPath);
-  if (!classification) continue;
-  const artifact = ensureSet(classification.setId).artifacts[classification.kind];
-  artifact.version_total += 1;
-  if (canonicalPath !== item.Path) artifact.historical += 1;
+  if (classification) {
+    const artifact = ensureSet(classification.setId).artifacts[classification.kind];
+    artifact.version_total += 1;
+    artifact.historical += 1;
+    canonicalHistoricalCount += 1;
+  } else if (isExpectedStaging(canonicalPath)) {
+    staging.push({ ...objectMetadata(item), canonical_path: canonicalPath, scope: 'historical', expected_encrypted_or_provenance_artifact: true });
+  } else {
+    recordUnexpected('historical', item);
+  }
 }
 
 const output = [...sets.values()].sort((left, right) => left.set_id.localeCompare(right.set_id));
@@ -295,15 +353,74 @@ for (const set of output) {
   };
 }
 staging.sort((left, right) => left.path.localeCompare(right.path));
+for (const values of Object.values(unexpected)) values.sort((left, right) => left.path.localeCompare(right.path));
+const unexpectedTotalCount = Object.values(unexpected).reduce((sum, values) => sum + values.length, 0);
 process.stdout.write(`${JSON.stringify({
   version: 1,
   sets: output,
+  canonical_current_count: canonicalCurrentCount,
+  canonical_historical_count: canonicalHistoricalCount,
   retained_encrypted_staging_count: staging.length,
-  unexpected_staging_count: staging.filter((item) => !item.expected_encrypted_or_provenance_artifact).length,
+  expected_encrypted_staging_current_count: staging.filter((item) => item.scope === 'current').length,
+  expected_encrypted_staging_historical_count: staging.filter((item) => item.scope === 'historical').length,
+  unexpected_staging_count: [...unexpected.current_other, ...unexpected.historical_other]
+    .filter((item) => /(^|\/)\.migration-/.test(item.path)).length,
   retained_encrypted_staging: staging,
+  current_unexpected_plaintext_count: unexpected.current_plaintext.length,
+  current_unexpected_plaintext_paths: unexpected.current_plaintext.map((item) => item.path),
+  current_unexpected_other_count: unexpected.current_other.length,
+  current_unexpected_other_paths: unexpected.current_other.map((item) => item.path),
+  historical_unexpected_plaintext_count: unexpected.historical_plaintext.length,
+  historical_unexpected_plaintext_paths: unexpected.historical_plaintext.map((item) => item.path),
+  historical_unexpected_other_count: unexpected.historical_other.length,
+  historical_unexpected_other_paths: unexpected.historical_other.map((item) => item.path),
+  unexpected_total_count: unexpectedTotalCount,
 }, null, 2)}\n`);
 NODE
     chmod 600 "$ANALYSIS_FILE"
+}
+
+require_clean_remote_inventory() {
+    node - "$ANALYSIS_FILE" <<'NODE'
+const fs = require('node:fs');
+const inventory = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const requiredCounts = [
+  'current_unexpected_plaintext_count',
+  'historical_unexpected_plaintext_count',
+  'current_unexpected_other_count',
+  'historical_unexpected_other_count',
+  'unexpected_total_count',
+];
+if (requiredCounts.some((field) => !Number.isSafeInteger(inventory[field]) || inventory[field] < 0)) {
+  process.stderr.write('Remote backup inventory classification is incomplete.\n');
+  process.exit(1);
+}
+if (inventory.unexpected_total_count !== 0) {
+  process.stderr.write('Unexpected remote backup objects or versions block mutation and destructive-gate evidence.\n');
+  process.exit(1);
+}
+NODE
+}
+
+acquire_backup_writer_lock() {
+    local backup_directory="${PROJECT_DIR}/backups"
+    if ! command -v flock >/dev/null 2>&1; then
+        echo "flock is required for concurrency-safe backup migration." >&2
+        return 1
+    fi
+    if [ -L "$backup_directory" ] || { [ -e "$backup_directory" ] && [ ! -d "$backup_directory" ]; }; then
+        echo "Backup lock directory must be a real directory." >&2
+        return 1
+    fi
+    mkdir -p -- "$backup_directory"
+    chmod 700 "$backup_directory"
+    # Keep the exact path and descriptor semantics used by backup.sh. Holding
+    # this descriptor excludes daily/predeploy uploads and other migrations.
+    exec 8>"${backup_directory}/.backup.lock"
+    if ! flock -n 8; then
+        echo "Another Neryth backup writer is already running." >&2
+        return 1
+    fi
 }
 
 target_action() {
@@ -390,7 +507,7 @@ remote_stat() {
     local remote_path="$1"
     local output_path="$2"
     local stat_json="${TEMP_DIR}/stat.$$.json"
-    if ! rclone lsjson "${REMOTE_ROOT}/${remote_path}" --stat --hash \
+    if ! run_pinned_b2_rclone lsjson "${REMOTE_ROOT}/${remote_path}" --stat --hash \
         --hash-type SHA-1 --no-modtime --no-mimetype > "$stat_json"; then
         echo "Remote object metadata lookup failed." >&2
         rm -f -- "$stat_json"
@@ -440,7 +557,7 @@ download_verified() {
         echo "Refusing to overwrite a local migration artifact." >&2
         return 1
     fi
-    if ! rclone copyto "${REMOTE_ROOT}/${remote_path}" "$local_path" --quiet; then
+    if ! run_pinned_b2_rclone copyto "${REMOTE_ROOT}/${remote_path}" "$local_path" --quiet; then
         echo "Remote download failed; verify provider read capability and download quota." >&2
         return 1
     fi
@@ -515,22 +632,65 @@ require_signing_secret_key() {
 }
 
 require_decryption_secret_key() {
-    local normalized_recipient
+    local resolution
     if ! command -v gpg >/dev/null 2>&1; then
         echo "gpg is required for controlled-host decryption." >&2
         return 1
     fi
-    _backup_manifest_require_fingerprint "${BACKUP_GPG_RECIPIENT:-}" || return
-    normalized_recipient=$(printf '%s' "$BACKUP_GPG_RECIPIENT" | tr '[:lower:]' '[:upper:]')
-    if ! _migration_has_exact_public_key "$normalized_recipient" \
-        || ! _backup_manifest_has_exact_secret_key "$normalized_recipient"; then
+    resolution=$(resolve_backup_encryption_recipient \
+        "${BACKUP_GPG_RECIPIENT:-}" "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}") || return
+    IFS=$'\t' read -r ENCRYPTION_PRIMARY_FINGERPRINT ENCRYPTION_RECIPIENT_FINGERPRINT <<< "$resolution"
+    if ! _migration_has_exact_public_key "$ENCRYPTION_PRIMARY_FINGERPRINT" \
+        || ! _backup_manifest_has_exact_secret_key "$ENCRYPTION_RECIPIENT_FINGERPRINT"; then
         echo "BACKUP_GPG_RECIPIENT does not resolve to the exact pinned decryption secret key." >&2
         return 1
     fi
 }
 
+validate_decryption_key_status() {
+    local status_path="$1"
+    local status_total status_exact
+    if [ -L "$status_path" ] || [ ! -f "$status_path" ]; then
+        echo "GPG decryption status is missing or unsafe." >&2
+        return 1
+    fi
+    read -r status_total status_exact <<< "$(awk -v expected_key="$ENCRYPTION_RECIPIENT_FINGERPRINT" \
+        -v expected_primary="$ENCRYPTION_PRIMARY_FINGERPRINT" '
+        $1 == "[GNUPG:]" && $2 == "DECRYPTION_KEY" {
+            total += 1
+            if (toupper($3) == expected_key && toupper($4) == expected_primary) exact += 1
+        }
+        END { print total + 0, exact + 0 }
+    ' "$status_path")"
+    if [ "$status_total" -ne 1 ]; then
+        echo "GPG decryption must emit exactly one DECRYPTION_KEY status record." >&2
+        return 1
+    fi
+    if [ "$status_exact" -ne 1 ]; then
+        echo "Ciphertext was not decrypted by the exact pinned encryption key and primary." >&2
+        return 1
+    fi
+}
+
+decrypt_with_pinned_key() {
+    local ciphertext_path="$1"
+    local plaintext_path="$2"
+    local status_path="$3"
+    local artifact_label="$4"
+
+    : > "$status_path"
+    chmod 600 "$status_path"
+    if ! gpg --batch --yes --status-fd 3 --output "$plaintext_path" \
+        --decrypt "$ciphertext_path" 3> "$status_path"; then
+        echo "Controlled-host ${artifact_label} decryption failed." >&2
+        return 1
+    fi
+    validate_decryption_key_status "$status_path"
+}
+
 require_immutable_backup_policy() {
-    if ! verify_b2_immutable_backup_policy "$B2_REMOTE_NAME" "$B2_BUCKET" 90 30; then
+    if ! verify_b2_immutable_backup_policy \
+        "$B2_REMOTE_NAME" "$B2_BUCKET" 90 30 "$RCLONE_CONTRACT_CONFIG"; then
         echo "Migration refused: immutable private B2 policy is not verified at 90+30 days." >&2
         return 1
     fi
@@ -551,28 +711,18 @@ require_plaintext_validation_dependencies() {
 }
 
 require_encryption_dependencies() {
-    local recipient_listing normalized_recipient
+    local resolution
     require_signing_secret_key || return
     require_plaintext_validation_dependencies || return
-    _backup_manifest_require_fingerprint "${BACKUP_GPG_RECIPIENT:-}" || return
-    normalized_recipient=$(printf '%s' "$BACKUP_GPG_RECIPIENT" | tr '[:lower:]' '[:upper:]')
-    recipient_listing=$(gpg --batch --with-colons --fingerprint --list-keys "$normalized_recipient" 2>/dev/null) || {
-        echo "BACKUP_GPG_RECIPIENT does not resolve to the exact pinned public key." >&2
-        return 1
-    }
-    if ! awk -F: -v expected="$normalized_recipient" \
-        '$1 == "fpr" && toupper($10) == expected { found = 1 } END { exit(found ? 0 : 1) }' \
-        <<< "$recipient_listing"; then
-        echo "BACKUP_GPG_RECIPIENT does not resolve to the exact pinned public key." >&2
-        return 1
-    fi
-    unset recipient_listing
+    resolution=$(resolve_backup_encryption_recipient \
+        "${BACKUP_GPG_RECIPIENT:-}" "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}") || return
+    IFS=$'\t' read -r ENCRYPTION_PRIMARY_FINGERPRINT ENCRYPTION_RECIPIENT_FINGERPRINT <<< "$resolution"
 }
 
 upload_and_verify() {
     local local_path="$1"
     local remote_path="$2"
-    if ! rclone copyto "$local_path" "${REMOTE_ROOT}/${remote_path}" \
+    if ! run_pinned_b2_rclone copyto "$local_path" "${REMOTE_ROOT}/${remote_path}" \
         --checksum --immutable --quiet; then
         echo "Encrypted staging upload failed; no plaintext remote object was changed." >&2
         return 1
@@ -587,7 +737,8 @@ copy_remote_and_verify() {
     local destination_metadata="${TEMP_DIR}/destination-metadata.$$.txt"
 
     remote_stat "$source_remote_path" "$source_metadata"
-    if ! rclone copyto "${REMOTE_ROOT}/${source_remote_path}" "${REMOTE_ROOT}/${destination_remote_path}" \
+    if ! run_pinned_b2_rclone copyto \
+        "${REMOTE_ROOT}/${source_remote_path}" "${REMOTE_ROOT}/${destination_remote_path}" \
         --checksum --immutable --quiet; then
         echo "Remote promotion failed; the destination may now be partial and must be reviewed." >&2
         rm -f -- "$source_metadata" "$destination_metadata"
@@ -695,6 +846,7 @@ migrate_set() {
 
     CURRENT_SET="$SET_ID"
     build_inventory
+    require_clean_remote_inventory
     action=$(target_action migrate)
     require_immutable_backup_policy
     if [ "$action" = verify ]; then
@@ -729,13 +881,13 @@ migrate_set() {
     validate_uploads_archive_policy "$uploads_plain"
 
     if ! gpg --batch --yes --trust-model always --encrypt \
-        --recipient "$(printf '%s' "$BACKUP_GPG_RECIPIENT" | tr '[:lower:]' '[:upper:]')!" \
+        --recipient "${ENCRYPTION_RECIPIENT_FINGERPRINT}!" \
         --output "$database_cipher" "$database_plain"; then
         echo "Database backup encryption failed." >&2
         return 1
     fi
     if ! gpg --batch --yes --trust-model always --encrypt \
-        --recipient "$(printf '%s' "$BACKUP_GPG_RECIPIENT" | tr '[:lower:]' '[:upper:]')!" \
+        --recipient "${ENCRYPTION_RECIPIENT_FINGERPRINT}!" \
         --output "$uploads_cipher" "$uploads_plain"; then
         echo "Uploads backup encryption failed." >&2
         return 1
@@ -809,11 +961,12 @@ verify_only_set() {
 
 verify_decrypted_equivalence() {
     local equivalence_directory database_plain uploads_plain database_cipher uploads_cipher
-    local database_decrypted uploads_decrypted manifest signature
+    local database_decrypted uploads_decrypted manifest signature database_status uploads_status
     local database_plain_hash database_decrypted_hash uploads_plain_hash uploads_decrypted_hash
 
     CURRENT_SET="$SET_ID"
     build_inventory
+    require_clean_remote_inventory
     if [ "$(target_action equivalence)" != verify ]; then
         return 1
     fi
@@ -833,6 +986,8 @@ verify_decrypted_equivalence() {
     uploads_decrypted="${equivalence_directory}/uploads.decrypted.tar.gz"
     manifest="${equivalence_directory}/manifest.json"
     signature="${equivalence_directory}/manifest.json.asc"
+    database_status="${equivalence_directory}/database.decrypt.status"
+    uploads_status="${equivalence_directory}/uploads.decrypt.status"
 
     download_verified "db/db_${SET_ID}.dump" "$database_plain"
     download_verified "uploads/uploads_${SET_ID}.tar.gz" "$uploads_plain"
@@ -843,14 +998,8 @@ verify_decrypted_equivalence() {
     verify_backup_manifest "$manifest" "$signature" "$BACKUP_SIGNING_FINGERPRINT" \
         "$SET_ID" "$database_cipher" "$uploads_cipher" >/dev/null
 
-    if ! gpg --batch --yes --output "$database_decrypted" --decrypt "$database_cipher"; then
-        echo "Controlled-host database decryption failed." >&2
-        return 1
-    fi
-    if ! gpg --batch --yes --output "$uploads_decrypted" --decrypt "$uploads_cipher"; then
-        echo "Controlled-host uploads decryption failed." >&2
-        return 1
-    fi
+    decrypt_with_pinned_key "$database_cipher" "$database_decrypted" "$database_status" database
+    decrypt_with_pinned_key "$uploads_cipher" "$uploads_decrypted" "$uploads_status" uploads
     for decrypted_path in "$database_decrypted" "$uploads_decrypted"; do
         if [ -L "$decrypted_path" ] || [ ! -s "$decrypted_path" ]; then
             echo "Decryption produced a missing, empty, or symlinked artifact." >&2
@@ -880,6 +1029,9 @@ verify_decrypted_equivalence() {
     emit_evidence decrypted_equivalence_verified "$SET_ID" 'same_set_plaintext_ciphertext_byte_and_sha256_equal'
 }
 
+case "$MODE" in
+    migrate|all|equivalence) acquire_backup_writer_lock ;;
+esac
 build_inventory
 case "$MODE" in
     inventory)
@@ -890,6 +1042,7 @@ case "$MODE" in
     verify) verify_only_set ;;
     equivalence) verify_decrypted_equivalence ;;
     all)
+        require_clean_remote_inventory
         ALL_SET_IDS=()
         ALL_SET_LIST="${TEMP_DIR}/all-set-ids.txt"
         if ! list_all_candidate_set_ids > "$ALL_SET_LIST"; then
