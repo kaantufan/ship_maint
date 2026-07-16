@@ -213,6 +213,223 @@ function tokenize(source) {
   return tokens;
 }
 
+function matchingTokenIndex(tokens, openIndex, openValue, closeValue) {
+  let depth = 0;
+  for (let index = openIndex; index < tokens.length; index += 1) {
+    if (tokens[index].value === openValue) depth += 1;
+    else if (tokens[index].value === closeValue) depth -= 1;
+    if (depth === 0) return index;
+  }
+  return -1;
+}
+
+function exactValidationResultCall(tokens, index) {
+  return tokens[index]?.type === 'identifier'
+    && tokens[index].value === 'validationResult'
+    && tokens[index - 1]?.value !== '.'
+    && tokens[index + 1]?.value === '('
+    && tokens[index + 2]?.type === 'identifier'
+    && tokens[index + 2].value === 'req'
+    && tokens[index + 3]?.value === ')';
+}
+
+function validationResultAliases(tokens) {
+  const aliases = new Set();
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (!exactValidationResultCall(tokens, index)) continue;
+    if (tokens[index - 1]?.value === '=' && tokens[index - 2]?.type === 'identifier') {
+      aliases.add(tokens[index - 2].value);
+    }
+  }
+  return aliases;
+}
+
+function validationConditionState(tokens, aliases) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    let expressionStart = index;
+    let isEmptyIndex = -1;
+
+    if (
+      tokens[index]?.type === 'identifier'
+      && aliases.has(tokens[index].value)
+      && tokens[index + 1]?.value === '.'
+      && tokens[index + 2]?.value === 'isEmpty'
+      && tokens[index + 3]?.value === '('
+      && tokens[index + 4]?.value === ')'
+    ) {
+      isEmptyIndex = index + 2;
+    } else if (
+      exactValidationResultCall(tokens, index)
+      && tokens[index + 4]?.value === '.'
+      && tokens[index + 5]?.value === 'isEmpty'
+      && tokens[index + 6]?.value === '('
+      && tokens[index + 7]?.value === ')'
+    ) {
+      isEmptyIndex = index + 5;
+    }
+
+    if (isEmptyIndex === -1) continue;
+    while (tokens[expressionStart - 1]?.value === '(') expressionStart -= 1;
+    return tokens[expressionStart - 1]?.value === '!' ? 'not-empty' : 'empty';
+  }
+  return null;
+}
+
+function hasClientErrorStatus(tokens) {
+  for (let index = 0; index < tokens.length - 5; index += 1) {
+    if (
+      tokens[index]?.type !== 'identifier'
+      || !['res', 'response'].includes(tokens[index].value)
+      || tokens[index - 1]?.value === '.'
+      || tokens[index + 1]?.value !== '.'
+      || tokens[index + 2]?.value !== 'status'
+      || tokens[index + 3]?.value !== '('
+    ) continue;
+
+    const closeIndex = matchingTokenIndex(tokens, index + 3, '(', ')');
+    if (closeIndex === -1) continue;
+    const statusCode = tokens.slice(index + 4, closeIndex).map((token) => token.value).join('');
+    if (/^4\d\d$/.test(statusCode)) return true;
+  }
+  return false;
+}
+
+function hasReturn(tokens, expectedBoolean = null) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].value !== 'return') continue;
+    if (expectedBoolean === null || tokens[index + 1]?.value === String(expectedBoolean)) return true;
+  }
+  return false;
+}
+
+function consequentRange(tokens, startIndex) {
+  if (tokens[startIndex]?.value === '{') {
+    const closeIndex = matchingTokenIndex(tokens, startIndex, '{', '}');
+    return closeIndex === -1 ? null : { start: startIndex + 1, end: closeIndex, next: closeIndex + 1 };
+  }
+
+  let end = startIndex;
+  while (end < tokens.length && tokens[end].value !== ';') end += 1;
+  return { start: startIndex, end, next: Math.min(end + 1, tokens.length) };
+}
+
+function hasInlineValidationConsumption(source) {
+  const tokens = tokenize(source);
+  const aliases = validationResultAliases(tokens);
+  if (aliases.size === 0 && !tokens.some((_token, index) => exactValidationResultCall(tokens, index))) {
+    return false;
+  }
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].value !== 'if' || tokens[index + 1]?.value !== '(') continue;
+    const conditionClose = matchingTokenIndex(tokens, index + 1, '(', ')');
+    if (conditionClose === -1) continue;
+    const state = validationConditionState(tokens.slice(index + 2, conditionClose), aliases);
+    if (!state) continue;
+
+    const consequent = consequentRange(tokens, conditionClose + 1);
+    if (!consequent) continue;
+    const consequentTokens = tokens.slice(consequent.start, consequent.end);
+
+    if (
+      state === 'not-empty'
+      && hasClientErrorStatus(consequentTokens)
+      && (hasReturn(consequentTokens) || consequentTokens.some((token) => token.value === 'throw'))
+    ) return true;
+
+    if (state === 'empty' && hasReturn(consequentTokens, false)) {
+      const rejectedPath = tokens.slice(consequent.next);
+      if (hasClientErrorStatus(rejectedPath) && hasReturn(rejectedPath, true)) return true;
+    }
+  }
+
+  return false;
+}
+
+function localValidationConsumers(source, tokens) {
+  const consumers = new Set();
+  let braceDepth = 0;
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.value === '}') braceDepth -= 1;
+
+    if (braceDepth === 0 && token.value === 'function' && tokens[index + 1]?.type === 'identifier') {
+      const name = tokens[index + 1].value;
+      let openBrace = index + 2;
+      while (openBrace < tokens.length && tokens[openBrace].value !== '{') openBrace += 1;
+      if (openBrace < tokens.length) {
+        const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
+        if (closeBrace !== -1 && hasInlineValidationConsumption(source.slice(tokens[openBrace].end, tokens[closeBrace].start))) {
+          consumers.add(name);
+        }
+      }
+    }
+
+    if (
+      braceDepth === 0
+      && token.value === 'const'
+      && tokens[index + 1]?.type === 'identifier'
+      && tokens[index + 2]?.value === '='
+    ) {
+      const name = tokens[index + 1].value;
+      let arrow = index + 3;
+      while (
+        arrow < tokens.length - 1
+        && tokens[arrow].value !== ';'
+        && !(tokens[arrow].value === '=' && tokens[arrow + 1].value === '>')
+      ) arrow += 1;
+      if (!(tokens[arrow]?.value === '=' && tokens[arrow + 1]?.value === '>')) continue;
+      let openBrace = arrow + 2;
+      while (openBrace < tokens.length && tokens[openBrace].value !== '{' && tokens[openBrace].value !== ';') openBrace += 1;
+      if (tokens[openBrace]?.value === '{') {
+        const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
+        if (closeBrace !== -1 && hasInlineValidationConsumption(source.slice(tokens[openBrace].end, tokens[closeBrace].start))) {
+          consumers.add(name);
+        }
+      }
+    }
+
+    if (token.value === '{') braceDepth += 1;
+  }
+
+  return [...consumers].sort();
+}
+
+function handlerCallsValidationConsumer(handler, consumerNames) {
+  if (consumerNames.length === 0) return false;
+  const consumers = new Set(consumerNames);
+  const tokens = tokenize(handler);
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].value !== 'if' || tokens[index + 1]?.value !== '(') continue;
+    const conditionClose = matchingTokenIndex(tokens, index + 1, '(', ')');
+    if (conditionClose === -1) continue;
+    const condition = tokens.slice(index + 2, conditionClose);
+    if (
+      condition.length !== 6
+      || condition[0].type !== 'identifier'
+      || !consumers.has(condition[0].value)
+      || condition[1].value !== '('
+      || condition[2].value !== 'req'
+      || condition[3].value !== ','
+      || condition[4].value !== 'res'
+      || condition[5].value !== ')'
+    ) continue;
+
+    const consequent = consequentRange(tokens, conditionClose + 1);
+    if (!consequent) continue;
+    if (hasReturn(tokens.slice(consequent.start, consequent.end))) return true;
+  }
+
+  return false;
+}
+
+function handlerConsumesValidation(handler, consumerNames) {
+  return hasInlineValidationConsumption(handler)
+    || handlerCallsValidationConsumer(handler, consumerNames);
+}
+
 function splitCallArguments(tokens, openIndex) {
   const args = [];
   let start = openIndex + 1;
@@ -327,6 +544,7 @@ function parseSourceFile(rootDir, filePath, includeApp = false) {
     source,
     tokens,
     imports: defaultImports(source, filePath),
+    validationConsumers: localValidationConsumers(source, tokens),
     routers,
     defaultExport: defaultExportIdentifier(tokens),
     operations,
@@ -443,7 +661,9 @@ function securityForVariant(variant, publicRoutes) {
   const roles = middleware.map(roleFromMiddleware).filter(Boolean);
   const minimumRole = roles.length === 0 ? null : roles[roles.length - 1];
   const facilityGuard = middleware.some(isFacilityMiddleware);
-  const validated = middleware.some(isValidationMiddleware);
+  const hasRouteValidation = middleware.some(isValidationMiddleware);
+  const validated = hasRouteValidation
+    && handlerConsumesValidation(variant.handler, variant.validationConsumers || []);
   const rateLimited = middleware.some(isRateLimitMiddleware);
   const hasGlobalAudit = middleware.some((expression) => expressionName(expression) === 'auditMiddleware');
   const hasUserAuthentication = middleware.some((expression) => expressionName(expression) === 'authenticate');
@@ -464,7 +684,11 @@ function securityForVariant(variant, publicRoutes) {
   } else {
     if (!auth && !publicRoute) reasons.push('missing auth and no exact PUBLIC_ROUTE allowlist entry');
     if (MUTATION_METHODS.has(method)) {
-      if (!validated) reasons.push('mutation has no provable route-level validation');
+      if (!validated) {
+        reasons.push(hasRouteValidation
+          ? 'mutation has route-level validators but no provable fail-closed validationResult consumption'
+          : 'mutation has no provable route-level validation');
+      }
       if (!audited) reasons.push('mutation has no provable successful req.user/res.json or explicit audit path');
       if (!auth && publicRoute && !rateLimited) reasons.push('public mutation has no provable rate limiter');
     }
@@ -625,6 +849,7 @@ function buildInventory({ rootDir = process.cwd(), publicRoutes = PUBLIC_ROUTES 
         path: routePath,
         middleware: [...applicable, ...mountMiddleware, ...routeMiddleware],
         handler: expressions.at(-1) || '',
+        validationConsumers: parsed.validationConsumers,
         source: parsed.relativePath,
         line: operation.line,
         dynamic: dynamic || operation.unclosed,

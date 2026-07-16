@@ -68,10 +68,38 @@ const FIXTURE_FILES = {
   `,
   'backend/src/routes/personnel.ts': `
     const router = Router();
+    function rejectInvalidRequest(req, res) {
+      const errors = validationResult(req);
+      if (errors.isEmpty()) return false;
+      res.status(400).json({ error: 'invalid' });
+      return true;
+    }
+    function similarRejectInvalidRequest(req, res) {
+      const errors = validationResult(req);
+      if (errors.isEmpty()) return false;
+      res.status(500).json({ error: 'wrong status family' });
+      return true;
+    }
+    const rejectInvalidArrow = (req, res) => {
+      const errors = validationResult(req);
+      if (errors.isEmpty()) return false;
+      res.status(422).json({ error: 'invalid' });
+      return true;
+    };
     router.get('/', authenticate, listPersonnel);
-    router.post('/', authenticate, requireRole('ADMIN'), validatePersonnelCreate, personnelLimiter, async (_req, res) => { await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/', authenticate, requireRole('ADMIN'), validatePersonnelCreate, personnelLimiter, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.patch('/:id/nickname', authenticate, updateNickname);
-    router.delete('/:id', authenticate, requireRole(UserRole.ADMIN), validateUUID('id'), async (_req, res) => { await writeActivityEvent({}); res.json({ success: true }); });
+    router.delete('/:id', authenticate, requireRole(UserRole.ADMIN), validateUUID('id'), async (req, res) => { if (rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/ignored', authenticate, validateIgnored, async (req, res) => { validationResult(req); await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/is-empty-only', authenticate, validateIsEmptyOnly, async (req, res) => { const errors = validationResult(req); errors.isEmpty(); await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/five-hundred', authenticate, validateFiveHundred, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(500).json({ error: 'wrong status family' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/direct-inline', authenticate, validateDirectInline, async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(409).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/local-helper', authenticate, validateLocalHelper, async (req, res) => { if (rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/local-arrow', authenticate, validateLocalArrow, async (req, res) => { if (rejectInvalidArrow(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/imported-helper', authenticate, validateImportedHelper, async (req, res) => { if (importedRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/namespaced-helper', authenticate, validateNamespacedHelper, async (req, res) => { if (validators.rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/similar-helper', authenticate, validateSimilarHelper, async (req, res) => { if (similarRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/helper-result-ignored', authenticate, validateIgnoredHelperResult, async (req, res) => { rejectInvalidRequest(req, res); await writeActivityEvent({}); res.json({ success: true }); });
     router.put('/:id/custom', authenticate, canManagePersonnelMiddleware, validateCustomUpdate, auditLog('PERSONNEL_CUSTOM'), updatePersonnel);
     router.get('/guard/purchase', authenticate, requirePurchaseOrderAccess, guardedHandler);
     router.get('/guard/work-order', authenticate, requireWorkOrderFacilityAccess, guardedHandler);
@@ -195,7 +223,7 @@ test('combines route, router mount, direct app endpoint, limiter and audit evide
       auth: true,
       minimumRole: null,
       facilityGuard: true,
-      validated: true,
+      validated: false,
       rateLimited: true,
       audited: false,
       securityStatus: 'PASS',
@@ -314,6 +342,41 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.audited, false, `${routePath} must not count as an audit`);
     assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
+  }
+});
+
+test('requires fail-closed validationResult consumption after route validators', (t) => {
+  const rootDir = writeFixture(FIXTURE_FILES);
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+
+  for (const routePath of [
+    '/api/personnel',
+    '/api/personnel/:id',
+    '/api/personnel/validation/direct-inline',
+    '/api/personnel/validation/local-helper',
+    '/api/personnel/validation/local-arrow',
+  ]) {
+    const method = routePath === '/api/personnel/:id' ? 'DELETE' : 'POST';
+    const route = routeBy(inventory, method, routePath);
+    assert.equal(route.validated, true, `${routePath} consumes validation fail closed`);
+    assert.equal(route.securityStatus, 'PASS', `${routePath} has complete mutation controls`);
+  }
+
+  for (const routePath of [
+    '/api/personnel/validation/ignored',
+    '/api/personnel/validation/is-empty-only',
+    '/api/personnel/validation/five-hundred',
+    '/api/personnel/validation/imported-helper',
+    '/api/personnel/validation/namespaced-helper',
+    '/api/personnel/validation/similar-helper',
+    '/api/personnel/validation/helper-result-ignored',
+  ]) {
+    const route = routeBy(inventory, 'POST', routePath);
+    assert.equal(route.validated, false, `${routePath} must fail closed`);
+    assert.equal(route.securityStatus, 'FAIL', `${routePath} cannot pass on a validator chain alone`);
+    assert.match(route.evidence.reasons.join(' '), /validationResult consumption/);
   }
 });
 
