@@ -118,16 +118,11 @@ export interface User {
 }
 
 interface AuthState {
-    token: string | null;
-    refreshToken: string | null;
     user: User | null;
     isAuthenticated: boolean;
     sessionEpoch: number;
-    login: (accessToken: string, refreshToken: string, user: User) => void;
-    setTokens: (accessToken: string, refreshToken: string) => void;
+    login: (user: User) => void;
     applyHydratedSession: (
-        accessToken: string,
-        refreshToken: string,
         user: User,
         expectedEpoch: number,
     ) => boolean;
@@ -247,20 +242,16 @@ function persistedPartAssignments(assignments: UserPartAssignment[] | undefined)
 export const useAuthStore = create<AuthState>()(
     persist(
         (set, get) => ({
-            token: null,
-            refreshToken: null,
             user: null,
             isAuthenticated: false,
             sessionEpoch: 0,
 
-            login: (accessToken, refreshToken, user) => {
+            login: (user) => {
                 // Login can replace an existing principal without a full page
                 // reload. Purge the previous tenant before exposing the next one.
                 resetSessionScopedClientState();
                 hydratePrincipalScopedClientState(principalForUser(user));
                 set((state) => ({
-                    token: accessToken,
-                    refreshToken,
                     user,
                     isAuthenticated: true,
                     sessionEpoch: state.sessionEpoch + 1,
@@ -268,11 +259,7 @@ export const useAuthStore = create<AuthState>()(
                 publishCurrentPrincipal(user);
             },
 
-            setTokens: (accessToken, refreshToken) => {
-                set({ token: accessToken, refreshToken });
-            },
-
-            applyHydratedSession: (accessToken, refreshToken, user, expectedEpoch) => {
+            applyHydratedSession: (user, expectedEpoch) => {
                 const current = get();
                 if (
                     current.sessionEpoch !== expectedEpoch
@@ -295,8 +282,6 @@ export const useAuthStore = create<AuthState>()(
                     }
                 }
                 set((state) => ({
-                    token: accessToken,
-                    refreshToken,
                     user,
                     isAuthenticated: true,
                     sessionEpoch: authorizationChanged
@@ -313,14 +298,10 @@ export const useAuthStore = create<AuthState>()(
             logout: () => {
                 const current = get();
                 const hadSession = Boolean(
-                    current.token
-                    || current.refreshToken
-                    || current.user
+                    current.user
                     || current.isAuthenticated,
                 );
                 set((state) => ({
-                    token: null,
-                    refreshToken: null,
                     user: null,
                     isAuthenticated: false,
                     sessionEpoch: state.sessionEpoch + 1,
@@ -423,8 +404,6 @@ subscribeToSessionEvents((event) => {
         resetSessionScopedClientState();
         clearPrincipalContext();
         useAuthStore.setState((state) => ({
-            token: null,
-            refreshToken: null,
             user: null,
             isAuthenticated: false,
             sessionEpoch: state.sessionEpoch + 1,
@@ -459,8 +438,6 @@ subscribeToSessionEvents((event) => {
     resetSessionScopedClientState();
     clearPrincipalContext();
     useAuthStore.setState((state) => ({
-        token: null,
-        refreshToken: null,
         user: null,
         isAuthenticated: false,
         sessionEpoch: state.sessionEpoch + 1,

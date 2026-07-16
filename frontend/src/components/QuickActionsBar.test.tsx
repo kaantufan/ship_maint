@@ -32,7 +32,7 @@ function renderFor(user: User) {
 }
 
 beforeEach(() => {
-    useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+    useAuthStore.setState({ user: null, isAuthenticated: false });
 });
 
 describe('QuickActionsBar RBAC visibility', () => {

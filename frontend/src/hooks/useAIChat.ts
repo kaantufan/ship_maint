@@ -33,7 +33,6 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
   const abortRef = useRef<AbortController | null>(null);
   const requestGenerationRef = useRef(0);
 
-  const token = useAuthStore((s) => s.token);
   const sessionEpoch = useAuthStore((s) => s.sessionEpoch);
   const currentFacilityId = useFacilityStore((s) => s.currentFacilityId);
 
@@ -139,7 +138,6 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: token ? `Bearer ${token}` : '',
             ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
             ...(currentFacilityId ? { 'X-Facility-ID': currentFacilityId } : {}),
           },
@@ -245,7 +243,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [chatbotType, conversationId, currentFacilityId, streaming, token]
+    [chatbotType, conversationId, currentFacilityId, streaming]
   );
 
   const clearChat = useCallback(() => {

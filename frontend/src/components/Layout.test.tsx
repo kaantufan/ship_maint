@@ -24,6 +24,16 @@ import {
 import Layout from './Layout';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 
+const layoutMocks = vi.hoisted(() => ({
+    navigate: vi.fn(),
+    stopImpersonation: vi.fn(),
+    impersonation: {
+        isImpersonating: false,
+        originalAdminToken: null,
+        impersonatedCompanyName: null as string | null,
+    },
+}));
+
 // ─── Stub every complex dependency ───────────────────────────────────────────
 
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -37,7 +47,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
                 typeof children === 'function' ? children({ isActive: false }) : children
             }</a>;
         },
-        useNavigate: () => vi.fn(),
+        useNavigate: () => layoutMocks.navigate,
     };
 });
 
@@ -57,8 +67,8 @@ vi.mock('framer-motion', () => ({
 
 vi.mock('../store/adminStore', () => ({
     useAdminStore: () => ({
-        impersonation: { isImpersonating: false, originalUser: null, targetUser: null },
-        stopImpersonation: vi.fn(),
+        impersonation: layoutMocks.impersonation,
+        stopImpersonation: layoutMocks.stopImpersonation,
     }),
 }));
 
@@ -194,7 +204,7 @@ const makeUser = (role: string): User => ({
 
 function renderLayout(role: string, user = makeUser(role)) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
+    useAuthStore.setState({ user, isAuthenticated: true });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
     return render(
@@ -226,15 +236,37 @@ function mockViewport(isDesktop: boolean) {
 // ─── Reset ────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+    vi.clearAllMocks();
+    layoutMocks.impersonation.isImpersonating = false;
+    layoutMocks.impersonation.impersonatedCompanyName = null;
     mockViewport(true);
     vi.mocked(authAPI.me).mockResolvedValue({ data: { company: null } } as never);
     clearInventoryCommandRegistry();
     useAuthStore.setState({
-        token: null,
-        user: null,
+                user: null,
         isAuthenticated: false,
-        refreshToken: null,
-        sessionEpoch: 0,
+                sessionEpoch: 0,
+    });
+});
+
+describe('Layout — cookie-only logout', () => {
+    it('revokes the shadow cookie before clearing local impersonation state', async () => {
+        layoutMocks.impersonation.isImpersonating = true;
+        layoutMocks.impersonation.impersonatedCompanyName = 'Tenant One';
+        const order: string[] = [];
+        vi.mocked(authAPI.logout).mockImplementation(async () => {
+            order.push('server');
+        });
+        layoutMocks.stopImpersonation.mockImplementation(() => {
+            order.push('local');
+        });
+        renderLayout('ADMIN');
+
+        fireEvent.click(screen.getByRole('button', { name: 'auth.exitImpersonation' }));
+
+        await waitFor(() => expect(layoutMocks.navigate).toHaveBeenCalledWith('/admin'));
+        expect(order).toEqual(['server', 'local']);
+        expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
 });
 

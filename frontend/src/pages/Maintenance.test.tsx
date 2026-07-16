@@ -137,7 +137,7 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
         api.clientGet.mockResolvedValue({ data: { data: [] } });
         api.workOrders.getTechnicianSuggestions.mockResolvedValue({ data: [] });
         api.workOrders.getAssignablePersonnel.mockResolvedValue({ data: [] });
-        useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+        useAuthStore.setState({ user: null, isAuthenticated: false });
     });
 
     it('opens an authorized create deep-link and preserves unrelated query state on close', async () => {
@@ -224,7 +224,7 @@ describe('Maintenance deterministic component cascade', () => {
         api.maintenanceTypes.getAll.mockResolvedValue({ data: [] });
         api.systems.getAll.mockResolvedValue({ data: [] });
         api.parts.getAll.mockResolvedValue({ data: [] });
-        useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+        useAuthStore.setState({ user: null, isAuthenticated: false });
     });
 
     it('shows explicit facility prerequisites and makes no cascade request', async () => {

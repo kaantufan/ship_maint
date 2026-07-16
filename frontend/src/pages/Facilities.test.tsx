@@ -76,7 +76,7 @@ describe('Facilities create deep-link and RBAC contract', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         api.getAll.mockResolvedValue({ data: [] });
-        useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+        useAuthStore.setState({ user: null, isAuthenticated: false });
     });
 
     it('opens ?create=true for an admin and removes only create when closed', async () => {

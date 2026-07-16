@@ -127,7 +127,7 @@ function renderQuery(ui: ReactNode, initialEntries = ['/']) {
 
 function resetStores() {
     useAdminStore.setState({ adminToken: 'admin-token', adminUser, isAdminAuthenticated: true });
-    useAuthStore.setState({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+    useAuthStore.setState({ user: null, isAuthenticated: false });
 }
 
 beforeEach(() => {
@@ -150,7 +150,7 @@ beforeEach(() => {
     mocks.tenantsAPI.update.mockResolvedValue({ success: true });
     mocks.tenantsAPI.suspend.mockResolvedValue({ success: true });
     mocks.tenantsAPI.activate.mockResolvedValue({ success: true });
-    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { token: 'tenant-token', refreshToken: 'refresh-token', user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
+    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
     mocks.tenantsAPI.addDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.verifyDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.removeDomain.mockResolvedValue({ success: true });
@@ -414,7 +414,14 @@ describe('Tenant detail', () => {
         fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
         await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
         expect(screen.getByTestId('location')).toHaveTextContent('/');
-        expect(useAuthStore.getState().token).toBe('tenant-token');
+        expect(useAuthStore.getState()).toMatchObject({
+            isAuthenticated: true,
+            user: { id: 'user-1', companyId: 'tenant-1' },
+        });
+        expect(useAdminStore.getState().impersonation).toMatchObject({
+            isImpersonating: true,
+            impersonatedCompanyName: 'Northwind Marine',
+        });
     });
 
     it('activates a suspended tenant and handles a missing tenant', async () => {

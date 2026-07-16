@@ -35,7 +35,7 @@ describe('MyFacilities facility status boundary', () => {
         { id: 'deleted', name: 'Deleted Facility', sector: 'MARITIME', isActive: true, isDeleted: true, _count: {} },
       ],
     });
-    useAuthStore.setState({ user: null, token: null, isAuthenticated: false });
+    useAuthStore.setState({ user: null, isAuthenticated: false });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
   });
 

@@ -22,7 +22,7 @@ const makeFacility = (id: string) => ({
 beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
-    useAuthStore.setState({ token: null, refreshToken: null, user: null, isAuthenticated: false, sessionEpoch: 0 });
+    useAuthStore.setState({ user: null, isAuthenticated: false, sessionEpoch: 0 });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 });
 
@@ -34,24 +34,24 @@ afterEach(() => {
 
 describe('principal session isolation', () => {
     it('does not expose User A state to another same-tenant user', () => {
-        useAuthStore.getState().login('a', 'ra', makeUser('user-a', 'tenant-a'));
+        useAuthStore.getState().login(makeUser('user-a', 'tenant-a'));
         useFacilityStore.getState().setCurrentFacility(makeFacility('facility-a'));
-        useAuthStore.getState().login('b', 'rb', makeUser('user-b', 'tenant-a'));
+        useAuthStore.getState().login(makeUser('user-b', 'tenant-a'));
         expect(useFacilityStore.getState().currentFacilityId).toBeNull();
     });
 
     it('does not expose a tenant A selection to tenant B', () => {
-        useAuthStore.getState().login('a', 'ra', makeUser('user-a', 'tenant-a'));
+        useAuthStore.getState().login(makeUser('user-a', 'tenant-a'));
         useFacilityStore.getState().setCurrentFacility(makeFacility('facility-a'));
-        useAuthStore.getState().login('b', 'rb', makeUser('user-a', 'tenant-b'));
+        useAuthStore.getState().login(makeUser('user-a', 'tenant-b'));
         expect(useFacilityStore.getState().currentFacilityId).toBeNull();
     });
 
     it('restores only the returning principal selection after live facility validation', () => {
-        useAuthStore.getState().login('a', 'ra', makeUser('user-a', 'tenant-a'));
+        useAuthStore.getState().login(makeUser('user-a', 'tenant-a'));
         useFacilityStore.getState().setCurrentFacility(makeFacility('facility-a'));
         useAuthStore.getState().logout();
-        useAuthStore.getState().login('a2', 'ra2', makeUser('user-a', 'tenant-a'));
+        useAuthStore.getState().login(makeUser('user-a', 'tenant-a'));
         // Session bootstrap starts with no facility to prevent an unsafe
         // X-Facility-ID flash. The server list must validate the assignment.
         expect(useFacilityStore.getState().currentFacilityId).toBeNull();
@@ -63,7 +63,7 @@ describe('principal session isolation', () => {
     });
 
     it('clears state on a remote two-tab logout event', () => {
-        useAuthStore.getState().login('a', 'ra', makeUser('user-a', 'tenant-a'));
+        useAuthStore.getState().login(makeUser('user-a', 'tenant-a'));
         useFacilityStore.getState().setCurrentFacility(makeFacility('facility-a'));
         window.dispatchEvent(new StorageEvent('storage', {
             key: 'neryth-session-event',

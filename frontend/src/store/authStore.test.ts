@@ -48,9 +48,7 @@ beforeEach(() => {
     appQueryClient.clear();
     clearInventoryCommandRegistry();
     useAuthStore.setState({
-        token: null,
-        refreshToken: null,
-        user: null,
+                        user: null,
         isAuthenticated: false,
         sessionEpoch: 0,
     });
@@ -61,13 +59,19 @@ beforeEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('authStore.login()', () => {
-    it('sets token, refreshToken, user, and isAuthenticated', () => {
+    it('exposes no browser-readable token state or token mutation action', () => {
+        const state = useAuthStore.getState() as unknown as Record<string, unknown>;
+
+        expect(state).not.toHaveProperty('token');
+        expect(state).not.toHaveProperty('refreshToken');
+        expect(state).not.toHaveProperty('setTokens');
+    });
+
+    it('sets the user and authenticated state without browser-readable tokens', () => {
         const user = makeUser('ADMIN');
-        useAuthStore.getState().login('access-abc', 'refresh-xyz', user);
+        useAuthStore.getState().login(user);
 
         const state = useAuthStore.getState();
-        expect(state.token).toBe('access-abc');
-        expect(state.refreshToken).toBe('refresh-xyz');
         expect(state.user).toEqual(user);
         expect(state.isAuthenticated).toBe(true);
     });
@@ -76,12 +80,12 @@ describe('authStore.login()', () => {
         const first = makeUser('VIEWER', { id: 'u-old' });
         const second = makeUser('ADMIN', { id: 'u-new' });
 
-        useAuthStore.getState().login('tok-1', 'ref-1', first);
-        useAuthStore.getState().login('tok-2', 'ref-2', second);
+        useAuthStore.getState().login(first);
+        useAuthStore.getState().login(second);
 
         const state = useAuthStore.getState();
         expect(state.user?.id).toBe('u-new');
-        expect(state.token).toBe('tok-2');
+        expect(state.isAuthenticated).toBe(true);
     });
 });
 
@@ -90,13 +94,11 @@ describe('authStore.login()', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('authStore.logout()', () => {
-    it('clears token, refreshToken, user, and isAuthenticated', () => {
-        useAuthStore.getState().login('tok', 'ref', makeUser('ADMIN'));
+    it('clears the user and authenticated state', () => {
+        useAuthStore.getState().login(makeUser('ADMIN'));
         useAuthStore.getState().logout();
 
         const state = useAuthStore.getState();
-        expect(state.token).toBeNull();
-        expect(state.refreshToken).toBeNull();
         expect(state.user).toBeNull();
         expect(state.isAuthenticated).toBe(false);
     });
@@ -113,29 +115,13 @@ describe('authStore.logout()', () => {
 // setTokens() — represents the refresh-token exchange
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('authStore.setTokens()', () => {
-    it('updates token and refreshToken without touching user', () => {
-        const user = makeUser('MANAGER');
-        useAuthStore.getState().login('old-access', 'old-refresh', user);
-
-        useAuthStore.getState().setTokens('new-access', 'new-refresh');
-
-        const state = useAuthStore.getState();
-        expect(state.token).toBe('new-access');
-        expect(state.refreshToken).toBe('new-refresh');
-        // user should be unchanged
-        expect(state.user?.role).toBe('MANAGER');
-        expect(state.isAuthenticated).toBe(true);
-    });
-});
-
 // ─────────────────────────────────────────────────────────────────────────────
 // updateUser()
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('authStore.updateUser()', () => {
     it('merges partial user data into existing user', () => {
-        useAuthStore.getState().login('tok', 'ref', makeUser('TECHNICIAN'));
+        useAuthStore.getState().login(makeUser('TECHNICIAN'));
         useAuthStore.getState().updateUser({ name: 'New Name' });
 
         expect(useAuthStore.getState().user?.name).toBe('New Name');
@@ -150,7 +136,7 @@ describe('authStore.updateUser()', () => {
     });
 
     it('clears session queries when authorization rank or scope changes', () => {
-        useAuthStore.getState().login('tok', 'ref', makeUser('ADMIN', {
+        useAuthStore.getState().login(makeUser('ADMIN', {
             facilityAssignments: [{ facilityId: 'facility-a' }],
         }));
         appQueryClient.setQueryData(queryKeys.personnel.all(), {
@@ -170,7 +156,7 @@ describe('authStore.updateUser()', () => {
             capabilities: { 'work-orders.read': true, 'inventory.read': true },
             authzEpoch: 'authz-1',
         });
-        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        useAuthStore.getState().login(currentUser);
         appQueryClient.setQueryData(queryKeys.personnel.all(), {
             data: [{ email: 'manager-visible@example.com' }],
         });
@@ -193,7 +179,7 @@ describe('authStore.updateUser()', () => {
             capabilities: { 'work-orders.read': true },
             authzEpoch: 'authz-1',
         });
-        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        useAuthStore.getState().login(currentUser);
         appQueryClient.setQueryData(queryKeys.personnel.all(), {
             data: [{ email: 'manager-visible@example.com' }],
         });
@@ -211,7 +197,7 @@ describe('authStore.updateUser()', () => {
             capabilities: { 'work-orders.read': true, 'inventory.read': false },
             authzEpoch: 'authz-1',
         });
-        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        useAuthStore.getState().login(currentUser);
         const cachedData = { data: [{ id: 'personnel-1' }] };
         appQueryClient.setQueryData(queryKeys.personnel.all(), cachedData);
         const expectedEpoch = useAuthStore.getState().sessionEpoch;
@@ -228,7 +214,7 @@ describe('authStore.updateUser()', () => {
         const currentUser = makeUser('ADMIN', {
             facilityAssignments: [{ facilityId: 'facility-a' }],
         });
-        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        useAuthStore.getState().login(currentUser);
         const command = getInventoryCommand(
             `${currentUser.companyId}:${currentUser.id}`,
             'adjustment',
@@ -237,10 +223,7 @@ describe('authStore.updateUser()', () => {
         );
         const expectedEpoch = useAuthStore.getState().sessionEpoch;
 
-        const applied = useAuthStore.getState().applyHydratedSession(
-            'new-access',
-            'new-refresh',
-            makeUser('MANAGER', {
+        const applied = useAuthStore.getState().applyHydratedSession(makeUser('MANAGER', {
                 facilityAssignments: [{ facilityId: 'facility-b' }],
             }),
             expectedEpoch,
@@ -256,15 +239,12 @@ describe('authStore.updateUser()', () => {
             capabilities: { 'inventory.read': true },
             authzEpoch: 'authz-1',
         });
-        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        useAuthStore.getState().login(currentUser);
         appQueryClient.setQueryData(queryKeys.personnel.all(), { data: [{ id: 'person-1' }] });
         const expectedEpoch = useAuthStore.getState().sessionEpoch;
         const storageWrite = vi.spyOn(localStorage, 'setItem');
 
-        const applied = useAuthStore.getState().applyHydratedSession(
-            'new-access',
-            'new-refresh',
-            makeUser('MANAGER', {
+        const applied = useAuthStore.getState().applyHydratedSession(makeUser('MANAGER', {
                 capabilities: { 'inventory.read': false },
                 authzEpoch: 'authz-2',
             }),
@@ -292,7 +272,7 @@ describe('authStore.updateUser()', () => {
 
     it('clears unresolved inventory commands when hydration replaces the principal or tenant', () => {
         const currentUser = makeUser('ADMIN');
-        useAuthStore.getState().login('old-access', 'old-refresh', currentUser);
+        useAuthStore.getState().login(currentUser);
         getInventoryCommand(
             `${currentUser.companyId}:${currentUser.id}`,
             'adjustment',
@@ -301,10 +281,7 @@ describe('authStore.updateUser()', () => {
         );
         const expectedEpoch = useAuthStore.getState().sessionEpoch;
 
-        const applied = useAuthStore.getState().applyHydratedSession(
-            'new-access',
-            'new-refresh',
-            makeUser('ADMIN', { id: 'u-2', companyId: 'c-2' }),
+        const applied = useAuthStore.getState().applyHydratedSession(makeUser('ADMIN', { id: 'u-2', companyId: 'c-2' }),
             expectedEpoch,
         );
 
@@ -314,7 +291,7 @@ describe('authStore.updateUser()', () => {
     });
 
     it('preserves session queries for display-only profile changes', () => {
-        useAuthStore.getState().login('tok', 'ref', makeUser('TECHNICIAN'));
+        useAuthStore.getState().login(makeUser('TECHNICIAN'));
         const cachedData = { data: [{ id: 'maintenance-1' }] };
         appQueryClient.setQueryData(queryKeys.maintenance.all(), cachedData);
 
@@ -592,7 +569,7 @@ describe('authStore persistence (partialize)', () => {
             facilityAssignments: [{ facilityId: 'facility-a' }],
             partAssignments: [{ partId: 'part-a' }],
         });
-        useAuthStore.getState().login('secret-access', 'secret-refresh', user);
+        useAuthStore.getState().login(user);
 
         // Simulate what zustand persist writes
         const raw = localStorage.getItem('auth-storage');

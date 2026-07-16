@@ -200,6 +200,7 @@ export default function Layout() {
         } catch {
             // Swallow network errors — user wants out, log them out locally either way
         }
+        if (impersonation.isImpersonating) stopImpersonation();
         logout();
         // Belt-and-suspenders: nuke persisted Zustand slice so a stale
         // `{ user, isAuthenticated: true }` cannot survive in localStorage.
@@ -209,6 +210,22 @@ export default function Layout() {
             // Private browsing can make localStorage unavailable.
         }
         navigate('/login');
+    };
+
+    const handleExitImpersonation = async () => {
+        try {
+            await authAPI.logout();
+        } catch {
+            // Fail closed locally even when the server cannot be reached.
+        }
+        stopImpersonation();
+        logout();
+        try {
+            localStorage.removeItem('auth-storage');
+        } catch {
+            // Private browsing can make localStorage unavailable.
+        }
+        navigate('/admin');
     };
 
     const handleQrScan = async (code: string) => {
@@ -279,7 +296,7 @@ export default function Layout() {
                 <div className="fixed top-0 left-0 right-0 z-[60] bg-n-accent text-white text-center py-2 text-sm font-medium">
                     {i18t('layout.impersonating', { name: impersonation.impersonatedCompanyName })}
                     <button
-                        onClick={() => { stopImpersonation(); logout(); navigate('/admin'); }}
+                        onClick={handleExitImpersonation}
                         className="ml-4 px-2.5 py-0.5 bg-white/20 text-white rounded-lg text-xs hover:bg-white/30 transition-colors"
                     >
                         {i18t('auth.exitImpersonation')}

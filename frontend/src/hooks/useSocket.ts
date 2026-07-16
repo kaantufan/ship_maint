@@ -9,14 +9,15 @@ import {
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 const SOCKET_PATH = '/ws';
-async function refreshSocketToken(): Promise<string | null> {
+async function refreshSocketSession(): Promise<boolean> {
     try {
-        return await refreshAndHydrateSession();
+        await refreshAndHydrateSession();
+        return true;
     } catch (error) {
         if (error instanceof SessionSupersededError) {
-            return useAuthStore.getState().token;
+            return useAuthStore.getState().isAuthenticated;
         }
-        return null;
+        return false;
     }
 }
 
@@ -33,7 +34,7 @@ export function useSocket(): UseSocketReturn {
     const [error, setError] = useState<string | null>(null);
     const socketRef = useRef<Socket | null>(null);
     const recoveringTokenRef = useRef(false);
-    const { token, isAuthenticated } = useAuthStore();
+    const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
     const isImpersonating = useAdminStore((state) => state.impersonation.isImpersonating);
 
     const disconnect = useCallback(() => {
@@ -46,9 +47,9 @@ export function useSocket(): UseSocketReturn {
     }, []);
 
     const connect = useCallback(() => {
-        // Don't connect if not authenticated or no token
+        // Browser authentication is carried only by HttpOnly cookies.
         if (isImpersonating) return;
-        if (!isAuthenticated || !token) {
+        if (!isAuthenticated) {
             setError('Not authenticated');
             return;
         }
@@ -63,10 +64,10 @@ export function useSocket(): UseSocketReturn {
             socketRef.current.disconnect();
         }
 
-        // Create new socket connection with JWT auth
+        // Socket.IO must include the same-origin HttpOnly access cookie.
         const socket = io(SOCKET_URL, {
             path: SOCKET_PATH,
-            auth: { token },
+            withCredentials: true,
             transports: ['websocket', 'polling'],
             reconnection: true,
             reconnectionAttempts: 5,
@@ -103,11 +104,13 @@ export function useSocket(): UseSocketReturn {
                 && !recoveringTokenRef.current
             ) {
                 recoveringTokenRef.current = true;
-                void refreshSocketToken().then((freshToken) => {
-                    if (!freshToken) {
+                void refreshSocketSession().then((recovered) => {
+                    if (!recovered) {
                         useAuthStore.getState().logout();
-                        recoveringTokenRef.current = false;
+                    } else {
+                        socket.connect();
                     }
+                    recoveringTokenRef.current = false;
                 });
             }
         });
@@ -126,11 +129,13 @@ export function useSocket(): UseSocketReturn {
             }
             if (recoveringTokenRef.current) return;
             recoveringTokenRef.current = true;
-            void refreshSocketToken().then((freshToken) => {
-                if (!freshToken) {
+            void refreshSocketSession().then((recovered) => {
+                if (!recovered) {
                     useAuthStore.getState().logout();
-                    recoveringTokenRef.current = false;
+                } else {
+                    socket.connect();
                 }
+                recoveringTokenRef.current = false;
             });
         });
 
@@ -139,18 +144,18 @@ export function useSocket(): UseSocketReturn {
         });
 
         socketRef.current = socket;
-    }, [token, isAuthenticated, isImpersonating]);
+    }, [isAuthenticated, isImpersonating]);
 
     // Auto-connect when authenticated
     useEffect(() => {
-        if (isAuthenticated && token && !isImpersonating) {
+        if (isAuthenticated && !isImpersonating) {
             connect();
         }
 
         return () => {
             disconnect();
         };
-    }, [isAuthenticated, token, isImpersonating, connect, disconnect]);
+    }, [isAuthenticated, isImpersonating, connect, disconnect]);
 
     return {
         socket: socketRef.current,

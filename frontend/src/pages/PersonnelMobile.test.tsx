@@ -72,9 +72,7 @@ describe('Personnel mobile edit affordance', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         useAuthStore.setState({
-            token: 'token',
-            refreshToken: 'refresh',
-            isAuthenticated: true,
+                                    isAuthenticated: true,
             user: {
                 id: 'admin-1',
                 email: 'admin@neryth.test',

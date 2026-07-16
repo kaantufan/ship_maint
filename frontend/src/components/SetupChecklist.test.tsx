@@ -59,7 +59,7 @@ function renderFor(user: User, counts = emptyCounts) {
 
 beforeEach(() => {
     localStorage.clear();
-    useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+    useAuthStore.setState({ user: null, isAuthenticated: false });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
     featureSnapshot.features = { SLA: true };
     featureSnapshot.capabilities = { 'sla.configure': true };

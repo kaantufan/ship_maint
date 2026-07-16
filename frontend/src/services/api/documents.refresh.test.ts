@@ -55,10 +55,7 @@ describe('expired-session download preflight', () => {
             if (config.url === '/auth/refresh') {
                 return response(config, 200, {
                     success: true,
-                    data: {
-                        accessToken: 'fresh-access-token',
-                        refreshToken: 'fresh-refresh-token',
-                    },
+                    data: null,
                 });
             }
 
@@ -80,7 +77,7 @@ describe('expired-session download preflight', () => {
         };
         api.defaults.adapter = adapter;
         restoreSessionRefreshAdapter = _setSessionRefreshAdapterForTesting(adapter);
-        useAuthStore.getState().login('expired-access-token', 'refresh-token', {
+        useAuthStore.getState().login({
             id: 'user-1',
             email: 'user@neryth.test',
             name: 'User',
@@ -99,7 +96,10 @@ describe('expired-session download preflight', () => {
         await documentsAPI.openDownload('doc-1');
 
         expect(requests).toEqual(['/auth/me', '/auth/refresh', '/auth/me', '/auth/me']);
-        expect(useAuthStore.getState().token).toBe('fresh-access-token');
+        expect(useAuthStore.getState()).toMatchObject({
+            isAuthenticated: true,
+            user: { id: 'user-1', companyId: 'company-1' },
+        });
         expect(popup.location.replace).toHaveBeenCalledWith('/api/documents/doc-1/download');
         expect(popup.close).not.toHaveBeenCalled();
     });

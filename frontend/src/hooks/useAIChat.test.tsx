@@ -66,11 +66,9 @@ function createWrapper() {
 
 beforeEach(() => {
     useAuthStore.setState({
-        token: 'test-token',
-        user: null,
+                user: null,
         isAuthenticated: true,
-        refreshToken: null,
-        sessionEpoch: 0,
+                sessionEpoch: 0,
     });
     useFacilityStore.setState({ currentFacilityId: 'fac-1', currentFacility: null });
     mockAiChat.mockResolvedValue(mockChatResponse);
@@ -84,11 +82,9 @@ afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
     useAuthStore.setState({
-        token: null,
-        user: null,
+                user: null,
         isAuthenticated: false,
-        refreshToken: null,
-        sessionEpoch: 0,
+                sessionEpoch: 0,
     });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 });
@@ -298,6 +294,26 @@ describe('useAIChat — clearChat()', () => {
 });
 
 describe('useAIChat — session boundary', () => {
+    it('uses HttpOnly cookies without adding an Authorization header to SSE', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 401,
+            body: null,
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const { result } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+            await result.current.sendMessage('Cookie session');
+        });
+
+        const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+        expect(init.credentials).toBe('include');
+        expect(init.headers).not.toHaveProperty('Authorization');
+    });
+
     function installPendingStream() {
         const aborted = vi.fn();
         const fetchMock = vi.fn((_url: string, init?: RequestInit) => {

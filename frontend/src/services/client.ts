@@ -17,14 +17,14 @@ const api = axios.create({
 
 // Flag to prevent multiple simultaneous refresh attempts
 let isRefreshing = false;
-let failedQueue: Array<{ resolve: (value?: any) => void; reject: (reason?: any) => void }> = [];
+let failedQueue: Array<{ resolve: (value?: void) => void; reject: (reason?: any) => void }> = [];
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: any) => {
     failedQueue.forEach(({ resolve, reject }) => {
         if (error) {
             reject(error);
         } else {
-            resolve(token);
+            resolve();
         }
     });
     failedQueue = [];
@@ -36,7 +36,7 @@ export function getCookie(name: string): string | null {
     return match ? decodeURIComponent(match[2]) : null;
 }
 
-// Request interceptor — send Bearer token + CSRF token
+// Request interceptor — browser authentication is cookie-only; attach CSRF context.
 api.interceptors.request.use(
     (config) => {
         const method = (config.method || 'GET').toUpperCase();
@@ -50,11 +50,6 @@ api.interceptors.request.use(
         const authBootstrap = ['/auth/login', '/auth/refresh', '/auth/logout'].some((path) => config.url?.includes(path));
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !skipOnlineGuard && !authBootstrap) {
             assertOnlineForMutation(typeof navigator === 'undefined' || navigator.onLine);
-        }
-
-        const token = useAuthStore.getState().token;
-        if (token) {
-            config.headers.Authorization = `Bearer ${token}`;
         }
 
         // A-05: Attach current facility context so backend facilityResolver can enforce
@@ -117,12 +112,9 @@ api.interceptors.response.use(
 
             if (isRefreshing) {
                 // Queue this request until the refresh completes
-                return new Promise((resolve, reject) => {
+                return new Promise<void>((resolve, reject) => {
                     failedQueue.push({ resolve, reject });
-                }).then((token) => {
-                    if (token) {
-                        originalRequest.headers.Authorization = `Bearer ${token}`;
-                    }
+                }).then(() => {
                     return api(originalRequest);
                 });
             }
@@ -131,12 +123,11 @@ api.interceptors.response.use(
             isRefreshing = true;
 
             try {
-                const accessToken = await refreshAndHydrateSession();
-                processQueue(null, accessToken);
-                originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+                await refreshAndHydrateSession();
+                processQueue(null);
                 return api(originalRequest);
             } catch (refreshError) {
-                processQueue(refreshError, null);
+                processQueue(refreshError);
                 if (refreshError instanceof SessionSupersededError) {
                     // The request belonged to an older principal. Reject it,
                     // but never clear or redirect the newer session that won

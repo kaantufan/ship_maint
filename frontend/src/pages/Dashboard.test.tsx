@@ -147,7 +147,7 @@ describe('Dashboard exception-first IA and role gates', () => {
         featureSnapshot.slaEnabled = false;
         featureSnapshot.hasAuthoritativeSnapshot = false;
         capabilitySnapshot.canApprove = false;
-        useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+        useAuthStore.setState({ user: null, isAuthenticated: false });
         useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
     });
 

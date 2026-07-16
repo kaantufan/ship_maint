@@ -54,7 +54,7 @@ function renderWithGuard(guardProps: React.ComponentProps<typeof RouteGuard>) {
 // ─── Reset ────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
-    useAuthStore.setState({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+    useAuthStore.setState({ user: null, isAuthenticated: false });
     navigateMock.mockClear();
 });
 
@@ -89,7 +89,7 @@ describe('RouteGuard — unauthenticated', () => {
 
 describe("RouteGuard — 'authenticated' rule", () => {
     it('renders children for any authenticated user (REQUESTER)', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('REQUESTER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('REQUESTER'), isAuthenticated: true });
         renderWithGuard({ require: 'authenticated', children: <div>My Page</div> });
 
         expect(screen.getByText('My Page')).toBeDefined();
@@ -97,14 +97,14 @@ describe("RouteGuard — 'authenticated' rule", () => {
     });
 
     it('renders children for VIEWER', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('VIEWER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('VIEWER'), isAuthenticated: true });
         renderWithGuard({ require: 'authenticated', children: <div>Viewer Page</div> });
 
         expect(screen.getByText('Viewer Page')).toBeDefined();
     });
 
     it('renders children for TECHNICIAN', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('TECHNICIAN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('TECHNICIAN'), isAuthenticated: true });
         renderWithGuard({ require: 'authenticated', children: <div>Tech Page</div> });
 
         expect(screen.getByText('Tech Page')).toBeDefined();
@@ -117,21 +117,21 @@ describe("RouteGuard — 'authenticated' rule", () => {
 
 describe("RouteGuard — 'admin' rule", () => {
     it('renders children for ADMIN', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('ADMIN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('ADMIN'), isAuthenticated: true });
         renderWithGuard({ require: 'admin', children: <div>Admin Panel</div> });
 
         expect(screen.getByText('Admin Panel')).toBeDefined();
     });
 
     it('renders children for SUPER_ADMIN', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('SUPER_ADMIN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('SUPER_ADMIN'), isAuthenticated: true });
         renderWithGuard({ require: 'admin', children: <div>Super Panel</div> });
 
         expect(screen.getByText('Super Panel')).toBeDefined();
     });
 
     it('shows Access Restricted for MANAGER', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('MANAGER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('MANAGER'), isAuthenticated: true });
         renderWithGuard({ require: 'admin', children: <div>Admin Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
@@ -139,21 +139,21 @@ describe("RouteGuard — 'admin' rule", () => {
     });
 
     it('shows Access Restricted for TECHNICIAN', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('TECHNICIAN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('TECHNICIAN'), isAuthenticated: true });
         renderWithGuard({ require: 'admin', children: <div>Admin Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
     });
 
     it('shows Access Restricted for VIEWER', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('VIEWER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('VIEWER'), isAuthenticated: true });
         renderWithGuard({ require: 'admin', children: <div>Admin Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
     });
 
     it('shows Access Restricted for REQUESTER', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('REQUESTER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('REQUESTER'), isAuthenticated: true });
         renderWithGuard({ require: 'admin', children: <div>Admin Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
@@ -166,7 +166,7 @@ describe("RouteGuard — 'admin' rule", () => {
 
 describe("RouteGuard — 'can-manage-personnel' rule", () => {
     it('renders children for ADMIN', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('ADMIN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('ADMIN'), isAuthenticated: true });
         renderWithGuard({ require: 'can-manage-personnel', children: <div>HR Panel</div> });
 
         expect(screen.getByText('HR Panel')).toBeDefined();
@@ -176,28 +176,28 @@ describe("RouteGuard — 'can-manage-personnel' rule", () => {
         const user = makeUser('MANAGER', {
             rank: { id: 'r1', name: 'HR Lead', level: 3, canApprove: true, canManagePersonnel: true },
         });
-        useAuthStore.setState({ token: 'tok', user, isAuthenticated: true });
+        useAuthStore.setState({ user, isAuthenticated: true });
         renderWithGuard({ require: 'can-manage-personnel', children: <div>HR Panel</div> });
 
         expect(screen.getByText('HR Panel')).toBeDefined();
     });
 
     it('shows Access Restricted for REQUESTER', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('REQUESTER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('REQUESTER'), isAuthenticated: true });
         renderWithGuard({ require: 'can-manage-personnel', children: <div>HR Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
     });
 
     it('shows Access Restricted for VIEWER', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('VIEWER'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('VIEWER'), isAuthenticated: true });
         renderWithGuard({ require: 'can-manage-personnel', children: <div>HR Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
     });
 
     it('shows Access Restricted for TECHNICIAN without rank override', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('TECHNICIAN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('TECHNICIAN'), isAuthenticated: true });
         renderWithGuard({ require: 'can-manage-personnel', children: <div>HR Panel</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();
@@ -210,7 +210,7 @@ describe("RouteGuard — 'can-manage-personnel' rule", () => {
 
 describe("RouteGuard — { permission: '...' } rule", () => {
     it('renders children for ADMIN (always has all permissions)', () => {
-        useAuthStore.setState({ token: 'tok', user: makeUser('ADMIN'), isAuthenticated: true });
+        useAuthStore.setState({ user: makeUser('ADMIN'), isAuthenticated: true });
         renderWithGuard({ require: { permission: 'WORK_ORDER_MANAGE' }, children: <div>WO Mgmt</div> });
 
         expect(screen.getByText('WO Mgmt')).toBeDefined();
@@ -220,7 +220,7 @@ describe("RouteGuard — { permission: '...' } rule", () => {
         const user = makeUser('TECHNICIAN', {
             rank: { id: 'r1', name: 'Sr Tech', level: 2, canApprove: false, permissions: ['WORK_ORDER_MANAGE'] },
         });
-        useAuthStore.setState({ token: 'tok', user, isAuthenticated: true });
+        useAuthStore.setState({ user, isAuthenticated: true });
         renderWithGuard({ require: { permission: 'WORK_ORDER_MANAGE' }, children: <div>WO Mgmt</div> });
 
         expect(screen.getByText('WO Mgmt')).toBeDefined();
@@ -230,7 +230,7 @@ describe("RouteGuard — { permission: '...' } rule", () => {
         const user = makeUser('TECHNICIAN', {
             rank: { id: 'r1', name: 'Jr Tech', level: 1, canApprove: false, permissions: [] },
         });
-        useAuthStore.setState({ token: 'tok', user, isAuthenticated: true });
+        useAuthStore.setState({ user, isAuthenticated: true });
         renderWithGuard({ require: { permission: 'WORK_ORDER_MANAGE' }, children: <div>WO Mgmt</div> });
 
         expect(screen.getByText('Access Restricted')).toBeDefined();

@@ -180,9 +180,7 @@ function setDeniedPrincipal() {
     featureState.isError = false;
     featureState.facilityId = 'facility-a';
     useAuthStore.setState({
-        token: 'token',
-        refreshToken: null,
-        isAuthenticated: true,
+                        isAuthenticated: true,
         user: {
             id: 'user-a',
             email: 'user-a@test.invalid',
@@ -216,7 +214,7 @@ afterEach(() => {
 
 describe('App route-tree capability fidelity', () => {
     it('redirects unauthenticated tenant entry points to the login route', async () => {
-        useAuthStore.setState({ token: null, refreshToken: null, isAuthenticated: false, user: null });
+        useAuthStore.setState({ isAuthenticated: false, user: null });
         window.history.pushState({}, '', '/');
         render(<App />);
 

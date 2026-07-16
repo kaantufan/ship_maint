@@ -219,7 +219,7 @@ function setSurfaceState(
         error: null,
         ...state,
     };
-    useAuthStore.setState({ user: makeUser(role), token: 'token', refreshToken: null, isAuthenticated: true });
+    useAuthStore.setState({ user: makeUser(role), isAuthenticated: true });
     useFacilityStore.setState({
         currentFacilityId: 'facility-1',
         currentFacility: { id: 'facility-1', name: 'Plant', sector, slaEnabled: true },

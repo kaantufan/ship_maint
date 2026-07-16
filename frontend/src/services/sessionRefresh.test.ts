@@ -114,12 +114,7 @@ describe('session refresh coordination', () => {
                 if (sequence === 1) await firstRequestMayFinish.promise;
                 cookieGeneration += 1;
                 return {
-                    data: {
-                        data: {
-                            accessToken: `access-${sequence}`,
-                            refreshToken: `refresh-${sequence}`,
-                        },
-                    },
+                    data: { success: true, data: null },
                 };
             } finally {
                 activeRequests -= 1;
@@ -130,9 +125,9 @@ describe('session refresh coordination', () => {
         });
 
         const tabA = await loadTabContext();
-        tabA.authStore.useAuthStore.getState().login('old-access-a', 'stale-refresh-a', userFixture);
+        tabA.authStore.useAuthStore.getState().login(userFixture);
         const tabB = await loadTabContext();
-        tabB.authStore.useAuthStore.getState().login('old-access-b', 'stale-refresh-b', userFixture);
+        tabB.authStore.useAuthStore.getState().login(userFixture);
 
         const tabARefresh = tabA.sessionRefresh.refreshAndHydrateSession();
         const tabBRefresh = tabB.sessionRefresh.refreshAndHydrateSession();
@@ -143,8 +138,8 @@ describe('session refresh coordination', () => {
         firstRequestMayFinish.resolve();
 
         await expect(Promise.all([tabARefresh, tabBRefresh])).resolves.toEqual([
-            'access-1',
-            'access-2',
+            undefined,
+            undefined,
         ]);
 
         expect(callsBeforeFirstRotationFinished).toBe(1);
@@ -156,20 +151,14 @@ describe('session refresh coordination', () => {
             'neryth-auth-refresh',
             'neryth-auth-refresh',
         ]);
-        expect(tabA.authStore.useAuthStore.getState()).toMatchObject({
-            token: 'access-1',
-            refreshToken: 'refresh-1',
-        });
-        expect(tabB.authStore.useAuthStore.getState()).toMatchObject({
-            token: 'access-2',
-            refreshToken: 'refresh-2',
-        });
+        expect(tabA.authStore.useAuthStore.getState().user?.id).toBe('user-1');
+        expect(tabB.authStore.useAuthStore.getState().user?.id).toBe('user-1');
     });
 
-    it('hydrates the tab-local tokens and current user after a cookie-first refresh', async () => {
+    it('hydrates the current user after a cookie-only refresh', async () => {
         installOriginLockManager();
         refreshClient.post.mockResolvedValue({
-            data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
+            data: { success: true, data: null },
         });
         refreshClient.get.mockResolvedValue({
             data: {
@@ -181,7 +170,7 @@ describe('session refresh coordination', () => {
             },
         });
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('old-access', 'stale-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
         tab.queryClient.appQueryClient.setQueryData(['personnel'], {
             data: [{ email: 'admin-only@tenant.test' }],
         });
@@ -195,19 +184,15 @@ describe('session refresh coordination', () => {
         tab.selectionStore.useSelectionStore.getState().setSelectionMode(true);
         tab.selectionStore.useSelectionStore.getState().selectAll(['person-1']);
 
-        await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBe('new-access');
+        await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBeUndefined();
 
         expect(refreshClient.post).toHaveBeenCalledWith(
             '/auth/refresh',
             {},
             expect.objectContaining({ headers: expect.any(Object) }),
         );
-        expect(refreshClient.get).toHaveBeenCalledWith('/auth/me', {
-            headers: { Authorization: 'Bearer new-access' },
-        });
+        expect(refreshClient.get).toHaveBeenCalledWith('/auth/me');
         const state = tab.authStore.useAuthStore.getState();
-        expect(state.token).toBe('new-access');
-        expect(state.refreshToken).toBe('new-refresh');
         expect(state.user).toMatchObject({
             id: 'user-1',
             role: 'MANAGER',
@@ -238,23 +223,23 @@ describe('session refresh coordination', () => {
                 };
             }
             return {
-                data: { data: { accessToken: 'winner-access', refreshToken: 'winner-refresh' } },
+                data: { success: true, data: null },
             };
         });
         refreshClient.get.mockResolvedValue({
             data: { data: { ...userFixture, company: { name: 'Current Company' } } },
         });
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
 
         const refresh = tab.sessionRefresh.refreshAndHydrateSession();
         await vi.advanceTimersByTimeAsync(1_551);
 
-        await expect(refresh).resolves.toBe('winner-access');
+        await expect(refresh).resolves.toBeUndefined();
         expect(refreshClient.post).toHaveBeenCalledTimes(6);
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
-            token: 'winner-access',
-            refreshToken: 'winner-refresh',
+            isAuthenticated: true,
+            user: { id: 'user-1' },
         });
     });
 
@@ -270,7 +255,7 @@ describe('session refresh coordination', () => {
         };
         refreshClient.post.mockRejectedValue(rotationConflict);
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('existing-access', 'existing-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
 
         const observed = tab.sessionRefresh.refreshAndHydrateSession()
             .catch((error: unknown) => error);
@@ -281,14 +266,12 @@ describe('session refresh coordination', () => {
         );
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
             isAuthenticated: true,
-            token: 'existing-access',
-            refreshToken: 'existing-refresh',
             user: { id: 'user-1' },
         });
         expect(refreshClient.get).not.toHaveBeenCalled();
     });
 
-    it('publishes the refreshed tokens and /me principal in one atomic store transition', async () => {
+    it('publishes the refreshed /me principal in one atomic store transition', async () => {
         installOriginLockManager();
         const meMayFinish = deferred<{
             data: {
@@ -299,18 +282,16 @@ describe('session refresh coordination', () => {
             };
         }>();
         refreshClient.post.mockResolvedValue({
-            data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
+            data: { success: true, data: null },
         });
         refreshClient.get.mockImplementation(() => meMayFinish.promise);
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
 
         const refresh = tab.sessionRefresh.refreshAndHydrateSession();
         await vi.waitFor(() => expect(refreshClient.get).toHaveBeenCalledTimes(1));
 
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
-            token: 'old-access',
-            refreshToken: 'old-refresh',
             user: { role: 'ADMIN' },
         });
 
@@ -323,10 +304,8 @@ describe('session refresh coordination', () => {
                 },
             },
         });
-        await expect(refresh).resolves.toBe('new-access');
+        await expect(refresh).resolves.toBeUndefined();
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
-            token: 'new-access',
-            refreshToken: 'new-refresh',
             user: { role: 'MANAGER', companyName: 'Current Company' },
         });
     });
@@ -337,11 +316,11 @@ describe('session refresh coordination', () => {
             data: { data: typeof userFixture & { company: { name: string } } };
         }>();
         refreshClient.post.mockResolvedValue({
-            data: { data: { accessToken: 'stale-access', refreshToken: 'stale-refresh' } },
+            data: { success: true, data: null },
         });
         refreshClient.get.mockImplementation(() => meMayFinish.promise);
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
 
         const observedRefresh = tab.sessionRefresh.refreshAndHydrateSession()
             .catch((error: unknown) => error);
@@ -354,10 +333,7 @@ describe('session refresh coordination', () => {
             companyId: 'company-2',
             companyName: 'Replacement Company',
         };
-        tab.authStore.useAuthStore.getState().login(
-            'replacement-access',
-            'replacement-refresh',
-            replacementUser,
+        tab.authStore.useAuthStore.getState().login(replacementUser,
         );
         meMayFinish.resolve({
             data: {
@@ -371,8 +347,6 @@ describe('session refresh coordination', () => {
         const error = await observedRefresh;
         expect(error).toBeInstanceOf(tab.sessionRefresh.SessionSupersededError);
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
-            token: 'replacement-access',
-            refreshToken: 'replacement-refresh',
             user: { id: 'user-2', companyId: 'company-2' },
             isAuthenticated: true,
         });
@@ -383,24 +357,22 @@ describe('session refresh coordination', () => {
         refreshClient.post
             .mockRejectedValueOnce(new Error('refresh rejected'))
             .mockResolvedValueOnce({
-                data: { data: { accessToken: 'recovered-access', refreshToken: 'recovered-refresh' } },
+                data: { success: true, data: null },
             });
         refreshClient.get.mockResolvedValue({
             data: { data: { ...userFixture, company: { name: 'Recovered Company' } } },
         });
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
 
         await expect(tab.sessionRefresh.refreshAndHydrateSession()).rejects.toThrow('refresh rejected');
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
-            token: null,
-            refreshToken: null,
             user: null,
             isAuthenticated: false,
         });
 
-        tab.authStore.useAuthStore.getState().login('retry-access', 'retry-refresh', userFixture);
-        await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBe('recovered-access');
+        tab.authStore.useAuthStore.getState().login(userFixture);
+        await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBeUndefined();
         expect(refreshClient.post).toHaveBeenCalledTimes(2);
     });
 
@@ -410,14 +382,14 @@ describe('session refresh coordination', () => {
         refreshClient.post.mockImplementation(async () => {
             await requestMayFinish.promise;
             return {
-                data: { data: { accessToken: 'fallback-access', refreshToken: 'fallback-refresh' } },
+                data: { success: true, data: null },
             };
         });
         refreshClient.get.mockResolvedValue({
             data: { data: { ...userFixture, company: { name: 'Fallback Company' } } },
         });
         const tab = await loadTabContext();
-        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+        tab.authStore.useAuthStore.getState().login(userFixture);
 
         const first = tab.sessionRefresh.refreshAndHydrateSession();
         const second = tab.sessionRefresh.refreshAndHydrateSession();
@@ -426,8 +398,8 @@ describe('session refresh coordination', () => {
         requestMayFinish.resolve();
 
         await expect(Promise.all([first, second])).resolves.toEqual([
-            'fallback-access',
-            'fallback-access',
+            undefined,
+            undefined,
         ]);
         expect(refreshClient.post).toHaveBeenCalledTimes(1);
     });
@@ -450,12 +422,7 @@ describe('session refresh coordination', () => {
                 if (sequence === 1) await firstRequestMayFinish.promise;
                 cookieGeneration += 1;
                 return {
-                    data: {
-                        data: {
-                            accessToken: `lease-access-${sequence}`,
-                            refreshToken: `lease-refresh-${sequence}`,
-                        },
-                    },
+                    data: { success: true, data: null },
                 };
             } finally {
                 activeRequests -= 1;
@@ -466,9 +433,9 @@ describe('session refresh coordination', () => {
         });
 
         const tabA = await loadTabContext();
-        tabA.authStore.useAuthStore.getState().login('old-a', 'old-refresh-a', userFixture);
+        tabA.authStore.useAuthStore.getState().login(userFixture);
         const tabB = await loadTabContext();
-        tabB.authStore.useAuthStore.getState().login('old-b', 'old-refresh-b', userFixture);
+        tabB.authStore.useAuthStore.getState().login(userFixture);
 
         const first = tabA.sessionRefresh.refreshAndHydrateSession();
         const second = tabB.sessionRefresh.refreshAndHydrateSession();
@@ -478,13 +445,13 @@ describe('session refresh coordination', () => {
         firstRequestMayFinish.resolve();
 
         await expect(Promise.all([first, second])).resolves.toEqual([
-            'lease-access-1',
-            'lease-access-2',
+            undefined,
+            undefined,
         ]);
         expect(maxConcurrentRequests).toBe(1);
         expect(observedCookieGenerations).toEqual([0, 1]);
-        expect(tabA.authStore.useAuthStore.getState().token).toBe('lease-access-1');
-        expect(tabB.authStore.useAuthStore.getState().token).toBe('lease-access-2');
+        expect(tabA.authStore.useAuthStore.getState().user?.id).toBe('user-1');
+        expect(tabB.authStore.useAuthStore.getState().user?.id).toBe('user-1');
         expect(localStorage.getItem('neryth-auth-refresh-lease')).toBeNull();
     });
 });

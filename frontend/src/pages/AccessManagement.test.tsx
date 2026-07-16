@@ -104,9 +104,7 @@ function renderPage(role: User['role'] = 'ADMIN') {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     useAuthStore.setState({
-        token: 'token',
-        refreshToken: 'refresh',
-        isAuthenticated: true,
+                        isAuthenticated: true,
         user: makeUser(role),
     });
     return render(
@@ -129,9 +127,7 @@ describe('Access Management', () => {
         vi.clearAllMocks();
         mockTenantAccessAPI.getAll.mockResolvedValue({ data: [accessUser] });
         useAuthStore.setState({
-            token: null,
-            refreshToken: null,
-            isAuthenticated: false,
+                                    isAuthenticated: false,
             user: null,
             sessionEpoch: 0,
         });

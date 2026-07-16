@@ -11,6 +11,7 @@ import { config } from '../config';
 import logger from '../config/logger';
 import { requireAdminPermission, requireFreshAdminStepUp } from '../middleware';
 import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
+import { setImpersonationAuthCookie } from '../utils/userAuthCookies';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -571,6 +572,7 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
             config.jwtSecret,
             userAccessTokenSignOptions('15m')
         );
+        setImpersonationAuthCookie(res, token, req.hostname);
 
         // Log to GodAuditLog (NOT AdminAuditLog — invisible to tenants)
         await prisma.godAuditLog.create({
@@ -593,7 +595,6 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
         res.json({
             success: true,
             data: {
-                token,
                 user: {
                     id: targetUser.id,
                     email: targetUser.email,

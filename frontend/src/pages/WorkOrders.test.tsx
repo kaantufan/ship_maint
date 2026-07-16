@@ -83,7 +83,7 @@ beforeEach(() => {
     queryState.workOrders = undefined;
     queryState.facilities = { data: [{ id: 'facility-1', name: 'North Plant' }] };
     queryState.personnel = { data: [] };
-    useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+    useAuthStore.setState({ user: null, isAuthenticated: false });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 });
 

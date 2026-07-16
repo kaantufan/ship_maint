@@ -31,6 +31,9 @@ function createMockSocket() {
             socket.connected = false;
             listeners['disconnect']?.forEach((cb) => cb('transport close'));
         }),
+        connect: vi.fn(() => {
+            socket.connected = true;
+        }),
         emit: vi.fn(),
         _listeners: listeners,
         // Test helper: simulate an event
@@ -55,9 +58,7 @@ beforeEach(() => {
     mockIo.mockReturnValue(mockSocketInstance as any);
     // Set authenticated state
     useAuthStore.setState({
-        token: 'test-token',
-        refreshToken: null,
-        user: null,
+                        user: null,
         isAuthenticated: true,
     });
     vi.clearAllMocks();
@@ -67,9 +68,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     useAuthStore.setState({
-        token: null,
-        refreshToken: null,
-        user: null,
+                        user: null,
         isAuthenticated: false,
     });
 });
@@ -80,7 +79,7 @@ afterEach(() => {
 
 describe('useSocket — not authenticated', () => {
     beforeEach(() => {
-        useAuthStore.setState({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+        useAuthStore.setState({ user: null, isAuthenticated: false });
     });
 
     it('starts with isConnected=false', () => {
@@ -106,6 +105,15 @@ describe('useSocket — not authenticated', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('useSocket — authenticated', () => {
+    it('connects with cookies and does not expose a bearer in the handshake', () => {
+        renderHook(() => useSocket());
+        const options = mockIo.mock.calls[0]?.[1];
+
+        expect(options).toMatchObject({ withCredentials: true });
+        expect(options).not.toHaveProperty('auth');
+        expect(options).not.toHaveProperty('query');
+    });
+
     it('calls io() on mount when authenticated', () => {
         renderHook(() => useSocket());
         expect(mockIo).toHaveBeenCalled();

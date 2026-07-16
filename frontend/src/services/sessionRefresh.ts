@@ -10,7 +10,7 @@ const refreshClient = axios.create({
     headers: { 'Content-Type': 'application/json' },
 });
 
-let inFlightRefresh: Promise<string> | null = null;
+let inFlightRefresh: Promise<void> | null = null;
 const ORIGIN_REFRESH_LOCK = 'neryth-auth-refresh';
 const REFRESH_LEASE_KEY = 'neryth-auth-refresh-lease';
 const REFRESH_LEASE_CHANNEL = 'neryth-auth-refresh-coordination';
@@ -130,7 +130,7 @@ async function waitForRefreshLease(): Promise<void> {
     });
 }
 
-async function coordinateRefreshWithLease(): Promise<string> {
+async function coordinateRefreshWithLease(): Promise<void> {
     while (true) {
         const lease = await tryAcquireRefreshLease();
         if (!lease) {
@@ -149,7 +149,8 @@ async function coordinateRefreshWithLease(): Promise<string> {
             if (current?.ownerId !== lease.ownerId || current.fence !== lease.fence) {
                 continue;
             }
-            return await performCookieRefreshAndHydration();
+            await performCookieRefreshAndHydration();
+            return;
         } finally {
             window.clearInterval(heartbeat);
             releaseRefreshLease(lease);
@@ -213,7 +214,7 @@ async function postCookieRefresh() {
     }
 }
 
-async function performCookieRefreshAndHydration(): Promise<string> {
+async function performCookieRefreshAndHydration(): Promise<void> {
     const startingState = useAuthStore.getState();
     const expectedEpoch = startingState.sessionEpoch;
     if (!startingState.isAuthenticated || !startingState.user) {
@@ -225,23 +226,17 @@ async function performCookieRefreshAndHydration(): Promise<string> {
     // tab-local Zustand refresh token as a competing body credential here.
     try {
         const refreshResponse = await postCookieRefresh();
-        const accessToken = refreshResponse.data?.data?.accessToken;
-        const refreshToken = refreshResponse.data?.data?.refreshToken;
-        if (typeof accessToken !== 'string' || typeof refreshToken !== 'string') {
+        if (refreshResponse.data?.success !== true) {
             throw new Error('Invalid session refresh response');
         }
 
-        const meResponse = await refreshClient.get('/auth/me', {
-            headers: { Authorization: `Bearer ${accessToken}` },
-        });
+        const meResponse = await refreshClient.get('/auth/me');
         const user = meResponse.data?.data;
         if (!user || typeof user.id !== 'string') {
             throw new Error('Invalid session profile response');
         }
 
         const applied = useAuthStore.getState().applyHydratedSession(
-            accessToken,
-            refreshToken,
             {
                 ...user,
                 companyName: user.company?.name,
@@ -250,7 +245,6 @@ async function performCookieRefreshAndHydration(): Promise<string> {
             expectedEpoch,
         );
         if (!applied) throw new SessionSupersededError();
-        return accessToken;
     } catch (error) {
         if (useAuthStore.getState().sessionEpoch !== expectedEpoch) {
             throw new SessionSupersededError();
@@ -259,17 +253,17 @@ async function performCookieRefreshAndHydration(): Promise<string> {
     }
 }
 
-async function coordinateOriginRefresh(): Promise<string> {
+async function coordinateOriginRefresh(): Promise<void> {
     const lockManager = typeof navigator === 'undefined' ? undefined : navigator.locks;
     if (lockManager?.request) {
         // Web Locks are origin-wide: every waiting tab enters its own callback
         // after the prior cookie rotation and hydration have fully completed.
-        const accessToken = await lockManager.request(
+        await lockManager.request(
             ORIGIN_REFRESH_LOCK,
             { mode: 'exclusive' },
             performCookieRefreshAndHydration,
         );
-        return accessToken;
+        return;
     }
 
     return coordinateRefreshWithLease();
@@ -280,7 +274,7 @@ async function coordinateOriginRefresh(): Promise<string> {
  * It also hydrates the canonical user snapshot so role/rank UI gates change at
  * the same moment as the new authorization-version token.
  */
-export function refreshAndHydrateSession(): Promise<string> {
+export function refreshAndHydrateSession(): Promise<void> {
     if (inFlightRefresh) return inFlightRefresh;
 
     inFlightRefresh = coordinateOriginRefresh().catch((error) => {

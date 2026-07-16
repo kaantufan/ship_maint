@@ -32,7 +32,7 @@ beforeEach(() => {
         }),
         clear: vi.fn().mockResolvedValue(undefined),
     });
-    useAuthStore.setState({ token: null, refreshToken: null, user: null, isAuthenticated: false, sessionEpoch: 0 });
+    useAuthStore.setState({ user: null, isAuthenticated: false, sessionEpoch: 0 });
 });
 
 describe('DeviceReset', () => {

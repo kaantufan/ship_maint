@@ -22,9 +22,7 @@ const principal = { companyId: 'tenant-a', userId: 'user-a' };
 
 beforeEach(async () => {
     useAuthStore.setState({
-        token: null,
-        refreshToken: null,
-        user: null,
+                        user: null,
         isAuthenticated: false,
         sessionEpoch: 0,
     });

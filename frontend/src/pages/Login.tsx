@@ -109,7 +109,7 @@ export default function Login() {
             const response = await authAPI.login(data.identifier, data.password, turnstileToken);
 
             if (response.success && response.data) {
-                login(response.data.accessToken, response.data.refreshToken, response.data.user);
+                login(response.data.user);
                 toast.success(t('auth.welcomeMessage'));
                 navigate('/');
             } else {

@@ -106,7 +106,7 @@ describe('Personnel capability-aware controls', () => {
         mockApi.ranks.getAll.mockResolvedValue({ data: [{ id: 'rank-target', name: 'Technician', level: 4, permissions: [] }] });
         mockApi.facilities.getAll.mockResolvedValue({ data: [{ id: 'facility-a', name: 'Facility A' }] });
         mockApi.parts.getAll.mockResolvedValue({ data: [] });
-        useAuthStore.setState({ token: 'token', refreshToken: 'refresh', isAuthenticated: true, user: makeUser('ADMIN') });
+        useAuthStore.setState({ isAuthenticated: true, user: makeUser('ADMIN') });
     });
 
     it('keeps operational rank editing available to a rank personnel manager while hiding account access fields', async () => {

@@ -31,7 +31,7 @@ interface AdminState {
     }) => void;
     adminSyncSession: (payload: Partial<Pick<AdminState, 'adminToken' | 'adminUser' | 'adminAuthLevel' | 'adminSessionId' | 'isRecoveryRestricted'>>) => void;
     adminLogout: () => void;
-    startImpersonation: (token: string, companyName: string) => void;
+    startImpersonation: (companyName: string) => void;
     stopImpersonation: () => void;
 }
 
@@ -90,7 +90,7 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
         });
     },
 
-    startImpersonation: (_token, companyName) => {
+    startImpersonation: (companyName) => {
         const currentToken = get().adminToken;
         set({
             impersonation: {
@@ -99,7 +99,6 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
                 impersonatedCompanyName: companyName
             }
         });
-        // The impersonation token is stored in authStore for tenant-side usage
     },
 
     stopImpersonation: () => {

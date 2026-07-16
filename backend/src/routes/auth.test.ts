@@ -630,8 +630,8 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.accessToken).toBe('mock-access-token');
-            expect(res.body.data.refreshToken).toBe('mock-refresh-token');
+            expect(res.body.data).not.toHaveProperty('accessToken');
+            expect(res.body.data).not.toHaveProperty('refreshToken');
             expect(res.body.data.user.id).toBe('user-1');
             expect(res.body.data.user.email).toBe('test@example.com');
             expect(res.body.data.user.companyName).toBe('Test Corp');
@@ -882,8 +882,7 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.accessToken).toBe('new-access-token');
-            expect(res.body.data.refreshToken).toBe('new-refresh-token');
+            expect(res.body.data).toBeNull();
             expect((res as any).cookie).toHaveBeenCalledTimes(2);
             expect((res as any).cookie).toHaveBeenCalledWith(
                 'refresh_token',
@@ -897,7 +896,7 @@ describe('Auth Routes', () => {
             expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('valid-refresh-token', expect.anything());
         });
 
-        it('should refresh tokens from body when no cookie', async () => {
+        it('rejects a refresh token supplied only in the JSON body', async () => {
             mockAuthService.refreshTokens.mockResolvedValue({
                 accessToken: 'new-access-token',
                 refreshToken: 'new-refresh-token'});
@@ -910,8 +909,8 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
-            expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('body-refresh-token', expect.anything());
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.refreshTokens).not.toHaveBeenCalled();
         });
 
         it('should return 401 and clear cookies for invalid/expired refresh token', async () => {
@@ -999,7 +998,7 @@ describe('Auth Routes', () => {
             expect((res as any).clearCookie).toHaveBeenCalled();
         });
 
-        it('should logout successfully from body token', async () => {
+        it('does not accept a logout refresh token from the JSON body', async () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { refreshToken: 'body-token' },
@@ -1009,7 +1008,7 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(mockAuthService.revokeToken).toHaveBeenCalledWith('body-token');
+            expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
         });
 
         it('should logout successfully even without a refresh token', async () => {

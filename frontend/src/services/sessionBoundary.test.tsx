@@ -63,9 +63,7 @@ describe('frontend session boundary', () => {
         vi.clearAllMocks();
         appQueryClient.clear();
         useAuthStore.setState({
-            token: null,
-            refreshToken: null,
-            user: null,
+                                    user: null,
             isAuthenticated: false,
             sessionEpoch: 0,
         });
@@ -78,7 +76,7 @@ describe('frontend session boundary', () => {
 
     it('does not expose tenant A personnel data after logout and tenant B login in the same SPA', async () => {
         act(() => {
-            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+            useAuthStore.getState().login(userA);
         });
         appQueryClient.setQueryData(queryKeys.personnel.all(), {
             data: [{ id: 'person-a', email: 'sensitive-person@tenant-a.test' }],
@@ -114,7 +112,7 @@ describe('frontend session boundary', () => {
         expect(screen.getByText('Signed out')).toBeInTheDocument();
 
         act(() => {
-            useAuthStore.getState().login('access-b', 'refresh-b', userB);
+            useAuthStore.getState().login(userB);
         });
 
         expect(screen.getByText('manager-b@tenant-b.test')).toBeInTheDocument();
@@ -142,7 +140,7 @@ describe('frontend session boundary', () => {
         });
 
         act(() => {
-            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+            useAuthStore.getState().login(userA);
         });
         const oldRequest = appQueryClient.fetchQuery({
             queryKey: ['tenant-a', 'late-personnel'],
@@ -151,7 +149,7 @@ describe('frontend session boundary', () => {
 
         act(() => {
             useAuthStore.getState().logout();
-            useAuthStore.getState().login('access-b', 'refresh-b', userB);
+            useAuthStore.getState().login(userB);
         });
         resolveTenantA({ data: [{ email: 'late-secret@tenant-a.test' }] });
         await oldRequest;
@@ -161,7 +159,7 @@ describe('frontend session boundary', () => {
 
     it('applies a remote session replacement once without rebroadcasting it', () => {
         act(() => {
-            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+            useAuthStore.getState().login(userA);
         });
         const oldPrincipal = `${userA.companyId}:${userA.id}`;
         getInventoryCommand(
@@ -207,9 +205,7 @@ describe('frontend session boundary', () => {
         });
 
         expect(useAuthStore.getState()).toMatchObject({
-            token: null,
-            refreshToken: null,
-            user: null,
+                                    user: null,
             isAuthenticated: false,
             sessionEpoch: 2,
         });
@@ -221,7 +217,7 @@ describe('frontend session boundary', () => {
 
     it('fails closed on a same-principal authorization event until a fresh auth snapshot exists', () => {
         act(() => {
-            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+            useAuthStore.getState().login(userA);
         });
         const principal = `${userA.companyId}:${userA.id}`;
         getInventoryCommand(
@@ -250,9 +246,7 @@ describe('frontend session boundary', () => {
         expect(useAuthStore.getState()).toMatchObject({
             user: null,
             isAuthenticated: false,
-            token: null,
-            refreshToken: null,
-            sessionEpoch: 2,
+                                    sessionEpoch: 2,
         });
     });
 
@@ -263,7 +257,7 @@ describe('frontend session boundary', () => {
             authzEpoch: 'authz-before',
         };
         act(() => {
-            useAuthStore.getState().login('access-a', 'refresh-a', capabilityUser);
+            useAuthStore.getState().login(capabilityUser);
         });
         appQueryClient.setQueryData(['server-capabilities', capabilityUser.id], {
             'inventory.adjust': true,
@@ -297,7 +291,7 @@ describe('frontend session boundary', () => {
 
     it('clears the local principal on a remote logout without emitting an echo', () => {
         act(() => {
-            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+            useAuthStore.getState().login(userA);
         });
         const storageWrite = vi.spyOn(Storage.prototype, 'setItem');
 

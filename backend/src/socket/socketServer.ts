@@ -13,6 +13,8 @@ import {
     canAccessWorkOrderRoom,
 } from './middleware/socketAuth';
 import logger from '../config/logger';
+import { config } from '../config';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     onRemoteSocketRevocation,
     publishUserSocketRevocation,
@@ -51,6 +53,89 @@ const tokenRevocationChecks = new Map<string, Promise<boolean>>();
 const handshakeAttempts = new Map<string, { startedAt: number; count: number }>();
 let localExpirySweepTimer: ReturnType<typeof setInterval> | null = null;
 let activeSocketAuthorizations = 0;
+
+function readAccessTokenCookie(cookieHeader: unknown): string | null {
+    if (typeof cookieHeader !== 'string' || cookieHeader.length === 0 || cookieHeader.length > 16_384) {
+        return null;
+    }
+    const matches: string[] = [];
+    for (const segment of cookieHeader.split(';')) {
+        const separator = segment.indexOf('=');
+        if (separator < 0 || segment.slice(0, separator).trim() !== 'access_token') continue;
+        const rawValue = segment.slice(separator + 1).trim();
+        if (!rawValue) return null;
+        try {
+            matches.push(decodeURIComponent(rawValue));
+        } catch {
+            return null;
+        }
+    }
+    // Duplicate auth cookies can make intermediaries disagree about identity.
+    return matches.length === 1 ? matches[0] : null;
+}
+
+interface SocketCredential {
+    token: string;
+    source: 'explicit' | 'cookie';
+}
+
+function readSocketCredential(socket: Socket): SocketCredential | null {
+    const explicitToken = socket.handshake.auth?.token;
+    if (typeof explicitToken === 'string' && explicitToken.length > 0) {
+        return { token: explicitToken, source: 'explicit' };
+    }
+    const cookieToken = readAccessTokenCookie(socket.handshake.headers?.cookie);
+    return cookieToken ? { token: cookieToken, source: 'cookie' } : null;
+}
+
+function configuredOriginAllowed(origin: string): boolean {
+    const allowedOrigins = config.allowedOrigins
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+    let parsed: URL;
+    try {
+        parsed = new URL(origin);
+        if (parsed.origin !== origin) return false;
+    } catch {
+        return false;
+    }
+
+    if (config.nodeEnv !== 'production' && allowedOrigins.length === 0) {
+        return ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname);
+    }
+
+    return allowedOrigins.some((allowed) => {
+        if (!allowed.startsWith('https://*.')) return origin === allowed;
+        const domain = allowed.slice('https://*.'.length).toLowerCase();
+        const hostname = parsed.hostname.toLowerCase();
+        return parsed.protocol === 'https:'
+            && parsed.port === ''
+            && (hostname === domain || hostname.endsWith(`.${domain}`));
+    });
+}
+
+async function cookieOriginAllowed(origin: unknown, companyId: string): Promise<boolean> {
+    if (typeof origin !== 'string' || origin === 'null') return false;
+    if (configuredOriginAllowed(origin)) return true;
+
+    try {
+        const parsed = new URL(origin);
+        if (parsed.origin !== origin || parsed.protocol !== 'https:' || parsed.port !== '') return false;
+        const db = getTenantPrisma(companyId);
+        const domain = await db.tenantDomain.findFirst({
+            where: {
+                companyId,
+                domain: parsed.hostname.toLowerCase(),
+                verified: true,
+            },
+            select: { id: true },
+        });
+        return Boolean(domain);
+    } catch {
+        return false;
+    }
+}
 let lastHandshakeCleanupAt = 0;
 
 function revocationKey(companyId: string, userId: string): string {
@@ -390,7 +475,9 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
     io = new SocketIOServer(httpServer, {
         path: '/ws',
         cors: {
-            origin: '*', // Actual CORS validation happens in auth middleware
+            // Final cookie-origin authorization is token/tenant-bound in the
+            // namespace middleware, after the access token can be preverified.
+            origin: (origin, callback) => callback(null, origin !== 'null'),
             credentials: true
         },
         pingTimeout: 60000,
@@ -401,12 +488,12 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
     // Authentication middleware
     io.use(async (socket: Socket, next) => {
         try {
-            const token = socket.handshake.auth.token as string ||
-                          socket.handshake.query.token as string;
+            const credential = readSocketCredential(socket);
 
-            if (!token) {
+            if (!credential) {
                 return next(new Error('Authentication error: No token provided'));
             }
+            const { token } = credential;
 
             if (!isSocketRevocationStoreAvailable()) {
                 return next(new Error('REALTIME_UNAVAILABLE'));
@@ -415,6 +502,12 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             const preverified = preverifySocketToken(token);
             if (!preverified) {
                 return next(new Error('Authentication error: Invalid token'));
+            }
+            if (
+                credential.source === 'cookie'
+                && !await cookieOriginAllowed(socket.handshake.headers?.origin, preverified.companyId)
+            ) {
+                return next(new Error('Authentication error: Origin not allowed'));
             }
             // Spend reconnect budget before Redis/DB hydration. This key is
             // claim-scoped, so a reverse proxy transport address cannot make

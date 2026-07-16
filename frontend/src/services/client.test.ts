@@ -98,6 +98,20 @@ describe('API_BASE_URL', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('axios client instance', () => {
+    it('never injects an Authorization bearer header for browser sessions', async () => {
+        useAuthStore.setState({ token: 'browser-readable-secret' } as any);
+        const client = await import('./client');
+        const handlers = (client.default.interceptors.request as any).handlers;
+        const fulfilled = handlers.find(Boolean)?.fulfilled as (config: any) => Promise<any> | any;
+        const config = await fulfilled({
+            method: 'GET',
+            url: '/work-orders',
+            headers: {},
+        });
+
+        expect(config.headers).not.toHaveProperty('Authorization');
+    });
+
     it('exports a default axios instance with interceptors', async () => {
         const client = await import('./client');
         const api = client.default;

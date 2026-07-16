@@ -37,10 +37,12 @@ import {
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
 import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
+import {
+    clearUserAuthCookies as clearAuthCookies,
+    setUserAuthCookies as setAuthCookies,
+} from '../utils/userAuthCookies';
 
 const router = Router();
-const REFRESH_COOKIE_PATH = '/api';
-const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
 
 /**
  * SECURITY: constant-time login.
@@ -55,54 +57,6 @@ const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
  */
 const DUMMY_BCRYPT_HASH =
     '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
-
-/**
- * Helper: set auth cookies on response.
- */
-function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
-    const baseOpts = {
-        httpOnly: true,
-        secure: config.cookieSecure,
-        sameSite: 'strict' as const,
-        domain: config.cookieDomain || undefined,
-    };
-
-    // Migrate browsers that still hold the pre-v1 cookie. Leaving both path
-    // variants behind makes cookie selection ambiguous on /api/auth/*.
-    res.clearCookie('refresh_token', { ...baseOpts, path: LEGACY_REFRESH_COOKIE_PATH });
-
-    // Access token cookie — short-lived, sent on all /api requests
-    res.cookie('access_token', accessToken, {
-        ...baseOpts,
-        maxAge: 15 * 60 * 1000, // 15 minutes
-        path: '/'});
-
-    // Refresh token cookie — long-lived and shared by legacy /api/auth and
-    // canonical /api/v1/auth routes.
-    res.cookie('refresh_token', refreshToken, {
-        ...baseOpts,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        path: REFRESH_COOKIE_PATH});
-}
-
-/**
- * Helper: clear auth cookies.
- *
- * IMPORTANT: clearCookie attributes (domain, sameSite, secure, path) MUST match
- * how the cookie was originally set. Browsers silently ignore clearCookie when
- * scope differs — this is a common source of "logout doesn't actually log out"
- * bugs. See setAuthCookies above for matching attributes.
- */
-function clearAuthCookies(res: Response) {
-    const baseOpts = {
-        httpOnly: true,
-        secure: config.cookieSecure,
-        sameSite: 'strict' as const,
-        domain: config.cookieDomain || undefined};
-    res.clearCookie('access_token', { ...baseOpts, path: '/' });
-    res.clearCookie('refresh_token', { ...baseOpts, path: REFRESH_COOKIE_PATH });
-    res.clearCookie('refresh_token', { ...baseOpts, path: LEGACY_REFRESH_COOKIE_PATH });
-}
 
 // ============================================
 // LOGIN (tenant-scoped) — supports email or username
@@ -331,7 +285,7 @@ router.post('/login',
             await authService.recordLoginAttempt(identifier, ipAddress, true, user.companyId, userAgent);
 
             // Set httpOnly cookies
-            setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
+            setAuthCookies(res, tokens.accessToken, tokens.refreshToken, req.hostname);
 
             logger.info('User logged in', {
                 userId: currentUser.id,
@@ -342,14 +296,6 @@ router.post('/login',
             res.json({
                 success: true,
                 data: {
-                    // Tokens still returned in body so the SPA can populate
-                    // the in-memory authStore (kept for the Bearer fallback
-                    // path in services/client.ts). They are also delivered as
-                    // httpOnly cookies — frontend never persists them to
-                    // localStorage. To fully drop body-tokens the SPA would
-                    // need to be refactored to be 100% cookie-driven.
-                    accessToken: tokens.accessToken,
-                    refreshToken: tokens.refreshToken,
                     user: {
                         id: currentUser.id,
                         email: currentUser.email,
@@ -386,8 +332,7 @@ router.post('/login',
 // ============================================
 router.post('/refresh', async (req: Request, res: Response) => {
     try {
-        // Read refresh token from cookie first, then body
-        const refreshToken = req.cookies?.refresh_token || req.body?.refreshToken;
+        const refreshToken = req.cookies?.refresh_token;
 
         if (!refreshToken) {
             res.status(401).json({ success: false, error: 'No refresh token provided' });
@@ -397,18 +342,16 @@ router.post('/refresh', async (req: Request, res: Response) => {
         const tokens = await authService.refreshTokens(refreshToken, req);
 
         if (!tokens) {
-            clearAuthCookies(res);
+            clearAuthCookies(res, req.hostname);
             res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
             return;
         }
 
-        setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
+        setAuthCookies(res, tokens.accessToken, tokens.refreshToken, req.hostname);
 
         res.json({
             success: true,
-            data: {
-                accessToken: tokens.accessToken,
-                refreshToken: tokens.refreshToken}
+            data: null
         });
     } catch (error) {
         if (error instanceof RefreshAlreadyRotatedError) {
@@ -430,7 +373,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
 // ============================================
 router.post('/logout', async (req: Request, res: Response) => {
     try {
-        const refreshToken = req.cookies?.refresh_token || req.body?.refreshToken;
+        const refreshToken = req.cookies?.refresh_token;
 
         // Read access token from cookie OR Authorization header (API clients)
         let accessToken: string | undefined = req.cookies?.access_token;
@@ -482,10 +425,10 @@ router.post('/logout', async (req: Request, res: Response) => {
             }
         }
 
-        clearAuthCookies(res);
+        clearAuthCookies(res, req.hostname);
         res.json({ success: true, message: 'Logged out successfully' });
     } catch {
-        clearAuthCookies(res);
+        clearAuthCookies(res, req.hostname);
         res.json({ success: true, message: 'Logged out' });
     }
 });
@@ -526,7 +469,7 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
             [req.user!.id],
             'all-sessions-logged-out',
         );
-        clearAuthCookies(res);
+        clearAuthCookies(res, req.hostname);
         logger.info('User logged out from all devices', { userId: req.user!.id });
         res.json({ success: true, message: 'Logged out from all devices' });
     } catch {

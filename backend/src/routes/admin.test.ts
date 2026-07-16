@@ -806,7 +806,7 @@ describe('Admin Routes', () => {
                 ...overrides});
         }
 
-        it('should generate an impersonation token for the tenant admin', async () => {
+        it('sets a cookie-only impersonation session for the tenant admin', async () => {
             const company = { id: 't-1', name: 'Acme Corp', subdomain: 'acme' };
             const targetUser = {
                 id: 'tenant-admin-1',
@@ -824,18 +824,30 @@ describe('Admin Routes', () => {
             mockPrisma.user.findFirst.mockResolvedValue(targetUser);
 
             const req = buildImpersonateReq({ params: { id: 't-1' } });
-            const res = createMockRes();
+            const res = createMockRes() as any;
+            res.cookie = vi.fn();
+            res.clearCookie = vi.fn();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.token).toBe('mock-impersonation-token');
+            expect(res.body.data).not.toHaveProperty('token');
+            expect(res.body.data).not.toHaveProperty('refreshToken');
             expect(res.body.data.user.id).toBe('tenant-admin-1');
             expect(res.body.data.user.email).toBe('admin@acme.com');
             expect(res.body.data.user.companyName).toBe('Acme Corp');
             expect(res.body.data.subdomain).toBe('acme');
             expect(res.body.data.expiresIn).toBe('15m');
+            expect(res.clearCookie).toHaveBeenCalledWith(
+                'refresh_token',
+                expect.objectContaining({ httpOnly: true, path: '/api' }),
+            );
+            expect(res.cookie).toHaveBeenCalledWith(
+                'access_token',
+                'mock-impersonation-token',
+                expect.objectContaining({ httpOnly: true, path: '/', sameSite: 'strict' }),
+            );
             expect(mockJwt.sign).toHaveBeenCalledWith(
                 expect.objectContaining({
                     userId: 'tenant-admin-1',

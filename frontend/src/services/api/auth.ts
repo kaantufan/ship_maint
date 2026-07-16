@@ -21,8 +21,8 @@ export const authAPI = {
         });
         return data;
     },
-    refresh: async (refreshToken?: string) => {
-        const { data } = await api.post('/auth/refresh', { refreshToken });
+    refresh: async () => {
+        const { data } = await api.post('/auth/refresh', {});
         return data;
     },
     logout: async () => {

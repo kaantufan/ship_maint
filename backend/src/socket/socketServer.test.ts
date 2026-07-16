@@ -19,6 +19,11 @@ const socketMocks = vi.hoisted(() => ({
     canAccessWorkOrderRoom: vi.fn().mockResolvedValue(true),
     publish: vi.fn().mockResolvedValue(true),
     registerRemoteRevocation: vi.fn(),
+    findTenantDomain: vi.fn(),
+    config: {
+        nodeEnv: 'production',
+        allowedOrigins: 'https://app.neryth.test,https://*.neryth.test',
+    },
 }));
 
 vi.mock('socket.io', () => ({
@@ -43,6 +48,14 @@ vi.mock('./middleware/socketAuth', () => ({
 vi.mock('../services/cacheInvalidator', () => ({
     publishUserSocketRevocation: socketMocks.publish,
     onRemoteSocketRevocation: socketMocks.registerRemoteRevocation,
+}));
+
+vi.mock('../config', () => ({ config: socketMocks.config }));
+
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(() => ({
+        tenantDomain: { findFirst: socketMocks.findTenantDomain },
+    })),
 }));
 
 vi.mock('../config/logger', () => ({
@@ -113,6 +126,16 @@ function createSocket(id: string) {
     return socket;
 }
 
+function createCookieSocket(id: string, cookie: string) {
+    const socket = createSocket(id);
+    socket.handshake = {
+        auth: {},
+        query: {},
+        headers: { cookie, origin: 'https://app.neryth.test' },
+    } as any;
+    return socket;
+}
+
 async function authenticateAndConnect(socket: ReturnType<typeof createSocket>, user: any) {
     socketMocks.preverifySocketToken.mockReturnValue({
         userId: user.userId,
@@ -146,6 +169,7 @@ describe('disconnectPersonnelSockets', () => {
         socketMocks.findRevokedSocketTokenHashes.mockResolvedValue(new Set());
         socketMocks.isSocketRevocationStoreAvailable.mockReturnValue(true);
         socketMocks.refreshSocketPrincipals.mockResolvedValue(new Map());
+        socketMocks.findTenantDomain.mockResolvedValue(null);
         socketMocks.preverifySocketToken.mockReturnValue({
             userId: 'user-default',
             companyId: 'company-1',
@@ -314,6 +338,129 @@ describe('disconnectPersonnelSockets', () => {
         }));
         expect(socketMocks.preverifySocketToken).not.toHaveBeenCalled();
         expect(socketMocks.verifySocketToken).not.toHaveBeenCalled();
+    });
+
+    it('authenticates a browser handshake from the access_token cookie', async () => {
+        const user = authData('cookie-user');
+        socketMocks.preverifySocketToken.mockReturnValue({
+            userId: user.userId,
+            companyId: user.companyId,
+            type: 'user',
+            exp: Math.ceil(user.expiresAt / 1_000),
+        });
+        socketMocks.verifySocketToken.mockResolvedValue(user);
+        const socket = createCookieSocket(
+            'cookie-socket',
+            'theme=dark; access_token=cookie-access-token; csrf-token=visible',
+        );
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(socketMocks.preverifySocketToken).toHaveBeenCalledWith('cookie-access-token');
+        expect(socketMocks.verifySocketToken).toHaveBeenCalledWith(
+            'cookie-access-token',
+            expect.any(Object),
+        );
+        expect(next).toHaveBeenCalledWith();
+    });
+
+    it('does not accept a token from the Socket.IO query string', async () => {
+        const socket = createSocket('query-token');
+        socket.handshake = {
+            auth: {},
+            query: { token: 'query-secret' },
+            headers: {},
+        } as any;
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: No token provided',
+        }));
+        expect(socketMocks.preverifySocketToken).not.toHaveBeenCalledWith('query-secret');
+    });
+
+    it('rejects an ambient cookie handshake from an untrusted origin', async () => {
+        const socket = createCookieSocket('evil-origin', 'access_token=cookie-access-token');
+        (socket.handshake as any).headers.origin = 'https://evil.example';
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: Origin not allowed',
+        }));
+        expect(socketMocks.verifySocketToken).not.toHaveBeenCalled();
+    });
+
+    it('rejects an ambient cookie handshake with the null origin', async () => {
+        const socket = createCookieSocket('null-origin', 'access_token=cookie-access-token');
+        (socket.handshake as any).headers.origin = 'null';
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: Origin not allowed',
+        }));
+        expect(socketMocks.verifySocketToken).not.toHaveBeenCalled();
+    });
+
+    it('accepts a verified custom domain only when it belongs to the token tenant', async () => {
+        const user = authData('custom-domain-user');
+        socketMocks.preverifySocketToken.mockReturnValue({
+            userId: user.userId,
+            companyId: user.companyId,
+            type: 'user',
+            exp: Math.ceil(user.expiresAt / 1_000),
+        });
+        socketMocks.findTenantDomain.mockResolvedValue({ id: 'domain-1' });
+        socketMocks.verifySocketToken.mockResolvedValue(user);
+        const socket = createCookieSocket('custom-domain', 'access_token=cookie-access-token');
+        (socket.handshake as any).headers.origin = 'https://portal.customer.test';
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(socketMocks.findTenantDomain).toHaveBeenCalledWith({
+            where: {
+                companyId: 'company-1',
+                domain: 'portal.customer.test',
+                verified: true,
+            },
+            select: { id: true },
+        });
+        expect(next).toHaveBeenCalledWith();
+    });
+
+    it('rejects a wildcard tenant origin on a non-default HTTPS port', async () => {
+        const socket = createCookieSocket('wildcard-port', 'access_token=cookie-access-token');
+        (socket.handshake as any).headers.origin = 'https://tenant.neryth.test:4443';
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: Origin not allowed',
+        }));
+        expect(socketMocks.verifySocketToken).not.toHaveBeenCalled();
+    });
+
+    it('rejects duplicate access_token cookies instead of choosing one', async () => {
+        const socket = createCookieSocket(
+            'duplicate-cookie',
+            'access_token=first; access_token=second',
+        );
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: No token provided',
+        }));
+        expect(socketMocks.preverifySocketToken).not.toHaveBeenCalled();
     });
 
     it('spends the principal handshake budget before expensive authorization', async () => {
