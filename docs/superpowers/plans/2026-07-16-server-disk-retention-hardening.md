@@ -262,15 +262,27 @@ git commit -m "fix(ops): bound local backup retention"
 
 **Interfaces:**
 - Consumes: Task 1 and Task 2 commits.
-- Produces: a reviewed, exact-SHA deploy candidate.
+- Produces: a reviewed bootstrap SHA that activates the hardened deploy runner, followed by a reviewed final SHA that changes the production image topology.
 
 - [ ] **Step 1: Run the full relevant gate**
 
+Run the deploy/rollback gates at the bootstrap commit, before the shared-image Compose change exists:
+
+```bash
+node --test scripts/deploy-rollback.test.cjs
+bash -n scripts/deploy.sh scripts/lib/deploy-rollback.sh
+npm run check:ops-security
+git diff --check <bootstrap-sha>^..<bootstrap-sha>
+```
+
+Then run the final release gates at the descendant shared-image commit:
+
 ```bash
 npm run check:ops-security
+node --test scripts/deploy-rollback.test.cjs
 node --test scripts/backup-retention.test.cjs
-bash -n scripts/deploy.sh scripts/backup.sh scripts/lib/backup-retention.sh scripts/monitor.sh
-git diff --check HEAD~2..HEAD
+bash -n scripts/deploy.sh scripts/backup.sh scripts/lib/deploy-rollback.sh scripts/lib/backup-retention.sh scripts/monitor.sh
+git diff --check <bootstrap-sha>..<final-sha>
 ```
 
 - [ ] **Step 2: Review failure and rollback paths**
@@ -281,9 +293,11 @@ Confirm from the final diff that active images, named volumes, the current rollb
 
 Run a production Compose build in the clean release environment. Confirm backend and worker resolve to the same image ID, backend/worker start healthy, migration tooling remains readable as the `node` user, and the backend image no longer contains the 607 MB recursive ownership layer.
 
-- [ ] **Step 4: Push and exact-SHA deploy**
+- [ ] **Step 4: Push and deploy the two exact SHAs in order**
 
-Push `codex/server-disk-retention-hardening`, deploy that immutable SHA with `scripts/deploy.sh --branch codex/server-disk-retention-hardening --expected-sha <full-sha>`, and run `scripts/monitor.sh`.
+Push `codex/server-disk-retention-hardening`. First deploy `<bootstrap-sha>` with the currently installed deploy runner and run `scripts/monitor.sh`. The bootstrap commit must keep the existing two-image Compose topology, so this first transition does not depend on rollback behavior that is only becoming available in that commit.
+
+After the bootstrap SHA is healthy and its deployed marker is confirmed, start a new deploy command so the hardened `scripts/deploy.sh` is the active runner. Deploy its descendant `<final-sha>`, which introduces the shared `neryth-app` topology, then run `scripts/monitor.sh` again. Never skip directly from the pre-bootstrap release to the final SHA.
 
 - [ ] **Step 5: Verify live disk invariants**
 

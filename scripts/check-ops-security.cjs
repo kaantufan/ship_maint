@@ -79,9 +79,14 @@ requireMatch(!/rclone delete "b2-backup:\$\{B2_BUCKET\}\/"/.test(backup), 'Remot
 requireMatch(/B2_BUCKET\}\/db\//.test(backup) && /B2_BUCKET\}\/uploads\//.test(backup), 'Remote retention must be scoped to DB and upload prefixes');
 
 const compose = read('docker-compose.prod.yml');
+requireMatch((compose.match(/dockerfile:\s*Dockerfile\.backend/g) || []).length === 1, 'Production must build Dockerfile.backend exactly once');
+requireMatch((compose.match(/^\s+image:\s+neryth-app\s*$/gm) || []).length === 2, 'Backend and worker must reuse the same neryth-app image');
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
 requireMatch(directUrls.every((line) => line.includes('APP_DB_USER') && !line.includes('POSTGRES_USER')), 'Long-running services must not receive the PostgreSQL owner credential');
+
+const backendDockerfile = read('Dockerfile.backend');
+requireMatch(!/chown -R node:node[^\n]*node_modules/.test(backendDockerfile), 'Backend image must not duplicate node_modules in a recursive chown layer');
 
 const rollbackHelper = read('scripts/lib/deploy-rollback.sh');
 const rollbackPreparation = deploy.slice(deploy.indexOf('prepare_rollback_compose_override()'), deploy.indexOf('\nwait_for_health()'));
