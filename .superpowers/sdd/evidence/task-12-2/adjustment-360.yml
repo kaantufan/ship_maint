@@ -1,0 +1,14 @@
+capture: adjustment-mobile
+captured_at: 2026-07-14T19:11:53+03:00
+url: http://127.0.0.1:4180/inventory
+bundle: frontend/dist/assets/Inventory-BynCfdhw.js
+viewport: { width: 360, height: 800 }
+dialog: { x: 0, y: 0, width: 360, height: 800, label: "Spark Plug için stok düzelt" }
+controls:
+  close: { width: 44, height: 44 }
+  cancel: { width: 62.78125, height: 44 }
+  save: { width: 80.7890625, height: 44 }
+  quantity: { min: 1, max: 2147483647, step: 1 }
+  reason_max_length: 1000
+horizontal_overflow: { scroll_width: 360, client_width: 360, overflow: 0 }
+screenshot: output/playwright/task-12-2-r3/adjustment-360.png

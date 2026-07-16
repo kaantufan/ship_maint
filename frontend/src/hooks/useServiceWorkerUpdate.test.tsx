@@ -1,9 +1,10 @@
-import { act, renderHook } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const pwa = vi.hoisted(() => ({
     registerSW: vi.fn(),
-    updateSW: vi.fn(),
 }));
 
 vi.mock('../lib/pwaRegistration', () => ({
@@ -13,7 +14,6 @@ vi.mock('../lib/pwaRegistration', () => ({
 import { useServiceWorkerUpdate } from './useServiceWorkerUpdate';
 
 type RegistrationCallbacks = {
-    onNeedRefresh: () => void;
     onRegisteredSW: (swUrl: string, registration?: ServiceWorkerRegistration) => void;
 };
 
@@ -22,34 +22,20 @@ describe('useServiceWorkerUpdate', () => {
 
     beforeEach(() => {
         localStorage.clear();
-        pwa.updateSW.mockReset().mockResolvedValue(undefined);
         pwa.registerSW.mockReset().mockImplementation((options: RegistrationCallbacks) => {
             callbacks = options;
-            return pwa.updateSW;
+            return vi.fn();
         });
     });
 
-    it('does not let a dismissed fixed worker URL suppress a future release', () => {
-        localStorage.setItem('neryth-sw-dismissed-version', '/sw-network-only-v1.js');
+    it('matches the auto-update production contract without unreachable prompt actions', () => {
         const { result } = renderHook(() => useServiceWorkerUpdate());
-
-        act(() => callbacks.onNeedRefresh());
-        expect(result.current.needRefresh).toBe(true);
-
-        act(() => result.current.dismissUpdate());
-        expect(result.current.needRefresh).toBe(false);
-
-        act(() => callbacks.onNeedRefresh());
-        expect(result.current.needRefresh).toBe(true);
-        expect(localStorage.getItem('neryth-sw-dismissed-version')).toBe('/sw-network-only-v1.js');
-    });
-
-    it('activates the waiting worker and reloads when update is accepted', async () => {
-        const { result } = renderHook(() => useServiceWorkerUpdate());
-
-        await act(async () => result.current.updateServiceWorker());
-
-        expect(pwa.updateSW).toHaveBeenCalledWith(true);
+        expect(Object.keys(result.current).sort()).toStrictEqual(['dismissOfflineReady', 'offlineReady']);
+        expect(pwa.registerSW.mock.calls[0][0]).not.toHaveProperty('onNeedRefresh');
+        const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8');
+        const promptSource = readFileSync(resolve(process.cwd(), 'src/components/UpdatePrompt.tsx'), 'utf8');
+        expect(viteConfig).toMatch(/registerType:\s*'autoUpdate'/);
+        expect(promptSource).not.toMatch(/needRefresh|updateServiceWorker|dismissUpdate/);
     });
 
     it('cleans up the periodic registration update when the hook unmounts', () => {

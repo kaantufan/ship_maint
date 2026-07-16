@@ -9,6 +9,7 @@ import { query, param, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { authenticateAdmin } from '../middleware/auth';
+import { requireAdminPermission } from '../middleware/adminAuthorization';
 import { PeriodType } from '../types/analytics';
 import {
     getOverviewStats,
@@ -81,11 +82,29 @@ function handleValidationErrors(req: Request, res: Response): boolean {
     return false;
 }
 
+/**
+ * The support role is not an analytics investigator. It can use the
+ * assignment-scoped support inbox and the explicitly redacted usage/activity
+ * read models, but it must not open arbitrary tenant PII from legacy analytics.
+ */
+function requirePrivilegedAnalyticsAccess(req: Request, res: Response, next: () => void): void {
+    if (req.adminUser?.role === 'PLATFORM_SUPPORT') {
+        res.status(403).json({
+            error: {
+                code: 'ADMIN_PERMISSION_DENIED',
+                message: 'This analytics view is restricted to platform administrators.',
+            },
+        });
+        return;
+    }
+    next();
+}
+
 // ============================================
 // 1. GET /api/admin/analytics/overview
 // ============================================
 
-router.get('/overview',
+router.get('/overview', requireAdminPermission('usage.read'),
     authenticateAdmin,
     async (req: Request, res: Response) => {
         try {
@@ -117,7 +136,7 @@ router.get('/overview',
 // 2. GET /api/admin/analytics/users
 // ============================================
 
-router.get('/users',
+router.get('/users', requireAdminPermission('usage.read'),
     authenticateAdmin,
     query('period')
         .optional()
@@ -157,7 +176,9 @@ router.get('/users',
 // ============================================
 
 router.get('/users/:id/details',
+    requireAdminPermission('usage.read'),
     authenticateAdmin,
+    requirePrivilegedAnalyticsAccess,
     param('id')
         .isUUID()
         .withMessage('User ID must be a valid UUID'),
@@ -205,6 +226,7 @@ router.get('/users/:id/details',
 // ============================================
 
 router.get('/works',
+    requireAdminPermission('usage.read'),
     authenticateAdmin,
     query('period')
         .optional()
@@ -244,7 +266,9 @@ router.get('/works',
 // ============================================
 
 router.get('/feedback',
+    requireAdminPermission('support.read'),
     authenticateAdmin,
+    requirePrivilegedAnalyticsAccess,
     query('limit')
         .optional()
         .isInt({ min: 1, max: 100 })
@@ -290,7 +314,7 @@ router.get('/feedback',
 // 6. GET /api/admin/analytics/activity-logs
 // ============================================
 
-router.get('/activity-logs',
+router.get('/activity-logs', requireAdminPermission('activity.read'),
     authenticateAdmin,
     query('limit')
         .optional()
@@ -327,7 +351,14 @@ router.get('/activity-logs',
                 ? new Date(req.query.endDate as string)
                 : undefined;
 
-            const data = await getActivityLogs(limit, userId, action, startDate, endDate);
+            const data = await getActivityLogs(limit, userId, action, startDate, endDate, {
+                supportSafe: req.adminUser?.role === 'PLATFORM_SUPPORT',
+            });
+
+            // Keep the legacy response shape for existing clients while
+            // directing new consumers to /api/admin/activity.
+            res.setHeader('Deprecation', 'true');
+            res.setHeader('Link', '</api/admin/activity>; rel="successor-version"');
 
             await logAdminAnalyticsAccess(
                 req,
@@ -356,7 +387,9 @@ router.get('/activity-logs',
 // ============================================
 
 router.get('/companies/:id/users',
+    requireAdminPermission('usage.read'),
     authenticateAdmin,
+    requirePrivilegedAnalyticsAccess,
     param('id')
         .isUUID()
         .withMessage('Company ID must be a valid UUID'),
@@ -403,7 +436,7 @@ router.get('/companies/:id/users',
 // ============================================
 // AI USAGE ANALYTICS — token + cost breakdown
 // ============================================
-router.get('/ai-usage',
+router.get('/ai-usage', requireAdminPermission('aiUsage.read'),
     authenticateAdmin,
     async (req: Request, res: Response) => {
     try {
@@ -500,6 +533,7 @@ router.get('/ai-usage',
 // SYSTEM HEALTH — uptime, db latency, table sizes, container status
 // ============================================
 router.get('/system-health',
+    requireAdminPermission('security.read'),
     authenticateAdmin,
     async (req: Request, res: Response) => {
     try {

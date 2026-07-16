@@ -8,7 +8,7 @@
  * Fiyat güncellemelerinde buradan merkezi olarak değiştirin.
  */
 
-import { prisma } from '../../config/database';
+import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
 import type { AIProvider } from '../../config/aiConfig';
 
@@ -34,7 +34,9 @@ const ANTHROPIC_PRICING: Record<string, ModelPricing> = {
     'claude-3-opus-20240229': { inputPer1K: 0.015, outputPer1K: 0.075 },
 };
 
-// Ollama is self-hosted → $0 external cost (electricity/GPU ignored here)
+// Ollama pricing is intentionally explicit. A self-hosted provider may have
+// zero external spend, but an unknown model must still fail closed for cost
+// quotas instead of silently becoming an unmetered path.
 const OLLAMA_PRICING: Record<string, ModelPricing> = {};
 
 /**
@@ -46,6 +48,22 @@ export function calculateCost(
     inputTokens: number,
     outputTokens: number
 ): number {
+    const estimate = estimateCost(provider, model, inputTokens, outputTokens);
+    if (estimate === null) {
+        // Unknown model — log but don't fail; cost observability remains best-effort.
+        logger.warn('Unknown AI model for cost calculation', { provider, model });
+        return 0;
+    }
+    return estimate;
+}
+
+/** Return null when pricing is unknown so quota enforcement can fail closed. */
+export function estimateCost(
+    provider: AIProvider,
+    model: string,
+    inputTokens: number,
+    outputTokens: number,
+): number | null {
     let pricing: ModelPricing | undefined;
 
     switch (provider) {
@@ -60,11 +78,7 @@ export function calculateCost(
             break;
     }
 
-    if (!pricing) {
-        // Unknown model — log but don't fail; price as 0 and alert
-        logger.warn('Unknown AI model for cost calculation', { provider, model });
-        return 0;
-    }
+    if (!pricing) return null;
 
     const inputCost = (inputTokens / 1000) * pricing.inputPer1K;
     const outputCost = (outputTokens / 1000) * pricing.outputPer1K;
@@ -101,7 +115,7 @@ export async function logAiCost(input: LogAiCostInput): Promise<void> {
             outputTokens
         );
 
-        await prisma.aiCostLog.create({
+        await getTenantPrisma(input.companyId).aiCostLog.create({
             data: {
                 companyId: input.companyId,
                 facilityId: input.facilityId ?? null,
@@ -116,7 +130,10 @@ export async function logAiCost(input: LogAiCostInput): Promise<void> {
                 costUsd,
                 durationMs: input.durationMs ?? null,
                 success: input.success ?? true,
-                errorMessage: input.errorMessage ?? null,
+                // Provider errors can contain prompts, document fragments, or
+                // upstream request details. Keep the ledger operationally
+                // useful without persisting raw provider text.
+                errorMessage: input.success === false ? 'AI provider request failed' : null,
             },
         });
     } catch (error) {
@@ -144,7 +161,7 @@ export async function getMonthlyCost(companyId: string, yearMonth?: string): Pro
     const start = new Date(year, month - 1, 1);
     const end = new Date(year, month, 1);
 
-    const logs = await prisma.aiCostLog.groupBy({
+    const logs = await getTenantPrisma(companyId).aiCostLog.groupBy({
         by: ['operation'],
         where: {
             companyId,

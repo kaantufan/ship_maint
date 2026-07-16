@@ -1,0 +1,52 @@
+{
+  "captureDate": "2026-07-14T19:10:52+03:00",
+  "browser": "Playwright fresh Chromium",
+  "url": "http://127.0.0.1:4180/inventory",
+  "bundle": {
+    "path": "frontend/dist/assets/Inventory-BynCfdhw.js",
+    "sha256": "cc1c36daf449b9361e844429d9997e62e858aa2352dd0e738ef7bc55ab0655a6"
+  },
+  "phases": [
+    {
+      "name": "normal",
+      "errors": 0,
+      "warnings": 0,
+      "messages": [],
+      "ui": { "inventoryVisible": true, "newItemEnabled": true }
+    },
+    {
+      "name": "capability-error",
+      "injectedFault": { "endpoint": "/api/inventory/capabilities", "status": 503, "attempts": 2 },
+      "errors": 2,
+      "warnings": 0,
+      "messages": [
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable) @ http://127.0.0.1:4180/api/inventory/capabilities:0",
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable) @ http://127.0.0.1:4180/api/inventory/capabilities:0"
+      ],
+      "ui": { "failClosed": true, "newItemCount": 0, "mutationActionCount": 0 }
+    },
+    {
+      "name": "facility-error",
+      "injectedFault": { "endpoint": "/api/facilities", "status": 503, "attempts": 2 },
+      "errors": 2,
+      "warnings": 0,
+      "messages": [
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable) @ http://127.0.0.1:4180/api/facilities:0",
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable) @ http://127.0.0.1:4180/api/facilities:0"
+      ],
+      "ui": { "failClosed": true, "newItemEnabled": false, "facilityFilterEnabled": false, "staleInventoryCount": 0 }
+    },
+    {
+      "name": "restored",
+      "errors": 0,
+      "warnings": 0,
+      "messages": [],
+      "ui": {
+        "alerts": 0,
+        "inventoryVisible": true,
+        "newItemEnabled": true,
+        "facilityOptions": ["Erişilebilen tüm tesisler", "Main Facility", "Remote Facility"]
+      }
+    }
+  ]
+}

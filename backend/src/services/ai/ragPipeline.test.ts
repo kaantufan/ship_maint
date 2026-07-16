@@ -14,6 +14,12 @@ const {
         $queryRawUnsafe: vi.fn(),
         $executeRaw: vi.fn(),
         $transaction: vi.fn((fn) => fn(mockPrisma)),
+        facility: {
+            findFirst: vi.fn(),
+        },
+        document: {
+            findFirst: vi.fn(),
+        },
     };
 
     const mockTenantPrisma = vi.fn(() => mockPrisma);
@@ -104,6 +110,20 @@ import {
 describe('RAG Pipeline Service', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockPrisma.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        mockPrisma.document.findFirst.mockResolvedValue({
+            id: 'doc-1',
+            companyId: 'company-1',
+            facilityId: 'facility-1',
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+            system: null,
+            part: null,
+            maintenanceRecord: null,
+            workOrder: null,
+        });
     });
 
     afterEach(() => {
@@ -161,7 +181,9 @@ describe('RAG Pipeline Service', () => {
             mockEmbeddingService.processDocuments.mockResolvedValue([]);
             mockPrisma.$executeRaw.mockResolvedValue(1);
 
-            await ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1');
+            await ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                facilityId: 'facility-1',
+            });
 
             // Should clear existing embeddings first - verify the mock was called
             expect(mockPrisma.$executeRaw).toHaveBeenCalled();
@@ -174,7 +196,9 @@ describe('RAG Pipeline Service', () => {
             mockDocumentLoader.loadDocument.mockRejectedValue(loadError);
 
             await expect(
-                ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1')
+                ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                    facilityId: 'facility-1',
+                })
             ).rejects.toThrow(RAGPipelineError);
         });
 
@@ -190,7 +214,9 @@ describe('RAG Pipeline Service', () => {
             mockEmbeddingService.processDocuments.mockRejectedValue(embeddingError);
 
             await expect(
-                ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1')
+                ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                    facilityId: 'facility-1',
+                })
             ).rejects.toThrow(RAGPipelineError);
         });
     });
@@ -215,7 +241,7 @@ describe('RAG Pipeline Service', () => {
                 'Test content here',
                 'doc-1',
                 'company-1',
-                { sourceName: 'generated-content' }
+                { sourceName: 'generated-content', facilityId: 'facility-1' }
             );
 
             expect(result.filename).toBe('generated-content');
@@ -225,9 +251,56 @@ describe('RAG Pipeline Service', () => {
         it('should use default source name if not provided', async () => {
             mockEmbeddingService.processDocuments.mockResolvedValue([]);
 
-            const result = await ingestTextContent('Content', 'doc-1', 'company-1');
+            const result = await ingestTextContent('Content', 'doc-1', 'company-1', {
+                facilityId: 'facility-1',
+            });
 
             expect(result.filename).toBe('text-content');
+        });
+
+        it('assigns a stable manual source key when no Document parent exists', async () => {
+            mockEmbeddingService.processDocuments.mockResolvedValue([{
+                content: 'manual chunk',
+                metadata: { chunkIndex: 0 },
+                embedding: Array(1536).fill(0.1),
+            }]);
+            mockPrisma.$executeRaw.mockResolvedValue(1);
+
+            const result = await ingestTextContent('Manual content', null, 'company-1', {
+                facilityId: 'facility-1',
+            });
+
+            expect(result.documentId).toBeNull();
+            expect(result.sourceKey).toMatch(/^manual:[0-9a-f-]{36}$/);
+            expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+        });
+
+        it('rejects ingestion without a concrete facility before clearing data', async () => {
+            await expect(
+                ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {} as any)
+            ).rejects.toThrow('facilityId is required');
+
+            expect(mockPrisma.$executeRaw).not.toHaveBeenCalled();
+        });
+
+        it('rejects a same-tenant document when the caller facility is not canonical', async () => {
+            await expect(
+                ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                    facilityId: 'facility-2',
+                })
+            ).rejects.toThrow('canonical facility');
+            expect(mockPrisma.$executeRaw).not.toHaveBeenCalled();
+        });
+
+        it('rejects ingestion into an inactive facility before processing', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            await expect(
+                ingestTextContent('Manual content', null, 'company-1', {
+                    facilityId: 'facility-inactive',
+                })
+            ).rejects.toThrow('active facility');
+            expect(mockEmbeddingService.processDocuments).not.toHaveBeenCalled();
         });
     });
 
@@ -327,6 +400,16 @@ describe('RAG Pipeline Service', () => {
             await expect(searchVectors('query', 'company-1', {
                 facilityId: 'facility-1',
             })).rejects.toThrow(RAGPipelineError);
+        });
+
+        it('rejects inactive facilities before generating a query embedding', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            await expect(searchVectors('query', 'company-1', {
+                facilityId: 'facility-inactive',
+            })).rejects.toThrow('active facility');
+            expect(mockEmbeddingService.generateEmbedding).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRawUnsafe).not.toHaveBeenCalled();
         });
     });
 
@@ -457,7 +540,7 @@ describe('RAG Pipeline Service', () => {
 
             mockPrisma.$queryRawUnsafe.mockResolvedValue(stats);
 
-            const result = await getDocumentEmbeddingStats('company-1');
+            const result = await getDocumentEmbeddingStats('company-1', 'facility-1');
 
             expect(result).toHaveLength(2);
             expect(result[0]).toHaveProperty('documentId');
@@ -476,6 +559,8 @@ describe('RAG Pipeline Service', () => {
                 'company-1',
                 'facility-1'
             );
+            const sql = mockPrisma.$queryRawUnsafe.mock.calls[0][0] as string;
+            expect(sql).not.toContain('IS NULL');
         });
     });
 

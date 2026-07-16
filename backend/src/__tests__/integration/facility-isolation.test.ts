@@ -30,7 +30,7 @@ const { mockPrisma } = vi.hoisted(() => ({
     },
 }));
 
-vi.mock('../../config/database', () => ({ prisma: mockPrisma }));
+vi.mock('../../config/tenantPrisma', () => ({ getTenantPrisma: () => mockPrisma }));
 
 // Real implementation under test
 import { facilityResolver } from '../../middleware/facilityResolver';

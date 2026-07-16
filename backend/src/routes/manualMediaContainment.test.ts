@@ -1,0 +1,658 @@
+import { UserRole } from '@prisma/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+    mockGetTenantPrisma,
+    mockExistsSync,
+    mockHasPermission,
+    capturedMulterOptions,
+    capturedRateLimitOptions,
+    mockScheduleDocumentProcessing,
+} = vi.hoisted(() => ({
+    mockGetTenantPrisma: vi.fn(),
+    mockExistsSync: vi.fn().mockReturnValue(true),
+    mockHasPermission: vi.fn((...permissions: string[]) => {
+        function documentManageGuard(
+            _req: unknown,
+            _res: unknown,
+            next: () => void,
+        ) { next(); }
+        Object.assign(documentManageGuard, { requiredPermissions: permissions });
+        return documentManageGuard;
+    }),
+    capturedMulterOptions: { current: null as any },
+    capturedRateLimitOptions: { current: null as any },
+    mockScheduleDocumentProcessing: vi.fn(),
+}));
+
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
+vi.mock('../config/database', () => ({ prisma: {} }));
+vi.mock('../config/logger', () => ({
+    default: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+}));
+vi.mock('../queues', () => ({
+    scheduleDocumentProcessing: mockScheduleDocumentProcessing,
+}));
+vi.mock('../middleware', () => ({
+    authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
+    requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+    checkFacilityAccess: (_req: unknown, _res: unknown, next: () => void) => next(),
+    hasPermission: mockHasPermission,
+}));
+vi.mock('multer', () => {
+    const middleware = (_req: unknown, _res: unknown, next: () => void) => next();
+    const multer: any = (options: unknown) => {
+        capturedMulterOptions.current = options;
+        return { single: () => middleware };
+    };
+    multer.diskStorage = vi.fn(() => ({}));
+    return { default: multer };
+});
+vi.mock('express-rate-limit', () => ({
+    default: vi.fn((options: unknown) => {
+        capturedRateLimitOptions.current = options;
+        return function manualUploadRateLimiter(
+            _req: unknown,
+            _res: unknown,
+            next: () => void,
+        ) { next(); };
+    }),
+}));
+vi.mock('fs', () => ({
+    default: {
+        existsSync: mockExistsSync,
+        mkdirSync: vi.fn(),
+        unlinkSync: vi.fn(),
+    },
+}));
+
+import manualsRouter from './manuals';
+
+function routeHandler(method: string, routePath: string) {
+    const layer = (manualsRouter as any).stack.find(
+        (entry: any) => entry.route?.path === routePath && entry.route.methods[method],
+    );
+    if (!layer) throw new Error(`Route ${method} ${routePath} not found`);
+    return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function response() {
+    const res: any = { statusCode: 200, body: undefined, headersSent: false };
+    res.status = vi.fn((status: number) => {
+        res.statusCode = status;
+        return res;
+    });
+    res.json = vi.fn((body: unknown) => {
+        res.body = body;
+        return res;
+    });
+    res.setHeader = vi.fn();
+    res.download = vi.fn((_path: string, _name: string, callback: (error?: Error) => void) => {
+        callback();
+        return res;
+    });
+    return res;
+}
+
+function user(role: UserRole = UserRole.ADMIN) {
+    return {
+        id: 'user-1',
+        companyId: 'company-1',
+        role,
+        name: 'User',
+        email: 'user@example.com',
+    };
+}
+
+function database() {
+    const db = {
+        document: {
+            findMany: vi.fn(),
+            findFirst: vi.fn(),
+            create: vi.fn(),
+            update: vi.fn(),
+        },
+        system: { findFirst: vi.fn().mockResolvedValue(null) },
+        part: { findFirst: vi.fn().mockResolvedValue(null) },
+        maintenanceRecord: { findFirst: vi.fn().mockResolvedValue(null) },
+        workOrder: { findFirst: vi.fn().mockResolvedValue(null) },
+        facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
+        facility: { findFirst: vi.fn().mockResolvedValue(null) },
+        documentEmbedding: {
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        $transaction: vi.fn(),
+    } as any;
+    db.$transaction.mockImplementation(async (callback: (tx: typeof db) => unknown) => callback(db));
+    return db;
+}
+
+describe('manual authenticated media containment', () => {
+    let db: ReturnType<typeof database>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockExistsSync.mockReturnValue(true);
+        db = database();
+        mockGetTenantPrisma.mockReturnValue(db);
+        mockScheduleDocumentProcessing.mockResolvedValue({ id: 'doc-manual-a' });
+    });
+
+    it('removes raw storage paths from manual list and detail responses', async () => {
+        const manual = {
+            id: 'manual-1',
+            title: 'Pump manual',
+            fileName: 'pump.pdf',
+            filePath: 'uploads/manuals/private-pump.pdf',
+            facilityId: null,
+        };
+        db.document.findMany.mockResolvedValue([manual]);
+        db.document.findFirst.mockResolvedValue(manual);
+
+        const listRes = response();
+        await routeHandler('get', '/')(
+            { user: user(), query: {}, params: {} } as any,
+            listRes,
+        );
+        const detailRes = response();
+        await routeHandler('get', '/:id')(
+            { user: user(), query: {}, params: { id: 'manual-1' } } as any,
+            detailRes,
+        );
+
+        expect(listRes.body.data[0]).not.toHaveProperty('filePath');
+        expect(detailRes.body.data).not.toHaveProperty('filePath');
+        expect(JSON.stringify([listRes.body, detailRes.body])).not.toContain('private-pump.pdf');
+    });
+
+    it('downloads an authorized manual with private no-store headers', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-1',
+            fileName: 'pump.pdf',
+            filePath: 'uploads/manuals/private-pump.pdf',
+            facilityId: null,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id/download')(
+            { user: user(), params: { id: 'manual-1' } } as any,
+            res,
+        );
+
+        expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+        expect(res.setHeader).toHaveBeenCalledWith('Pragma', 'no-cache');
+        expect(res.download).toHaveBeenCalledWith(
+            expect.stringContaining('uploads/manuals/private-pump.pdf'),
+            'pump.pdf',
+            expect.any(Function),
+        );
+        expect(res.body).toBeUndefined();
+    });
+
+    it('does not expose another tenant manual metadata', async () => {
+        db.document.findFirst.mockResolvedValue(null);
+        const res = response();
+
+        await routeHandler('get', '/:id/download')(
+            { user: user(), params: { id: 'foreign-manual' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body).toEqual({
+            error: { code: 'MANUAL_NOT_FOUND', message: 'Document not found' },
+        });
+        expect(JSON.stringify(res.body)).not.toContain('foreign-manual');
+    });
+
+    it('rejects a stored manual path that escapes the private upload directory', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-1',
+            fileName: 'secrets.txt',
+            filePath: '../../etc/passwd',
+            facilityId: null,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id/download')(
+            { user: user(), params: { id: 'manual-1' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.download).not.toHaveBeenCalled();
+        expect(JSON.stringify(res.body)).not.toContain('passwd');
+    });
+
+    it('uses linked parent facility scope when direct facilityId is null', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-b' }]);
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            facilityId: null,
+            systemId: 'system-a',
+            system: { id: 'system-a', name: 'System A', facilityId: 'facility-a' },
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id')(
+            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error).toBe('No access to this document');
+    });
+
+    it.each([
+        {
+            label: 'part',
+            links: {
+                partId: 'part-a',
+                part: { systemId: 'system-a', system: { facilityId: 'facility-a' } },
+            },
+        },
+        {
+            label: 'maintenance record',
+            links: {
+                maintenanceRecordId: 'maintenance-a',
+                maintenanceRecord: {
+                    part: { system: { facilityId: 'facility-a' } },
+                },
+            },
+        },
+        {
+            label: 'work order',
+            links: {
+                workOrderId: 'work-order-a',
+                workOrder: { facilityId: 'facility-a' },
+            },
+        },
+    ])('enforces the effective facility inherited from a $label', async ({ links }) => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-b' }]);
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+            ...links,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id')(
+            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+    });
+
+    it('keeps a truly unlinked organization-wide manual readable', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([]);
+        db.document.findFirst.mockResolvedValue({
+            id: 'org-manual',
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id')(
+            { user: user(UserRole.TECHNICIAN), params: { id: 'org-manual' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.id).toBe('org-manual');
+    });
+
+    it('fails closed when a linked parent cannot resolve an effective facility', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-b' }]);
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-orphan',
+            facilityId: null,
+            systemId: 'missing-system',
+            system: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id')(
+            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-orphan' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+    });
+
+    it('rejects a manual whose direct facility conflicts with its system parent', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+        db.system.findFirst.mockResolvedValue({ id: 'system-b', facilityId: 'facility-b' });
+        const req: any = {
+            user: user(UserRole.ADMIN),
+            body: {
+                title: 'Conflicting manual',
+                category: 'TECHNICAL_MANUAL',
+                facilityId: 'facility-a',
+                systemId: 'system-b',
+            },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/conflict.pdf',
+            },
+        };
+        const res = response();
+
+        await routeHandler('post', '/')(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(db.document.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an indirect parent outside the uploader facility scope', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-a', facilityId: 'facility-a' });
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-b' }]);
+        const req: any = {
+            user: user(UserRole.TECHNICIAN),
+            body: {
+                title: 'Scoped manual',
+                category: 'TECHNICAL_MANUAL',
+                systemId: 'system-a',
+            },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/scoped.pdf',
+            },
+        };
+        const res = response();
+
+        await routeHandler('post', '/')(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(db.document.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a part that does not belong to the selected system', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-a', facilityId: 'facility-a' });
+        db.part.findFirst.mockResolvedValue({
+            id: 'part-b',
+            systemId: 'system-b',
+            system: { facilityId: 'facility-b' },
+        });
+        const req: any = {
+            user: user(UserRole.ADMIN),
+            body: {
+                title: 'Conflicting parent manual',
+                category: 'TECHNICAL_MANUAL',
+                systemId: 'system-a',
+                partId: 'part-b',
+            },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/parent-conflict.pdf',
+            },
+        };
+        const res = response();
+
+        await routeHandler('post', '/')(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(db.document.create).not.toHaveBeenCalled();
+    });
+
+    it('validates merged parent coherence on metadata updates', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            facilityId: null,
+            systemId: 'system-a',
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+            system: { id: 'system-a', facilityId: 'facility-a' },
+        });
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-b' });
+        db.system.findFirst.mockResolvedValue({ id: 'system-a', facilityId: 'facility-a' });
+        const res = response();
+
+        await routeHandler('put', '/:id')(
+            {
+                user: user(UserRole.ADMIN),
+                params: { id: 'manual-a' },
+                body: { facilityId: 'facility-b' },
+            } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(db.document.update).not.toHaveBeenCalled();
+    });
+
+    it('prevents a non-admin from moving an indirect manual between accessible facilities', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            facilityId: null,
+            systemId: 'system-a',
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+            system: { id: 'system-a', facilityId: 'facility-a' },
+        });
+        db.system.findFirst.mockResolvedValue({ id: 'system-b', facilityId: 'facility-b' });
+        db.facilityAssignment.findMany.mockResolvedValue([
+            { facilityId: 'facility-a' },
+            { facilityId: 'facility-b' },
+        ]);
+        const res = response();
+
+        await routeHandler('put', '/:id')(
+            {
+                user: user(UserRole.TECHNICIAN),
+                params: { id: 'manual-a' },
+                body: { systemId: 'system-b' },
+            } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(db.document.update).not.toHaveBeenCalled();
+    });
+
+    it('lets an in-scope document manager update metadata on a maintenance-linked manual', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'maintenance-manual',
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: 'maintenance-a',
+            workOrderId: null,
+            maintenanceRecord: {
+                part: { system: { facilityId: 'facility-a' } },
+            },
+        });
+        db.maintenanceRecord.findFirst.mockResolvedValue({
+            id: 'maintenance-a',
+            partId: 'part-a',
+            part: {
+                systemId: 'system-a',
+                system: { facilityId: 'facility-a' },
+            },
+        });
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+        db.document.update.mockResolvedValue({
+            id: 'maintenance-manual',
+            title: 'Updated',
+        });
+        const res = response();
+
+        await routeHandler('put', '/:id')(
+            {
+                user: user(UserRole.TECHNICIAN),
+                params: { id: 'maintenance-manual' },
+                body: { title: 'Updated' },
+            } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.document.update).toHaveBeenCalledOnce();
+    });
+
+    it('queues an indirect manual with its effective parent facility', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-a', facilityId: 'facility-a' });
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+        db.document.create.mockResolvedValue({
+            id: 'manual-a',
+            title: 'System manual',
+            category: 'TECHNICAL_MANUAL',
+            facilityId: null,
+            systemId: 'system-a',
+            filePath: 'uploads/manuals/system.pdf',
+            fileType: 'application/pdf',
+            fileName: 'system.pdf',
+        });
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(UserRole.ADMIN),
+            body: {
+                title: 'System manual',
+                category: 'TECHNICAL_MANUAL',
+                systemId: 'system-a',
+            },
+            file: {
+                originalname: 'system.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/system.pdf',
+            },
+        } as any, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(mockScheduleDocumentProcessing).toHaveBeenCalledWith(
+            expect.objectContaining({
+                documentId: 'manual-a',
+                facilityId: 'facility-a',
+            }),
+        );
+    });
+
+    it('does not enqueue a truly organization-wide manual for RAG', async () => {
+        db.document.create.mockResolvedValue({
+            id: 'org-manual',
+            title: 'Company policy',
+            category: 'GENERAL',
+            facilityId: null,
+            systemId: null,
+            filePath: 'uploads/manuals/policy.pdf',
+            fileType: 'application/pdf',
+            fileName: 'policy.pdf',
+        });
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(UserRole.ADMIN),
+            body: { title: 'Company policy', category: 'GENERAL' },
+            file: {
+                originalname: 'policy.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/policy.pdf',
+            },
+        } as any, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(mockScheduleDocumentProcessing).not.toHaveBeenCalled();
+    });
+
+    it('updates existing embedding scope in the same transaction as a facility move', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            facilityId: 'facility-a',
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        db.facility.findFirst.mockImplementation(async ({ where }: any) => ({ id: where.id }));
+        db.document.update.mockResolvedValue({ id: 'manual-a', facilityId: 'facility-b' });
+        const res = response();
+
+        await routeHandler('put', '/:id')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-a' },
+            body: { facilityId: 'facility-b' },
+        } as any, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(db.$transaction).toHaveBeenCalledOnce();
+        expect(db.documentEmbedding.updateMany).toHaveBeenCalledWith({
+            where: { documentId: 'manual-a', companyId: 'company-1' },
+            data: { facilityId: 'facility-b' },
+        });
+        expect(db.documentEmbedding.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('quarantines embeddings when a manual becomes organization-wide', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            facilityId: 'facility-a',
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        db.facility.findFirst.mockImplementation(async ({ where }: any) => ({ id: where.id }));
+        db.document.update.mockResolvedValue({ id: 'manual-a', facilityId: null });
+        const res = response();
+
+        await routeHandler('put', '/:id')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-a' },
+            body: { facilityId: null },
+        } as any, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+            where: { documentId: 'manual-a', companyId: 'company-1' },
+        });
+        expect(db.documentEmbedding.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('wires DOCUMENT_MANAGE, bounded file size, and a pre-upload rate limiter', () => {
+        const layer = (manualsRouter as any).stack.find(
+            (entry: any) => entry.route?.path === '/' && entry.route.methods.post,
+        );
+        const middlewareNames = layer.route.stack.map((entry: any) => entry.handle.name);
+        const documentGuard = layer.route.stack.find(
+            (entry: any) => entry.handle.name === 'documentManageGuard',
+        )?.handle;
+
+        expect(documentGuard?.requiredPermissions).toEqual(['DOCUMENT_MANAGE']);
+        expect(capturedMulterOptions.current.limits.fileSize).toBe(10 * 1024 * 1024);
+        expect(capturedRateLimitOptions.current).toMatchObject({
+            windowMs: 15 * 60 * 1000,
+            max: 10,
+        });
+        expect(capturedRateLimitOptions.current.keyGenerator({
+            user: user(UserRole.TECHNICIAN),
+        })).toBe('user-1');
+        expect(middlewareNames.indexOf('manualUploadRateLimiter')).toBeLessThan(
+            middlewareNames.indexOf('middleware'),
+        );
+    });
+});

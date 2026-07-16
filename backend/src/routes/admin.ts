@@ -9,6 +9,7 @@ import { promisify } from 'util';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
+import { requireAdminPermission, requireFreshAdminStepUp } from '../middleware';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -20,7 +21,7 @@ const router = Router();
 // DASHBOARD
 // ============================================
 
-router.get('/dashboard', async (req: Request, res: Response) => {
+router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Request, res: Response) => {
     try {
         // SECURITY: `recentTenants` exposes tenant subdomains (= the URL where
         // the tenant lives). PLATFORM_SUPPORT does not need that to do
@@ -85,7 +86,7 @@ router.get('/dashboard', async (req: Request, res: Response) => {
 // ============================================
 
 // List all tenants
-router.get('/tenants', async (req: Request, res: Response) => {
+router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Request, res: Response) => {
     try {
         const page = Math.max(1, Math.min(parseInt(req.query.page as string) || 1, 10000));
         const pageSize = Math.max(1, Math.min(parseInt(req.query.pageSize as string) || 20, 100));
@@ -144,7 +145,7 @@ router.get('/tenants', async (req: Request, res: Response) => {
 });
 
 // Get tenant detail
-router.get('/tenants/:id', async (req: Request, res: Response) => {
+router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Request, res: Response) => {
     try {
         const tenant = await prisma.company.findUnique({
             where: { id: req.params.id },
@@ -180,7 +181,7 @@ router.get('/tenants/:id', async (req: Request, res: Response) => {
 });
 
 // Create new tenant (Company provisioning)
-router.post('/tenants',
+router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     body('name').isString().isLength({ min: 2 }),
     body('subdomain').optional({ checkFalsy: true }).isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
@@ -356,7 +357,7 @@ router.post('/tenants',
 );
 
 // Update tenant
-router.patch('/tenants/:id',
+router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     body('name').optional().isString(),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('maxUsers').optional().isInt({ min: 1 }),
@@ -396,7 +397,7 @@ router.patch('/tenants/:id',
 );
 
 // Suspend tenant
-router.post('/tenants/:id/suspend',
+router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     body('reason').optional().isString(),
     async (req: Request, res: Response) => {
         if (!requireTenantManager(req, res)) return;
@@ -430,7 +431,7 @@ router.post('/tenants/:id/suspend',
 );
 
 // Activate tenant
-router.post('/tenants/:id/activate', async (req: Request, res: Response) => {
+router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
     if (!requireTenantManager(req, res)) return;
     try {
         const tenant = await prisma.company.update({
@@ -470,7 +471,7 @@ const impersonateLimiter = rateLimit({
 
 // Enhanced Impersonate — can target any user in a tenant (God shadow mode)
 // Requires PLATFORM_ADMIN role and password re-verification
-router.post('/tenants/:id/impersonate', impersonateLimiter, async (req: Request, res: Response) => {
+router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersonate'), requireFreshAdminStepUp(), impersonateLimiter, async (req: Request, res: Response) => {
     try {
         // Only PLATFORM_ADMIN can impersonate
         if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
@@ -615,7 +616,7 @@ router.post('/tenants/:id/impersonate', impersonateLimiter, async (req: Request,
 // ============================================
 
 // Add custom domain to tenant
-router.post('/tenants/:id/domains',
+router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     body('domain').isString().isFQDN(),
     async (req: Request, res: Response) => {
         if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
@@ -691,7 +692,7 @@ router.post('/tenants/:id/domains',
 );
 
 // Verify domain DNS
-router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: Response) => {
+router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
@@ -771,7 +772,7 @@ router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: R
 });
 
 // Delete domain
-router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Response) => {
+router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
@@ -809,7 +810,7 @@ router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Respon
 // AUDIT LOG
 // ============================================
 
-router.get('/audit-logs', async (req: Request, res: Response) => {
+router.get('/audit-logs', requireAdminPermission('activity.read'), async (req: Request, res: Response) => {
     try {
         const page = parseInt(req.query.page as string) || 1;
         const pageSize = parseInt(req.query.pageSize as string) || 50;
@@ -937,7 +938,17 @@ router.get('/me', async (req: Request, res: Response) => {
             res.status(401).json({ success: false, error: { code: 'INACTIVE', message: 'Admin user inactive or missing' } });
             return;
         }
-        res.json({ success: true, data: me });
+        // Keep this response aligned with /auth/admin/me. The frontend uses
+        // authLevel and sessionId to keep a recovery bootstrap session
+        // restricted while it enrolls the first passkey.
+        res.json({
+            success: true,
+            data: {
+                user: me,
+                authLevel: req.adminAuthLevel,
+                sessionId: req.adminSessionId,
+            },
+        });
     } catch (error) {
         logger.error('Failed to fetch admin /me', { error });
         res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load profile' } });
@@ -950,7 +961,7 @@ router.get('/me', async (req: Request, res: Response) => {
 // list. We now scope by role:
 //   - SUPER_ADMIN / PLATFORM_ADMIN: see the full list
 //   - PLATFORM_SUPPORT (and anyone else): see only their own row
-router.get('/users', async (req: Request, res: Response) => {
+router.get('/users', requireAdminPermission('adminUser.read'), async (req: Request, res: Response) => {
     try {
         const requester = (req as any).adminUser;
         const isPrivileged =
@@ -980,7 +991,7 @@ router.get('/users', async (req: Request, res: Response) => {
 });
 
 // POST /admin/users — create new god user (SUPER_ADMIN only)
-router.post('/users',
+router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAdminStepUp(),
     body('email').isEmail().normalizeEmail(),
     body('name').trim().isLength({ min: 2, max: 100 }),
     body('password').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must be 12+ chars with uppercase, lowercase, and a number'),
@@ -1020,6 +1031,8 @@ router.post('/users',
 
 // PATCH /admin/users/:id — update role / isActive / name (SUPER_ADMIN only)
 router.patch('/users/:id',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     body('role').optional().isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
     body('isActive').optional().isBoolean(),
@@ -1077,6 +1090,8 @@ router.patch('/users/:id',
 
 // POST /admin/users/:id/reset-password — generate new password (SUPER_ADMIN only)
 router.post('/users/:id/reset-password',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     body('newPassword').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/),
     async (req: Request, res: Response) => {
@@ -1112,6 +1127,8 @@ router.post('/users/:id/reset-password',
 
 // DELETE /admin/users/:id — hard delete (SUPER_ADMIN only, cannot delete self)
 router.delete('/users/:id',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     async (req: Request, res: Response) => {
         if (!requireSuperAdmin(req, res)) return;

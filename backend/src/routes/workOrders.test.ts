@@ -151,6 +151,24 @@ beforeEach(() => {
 describe('GET / - list work orders', () => {
     const handler = getRouteHandler(router, 'get', '/');
 
+    it('rejects a MANAGER facility selector outside the actor active-facility scope', async () => {
+        mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        const req = createMockReq({
+            user: createMockUser({ role: 'MANAGER' as any }),
+            query: { facilityId: 'facility-foreign' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error).toEqual({
+            code: 'FACILITY_ACCESS_DENIED',
+            message: 'You do not have access to this facility',
+        });
+        expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
+    });
+
     it('should return paginated work orders for admin', async () => {
         const workOrders = [buildWorkOrder(), buildWorkOrder()];
         mockPrisma.workOrder.findMany.mockResolvedValue(workOrders);
@@ -388,6 +406,33 @@ describe('GET /:id - get work order detail', () => {
         expect(res.statusCode).toBe(200);
         expect(res.body.success).toBe(true);
         expect(res.body.data).toEqual(wo);
+    });
+
+    it('never exposes nested document storage keys in work-order detail', async () => {
+        const wo = buildWorkOrder({
+            id: 'wo-1',
+            checklist: [],
+            documents: [{
+                id: 'doc-1',
+                fileName: 'service-report.pdf',
+                filePath: 'tenant/documents/private-storage-key.pdf',
+                fileSize: 123,
+                createdAt: new Date(),
+            }],
+            stockMovements: [],
+        } as any);
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.documents[0]).not.toHaveProperty('filePath');
+        expect(JSON.stringify(res.body)).not.toContain('private-storage-key');
+        const query = mockPrisma.workOrder.findFirst.mock.calls[0][0];
+        expect(query.include.documents.select).not.toHaveProperty('filePath');
     });
 
     it('should return 404 when work order not found', async () => {

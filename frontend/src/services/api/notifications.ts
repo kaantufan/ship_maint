@@ -1,7 +1,17 @@
 import api from '../client';
 
+export interface NotificationRecord {
+    id: string;
+    type: string;
+    title: string;
+    message: string;
+    isRead: boolean;
+    createdAt: string;
+    metadata?: { actionUrl?: unknown; facilityId?: unknown; [key: string]: unknown } | null;
+}
+
 export const notificationsAPI = {
-    getAll: async (params?: Record<string, any>) => {
+    getAll: async (params?: Record<string, any>): Promise<{ data: NotificationRecord[]; unreadCount: number; pagination?: { page: number; limit: number; total: number; pages: number } }> => {
         const { data } = await api.get('/notifications', { params });
         return data;
     },

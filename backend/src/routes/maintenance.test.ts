@@ -20,12 +20,6 @@ const {
     mockReviewMaintenanceRecord: vi.fn(),
     mockDeleteMaintenanceRecord: vi.fn()}));
 
-const {
-    mockCreateInventoryItem,
-    mockRecordStockMovement} = vi.hoisted(() => ({
-    mockCreateInventoryItem: vi.fn(),
-    mockRecordStockMovement: vi.fn()}));
-
 // ─── vi.mock calls ──────────────────────────────────────────────────────────
 
 vi.mock('../config/tenantPrisma', () => ({
@@ -61,20 +55,13 @@ vi.mock('../middleware', () => ({
     checkFacilityFeature: () => (_req: any, _res: any, next: any) => next(),
     validateMaintenanceCreate: (_req: any, _res: any, next: any) => next(),
     validateMaintenanceUpdate: (_req: any, _res: any, next: any) => next(),
-    validateMaintenanceReview: (_req: any, _res: any, next: any) => next(),
-    validateInventoryItemCreate: (_req: any, _res: any, next: any) => next(),
-    validateInventoryItemUpdate: (_req: any, _res: any, next: any) => next(),
-    validateStockMovement: (_req: any, _res: any, next: any) => next()}));
+    validateMaintenanceReview: (_req: any, _res: any, next: any) => next()}));
 
 vi.mock('../services/maintenanceService', () => ({
     createMaintenanceRecord: mockCreateMaintenanceRecord,
     updateMaintenanceRecord: mockUpdateMaintenanceRecord,
     reviewMaintenanceRecord: mockReviewMaintenanceRecord,
     deleteMaintenanceRecord: mockDeleteMaintenanceRecord}));
-
-vi.mock('../services/inventoryService', () => ({
-    createInventoryItem: mockCreateInventoryItem,
-    recordStockMovement: mockRecordStockMovement}));
 
 vi.mock('../services/workOrderService', () => {
     class BusinessRuleError extends Error {
@@ -89,8 +76,8 @@ vi.mock('../services/workOrderService', () => {
 // ─── Imports (must come after vi.mock) ──────────────────────────────────────
 
 import maintenanceRouter from './maintenance';
-import inventoryRouter from './inventory';
 import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import { InventoryServiceError } from '../services/inventoryService';
 
 // ─── Helper to extract route handlers from Express Router ──────────────────
 
@@ -188,6 +175,7 @@ describe('Maintenance Routes', () => {
         it('filters by facilityId via nested part.system', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            mockPrisma.facility.findFirst.mockResolvedValue(buildFacility({ id: 'fac-1' }));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -200,7 +188,11 @@ describe('Maintenance Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         part: expect.objectContaining({
-                            system: { facilityId: 'fac-1' }})})}),
+                            system: {
+                                deletedAt: null,
+                                facilityId: 'fac-1',
+                                facility: { deletedAt: null, isActive: true },
+                            }})})}),
             );
         });
 
@@ -305,7 +297,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid fromDate');
+            expect(res.body.error).toEqual({ code: 'INVALID_DATE', message: 'Invalid fromDate' });
         });
 
         it('returns 400 for invalid toDate', async () => {
@@ -317,7 +309,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid toDate');
+            expect(res.body.error).toEqual({ code: 'INVALID_DATE', message: 'Invalid toDate' });
         });
 
         it('filters by search query q', async () => {
@@ -353,9 +345,12 @@ describe('Maintenance Routes', () => {
             expect(call.where.OR).toBeUndefined();
         });
 
-        it('restricts TECHNICIAN to assigned parts only', async () => {
+        it('shows facility-scoped records to a TECHNICIAN with zero part assignments', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'facility-1' } as any,
+            ]);
 
             const personnelUser = createMockPersonnel();
             const req = createMockReq({
@@ -366,9 +361,82 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             const call = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0];
-            expect(call.where.part).toBeDefined();
-            expect(call.where.part.assignments).toEqual({
-                some: { userId: personnelUser.id }});
+            expect(call.where.part).toEqual({
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    facilityId: { in: ['facility-1'] },
+                    facility: { deletedAt: null, isActive: true },
+                },
+            });
+            expect(call.where.part.assignments).toBeUndefined();
+        });
+
+        it('does not fetch or serialize technician and approver identities for REQUESTER', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([{
+                ...buildMaintenanceRecord({ id: 'mr-requester' }),
+                performedById: 'tech-1',
+                performedByNameSnapshot: 'Technician Secret',
+                approvedById: 'admin-1',
+                approvedByNameSnapshot: 'Approver Secret',
+                performedBy: { id: 'tech-1', name: 'Technician Secret', email: 'tech@example.com', rank: { name: 'Chief' } },
+                approvedBy: { id: 'admin-1', name: 'Approver Secret', email: 'admin@example.com' },
+                documents: [{
+                    id: 'doc-1',
+                    fileName: 'proof.pdf',
+                    uploadedById: 'tech-1',
+                    uploadedBy: { id: 'tech-1', email: 'tech@example.com' },
+                }],
+            }]);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(1);
+
+            const req = createMockReq({
+                user: createMockUser({ role: 'REQUESTER' as any }),
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            const query = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0];
+            expect(query.include).not.toHaveProperty('performedBy');
+            expect(query.include).not.toHaveProperty('approvedBy');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedById');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedBy');
+            expect(res.body.data[0]).not.toHaveProperty('performedBy');
+            expect(res.body.data[0]).not.toHaveProperty('approvedBy');
+            expect(res.body.data[0]).not.toHaveProperty('performedById');
+            expect(res.body.data[0]).not.toHaveProperty('approvedById');
+            expect(res.body.data[0]).not.toHaveProperty('performedByNameSnapshot');
+            expect(res.body.data[0]).not.toHaveProperty('approvedByNameSnapshot');
+            expect(res.body.data[0].documents[0]).not.toHaveProperty('uploadedById');
+            expect(res.body.data[0].documents[0]).not.toHaveProperty('uploadedBy');
+        });
+
+        it('does not let REQUESTER infer personnel identities through search or filters', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            const requester = createMockUser({ role: 'REQUESTER' as any });
+            const searchRes = createMockRes();
+
+            await handler(createMockReq({
+                user: requester,
+                query: { q: 'technician secret' },
+            }), searchRes);
+
+            const searchWhere = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0].where;
+            expect(JSON.stringify(searchWhere.OR)).not.toContain('performedBy');
+
+            mockPrisma.maintenanceRecord.findMany.mockClear();
+            const filterRes = createMockRes();
+            await handler(createMockReq({
+                user: requester,
+                query: { performedById: 'tech-1' },
+            }), filterRes);
+
+            expect(filterRes.statusCode).toBe(403);
+            expect(filterRes.body.error.code).toBe('MAINTENANCE_PERSONNEL_FILTER_FORBIDDEN');
+            expect(mockPrisma.maintenanceRecord.findMany).not.toHaveBeenCalled();
         });
 
         it('returns 500 on database error', async () => {
@@ -382,7 +450,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch maintenance records');
+            expect(res.body.error).toEqual({
+                code: 'MAINTENANCE_LIST_FAILED',
+                message: 'Failed to fetch maintenance records',
+            });
         });
     });
 
@@ -406,6 +477,46 @@ describe('Maintenance Routes', () => {
             expect(res.body.data).toEqual(record);
         });
 
+        it('does not fetch or serialize technician and approver identities for REQUESTER detail', async () => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                ...buildMaintenanceRecord({ id: 'mr-requester-detail' }),
+                performedById: 'tech-1',
+                performedByNameSnapshot: 'Technician Secret',
+                approvedById: 'admin-1',
+                approvedByNameSnapshot: 'Approver Secret',
+                performedBy: { id: 'tech-1', name: 'Technician Secret', email: 'tech@example.com', rank: { name: 'Chief' } },
+                approvedBy: { id: 'admin-1', name: 'Approver Secret', email: 'admin@example.com' },
+                documents: [{
+                    id: 'doc-1',
+                    fileName: 'proof.pdf',
+                    uploadedById: 'tech-1',
+                    uploadedBy: { id: 'tech-1', email: 'tech@example.com' },
+                }],
+            });
+
+            const req = createMockReq({
+                user: createMockUser({ role: 'REQUESTER' as any }),
+                params: { id: 'mr-requester-detail' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            const query = mockPrisma.maintenanceRecord.findFirst.mock.calls[0][0];
+            expect(query.include).not.toHaveProperty('performedBy');
+            expect(query.include).not.toHaveProperty('approvedBy');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedById');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedBy');
+            expect(res.body.data).not.toHaveProperty('performedBy');
+            expect(res.body.data).not.toHaveProperty('approvedBy');
+            expect(res.body.data).not.toHaveProperty('performedById');
+            expect(res.body.data).not.toHaveProperty('approvedById');
+            expect(res.body.data).not.toHaveProperty('performedByNameSnapshot');
+            expect(res.body.data).not.toHaveProperty('approvedByNameSnapshot');
+            expect(res.body.data.documents[0]).not.toHaveProperty('uploadedById');
+            expect(res.body.data.documents[0]).not.toHaveProperty('uploadedBy');
+        });
+
         it('returns 404 when record not found', async () => {
             mockPrisma.maintenanceRecord.findFirst.mockResolvedValue(null);
 
@@ -417,7 +528,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Maintenance record not found');
+            expect(res.body.error).toEqual({
+                code: 'MAINTENANCE_NOT_FOUND',
+                message: 'Maintenance record not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -431,7 +545,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch maintenance record');
+            expect(res.body.error).toEqual({
+                code: 'MAINTENANCE_FETCH_FAILED',
+                message: 'Failed to fetch maintenance record',
+            });
         });
     });
 
@@ -495,7 +612,9 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body).toEqual({
+                error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+            });
         });
 
         it('returns 403 when BusinessRuleError contains "No access"', async () => {
@@ -730,7 +849,9 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Record not found');
+            expect(res.body).toEqual({
+                error: { code: 'MAINTENANCE_NOT_FOUND', message: 'Record not found' },
+            });
         });
 
         it('returns 403 when user has no approval rights', async () => {
@@ -747,10 +868,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('No approval rights');
+            expect(res.body).toEqual({ error: { code: 'FORBIDDEN', message: 'No approval rights' } });
         });
 
-        it('returns 403 when record already reviewed', async () => {
+        it('returns a canonical conflict when the record was already reviewed', async () => {
             mockReviewMaintenanceRecord.mockRejectedValue(
                 new BusinessRuleError('Record has already been reviewed'),
             );
@@ -763,8 +884,10 @@ describe('Maintenance Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Record has already been reviewed');
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({
+                error: { code: 'MAINTENANCE_ALREADY_REVIEWED', message: 'Record has already been reviewed' },
+            });
         });
 
         it('returns 409 on OptimisticLockError', async () => {
@@ -781,7 +904,45 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toContain('modified by another user');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'OPTIMISTIC_LOCK',
+                    message: 'Part was modified by another user during approval. Please try again.',
+                },
+            });
+        });
+
+        it('returns canonical mapping-unavailable errors', async () => {
+            mockReviewMaintenanceRecord.mockRejectedValue(
+                new BusinessRuleError('Inventory mapping unavailable for maintenance BOM'),
+            );
+            const req = createMockReq({ user: createMockUser(), params: { id: 'mr-1' }, body: { status: 'APPROVED' } });
+            const res = createMockRes();
+            await handler(req, res);
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'INVENTORY_MAPPING_UNAVAILABLE',
+                    message: 'Inventory mapping unavailable for maintenance BOM',
+                },
+            });
+        });
+
+        it('preserves canonical inventory errors from transactional BOM deduction', async () => {
+            mockReviewMaintenanceRecord.mockRejectedValue(
+                new InventoryServiceError(409, 'INSUFFICIENT_STOCK', 'Insufficient stock'),
+            );
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'mr-1' },
+                body: { status: 'APPROVED' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({ error: { code: 'INSUFFICIENT_STOCK', message: 'Insufficient stock' } });
         });
 
         it('returns 500 on unexpected error', async () => {
@@ -884,682 +1045,6 @@ describe('Maintenance Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to delete maintenance record');
-        });
-    });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-//  INVENTORY ROUTES
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe('Inventory Routes', () => {
-    // ─── GET / ────────────────────────────────────────────────────────────
-
-    describe('GET / - list inventory items', () => {
-        const handler = getRouteHandler(inventoryRouter, 'get', '/');
-
-        it('returns all non-deleted inventory items', async () => {
-            const items = [
-                { id: 'inv-1', name: 'Filter', currentStock: 50, minimumStock: 10, deletedAt: null, supplier: { id: 's1', name: 'SupplierA' } },
-                { id: 'inv-2', name: 'Bolt', currentStock: 200, minimumStock: 20, deletedAt: null, supplier: null },
-            ];
-            mockPrisma.inventoryItem.findMany.mockResolvedValue(items);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                query: {}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toHaveLength(2);
-            expect(mockPrisma.inventoryItem.findMany).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { deletedAt: null },
-                    orderBy: { name: 'asc' }}),
-            );
-        });
-
-        it('filters by search query across name and partNumber', async () => {
-            mockPrisma.inventoryItem.findMany.mockResolvedValue([]);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                query: { search: 'filter' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(mockPrisma.inventoryItem.findMany).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: expect.objectContaining({
-                        deletedAt: null,
-                        OR: [
-                            { name: { contains: 'filter', mode: 'insensitive' } },
-                            { partNumber: { contains: 'filter', mode: 'insensitive' } },
-                        ]})}),
-            );
-        });
-
-        it('filters lowStock items (currentStock <= minimumStock)', async () => {
-            const items = [
-                { id: 'inv-1', name: 'A', currentStock: 5, minimumStock: 10, deletedAt: null },
-                { id: 'inv-2', name: 'B', currentStock: 50, minimumStock: 10, deletedAt: null },
-                { id: 'inv-3', name: 'C', currentStock: 10, minimumStock: 10, deletedAt: null },
-            ];
-            mockPrisma.inventoryItem.findMany.mockResolvedValue(items);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                query: { lowStock: 'true' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.data).toHaveLength(2);
-            expect(res.body.data.map((i: any) => i.id)).toEqual(['inv-1', 'inv-3']);
-        });
-
-        it('filters shortageOnly items (currentStock < 0)', async () => {
-            const items = [
-                { id: 'inv-1', name: 'A', currentStock: -3, minimumStock: 10, deletedAt: null },
-                { id: 'inv-2', name: 'B', currentStock: 0, minimumStock: 10, deletedAt: null },
-                { id: 'inv-3', name: 'C', currentStock: 5, minimumStock: 10, deletedAt: null },
-            ];
-            mockPrisma.inventoryItem.findMany.mockResolvedValue(items);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                query: { shortageOnly: 'true' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.data).toHaveLength(1);
-            expect(res.body.data[0].id).toBe('inv-1');
-        });
-
-        it('combines lowStock and shortageOnly filters', async () => {
-            const items = [
-                { id: 'inv-1', name: 'A', currentStock: -3, minimumStock: 10, deletedAt: null },
-                { id: 'inv-2', name: 'B', currentStock: 5, minimumStock: 10, deletedAt: null },
-                { id: 'inv-3', name: 'C', currentStock: 50, minimumStock: 10, deletedAt: null },
-            ];
-            mockPrisma.inventoryItem.findMany.mockResolvedValue(items);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                query: { lowStock: 'true', shortageOnly: 'true' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            // lowStock filters to inv-1, inv-2 (currentStock <= minimumStock)
-            // shortageOnly then filters to only inv-1 (currentStock < 0)
-            expect(res.body.data).toHaveLength(1);
-            expect(res.body.data[0].id).toBe('inv-1');
-        });
-
-        it('returns 500 on database error', async () => {
-            mockPrisma.inventoryItem.findMany.mockRejectedValue(new Error('DB down'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                query: {}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch inventory items');
-        });
-    });
-
-    // ─── GET /:id ──────────────────────────────────────────────────────────
-
-    describe('GET /:id - get inventory item', () => {
-        const handler = getRouteHandler(inventoryRouter, 'get', '/:id');
-
-        it('returns item with movement history when found', async () => {
-            const item = {
-                id: 'inv-1',
-                name: 'Filter',
-                currentStock: 50,
-                minimumStock: 10,
-                deletedAt: null,
-                supplier: { id: 's1', name: 'SupplierA' },
-                stockMovements: [
-                    { id: 'sm-1', type: 'IN', quantity: 50, performedBy: { id: 'u1', name: 'Admin' } },
-                ]};
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(item);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(item);
-            expect(mockPrisma.inventoryItem.findFirst).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'inv-1', deletedAt: null }}),
-            );
-        });
-
-        it('returns 404 when item not found', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'nonexistent' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
-        });
-
-        it('returns 500 on database error', async () => {
-            mockPrisma.inventoryItem.findFirst.mockRejectedValue(new Error('DB error'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch inventory item');
-        });
-    });
-
-    // ─── POST / ────────────────────────────────────────────────────────────
-
-    describe('POST / - create inventory item', () => {
-        const handler = getRouteHandler(inventoryRouter, 'post', '/');
-
-        it('creates an item successfully and returns 201', async () => {
-            const created = { id: 'inv-new', name: 'New Filter', currentStock: 20, minimumStock: 5 };
-            mockCreateInventoryItem.mockResolvedValue(created);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                body: {
-                    name: 'New Filter',
-                    partNumber: 'PN-001',
-                    currentStock: 20,
-                    minimumStock: 5}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(201);
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(created);
-            expect(mockCreateInventoryItem).toHaveBeenCalledWith(
-                mockPrisma,
-                req.body,
-                req.user,
-            );
-        });
-
-        it('returns 400 when validation fails', async () => {
-            mockValidationResult.mockReturnValue({
-                isEmpty: () => false,
-                array: () => [{ msg: 'name is required' }]});
-
-            const req = createMockReq({
-                user: createMockUser(),
-                body: {}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Validation failed');
-            expect(mockCreateInventoryItem).not.toHaveBeenCalled();
-        });
-
-        it('returns 400 when part number already exists (P2002)', async () => {
-            const prismaError: any = new Error('Unique constraint failed');
-            prismaError.code = 'P2002';
-            mockCreateInventoryItem.mockRejectedValue(prismaError);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                body: { name: 'Filter', partNumber: 'EXISTING-PN' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Part number already exists');
-        });
-
-        it('returns 500 on unexpected error', async () => {
-            mockCreateInventoryItem.mockRejectedValue(new Error('Something unexpected'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                body: { name: 'Filter' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create inventory item');
-        });
-    });
-
-    // ─── PUT /:id ──────────────────────────────────────────────────────────
-
-    describe('PUT /:id - update inventory item', () => {
-        const handler = getRouteHandler(inventoryRouter, 'put', '/:id');
-
-        it('updates an item successfully', async () => {
-            const existing = { id: 'inv-1', name: 'Old Filter', deletedAt: null };
-            const updated = { id: 'inv-1', name: 'Updated Filter', supplier: { id: 's1', name: 'Supplier' } };
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(existing);
-            mockPrisma.inventoryItem.update.mockResolvedValue(updated);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { name: 'Updated Filter', partNumber: 'PN-UPD' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(updated);
-            expect(mockPrisma.inventoryItem.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'inv-1' },
-                    data: expect.objectContaining({ name: 'Updated Filter', partNumber: 'PN-UPD' })}),
-            );
-        });
-
-        it('returns 400 when validation fails', async () => {
-            mockValidationResult.mockReturnValue({
-                isEmpty: () => false,
-                array: () => [{ msg: 'Invalid field' }]});
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: {}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Validation failed');
-        });
-
-        it('returns 404 when item not found', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'nonexistent' },
-                body: { name: 'New Name' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
-        });
-
-        it('returns 400 when part number already exists (P2002)', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1', deletedAt: null });
-            const prismaError: any = new Error('Unique constraint failed');
-            prismaError.code = 'P2002';
-            mockPrisma.inventoryItem.update.mockRejectedValue(prismaError);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { name: 'Filter', partNumber: 'EXISTING-PN' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Part number already exists');
-        });
-
-        it('returns 500 on unexpected error', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1', deletedAt: null });
-            mockPrisma.inventoryItem.update.mockRejectedValue(new Error('DB failure'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { name: 'Filter' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update inventory item');
-        });
-    });
-
-    // ─── DELETE /:id ───────────────────────────────────────────────────────
-
-    describe('DELETE /:id - soft delete inventory item', () => {
-        const handler = getRouteHandler(inventoryRouter, 'delete', '/:id');
-
-        it('soft deletes an item successfully', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1', deletedAt: null });
-            mockPrisma.inventoryItem.update.mockResolvedValue({});
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.success).toBe(true);
-            expect(res.body.message).toBe('Inventory item deleted');
-            expect(mockPrisma.inventoryItem.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'inv-1' },
-                    data: { deletedAt: expect.any(Date) }}),
-            );
-        });
-
-        it('returns 404 when item not found', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'nonexistent' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
-        });
-
-        it('returns 404 when item already deleted (deletedAt set)', async () => {
-            // findFirst with deletedAt: null will return null for soft-deleted items
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-deleted' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-        });
-
-        it('returns 500 on database error', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1', deletedAt: null });
-            mockPrisma.inventoryItem.update.mockRejectedValue(new Error('DB error'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete inventory item');
-        });
-    });
-
-    // ─── POST /:id/movements ──────────────────────────────────────────────
-
-    describe('POST /:id/movements - record stock movement', () => {
-        const handler = getRouteHandler(inventoryRouter, 'post', '/:id/movements');
-
-        it('records an IN movement successfully', async () => {
-            const movement = {
-                id: 'sm-1',
-                type: 'IN',
-                quantity: 25,
-                previousStock: 50,
-                newStock: 75,
-                performedBy: { id: 'u1', name: 'Admin' }};
-            mockRecordStockMovement.mockResolvedValue(movement);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'IN', quantity: 25, reason: 'Restocking', expectedVersion: 0 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(201);
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(movement);
-            expect(mockRecordStockMovement).toHaveBeenCalledWith(
-                mockPrisma,
-                'inv-1',
-                req.body,
-                req.user,
-            );
-        });
-
-        it('records an OUT movement successfully', async () => {
-            const movement = {
-                id: 'sm-2',
-                type: 'OUT',
-                quantity: 10,
-                previousStock: 50,
-                newStock: 40};
-            mockRecordStockMovement.mockResolvedValue(movement);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: 10, reason: 'Used in repair', expectedVersion: 1 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(201);
-            expect(res.body.data.type).toBe('OUT');
-            expect(res.body.data.newStock).toBe(40);
-        });
-
-        it('returns 400 when validation fails', async () => {
-            mockValidationResult.mockReturnValue({
-                isEmpty: () => false,
-                array: () => [{ msg: 'quantity must be positive' }]});
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: -5 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Validation failed');
-            expect(mockRecordStockMovement).not.toHaveBeenCalled();
-        });
-
-        it('returns 400 on insufficient stock (BusinessRuleError)', async () => {
-            mockRecordStockMovement.mockRejectedValue(
-                new BusinessRuleError('Insufficient stock'),
-            );
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: 1000, expectedVersion: 0 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Insufficient stock');
-        });
-
-        it('returns 404 when inventory item not found', async () => {
-            mockRecordStockMovement.mockRejectedValue(
-                new BusinessRuleError('Inventory item not found'),
-            );
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'nonexistent' },
-                body: { type: 'IN', quantity: 10, expectedVersion: 0 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
-        });
-
-        it('returns 409 on OptimisticLockError', async () => {
-            mockRecordStockMovement.mockRejectedValue(
-                new OptimisticLockError('Stock was modified by another user. Please refresh and try again.'),
-            );
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: 5, expectedVersion: 0 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(409);
-            expect(res.body.error).toContain('modified by another user');
-        });
-
-        it('returns 400 on insufficient stock for transfer', async () => {
-            mockRecordStockMovement.mockRejectedValue(
-                new BusinessRuleError('Insufficient stock for transfer'),
-            );
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'TRANSFER', quantity: 500, expectedVersion: 0 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Insufficient stock for transfer');
-        });
-
-        it('returns 500 on unexpected error', async () => {
-            mockRecordStockMovement.mockRejectedValue(new Error('Unexpected'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' },
-                body: { type: 'IN', quantity: 10, expectedVersion: 0 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to record stock movement');
-        });
-    });
-
-    // ─── GET /:id/movements ───────────────────────────────────────────────
-
-    describe('GET /:id/movements - get stock movement history', () => {
-        const handler = getRouteHandler(inventoryRouter, 'get', '/:id/movements');
-
-        it('returns movement history for an existing item', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1' });
-            const movements = [
-                {
-                    id: 'sm-1',
-                    type: 'IN',
-                    quantity: 50,
-                    performedBy: { id: 'u1', name: 'Admin' },
-                    maintenanceRecord: null,
-                    createdAt: new Date()},
-                {
-                    id: 'sm-2',
-                    type: 'OUT',
-                    quantity: 10,
-                    performedBy: { id: 'u1', name: 'Admin' },
-                    maintenanceRecord: { id: 'mr-1', workDescription: 'Oil change' },
-                    createdAt: new Date()},
-            ];
-            mockPrisma.stockMovement.findMany.mockResolvedValue(movements);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toHaveLength(2);
-            expect(mockPrisma.stockMovement.findMany).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { inventoryItemId: 'inv-1' },
-                    orderBy: { createdAt: 'desc' }}),
-            );
-        });
-
-        it('returns 404 when item not found', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'nonexistent' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
-        });
-
-        it('returns empty array when no movements exist', async () => {
-            mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1' });
-            mockPrisma.stockMovement.findMany.mockResolvedValue([]);
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.body.success).toBe(true);
-            expect(res.body.data).toHaveLength(0);
-        });
-
-        it('returns 500 on database error', async () => {
-            mockPrisma.inventoryItem.findFirst.mockRejectedValue(new Error('DB error'));
-
-            const req = createMockReq({
-                user: createMockUser(),
-                params: { id: 'inv-1' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch stock movements');
         });
     });
 });

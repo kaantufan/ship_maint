@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 // ─── Hoisted mocks ──────────────────────────────────────────────
 const { mockPrisma } = vi.hoisted(() => {
@@ -7,12 +9,27 @@ const { mockPrisma } = vi.hoisted(() => {
         mockPrisma: {
             facilityType: { findMany: vi.fn() },
             maintenanceType: { findMany: vi.fn() },
-            facility: { create: vi.fn(), deleteMany: createDeleteMany() },
+            facility: { create: vi.fn(), findFirst: vi.fn(), deleteMany: createDeleteMany() },
             system: { create: vi.fn(), deleteMany: createDeleteMany() },
             part: { create: vi.fn(), deleteMany: createDeleteMany() },
             supplier: { create: vi.fn(), deleteMany: createDeleteMany() },
-            inventoryItem: { create: vi.fn(), deleteMany: createDeleteMany() },
-            stockMovement: { create: vi.fn(), deleteMany: createDeleteMany() },
+            inventoryItem: {
+                create: vi.fn(),
+                findFirst: vi.fn(),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                deleteMany: createDeleteMany(),
+            },
+            inventoryCommand: {
+                create: vi.fn(),
+                findFirst: vi.fn(),
+                update: vi.fn(),
+                deleteMany: createDeleteMany(),
+            },
+            stockMovement: {
+                create: vi.fn(),
+                findMany: vi.fn(),
+                deleteMany: createDeleteMany(),
+            },
             maintenanceRecord: { create: vi.fn(), deleteMany: createDeleteMany() },
             workOrder: { create: vi.fn(), deleteMany: createDeleteMany() },
             notification: {
@@ -39,6 +56,11 @@ const { mockPrisma } = vi.hoisted(() => {
             billOfMaterial: { deleteMany: createDeleteMany() },
             partAssignment: { deleteMany: createDeleteMany() },
             facilityAssignment: { deleteMany: createDeleteMany() },
+            user: {
+                findFirst: vi.fn(),
+                findMany: vi.fn().mockResolvedValue([]),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
             photo: { deleteMany: createDeleteMany() },
             document: { deleteMany: createDeleteMany() },
             complianceFramework: {
@@ -53,6 +75,8 @@ const { mockPrisma } = vi.hoisted(() => {
                 create: vi.fn(),
                 count: vi.fn(),
             },
+            $queryRaw: vi.fn().mockResolvedValue([]),
+            $transaction: vi.fn(),
         },
     };
 });
@@ -62,7 +86,7 @@ vi.mock('../config/database', () => ({
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
+    getTenantPrisma: vi.fn(() => mockPrisma),
 }));
 
 vi.mock('../config/logger', () => ({
@@ -72,6 +96,7 @@ vi.mock('../config/logger', () => ({
 // ─── Imports ────────────────────────────────────────────────────
 import { seedDemoData, clearDemoData } from './demoSeedService';
 import { generateSecurePassword } from '../utils/password';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 // ═════════════════════════════════════════════════════════════════
 // PASSWORD UTILITIES
@@ -195,9 +220,30 @@ describe('seedDemoData', () => {
         }));
         mockPrisma.inventoryItem.create.mockImplementation(async ({ data }: any) => ({
             id: `inv-${Math.random().toString(36).substring(7)}`,
+            version: 1,
             ...data,
         }));
-        mockPrisma.stockMovement.create.mockResolvedValue({});
+        mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
+        mockPrisma.inventoryCommand.findFirst.mockResolvedValue(null);
+        mockPrisma.inventoryCommand.create.mockImplementation(async ({ data }: any) => ({
+            id: `cmd-${mockPrisma.inventoryCommand.create.mock.calls.length}`,
+            ...data,
+        }));
+        mockPrisma.stockMovement.create.mockImplementation(async ({ data }: any) => ({
+            id: `movement-${mockPrisma.stockMovement.create.mock.calls.length}`,
+            ...data,
+        }));
+        mockPrisma.stockMovement.findMany.mockResolvedValue([]);
+        mockPrisma.user.findFirst.mockResolvedValue({
+            id: userId,
+            companyId,
+            name: 'Demo Admin',
+            role: 'ADMIN',
+            status: 'APPROVED',
+            isActive: true,
+        });
+        mockPrisma.facility.findFirst = vi.fn().mockImplementation(async ({ where }: any) => ({ id: where.id }));
+        mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
         mockPrisma.maintenanceRecord.create.mockResolvedValue({});
         mockPrisma.workOrder.create.mockResolvedValue({});
         mockPrisma.certificate.create.mockResolvedValue({});
@@ -275,10 +321,54 @@ describe('seedDemoData', () => {
         expect(mockPrisma.inventoryItem.create).toHaveBeenCalledTimes(3);
     });
 
-    it('creates a stock movement entry', async () => {
+    it('creates one command-backed opening movement for every non-zero item and none for zero stock', async () => {
         await seedDemoData(companyId, userId);
 
-        expect(mockPrisma.stockMovement.create).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.inventoryCommand.create).toHaveBeenCalledTimes(2);
+        expect(mockPrisma.stockMovement.create).toHaveBeenCalledTimes(2);
+        expect(mockPrisma.inventoryCommand.update).toHaveBeenCalledTimes(2);
+        for (const call of mockPrisma.stockMovement.create.mock.calls) {
+            expect(call[0].data).toMatchObject({
+                type: 'IN',
+                previousStock: 0,
+                companyId,
+                performedById: userId,
+                performedByNameSnapshot: 'Demo Admin',
+            });
+            expect(call[0].data.quantity).toBeGreaterThan(0);
+            expect(call[0].data.newStock).toBe(call[0].data.quantity);
+            expect(call[0].data.inventoryCommandId).toEqual(expect.any(String));
+            expect(call[0].data.facilityId).toEqual(expect.any(String));
+        }
+    });
+
+    it('creates every inventory catalog row at zero stock in its explicit deterministic facility', async () => {
+        await seedDemoData(companyId, userId);
+
+        const data = mockPrisma.inventoryItem.create.mock.calls.map(([args]: any[]) => args.data);
+        expect(data).toHaveLength(3);
+        expect(data.map((item: any) => item.currentStock)).toEqual([0, 0, 0]);
+        expect(data.map((item: any) => item.facilityId)).toEqual([
+            'fac-mv-demo-star',
+            'fac-mv-demo-star',
+            'fac-main-workshop',
+        ]);
+    });
+
+    it('requires the canonical active approved administrator as the opening-stock actor', async () => {
+        await seedDemoData(companyId, userId);
+
+        expect(mockPrisma.user.findFirst).toHaveBeenCalledWith({
+            where: {
+                id: userId,
+                companyId,
+                deletedAt: null,
+                isActive: true,
+                status: 'APPROVED',
+                role: { in: ['ADMIN', 'SUPER_ADMIN'] },
+            },
+            select: { id: true, name: true, role: true },
+        });
     });
 
     it('creates maintenance records', async () => {
@@ -387,9 +477,24 @@ describe('seedDemoData (MANUFACTURING sector)', () => {
         }));
         mockPrisma.inventoryItem.create.mockImplementation(async ({ data }: any) => ({
             id: `inv-${Math.random().toString(36).substring(7)}`,
+            version: 1,
             ...data,
         }));
-        mockPrisma.stockMovement.create.mockResolvedValue({});
+        mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
+        mockPrisma.inventoryCommand.findFirst.mockResolvedValue(null);
+        mockPrisma.inventoryCommand.create.mockImplementation(async ({ data }: any) => ({ id: 'cmd-mfg', ...data }));
+        mockPrisma.stockMovement.create.mockImplementation(async ({ data }: any) => ({ id: 'movement-mfg', ...data }));
+        mockPrisma.stockMovement.findMany.mockResolvedValue([]);
+        mockPrisma.user.findFirst.mockResolvedValue({
+            id: userId,
+            companyId,
+            name: 'Manufacturing Admin',
+            role: 'ADMIN',
+            status: 'APPROVED',
+            isActive: true,
+        });
+        mockPrisma.facility.findFirst = vi.fn().mockImplementation(async ({ where }: any) => ({ id: where.id }));
+        mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
         mockPrisma.maintenanceRecord.create.mockResolvedValue({});
         mockPrisma.workOrder.create.mockResolvedValue({});
         mockPrisma.certificate.create.mockResolvedValue({});
@@ -467,12 +572,28 @@ describe('clearDemoData', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
+        mockPrisma.user.findMany.mockResolvedValue([]);
+        mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+        (getTenantPrisma as any).mockReturnValue(mockPrisma);
     });
 
     it('deletes stock movements first', async () => {
         await clearDemoData(companyId);
 
         expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+    });
+
+    it('deletes movement then command before inventory item inside the tenant transaction', async () => {
+        await clearDemoData(companyId);
+
+        expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+        expect(mockPrisma.inventoryCommand.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+        expect(mockPrisma.inventoryItem.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+        expect(mockPrisma.stockMovement.deleteMany.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.inventoryCommand.deleteMany.mock.invocationCallOrder[0]);
+        expect(mockPrisma.inventoryCommand.deleteMany.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.inventoryItem.deleteMany.mock.invocationCallOrder[0]);
     });
 
     it('deletes notifications', async () => {
@@ -535,5 +656,53 @@ describe('clearDemoData', () => {
         expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
+    it('bumps every affected user authorization revision in the clear transaction', async () => {
+        const firstUpdatedAt = new Date('2026-07-14T00:00:00.000Z');
+        const secondUpdatedAt = new Date('2026-07-14T00:00:00.500Z');
+        mockPrisma.user.findMany.mockResolvedValue([
+            { id: 'user-a', updatedAt: firstUpdatedAt },
+            { id: 'user-b', updatedAt: secondUpdatedAt },
+        ]);
+
+        const result = await clearDemoData(companyId);
+
+        expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(1, {
+            where: { id: 'user-a', updatedAt: firstUpdatedAt },
+            data: { updatedAt: expect.any(Date) },
+        });
+        expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(2, {
+            where: { id: 'user-b', updatedAt: secondUpdatedAt },
+            data: { updatedAt: expect.any(Date) },
+        });
+        expect(result).toEqual({ affectedUserIds: ['user-a', 'user-b'] });
+    });
+
 });
 
+describe('root seed inventory source contract', () => {
+    it('does not directly create non-zero stock or commandless opening movements', () => {
+        const source = readFileSync(path.resolve(__dirname, '../../prisma/seed.ts'), 'utf8');
+        const inventoryBlock = source.slice(
+            source.indexOf('// INVENTORY ITEMS'),
+            source.indexOf('// Document template'),
+        );
+
+        expect(inventoryBlock).not.toMatch(/currentStock:\s*[1-9]/);
+        expect(inventoryBlock).not.toContain('prisma.stockMovement.create');
+        expect(inventoryBlock).toContain('seedInventoryItemWithOpeningBalance');
+    });
+
+    it('routes demo opening stock through the same ledger helper', () => {
+        const source = readFileSync(path.resolve(__dirname, './demoSeedService.ts'), 'utf8');
+        const inventoryBlock = source.slice(
+            source.indexOf('// SUPPLIER & INVENTORY'),
+            source.indexOf('// MAINTENANCE RECORDS'),
+        );
+
+        expect(inventoryBlock).not.toContain('prisma.inventoryItem.create');
+        expect(inventoryBlock).not.toContain('prisma.stockMovement.create');
+        expect(inventoryBlock).toContain('seedInventoryItemWithOpeningBalance');
+        expect(source).toContain('facilityIndex: number');
+    });
+});

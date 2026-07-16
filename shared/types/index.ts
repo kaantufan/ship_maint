@@ -65,6 +65,18 @@ export enum StockMovementType {
   ADJUSTMENT = 'ADJUSTMENT'
 }
 
+export enum StockMovementSource {
+  LEGACY = 'LEGACY',
+  LEGACY_MAINTENANCE_BOM = 'LEGACY_MAINTENANCE_BOM',
+  ADJUSTMENT = 'ADJUSTMENT',
+  WORK_ORDER_USE = 'WORK_ORDER_USE',
+  WORK_ORDER_RETURN = 'WORK_ORDER_RETURN',
+  PURCHASE_RECEIPT = 'PURCHASE_RECEIPT',
+}
+
+/** Canonical exact-decimal wire value used by inventory/material commands. */
+export type DecimalString = string & { readonly __decimalString: unique symbol };
+
 // Document categories
 export enum DocumentCategory {
   MAINTENANCE_RECORD = 'MAINTENANCE_RECORD',
@@ -228,6 +240,7 @@ export interface Facility extends BaseEntity {
   facilityTypeId?: string;
   facilityType?: FacilityType;
   isActive: boolean;
+  slaEnabled: boolean;
 }
 
 // System (sub-system of a facility)
@@ -302,32 +315,112 @@ export interface RunningHoursLog {
 // Inventory Item (envanter)
 export interface InventoryItem extends BaseEntity {
   name: string;
-  partNumber?: string;
-  description?: string;
+  partNumber: string | null;
+  description: string | null;
   unit: string;
-  currentStock: number;
-  minimumStock: number;
-  location?: string;
-  companyId: string;
-  supplierId?: string;
-  supplier?: Supplier;
+  currentStock: DecimalString;
+  minimumStock: DecimalString;
+  location: string | null;
   version: number;
+  deletedAt: Date | null;
+  companyId: string;
+  facilityId: string | null;
+  facility?: { id: string; name: string } | null;
+  supplierId: string | null;
+  supplierNameSnapshot: string | null;
+  supplier: { id: string; name: string } | null;
 }
 
 // Stock Movement (stok hareketi)
 export interface StockMovement {
   id: string;
   type: StockMovementType;
-  quantity: number;
-  previousStock: number;
-  newStock: number;
-  reason?: string;
+  source: StockMovementSource;
+  quantity: DecimalString;
+  previousStock: DecimalString;
+  newStock: DecimalString;
+  reason: string | null;
   inventoryItemId: string;
-  maintenanceRecordId?: string;
-  performedById: string;
+  maintenanceRecordId: string | null;
+  workOrderId: string | null;
+  performedById: string | null;
+  performedByNameSnapshot: string | null;
+  performedBy?: { id: string; name: string } | null;
   companyId: string;
+  facilityId: string | null;
+  inventoryCommandId: string | null;
   createdAt: Date;
 }
+
+export interface InventoryListParams {
+  facilityId?: string;
+  search?: string;
+  lowStock?: boolean | 'true' | 'false';
+  shortageOnly?: boolean | 'true' | 'false';
+  limit?: number;
+}
+
+export interface InventoryCreateInput {
+  name: string;
+  partNumber?: string | null;
+  description?: string | null;
+  unit?: string;
+  minimumStock?: DecimalString;
+  location?: string | null;
+  supplierId?: string | null;
+  facilityId: string;
+}
+
+interface InventoryMutableCatalogFields {
+  name: string;
+  partNumber: string | null;
+  description: string | null;
+  unit: string;
+  minimumStock: DecimalString;
+  location: string | null;
+  supplierId: string | null;
+}
+
+type RequireAtLeastOne<T> = {
+  [Key in keyof T]-?: Required<Pick<T, Key>> & Partial<Omit<T, Key>>;
+}[keyof T];
+
+export type InventoryUpdateInput = RequireAtLeastOne<InventoryMutableCatalogFields> & {
+  expectedVersion: number;
+};
+
+export interface InventoryDeleteResult {
+  id: string;
+  version: number;
+}
+
+export interface InventoryApiResponse<T> {
+  success: true;
+  data: T;
+}
+
+export type InventoryAdjustmentCommand =
+  | { type: 'RESTOCK'; quantity: DecimalString; reason?: string; expectedVersion: number; idempotencyKey: string }
+  | { type: 'REMOVE'; quantity: DecimalString; reason: string; expectedVersion: number; idempotencyKey: string }
+  | { type: 'COUNT_CORRECTION'; newQuantity: DecimalString; reason: string; expectedVersion: number; idempotencyKey: string };
+
+export interface InventoryCapabilities {
+  view: boolean;
+  adjust: boolean;
+  manageCatalog: boolean;
+  assignLegacyFacility: boolean;
+}
+
+export interface InventoryFacilityAssignmentInput {
+  facilityId: string;
+  expectedVersion: number;
+  idempotencyKey: string;
+  reason: string;
+}
+
+export type InventoryCommandResult =
+  | { kind: 'ADJUSTMENT'; commandId: string; movementId: string; itemId: string; facilityId: string; previousStock: DecimalString; newStock: DecimalString; version: number; replayed: boolean }
+  | { kind: 'ASSIGN_FACILITY'; commandId: string; movementId: null; itemId: string; facilityId: string; previousStock: DecimalString; newStock: DecimalString; version: number; replayed: boolean };
 
 // Supplier (tedarikçi)
 export interface Supplier extends BaseEntity {
@@ -342,7 +435,7 @@ export interface Supplier extends BaseEntity {
 // Bill of Material (Malzeme Listesi)
 export interface BillOfMaterial {
   id: string;
-  quantity: number;
+  quantity: DecimalString;
   notes?: string;
   partId: string;
   inventoryItemId: string;

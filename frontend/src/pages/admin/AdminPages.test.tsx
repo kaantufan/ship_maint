@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
 
     return {
         t,
-        adminAuthAPI: { login: vi.fn(), me: vi.fn() },
+        adminAuthAPI: { login: vi.fn(), me: vi.fn(), refreshSession: vi.fn() },
         analyticsAPI: {
             getOverview: vi.fn(),
             getUsers: vi.fn(),
@@ -259,6 +259,25 @@ describe('Admin authentication shell', () => {
         fireEvent.change(screen.getByRole('textbox', { name: 'common.search' }), { target: { value: 'admin.nav.tenants' } });
         expect(screen.queryByRole('link', { name: 'nav.dashboard' })).not.toBeInTheDocument();
         expect(screen.getByText('common.unknownUser')).toBeInTheDocument();
+    });
+
+    it('validates an in-memory bootstrap session before attempting refresh', async () => {
+        mocks.adminAuthAPI.me.mockResolvedValue({ user: adminUser, authLevel: 'RECOVERY', sessionId: 'session-bootstrap' });
+        mocks.adminAuthAPI.refreshSession.mockRejectedValue(new Error('refresh should not run after login'));
+
+        renderQuery(
+            <Routes>
+                <Route path="/admin/*" element={<AdminLayout />}>
+                    <Route path="security" element={<p>security outlet</p>} />
+                </Route>
+            </Routes>,
+            ['/admin/security'],
+        );
+
+        await waitFor(() => expect(mocks.adminAuthAPI.me).toHaveBeenCalled());
+        expect(mocks.adminAuthAPI.refreshSession).not.toHaveBeenCalled();
+        expect(useAdminStore.getState().isRecoveryRestricted).toBe(true);
+        expect(screen.getByText('security outlet')).toBeInTheDocument();
     });
 });
 

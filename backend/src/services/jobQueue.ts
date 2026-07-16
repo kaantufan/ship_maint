@@ -4,6 +4,7 @@ import logger from '../config/logger';
 import { checkMaintenanceNotifications } from '../utils/notifications';
 import { generatePlannedWorkOrders } from '../utils/workOrderScheduler';
 import { registerWebhookWorker } from './webhookService';
+import { drainNotificationOutbox } from './notificationOutboxService';
 
 let boss: PgBoss | null = null;
 
@@ -11,6 +12,7 @@ let boss: PgBoss | null = null;
 const JOBS = {
     MAINTENANCE_NOTIFICATIONS: 'maintenance-notifications',
     WORK_ORDER_GENERATION: 'work-order-generation',
+    PROCUREMENT_OUTBOX_DRAIN: 'procurement-outbox-drain',
 } as const;
 
 /**
@@ -117,6 +119,18 @@ async function registerJobHandlers(): Promise<void> {
         }
     });
 
+    // The DB outbox, not pg-boss, is the reliability boundary. This worker
+    // merely wakes the lease-based processor; an unavailable queue is safe.
+    await boss.work(JOBS.PROCUREMENT_OUTBOX_DRAIN, { localConcurrency: 2 }, async (job: any) => {
+        const companyId = job?.data?.companyId as string | undefined;
+        try {
+            await drainNotificationOutbox(companyId);
+        } catch (error) {
+            logger.error('Job failed: procurement outbox drain', { companyId, error });
+            throw error;
+        }
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -134,6 +148,10 @@ async function scheduleRecurringJobs(): Promise<void> {
 
     // Generate planned work orders daily at 06:00 UTC
     await boss.schedule(JOBS.WORK_ORDER_GENERATION, '0 6 * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.PROCUREMENT_OUTBOX_DRAIN, '* * * * *', {}, {
         tz: 'UTC',
     });
 

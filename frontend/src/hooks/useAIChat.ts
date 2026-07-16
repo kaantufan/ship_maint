@@ -1,11 +1,12 @@
 // B-10: AI Chat hook with streaming support.
 // Uses fetch + ReadableStream to render LLM output chunk-by-chunk via SSE.
 // Fallback: non-streaming POST /ai/chat if streaming unavailable.
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { aiAPI } from '../services/api';
 import { API_BASE_URL, getCookie } from '../services/client';
+import { assertOnlineForMutation } from '../db/offlinePolicy';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -30,12 +31,36 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const requestGenerationRef = useRef(0);
 
   const token = useAuthStore((s) => s.token);
+  const sessionEpoch = useAuthStore((s) => s.sessionEpoch);
   const currentFacilityId = useFacilityStore((s) => s.currentFacilityId);
+
+  useEffect(() => {
+    // Authorization changes invalidate both the conversation contents and any
+    // response still streaming under the prior token/facility scope.
+    requestGenerationRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setMessages([]);
+    setConversationId(null);
+    setIsLoading(false);
+    setError(null);
+
+    return () => {
+      requestGenerationRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [sessionEpoch]);
 
   const sendMessage = useCallback(
     async (text: string) => {
+      const requestGeneration = requestGenerationRef.current + 1;
+      requestGenerationRef.current = requestGeneration;
+      abortRef.current?.abort();
+      abortRef.current = null;
       setError(null);
       const userMsg: ChatMessage = {
         id: crypto.randomUUID(),
@@ -64,6 +89,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
             conversationId: conversationId || undefined,
           });
           const r = res.data;
+          if (requestGenerationRef.current !== requestGeneration) return;
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantId
@@ -79,6 +105,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           );
           if (r.conversationId) setConversationId(r.conversationId);
         } catch (err: any) {
+          if (requestGenerationRef.current !== requestGeneration) return;
           setError(err);
           setMessages((prev) =>
             prev.map((m) =>
@@ -88,16 +115,23 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
             )
           );
         } finally {
-          setIsLoading(false);
+          if (requestGenerationRef.current === requestGeneration) {
+            setIsLoading(false);
+          }
         }
         return;
       }
 
       // Streaming path — fetch + ReadableStream SSE
-      abortRef.current?.abort();
-      abortRef.current = new AbortController();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       try {
+        // The SSE path uses raw fetch rather than the shared Axios client, so
+        // it must enforce the same request-time online-only mutation boundary
+        // before opening a POST that creates/saves a conversation.
+        assertOnlineForMutation(typeof navigator === 'undefined' || navigator.onLine);
+
         // CSRF: backend csrfProtection requires X-CSRF-Token on POST/PUT/PATCH/DELETE.
         // axios interceptor handles this for normal API calls; raw fetch must do it manually.
         const csrfToken = getCookie('csrf-token');
@@ -115,7 +149,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
             facilityId: currentFacilityId || undefined,
             conversationId: conversationId || undefined,
           }),
-          signal: abortRef.current.signal,
+          signal: controller.signal,
           credentials: 'include',
         });
 
@@ -153,6 +187,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
 
             try {
               const chunk = JSON.parse(dataLine.slice(6));
+              if (requestGenerationRef.current !== requestGeneration) return;
               if (chunk.content) {
                 accumulated += chunk.content;
                 setMessages((prev) =>
@@ -170,6 +205,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           }
         }
 
+        if (requestGenerationRef.current !== requestGeneration) return;
         // Finalize — stop streaming indicator, attach metadata
         setMessages((prev) =>
           prev.map((m) =>
@@ -185,7 +221,10 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           )
         );
       } catch (err: any) {
-        if (err.name !== 'AbortError') {
+        if (
+          err.name !== 'AbortError'
+          && requestGenerationRef.current === requestGeneration
+        ) {
           setError(err);
           setMessages((prev) =>
             prev.map((m) =>
@@ -200,16 +239,22 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           );
         }
       } finally {
-        setIsLoading(false);
-        abortRef.current = null;
+        if (requestGenerationRef.current === requestGeneration) {
+          setIsLoading(false);
+        }
+        if (abortRef.current === controller) abortRef.current = null;
       }
     },
     [chatbotType, conversationId, currentFacilityId, streaming, token]
   );
 
   const clearChat = useCallback(() => {
+    requestGenerationRef.current += 1;
     abortRef.current?.abort();
+    abortRef.current = null;
     setMessages([]);
+    setIsLoading(false);
+    setError(null);
     if (conversationId) {
       aiAPI.deleteConversation(conversationId).catch(() => {});
     }

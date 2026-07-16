@@ -4,6 +4,10 @@ import { config } from '../config';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import {
+    isProtectedStorageCategory,
+    isProtectedStorageKey,
+} from '../utils/protectedStorage';
 
 /**
  * Storage service interface — abstracts file storage behind a common API.
@@ -53,6 +57,12 @@ export class S3StorageService implements IStorageService {
             Key: key,
             Body: buffer,
             ContentType: contentType,
+            // Presigned redirects do not transfer API response headers to the
+            // final object response. Set object metadata so browsers/proxies also
+            // receive the protected-media cache policy from S3/R2 itself.
+            ...(isProtectedStorageCategory(category)
+                ? { CacheControl: 'private, no-store' }
+                : {}),
             // ServerSideEncryption: 'AES256', // Enable if supported
         }));
 
@@ -63,6 +73,11 @@ export class S3StorageService implements IStorageService {
         const command = new GetObjectCommand({
             Bucket: this.bucket,
             Key: key,
+            // Response overrides also protect objects uploaded before the
+            // CacheControl metadata policy was introduced.
+            ...(isProtectedStorageKey(key)
+                ? { ResponseCacheControl: 'private, no-store' }
+                : {}),
         });
 
         return getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });

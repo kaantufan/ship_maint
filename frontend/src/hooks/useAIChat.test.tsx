@@ -32,6 +32,7 @@ const mockChatResponse = {
 
 const mockAiChat = vi.fn().mockResolvedValue(mockChatResponse);
 const mockDeleteConversation = vi.fn().mockResolvedValue(undefined);
+const mockAssertOnlineForMutation = vi.fn();
 
 vi.mock('../services/api', () => ({
     aiAPI: {
@@ -48,6 +49,10 @@ vi.mock('../services/client', () => ({
     default: {},
 }));
 
+vi.mock('../db/offlinePolicy', () => ({
+    assertOnlineForMutation: (...args: unknown[]) => mockAssertOnlineForMutation(...args),
+}));
+
 // ─── Wrapper with QueryClient ─────────────────────────────────────────────────
 
 function createWrapper() {
@@ -60,17 +65,31 @@ function createWrapper() {
 // ─── Reset stores between tests ───────────────────────────────────────────────
 
 beforeEach(() => {
-    useAuthStore.setState({ token: 'test-token', user: null, isAuthenticated: true, refreshToken: null });
+    useAuthStore.setState({
+        token: 'test-token',
+        user: null,
+        isAuthenticated: true,
+        refreshToken: null,
+        sessionEpoch: 0,
+    });
     useFacilityStore.setState({ currentFacilityId: 'fac-1', currentFacility: null });
     mockAiChat.mockResolvedValue(mockChatResponse);
     vi.clearAllMocks();
     mockAiChat.mockResolvedValue(mockChatResponse);
     mockDeleteConversation.mockResolvedValue(undefined);
+    mockAssertOnlineForMutation.mockReset();
 });
 
 afterEach(() => {
     cleanup();
-    useAuthStore.setState({ token: null, user: null, isAuthenticated: false, refreshToken: null });
+    vi.unstubAllGlobals();
+    useAuthStore.setState({
+        token: null,
+        user: null,
+        isAuthenticated: false,
+        refreshToken: null,
+        sessionEpoch: 0,
+    });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 });
 
@@ -275,5 +294,88 @@ describe('useAIChat — clearChat()', () => {
         });
 
         expect(result.current.conversationId).toBeNull();
+    });
+});
+
+describe('useAIChat — session boundary', () => {
+    function installPendingStream() {
+        const aborted = vi.fn();
+        const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+            const signal = init?.signal;
+            const read = () => new Promise<never>((_resolve, reject) => {
+                signal?.addEventListener('abort', () => {
+                    aborted();
+                    reject(new DOMException('Aborted', 'AbortError'));
+                }, { once: true });
+            });
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                body: { getReader: () => ({ read }) },
+            });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        return { aborted, fetchMock };
+    }
+
+    it('aborts and purges an active stream when authorization epoch changes', async () => {
+        const { aborted, fetchMock } = installPendingStream();
+        const { result } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        act(() => {
+            void result.current.sendMessage('Tenant A secret');
+        });
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+        act(() => {
+            useAuthStore.setState((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+        });
+
+        await waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+        expect(result.current.messages).toEqual([]);
+        expect(result.current.conversationId).toBeNull();
+        expect(result.current.isLoading).toBe(false);
+    });
+
+    it('blocks the SSE mutation before fetch when the browser is offline', async () => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+        mockAssertOnlineForMutation.mockImplementation((isOnline: boolean) => {
+            if (!isOnline) {
+                const error = new Error('ONLINE_REQUIRED') as Error & { code: string };
+                error.code = 'ONLINE_REQUIRED';
+                throw error;
+            }
+        });
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+        const { result } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+            await result.current.sendMessage('Offline stream');
+        });
+
+        expect(mockAssertOnlineForMutation).toHaveBeenCalledWith(false);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(result.current.error).toMatchObject({ code: 'ONLINE_REQUIRED' });
+        expect(result.current.isLoading).toBe(false);
+    });
+
+    it('aborts an active stream when the owning UI unmounts', async () => {
+        const { aborted, fetchMock } = installPendingStream();
+        const { result, unmount } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        act(() => {
+            void result.current.sendMessage('Pending request');
+        });
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        unmount();
+
+        expect(aborted).toHaveBeenCalledTimes(1);
     });
 });

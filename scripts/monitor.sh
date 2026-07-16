@@ -18,7 +18,7 @@ fi
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
 APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
 LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"
-SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v3.js}"
+SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"
 CHECK_SERVICE_WORKER="${CHECK_SERVICE_WORKER:-true}"
 CHECK_LANDING="${CHECK_LANDING:-true}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"

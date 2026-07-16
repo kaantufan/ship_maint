@@ -12,7 +12,7 @@ export default function ThemeToggle({ collapsed = false }: { collapsed?: boolean
             onClick={toggleTheme}
             className={`relative flex items-center gap-2 rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-n-accent/30 ${
                 collapsed
-                    ? 'p-2.5 justify-center'
+                    ? 'min-h-11 min-w-11 p-2.5 justify-center'
                     : 'px-3 py-2.5'
             } ${
                 isDark

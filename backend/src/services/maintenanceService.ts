@@ -1,8 +1,7 @@
-import { MaintenanceStatus, UserRole, StockMovementType } from '@prisma/client';
+import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
-import { notifyMaintenanceReview } from '../utils/notifications';
-import logger from '../config/logger';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
+import { getAccessibleFacilityIds, isTenantAdmin } from './facilityScopeService';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -52,58 +51,197 @@ const RECORD_INCLUDE = {
     photos: true
 };
 
+function scopedMaintenanceRecordWhere(
+    id: string,
+    companyId: string,
+    accessibleFacilityIds: string[] | null,
+) {
+    return {
+        id,
+        companyId,
+        part: {
+            deletedAt: null,
+            system: {
+                deletedAt: null,
+                ...(accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+                facility: { deletedAt: null, isActive: true },
+            },
+        },
+    };
+}
+
+async function assertMaintenanceTypeScope(
+    db: TenantPrismaClient,
+    maintenanceTypeId: string | undefined,
+    companyId: string,
+): Promise<void> {
+    if (!maintenanceTypeId) return;
+    const maintenanceType = await db.maintenanceType.findFirst({
+        where: { id: maintenanceTypeId, companyId },
+        select: { id: true },
+    });
+    if (!maintenanceType) throw new BusinessRuleError('Maintenance type not found');
+}
+
+/** Resolve the active facility that owns a part through the canonical parent graph. */
+async function resolveMaintenanceFacility(
+    db: TenantPrismaClient,
+    partId: string,
+    companyId: string,
+) {
+    return db.facility.findFirst({
+        where: {
+            companyId,
+            isActive: true,
+            deletedAt: null,
+            systems: {
+                some: {
+                    companyId,
+                    deletedAt: null,
+                    parts: { some: { id: partId, companyId, deletedAt: null } },
+                },
+            },
+        },
+        select: { id: true, name: true },
+    });
+}
+
+/**
+ * Lock and revalidate the actor boundary inside a mutation transaction.
+ * The preflight facility list is intentionally not trusted after this point:
+ * role deactivation, role changes, and assignment revocation all fail closed.
+ */
+async function assertLiveMaintenanceActorScope(
+    tx: TenantPrismaClient,
+    user: UserContext,
+    facilityId: string,
+): Promise<void> {
+    if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${user.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+        await (tx as any).$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${facilityId} AND "companyId" = ${user.companyId} FOR UPDATE`;
+        if (!isTenantAdmin(user.role)) {
+            await (tx as any).$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${user.id} AND "facilityId" = ${facilityId} AND "companyId" = ${user.companyId} FOR UPDATE`;
+        }
+    }
+
+    const liveActor = await (tx as any).user.findFirst({
+        where: { id: user.id, companyId: user.companyId, isActive: true, deletedAt: null },
+        select: { id: true, role: true },
+    });
+    if (!liveActor || liveActor.role !== user.role) {
+        throw new BusinessRuleError('No access to this facility');
+    }
+
+    if (!isTenantAdmin(user.role)) {
+        const assignment = await (tx as any).facilityAssignment.findFirst({
+            where: { userId: user.id, facilityId, companyId: user.companyId },
+            select: { id: true },
+        });
+        if (!assignment) throw new BusinessRuleError('No access to this facility');
+    }
+}
+
+/** Lock a part row after its facility lock so a concurrent move cannot bypass the live scope. */
+async function lockMaintenancePart(
+    tx: TenantPrismaClient,
+    partId: string,
+    companyId: string,
+): Promise<void> {
+    if (typeof (tx as any).$queryRaw !== 'function') return;
+    await (tx as any).$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR UPDATE`;
+}
+
+/** Lock a maintenance record row before checking owner/status and mutating it. */
+async function lockMaintenanceRecord(
+    tx: TenantPrismaClient,
+    recordId: string,
+    companyId: string,
+): Promise<void> {
+    if (typeof (tx as any).$queryRaw !== 'function') return;
+    await (tx as any).$queryRaw`SELECT "id" FROM "maintenance_records" WHERE "id" = ${recordId} AND "companyId" = ${companyId} FOR UPDATE`;
+}
+
 // ─── Service ───────────────────────────────────────────────────────────
 
 /**
  * Create a new maintenance record.
- * TECHNICIAN must have a PartAssignment for the target part.
+ * The target part must belong to an active facility visible to the actor.
  */
 export async function createMaintenanceRecord(
     db: TenantPrismaClient,
     input: CreateMaintenanceInput,
     user: UserContext
 ) {
-    // Verify part exists (extension auto-scopes to tenant)
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+
+    // Resolve the active component through its authorization parents. A missing,
+    // deleted, foreign-tenant, or inaccessible parent is deliberately identical.
     const part = await db.part.findFirst({
-        where: { id: input.partId, deletedAt: null }
+        where: {
+            id: input.partId,
+            deletedAt: null,
+            system: {
+                deletedAt: null,
+                ...(accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+                facility: { deletedAt: null, isActive: true },
+            },
+        }
     });
 
     if (!part) {
         throw new BusinessRuleError('Part not found');
     }
 
-    // Personnel must have part assignment
-    if (user.role === UserRole.TECHNICIAN) {
-        const hasAccess = await db.partAssignment.findFirst({
-            where: { userId: user.id, partId: input.partId }
+    return db.$transaction(async (tx: any) => {
+        // Resolve the parent again after the transaction begins. The preflight
+        // result above is only a fast-fail check and must not authorize a stale
+        // facility assignment or a part that moved during the request.
+        const facility = await resolveMaintenanceFacility(tx, input.partId, user.companyId);
+        if (!facility) throw new BusinessRuleError('Part not found');
+        await assertLiveMaintenanceActorScope(tx, user, facility.id);
+        await lockMaintenancePart(tx, input.partId, user.companyId);
+
+        const livePart = await tx.part.findFirst({
+            where: {
+                id: input.partId,
+                companyId: user.companyId,
+                deletedAt: null,
+                system: {
+                    companyId: user.companyId,
+                    deletedAt: null,
+                    facilityId: facility.id,
+                    facility: { id: facility.id, companyId: user.companyId, deletedAt: null, isActive: true },
+                },
+            },
         });
-        if (!hasAccess) {
-            throw new BusinessRuleError('No access to this part');
-        }
-    }
+        if (!livePart) throw new BusinessRuleError('Part not found');
 
-    const performer = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
-    // V7.2 snapshot columns — Prisma client regenerated after migration is applied.
-    const v72Snapshots: any = { performedByNameSnapshot: performer?.name ?? null };
+        await assertMaintenanceTypeScope(tx, input.maintenanceTypeId, user.companyId);
+        const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+        // V7.2 snapshot columns — Prisma client regenerated after migration is applied.
+        const v72Snapshots: any = { performedByNameSnapshot: performer?.name ?? null };
 
-    const record = await db.maintenanceRecord.create({
-        data: {
-            partId: input.partId,
-            performedDate: new Date(input.performedDate),
-            performedTime: input.performedTime,
-            workDescription: input.workDescription,
-            notes: input.notes,
-            maintenanceTypeId: input.maintenanceTypeId || null,
-            runningHoursReading: input.runningHoursReading ?? null,
-            performedById: user.id,
-            status: MaintenanceStatus.PENDING,
-            companyId: user.companyId,
-            ...v72Snapshots
-        },
-        include: RECORD_INCLUDE
+        return tx.maintenanceRecord.create({
+            data: {
+                partId: input.partId,
+                performedDate: new Date(input.performedDate),
+                performedTime: input.performedTime,
+                workDescription: input.workDescription,
+                notes: input.notes,
+                maintenanceTypeId: input.maintenanceTypeId || null,
+                runningHoursReading: input.runningHoursReading ?? null,
+                performedById: user.id,
+                status: MaintenanceStatus.PENDING,
+                companyId: user.companyId,
+                ...v72Snapshots
+            },
+            include: RECORD_INCLUDE
+        });
     });
-
-    return record;
 }
 
 /**
@@ -118,44 +256,69 @@ export async function updateMaintenanceRecord(
     input: UpdateMaintenanceInput,
     user: UserContext
 ) {
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
     const record = await db.maintenanceRecord.findFirst({
-        where: { id }
+        where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
     });
 
     if (!record) {
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && user.role !== UserRole.ADMIN) {
-        throw new BusinessRuleError('Cannot edit this record');
-    }
+    const facility = await resolveMaintenanceFacility(db, record.partId, user.companyId);
+    if (!facility) throw new BusinessRuleError('Record not found');
 
-    if (record.status !== MaintenanceStatus.PENDING) {
-        throw new BusinessRuleError('Cannot edit a reviewed record');
-    }
+    return db.$transaction(async (tx: any) => {
+        await assertLiveMaintenanceActorScope(tx, user, facility.id);
+        await lockMaintenanceRecord(tx, id, user.companyId);
+        await lockMaintenancePart(tx, record.partId, user.companyId);
 
-    // 24-hour edit window for non-admins
-    if (user.role !== UserRole.ADMIN) {
-        const hoursSinceCreation = (Date.now() - record.createdAt.getTime()) / (1000 * 60 * 60);
-        if (hoursSinceCreation > 24) {
-            throw new BusinessRuleError('Edit window has expired (24 hours)');
+        const liveRecord = await tx.maintenanceRecord.findFirst({
+            where: {
+                id,
+                companyId: user.companyId,
+                part: {
+                    deletedAt: null,
+                    system: {
+                        companyId: user.companyId,
+                        deletedAt: null,
+                        facilityId: facility.id,
+                        facility: { id: facility.id, companyId: user.companyId, deletedAt: null, isActive: true },
+                    },
+                },
+            },
+        });
+        if (!liveRecord) throw new BusinessRuleError('Record not found');
+        if (liveRecord.performedById !== user.id && !isTenantAdmin(user.role)) {
+            throw new BusinessRuleError('Cannot edit this record');
         }
-    }
+        if (liveRecord.status !== MaintenanceStatus.PENDING) {
+            throw new BusinessRuleError('Cannot edit a reviewed record');
+        }
 
-    const updateData: any = {};
-    if (input.workDescription !== undefined) updateData.workDescription = input.workDescription;
-    if (input.notes !== undefined) updateData.notes = input.notes;
-    if (input.performedDate !== undefined) updateData.performedDate = new Date(input.performedDate);
-    if (input.performedTime !== undefined) updateData.performedTime = input.performedTime;
-    if (input.maintenanceTypeId !== undefined) updateData.maintenanceTypeId = input.maintenanceTypeId;
+        // 24-hour edit window for non-admins is evaluated against the locked row.
+        if (!isTenantAdmin(user.role)) {
+            const hoursSinceCreation = (Date.now() - liveRecord.createdAt.getTime()) / (1000 * 60 * 60);
+            if (hoursSinceCreation > 24) {
+                throw new BusinessRuleError('Edit window has expired (24 hours)');
+            }
+        }
 
-    const updated = await db.maintenanceRecord.update({
-        where: { id },
-        data: updateData,
-        include: RECORD_INCLUDE
+        await assertMaintenanceTypeScope(tx, input.maintenanceTypeId, user.companyId);
+
+        const updateData: any = {};
+        if (input.workDescription !== undefined) updateData.workDescription = input.workDescription;
+        if (input.notes !== undefined) updateData.notes = input.notes;
+        if (input.performedDate !== undefined) updateData.performedDate = new Date(input.performedDate);
+        if (input.performedTime !== undefined) updateData.performedTime = input.performedTime;
+        if (input.maintenanceTypeId !== undefined) updateData.maintenanceTypeId = input.maintenanceTypeId;
+
+        return tx.maintenanceRecord.update({
+            where: { id },
+            data: updateData,
+            include: RECORD_INCLUDE,
+        });
     });
-
-    return updated;
 }
 
 /**
@@ -171,152 +334,131 @@ export async function reviewMaintenanceRecord(
     input: ReviewMaintenanceInput,
     user: UserContext
 ) {
-    // Check approval rights
     const hasApprovalRights =
-        user.role === UserRole.ADMIN ||
+        isTenantAdmin(user.role) ||
         (user.rank && user.rank.canApprove === true);
-
     if (!hasApprovalRights) {
         throw new BusinessRuleError('No approval rights');
     }
 
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
     const existing = await db.maintenanceRecord.findFirst({
-        where: { id },
-        include: { part: true }
+        where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
+        include: { part: true, workOrder: { select: { id: true } } }
     });
-
     if (!existing) {
         throw new BusinessRuleError('Record not found');
     }
-
     if (existing.status !== MaintenanceStatus.PENDING) {
         throw new BusinessRuleError('Record has already been reviewed');
     }
 
-    // Atomic transaction: update record + update part dates
-    const result = await db.$transaction(async (tx: any) => {
-        // Update maintenance record
-        const approver = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+    return db.$transaction(async (tx: any) => {
+        const facility = await tx.facility.findFirst({
+            where: {
+                companyId: user.companyId,
+                isActive: true,
+                deletedAt: null,
+                systems: {
+                    some: {
+                        deletedAt: null,
+                        parts: { some: { id: existing.partId, companyId: user.companyId, deletedAt: null } },
+                    },
+                },
+            },
+            select: { id: true, name: true },
+        });
+        if (!facility) throw new BusinessRuleError('Record not found');
 
-        const record = await tx.maintenanceRecord.update({
-            where: { id },
+        if (typeof tx.$queryRaw === 'function') {
+            await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${user.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+            await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${facility.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+            if (!isTenantAdmin(user.role)) {
+                await tx.$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${user.id} AND "facilityId" = ${facility.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+            }
+        }
+
+        if (!isTenantAdmin(user.role)) {
+            const assignment = await tx.facilityAssignment.findFirst({
+                where: { userId: user.id, facilityId: facility.id, companyId: user.companyId },
+                select: { id: true },
+            });
+            if (!assignment) throw new BusinessRuleError('No approval rights');
+        }
+
+        const approver = await tx.user.findFirst({
+            where: { id: user.id, companyId: user.companyId, isActive: true, deletedAt: null },
+            select: { id: true, name: true, role: true, rank: { select: { canApprove: true } } },
+        });
+        if (!approver) throw new BusinessRuleError('No approval rights');
+        if (approver.role !== user.role || (!isTenantAdmin(user.role) && approver.rank?.canApprove !== true)) {
+            throw new BusinessRuleError('No approval rights');
+        }
+
+        const reviewUpdate = await tx.maintenanceRecord.updateMany({
+            where: { id, companyId: user.companyId, status: MaintenanceStatus.PENDING },
             data: {
                 status: input.status as MaintenanceStatus,
                 reviewComment: input.reviewComment,
                 approvedById: user.id,
-                approvedByNameSnapshot: approver?.name ?? null,
+                approvedByNameSnapshot: approver.name,
                 approvedAt: new Date()
-            },
-            include: RECORD_INCLUDE
+            }
         });
+        if (reviewUpdate.count !== 1) {
+            throw new OptimisticLockError('Maintenance record was already reviewed; refresh and retry.');
+        }
 
-        // Update part dates on APPROVED
         if (input.status === 'APPROVED') {
             const part = existing.part;
             const nextDate = new Date(existing.performedDate);
             nextDate.setDate(nextDate.getDate() + part.maintenanceIntervalDays);
-
-            // Build update data for Part
             const partUpdateData: any = {
                 lastMaintenanceDate: existing.performedDate,
                 nextMaintenanceDate: nextDate,
                 version: { increment: 1 }
             };
-
-            // Running Hours: update hours-based fields if reading was provided
-            if (part.runningHoursEnabled && (record as any).runningHoursReading != null) {
-                const hoursReading = (record as any).runningHoursReading as number;
+            if (part.runningHoursEnabled && (existing as any).runningHoursReading != null) {
+                const hoursReading = (existing as any).runningHoursReading as number;
                 partUpdateData.currentRunningHours = hoursReading;
                 partUpdateData.lastMaintenanceHours = hoursReading;
-
                 if (part.maintenanceIntervalHours) {
                     partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
                 }
             }
 
-            // Optimistic lock on Part version
             const updateResult = await tx.part.updateMany({
                 where: {
                     id: existing.partId,
-                    version: (part as any).version // Only update if version matches
+                    companyId: user.companyId,
+                    deletedAt: null,
+                    version: (part as any).version
                 },
                 data: partUpdateData
             });
-
             if (updateResult.count === 0) {
                 throw new OptimisticLockError(
                     'Part was modified by another user during approval. Please try again.'
                 );
             }
 
-            // ─── BOM Auto Stock Deduction ──────────────────────────────
-            // When maintenance is approved, auto-deduct all BOM items from inventory
-            const bomEntries = await tx.billOfMaterial.findMany({
-                where: { partId: existing.partId },
-                include: { inventoryItem: true }
-            });
-
-            for (const bom of bomEntries) {
-                const item = bom.inventoryItem;
-                if (!item || item.deletedAt) continue;
-
-                const newStock = item.currentStock - bom.quantity;
-
-                // Create OUT movement — allow negative stock to surface actual shortage
-                await tx.stockMovement.create({
-                    data: {
-                        type: StockMovementType.OUT,
-                        quantity: bom.quantity,
-                        previousStock: item.currentStock,
-                        newStock,
-                        reason: `Maintenance approval - ${part.name} (BOM auto-deduction)`,
-                        inventoryItemId: item.id,
-                        maintenanceRecordId: id,
-                        performedById: user.id,
-                        companyId: user.companyId
-                    }
-                });
-
-                // Update inventory stock — negative value = shortage
-                await tx.inventoryItem.update({
-                    where: { id: item.id },
-                    data: {
-                        currentStock: newStock,
-                        version: { increment: 1 }
-                    }
-                });
-
-                // Log shortage warning
-                if (newStock < 0) {
-                    logger.warn('BOM deduction caused stock shortage', {
-                        inventoryItemId: item.id,
-                        name: item.name,
-                        shortage: Math.abs(newStock),
-                        minimumStock: item.minimumStock
-                    });
-                } else if (newStock < item.minimumStock) {
-                    logger.warn('BOM deduction caused low stock', {
-                        inventoryItemId: item.id,
-                        name: item.name,
-                        newStock,
-                        minimumStock: item.minimumStock
-                    });
-                }
-            }
+            // BOM is a planning/suggestion artifact only. Inventory consumption is
+            // deliberately owned by an explicit work-order material command. A
+            // maintenance approval must never mutate stock implicitly: that made
+            // the same physical part get deducted twice when a work order was
+            // linked, and made unlinked approvals impossible to audit or retry.
         }
 
-        // On REJECTED, recalculate nextMaintenanceDate based on lastMaintenanceDate
-        // This rolls back any incorrect date assumptions
         if (input.status === 'REJECTED') {
             const part = existing.part;
-            // Recalculate from the last approved maintenance date
             if (part.lastMaintenanceDate) {
                 const correctedNextDate = new Date(part.lastMaintenanceDate);
                 correctedNextDate.setDate(correctedNextDate.getDate() + part.maintenanceIntervalDays);
-
-                await tx.part.updateMany({
+                const rejectedPartUpdate = await tx.part.updateMany({
                     where: {
                         id: existing.partId,
+                        companyId: user.companyId,
+                        deletedAt: null,
                         version: (part as any).version
                     },
                     data: {
@@ -324,26 +466,48 @@ export async function reviewMaintenanceRecord(
                         version: { increment: 1 }
                     }
                 });
+                if (rejectedPartUpdate.count !== 1) {
+                    throw new OptimisticLockError('Part was modified by another user during review. Please try again.');
+                }
             }
         }
 
-        return record;
+        if (existing.performedById) await tx.notification.create({
+            data: {
+                type: input.status === 'APPROVED'
+                    ? NotificationType.MAINTENANCE_APPROVED
+                    : NotificationType.MAINTENANCE_REJECTED,
+                title: `${input.status === 'APPROVED' ? 'Approved' : 'Rejected'}: ${existing.part.name}`,
+                message: `${existing.part.name} maintenance record ${input.status.toLowerCase()} by ${approver.name}`,
+                metadata: {
+                    maintenanceRecordId: id,
+                    partName: existing.part.name,
+                    facilityName: facility.name,
+                    status: input.status,
+                },
+                userId: existing.performedById,
+                companyId: user.companyId,
+            },
+        });
+        await tx.activityLog.create({
+            data: {
+                action: LogAction.UPDATE,
+                entityType: 'MaintenanceRecord',
+                entityId: id,
+                description: `Maintenance record ${input.status.toLowerCase()}`,
+                metadata: { status: input.status, facilityId: facility.id },
+                userId: approver.id,
+                userNameSnapshot: approver.name,
+                companyId: user.companyId,
+            },
+        });
+        const reviewed = await tx.maintenanceRecord.findFirst({
+            where: { id, companyId: user.companyId },
+            include: RECORD_INCLUDE,
+        });
+        if (!reviewed) throw new OptimisticLockError('Maintenance record changed during review; refresh and retry.');
+        return reviewed;
     });
-
-    // Notification (fire-and-forget, outside transaction)
-    try {
-        await notifyMaintenanceReview(id, input.status, user.name);
-    } catch (notifErr) {
-        logger.error('Failed to send review notification', { error: notifErr });
-    }
-
-    // BOM low stock notifications (fire-and-forget, after approval)
-    if (input.status === 'APPROVED') {
-        sendBomLowStockNotifications(db, existing.partId, user.companyId)
-            .catch(e => logger.error('Failed to send BOM low stock notifications', { error: e }));
-    }
-
-    return result;
 }
 
 /**
@@ -356,60 +520,46 @@ export async function deleteMaintenanceRecord(
     id: string,
     user: UserContext
 ) {
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
     const record = await db.maintenanceRecord.findFirst({
-        where: { id }
+        where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
     });
 
     if (!record) {
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && user.role !== UserRole.ADMIN) {
-        throw new BusinessRuleError('Cannot delete this record');
-    }
+    const facility = await resolveMaintenanceFacility(db, record.partId, user.companyId);
+    if (!facility) throw new BusinessRuleError('Record not found');
 
-    if (record.status === MaintenanceStatus.APPROVED && user.role !== UserRole.ADMIN) {
-        throw new BusinessRuleError('Cannot delete approved record');
-    }
+    await db.$transaction(async (tx: any) => {
+        await assertLiveMaintenanceActorScope(tx, user, facility.id);
+        await lockMaintenanceRecord(tx, id, user.companyId);
+        await lockMaintenancePart(tx, record.partId, user.companyId);
 
-    await db.maintenanceRecord.delete({ where: { id } });
-}
+        const liveRecord = await tx.maintenanceRecord.findFirst({
+            where: {
+                id,
+                companyId: user.companyId,
+                part: {
+                    deletedAt: null,
+                    system: {
+                        companyId: user.companyId,
+                        deletedAt: null,
+                        facilityId: facility.id,
+                        facility: { id: facility.id, companyId: user.companyId, deletedAt: null, isActive: true },
+                    },
+                },
+            },
+        });
+        if (!liveRecord) throw new BusinessRuleError('Record not found');
+        if (liveRecord.performedById !== user.id && !isTenantAdmin(user.role)) {
+            throw new BusinessRuleError('Cannot delete this record');
+        }
+        if (liveRecord.status === MaintenanceStatus.APPROVED && !isTenantAdmin(user.role)) {
+            throw new BusinessRuleError('Cannot delete approved record');
+        }
 
-/**
- * Send low stock notifications for BOM items that fell below minimum after deduction.
- */
-async function sendBomLowStockNotifications(
-    db: TenantPrismaClient,
-    partId: string,
-    companyId: string
-): Promise<void> {
-    const bomEntries = await db.billOfMaterial.findMany({
-        where: { partId },
-        include: { inventoryItem: true, part: { select: { name: true } } }
+        await tx.maintenanceRecord.delete({ where: { id } });
     });
-
-    const lowStockItems = bomEntries.filter(
-        bom => bom.inventoryItem && !bom.inventoryItem.deletedAt &&
-               bom.inventoryItem.currentStock <= bom.inventoryItem.minimumStock
-    );
-
-    if (lowStockItems.length === 0) return;
-
-    const admins = await db.user.findMany({
-        where: { role: UserRole.ADMIN, isActive: true }
-    });
-
-    if (admins.length === 0) return;
-
-    const notifications = lowStockItems.flatMap(bom =>
-        admins.map(admin => ({
-            type: 'LOW_STOCK' as any,
-            title: 'Low Stock Alert (BOM)',
-            message: `${bom.inventoryItem.name} stock level dropped below minimum after maintenance (Current: ${bom.inventoryItem.currentStock}, Minimum: ${bom.inventoryItem.minimumStock}). Part: ${bom.part.name}`,
-            userId: admin.id,
-            companyId
-        }))
-    );
-
-    await db.notification.createMany({ data: notifications });
 }

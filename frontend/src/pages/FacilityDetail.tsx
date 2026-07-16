@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { facilitiesAPI, systemsAPI, partsAPI, runningHoursAPI, bomAPI, inventoryAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { useCapabilities } from '../hooks/useCapabilities';
+import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import {
     ArrowLeft,
     Buildings as Building2,
@@ -32,15 +35,26 @@ import QRPrintSheet from '../components/QRPrintSheet';
 import ManualMeasurementForm from '../components/measurements/ManualMeasurementForm';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
+import Decimal from 'decimal.js';
+import type { BillOfMaterial, InventoryItem } from '@shared/types';
+import { parseQuantityDecimalString } from '../lib/decimalString';
+
+const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
+const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
 
 export default function FacilityDetail() {
     const { id } = useParams<{ id: string }>();
+    const facilityId = id?.trim() ?? '';
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const user = useAuthStore((state) => state.user);
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const canManage = isAdmin(user);
+    const { can: canUseCapability } = useCapabilities(facilityId);
+    const canConfigureSla = canUseCapability(CAPABILITY_KEYS.SLA_CONFIGURE);
+    const currentFacility = useFacilityStore((state) => state.currentFacility);
+    const setCurrentFacility = useFacilityStore((state) => state.setCurrentFacility);
 
     // Expansion states
     const [expandedSystems, setExpandedSystems] = useState<Set<string>>(new Set());
@@ -65,11 +79,20 @@ export default function FacilityDetail() {
     const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
 
     // BOM modal state
-    const [bomModal, setBomModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
+    const [bomModal, setBomModal] = useState<{
+        isOpen: boolean;
+        part?: any;
+        facilityId?: string;
+    }>({ isOpen: false });
     const [bomNewItemId, setBomNewItemId] = useState('');
     const [bomNewQty, setBomNewQty] = useState('1');
     const [bomNewNotes, setBomNewNotes] = useState('');
     const [bomLoading, setBomLoading] = useState(false);
+
+    const isBomScopeCurrent = bomModal.isOpen
+        && !!bomModal.part
+        && !!facilityId
+        && bomModal.facilityId === facilityId;
 
     // Queries
     const { data: facility, isLoading } = useQuery({
@@ -80,17 +103,52 @@ export default function FacilityDetail() {
 
     // BOM query — only when bomModal is open
     const { data: bomData, refetch: refetchBom } = useQuery({
-        queryKey: queryKeys.bom.byPart(bomModal.part?.id),
-        queryFn: () => bomAPI.getByPart(bomModal.part!.id),
-        enabled: bomModal.isOpen && !!bomModal.part
+        queryKey: isBomScopeCurrent
+            ? queryKeys.bom.byFacilityPart(facilityId, bomModal.part.id)
+            : ['bom', 'facility', 'disabled'],
+        queryFn: () => {
+            if (!isBomScopeCurrent) throw new Error('A current facility part is required for BOM');
+            return bomAPI.getByPart(bomModal.part.id);
+        },
+        enabled: isBomScopeCurrent,
     });
 
     // Inventory items for BOM dropdown
     const { data: inventoryData } = useQuery({
-        queryKey: queryKeys.inventory.forBom(),
-        queryFn: () => inventoryAPI.getAll({ limit: 500 }),
-        enabled: bomModal.isOpen
+        queryKey: facilityId
+            ? queryKeys.inventory.forBom(facilityId)
+            : ['inventory', 'bom', 'disabled'],
+        queryFn: () => {
+            if (!facilityId) throw new Error('A facility is required for BOM inventory');
+            return inventoryAPI.getAll({ facilityId, limit: 500 });
+        },
+        enabled: isBomScopeCurrent,
     });
+
+    const inventoryItems = isBomScopeCurrent
+        ? inventoryData?.data ?? EMPTY_INVENTORY_ITEMS
+        : EMPTY_INVENTORY_ITEMS;
+    const bomEntries: BillOfMaterial[] = isBomScopeCurrent
+        ? bomData?.data ?? EMPTY_BOM_ENTRIES
+        : EMPTY_BOM_ENTRIES;
+
+    useEffect(() => {
+        setBomModal((current) => (
+            current.isOpen && current.facilityId !== facilityId
+                ? { isOpen: false }
+                : current
+        ));
+        setBomNewItemId('');
+        setBomNewQty('1');
+        setBomNewNotes('');
+        setBomLoading(false);
+    }, [facilityId]);
+
+    useEffect(() => {
+        if (bomNewItemId && !inventoryItems.some((item) => item.id === bomNewItemId)) {
+            setBomNewItemId('');
+        }
+    }, [bomNewItemId, inventoryItems]);
 
     // Mutations
     const systemMutations = {
@@ -128,6 +186,25 @@ export default function FacilityDetail() {
             onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partDeleteFailed', { part: t.part }))
         })
     };
+
+    const slaModuleMutation = useMutation({
+        mutationFn: (enabled: boolean) => facilitiesAPI.setSlaModule(facilityId, enabled),
+        onSuccess: async (_response, enabled) => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(facilityId) }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.features(facilityId) }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.all() }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.sla.all() }),
+            ]);
+            if (currentFacility?.id === facilityId) {
+                setCurrentFacility({ ...currentFacility, slaEnabled: enabled });
+            }
+            toast.success(i18t(enabled ? 'facilities.slaModuleEnabled' : 'facilities.slaModuleDisabled'));
+        },
+        onError: (error: any) => toast.error(
+            error.response?.data?.error?.message || i18t('facilities.slaModuleUpdateFailed'),
+        ),
+    });
 
     // Toggle functions
     const toggleSystem = (systemId: string) => {
@@ -234,17 +311,20 @@ export default function FacilityDetail() {
 
     // BOM handlers
     const handleBomAdd = async () => {
-        if (!bomModal.part || !bomNewItemId) return;
-        const qty = parseInt(bomNewQty);
-        if (isNaN(qty) || qty < 1) {
+        const selectedItem = inventoryItems.find((item) => item.id === bomNewItemId);
+        if (!isBomScopeCurrent || !bomModal.part || !selectedItem || selectedItem.facilityId !== facilityId) return;
+        let quantity: ReturnType<typeof parseQuantityDecimalString>;
+        try {
+            quantity = parseQuantityDecimalString(bomNewQty);
+        } catch {
             toast.error(i18t('bom.qtyMin'));
             return;
         }
         setBomLoading(true);
         try {
             await bomAPI.create(bomModal.part.id, {
-                inventoryItemId: bomNewItemId,
-                quantity: qty,
+                inventoryItemId: selectedItem.id,
+                quantity,
                 notes: bomNewNotes || undefined
             });
             toast.success(i18t('bom.added'));
@@ -260,7 +340,7 @@ export default function FacilityDetail() {
     };
 
     const handleBomDelete = async (bomId: string) => {
-        if (!bomModal.part) return;
+        if (!isBomScopeCurrent || !bomModal.part) return;
         try {
             await bomAPI.delete(bomModal.part.id, bomId);
             toast.success(i18t('bom.removed'));
@@ -335,6 +415,37 @@ export default function FacilityDetail() {
                     )}
                 </div>
             </div>
+
+            {canConfigureSla && (
+                <section className="card p-5" aria-labelledby="advanced-modules-heading">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <h2 id="advanced-modules-heading" className="font-semibold text-n-text">
+                                {i18t('facilities.advancedModules')}
+                            </h2>
+                            <p className="mt-1 text-sm text-n-muted">
+                                {i18t('facilities.slaModuleDescription')}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={f.slaEnabled === true}
+                            aria-label={i18t('facilities.slaModule')}
+                            disabled={slaModuleMutation.isPending}
+                            onClick={() => slaModuleMutation.mutate(f.slaEnabled !== true)}
+                            className={`inline-flex min-h-11 items-center gap-2 rounded-[var(--n-radius-btn)] px-4 py-2 font-medium transition-colors ${
+                                f.slaEnabled === true
+                                    ? 'bg-n-ok/15 text-n-ok'
+                                    : 'bg-n-panel-alt text-n-muted'
+                            } disabled:cursor-not-allowed disabled:opacity-60`}
+                        >
+                            <Clock size={18} />
+                            {i18t(f.slaEnabled === true ? 'sla.deactivate' : 'sla.activate')}
+                        </button>
+                    </div>
+                </section>
+            )}
 
             {/* Systems - 2 level hierarchy: System -> Part */}
             <div className="card overflow-hidden">
@@ -456,7 +567,7 @@ export default function FacilityDetail() {
                                                         {/* BOM Button */}
                                                         {canManage && (
                                                             <button
-                                                                onClick={() => { setBomModal({ isOpen: true, part }); setBomNewItemId(''); setBomNewQty('1'); setBomNewNotes(''); }}
+                                                                onClick={() => { setBomModal({ isOpen: true, part, facilityId }); setBomNewItemId(''); setBomNewQty('1'); setBomNewNotes(''); }}
                                                                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-ok transition-colors duration-150 hover:bg-n-ok/10"
                                                                 title={i18t('bom.title')}
                                                                 aria-label={`${i18t('bom.title')}: ${part.name}`}
@@ -672,12 +783,12 @@ export default function FacilityDetail() {
             </Modal>
 
             {/* BOM (Bill of Materials) Modal */}
-            <Modal isOpen={bomModal.isOpen} onClose={() => setBomModal({ isOpen: false })} title={i18t('bom.modalTitle', { part: bomModal.part?.name || '' })}>
+            <Modal isOpen={isBomScopeCurrent} onClose={() => setBomModal({ isOpen: false })} title={i18t('bom.modalTitle', { part: isBomScopeCurrent ? bomModal.part?.name || '' : '' })}>
                 <div className="space-y-4">
                     {/* Current BOM Entries */}
                     <div>
                         <h4 className="text-sm font-medium text-n-text-sub mb-2">{i18t('bom.definedMaterials')}</h4>
-                        {(!bomData?.data || bomData.data.length === 0) ? (
+                        {bomEntries.length === 0 ? (
                             <div className="text-center py-6 bg-n-panel-alt rounded-lg">
                                 <Package className="w-8 h-8 text-n-muted mx-auto mb-2" />
                                 <p className="text-sm text-n-muted">{i18t('bom.empty')}</p>
@@ -685,7 +796,7 @@ export default function FacilityDetail() {
                             </div>
                         ) : (
                             <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                                {bomData.data.map((bom: any) => (
+                                {bomEntries.map((bom) => (
                                     <div key={bom.id} className="flex items-center justify-between py-2 px-3 bg-n-panel-alt rounded-lg">
                                         <div className="flex-1 min-w-0">
                                             <div className="flex items-center gap-2">
@@ -698,7 +809,7 @@ export default function FacilityDetail() {
                                                 <span className="text-xs text-n-muted">
                                                     {i18t('bom.qtyLabel', { count: bom.quantity, unit: bom.inventoryItem?.unit || 'pcs' })}
                                                 </span>
-                                                <span className={`text-xs ${(bom.inventoryItem?.currentStock || 0) < bom.quantity ? 'text-n-crit font-semibold' : 'text-n-muted'}`}>
+                                                <span className={`text-xs ${bom.inventoryItem && new Decimal(bom.inventoryItem.currentStock).lt(new Decimal(bom.quantity)) ? 'text-n-crit font-semibold' : 'text-n-muted'}`}>
                                                     ({i18t('bom.stockLabel', { count: bom.inventoryItem?.currentStock || 0 })})
                                                 </span>
                                                 {bom.notes && <span className="text-xs text-n-muted italic">— {bom.notes}</span>}
@@ -729,9 +840,9 @@ export default function FacilityDetail() {
                                     className="input"
                                 >
                                     <option value="">{i18t('common.select2')}</option>
-                                    {(inventoryData?.data || [])
-                                        .filter((item: any) => !bomData?.data?.some((b: any) => b.inventoryItemId === item.id))
-                                        .map((item: any) => (
+                                    {inventoryItems
+                                        .filter((item) => !bomEntries.some((entry) => entry.inventoryItemId === item.id))
+                                        .map((item) => (
                                             <option key={item.id} value={item.id}>
                                                 {item.name}{item.partNumber ? ` (#${item.partNumber})` : ''} — Stock: {item.currentStock} {item.unit}
                                             </option>
@@ -743,8 +854,8 @@ export default function FacilityDetail() {
                                 <div>
                                     <label className="label text-xs">{i18t('purchaseOrders.item.quantity')} *</label>
                                     <input
-                                        type="number"
-                                        min="1"
+                                        type="text"
+                                        inputMode="decimal"
                                         value={bomNewQty}
                                         onChange={(e) => setBomNewQty(e.target.value)}
                                         className="input"

@@ -2,9 +2,21 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
-import { UserRole } from '@prisma/client';
+import { AdminRole, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
 import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
+import { requireAdminStepUp as buildRequireAdminStepUp } from './adminAuthorization';
+
+export { requireAdminPermission } from './adminAuthorization';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    buildUserAuthorizationVersion,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
+import { buildErrorResponse } from '../utils/errors';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
 // Short-lived user cache to avoid hitting DB on every single API call
 //
@@ -102,12 +114,14 @@ declare global {
                     canCreateRanks: boolean;
                 } | null;
                 companyId: string;
+                /** Hash of the authorization state carried by the JWT. */
+                authzVersion?: string;
             };
             adminUser?: {
                 id: string;
                 email: string;
                 name: string;
-                role: string;
+                role: AdminRole;
             };
             isGodSession?: boolean;
             godAdminId?: string;
@@ -123,13 +137,18 @@ interface JwtPayload {
     type?: 'user' | 'admin' | 'impersonation';
     godAdminId?: string;
     isGodSession?: boolean;
+    authzVersion?: string;
+    iat?: number;
 }
 
 interface AdminJwtPayload {
     adminId: string;
     email: string;
-    role: string;
+    role: AdminRole;
     type: 'admin';
+    sid: string;
+    authLevel: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+    securityVersion: number;
 }
 
 // Authentication middleware for regular users
@@ -154,23 +173,67 @@ export const authenticate = async (
             return;
         }
 
-        // BUG-5 fix: explicitly revoked access tokens (logout) must be rejected
-        // even though jwt.verify still passes — until the natural exp.
-        if (await authService.isAccessTokenRevoked(token)) {
-            res.status(401).json({ success: false, error: 'Token has been revoked' });
-            return;
-        }
-
         const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
 
-        // Reject admin tokens in regular user middleware
-        if (decoded.type === 'admin') {
-            res.status(401).json({ success: false, error: 'Invalid token type for this endpoint' });
+        // Verify cheaply before consulting Redis; otherwise arbitrary garbage
+        // handshakes/requests become an unauthenticated Redis workload.
+        if (await authService.isAccessTokenRevoked(token)) {
+            res.status(401).json(buildErrorResponse('TOKEN_REVOKED', 'Token has been revoked'));
             return;
         }
 
-        // Detect god (impersonation) sessions
-        if (decoded.type === 'impersonation' && decoded.isGodSession) {
+        if (decoded.type !== 'user' && decoded.type !== 'impersonation') {
+            res.status(401).json(buildErrorResponse(
+                'INVALID_TOKEN_TYPE',
+                'Invalid token type for this endpoint',
+            ));
+            return;
+        }
+        if (
+            typeof decoded.userId !== 'string'
+            || typeof decoded.companyId !== 'string'
+        ) {
+            res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid token claims'));
+            return;
+        }
+
+        const isGodImpersonation = decoded.type === 'impersonation'
+            && decoded.isGodSession === true
+            && typeof decoded.godAdminId === 'string'
+            && decoded.godAdminId.length > 0;
+        if (decoded.type === 'impersonation' && !isGodImpersonation) {
+            res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation claims'));
+            return;
+        }
+
+        // Detect a currently eligible god (impersonation) session. admin.ts
+        // does not yet mint authzVersion, so this narrowly scoped token type
+        // is exempt from the regular-user fingerprint comparison below.
+        if (isGodImpersonation) {
+            if (typeof decoded.iat !== 'number') {
+                res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation issue time'));
+                return;
+            }
+            const godAdmin = await prisma.adminUser.findUnique({
+                where: { id: decoded.godAdminId },
+                select: { isActive: true, role: true, updatedAt: true },
+            });
+            // JWT iat has only second precision. Treat every authorization
+            // mutation timestamp inside the issue second as newer; allowing a
+            // same-second update creates a deterministic revocation bypass.
+            const tokenIssueSecond = decoded.iat * 1_000;
+            if (
+                !godAdmin
+                || !godAdmin.isActive
+                || godAdmin.role !== 'PLATFORM_ADMIN'
+                || godAdmin.updatedAt.getTime() >= tokenIssueSecond
+            ) {
+                res.status(401).json(buildErrorResponse(
+                    'IMPERSONATION_REVOKED',
+                    'Impersonation authorization is no longer valid',
+                ));
+                return;
+            }
             req.isGodSession = true;
             req.godAdminId = decoded.godAdminId;
         }
@@ -178,14 +241,12 @@ export const authenticate = async (
         // Check in-memory cache first to avoid DB hit on every request
         let user = getCachedUser(decoded.userId);
         if (!user) {
-            user = await prisma.user.findUnique({
+            const db = getTenantPrisma(decoded.companyId);
+            const current = await db.user.findFirst({
                 where: { id: decoded.userId },
                 select: {
-                    id: true,
-                    email: true,
+                    ...USER_AUTHORIZATION_STATE_SELECT,
                     name: true,
-                    role: true,
-                    rankId: true,
                     rank: {
                         select: {
                             id: true,
@@ -197,18 +258,55 @@ export const authenticate = async (
                             canManagePersonnel: true,
                             maxManageableLevel: true,
                             canAssignPermissions: true,
-                            canCreateRanks: true
+                            canCreateRanks: true,
+                            updatedAt: true,
                         }
                     },
-                    companyId: true,
-                    isActive: true
+                    company: {
+                        select: {
+                            isActive: true,
+                            status: true,
+                            subscriptionEndDate: true,
+                            trialEndsAt: true,
+                        },
+                    },
                 }
             });
-            if (user && user.isActive) setCachedUser(decoded.userId, user);
+
+            if (current) {
+                const authzVersion = buildUserAuthorizationVersion(current);
+                const { passwordHash: _passwordHash, updatedAt: _updatedAt, company, ...safeUser } = current;
+                void _passwordHash;
+                void _updatedAt;
+                user = { ...safeUser, company, authzVersion };
+                setCachedUser(decoded.userId, user);
+            }
         }
 
-        if (!user || !user.isActive) {
-            res.status(401).json({ success: false, error: 'User not found or inactive' });
+        const now = new Date();
+        if (
+            !user
+            || !user.isActive
+            || user.deletedAt !== null
+            || !isUserAuthenticationEligible(user)
+            || !user.company
+            || !isCompanyAuthenticationEligible(user.company, now)
+        ) {
+            res.status(401).json(buildErrorResponse(
+                'ACCOUNT_NOT_ELIGIBLE',
+                'User or tenant account is not eligible for authentication',
+            ));
+            return;
+        }
+
+        if (
+            !isGodImpersonation
+            && (!decoded.authzVersion || decoded.authzVersion !== user.authzVersion)
+        ) {
+            res.status(401).json(buildErrorResponse(
+                'AUTHORIZATION_CHANGED',
+                'Authorization changed; sign in again',
+            ));
             return;
         }
 
@@ -245,18 +343,42 @@ export const authenticateAdmin = async (
 ): Promise<void> => {
     try {
         const authHeader = req.headers.authorization;
+        const token = req.cookies?.admin_access_token ||
+            (authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : undefined);
 
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        if (!token) {
             res.status(401).json({ success: false, error: 'No token provided' });
             return;
         }
 
-        const token = authHeader.substring(7);
-        const decoded = jwt.verify(token, config.jwtSecret) as AdminJwtPayload;
+        if (!config.adminJwtSecret) {
+            res.status(503).json({ success: false, error: 'Admin authentication is not configured' });
+            return;
+        }
+
+        const decoded = jwt.verify(token, config.adminJwtSecret, {
+            algorithms: ['HS256'],
+            issuer: 'neryth-admin',
+            audience: 'neryth-admin-api',
+        }) as AdminJwtPayload;
 
         // Must be admin type token
         if (decoded.type !== 'admin') {
             res.status(401).json({ success: false, error: 'Invalid token type for admin endpoint' });
+            return;
+        }
+
+        if (typeof decoded.adminId !== 'string' || typeof decoded.sid !== 'string' ||
+            typeof decoded.securityVersion !== 'number' || !decoded.authLevel ||
+            !['PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
+            res.status(401).json({ success: false, error: 'Invalid admin session claims' });
+            return;
+        }
+
+        const { getActiveAdminSession } = await import('../services/adminSessionService');
+        const activeSession = await getActiveAdminSession(decoded.sid);
+        if (!activeSession || activeSession.adminUserId !== decoded.adminId || activeSession.authLevel !== decoded.authLevel) {
+            res.status(401).json({ success: false, error: 'Admin session is inactive' });
             return;
         }
 
@@ -267,7 +389,8 @@ export const authenticateAdmin = async (
                 email: true,
                 name: true,
                 role: true,
-                isActive: true
+                isActive: true,
+                securityVersion: true
             }
         });
 
@@ -280,8 +403,18 @@ export const authenticateAdmin = async (
             id: adminUser.id,
             email: adminUser.email,
             name: adminUser.name,
-            role: adminUser.role
+                role: adminUser.role
         };
+        if (adminUser.securityVersion !== decoded.securityVersion) {
+            res.status(401).json({ success: false, error: 'Admin session has been invalidated' });
+            return;
+        }
+        req.adminSessionId = decoded.sid;
+        req.adminAuthLevel = decoded.authLevel;
+        // A normal admin request must never mint fresh step-up trust. Only a
+        // passkey login or the dedicated session step-up endpoint persists
+        // stepUpAt on the server-side session record.
+        req.adminStepUpAt = activeSession.stepUpAt ?? undefined;
         next();
     } catch (error) {
         if (error instanceof jwt.TokenExpiredError) {
@@ -295,6 +428,8 @@ export const authenticateAdmin = async (
         res.status(500).json({ success: false, error: 'Admin authentication failed' });
     }
 };
+
+export const requireAdminStepUp = buildRequireAdminStepUp();
 
 // Authorization middleware factory
 export const authorize = (...allowedRoles: UserRole[]) => {
@@ -462,7 +597,9 @@ export const checkPartAccess = async (
 ): Promise<void> => {
     try {
         if (!req.user) {
-            res.status(401).json({ success: false, error: 'Not authenticated' });
+            res.status(401).json({
+                error: { code: 'AUTHENTICATION_REQUIRED', message: 'Not authenticated' },
+            });
             return;
         }
 
@@ -473,41 +610,34 @@ export const checkPartAccess = async (
             return;
         }
 
-        // Admin has access to all parts within their company
-        if (isAdminRole(req.user.role)) {
-            const part = await prisma.part.findFirst({
-                where: {
-                    id: partId,
-                    companyId: req.user.companyId
-                }
-            });
-
-            if (!part) {
-                res.status(403).json({ success: false, error: 'Part not in your company' });
-                return;
-            }
-
-            next();
-            return;
-        }
-
-        // Personnel need explicit part assignment
-        const access = await prisma.partAssignment.findUnique({
+        const db = getTenantPrisma(req.user.companyId);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, req.user);
+        const part = await db.part.findFirst({
             where: {
-                userId_partId: {
-                    userId: req.user.id,
-                    partId: partId
-                }
-            }
+                id: partId,
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    ...(accessibleFacilityIds !== null
+                        ? { facilityId: { in: accessibleFacilityIds } }
+                        : {}),
+                    facility: { deletedAt: null, isActive: true },
+                },
+            },
+            select: { id: true },
         });
 
-        if (!access) {
-            res.status(403).json({ success: false, error: 'No access to this part' });
+        if (!part) {
+            res.status(404).json({
+                error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+            });
             return;
         }
 
         next();
     } catch {
-        res.status(500).json({ success: false, error: 'Access check failed' });
+        res.status(500).json({
+            error: { code: 'PART_ACCESS_CHECK_FAILED', message: 'Access check failed' },
+        });
     }
 };

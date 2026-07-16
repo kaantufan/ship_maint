@@ -31,6 +31,7 @@ import { motion } from 'framer-motion';
 import StatusBadge from '../components/StatusBadge';
 import PhotoUploader from '../components/PhotoUploader';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
+import { offlineMutationMessage } from '../db/offlinePolicy';
 
 interface MaintenanceForm {
     partId: string;
@@ -74,6 +75,7 @@ export default function Maintenance() {
     // For cascading selects in create form
     const [selectedFacilityId, setSelectedFacilityId] = useState('');
     const [selectedSystemId, setSelectedSystemId] = useState('');
+    const [accessChangedLevel, setAccessChangedLevel] = useState<'systems' | 'parts' | null>(null);
 
     const { register, handleSubmit, reset, setValue, watch } = useForm<MaintenanceForm>();
     const {
@@ -94,6 +96,7 @@ export default function Maintenance() {
     const resetCreateForm = useCallback(() => {
         setSelectedFacilityId('');
         setSelectedSystemId('');
+        setAccessChangedLevel(null);
         reset();
     }, [reset]);
     const {
@@ -131,17 +134,76 @@ export default function Maintenance() {
         queryFn: () => maintenanceTypesAPI.getAll()
     });
 
-    const { data: systemsData } = useQuery({
+    const systemsQuery = useQuery({
         queryKey: queryKeys.systems.byFacility(selectedFacilityId),
-        queryFn: () => systemsAPI.getAll(selectedFacilityId),
-        enabled: !!selectedFacilityId
+        queryFn: async () => {
+            const response = await systemsAPI.getAll(selectedFacilityId);
+            return response.data || [];
+        },
+        enabled: isCreateOpen && Boolean(selectedFacilityId),
+        retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
+    const selectedSystemIsInvalid = Boolean(selectedSystemId)
+        && systemsQuery.isSuccess
+        && !systemsQuery.isFetching
+        && !systemsQuery.data?.some((system: any) => system.id === selectedSystemId);
+    const parentScopeBlocked = systemsQuery.isFetching
+        || systemsQuery.isError
+        || selectedSystemIsInvalid
+        || accessChangedLevel !== null;
 
-    const { data: partsData } = useQuery({
-        queryKey: queryKeys.parts.bySystem(selectedSystemId),
-        queryFn: () => partsAPI.getAll({ systemId: selectedSystemId }),
-        enabled: !!selectedSystemId
+    const partsQuery = useQuery({
+        queryKey: queryKeys.parts.bySystem(selectedSystemId, selectedFacilityId),
+        queryFn: async () => {
+            const response = await partsAPI.getAll({ systemId: selectedSystemId });
+            return response.data || [];
+        },
+        enabled: isCreateOpen && Boolean(selectedSystemId) && !parentScopeBlocked,
+        retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
+    const selectedPartIsInvalid = Boolean(watchedPartId)
+        && partsQuery.isSuccess
+        && !partsQuery.isFetching
+        && !partsQuery.data?.some((part: any) => part.id === watchedPartId);
+    const cascadeSubmissionBlocked = parentScopeBlocked
+        || partsQuery.isFetching
+        || partsQuery.isError
+        || selectedPartIsInvalid;
+
+    useEffect(() => {
+        if (systemsQuery.isError && (systemsQuery.error as any)?.response?.status === 403) {
+            setSelectedSystemId('');
+            setValue('partId', '');
+            setAccessChangedLevel('systems');
+        }
+    }, [setValue, systemsQuery.error, systemsQuery.isError]);
+
+    useEffect(() => {
+        if (partsQuery.isError && (partsQuery.error as any)?.response?.status === 403) {
+            setSelectedSystemId('');
+            setValue('partId', '');
+            setAccessChangedLevel('parts');
+        }
+    }, [partsQuery.error, partsQuery.isError, setValue]);
+
+    useEffect(() => {
+        if (!systemsQuery.isSuccess || systemsQuery.isFetching || !selectedSystemId) return;
+        if (!systemsQuery.data?.some((system: any) => system.id === selectedSystemId)) {
+            setSelectedSystemId('');
+            setValue('partId', '');
+        }
+    }, [selectedSystemId, setValue, systemsQuery.data, systemsQuery.isFetching, systemsQuery.isSuccess]);
+
+    useEffect(() => {
+        if (parentScopeBlocked || !partsQuery.isSuccess || partsQuery.isFetching || !watchedPartId) return;
+        if (!partsQuery.data?.some((part: any) => part.id === watchedPartId)) {
+            setValue('partId', '');
+        }
+    }, [parentScopeBlocked, partsQuery.data, partsQuery.isFetching, partsQuery.isSuccess, setValue, watchedPartId]);
 
     const createMutation = useMutation({
         mutationFn: (d: any) => maintenanceAPI.create(d),
@@ -151,7 +213,7 @@ export default function Maintenance() {
             toast.success(i18t('maintenance.recordCreated'));
             closeCreate();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('maintenance.createFailed'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('maintenance.createFailed'))
     });
 
     const updateMutation = useMutation({
@@ -162,7 +224,7 @@ export default function Maintenance() {
             toast.success(i18t('maintenance.recordUpdated'));
             closeEdit();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('maintenance.updateFailed'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('maintenance.updateFailed'))
     });
 
     const reviewMutation = useMutation({
@@ -175,7 +237,7 @@ export default function Maintenance() {
             setViewingRecord(null);
             closeRejectModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.operationFailed'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('common.operationFailed'))
     });
 
     const deleteMutation = useMutation({
@@ -185,7 +247,7 @@ export default function Maintenance() {
             toast.success(i18t('common.deleted'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete'))
+        onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || i18t('common.couldNotDelete'))
     });
 
     const openEdit = (record: any) => {
@@ -223,6 +285,7 @@ export default function Maintenance() {
     };
 
     const onSubmit = (d: MaintenanceForm) => {
+        if (cascadeSubmissionBlocked) return;
         const payload: any = {
             partId: d.partId,
             performedDate: d.performedDate,
@@ -274,8 +337,8 @@ export default function Maintenance() {
 
     const facilities = facilitiesData?.data || [];
     const maintenanceTypes = maintenanceTypesData?.data || [];
-    const systems = systemsData?.data || [];
-    const parts = partsData?.data || [];
+    const systems = systemsQuery.isFetching || systemsQuery.isError ? [] : systemsQuery.data || [];
+    const parts = parentScopeBlocked || partsQuery.isFetching || partsQuery.isError ? [] : partsQuery.data || [];
 
     const statusCounts = {
         all: records.length,
@@ -487,34 +550,75 @@ export default function Maintenance() {
                 <form onSubmit={handleSubmit(onSubmit, onInvalidCreate)} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">{t.facility} *</label>
+                            <label className="label" htmlFor="maintenance-facility">{t.facility} *</label>
                             <select
+                                id="maintenance-facility"
                                 className="select"
                                 value={selectedFacilityId}
-                                onChange={e => { setSelectedFacilityId(e.target.value); setSelectedSystemId(''); setValue('partId', ''); }}
+                                onChange={e => {
+                                    setSelectedFacilityId(e.target.value);
+                                    setSelectedSystemId('');
+                                    setValue('partId', '');
+                                    setAccessChangedLevel(null);
+                                }}
                             >
                                 <option value="">{i18t('common.select')}</option>
                                 {facilities.map((f: any) => <option key={f.id} value={f.id}>{f.name}</option>)}
                             </select>
                         </div>
                         <div>
-                            <label className="label">{t.system} *</label>
+                            <label className="label" htmlFor="maintenance-system">{t.system} *</label>
                             <select
+                                id="maintenance-system"
                                 className="select"
                                 value={selectedSystemId}
-                                onChange={e => { setSelectedSystemId(e.target.value); setValue('partId', ''); }}
-                                disabled={!selectedFacilityId}
+                                onChange={e => {
+                                    setSelectedSystemId(e.target.value);
+                                    setValue('partId', '');
+                                    setAccessChangedLevel(null);
+                                }}
+                                disabled={!selectedFacilityId || systemsQuery.isFetching || systemsQuery.isError}
                             >
-                                <option value="">{i18t('common.select')}</option>
+                                <option value="">
+                                    {!selectedFacilityId ? i18t('components.selectFacilityFirst') : i18t('common.select')}
+                                </option>
                                 {systems.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
+                            {selectedFacilityId && systemsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
+                            {selectedFacilityId && systemsQuery.isSuccess && !systemsQuery.isFetching && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
+                            {systemsQuery.isError && (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <p className="text-xs text-n-crit">{accessChangedLevel ? i18t('components.accessChanged') : i18t('components.systemsLoadError')}</p>
+                                    <button type="button" className="text-xs text-n-accent" onClick={() => { setAccessChangedLevel(null); void systemsQuery.refetch(); }}>{i18t('components.retry')}</button>
+                                </div>
+                            )}
+                            {accessChangedLevel === 'parts' && !systemsQuery.isError && (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <p className="text-xs text-n-crit">{i18t('components.accessChanged')}</p>
+                                    <button type="button" className="text-xs text-n-accent" onClick={() => { setAccessChangedLevel(null); void systemsQuery.refetch(); }}>{i18t('components.retry')}</button>
+                                </div>
+                            )}
                         </div>
                         <div>
-                            <label className="label">{t.part} *</label>
-                            <select {...register('partId', { required: true })} className="select" disabled={!selectedSystemId}>
-                                <option value="">{i18t('common.select')}</option>
+                            <label className="label" htmlFor="maintenance-part">{t.part} *</label>
+                            <select id="maintenance-part" {...register('partId', { required: true })} className="select" disabled={!selectedSystemId || parentScopeBlocked || partsQuery.isFetching || partsQuery.isError}>
+                                <option value="">
+                                    {!selectedFacilityId
+                                        ? i18t('components.selectFacilityFirst')
+                                        : !selectedSystemId
+                                            ? i18t('components.selectSystemFirst')
+                                            : i18t('common.select')}
+                                </option>
                                 {parts.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
+                            {!parentScopeBlocked && selectedSystemId && partsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
+                            {!parentScopeBlocked && selectedSystemId && partsQuery.isSuccess && !partsQuery.isFetching && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
+                            {!parentScopeBlocked && partsQuery.isError && accessChangedLevel !== 'parts' && (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <p className="text-xs text-n-crit">{i18t('components.partsLoadError')}</p>
+                                    <button type="button" className="text-xs text-n-accent" onClick={() => void partsQuery.refetch()}>{i18t('components.retry')}</button>
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -577,7 +681,7 @@ export default function Maintenance() {
 
                     <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
                         <button type="button" onClick={closeCreate} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
-                        <button type="submit" disabled={createMutation.isPending} className="btn-primary">
+                        <button type="submit" disabled={createMutation.isPending || cascadeSubmissionBlocked} className="btn-primary">
                             {createMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
                             {i18t('common.save', 'Save')}
                         </button>

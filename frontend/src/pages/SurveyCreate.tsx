@@ -17,6 +17,7 @@ import { motion } from 'framer-motion';
 import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { offlineMutationMessage } from '../db/offlinePolicy';
 
 // Survey type values — labels resolved via i18n (surveys.types.*)
 const SURVEY_TYPES = Object.values(SurveyType);
@@ -157,7 +158,7 @@ export default function SurveyCreate() {
         if (!isEditMode && facilities.length > 0 && !facilityId) {
             const preferredFacility = currentFacility?.id
                 || (user as any)?.primaryFacilityId
-                || localStorage.getItem('preferredFacility');
+                || null;
             const defaultFacility = preferredFacility && facilities.find((f: any) => f.id === preferredFacility)
                 ? preferredFacility
                 : facilities[0]?.id;
@@ -182,7 +183,9 @@ export default function SurveyCreate() {
             navigate('/surveys');
         },
         onError: (error: any) => {
-            const message = error.response?.data?.error?.message || (isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed'));
+            const message = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue))
+                || error.response?.data?.error?.message
+                || (isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed'));
             setSubmitErrors([message]);
             toast.error(message);
         },

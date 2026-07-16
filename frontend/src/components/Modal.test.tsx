@@ -22,6 +22,8 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Modal from './Modal';
 
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
 // Render portal inline (happy-dom has no real body portal attachment).
 vi.mock('react-dom', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-dom')>();
@@ -192,7 +194,7 @@ describe('Modal — focus and interaction (B6)', () => {
             // X-close-button. With the B6 fix, only isOpen changes trigger
             // Effect A — a parent re-render changing onClose identity must not.
             const activeEl = document.activeElement;
-            const xCloseButton = document.querySelector('[aria-label="Close dialog"]');
+            const xCloseButton = screen.getByRole('button', { name: 'common.close' });
             expect(activeEl).not.toBe(xCloseButton);
         } finally {
             window.requestAnimationFrame = origRAF;
@@ -231,9 +233,78 @@ describe('Modal — focus and interaction (B6)', () => {
 
         // Tab from last focusable — should wrap to first (the X close button)
         fireEvent.keyDown(document, { key: 'Tab', shiftKey: false });
-        // We verify that Tab key event reaches the modal's keydown handler
-        // (no assertion on exact element — DOM cycle depends on modal content)
-        // The important thing: no error thrown means the handler ran
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'common.close' }));
+    });
+
+    it('skips disabled, hidden, inert, and aria-hidden controls in both Tab directions', async () => {
+        await renderAndFlush(
+            <Modal isOpen title="Filtered focus" onClose={() => {}}>
+                <button type="button" data-testid="enabled-first">First</button>
+                <button type="button" data-testid="enabled-last">Last</button>
+                <button type="button" disabled data-testid="disabled-last">Disabled</button>
+                <button type="button" hidden data-testid="hidden-last">Hidden</button>
+                <div aria-hidden="true"><button type="button" data-testid="aria-hidden-last">Hidden tree</button></div>
+                <div {...({ inert: '' } as Record<string, string>)}><button type="button" data-testid="inert-last">Inert tree</button></div>
+            </Modal>
+        );
+
+        const close = screen.getByRole('button', { name: 'common.close' });
+        const last = screen.getByTestId('enabled-last');
+        await act(async () => { last.focus(); });
+        fireEvent.keyDown(document, { key: 'Tab' });
+        expect(document.activeElement).toBe(close);
+        fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+        expect(document.activeElement).toBe(last);
+    });
+
+    it('keeps focus on the localized close button when it is the only enabled control', async () => {
+        await renderAndFlush(
+            <Modal isOpen title="Only close" onClose={() => {}}>
+                <button type="button" disabled>Disabled</button>
+                <input type="hidden" />
+            </Modal>
+        );
+        const close = screen.getByRole('button', { name: 'common.close' });
+        await act(async () => { close.focus(); });
+        fireEvent.keyDown(document, { key: 'Tab' });
+        expect(document.activeElement).toBe(close);
+        fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+        expect(document.activeElement).toBe(close);
+    });
+
+    it('restores the exact trigger after close even when the parent rerenders', async () => {
+        function Wrapper() {
+            const [open, setOpen] = useState(false);
+            const [count, setCount] = useState(0);
+            return (
+                <>
+                    <button type="button" data-testid="trigger" onClick={() => setOpen(true)}>Open {count}</button>
+                    <button type="button" onClick={() => setCount((value) => value + 1)}>Rerender</button>
+                    <Modal isOpen={open} title="Restore" onClose={() => setOpen(false)}>
+                        <button type="button" onClick={() => setCount((value) => value + 1)}>Inner rerender</button>
+                    </Modal>
+                </>
+            );
+        }
+        const user = userEvent.setup();
+        await renderAndFlush(<Wrapper />);
+        const trigger = screen.getByTestId('trigger');
+        await user.click(trigger);
+        await user.click(screen.getByRole('button', { name: 'Inner rerender' }));
+        await user.click(screen.getByRole('button', { name: 'common.close' }));
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('localizes the close name and exposes a 44px minimum hit target', async () => {
+        await renderAndFlush(
+            <Modal isOpen title="Accessible close" onClose={() => {}}>
+                <p>Content</p>
+            </Modal>
+        );
+
+        const closeButton = screen.getByRole('button', { name: 'common.close' });
+        expect(closeButton).toHaveClass('min-h-11', 'min-w-11');
+        expect(closeButton).not.toHaveAttribute('aria-label', 'Close dialog');
     });
 
     // -----------------------------------------------------------------------

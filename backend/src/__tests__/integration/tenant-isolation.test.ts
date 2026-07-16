@@ -342,15 +342,14 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
 
     // ─── known leak vectors ─────────────────────────────────────────
     describe('TENANT-INT-09: known potential leak vectors', () => {
-        it('purchaseOrderItem is NOT in tenant scope (parent FK protection)', async () => {
-            // purchaseOrderItem has no companyId — it's protected via parent PurchaseOrder
-            // This test documents that fact. Guards against accidentally being added without parent join.
+        it('purchaseOrderItem is tenant-scoped through its durable company discriminator', async () => {
+            // The CP3 procurement expansion adds companyId to the child row so
+            // receipt and approval queries cannot rely on an implicit parent join.
             const db = getTenantPrisma(TENANT_A);
             await db.purchaseOrderItem.findMany();
 
             const call = mockPrisma.purchaseOrderItem.findMany.mock.calls[0][0];
-            // No companyId injected — by design. Caller MUST join purchaseOrder.
-            expect(call?.where?.companyId).toBeUndefined();
+            expect(call?.where?.companyId).toBe(TENANT_A);
         });
 
         it('loginAttempt is NOT auto-scoped (companyId nullable, by design)', async () => {

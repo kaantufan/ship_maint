@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
 import {authenticate, requireRole} from '../middleware';
-import { prisma } from '../config/database';
 import { seedDemoData, clearDemoData, DemoSector } from '../services/demoSeedService';
 import logger from '../config/logger';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { invalidateUserCache } from '../middleware/auth';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
 
 const DEMO_SECTORS: DemoSector[] = ['MARITIME', 'MANUFACTURING'];
 
@@ -18,6 +20,7 @@ router.post('/seed', async (req: Request, res: Response) => {
     try {
         const companyId = req.user!.companyId;
         const userId = req.user!.id;
+        const db = getTenantPrisma(companyId);
 
         const sector = req.body?.sector ?? 'MARITIME';
         if (!DEMO_SECTORS.includes(sector)) {
@@ -26,7 +29,7 @@ router.post('/seed', async (req: Request, res: Response) => {
         }
 
         // Check if company already has facilities (prevent double-seeding)
-        const existingFacilities = await prisma.facility.count({ where: { companyId } });
+        const existingFacilities = await db.facility.count({ where: { companyId } });
         if (existingFacilities > 0) {
             res.status(409).json({
                 success: false,
@@ -52,11 +55,15 @@ router.post('/seed', async (req: Request, res: Response) => {
 router.delete('/clear', async (req: Request, res: Response) => {
     try {
         const companyId = req.user!.companyId;
+        const db = getTenantPrisma(companyId);
 
         // Guard: only allow wiping ALL company data on trial tenants (or when explicitly
         // overridden via env for controlled ops use). Prevents accidental catastrophic
         // data loss on real customer tenants.
-        const company = await prisma.company.findUnique({ where: { id: companyId }, select: { status: true } });
+        const company = await db.company.findFirst({
+            where: { id: companyId },
+            select: { status: true },
+        });
         if (company?.status !== 'trial' && process.env.ALLOW_DEMO_CLEAR !== 'true') {
             res.status(403).json({
                 success: false,
@@ -64,7 +71,13 @@ router.delete('/clear', async (req: Request, res: Response) => {
             return;
         }
 
-        await clearDemoData(companyId);
+        const { affectedUserIds } = await clearDemoData(companyId);
+        for (const userId of affectedUserIds) invalidateUserCache(userId);
+        disconnectPersonnelSockets(
+            companyId,
+            affectedUserIds,
+            'demo-assignments-cleared',
+        );
 
         res.json({
             success: true,
@@ -81,10 +94,27 @@ router.delete('/clear', async (req: Request, res: Response) => {
 router.post('/onboarding-complete', async (req: Request, res: Response) => {
     try {
         const userId = req.user!.id;
-
-        await prisma.user.update({
+        const db = getTenantPrisma(req.user!.companyId);
+        const current = await db.user.findFirst({
             where: { id: userId },
-            data: { onboardingCompleted: true }});
+            select: { updatedAt: true },
+        });
+        if (!current) {
+            res.status(404).json({ success: false, error: 'User not found' });
+            return;
+        }
+        const completed = await db.user.updateMany({
+            where: { id: userId, updatedAt: current.updatedAt },
+            data: {
+                onboardingCompleted: true,
+                // Onboarding UI metadata is not an authorization change.
+                updatedAt: current.updatedAt,
+            },
+        });
+        if (completed.count !== 1) {
+            res.status(409).json({ success: false, error: 'User changed; retry onboarding completion' });
+            return;
+        }
 
         res.json({
             success: true,

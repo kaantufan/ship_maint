@@ -1,4 +1,17 @@
 import api from '../client';
+import type { CapabilityMap } from '../../config/capabilityRegistry';
+
+export interface FacilityFeaturesPayload {
+    facilityId: string;
+    sector: string;
+    sectorName?: string;
+    sectorIcon?: string;
+    slaEnabled?: boolean;
+    features: string[];
+    capabilities: CapabilityMap;
+    authzEpoch: string;
+    terminology?: Record<string, string>;
+}
 
 export const facilitiesAPI = {
     getAll: async () => {
@@ -10,8 +23,8 @@ export const facilitiesAPI = {
         return data;
     },
     getFeatures: async (id: string) => {
-        const { data } = await api.get(`/facilities/${id}/features`);
-        return data;
+        const { data } = await api.get<{ data: FacilityFeaturesPayload }>(`/facilities/${id}/features`);
+        return data as { data: FacilityFeaturesPayload };
     },
     getSectors: async () => {
         const { data } = await api.get('/facilities/meta/sectors');
@@ -23,6 +36,10 @@ export const facilitiesAPI = {
     },
     update: async (id: string, facilityData: any) => {
         const { data } = await api.put(`/facilities/${id}`, facilityData);
+        return data;
+    },
+    setSlaModule: async (id: string, enabled: boolean) => {
+        const { data } = await api.patch(`/facilities/${id}/modules/sla`, { enabled });
         return data;
     },
     delete: async (id: string) => {

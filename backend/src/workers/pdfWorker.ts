@@ -1,10 +1,18 @@
 import { Worker, Job } from 'bullmq';
+import { Prisma, UserRole } from '@prisma/client';
 import { queueConnection, PDFJobData, QUEUE_NAMES } from '../queues';
 import { generatePDF, buildReportHtml, PDFOptions } from '../services/reporting/pdfGenerator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
+import {
+    FacilityScopeError,
+    resolveInventoryReaderScope,
+    type InventoryReaderScope,
+} from '../services/facilityScopeService';
+import { isRoleAtLeast } from '../config/rbac';
+import { decimalReadToPrisma, decimalToString } from '../lib/decimalString';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -34,7 +42,8 @@ interface PDFGenerationResult {
  */
 async function generateReportContent(
     jobData: PDFJobData,
-    db: ReturnType<typeof getTenantPrisma>
+    db: ReturnType<typeof getTenantPrisma>,
+    inventoryScope?: InventoryReaderScope,
 ): Promise<string> {
     const { reportType } = jobData;
 
@@ -48,7 +57,8 @@ async function generateReportContent(
         }
 
         case 'inventory': {
-            return generateInventoryReport(jobData, db);
+            if (!inventoryScope) throw new Error('Inventory reader scope is required');
+            return generateInventoryReport(jobData, db, inventoryScope);
         }
 
         case 'custom': {
@@ -265,29 +275,46 @@ async function generateMaintenanceReport(
  */
 async function generateInventoryReport(
     jobData: PDFJobData,
-    db: ReturnType<typeof getTenantPrisma>
+    db: ReturnType<typeof getTenantPrisma>,
+    scope: InventoryReaderScope,
 ): Promise<string> {
     const { companyId, filters } = jobData;
+
+    if (scope.companyId !== companyId) {
+        throw new Error('Inventory reader scope tenant mismatch');
+    }
+
+    const noAccessibleFacilities = scope.facilityIds?.length === 0;
+    const facilitySql = scope.facilityIds === null || noAccessibleFacilities
+        ? Prisma.empty
+        : Prisma.sql`AND ii."facilityId" IN (${Prisma.join(scope.facilityIds)})`;
 
     // Prisma cannot express a column-to-column comparison in a normal `where`
     // clause. Resolve a bounded, tenant-scoped ID set in SQL first so healthy
     // rows cannot consume the 1,000-row report limit before filtering.
-    const lowStockRows = filters?.lowStock
-        ? await db.$queryRaw<Array<{ id: string }>>`
-            SELECT id
-            FROM inventory_items
-            WHERE "companyId" = ${companyId}
-              AND "deletedAt" IS NULL
-              AND "currentStock" <= "minimumStock"
-            ORDER BY name ASC
+    const lowStockRows = filters?.lowStock && !noAccessibleFacilities
+        ? await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT ii.id
+            FROM inventory_items ii
+            JOIN facilities f ON f.id = ii."facilityId"
+              AND f."companyId" = ii."companyId"
+            WHERE ii."companyId" = ${companyId}
+              AND ii."deletedAt" IS NULL
+              AND f."deletedAt" IS NULL
+              AND f."isActive" = true
+              ${facilitySql}
+              AND ii."currentStock" <= ii."minimumStock"
+            ORDER BY ii.name ASC
             LIMIT 1000
-        `
+        `)
         : null;
 
-    const inventoryItems = await db.inventoryItem.findMany({
+    const inventoryItems = noAccessibleFacilities ? [] : await db.inventoryItem.findMany({
         where: {
             companyId,
             deletedAt: null,
+            ...(scope.facilityIds === null ? {} : { facilityId: { in: scope.facilityIds } }),
+            facility: { deletedAt: null, isActive: true },
             ...(lowStockRows ? { id: { in: lowStockRows.map(row => row.id) } } : {}),
         },
         include: {
@@ -297,16 +324,25 @@ async function generateInventoryReport(
         take: 1000,
     });
 
+    // Prisma Decimal is the production shape.  The read boundary also accepts
+    // legacy string/number fixtures, then immediately normalises them to
+    // Decimal so no report calculation uses JavaScript floating point math.
+    const normalizedItems = inventoryItems.map((item) => ({
+        item,
+        currentStock: decimalReadToPrisma(item.currentStock),
+        minimumStock: decimalReadToPrisma(item.minimumStock),
+    }));
+
     const summary = {
-        total: inventoryItems.length,
-        lowStock: inventoryItems.filter(item => item.currentStock <= item.minimumStock).length,
-        outOfStock: inventoryItems.filter(item => item.currentStock === 0).length,
-        totalValue: inventoryItems.reduce((sum, item) => sum + (item.currentStock * 0), 0), // Would need cost per unit
+        total: normalizedItems.length,
+        lowStock: normalizedItems.filter(({ currentStock, minimumStock }) => currentStock.lessThanOrEqualTo(minimumStock)).length,
+        outOfStock: normalizedItems.filter(({ currentStock }) => currentStock.isZero()).length,
+        totalValue: '0', // Cost per unit is intentionally not part of the inventory ledger.
     };
 
-    const rows = inventoryItems.map(item => {
-        const isLowStock = item.currentStock <= item.minimumStock;
-        const isOutOfStock = item.currentStock === 0;
+    const rows = normalizedItems.map(({ item, currentStock, minimumStock }) => {
+        const isLowStock = currentStock.lessThanOrEqualTo(minimumStock);
+        const isOutOfStock = currentStock.isZero();
         let stockClass: string;
         if (isOutOfStock) stockClass = 'badge-danger';
         else if (isLowStock) stockClass = 'badge-warning';
@@ -316,8 +352,8 @@ async function generateInventoryReport(
             <tr>
                 <td>${item.name}</td>
                 <td>${item.partNumber || 'N/A'}</td>
-                <td><span class="badge ${stockClass}">${item.currentStock}</span></td>
-                <td>${item.minimumStock}</td>
+                <td><span class="badge ${stockClass}">${decimalToString(currentStock)}</span></td>
+                <td>${decimalToString(minimumStock)}</td>
                 <td>${item.unit}</td>
                 <td>${item.location || 'N/A'}</td>
                 <td>${item.supplier?.name || 'N/A'}</td>
@@ -404,10 +440,36 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
         // Get tenant-scoped database
         const db = getTenantPrisma(companyId);
 
+        const actor = await db.user.findFirst({
+            where: {
+                id: job.data.generatedBy,
+                companyId,
+                deletedAt: null,
+                isActive: true,
+                status: 'APPROVED',
+            },
+            select: { id: true, companyId: true, role: true },
+        });
+        if (!actor) {
+            throw new Error('PDF report actor is not active and approved');
+        }
+
+        let inventoryScope: InventoryReaderScope | undefined;
+        if (reportType === 'inventory') {
+            if (!isRoleAtLeast(actor.role, UserRole.VIEWER)) {
+                throw new FacilityScopeError(
+                    403,
+                    'INSUFFICIENT_ROLE',
+                    'Inventory PDF generation requires at least VIEWER role',
+                );
+            }
+            inventoryScope = await resolveInventoryReaderScope(db, actor, facilityId);
+        }
+
         await job.updateProgress(10);
 
         // Generate report content
-        const reportContent = await generateReportContent(job.data, db);
+        const reportContent = await generateReportContent(job.data, db, inventoryScope);
 
         await job.updateProgress(40);
 

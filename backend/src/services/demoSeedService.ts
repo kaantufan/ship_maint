@@ -1,6 +1,9 @@
 import { prisma } from '../config/database';
-import { CriticalLevel, Sector, NotificationType } from '@prisma/client';
+import { CriticalLevel, Sector, NotificationType, Prisma } from '@prisma/client';
 import logger from '../config/logger';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import { seedInventoryItemWithOpeningBalance } from './seedInventoryLedger';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -54,10 +57,11 @@ interface DemoInventoryItemTemplate {
     partNumber: string;
     description: string;
     unit: string;
-    currentStock: number;
+    openingStock: number;
     minimumStock: number;
     location: string;
     useSupplier: boolean;
+    facilityIndex: number;
 }
 
 interface DemoChecklistItemTemplate {
@@ -171,9 +175,9 @@ const MARITIME_TEMPLATE: DemoTemplate = {
         address: 'Tuzla, Istanbul',
     },
     inventoryItems: [
-        { name: 'Oil Filter (Spare)', partNumber: 'OF-001-SPR', description: 'Main engine oil filter spare', unit: 'pcs', currentStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true },
-        { name: 'Engine Oil 15W-40', partNumber: 'MY-15W40', description: 'Main engine oil', unit: 'litre', currentStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true },
-        { name: 'Gasket Set', partNumber: 'CS-DEMO-001', description: 'Engine general gasket set', unit: 'pcs', currentStock: 1, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false }, // LOW STOCK
+        { name: 'Oil Filter (Spare)', partNumber: 'OF-001-SPR', description: 'Main engine oil filter spare', unit: 'pcs', openingStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Engine Oil 15W-40', partNumber: 'MY-15W40', description: 'Main engine oil', unit: 'litre', openingStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Gasket Set', partNumber: 'CS-DEMO-001', description: 'Engine general gasket set', unit: 'pcs', openingStock: 0, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false, facilityIndex: 1 }, // OUT OF STOCK
     ],
     maintenanceRecords: [
         { performedDateOffset: -27, workDescription: 'Periodic oil filter replacement completed. Old filter inspected, new filter installed.', notes: 'Filter used from stock.', useCorrectiveType: false, partIndex: 0, status: 'APPROVED' },
@@ -282,9 +286,9 @@ const MANUFACTURING_TEMPLATE: DemoTemplate = {
         address: 'Organized Industrial Zone, Istanbul',
     },
     inventoryItems: [
-        { name: 'Spindle Bearing (Spare)', partNumber: 'SB-001-SPR', description: 'CNC spindle bearing spare', unit: 'pcs', currentStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true },
-        { name: 'Hydraulic Oil ISO 46', partNumber: 'HYD-ISO46', description: 'Hydraulic system oil', unit: 'litre', currentStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true },
-        { name: 'Gasket Set', partNumber: 'CS-DEMO-002', description: 'General purpose gasket set', unit: 'pcs', currentStock: 1, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false }, // LOW STOCK
+        { name: 'Spindle Bearing (Spare)', partNumber: 'SB-001-SPR', description: 'CNC spindle bearing spare', unit: 'pcs', openingStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Hydraulic Oil ISO 46', partNumber: 'HYD-ISO46', description: 'Hydraulic system oil', unit: 'litre', openingStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Gasket Set', partNumber: 'CS-DEMO-002', description: 'General purpose gasket set', unit: 'pcs', openingStock: 0, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false, facilityIndex: 1 }, // OUT OF STOCK
     ],
     maintenanceRecords: [
         { performedDateOffset: -27, workDescription: 'Periodic spindle bearing inspection completed. Bearing lubricated and re-torqued.', notes: 'Lubricant used from stock.', useCorrectiveType: false, partIndex: 0, status: 'APPROVED' },
@@ -439,37 +443,40 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
         },
     });
 
-    const inventoryItems = await Promise.all(
-        template.inventoryItems.map(i =>
-            prisma.inventoryItem.create({
-                data: {
-                    name: i.name,
-                    partNumber: i.partNumber,
-                    description: i.description,
-                    unit: i.unit,
-                    currentStock: i.currentStock,
-                    minimumStock: i.minimumStock,
-                    location: i.location,
-                    companyId,
-                    ...(i.useSupplier ? { supplierId: supplier.id } : {}),
-                },
-            })
-        )
-    );
-
-    // Stock movement
-    await prisma.stockMovement.create({
-        data: {
-            type: 'IN',
-            quantity: 5,
-            previousStock: 0,
-            newStock: 5,
-            reason: 'Initial stock entry',
-            inventoryItemId: inventoryItems[0].id,
-            performedById: userId,
+    const inventoryActor = await prisma.user.findFirst({
+        where: {
+            id: userId,
             companyId,
+            deletedAt: null,
+            isActive: true,
+            status: 'APPROVED',
+            role: { in: ['ADMIN', 'SUPER_ADMIN'] },
         },
+        select: { id: true, name: true, role: true },
     });
+    if (!inventoryActor) {
+        throw new Error('Demo inventory seed requires an active approved administrator');
+    }
+
+    const inventoryItems = [];
+    for (const item of template.inventoryItems) {
+        const facility = facilities[item.facilityIndex];
+        if (!facility) throw new Error(`Demo inventory facilityIndex is invalid: ${item.facilityIndex}`);
+        inventoryItems.push(await seedInventoryItemWithOpeningBalance(prisma, {
+            companyId,
+            facilityId: facility.id,
+            actorId: inventoryActor.id,
+            actorName: inventoryActor.name,
+            name: item.name,
+            partNumber: item.partNumber,
+            description: item.description,
+            unit: item.unit,
+            openingStock: item.openingStock,
+            minimumStock: item.minimumStock,
+            location: item.location,
+            supplierId: item.useSupplier ? supplier.id : null,
+        }));
+    }
 
     // ============================================
     // MAINTENANCE RECORDS
@@ -584,32 +591,66 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
 /**
  * Clears all demo/generated data for a company, keeping the company, admin user, and defaults.
  */
-export async function clearDemoData(companyId: string) {
-    // Delete in dependency order (most dependent first)
-    await prisma.stockMovement.deleteMany({ where: { companyId } });
-    await prisma.notification.deleteMany({ where: { companyId } });
-    await prisma.activityLog.deleteMany({ where: { companyId } });
-    await prisma.workOrderChecklist.deleteMany({ where: { companyId } });
-    await prisma.workOrder.deleteMany({ where: { companyId } });
-    await prisma.maintenanceRecord.deleteMany({ where: { companyId } });
-    await prisma.runningHoursLog.deleteMany({ where: { companyId } });
-    await prisma.billOfMaterial.deleteMany({ where: { companyId } });
-    await prisma.partAssignment.deleteMany({ where: { companyId } });
-    await prisma.facilityAssignment.deleteMany({ where: { companyId } });
+export async function clearDemoData(companyId: string): Promise<{ affectedUserIds: string[] }> {
+    const db = getTenantPrisma(companyId);
+    const affectedUserIds = await db.$transaction(async (tx: any) => {
+        const affectedUsers = await tx.user.findMany({
+            where: {
+                OR: [
+                    { facilityAssignments: { some: {} } },
+                    { partAssignments: { some: {} } },
+                ],
+            },
+            select: { id: true, updatedAt: true },
+            orderBy: { id: 'asc' },
+        });
+        if (affectedUsers.length > 0) {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" IN (${Prisma.join(affectedUsers.map(({ id }: { id: string }) => id))})
+                ORDER BY "id"
+                FOR UPDATE
+            `);
+        }
 
-    // Try certificate/survey (may not exist)
-    try {
-        await prisma.certificate.deleteMany({ where: { companyId } });
-        await prisma.survey.deleteMany({ where: { companyId } });
-    } catch { /* models may not exist */ }
+        // Delete in dependency order (most dependent first). Assignment
+        // deletion and authorization-revision bumps share this transaction,
+        // so a demo clear cannot leave an active stale scope token behind.
+        await tx.stockMovement.deleteMany({ where: { companyId } });
+        await tx.inventoryCommand.deleteMany({ where: { companyId } });
+        await tx.notification.deleteMany({ where: { companyId } });
+        await tx.activityLog.deleteMany({ where: { companyId } });
+        await tx.workOrderChecklist.deleteMany({ where: { companyId } });
+        await tx.workOrder.deleteMany({ where: { companyId } });
+        await tx.maintenanceRecord.deleteMany({ where: { companyId } });
+        await tx.runningHoursLog.deleteMany({ where: { companyId } });
+        await tx.billOfMaterial.deleteMany({ where: { companyId } });
+        await tx.partAssignment.deleteMany({ where: { companyId } });
+        await tx.facilityAssignment.deleteMany({ where: { companyId } });
+        await tx.certificate.deleteMany({ where: { companyId } });
+        await tx.survey.deleteMany({ where: { companyId } });
+        await tx.photo.deleteMany({ where: { companyId } });
+        await tx.document.deleteMany({ where: { companyId } });
+        await tx.inventoryItem.deleteMany({ where: { companyId } });
+        await tx.supplier.deleteMany({ where: { companyId } });
+        await tx.part.deleteMany({ where: { companyId } });
+        await tx.system.deleteMany({ where: { companyId } });
+        await tx.facility.deleteMany({ where: { companyId } });
 
-    await prisma.photo.deleteMany({ where: { companyId } });
-    await prisma.document.deleteMany({ where: { companyId } });
-    await prisma.inventoryItem.deleteMany({ where: { companyId } });
-    await prisma.supplier.deleteMany({ where: { companyId } });
-    await prisma.part.deleteMany({ where: { companyId } });
-    await prisma.system.deleteMany({ where: { companyId } });
-    await prisma.facility.deleteMany({ where: { companyId } });
+        for (const user of affectedUsers) {
+            const touched = await tx.user.updateMany({
+                where: { id: user.id, updatedAt: user.updatedAt },
+                data: { updatedAt: nextAuthorizationUpdatedAt(user.updatedAt) },
+            });
+            if (touched.count !== 1) {
+                throw new Error(`Personnel authorization changed during demo clear: ${user.id}`);
+            }
+        }
+        return affectedUsers.map(({ id }: { id: string }) => id);
+    }, { timeout: 30_000 });
 
     logger.info('Demo data cleared', { companyId });
+    return { affectedUserIds };
 }

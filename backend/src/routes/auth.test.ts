@@ -5,7 +5,21 @@ import { createMockReq, createMockRes, createMockUser, createMockPersonnel } fro
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil } = vi.hoisted(() => {
+const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
+    class MockDeviceLimitReachedError extends Error {
+        readonly code = 'DEVICE_LIMIT_REACHED';
+        constructor(readonly maxDevices: number) {
+            super('Device limit reached');
+            this.name = 'DeviceLimitReachedError';
+        }
+    }
+    class MockRefreshAlreadyRotatedError extends Error {
+        readonly code = 'REFRESH_ALREADY_ROTATED';
+        constructor() {
+            super('Refresh already rotated');
+            this.name = 'RefreshAlreadyRotatedError';
+        }
+    }
     const mockPrisma = {
         user: {
             findUnique: vi.fn().mockResolvedValue(null),
@@ -33,15 +47,33 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
             updateMany: vi.fn().mockResolvedValue({ count: 0 })},
         maintenanceRecord: {
             findMany: vi.fn().mockResolvedValue([]),
-            count: vi.fn().mockResolvedValue(0)}};
+            count: vi.fn().mockResolvedValue(0)},
+        facilityAssignment: {
+            findMany: vi.fn().mockResolvedValue([])},
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        $transaction: vi.fn(),
+    };
+    mockPrisma.$transaction.mockImplementation((callback: (tx: any) => unknown) => callback(mockPrisma));
 
     const mockAuthService = {
         checkAccountLock: vi.fn().mockResolvedValue({ locked: false }),
         recordLoginAttempt: vi.fn().mockResolvedValue(undefined),
         generateTokenPair: vi.fn().mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' }),
+        generateLoginSession: vi.fn().mockResolvedValue({
+            accessToken: 'mock-access-token',
+            refreshToken: 'mock-refresh-token',
+            isNewDevice: true,
+            deviceInfo: {
+                browser: 'Chrome 120',
+                os: 'Windows',
+                deviceType: 'desktop',
+                deviceName: 'Chrome 120 on Windows',
+            },
+        }),
         refreshTokens: vi.fn().mockResolvedValue(null),
+        revokeAccessToken: vi.fn(),
         revokeToken: vi.fn().mockResolvedValue(true),
-        revokeAllUserTokens: vi.fn().mockResolvedValue(undefined)};
+    };
 
     const mockBcrypt = {
         compare: vi.fn().mockResolvedValue(false),
@@ -67,7 +99,19 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
     const mockPasswordUtil = {
         generateSecurePassword: vi.fn().mockReturnValue('SecureP@ss123')};
 
-    return { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil };
+    return {
+        mockPrisma,
+        mockAuthService,
+        mockBcrypt,
+        mockJwt,
+        mockLogger,
+        mockEmailService,
+        mockPasswordUtil,
+        mockDisconnectPersonnelSockets: vi.fn(),
+        mockInvalidateUserCache: vi.fn(),
+        MockDeviceLimitReachedError,
+        MockRefreshAlreadyRotatedError,
+    };
 });
 
 // ============================================
@@ -75,6 +119,10 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
 // ============================================
 vi.mock('../config/database', () => ({
     prisma: mockPrisma}));
+
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(() => mockPrisma),
+}));
 
 vi.mock('../config', () => ({
     config: {
@@ -93,7 +141,25 @@ vi.mock('jsonwebtoken', () => ({
     default: mockJwt}));
 
 vi.mock('../services/authService', () => ({
-    authService: mockAuthService}));
+    authService: mockAuthService,
+    DeviceLimitReachedError: MockDeviceLimitReachedError,
+    RefreshAlreadyRotatedError: MockRefreshAlreadyRotatedError,
+}));
+
+vi.mock('../socket/socketServer', () => ({
+    disconnectPersonnelSockets: mockDisconnectPersonnelSockets,
+}));
+
+vi.mock('../middleware/auth', () => ({
+    invalidateUserCache: mockInvalidateUserCache,
+    authenticate: vi.fn(),
+    authenticateAdmin: vi.fn(),
+    authorize: vi.fn(),
+    checkFacilityAccess: vi.fn(),
+    checkPartAccess: vi.fn(),
+    hasPermission: vi.fn(),
+    requireAdminStepUp: vi.fn((_req: any, _res: any, next: any) => next()),
+}));
 
 vi.mock('../services/emailService', () => ({
     sendNewDeviceAlert: mockEmailService.sendNewDeviceAlert,
@@ -156,6 +222,7 @@ vi.mock('../middleware', () => ({
 // Import the router under test
 // ============================================
 import router from './auth';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -205,10 +272,15 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
         role: 'ADMIN',
         passwordHash: '$2a$10$hashedpassword',
         companyId: 'company-1',
+        invitedById: null,
         rankId: null,
         rank: null,
+        status: 'APPROVED',
         isActive: true,
         emailVerified: true,
+        deletedAt: null,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-07-14T00:00:00.000Z'),
         emailVerificationToken: null,
         emailVerificationExpires: null,
         passwordResetToken: null,
@@ -217,9 +289,40 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
             id: 'company-1',
             name: 'Test Corp',
             isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
             logoUrl: null,
             terminology: {}},
         ...overrides};
+}
+
+function buildMockLoginSession(overrides: Record<string, any> = {}) {
+    const user = buildMockDbUser();
+    return {
+        accessToken: 'mock-access-token',
+        refreshToken: 'mock-refresh-token',
+        isNewDevice: true,
+        deviceInfo: {
+            browser: 'Chrome 120',
+            os: 'Windows',
+            deviceType: 'desktop',
+            deviceName: 'Chrome 120 on Windows',
+        },
+        user: {
+            id: user.id,
+            email: user.email,
+            username: user.username,
+            name: user.name,
+            role: user.role,
+            rankId: user.rankId,
+            rank: user.rank,
+            companyId: user.companyId,
+            emailVerified: user.emailVerified,
+            company: user.company,
+        },
+        ...overrides,
+    };
 }
 
 // ============================================
@@ -232,20 +335,22 @@ describe('Auth Routes', () => {
         mockAuthService.checkAccountLock.mockResolvedValue({ locked: false });
         mockAuthService.recordLoginAttempt.mockResolvedValue(undefined);
         mockAuthService.generateTokenPair.mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' });
+        mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession());
         mockAuthService.refreshTokens.mockResolvedValue(null);
         mockAuthService.revokeToken.mockResolvedValue(true);
-        mockAuthService.revokeAllUserTokens.mockResolvedValue(undefined);
         mockBcrypt.compare.mockResolvedValue(false);
         mockBcrypt.hash.mockResolvedValue('hashed-password');
         mockJwt.sign.mockReturnValue('mock-admin-jwt-token');
         mockPrisma.user.findUnique.mockResolvedValue(null);
         mockPrisma.user.findFirst.mockResolvedValue(null);
+        mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
         mockPrisma.company.findUnique.mockResolvedValue(null);
         mockPrisma.adminUser.findUnique.mockResolvedValue(null);
         mockPrisma.refreshToken.findUnique.mockResolvedValue(null);
         mockPrisma.deviceSession.findMany.mockResolvedValue([]);
         mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
         mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+        mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
     });
 
     // ==========================================
@@ -486,7 +591,7 @@ describe('Auth Routes', () => {
         });
 
         it('should return 401 for wrong password', async () => {
-            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(false);
 
             const req = createMockReq({
@@ -564,6 +669,12 @@ describe('Auth Routes', () => {
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1' });
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({
+                user: {
+                    ...buildMockLoginSession().user,
+                    company: user.company,
+                },
+            }));
 
             const req = createMockReq({
                 method: 'POST',
@@ -607,7 +718,7 @@ describe('Auth Routes', () => {
             );
         });
 
-        it('should evict oldest device session when max devices exceeded', async () => {
+        it('delegates device-limit enforcement to the atomic login service', async () => {
             const user = buildMockDbUser({ role: 'TECHNICIAN' }); // maxDevices = 3
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
@@ -632,15 +743,11 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // The oldest session (ds-3) should have been evicted
-            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'rt-old-3', revokedAt: null }})
-            );
-            expect(mockPrisma.deviceSession.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'ds-3' },
-                    data: { isActive: false }})
+            expect(mockAuthService.generateLoginSession).toHaveBeenCalledWith(
+                'user-1',
+                'company-1',
+                'password123',
+                req,
             );
         });
 
@@ -662,8 +769,6 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // New device session created
-            expect(mockPrisma.deviceSession.create).toHaveBeenCalled();
             // Alert email sent
             expect(mockEmailService.sendNewDeviceAlert).toHaveBeenCalledWith(
                 'test@example.com',
@@ -674,9 +779,6 @@ describe('Auth Routes', () => {
         });
 
         it('should update existing device session on same device login', async () => {
-            const { isSameDevice } = await import('../utils/deviceParser');
-            (isSameDevice as any).mockReturnValue(true);
-
             const user = buildMockDbUser();
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
@@ -684,6 +786,9 @@ describe('Auth Routes', () => {
             const existingSession = { id: 'ds-1', userAgent: 'Chrome/120', isActive: true, lastActiveAt: new Date(), refreshTokenId: 'rt-1' };
             mockPrisma.deviceSession.findMany.mockResolvedValue([existingSession]);
             mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-new' });
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({
+                isNewDevice: false,
+            }));
 
             const req = createMockReq({
                 method: 'POST',
@@ -695,17 +800,34 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // Existing session updated (not created)
-            expect(mockPrisma.deviceSession.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'ds-1' },
-                    data: expect.objectContaining({ lastActiveAt: expect.any(Date) })})
-            );
             // No new device alert
             expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
+        });
 
-            // Restore
-            (isSameDevice as any).mockReturnValue(false);
+        it('returns the canonical device-limit contract without evicting a session', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockAuthService.generateLoginSession.mockRejectedValue(
+                new MockDeviceLimitReachedError(3),
+            );
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'NewBrowser/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'DEVICE_LIMIT_REACHED',
+                    message: 'Active device limit reached (3). Remove a device and try again.',
+                },
+            });
+            expect((res as any).cookie).not.toHaveBeenCalled();
         });
 
         it('should handle internal server error gracefully', async () => {
@@ -815,6 +937,29 @@ describe('Auth Routes', () => {
             );
         });
 
+        it('returns a retryable conflict without clearing cookies after concurrent rotation', async () => {
+            mockAuthService.refreshTokens.mockRejectedValue(
+                new MockRefreshAlreadyRotatedError(),
+            );
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { refresh_token: 'concurrently-rotated-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'REFRESH_ALREADY_ROTATED',
+                    message: 'Session was refreshed in another tab. Retry with the current cookie.',
+                },
+            });
+            expect((res as any).clearCookie).not.toHaveBeenCalled();
+        });
+
         it('should handle internal error in refresh', async () => {
             mockAuthService.refreshTokens.mockRejectedValue(new Error('DB error'));
 
@@ -880,6 +1025,66 @@ describe('Auth Routes', () => {
             expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
         });
 
+        it('verifies an access token before denylisting or selecting sockets', async () => {
+            mockJwt.verify.mockImplementation(() => {
+                throw new Error('invalid signature');
+            });
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'forged-far-future-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+        });
+
+        it('revokes a valid access token and disconnects its open sockets', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(mockAuthService.revokeAccessToken).toHaveBeenCalledWith('valid-access-token');
+            expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
+                'company-1',
+                ['user-1'],
+                'session-logged-out',
+            );
+        });
+
+        it('does not disconnect a tenant user when a shadow session logs out', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'target-user',
+                companyId: 'company-1',
+                type: 'impersonation',
+            });
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'shadow-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(mockAuthService.revokeAccessToken).toHaveBeenCalledWith('shadow-access-token');
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+        });
+
         it('should still return success even if revokeToken throws', async () => {
             mockAuthService.revokeToken.mockRejectedValue(new Error('DB error'));
 
@@ -904,6 +1109,9 @@ describe('Auth Routes', () => {
         const handler = getHandler('post', '/logout-all');
 
         it('should revoke all tokens for authenticated user', async () => {
+            const previousUpdatedAt = new Date('2026-07-14T00:00:00.000Z');
+            mockPrisma.user.findFirst.mockResolvedValue({ updatedAt: previousUpdatedAt });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
             const req = createMockReq({
                 method: 'POST',
                 user: createMockUser()});
@@ -914,12 +1122,28 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('all devices');
-            expect(mockAuthService.revokeAllUserTokens).toHaveBeenCalledWith('user-1');
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+                where: { id: 'user-1', updatedAt: previousUpdatedAt },
+                data: { updatedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: { userId: 'user-1', companyId: 'company-1', isActive: true },
+                data: { isActive: false },
+            });
+            expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
+                'company-1',
+                ['user-1'],
+                'all-sessions-logged-out',
+            );
             expect((res as any).clearCookie).toHaveBeenCalled();
         });
 
-        it('should return 500 if revokeAllUserTokens fails', async () => {
-            mockAuthService.revokeAllUserTokens.mockRejectedValue(new Error('DB error'));
+        it('should return 500 if the atomic logout transaction fails', async () => {
+            mockPrisma.$transaction.mockRejectedValueOnce(new Error('DB error'));
 
             const req = createMockReq({
                 method: 'POST',
@@ -930,163 +1154,6 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toContain('Failed to logout');
-        });
-    });
-
-    // ==========================================
-    // POST /admin/login
-    // ==========================================
-    describe('POST /admin/login', () => {
-        const handler = getHandler('post', '/admin/login');
-
-        it('should return 401 for non-existent email (even invalid format)', async () => {
-            // Validator middleware doesn't run in direct handler tests.
-            // The handler proceeds to DB lookup which finds nothing -> 401
-            mockPrisma.adminUser.findUnique.mockResolvedValue(null);
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'not-an-email', password: 'password123' }});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(401);
-            expect(res.body.error).toBe('Invalid credentials');
-        });
-
-        it('should return 403 when accessing admin login from non-admin domain in production', async () => {
-            const configModule = await import('../config');
-            const originalNodeEnv = configModule.config.nodeEnv;
-            (configModule.config as any).nodeEnv = 'production';
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' },
-                isAdminDomain: false});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(403);
-            expect(res.body.error).toContain('admin domain');
-
-            (configModule.config as any).nodeEnv = originalNodeEnv;
-        });
-
-        it('should return 401 for non-existent admin user', async () => {
-            mockPrisma.adminUser.findUnique.mockResolvedValue(null);
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' }});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(401);
-            expect(res.body.error).toBe('Invalid credentials');
-        });
-
-        it('should return 401 for inactive admin user', async () => {
-            mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: 'admin-1',
-                email: 'admin@test.com',
-                name: 'Admin',
-                role: 'SUPER_ADMIN',
-                passwordHash: 'hashed',
-                isActive: false});
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' }});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(401);
-            expect(res.body.error).toBe('Invalid credentials');
-        });
-
-        it('should return 401 for wrong admin password', async () => {
-            mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: 'admin-1',
-                email: 'admin@test.com',
-                name: 'Admin',
-                role: 'SUPER_ADMIN',
-                passwordHash: 'hashed',
-                isActive: true});
-            mockBcrypt.compare.mockResolvedValue(false);
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'wrongpassword' }});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(401);
-            expect(res.body.error).toBe('Invalid credentials');
-        });
-
-        it('should login admin successfully and return JWT token', async () => {
-            mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: 'admin-1',
-                email: 'admin@test.com',
-                name: 'Super Admin',
-                role: 'SUPER_ADMIN',
-                passwordHash: 'hashed',
-                isActive: true});
-            mockBcrypt.compare.mockResolvedValue(true);
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' },
-                ip: '10.0.0.1'});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.success).toBe(true);
-            expect(res.body.data.token).toBe('mock-admin-jwt-token');
-            expect(res.body.data.user.id).toBe('admin-1');
-            expect(res.body.data.user.type).toBe('admin');
-            // lastLoginAt should be updated
-            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'admin-1' },
-                    data: { lastLoginAt: expect.any(Date) }})
-            );
-            // Audit log created
-            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    data: expect.objectContaining({
-                        adminUserId: 'admin-1',
-                        action: 'ADMIN_LOGIN'})})
-            );
-            // JWT signed with correct payload
-            expect(mockJwt.sign).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    adminId: 'admin-1',
-                    type: 'admin'}),
-                'test-secret-key-at-least-16-chars',
-                { expiresIn: '12h' }
-            );
-        });
-
-        it('should handle internal error in admin login', async () => {
-            mockPrisma.adminUser.findUnique.mockRejectedValue(new Error('DB error'));
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' }});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Admin login failed');
         });
     });
 
@@ -1232,10 +1299,11 @@ describe('Auth Routes', () => {
                 rankId: null,
                 rank: null,
                 companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.000Z'),
                 company: { name: 'Test Corp', terminology: {}, status: 'active', plan: 'PROFESSIONAL', trialEndsAt: null },
                 facilityAssignments: [],
                 partAssignments: []};
-            mockPrisma.user.findUnique.mockResolvedValue(userProfile);
+            mockPrisma.user.findFirst.mockResolvedValue(userProfile);
 
             const req = createMockReq({
                 method: 'GET',
@@ -1249,7 +1317,7 @@ describe('Auth Routes', () => {
             expect(res.body.data.id).toBe('user-1');
             expect(res.body.data.email).toBe('test@example.com');
             expect(res.body.data.company.name).toBe('Test Corp');
-            expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
+            expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
                     select: expect.objectContaining({
@@ -1278,6 +1346,7 @@ describe('Auth Routes', () => {
                 rankId: 'rank-1',
                 rank: { id: 'rank-1', name: 'Tekniker', level: 2, canApprove: false },
                 companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.000Z'),
                 company: { name: 'Test Corp', terminology: {}, status: 'active', plan: 'PROFESSIONAL', trialEndsAt: null },
                 facilityAssignments: [
                     { facility: { id: 'f-1', name: 'Ship A', identifier: 'SH-001' } },
@@ -1285,7 +1354,7 @@ describe('Auth Routes', () => {
                 partAssignments: [
                     { part: { id: 'p-1', name: 'Engine' } },
                 ]};
-            mockPrisma.user.findUnique.mockResolvedValue(userProfile);
+            mockPrisma.user.findFirst.mockResolvedValue(userProfile);
 
             const req = createMockReq({
                 method: 'GET',
@@ -1300,7 +1369,7 @@ describe('Auth Routes', () => {
         });
 
         it('should handle internal error in /me', async () => {
-            mockPrisma.user.findUnique.mockRejectedValue(new Error('DB error'));
+            mockPrisma.user.findFirst.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 method: 'GET',
@@ -1348,6 +1417,103 @@ describe('Auth Routes', () => {
             expect(res.body.pagination.limit).toBe(10);
             expect(res.body.pagination.total).toBe(1);
             expect(res.body.pagination.pages).toBe(1);
+        });
+
+        it('hides inaccessible facility history and all nested metadata from non-admin users', async () => {
+            const historicalRecords = [
+                {
+                    id: 'mr-facility-a',
+                    workDescription: 'Secret Facility A maintenance',
+                    notes: 'Facility A confidential notes',
+                    facilityId: 'facility-a',
+                    part: {
+                        id: 'part-a',
+                        name: 'Facility A Part',
+                        system: {
+                            id: 'system-a',
+                            name: 'Facility A System',
+                            facility: { id: 'facility-a', name: 'Facility A' },
+                        },
+                    },
+                },
+                {
+                    id: 'mr-facility-b',
+                    workDescription: 'Visible Facility B maintenance',
+                    notes: 'Facility B notes',
+                    facilityId: 'facility-b',
+                    part: {
+                        id: 'part-b',
+                        name: 'Facility B Part',
+                        system: {
+                            id: 'system-b',
+                            name: 'Facility B System',
+                            facility: { id: 'facility-b', name: 'Facility B' },
+                        },
+                    },
+                },
+            ];
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'facility-b' },
+            ]);
+            mockPrisma.maintenanceRecord.findMany.mockImplementation(async (args: any) => {
+                const allowedFacilityIds = args.where.part.system.facilityId.in as string[];
+                return historicalRecords
+                    .filter((record) => allowedFacilityIds.includes(record.facilityId))
+                    .map(({ facilityId: _facilityId, ...record }) => record);
+            });
+            mockPrisma.maintenanceRecord.count.mockImplementation(async (args: any) => {
+                const allowedFacilityIds = args.where.part.system.facilityId.in as string[];
+                return historicalRecords.filter((record) => (
+                    allowedFacilityIds.includes(record.facilityId)
+                )).length;
+            });
+
+            const req = createMockReq({
+                method: 'GET',
+                query: {},
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            const recordsWhere = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0].where;
+            const countWhere = mockPrisma.maintenanceRecord.count.mock.calls[0][0].where;
+            expect(recordsWhere).toEqual({
+                companyId: 'company-1',
+                performedById: 'user-1',
+                part: {
+                    system: { facilityId: { in: ['facility-b'] } },
+                },
+            });
+            expect(countWhere).toBe(recordsWhere);
+            expect(res.body.pagination.total).toBe(1);
+            expect(res.body.data.map((record: any) => record.id)).toEqual(['mr-facility-b']);
+            expect(JSON.stringify(res.body.data)).not.toContain('Facility A');
+            expect(JSON.stringify(res.body.data)).not.toContain('confidential');
+        });
+
+        it('preserves tenant-wide maintenance history for ADMIN users', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([
+                { id: 'mr-facility-a' },
+                { id: 'mr-facility-b' },
+            ]);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(2);
+
+            const req = createMockReq({
+                method: 'GET',
+                query: {},
+                user: createMockUser({ role: 'ADMIN' as any }),
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            const recordsWhere = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0].where;
+            expect(recordsWhere).not.toHaveProperty('part');
+            expect(res.body.data).toHaveLength(2);
+            expect(res.body.pagination.total).toBe(2);
+            expect(mockPrisma.facilityAssignment.findMany).not.toHaveBeenCalled();
         });
 
         it('should filter maintenance records by status', async () => {
@@ -1478,7 +1644,7 @@ describe('Auth Routes', () => {
         });
 
         it('should return 401 for incorrect current password', async () => {
-            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(false);
 
             const req = createMockReq({
@@ -1494,7 +1660,7 @@ describe('Auth Routes', () => {
         });
 
         it('should change password successfully and revoke all tokens', async () => {
-            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(true);
             mockBcrypt.hash.mockResolvedValue('new-hashed-password');
 
@@ -1515,11 +1681,22 @@ describe('Auth Routes', () => {
                     where: { id: 'user-1' },
                     data: { passwordHash: 'new-hashed-password' }})
             );
-            expect(mockAuthService.revokeAllUserTokens).toHaveBeenCalledWith('user-1');
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: { userId: 'user-1', companyId: 'company-1', isActive: true },
+                data: { isActive: false },
+            });
+            expect(mockInvalidateUserCache).toHaveBeenCalledWith('user-1');
+            expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
+                'company-1', ['user-1'], 'password-changed',
+            );
         });
 
         it('should handle internal error in change-password', async () => {
-            mockPrisma.user.findUnique.mockRejectedValue(new Error('DB error'));
+            mockPrisma.user.findFirst.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 method: 'POST',
@@ -1573,8 +1750,9 @@ describe('Auth Routes', () => {
 
         it('should verify email and issue a setup token (P0-3: no password generated, no credential email)', async () => {
             const createdAt = new Date('2025-01-15T10:00:00Z');
-            const unverifiedUser = {
+            const unverifiedUser = buildMockDbUser({
                 id: 'user-new',
+                companyId: 'company-1',
                 email: 'newuser@example.com',
                 username: 'newuser',
                 name: 'New User',
@@ -1582,9 +1760,20 @@ describe('Auth Routes', () => {
                 emailVerificationToken: 'valid-verification-token-1234567890',
                 emailVerificationExpires: new Date(Date.now() + 3600000),
                 createdAt,
-                company: { name: 'Maritime Corp' },
-                invitedBy: { name: 'Admin User' }};
-            mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
+                status: 'PENDING',
+            });
+            const verifiedUser = {
+                ...unverifiedUser,
+                emailVerified: true,
+                emailVerificationToken: null,
+                emailVerificationExpires: null,
+                updatedAt: new Date(unverifiedUser.updatedAt.getTime() + 1),
+            };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce({ id: unverifiedUser.id, companyId: unverifiedUser.companyId })
+                .mockResolvedValueOnce(unverifiedUser)
+                .mockResolvedValueOnce(verifiedUser);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
             mockJwt.sign.mockReturnValue('setup-token-xyz');
 
             const req = createMockReq({
@@ -1604,16 +1793,31 @@ describe('Auth Routes', () => {
             expect(mockPasswordUtil.generateSecurePassword).not.toHaveBeenCalled();
             expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
             // User updated: emailVerified true, verification token cleared, NO passwordHash
-            expect(mockPrisma.user.update).toHaveBeenCalledWith(
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'user-new' },
+                    where: expect.objectContaining({
+                        id: 'user-new',
+                        emailVerificationToken: 'valid-verification-token-1234567890',
+                        updatedAt: unverifiedUser.updatedAt,
+                    }),
                     data: expect.objectContaining({
                         emailVerified: true,
                         emailVerificationToken: null,
                         emailVerificationExpires: null})})
             );
-            const updateArg = mockPrisma.user.update.mock.calls[0][0];
+            const updateArg = mockPrisma.user.updateMany.mock.calls[0][0];
             expect(updateArg.data.passwordHash).toBeUndefined();
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+            expect(mockJwt.sign).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    userId: 'user-new',
+                    companyId: 'company-1',
+                    scope: 'set-password',
+                    authzVersion: expect.any(String),
+                }),
+                expect.any(String),
+                { expiresIn: '30m' },
+            );
         });
 
         it('should handle internal error in verify-email', async () => {
@@ -1628,6 +1832,152 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Email verification failed');
+        });
+
+        it('rejects when the exact verification token changes after discovery', async () => {
+            const discovered = { id: 'user-race', companyId: 'company-1' };
+            const current = buildMockDbUser({
+                id: discovered.id,
+                companyId: discovered.companyId,
+                status: 'PENDING',
+                emailVerified: false,
+                emailVerificationToken: 'replacement-verification-token',
+                emailVerificationExpires: new Date(Date.now() + 60_000),
+            });
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(discovered)
+                .mockResolvedValueOnce(current);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { token: 'original-verification-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockJwt.sign).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('POST /set-password', () => {
+        const handler = getHandler('post', '/set-password');
+
+        it('reuses the canonical strong password policy', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'a-setup-token-long-enough-for-validation', password: 'alllowercase1' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_INPUT');
+            expect(mockJwt.verify).not.toHaveBeenCalled();
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+        });
+
+        it('rejects a setup challenge after the verified email changes', async () => {
+            const current = buildMockDbUser({
+                id: 'user-setup',
+                companyId: 'company-1',
+                email: 'new-address@example.com',
+                status: 'PENDING',
+                passwordHash: '',
+                emailVerified: true,
+                updatedAt: new Date('2026-07-14T00:00:00.002Z'),
+            });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: 'version-before-email-change',
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'stale-setup-token-after-email-change', password: 'StrongPassword1' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('SETUP_CHALLENGE_STALE');
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('rejects an older setup challenge after a newer verification generation', async () => {
+            const current = buildMockDbUser({
+                id: 'user-setup-generation',
+                companyId: 'company-1',
+                status: 'PENDING',
+                passwordHash: '',
+                emailVerified: true,
+                updatedAt: new Date('2026-07-14T00:00:00.003Z'),
+            });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: 'older-verification-generation',
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'older-setup-token-generation-value', password: 'StrongPassword1' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('SETUP_CHALLENGE_STALE');
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
+        it('sets a strong password only for the current verification generation', async () => {
+            const current = buildMockDbUser({
+                id: 'user-current-setup',
+                companyId: 'company-1',
+                status: 'PENDING',
+                passwordHash: '',
+                emailVerified: true,
+                updatedAt: new Date('2026-07-14T00:00:00.004Z'),
+            });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'current-setup-token-generation-value', password: 'StrongPassword1' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.user.update).toHaveBeenCalledWith({
+                where: { id: current.id },
+                data: { status: 'APPROVED', passwordHash: 'hashed-password' },
+            });
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalled();
         });
     });
 
@@ -1696,8 +2046,11 @@ describe('Auth Routes', () => {
                 id: 'user-1',
                 email: 'existing@example.com',
                 name: 'Existing User',
-                isActive: true};
+                isActive: true,
+                companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.123Z')};
             mockPrisma.user.findFirst.mockResolvedValue(existingUser);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 method: 'POST',
@@ -1709,12 +2062,17 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             // User updated with reset token
-            expect(mockPrisma.user.update).toHaveBeenCalledWith(
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'user-1' },
+                    where: {
+                        id: 'user-1',
+                        updatedAt: existingUser.updatedAt,
+                    },
                     data: expect.objectContaining({
                         passwordResetToken: expect.any(String),
-                        passwordResetExpires: expect.any(Date)})})
+                        passwordResetExpires: expect.any(Date),
+                        updatedAt: existingUser.updatedAt,
+                    })})
             );
             // Reset email sent
             expect(mockEmailService.sendPasswordResetEmail).toHaveBeenCalledWith(
@@ -1797,11 +2155,16 @@ describe('Auth Routes', () => {
         it('should reset password, revoke tokens, and deactivate device sessions', async () => {
             const userWithResetToken = {
                 id: 'user-1',
+                companyId: 'company-1',
                 email: 'test@example.com',
                 name: 'Test User',
+                isActive: true,
+                deletedAt: null,
                 passwordResetToken: 'valid-reset-token-that-is-long-enough',
                 passwordResetExpires: new Date(Date.now() + 3600000)};
-            mockPrisma.user.findFirst.mockResolvedValue(userWithResetToken);
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(userWithResetToken)
+                .mockResolvedValueOnce(userWithResetToken);
             mockBcrypt.hash.mockResolvedValue('new-hashed-password');
 
             const req = createMockReq({
@@ -1824,11 +2187,14 @@ describe('Auth Routes', () => {
                         passwordResetExpires: null})})
             );
             // All tokens revoked
-            expect(mockAuthService.revokeAllUserTokens).toHaveBeenCalledWith('user-1');
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
             // All device sessions deactivated
             expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { userId: 'user-1', isActive: true },
+                    where: { userId: 'user-1', companyId: 'company-1', isActive: true },
                     data: { isActive: false }})
             );
         });
@@ -1884,11 +2250,20 @@ describe('Auth Routes', () => {
                     id: 'company-1',
                     name: 'Maritime Corp',
                     isActive: true,
+                    status: 'active',
+                    subscriptionEndDate: null,
+                    trialEndsAt: null,
                     logoUrl: null,
                     terminology: { facility: 'Vessel', system: 'Equipment' }}});
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1' });
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({
+                user: {
+                    ...buildMockLoginSession().user,
+                    company: user.company,
+                },
+            }));
 
             const loginHandler = getHandler('post', '/login');
 
@@ -1952,37 +2327,11 @@ describe('Auth Routes', () => {
             );
         });
 
-        it('admin login should allow non-admin domain in development mode', async () => {
-            // Ensure we are in development mode (default)
-            mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: 'admin-1',
-                email: 'admin@test.com',
-                name: 'Admin',
-                role: 'SUPER_ADMIN',
-                passwordHash: 'hashed',
-                isActive: true});
-            mockBcrypt.compare.mockResolvedValue(true);
-
-            const adminLoginHandler = getHandler('post', '/admin/login');
-
-            const req = createMockReq({
-                method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' },
-                isAdminDomain: false, // Not admin domain, but dev mode
-            });
-            const res = buildRes();
-
-            await adminLoginHandler(req, res);
-
-            // Should succeed in development mode
-            expect(res.statusCode).toBe(200);
-            expect(res.body.success).toBe(true);
-        });
-
         it('verify-email succeeds when username is null (P0-3 setup-token flow)', async () => {
             const createdAt = new Date('2025-01-15T10:00:00Z');
-            const unverifiedUser = {
+            const unverifiedUser = buildMockDbUser({
                 id: 'user-nousername',
+                companyId: 'company-1',
                 email: 'nousername@example.com',
                 username: null,
                 name: 'No Username',
@@ -1990,9 +2339,20 @@ describe('Auth Routes', () => {
                 emailVerificationToken: 'long-enough-verification-token',
                 emailVerificationExpires: new Date(Date.now() + 3600000),
                 createdAt,
-                company: { name: 'Maritime Corp' },
-                invitedBy: null};
-            mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
+                status: 'PENDING',
+            });
+            const verifiedUser = {
+                ...unverifiedUser,
+                emailVerified: true,
+                emailVerificationToken: null,
+                emailVerificationExpires: null,
+                updatedAt: new Date(unverifiedUser.updatedAt.getTime() + 1),
+            };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce({ id: unverifiedUser.id, companyId: unverifiedUser.companyId })
+                .mockResolvedValueOnce(unverifiedUser)
+                .mockResolvedValueOnce(verifiedUser);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
             mockJwt.sign.mockReturnValue('setup-token-xyz');
 
             const verifyHandler = getHandler('post', '/verify-email');
@@ -2015,6 +2375,12 @@ describe('Auth Routes', () => {
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1' });
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({
+                user: {
+                    ...buildMockLoginSession().user,
+                    emailVerified: false,
+                },
+            }));
 
             const loginHandler = getHandler('post', '/login');
 

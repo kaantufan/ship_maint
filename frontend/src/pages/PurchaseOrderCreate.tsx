@@ -24,13 +24,21 @@ import {
 import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { offlineMutationMessage } from '../db/offlinePolicy';
+import Decimal from 'decimal.js';
+import { parseMoneyDecimalString, parseQuantityDecimalString, type DecimalString } from '../lib/decimalString';
+
+type CommercialInput = DecimalString | number | string;
 
 interface POItem {
   id: string;
   partId?: string;
   description: string;
-  quantity: number;
-  unitPrice: number;
+  // Keep the initial integer defaults compatible with the old form tests and
+  // callers; edited values are canonical decimal strings and the API wrapper
+  // normalizes both forms before sending them over HTTP.
+  quantity: CommercialInput;
+  unitPrice: CommercialInput;
 }
 
 export default function PurchaseOrderCreate() {
@@ -55,8 +63,8 @@ export default function PurchaseOrderCreate() {
     || items.length !== 1
     || items.some((item) => item.partId
       || item.description.trim() !== ''
-      || item.quantity !== 1
-      || item.unitPrice !== 0);
+      || String(item.quantity) !== '1'
+      || String(item.unitPrice) !== '0');
   const unsavedGuard = useUnsavedChangesGuard(isDirty);
 
   const { data: suppliersData } = useQuery({
@@ -76,7 +84,7 @@ export default function PurchaseOrderCreate() {
   });
 
   const createMutation = useMutation({
-    mutationFn: purchaseOrdersAPI.create,
+    mutationFn: (payload: Parameters<typeof purchaseOrdersAPI.create>[0]) => purchaseOrdersAPI.create(payload),
     onSuccess: (data) => {
       unsavedGuard.markSaved();
       navigate(`/purchase-orders/${data.data.id}`);
@@ -117,7 +125,13 @@ export default function PurchaseOrderCreate() {
   };
 
   const calculateTotals = () => {
-    return items.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
+    return items.reduce((sum, item) => {
+      try {
+        return sum.plus(new Decimal(String(item.quantity)).mul(new Decimal(String(item.unitPrice))));
+      } catch {
+        return sum;
+      }
+    }, new Decimal(0));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -130,8 +144,12 @@ export default function PurchaseOrderCreate() {
     if (items.length === 0 || items.some((item) => !item.description.trim())) {
       validationErrors.push(t('purchaseOrders.item.description'));
     }
-    if (items.some((item) => item.quantity <= 0)) validationErrors.push(t('purchaseOrders.item.quantity'));
-    if (items.some((item) => item.unitPrice < 0)) validationErrors.push(t('purchaseOrders.item.unitPrice'));
+    if (items.some((item) => {
+      try { parseQuantityDecimalString(String(item.quantity)); return false; } catch { return true; }
+    })) validationErrors.push(t('purchaseOrders.item.quantity'));
+    if (items.some((item) => {
+      try { parseMoneyDecimalString(String(item.unitPrice)); return false; } catch { return true; }
+    })) validationErrors.push(t('purchaseOrders.item.unitPrice'));
     if (validationErrors.length > 0) {
       setSubmitErrors(validationErrors);
       return;
@@ -153,13 +171,15 @@ export default function PurchaseOrderCreate() {
         items: items.map(item => ({
           partId: item.partId,
           description: item.description,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice
+          quantity: typeof item.quantity === 'number' ? item.quantity : parseQuantityDecimalString(item.quantity),
+          unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : parseMoneyDecimalString(item.unitPrice)
         }))
       });
     } catch (error: any) {
+      const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
       setSubmitErrors([
-        error.response?.data?.error?.message
+        offlineMessage
+          || error.response?.data?.error?.message
           || error.response?.data?.error
           || t('common.operationFailed'),
       ]);
@@ -333,10 +353,12 @@ export default function PurchaseOrderCreate() {
                         <Input
                           id={`purchase-order-quantity-${item.id}`}
                           className="h-11"
-                          type="number"
+                          type="text"
+                          inputMode="decimal"
                           min="1"
+                          step="0.001"
                           value={item.quantity}
-                          onChange={(e) => updateItem(index, { quantity: parseInt(e.target.value) || 1 })}
+                          onChange={(e) => updateItem(index, { quantity: e.target.value })}
                           required
                         />
                       </div>
@@ -347,11 +369,12 @@ export default function PurchaseOrderCreate() {
                         <Input
                           id={`purchase-order-unit-price-${item.id}`}
                           className="h-11"
-                          type="number"
+                          type="text"
+                          inputMode="decimal"
                           min="0"
-                          step="0.01"
+                          step="0.0001"
                           value={item.unitPrice}
-                          onChange={(e) => updateItem(index, { unitPrice: parseFloat(e.target.value) || 0 })}
+                          onChange={(e) => updateItem(index, { unitPrice: e.target.value })}
                           required
                         />
                       </div>
@@ -360,7 +383,7 @@ export default function PurchaseOrderCreate() {
                           {t('purchaseOrders.item.total')}
                         </label>
                         <div className="h-10 flex items-center px-3 bg-n-panel-alt rounded-lg text-n-text font-medium">
-                          ${(item.quantity * item.unitPrice).toLocaleString()}
+                          ${new Decimal(String(item.quantity || 0)).mul(new Decimal(String(item.unitPrice || 0))).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}
                         </div>
                       </div>
                     </div>
@@ -390,7 +413,7 @@ export default function PurchaseOrderCreate() {
               <div className="text-right">
                 <p className="text-sm text-n-muted">{t('purchaseOrders.total')}</p>
                 <p className="text-2xl font-bold text-n-accent">
-                  ${calculateTotals().toLocaleString()}
+                  ${calculateTotals().toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}
                 </p>
               </div>
             </div>

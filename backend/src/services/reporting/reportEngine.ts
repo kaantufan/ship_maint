@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import type { InventoryReaderScope } from '../facilityScopeService';
 
 export type ReportType = 'WO_SUMMARY' | 'MAINTENANCE_COST' | 'INVENTORY_STATUS' | 'SLA_PERFORMANCE' | 'EQUIPMENT_HEALTH';
 
@@ -22,6 +23,10 @@ export interface ReportResult {
   summary: Record<string, any>;
 }
 
+export interface ReportGenerationContext {
+  inventoryScope?: InventoryReaderScope;
+}
+
 const REPORT_TITLES: Record<ReportType, string> = {
   WO_SUMMARY: 'Work Order Summary Report',
   MAINTENANCE_COST: 'Maintenance Cost Report',
@@ -32,7 +37,11 @@ const REPORT_TITLES: Record<ReportType, string> = {
 
 // ─── Dispatcher ─────────────────────────────────────────────────────────
 
-export async function generateReport(type: ReportType, filters: ReportFilters): Promise<ReportResult> {
+export async function generateReport(
+  type: ReportType,
+  filters: ReportFilters,
+  context: ReportGenerationContext = {},
+): Promise<ReportResult> {
   logger.info('Generating report', { type, companyId: filters.companyId, facilityId: filters.facilityId });
 
   switch (type) {
@@ -41,7 +50,10 @@ export async function generateReport(type: ReportType, filters: ReportFilters): 
     case 'MAINTENANCE_COST':
       return generateMaintenanceCost(filters);
     case 'INVENTORY_STATUS':
-      return generateInventoryStatus(filters);
+      if (!context.inventoryScope || context.inventoryScope.companyId !== filters.companyId) {
+        throw new Error('Inventory reader scope is required');
+      }
+      return generateInventoryStatus(filters, context.inventoryScope);
     case 'SLA_PERFORMANCE':
       return generateSLAPerformance(filters);
     case 'EQUIPMENT_HEALTH':
@@ -225,35 +237,56 @@ async function generateMaintenanceCost(filters: ReportFilters): Promise<ReportRe
 
 // ─── Inventory Status ───────────────────────────────────────────────────
 
-async function generateInventoryStatus(filters: ReportFilters): Promise<ReportResult> {
+async function generateInventoryStatus(
+  filters: ReportFilters,
+  scope: InventoryReaderScope,
+): Promise<ReportResult> {
   const { companyId } = filters;
   const db = getTenantPrisma(companyId);
 
-  // Explicit schema exception: InventoryItem and StockMovement are tenant-wide
-  // and have no facilityId or facility relation. The reports route therefore
-  // restricts this report to admins. Do not invent a facility predicate here;
-  // it would communicate isolation that the underlying data model cannot honor.
+  if (scope.facilityIds?.length === 0) {
+    return makeResult(
+      'INVENTORY_STATUS',
+      filters,
+      { topConsumed: [], byCategory: [] },
+      { totalItems: 0, lowStockCount: 0, outOfStockCount: 0 },
+    );
+  }
+
+  const facilitySql = scope.facilityIds === null
+    ? Prisma.empty
+    : Prisma.sql`AND ii."facilityId" IN (${Prisma.join(scope.facilityIds)})`;
 
   const items = await db.inventoryItem.findMany({
-    where: { deletedAt: null },
+    where: {
+      deletedAt: null,
+      ...(scope.facilityIds === null ? {} : { facilityId: { in: scope.facilityIds } }),
+      facility: { deletedAt: null, isActive: true },
+    },
     select: { id: true, name: true, currentStock: true, minimumStock: true, unit: true },
   });
 
   const totalItems = items.length;
-  const lowStockCount = items.filter(i => i.currentStock > 0 && i.currentStock <= i.minimumStock).length;
-  const outOfStockCount = items.filter(i => i.currentStock <= 0).length;
+  const lowStockCount = items.filter(i => i.currentStock.greaterThan(0) && i.currentStock.lessThanOrEqualTo(i.minimumStock)).length;
+  const outOfStockCount = items.filter(i => i.currentStock.lessThanOrEqualTo(0)).length;
 
   // Top consumed (by stock movements of type OUT)
   const topConsumed: any[] = await db.$queryRaw(
     Prisma.sql`
       SELECT
         ii.name,
-        COALESCE(SUM(sm.quantity), 0)::int AS consumed,
-        ii."currentStock"::int AS remaining
+        COALESCE(SUM(sm.quantity), 0)::numeric AS consumed,
+        ii."currentStock"::numeric AS remaining
       FROM stock_movements sm
       JOIN inventory_items ii ON ii.id = sm."inventoryItemId"
+        AND ii."companyId" = sm."companyId"
+        AND ii."facilityId" = sm."facilityId"
+      JOIN facilities f ON f.id = sm."facilityId"
+        AND f."companyId" = sm."companyId"
       WHERE sm."companyId" = ${companyId} AND sm.type = 'OUT'
         AND ii."companyId" = ${companyId} AND ii."deletedAt" IS NULL
+        AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${facilitySql}
         ${filters.dateFrom ? Prisma.sql`AND sm."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
         ${filters.dateTo ? Prisma.sql`AND sm."createdAt" <= ${filters.dateTo}` : Prisma.empty}
       GROUP BY ii.id, ii.name, ii."currentStock"
@@ -265,12 +298,16 @@ async function generateInventoryStatus(filters: ReportFilters): Promise<ReportRe
   const byCategory: any[] = await db.$queryRaw(
     Prisma.sql`
       SELECT
-        unit AS category,
+        ii.unit AS category,
         COUNT(*)::int AS count,
-        COALESCE(SUM("currentStock"), 0)::int AS "totalValue"
-      FROM inventory_items
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-      GROUP BY unit ORDER BY count DESC
+        COALESCE(SUM(ii."currentStock"), 0)::numeric AS "totalValue"
+      FROM inventory_items ii
+      JOIN facilities f ON f.id = ii."facilityId"
+        AND f."companyId" = ii."companyId"
+      WHERE ii."companyId" = ${companyId} AND ii."deletedAt" IS NULL
+        AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${facilitySql}
+      GROUP BY ii.unit ORDER BY count DESC
     `
   );
 

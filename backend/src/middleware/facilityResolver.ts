@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { Sector } from '@prisma/client';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { isAdminRole } from '../config/rbac';
 
 // Extend Express Request to include facility context
@@ -13,6 +13,7 @@ declare global {
         sector: Sector;
         companyId: string;
         isActive: boolean;
+        slaEnabled: boolean;
       };
     }
   }
@@ -58,8 +59,10 @@ export async function facilityResolver(
       return;
     }
 
+    const db = getTenantPrisma(req.user.companyId);
+
     // Load facility with minimal fields
-    const facility = await prisma.facility.findFirst({
+    const facility = await db.facility.findFirst({
       where: {
         id: facilityId,
         companyId: req.user.companyId,
@@ -71,6 +74,7 @@ export async function facilityResolver(
         sector: true,
         companyId: true,
         isActive: true,
+        slaEnabled: true,
       },
     });
 
@@ -90,13 +94,8 @@ export async function facilityResolver(
 
     // Admin roles can access all facilities within their company
     if (!isAdminRole(req.user.role)) {
-      const assignment = await prisma.facilityAssignment.findUnique({
-        where: {
-          userId_facilityId: {
-            userId: req.user.id,
-            facilityId: facility.id,
-          },
-        },
+      const assignment = await db.facilityAssignment.findFirst({
+        where: { userId: req.user.id, facilityId: facility.id },
       });
 
       if (!assignment) {

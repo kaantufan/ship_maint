@@ -1,11 +1,13 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 // motion import removed — page transition disabled
 import { lazy, Suspense, useEffect } from 'react';
-import { useAuthStore, isAdmin, canManagePersonnel } from './store/authStore';
+import { useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
 import RequireFeature from './components/RequireFeature';
+import RequireCapability, { RequireNavigation } from './components/RequireCapability';
+import { CAPABILITY_KEYS } from './config/capabilityRegistry';
 
 // Eagerly loaded pages (auth entry points)
 import Login from './pages/Login';
@@ -18,6 +20,7 @@ const Facilities = lazy(() => import('./pages/Facilities'));
 const FacilityDetail = lazy(() => import('./pages/FacilityDetail'));
 const Maintenance = lazy(() => import('./pages/Maintenance'));
 const Personnel = lazy(() => import('./pages/Personnel'));
+const AccessManagement = lazy(() => import('./pages/AccessManagement'));
 const MyAccount = lazy(() => import('./pages/MyAccount'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const Suppliers = lazy(() => import('./pages/Suppliers'));
@@ -35,6 +38,7 @@ const FacilitySetup = lazy(() => import('./pages/FacilitySetup'));
 const EmailVerification = lazy(() => import('./pages/EmailVerification'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const DeviceReset = lazy(() => import('./pages/DeviceReset'));
 const DeviceManagement = lazy(() => import('./pages/DeviceManagement'));
 const ScanRedirect = lazy(() => import('./pages/ScanRedirect'));
 const Reports = lazy(() => import('./pages/Reports'));
@@ -46,6 +50,8 @@ const ComplianceDetail = lazy(() => import('./pages/ComplianceDetail'));
 const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
 const PurchaseOrderDetail = lazy(() => import('./pages/PurchaseOrderDetail'));
 const PurchaseOrderCreate = lazy(() => import('./pages/PurchaseOrderCreate'));
+const MaterialRequests = lazy(() => import('./pages/MaterialRequests'));
+const MaterialRequestDetail = lazy(() => import('./pages/MaterialRequestDetail'));
 // Faz 3 — Missing user-facing pages
 const SLAs = lazy(() => import('./pages/SLAs'));
 const Checklists = lazy(() => import('./pages/Checklists'));
@@ -58,6 +64,12 @@ const TenantList = lazy(() => import('./pages/admin/TenantList'));
 const TenantCreate = lazy(() => import('./pages/admin/TenantCreate'));
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
 const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
+const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity'));
+const AdminActivity = lazy(() => import('./pages/admin/AdminActivity'));
+const AdminUsage = lazy(() => import('./pages/admin/AdminUsage'));
+const AdminAiUsage = lazy(() => import('./pages/admin/AdminAiUsage'));
+const Support = lazy(() => import('./pages/Support'));
+const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
 
 // Host classification — used to split SPA into Tenant/Admin/Full surfaces.
 // - admin.<APP_DOMAIN>     → admin SPA only (god dashboard, tenant management)
@@ -105,40 +117,44 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+/**
+ * Local page state (draft comments, open dialogs, chat streams) is scoped to a
+ * single authorization snapshot. A principal/scope change therefore remounts
+ * the complete authenticated shell instead of letting privileged state survive
+ * behind freshly hidden controls.
+ */
+function SessionBoundLayout() {
+    const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
+    return <Layout key={sessionEpoch} />;
+}
+
+/**
+ * Keep both dashboard entry URLs behind the canonical dashboard capability.
+ * The root route is the primary entry point, while `/dashboard` remains a
+ * supported deep link; neither may bypass the same server-authoritative
+ * facility/actor snapshot used by the shell navigation.
+ */
+function DashboardRoute({ children }: { children: React.ReactNode }) {
+    return <RequireNavigation navigationId="dashboard">{children}</RequireNavigation>;
+}
+
 // Admin-only Route component
 function AdminRoute({ children }: { children: React.ReactNode }) {
-    const user = useAuthStore((state) => state.user);
+    return <RequireNavigation navigationId="settings">{children}</RequireNavigation>;
+}
 
-    if (!isAdmin(user)) {
-        return <Navigate to="/" replace />;
-    }
-
-    return <>{children}</>;
+/** Tenant account lifecycle is stricter than platform/admin UI: exact ADMIN only. */
+function TenantAccessRoute({ children }: { children: React.ReactNode }) {
+    return <RequireNavigation navigationId="access-management">{children}</RequireNavigation>;
 }
 
 // Personnel Manager Route — ADMIN / SUPER_ADMIN or rank with canManagePersonnel
 function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
-    const user = useAuthStore((state) => state.user);
-
-    if (!canManagePersonnel(user)) {
-        return <Navigate to="/" replace />;
-    }
-
-    return <>{children}</>;
-}
-
-function ViewerRoute({ children }: { children: React.ReactNode }) {
-    const user = useAuthStore((state) => state.user);
-    if (!user || user.role === 'REQUESTER') return <Navigate to="/" replace />;
-    return <>{children}</>;
+    return <RequireNavigation navigationId="personnel">{children}</RequireNavigation>;
 }
 
 function TechnicianRoute({ children }: { children: React.ReactNode }) {
-    const user = useAuthStore((state) => state.user);
-    if (!user || user.role === 'REQUESTER' || user.role === 'VIEWER') {
-        return <Navigate to="/purchase-orders" replace />;
-    }
-    return <>{children}</>;
+    return <RequireCapability navigationId="purchase-orders" capability={CAPABILITY_KEYS.PROCUREMENT_CREATE}>{children}</RequireCapability>;
 }
 
 function TenantRoutes() {
@@ -150,6 +166,7 @@ function TenantRoutes() {
             <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
+            <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
             <Route path="/onboarding" element={
                 <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
             } />
@@ -158,48 +175,54 @@ function TenantRoutes() {
                 path="/"
                 element={
                     <ProtectedRoute>
-                        <Layout />
+                        <SessionBoundLayout />
                     </ProtectedRoute>
                 }
             >
-                <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                <Route index element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
+                <Route path="dashboard" element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
                 <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
-                <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
-                <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
-                <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
-                <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
+                <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
+                <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
+                <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id/edit" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
-                <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
-                <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
-                <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
-                <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
+                <Route path="maintenance" element={<RequireNavigation navigationId="maintenance"><AnimatedPage><Maintenance /></AnimatedPage></RequireNavigation>} />
+                <Route path="inventory" element={<RequireNavigation navigationId="inventory"><AnimatedPage><Inventory /></AnimatedPage></RequireNavigation>} />
+                <Route path="suppliers" element={<RequireNavigation navigationId="suppliers"><AnimatedPage><Suppliers /></AnimatedPage></RequireNavigation>} />
+                <Route path="manuals" element={<RequireNavigation navigationId="manuals"><AnimatedPage><Manuals /></AnimatedPage></RequireNavigation>} />
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="access-management" element={<TenantAccessRoute><AnimatedPage><AccessManagement /></AnimatedPage></TenantAccessRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                 <Route path="scan/:entityType/:entityId" element={<AnimatedPage><ScanRedirect /></AnimatedPage>} />
-                <Route path="reports" element={<ViewerRoute><AnimatedPage><Reports /></AnimatedPage></ViewerRoute>} />
+                <Route path="reports" element={<RequireNavigation navigationId="reports"><AnimatedPage><Reports /></AnimatedPage></RequireNavigation>} />
                 <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
-                <Route path="purchase-orders" element={<ViewerRoute><AnimatedPage><PurchaseOrders /></AnimatedPage></ViewerRoute>} />
+                <Route path="purchase-orders" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrders /></AnimatedPage></RequireNavigation>} />
+                <Route path="material-requests" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequests /></AnimatedPage></RequireNavigation>} />
+                <Route path="material-requests/:id" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequestDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="purchase-orders/new" element={<TechnicianRoute><AnimatedPage><PurchaseOrderCreate /></AnimatedPage></TechnicianRoute>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
-                <Route path="purchase-orders/:id" element={<ViewerRoute><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></ViewerRoute>} />
+                <Route path="purchase-orders/:id" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></RequireNavigation>} />
                 {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
                 <Route path="sla" element={<Navigate to="/slas" replace />} />
-                <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
-                <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
+                {/* SLA status is readable by assigned managers; configuration
+                    affordances stay exact-ADMIN inside the page. */}
+                <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />
+                <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />
             </Route>
 
             {/* On tenant host, /admin/* falls through to 404 (sızıntı kapalı) */}
@@ -221,9 +244,14 @@ function AdminRoutes() {
             <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<UltraPremiumDashboard />} />
                 <Route path="analytics" element={<UltraPremiumDashboard />} />
+                <Route path="activity" element={<AdminActivity />} />
+                <Route path="usage" element={<AdminUsage />} />
+                <Route path="ai-usage" element={<AdminAiUsage />} />
+                <Route path="support" element={<AdminSupport />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
+                <Route path="security" element={<AdminSecurity />} />
                 <Route path="tenants/:id" element={<TenantDetail />} />
             </Route>
             <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
@@ -241,6 +269,7 @@ function FullRoutes() {
             <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
+            <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
             <Route path="/onboarding" element={
                 <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
             } />
@@ -249,56 +278,65 @@ function FullRoutes() {
                 path="/"
                 element={
                     <ProtectedRoute>
-                        <Layout />
+                        <SessionBoundLayout />
                     </ProtectedRoute>
                 }
             >
-                <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                <Route index element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
+                <Route path="dashboard" element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
                 <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
-                <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
-                <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
-                <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
-                <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
+                <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
+                <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
+                <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id/edit" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
-                <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
-                <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
-                <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
-                <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
+                <Route path="maintenance" element={<RequireNavigation navigationId="maintenance"><AnimatedPage><Maintenance /></AnimatedPage></RequireNavigation>} />
+                <Route path="inventory" element={<RequireNavigation navigationId="inventory"><AnimatedPage><Inventory /></AnimatedPage></RequireNavigation>} />
+                <Route path="suppliers" element={<RequireNavigation navigationId="suppliers"><AnimatedPage><Suppliers /></AnimatedPage></RequireNavigation>} />
+                <Route path="manuals" element={<RequireNavigation navigationId="manuals"><AnimatedPage><Manuals /></AnimatedPage></RequireNavigation>} />
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="access-management" element={<TenantAccessRoute><AnimatedPage><AccessManagement /></AnimatedPage></TenantAccessRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                 <Route path="scan/:entityType/:entityId" element={<AnimatedPage><ScanRedirect /></AnimatedPage>} />
-                <Route path="reports" element={<ViewerRoute><AnimatedPage><Reports /></AnimatedPage></ViewerRoute>} />
+                <Route path="reports" element={<RequireNavigation navigationId="reports"><AnimatedPage><Reports /></AnimatedPage></RequireNavigation>} />
                 <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
-                <Route path="purchase-orders" element={<ViewerRoute><AnimatedPage><PurchaseOrders /></AnimatedPage></ViewerRoute>} />
+                <Route path="purchase-orders" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrders /></AnimatedPage></RequireNavigation>} />
+                <Route path="material-requests" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequests /></AnimatedPage></RequireNavigation>} />
+                <Route path="material-requests/:id" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequestDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="purchase-orders/new" element={<TechnicianRoute><AnimatedPage><PurchaseOrderCreate /></AnimatedPage></TechnicianRoute>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
-                <Route path="purchase-orders/:id" element={<ViewerRoute><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></ViewerRoute>} />
+                <Route path="purchase-orders/:id" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="sla" element={<Navigate to="/slas" replace />} />
-                <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
-                <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />
+                <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />
             </Route>
 
             <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
             <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<UltraPremiumDashboard />} />
                 <Route path="analytics" element={<UltraPremiumDashboard />} />
+                <Route path="activity" element={<AdminActivity />} />
+                <Route path="usage" element={<AdminUsage />} />
+                <Route path="ai-usage" element={<AdminAiUsage />} />
+                <Route path="support" element={<AdminSupport />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
+                <Route path="security" element={<AdminSecurity />} />
                 <Route path="tenants/:id" element={<TenantDetail />} />
             </Route>
 

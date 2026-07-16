@@ -4,6 +4,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, assertWorkOrderAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import {
@@ -104,6 +105,27 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 { workOrderNumber: { contains: search as string, mode: 'insensitive' } },
                 { description: { contains: search as string, mode: 'insensitive' } }
             ];
+        }
+
+        // Managers may read across their assigned facilities, but never across
+        // a foreign or inactive facility selected by the client. The explicit
+        // selector is rejected before either list/count query to avoid leaking
+        // whether a work order exists there.
+        if (user.role === UserRole.MANAGER) {
+            const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+            if (facilityId && !accessibleFacilityIds?.includes(facilityId as string)) {
+                res.status(403).json({
+                    success: false,
+                    error: {
+                        code: 'FACILITY_ACCESS_DENIED',
+                        message: 'You do not have access to this facility',
+                    },
+                });
+                return;
+            }
+            if (!facilityId) {
+                whereClause.facilityId = { in: accessibleFacilityIds ?? [] };
+            }
         }
 
         // Personnel only see work orders assigned to them or in their facilities.
@@ -333,7 +355,18 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                         completedBy: { select: { id: true, name: true } }
                     }
                 },
-                documents: true,
+                documents: {
+                    select: {
+                        id: true,
+                        title: true,
+                        description: true,
+                        fileName: true,
+                        fileType: true,
+                        fileSize: true,
+                        category: true,
+                        createdAt: true,
+                    },
+                },
                 stockMovements: {
                     include: {
                         inventoryItem: { select: { id: true, name: true, unit: true } },
@@ -362,7 +395,17 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        res.json({ success: true, data: workOrder });
+        // Defense in depth for mocked/legacy Prisma projections: storage keys are
+        // internal identifiers and must never ride along in the work-order payload.
+        const safeDocuments = workOrder.documents.map((document: any) => {
+            const safeDocument = { ...document };
+            delete safeDocument.filePath;
+            return safeDocument;
+        });
+        res.json({
+            success: true,
+            data: { ...workOrder, documents: safeDocuments },
+        });
     } catch {
         res.status(500).json({ error: { code: 'WORK_ORDER_FETCH_FAILED', message: 'Failed to fetch work order' } });
     }

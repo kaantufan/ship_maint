@@ -36,7 +36,10 @@ describe('useCreateQueryModal', () => {
 
     it('opens from the deep link and removes only create=true on close', async () => {
         render(
-            <MemoryRouter initialEntries={['/maintenance?create=true&facility=facility-1']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter
+                initialEntries={['/maintenance?create=true&facility=facility-1']}
+                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+            >
                 <Harness onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>
         );
@@ -76,7 +79,10 @@ describe('useCreateQueryModal', () => {
 
     it('keeps regular button-driven opens independent from the URL', () => {
         render(
-            <MemoryRouter initialEntries={['/personnel']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter
+                initialEntries={['/personnel']}
+                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+            >
                 <Harness onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>
         );
@@ -94,7 +100,10 @@ describe('useCreateQueryModal', () => {
 
     it('does not honor create=true when creation is disabled', () => {
         render(
-            <MemoryRouter initialEntries={['/facilities?create=true']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter
+                initialEntries={['/facilities?create=true']}
+                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+            >
                 <Harness enabled={false} onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>
         );

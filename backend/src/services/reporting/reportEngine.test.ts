@@ -141,23 +141,67 @@ describe('report engine tenant and facility query contracts', () => {
     expect(queryText(rawQueries(db)[2])).toContain('WITH ordered_wo');
   });
 
-  it('keeps the documented inventory exception company-scoped without a fake facility predicate', async () => {
-    await generateReport('INVENTORY_STATUS', filters);
+  it('scopes every inventory reader to the selected active facility', async () => {
+    await generateReport('INVENTORY_STATUS', filters, {
+      inventoryScope: { companyId: 'company-1', facilityIds: ['facility-a'] },
+    });
 
     expect(db.inventoryItem.findMany).toHaveBeenCalledWith({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        facilityId: { in: ['facility-a'] },
+        facility: { deletedAt: null, isActive: true },
+      },
       select: { id: true, name: true, currentStock: true, minimumStock: true, unit: true },
     });
     expect(rawQueries(db)).toHaveLength(2);
     for (const query of rawQueries(db)) {
       expectTenantScope(query, 'company-1');
-      expect(queryText(query)).not.toContain('"facilityId"');
-      expect(query.values).not.toContain('facility-a');
+      expect(queryText(query)).toContain('JOIN facilities f');
+      expect(queryText(query)).toContain('f."deletedAt" IS NULL');
+      expect(queryText(query)).toContain('f."isActive" = true');
+      expectFacilityScope(query, 'facility-a');
     }
     const topConsumed = rawQueries(db)[0];
     expect(queryText(topConsumed)).toContain('ii."companyId" =');
     expect(queryText(topConsumed)).toContain('ii."deletedAt" IS NULL');
     expect(topConsumed.values.filter((value) => value === 'company-1')).toHaveLength(2);
+  });
+
+  it('returns an empty inventory report without touching inventory tables when the actor has no assignments', async () => {
+    const result = await generateReport('INVENTORY_STATUS', { companyId: 'company-1' }, {
+      inventoryScope: { companyId: 'company-1', facilityIds: [] },
+    });
+
+    expect(db.inventoryItem.findMany).not.toHaveBeenCalled();
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+    expect(result.summary).toEqual({ totalItems: 0, lowStockCount: 0, outOfStockCount: 0 });
+    expect(result.data).toEqual({ topConsumed: [], byCategory: [] });
+  });
+
+  it('fails closed when inventory generation is called without actor-derived scope', async () => {
+    await expect(generateReport('INVENTORY_STATUS', { companyId: 'company-1' }))
+      .rejects.toThrow('Inventory reader scope is required');
+    expect(db.inventoryItem.findMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps an administrator no-selector report inside active mapped tenant facilities', async () => {
+    await generateReport('INVENTORY_STATUS', { companyId: 'company-1' }, {
+      inventoryScope: { companyId: 'company-1', facilityIds: null },
+    });
+
+    expect(db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        deletedAt: null,
+        facility: { deletedAt: null, isActive: true },
+      },
+    }));
+    for (const query of rawQueries(db)) {
+      expect(queryText(query)).toContain('JOIN facilities f');
+      expect(queryText(query)).toContain('f."deletedAt" IS NULL');
+      expect(queryText(query)).toContain('f."isActive" = true');
+      expect(queryText(query)).not.toContain(' IN (');
+    }
   });
 
   it.each<ReportType>([

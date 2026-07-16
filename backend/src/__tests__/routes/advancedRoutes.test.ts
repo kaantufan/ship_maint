@@ -140,13 +140,22 @@ vi.mock('express-validator', () => {
         query: vi.fn(() => makeChain())};
 });
 
-vi.mock('@prisma/client', () => ({
-    UserRole: {
-        ADMIN: 'ADMIN',
-        TECHNICIAN: 'TECHNICIAN'},
-    NotificationType: {
-        RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',
-        RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE'}}));
+vi.mock('@prisma/client', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@prisma/client')>();
+    return {
+        ...actual,
+        UserRole: {
+            ...actual.UserRole,
+            ADMIN: 'ADMIN',
+            TECHNICIAN: 'TECHNICIAN',
+        },
+        NotificationType: {
+            ...actual.NotificationType,
+            RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',
+            RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE',
+        },
+    };
+});
 
 vi.mock('../../services/planService', () => ({
     planService: {
@@ -1583,11 +1592,13 @@ describe('BOM Routes', () => {
         const handler = getRouteHandler(bomRouter, 'get', '/:partId/bom');
 
         it('returns BOM entries for a part', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1', name: 'Engine' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine', system: { facilityId: 'facility-1' },
+            });
             const bomEntries = [
                 {
-                    id: 'bom-1', partId: 'p-1', inventoryItemId: 'inv-1', quantity: 2,
-                    inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }},
+                    id: 'bom-1', partId: 'p-1', inventoryItemId: 'inv-1', quantity: '2',
+                    inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: '10', minimumStock: '5' }},
             ];
             mockPrisma.billOfMaterial.findMany.mockResolvedValue(bomEntries);
 
@@ -1616,7 +1627,7 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 500 on database error', async () => {
@@ -1631,25 +1642,53 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch BOM');
+            expect(res.body.error).toEqual({
+                code: 'BOM_LIST_FAILED',
+                message: 'Failed to fetch BOM',
+            });
         });
     });
 
     describe('POST /:partId/bom', () => {
         const handler = getRouteHandler(bomRouter, 'post', '/:partId/bom');
 
+        it('returns the standard error contract when validation fails', async () => {
+            const details = [{ type: 'field', path: 'quantity', msg: 'Invalid value' }];
+            vi.mocked(validationResult).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => details,
+            } as any);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { partId: 'p-1' },
+                body: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: { code: 'VALIDATION_ERROR', message: 'Validation failed' },
+                details,
+            });
+        });
+
         it('creates a BOM entry successfully', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1', name: 'Engine' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1', name: 'Filter' });
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue(null); // no duplicate
             mockPrisma.billOfMaterial.create.mockResolvedValue({
-                id: 'bom-new', partId: 'p-1', inventoryItemId: 'inv-1', quantity: 3,
-                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }});
+                id: 'bom-new', partId: 'p-1', inventoryItemId: 'inv-1', quantity: '3',
+                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: '10', minimumStock: '5' }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                body: { inventoryItemId: 'inv-1', quantity: 3 },
+                body: { inventoryItemId: 'inv-1', quantity: '3' },
                 query: {}});
             const res = createMockRes();
 
@@ -1657,7 +1696,7 @@ describe('BOM Routes', () => {
 
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.quantity).toBe(3);
+            expect(res.body.data.quantity).toBe('3');
         });
 
         it('returns 404 when part not found', async () => {
@@ -1666,53 +1705,65 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'nonexistent' },
-                body: { inventoryItemId: 'inv-1', quantity: 1 },
+                body: { inventoryItemId: 'inv-1', quantity: '1' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 404 when inventory item not found', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                body: { inventoryItemId: 'nonexistent', quantity: 1 },
+                body: { inventoryItemId: 'nonexistent', quantity: '1' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
+            expect(res.body.error).toEqual({
+                code: 'INVENTORY_ITEM_NOT_FOUND',
+                message: 'Inventory item not found',
+            });
         });
 
         it('returns 409 when BOM entry already exists for the item', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1' });
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-existing' });
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                body: { inventoryItemId: 'inv-1', quantity: 1 },
+                body: { inventoryItemId: 'inv-1', quantity: '1' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toContain('already in the BOM');
+            expect(res.body.error).toEqual({
+                code: 'BOM_ENTRY_EXISTS',
+                message: 'This inventory item is already in the BOM for this part',
+            });
         });
 
         it('returns 500 on database error', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1' });
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue(null);
             mockPrisma.billOfMaterial.create.mockRejectedValue(new Error('DB error'));
@@ -1720,37 +1771,66 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                body: { inventoryItemId: 'inv-1', quantity: 1 },
+                body: { inventoryItemId: 'inv-1', quantity: '1' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create BOM entry');
+            expect(res.body.error).toEqual({
+                code: 'BOM_CREATE_FAILED',
+                message: 'Failed to create BOM entry',
+            });
         });
     });
 
     describe('PUT /:partId/bom/:bomId', () => {
         const handler = getRouteHandler(bomRouter, 'put', '/:partId/bom/:bomId');
 
+        it('returns the standard error contract when validation fails', async () => {
+            const details = [{ type: 'field', path: 'quantity', msg: 'Invalid value' }];
+            vi.mocked(validationResult).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => details,
+            } as any);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { partId: 'p-1', bomId: 'bom-1' },
+                body: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: { code: 'VALIDATION_ERROR', message: 'Validation failed' },
+                details,
+            });
+        });
+
         it('updates a BOM entry quantity', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1', partId: 'p-1' });
-            mockPrisma.billOfMaterial.update.mockResolvedValue({
-                id: 'bom-1', quantity: 5, notes: 'Updated',
-                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }});
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({
+                id: 'bom-1', quantity: '5', notes: 'Updated',
+                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: '10', minimumStock: '5' }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'bom-1' },
-                body: { quantity: 5, notes: 'Updated' },
+                body: { quantity: '5', notes: 'Updated' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
-            expect(res.body.data.quantity).toBe(5);
+            expect(res.body.data.quantity).toBe('5');
         });
 
         it('returns 404 when BOM entry not found', async () => {
@@ -1759,31 +1839,39 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'nonexistent' },
-                body: { quantity: 2 },
+                body: { quantity: '2' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('BOM entry not found');
+            expect(res.body.error).toEqual({
+                code: 'BOM_ENTRY_NOT_FOUND',
+                message: 'BOM entry not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1' });
-            mockPrisma.billOfMaterial.update.mockRejectedValue(new Error('DB error'));
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.updateMany.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'bom-1' },
-                body: { quantity: 2 },
+                body: { quantity: '2' },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update BOM entry');
+            expect(res.body.error).toEqual({
+                code: 'BOM_UPDATE_FAILED',
+                message: 'Failed to update BOM entry',
+            });
         });
     });
 
@@ -1791,8 +1879,10 @@ describe('BOM Routes', () => {
         const handler = getRouteHandler(bomRouter, 'delete', '/:partId/bom/:bomId');
 
         it('deletes a BOM entry', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1', partId: 'p-1' });
-            mockPrisma.billOfMaterial.delete.mockResolvedValue({});
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.deleteMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1818,12 +1908,17 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('BOM entry not found');
+            expect(res.body.error).toEqual({
+                code: 'BOM_ENTRY_NOT_FOUND',
+                message: 'BOM entry not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1' });
-            mockPrisma.billOfMaterial.delete.mockRejectedValue(new Error('DB error'));
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.deleteMany.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1834,7 +1929,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete BOM entry');
+            expect(res.body.error).toEqual({
+                code: 'BOM_DELETE_FAILED',
+                message: 'Failed to delete BOM entry',
+            });
         });
     });
 });
@@ -1880,7 +1978,25 @@ describe('Running Hours Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
+        });
+
+        it('does not return a part outside the actor active facility scope', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+            mockPrisma.part.findFirst.mockImplementation(({ where }: any) =>
+                Promise.resolve(where?.system ? null : { id: 'p-foreign' }));
+
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                params: { partId: 'p-foreign' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 500 on database error', async () => {
@@ -1895,7 +2011,10 @@ describe('Running Hours Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch running hours logs');
+            expect(res.body.error).toEqual({
+                code: 'RUNNING_HOURS_HISTORY_FAILED',
+                message: 'Failed to fetch running hours logs',
+            });
         });
     });
 
@@ -1915,7 +2034,7 @@ describe('Running Hours Routes', () => {
                 id: 'rh-new', reading: 1100, partId: 'p-1',
                 recordedBy: { id: 'u-1', name: 'John' }};
             mockPrisma.runningHoursLog.create.mockResolvedValue(logResult);
-            mockPrisma.part.update.mockResolvedValue({});
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1931,6 +2050,38 @@ describe('Running Hours Routes', () => {
             expect(res.body.data.reading).toBe(1100);
         });
 
+        it('authorizes by active facility rather than PartAssignment', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'f-1' }]);
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine',
+                runningHoursEnabled: true,
+                currentRunningHours: 1000,
+                nextMaintenanceHours: null,
+                warningHoursBefore: 50,
+                assignments: [],
+                system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } },
+            });
+            mockPrisma.runningHoursLog.create.mockResolvedValue({ id: 'rh-new', reading: 1100 });
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 1 });
+
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                params: { partId: 'p-1' },
+                body: { reading: 1100 },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(mockPrisma.part.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    system: expect.objectContaining({ facilityId: { in: ['f-1'] } }),
+                }),
+            }));
+        });
+
         it('returns 404 when part not found', async () => {
             mockPrisma.part.findFirst.mockResolvedValue(null);
 
@@ -1944,7 +2095,7 @@ describe('Running Hours Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 400 when running hours not enabled', async () => {
@@ -1963,7 +2114,10 @@ describe('Running Hours Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('Running hours tracking is not enabled');
+            expect(res.body.error).toEqual({
+                code: 'RUNNING_HOURS_DISABLED',
+                message: 'Running hours tracking is not enabled for this part',
+            });
         });
 
         it('returns 400 when reading is less than current hours', async () => {
@@ -1984,7 +2138,43 @@ describe('Running Hours Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('cannot be less than current running hours');
+            expect(res.body.error).toEqual({
+                code: 'RUNNING_HOURS_READING_INVALID',
+                message: 'Reading (500) cannot be less than current running hours (1000)',
+            });
+        });
+
+        it('returns a conflict when the counter advances between the snapshot and compare-and-set', async () => {
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine',
+                runningHoursEnabled: true,
+                currentRunningHours: 1000,
+                nextMaintenanceHours: null,
+                warningHoursBefore: 50,
+                assignments: [],
+                system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } },
+            });
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 0 });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { partId: 'p-1' },
+                body: { reading: 1100 },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'RUNNING_HOURS_CONFLICT',
+                message: 'The running-hours counter changed; refresh the part and retry',
+            });
+            expect(mockPrisma.part.updateMany).toHaveBeenCalledWith({
+                where: { id: 'p-1', currentRunningHours: { lte: 1100 } },
+                data: { currentRunningHours: 1100 },
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -2005,7 +2195,10 @@ describe('Running Hours Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to record running hours');
+            expect(res.body.error).toEqual({
+                code: 'RUNNING_HOURS_WRITE_FAILED',
+                message: 'Failed to record running hours',
+            });
         });
     });
 });

@@ -14,6 +14,7 @@ import { ClassSocietySelect } from '../components/certificates/ClassSocietySelec
 import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { offlineMutationMessage } from '../db/offlinePolicy';
 
 interface CertificateFormData {
   name: string;
@@ -117,7 +118,7 @@ export default function CertificateCreate() {
     if (!isEditMode && facilities.length > 0 && !facilityId) {
       const preferredFacility = currentFacility?.id
         || (user as any)?.primaryFacilityId
-        || localStorage.getItem('preferredFacility');
+        || null;
       const defaultFacility = preferredFacility && facilities.find((f: any) => f.id === preferredFacility)
         ? preferredFacility
         : facilities[0]?.id;
@@ -164,7 +165,8 @@ export default function CertificateCreate() {
       unsavedGuard.markSaved();
       navigate('/certificates');
     } catch (error: any) {
-      const message = error.response?.data?.error?.message
+      const message = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue))
+        || error.response?.data?.error?.message
         || error.response?.data?.error
         || (isEditMode ? i18t('certificates.updateFailed') : i18t('certificates.createFailed'));
       setSubmitErrors([message]);

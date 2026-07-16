@@ -11,6 +11,18 @@ const queryState = vi.hoisted(() => ({
     overdue: undefined as any,
     activity: undefined as any,
     recentActions: undefined as any,
+    procurement: undefined as any,
+    procurementKeys: [] as unknown[][],
+}));
+
+const featureSnapshot = vi.hoisted(() => ({
+    features: { SLA: false } as Record<string, boolean>,
+    capabilities: { 'sla.configure': false } as Record<string, boolean>,
+    slaEnabled: false,
+    hasAuthoritativeSnapshot: false,
+}));
+const capabilitySnapshot = vi.hoisted(() => ({
+    canApprove: false,
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -18,7 +30,9 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     return {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-            data: queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
+            data: queryKey[0] === 'procurement-inbox-count'
+                ? (queryState.procurementKeys.push([...queryKey]), queryState.procurement)
+                : queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
             isLoading: false,
         }),
     };
@@ -32,6 +46,12 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facilities: 'Facilities' }) }));
+vi.mock('../hooks/useFacilityFeatures', () => ({
+    useFacilityFeatures: () => featureSnapshot,
+}));
+vi.mock('../hooks/useCapabilities', () => ({
+    useCapabilities: () => ({ can: (key: string) => key === 'procurement.approve' && capabilitySnapshot.canApprove }),
+}));
 vi.mock('../lib/dateLocale', () => ({ getDateLocale: () => undefined }));
 vi.mock('../config/dashboardWidgetRegistry', () => ({ getWidgetsForSector: () => [] }));
 
@@ -87,11 +107,11 @@ function LocationProbe() {
     return <output data-testid="location">{location.pathname}{location.search}</output>;
 }
 
-function renderPage(user: User, sector: Sector = 'MANUFACTURING') {
+function renderPage(user: User, sector: Sector = 'MANUFACTURING', slaEnabled = false) {
     useAuthStore.setState({ user, isAuthenticated: true });
     useFacilityStore.setState({
         currentFacilityId: 'facility-1',
-        currentFacility: { id: 'facility-1', name: 'North Plant', sector },
+        currentFacility: { id: 'facility-1', name: 'North Plant', sector, slaEnabled },
     });
     return render(
         <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -120,6 +140,13 @@ describe('Dashboard exception-first IA and role gates', () => {
             { id: 'approved', status: 'APPROVED' },
         ] };
         queryState.recentActions = { data: [] };
+        queryState.procurement = { data: { count: 0 } };
+        queryState.procurementKeys = [];
+        featureSnapshot.features = { SLA: false };
+        featureSnapshot.capabilities = { 'sla.configure': false };
+        featureSnapshot.slaEnabled = false;
+        featureSnapshot.hasAuthoritativeSnapshot = false;
+        capabilitySnapshot.canApprove = false;
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
         useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
     });
@@ -159,7 +186,10 @@ describe('Dashboard exception-first IA and role gates', () => {
 
     it('renders unmeasured telecom KPIs as neutral instead of inventing a zero', () => {
         queryState.stats = { data: {} };
-        renderPage(makeUser('VIEWER'), 'TELECOMMUNICATIONS');
+        featureSnapshot.features = { SLA: true };
+        featureSnapshot.slaEnabled = true;
+        featureSnapshot.hasAuthoritativeSnapshot = true;
+        renderPage(makeUser('VIEWER'), 'TELECOMMUNICATIONS', true);
 
         const critical = screen.getByTestId('stat-dashboard.slaBreachRisk');
         expect(within(critical).getByText('—')).toBeInTheDocument();
@@ -167,5 +197,56 @@ describe('Dashboard exception-first IA and role gates', () => {
         const health = screen.getByTestId('stat-dashboard.networkUptime');
         expect(within(health).getByText('—')).toBeInTheDocument();
         expect(health).toHaveAttribute('data-icon-color', 'default');
+    });
+
+    it.each(['loading', 'error', 'stale', 'inactive'] as const)(
+        'fails closed for the telecom SLA KPI when the server snapshot is %s',
+        (snapshotState) => {
+            // Deliberately leave the persisted display metadata enabled. It is
+            // not an authorization or disclosure source for dashboard KPIs.
+            featureSnapshot.features = { SLA: true };
+            featureSnapshot.slaEnabled = true;
+            featureSnapshot.hasAuthoritativeSnapshot = false;
+
+            renderPage(makeUser('VIEWER'), 'TELECOMMUNICATIONS', true);
+
+            expect(screen.queryByTestId('stat-dashboard.slaBreachRisk')).not.toBeInTheDocument();
+            expect(screen.getByTestId('stat-dashboard.criticalAlerts')).toBeInTheDocument();
+            expect(snapshotState).toBeDefined();
+        },
+    );
+
+    it('fails closed when the server remotely disables SLA despite stale enabled metadata', () => {
+        featureSnapshot.features = { SLA: false };
+        featureSnapshot.slaEnabled = false;
+        featureSnapshot.hasAuthoritativeSnapshot = true;
+
+        renderPage(makeUser('VIEWER'), 'TELECOMMUNICATIONS', true);
+
+        expect(screen.queryByTestId('stat-dashboard.slaBreachRisk')).not.toBeInTheDocument();
+        expect(screen.getByTestId('stat-dashboard.criticalAlerts')).toBeInTheDocument();
+    });
+
+    it('uses the authoritative enabled snapshot for ADMIN even when persisted metadata is disabled', () => {
+        queryState.stats = { data: { slaBreachRisk: 3 } };
+        featureSnapshot.features = { SLA: true };
+        featureSnapshot.slaEnabled = true;
+        featureSnapshot.hasAuthoritativeSnapshot = true;
+
+        renderPage(makeUser('ADMIN'), 'TELECOMMUNICATIONS', false);
+
+        const critical = screen.getByTestId('stat-dashboard.slaBreachRisk');
+        expect(within(critical).getByText('3')).toBeInTheDocument();
+        expect(screen.queryByTestId('stat-dashboard.criticalAlerts')).not.toBeInTheDocument();
+    });
+
+    it('shows the facility-scoped procurement approval queue only to approvers', () => {
+        queryState.procurement = { data: { count: 3 } };
+        capabilitySnapshot.canApprove = true;
+        renderPage({ ...makeUser('MANAGER'), authzEpoch: 'epoch-a' });
+
+        expect(screen.getByRole('link', { name: /3 · procurement\.openRequest/ })).toHaveAttribute('href', '/material-requests?view=pending-approvals');
+        expect(screen.getByText('dashboard.procurementApprovalHint')).toBeInTheDocument();
+        expect(queryState.procurementKeys).toContainEqual(['procurement-inbox-count', 'facility-1', 'user-MANAGER', 'epoch-a']);
     });
 });

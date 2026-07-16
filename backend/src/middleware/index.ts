@@ -1,4 +1,4 @@
-export { authenticate, authenticateAdmin, authorize, checkFacilityAccess, checkPartAccess, hasPermission, canManagePersonnelMiddleware } from './auth';
+export { authenticate, authenticateAdmin, requireAdminStepUp, authorize, checkFacilityAccess, checkPartAccess, hasPermission, canManagePersonnelMiddleware } from './auth';
 export { errorHandler, notFoundHandler } from './errorHandler';
 export { errorTracker, trackError } from './errorTracker';
 export { resolveTenant } from './tenantResolver';
@@ -7,5 +7,8 @@ export { checkUserLimit, checkFacilityLimit, checkFeature, PLAN_LIMITS } from '.
 export { sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './sanitize';
 export { requireRole } from './requireRole';
 export { checkFacilityFeature } from './checkFacilityFeature';
+export { checkFacilityModule } from './checkFacilityModule';
 export { facilityResolver } from './facilityResolver';
+export { requireAdminPermission, requireAdminStepUp as requireFreshAdminStepUp, requireNonRecoveryAdminSession } from './adminAuthorization';
+export { usageMeteringMiddleware } from './usageMetering';
 export * from './validators';

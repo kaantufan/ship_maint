@@ -14,8 +14,8 @@ export interface VectorSearchOptions {
   queryEmbedding: number[];
   /** Company ID for tenant isolation */
   companyId: string;
-  /** Optional facility ID for facility-level filtering */
-  facilityId?: string;
+  /** Required facility ID for deny-by-default facility isolation */
+  facilityId: string;
   /** Maximum number of results to return (default: 10) */
   limit?: number;
   /** Minimum similarity threshold 0-1 (default: 0.7) */
@@ -27,10 +27,27 @@ export interface VectorSearchOptions {
 export interface VectorSearchResult {
   id: string;
   documentId: string | null;
+  /** Stable source identity (doc:<id> or manual:<...>) after CP4-E. */
+  sourceKey?: string | null;
   chunkIndex: number;
   content: string;
   similarity: number;
   metadata: Record<string, unknown> | null;
+}
+
+/** Never search a caller-selected inactive/deleted facility. */
+async function assertActiveFacility(
+  prisma: PrismaClient,
+  companyId: string,
+  facilityId: string,
+): Promise<void> {
+  const facility = await prisma.facility.findFirst({
+    where: { id: facilityId, companyId, isActive: true, deletedAt: null },
+    select: { id: true },
+  });
+  if (!facility) {
+    throw new Error('facilityId must identify an active facility in the current tenant');
+  }
 }
 
 /**
@@ -102,6 +119,11 @@ export async function searchSimilarDocuments(
   if (!companyId) {
     throw new Error('companyId is required for tenant isolation');
   }
+  if (!facilityId) {
+    throw new Error('facilityId is required for facility isolation');
+  }
+
+  await assertActiveFacility(prisma, companyId, facilityId);
 
   const vectorString = toPgVector(queryEmbedding);
   
@@ -119,12 +141,9 @@ export async function searchSimilarDocuments(
   const params: (string | number | string[])[] = [companyId, vectorString, distanceThreshold];
   let paramIndex = 4;
   
-  // Add facility filter if provided
-  if (facilityId) {
-    whereClause += ` AND ("facilityId" = $${paramIndex} OR "facilityId" IS NULL)`;
-    params.push(facilityId);
-    paramIndex++;
-  }
+  whereClause += ` AND "facilityId" = $${paramIndex}`;
+  params.push(facilityId);
+  paramIndex++;
   
   // Add document type filter if provided
   if (documentTypes && documentTypes.length > 0) {
@@ -137,6 +156,7 @@ export async function searchSimilarDocuments(
     SELECT 
       id,
       "documentId",
+      "sourceKey",
       "chunkIndex",
       content,
       metadata,
@@ -153,6 +173,7 @@ export async function searchSimilarDocuments(
     Array<{
       id: string;
       documentId: string | null;
+      sourceKey?: string | null;
       chunkIndex: number;
       content: string;
       metadata: unknown;
@@ -163,6 +184,7 @@ export async function searchSimilarDocuments(
   return results.map(row => ({
     id: row.id,
     documentId: row.documentId,
+    sourceKey: row.sourceKey,
     chunkIndex: row.chunkIndex,
     content: row.content,
     similarity: Number(row.similarity),
@@ -191,6 +213,15 @@ export async function hybridSearch(
 
   validateVectorDimensions(queryEmbedding);
 
+  if (!companyId) {
+    throw new Error('companyId is required for tenant isolation');
+  }
+  if (!facilityId) {
+    throw new Error('facilityId is required for facility isolation');
+  }
+
+  await assertActiveFacility(prisma, companyId, facilityId);
+
   if (!textQuery) {
     return searchSimilarDocuments(prisma, options);
   }
@@ -207,16 +238,15 @@ export async function hybridSearch(
   const params: (string | number | string)[] = [companyId, vectorString, distanceThreshold];
   let paramIndex = 4;
   
-  if (facilityId) {
-    whereClause += ` AND ("facilityId" = $${paramIndex} OR "facilityId" IS NULL)`;
-    params.push(facilityId);
-    paramIndex++;
-  }
+  whereClause += ` AND "facilityId" = $${paramIndex}`;
+  params.push(facilityId);
+  paramIndex++;
 
   const query = `
     SELECT 
       id,
       "documentId",
+      "sourceKey",
       "chunkIndex",
       content,
       metadata,
@@ -236,6 +266,7 @@ export async function hybridSearch(
     Array<{
       id: string;
       documentId: string | null;
+      sourceKey?: string | null;
       chunkIndex: number;
       content: string;
       metadata: unknown;
@@ -246,6 +277,7 @@ export async function hybridSearch(
   return results.map(row => ({
     id: row.id,
     documentId: row.documentId,
+    sourceKey: row.sourceKey,
     chunkIndex: row.chunkIndex,
     content: row.content,
     similarity: Number(row.similarity),
@@ -297,11 +329,18 @@ export async function getNearestNeighbors(
 
   const { embedding, companyId, facilityId } = reference[0];
 
+  if (!facilityId) {
+    throw new Error(`Document embedding has no facility scope: ${documentEmbeddingId}`);
+  }
+
+  await assertActiveFacility(prisma, companyId, facilityId);
+
   // Find similar documents excluding the reference itself
   const query = `
     SELECT 
       id,
       "documentId",
+      "sourceKey",
       "chunkIndex",
       content,
       metadata,
@@ -311,19 +350,20 @@ export async function getNearestNeighbors(
       "companyId" = $2
       AND id != $3
       AND embedding IS NOT NULL
-      ${facilityId ? `AND ("facilityId" = $4 OR "facilityId" IS NULL)` : ''}
+      AND "facilityId" = $4
     ORDER BY embedding <=> $1::vector ASC
-    LIMIT $${facilityId ? 5 : 4}
+    LIMIT $5
   `;
 
   const params: (string | number)[] = [embedding, companyId, documentEmbeddingId];
-  if (facilityId) params.push(facilityId);
+  params.push(facilityId);
   params.push(limit);
 
   const results = await prisma.$queryRawUnsafe<
     Array<{
       id: string;
       documentId: string | null;
+      sourceKey?: string | null;
       chunkIndex: number;
       content: string;
       metadata: unknown;
@@ -334,6 +374,7 @@ export async function getNearestNeighbors(
   return results.map(row => ({
     id: row.id,
     documentId: row.documentId,
+    sourceKey: row.sourceKey,
     chunkIndex: row.chunkIndex,
     content: row.content,
     similarity: Number(row.similarity),

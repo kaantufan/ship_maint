@@ -11,7 +11,7 @@ const MODELS = [
     'workOrder', 'workOrderChecklist', 'notification',
     'refreshToken', 'adminUser', 'rank', 'supplier',
     'facilityAssignment', 'partAssignment', 'tenantDomain',
-    'auditLog', 'document', 'facilityType', 'maintenanceType',
+    'auditLog', 'activityLog', 'document', 'facilityType', 'maintenanceType',
     'certificate',
 ] as const;
 

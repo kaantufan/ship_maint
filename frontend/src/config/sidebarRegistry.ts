@@ -3,8 +3,9 @@
  *
  * Plan ref: NERYTH_V71_SECTOR_TERMINOLOGY_MATRIX.md §3
  *
- * Her sidebar item'i hangi sektörlerde görünür ve hangi sektörlerde "pinned"
- * (üst sıra) olduğunu burada tanımlar. Layout.tsx bu registry'yi okur.
+ * Sidebar presentation lives here; route capabilities and sector visibility
+ * are projected from capabilityRegistry so desktop cannot drift from mobile
+ * or the command palette.
  */
 
 import {
@@ -21,15 +22,26 @@ import {
     Truck,
     ChartBar as BarChart3,
     Users,
+    Shield,
     GearSix as Settings,
 } from '@phosphor-icons/react';
 import type { Sector } from '../store/facilityStore';
 import {
-    canManagePersonnel,
-    isRoleAtLeast,
     type User,
     type UserRole,
 } from '../store/authStore';
+import {
+    hasCapability,
+    isNavigationItemVisibleForSector,
+    projectNavigationItem,
+    type CapabilityKey,
+    type CapabilityMap,
+    type NavigationItemDef,
+} from './capabilityRegistry';
+
+// Kept as a compatibility export for presentation consumers.  The scope is
+// owned by capabilityRegistry; no sidebar/mobile/palette copy may diverge.
+export { FLEET_SECTORS } from './capabilityRegistry';
 
 export type SidebarGroup =
     | 'OPERATIONS'      // Ana operasyon: Panel, İş Emirleri, Bakım, SLA, Kontrol Listeleri
@@ -46,73 +58,67 @@ export interface SidebarItemDef {
     labelSource:
         | { type: 'term'; key: 'dashboard' | 'workOrders' | 'maintenance' | 'fleet' | 'facilities' | 'inventory' | 'suppliers' | 'manuals' | 'certificates' | 'personnel' | 'settings' }
         | { type: 'i18n'; key: string; fallback: string };
-    /** Görünür olduğu sektörler. 'ALL' = her sektörde göster. */
-    visibleFor: Sector[] | 'ALL';
     /** Bu sektörlerde üste alınır (pinned) — sıralamada öne çekilir */
     pinnedFor?: Sector[];
     group: SidebarGroup;
-    /** Sektörel gizleme için kullanılır */
-    requiresFleet?: boolean;
     /** Route/API contract ile aynı minimum rol. */
     minimumRole?: UserRole;
+    /** Server-authoritative capability contract used by every navigation surface. */
+    capability: CapabilityKey;
+    /** Projected canonical sector gate; never authored in sidebar metadata. */
+    sectorScope?: NavigationItemDef['sectorScope'];
+    /** Facility context required before the item may be shown. */
+    facilityContext: 'none' | 'optional' | 'required';
     /** PersonnelManagerRoute ile aynı dinamik rank yetkisi. */
     requiresPersonnelManagement?: boolean;
+    /** Canonical tenant account administration; never inherited by ranks/SUPER_ADMIN. */
+    requiresTenantAdmin?: boolean;
+    /** Facility-scoped opt-in module; hidden unless explicitly enabled. */
+    requiresSlaModule?: boolean;
     dataTour?: string;
 }
 
-const ALL = 'ALL' as const;
+/**
+ * Presentation metadata intentionally omits route/security fields. Those
+ * fields are projected from capabilityRegistry below so a sidebar item cannot
+ * silently drift from the mobile, palette, or direct-route contract.
+ */
+type SidebarItemPresentationDef = Omit<SidebarItemDef, 'href' | 'capability' | 'facilityContext' | 'sectorScope'> & {
+    id: string;
+};
 
-// v7.3 B10: exported so CommandPalette can mirror the same sector gating
-export const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
-const FLEET: Sector[] = FLEET_SECTORS;
-const NON_FLEET: Sector[] = [
-    'DEFAULT', 'MANUFACTURING', 'FACILITY_MANAGEMENT',
-    'ENERGY', 'TELECOMMUNICATIONS', 'AGRICULTURE',
-    'CONSTRUCTION', 'WATER_WASTEWATER',
-];
-
-export const SIDEBAR_ITEMS: SidebarItemDef[] = [
+const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     // OPERATIONS
     {
         id: 'dashboard',
-        href: '/',
         icon: LayoutDashboard,
         labelSource: { type: 'term', key: 'dashboard' },
-        visibleFor: ALL,
         group: 'OPERATIONS',
     },
     {
         id: 'work-orders',
-        href: '/work-orders',
         icon: ListChecks,
         labelSource: { type: 'term', key: 'workOrders' },
-        visibleFor: ALL,
         group: 'OPERATIONS',
     },
     {
         id: 'maintenance',
-        href: '/maintenance',
         icon: ClipboardList,
         labelSource: { type: 'term', key: 'maintenance' },
-        visibleFor: ALL,
         group: 'OPERATIONS',
     },
     {
         id: 'sla',
-        href: '/slas',
         icon: Clock,
         labelSource: { type: 'i18n', key: 'sla.title', fallback: 'SLA' },
-        visibleFor: ALL,
         pinnedFor: ['TELECOMMUNICATIONS'],
         group: 'OPERATIONS',
-        requiresPersonnelManagement: true,
+        requiresSlaModule: true,
     },
     {
         id: 'checklists',
-        href: '/checklists',
         icon: ClipboardCheck,
         labelSource: { type: 'i18n', key: 'checklists.title', fallback: 'Checklists' },
-        visibleFor: ALL,
         group: 'OPERATIONS',
         requiresPersonnelManagement: true,
     },
@@ -120,84 +126,72 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
     // ASSETS — Filo (sadece fleet sektörleri)
     {
         id: 'fleet',
-        href: '/fleet',
         icon: Ship,
         labelSource: { type: 'term', key: 'fleet' },
-        visibleFor: FLEET,
-        pinnedFor: FLEET,
+        pinnedFor: ['MARITIME', 'AVIATION', 'TRANSPORTATION'],
         group: 'ASSETS',
-        requiresFleet: true,
     },
-    // ASSETS — Tesisler (fleet sektörlerinde gizli, çünkü Filo ana liste)
+    // ASSETS — Tesisler.  Facilities is a tenant-level entry point and is
+    // intentionally available in every sector; the canonical registry owns
+    // any future sector gate.
     {
         id: 'facilities',
-        href: '/facilities',
         icon: Building2,
         labelSource: { type: 'term', key: 'facilities' },
-        visibleFor: NON_FLEET,
         group: 'ASSETS',
         dataTour: 'facilities-nav',
     },
     {
         id: 'inventory',
-        href: '/inventory',
         icon: Package,
         labelSource: { type: 'term', key: 'inventory' },
-        visibleFor: ALL,
         group: 'ASSETS',
     },
     {
         id: 'suppliers',
-        href: '/suppliers',
         icon: Truck,
         labelSource: { type: 'term', key: 'suppliers' },
-        visibleFor: ALL,
         group: 'ASSETS',
     },
     {
         id: 'purchase-orders',
-        href: '/purchase-orders',
         icon: ClipboardList,
         labelSource: { type: 'i18n', key: 'purchaseOrders.title', fallback: 'Purchase Orders' },
-        visibleFor: ALL,
         group: 'ASSETS',
         minimumRole: 'VIEWER',
+    },
+    {
+        id: 'material-requests',
+        icon: Package,
+        labelSource: { type: 'i18n', key: 'purchaseOrders.materialRequests', fallback: 'Material Requests' },
+        group: 'ASSETS',
     },
 
     // REFERENCE
     {
         id: 'manuals',
-        href: '/manuals',
         icon: BookOpen,
         labelSource: { type: 'term', key: 'manuals' },
-        visibleFor: ALL,
         group: 'REFERENCE',
     },
     {
         id: 'certificates',
-        href: '/certificates',
         icon: FileText,
         labelSource: { type: 'term', key: 'certificates' },
-        // Sertifikalar sadece sertifika ağırlıklı sektörlerde (regülasyon)
-        visibleFor: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
         pinnedFor: ['MARITIME', 'AVIATION'],
         group: 'REFERENCE',
     },
     {
         id: 'surveys',
-        href: '/surveys',
         icon: ClipboardCheck,
         labelSource: { type: 'i18n', key: 'nav.surveys', fallback: 'Surveys' },
-        visibleFor: ['MARITIME'],
         pinnedFor: ['MARITIME'],
         group: 'REFERENCE',
     },
     {
         id: 'compliance',
-        href: '/compliance',
         icon: FileText,
         labelSource: { type: 'i18n', key: 'compliance.title', fallback: 'Compliance' },
-        visibleFor: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
         pinnedFor: ['ENERGY', 'WATER_WASTEWATER'],
         group: 'REFERENCE',
     },
@@ -205,10 +199,8 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
     // INSIGHTS
     {
         id: 'reports',
-        href: '/reports',
         icon: BarChart3,
         labelSource: { type: 'i18n', key: 'reports.title', fallback: 'Reports' },
-        visibleFor: ALL,
         group: 'INSIGHTS',
         minimumRole: 'VIEWER',
     },
@@ -216,21 +208,57 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
     // MANAGEMENT
     {
         id: 'personnel',
-        href: '/personnel',
         icon: Users,
         labelSource: { type: 'term', key: 'personnel' },
-        visibleFor: ALL,
         group: 'MANAGEMENT',
     },
     {
+        id: 'access-management',
+        icon: Shield,
+        labelSource: { type: 'i18n', key: 'accessManagement.title', fallback: 'Access Management' },
+        group: 'MANAGEMENT',
+        requiresTenantAdmin: true,
+    },
+    {
         id: 'settings',
-        href: '/settings',
         icon: Settings,
         labelSource: { type: 'term', key: 'settings' },
-        visibleFor: ALL,
         group: 'MANAGEMENT',
     },
 ];
+
+/**
+ * Explicit projection layer: sidebar metadata owns presentation and sector
+ * grouping, while route/security fields come from capabilityRegistry. This
+ * makes a href or capability drift fail at module load instead of silently
+ * creating a second authorization contract.
+ */
+export const SIDEBAR_ITEMS: SidebarItemDef[] = SIDEBAR_ITEM_METADATA.map((item) => (
+    projectNavigationItem(item)
+));
+
+/**
+ * Structural/sector-only view used by registry snapshot tests and design
+ * tooling. Production navigation must use getSidebarItemsForSector with an
+ * actor capability snapshot; an omitted snapshot intentionally yields no
+ * user-facing items.
+ */
+export function getSidebarDefinitionsForSector(
+    sector: Sector | undefined,
+    group: SidebarGroup,
+): SidebarItemDef[] {
+    const items = SIDEBAR_ITEMS.filter((it) => {
+        if (it.group !== group) return false;
+        return isNavigationItemVisibleForSector(it, sector);
+    });
+    const pinned: SidebarItemDef[] = [];
+    const rest: SidebarItemDef[] = [];
+    for (const it of items) {
+        if (sector && it.pinnedFor?.includes(sector)) pinned.push(it);
+        else rest.push(it);
+    }
+    return [...pinned, ...rest];
+}
 
 /**
  * Belirli bir sektör için item set'ini filter + sıralama uygular.
@@ -239,19 +267,18 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
 export function getSidebarItemsForSector(
     sector: Sector | undefined,
     group: SidebarGroup,
-    user?: User | null,
+    _user: User | null | undefined,
+    modules?: { slaEnabled?: boolean; facilityId?: string | null; capabilities: CapabilityMap },
 ): SidebarItemDef[] {
+    if (!modules?.capabilities) return [];
     const items = SIDEBAR_ITEMS.filter((it) => {
         if (it.group !== group) return false;
-        // Callers that render user-facing navigation pass the authenticated
-        // user. Keeping user optional preserves sector-only inventory tooling.
-        if (user !== undefined) {
-            if (it.minimumRole && !isRoleAtLeast(user, it.minimumRole)) return false;
-            if (it.requiresPersonnelManagement && !canManagePersonnel(user)) return false;
+        if (!hasCapability(modules.capabilities, it.capability)) return false;
+        if (it.facilityContext === 'required' && !modules.facilityId) {
+            return false;
         }
-        if (it.visibleFor === 'ALL') return true;
-        if (!sector) return it.visibleFor.includes('DEFAULT');
-        return it.visibleFor.includes(sector);
+        if (it.requiresSlaModule && modules.slaEnabled !== true) return false;
+        return isNavigationItemVisibleForSector(it, sector);
     });
 
     // Pinned'ları üste al

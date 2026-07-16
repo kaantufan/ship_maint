@@ -205,6 +205,33 @@ describe('Admin Analytics Service', () => {
             expect(data.avgCompletionTime).toBeNull();
         });
     });
+
+    describe('getActivityLogs support redaction', () => {
+        it('removes user email, raw IP, metadata, and free-form description for support admins', async () => {
+            mockPrisma.activityLog.findMany.mockResolvedValueOnce([{
+                id: 'activity-1',
+                action: 'WORK_ORDER_VIEWED',
+                entityType: 'WORK_ORDER',
+                entityId: 'work-1',
+                description: 'User email user@example.com viewed work order',
+                metadata: { email: 'user@example.com', secret: 'should-not-leak' },
+                ipAddress: '203.0.113.10',
+                createdAt: new Date('2026-07-15T10:00:00.000Z'),
+                user: { id: 'user-1', name: 'Sensitive Name', email: 'user@example.com' },
+                company: { id: 'company-1', name: 'Company' },
+            }]);
+            mockPrisma.activityLog.count.mockResolvedValueOnce(1);
+
+            const result = await analyticsService.getActivityLogs(10, undefined, undefined, undefined, undefined, { supportSafe: true });
+
+            expect(result.logs[0]).toEqual(expect.objectContaining({
+                description: 'Activity recorded',
+                metadata: null,
+                ipAddress: null,
+                user: { id: 'user-1', name: 'User', email: '' },
+            }));
+        });
+    });
 });
 
 describe('Admin Analytics Routes - Handler Tests', () => {

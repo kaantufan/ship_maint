@@ -11,7 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useFacilityStore } from '../store/facilityStore';
+import { isSelectableFacility, useFacilityStore, type FacilityInfo } from '../store/facilityStore';
 import { useAuthStore, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { cn } from '../lib/utils';
@@ -33,11 +33,16 @@ export default function MyFacilities() {
     queryFn: () => facilitiesAPI.getAll(),
   });
 
-  const handleSelect = (facility: any) => {
+  const handleSelect = (facility: FacilityInfo) => {
+    if (!isSelectableFacility(facility)) return;
     setCurrentFacility({
       id: facility.id,
       name: facility.name,
       sector: facility.sector ?? 'DEFAULT',
+      slaEnabled: facility.slaEnabled === true,
+      isActive: facility.isActive,
+      isDeleted: facility.isDeleted,
+      deletedAt: facility.deletedAt,
     });
     navigate('/');
   };
@@ -67,7 +72,7 @@ export default function MyFacilities() {
     );
   }
 
-  const facilities = data?.data || [];
+  const facilities = ((data?.data || []) as FacilityInfo[]).filter(isSelectableFacility);
 
   if (facilities.length === 0) {
     return (

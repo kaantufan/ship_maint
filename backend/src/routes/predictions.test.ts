@@ -1,3 +1,4 @@
+import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -5,13 +6,15 @@ const mocks = vi.hoisted(() => {
     workOrder: { groupBy: vi.fn() },
     part: { findMany: vi.fn() },
     user: { findMany: vi.fn() },
+    inventoryItem: { findFirst: vi.fn() },
+    facilityAssignment: { findMany: vi.fn() },
+    facility: { findFirst: vi.fn() },
   };
 
   return {
     db,
     authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
     facilityResolver: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
-    requireRole: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
     getAccessiblePartFacilityId: vi.fn(),
     assertWorkOrderAccess: vi.fn(),
     predictFailure: vi.fn(),
@@ -29,8 +32,6 @@ vi.mock('../middleware', () => ({
   authenticate: mocks.authenticate,
   facilityResolver: mocks.facilityResolver,
 }));
-
-vi.mock('../middleware/requireRole', () => ({ requireRole: mocks.requireRole }));
 
 vi.mock('../middleware/facilityAccess', () => ({
   getAccessiblePartFacilityId: mocks.getAccessiblePartFacilityId,
@@ -50,7 +51,11 @@ vi.mock('../config/cache', () => ({
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mocks.db) }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 
-import router, { requirePredictionFacility } from './predictions';
+import router, {
+  requirePredictionFacility,
+  validatePredictionFacilitySelector,
+} from './predictions';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 function getHandler(method: string, path: string): Function {
   const layer = (router as any).stack.find((candidate: any) =>
@@ -58,6 +63,14 @@ function getHandler(method: string, path: string): Function {
   );
   if (!layer) throw new Error(`Missing ${method.toUpperCase()} ${path}`);
   return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function getRouteStack(method: string, path: string): Function[] {
+  const layer = (router as any).stack.find((candidate: any) =>
+    candidate.route?.path === path && candidate.route?.methods[method]
+  );
+  if (!layer) throw new Error(`Missing ${method.toUpperCase()} ${path}`);
+  return layer.route.stack.map((entry: any) => entry.handle);
 }
 
 function request(overrides: Record<string, unknown> = {}): any {
@@ -100,6 +113,9 @@ describe('prediction route facility isolation', () => {
     mocks.db.workOrder.groupBy.mockResolvedValue([]);
     mocks.db.part.findMany.mockResolvedValue([]);
     mocks.db.user.findMany.mockResolvedValue([]);
+    mocks.db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-a', facilityId: 'facility-a' });
+    mocks.db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+    mocks.db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
   });
 
   it('registers authenticate then facilityResolver at router scope', () => {
@@ -107,6 +123,58 @@ describe('prediction route facility isolation', () => {
     expect(handles).toContain(mocks.authenticate);
     expect(handles).toContain(mocks.facilityResolver);
     expect(handles.indexOf(mocks.authenticate)).toBeLessThan(handles.indexOf(mocks.facilityResolver));
+    expect(handles.indexOf(validatePredictionFacilitySelector))
+      .toBeLessThan(handles.indexOf(mocks.facilityResolver));
+  });
+
+  it.each([
+    [['facility-a']],
+    [{ nested: 'facility-a' }],
+    ['   '],
+  ])('rejects a structured or blank query selector before facility/database/cache access', (facilityId) => {
+    const req = request({ query: { facilityId } });
+    const res = response();
+    const next = vi.fn();
+
+    validatePredictionFacilitySelector(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({
+      error: {
+        code: 'INVALID_FACILITY_SELECTOR',
+        message: 'facilityId must be a non-empty scalar string',
+      },
+    });
+    expect(mocks.facilityResolver).not.toHaveBeenCalled();
+    expect(mocks.db.facility.findFirst).not.toHaveBeenCalled();
+    expect(mocks.db.inventoryItem.findFirst).not.toHaveBeenCalled();
+    expect(mocks.cacheGet).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, true],
+    [UserRole.ADMIN, true],
+    [UserRole.MANAGER, true],
+    [UserRole.TECHNICIAN, true],
+    [UserRole.VIEWER, true],
+    [UserRole.REQUESTER, false],
+  ])('locks parts-demand minimum role for %s', (role, allowed) => {
+    const roleMiddleware = getRouteStack('get', '/parts-demand/:inventoryItemId')[0];
+    const req = request({ user: { id: 'user-a', companyId: 'company-a', role } });
+    const res = response();
+    const next = vi.fn();
+
+    roleMiddleware(req, res, next);
+
+    if (allowed) {
+      expect(next).toHaveBeenCalledOnce();
+      expect(res.statusCode).toBe(200);
+    } else {
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(403);
+      expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+    }
   });
 
   it('rejects requests without an authorized facility using the error contract', () => {
@@ -175,6 +243,116 @@ describe('prediction route facility isolation', () => {
       expect.anything(),
       86400
     );
+  });
+
+  it('authorizes an inventory item before reading or writing the parts-demand cache', async () => {
+    mocks.cacheGet.mockReturnValue({ cached: true });
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const req = request({ params: { inventoryItemId: 'item-a' } });
+    const res = response();
+
+    await handler(req, res);
+
+    expect(mocks.db.inventoryItem.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'item-a',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        deletedAt: null,
+        facility: { deletedAt: null, isActive: true },
+      },
+      select: { id: true, facilityId: true },
+    });
+    expect(mocks.db.inventoryItem.findFirst.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.cacheGet.mock.invocationCallOrder[0]);
+    expect(mocks.predictPartsDemand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, false],
+    [UserRole.ADMIN, false],
+    [UserRole.MANAGER, true],
+    [UserRole.TECHNICIAN, true],
+    [UserRole.VIEWER, true],
+  ])('re-authorizes current facility scope before cache hits for %s', async (
+    role,
+    expectsAssignmentLookup,
+  ) => {
+    mocks.cacheGet.mockReturnValue({ cached: true });
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const req = request({
+      user: { id: 'user-a', companyId: 'company-a', role },
+      params: { inventoryItemId: 'item-a' },
+    });
+    const res = response();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mocks.cacheGet).toHaveBeenCalledOnce();
+    expect(mocks.db.facilityAssignment.findMany)
+      .toHaveBeenCalledTimes(expectsAssignmentLookup ? 1 : 0);
+    expect(mocks.db.facility.findFirst)
+      .toHaveBeenCalledTimes(expectsAssignmentLookup ? 0 : 1);
+    expect(mocks.predictPartsDemand).not.toHaveBeenCalled();
+  });
+
+  it('returns the same 404 for foreign, quarantined, deleted, inactive, or cross-facility inventory items', async () => {
+    mocks.db.inventoryItem.findFirst.mockResolvedValue(null);
+    mocks.cacheGet.mockReturnValue({ leaked: true });
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const res = response();
+
+    await handler(request({ params: { inventoryItemId: 'hidden-item' } }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+    });
+    expect(mocks.cacheGet).not.toHaveBeenCalled();
+    expect(mocks.predictPartsDemand).not.toHaveBeenCalled();
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
+  });
+
+  it('normalizes a post-authorization assignment revocation to the same inventory 404', async () => {
+    mocks.predictPartsDemand.mockRejectedValue(
+      new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'revoked'),
+    );
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const res = response();
+
+    await handler(request({ params: { inventoryItemId: 'item-a' } }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+    });
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.VIEWER,
+  ])('rechecks current %s assignment before a pre-seeded cache hit', async (role) => {
+    mocks.db.facilityAssignment.findMany.mockResolvedValue([]);
+    mocks.cacheGet.mockReturnValue({ leaked: 'cached demand' });
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const res = response();
+
+    await handler(request({
+      user: { id: 'user-a', companyId: 'company-a', role },
+      params: { inventoryItemId: 'item-a' },
+    }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+    });
+    expect(mocks.db.inventoryItem.findFirst).not.toHaveBeenCalled();
+    expect(mocks.cacheGet).not.toHaveBeenCalled();
+    expect(mocks.predictPartsDemand).not.toHaveBeenCalled();
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
   });
 
   it('rejects malformed forecast horizons before executing the service', async () => {

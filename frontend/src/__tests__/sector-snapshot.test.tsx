@@ -7,7 +7,8 @@
  * Snapshot ilk run'da onaylanır; sonraki PR'larda diff alarmı.
  */
 import { describe, it, expect } from 'vitest';
-import { getSidebarItemsForSector } from '../config/sidebarRegistry';
+import { getSidebarDefinitionsForSector, getSidebarItemsForSector } from '../config/sidebarRegistry';
+import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 import { getWidgetsForSector } from '../config/dashboardWidgetRegistry';
 import type { Sector } from '../store/facilityStore';
 import type { User, UserRole } from '../store/authStore';
@@ -30,11 +31,50 @@ const makeUser = (role: UserRole, rank: User['rank'] = null): User => ({
     companyName: 'Neryth',
 });
 
+function capabilityMapFor(role: UserRole, rank: User['rank'] = null): CapabilityMap {
+    const map = Object.fromEntries(Object.values(CAPABILITY_KEYS).map((key) => [key, false])) as CapabilityMap;
+    const read = [
+        CAPABILITY_KEYS.PERSONNEL_READ, CAPABILITY_KEYS.FACILITIES_READ,
+        CAPABILITY_KEYS.SUPPLIERS_READ, CAPABILITY_KEYS.MANUALS_READ,
+        CAPABILITY_KEYS.MAINTENANCE_READ, CAPABILITY_KEYS.WORK_ORDERS_READ,
+        CAPABILITY_KEYS.INVENTORY_READ, CAPABILITY_KEYS.MATERIAL_REQUESTS_READ,
+        CAPABILITY_KEYS.FLEET_READ,
+    ];
+    read.forEach((key) => { map[key] = role !== 'REQUESTER' || key !== CAPABILITY_KEYS.PERSONNEL_READ; });
+    if (['VIEWER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) {
+        [CAPABILITY_KEYS.REPORTS_READ, CAPABILITY_KEYS.PROCUREMENT_READ,
+            CAPABILITY_KEYS.SLA_READ, CAPABILITY_KEYS.CERTIFICATES_READ,
+            CAPABILITY_KEYS.SURVEYS_READ, CAPABILITY_KEYS.COMPLIANCE_READ]
+            .forEach((key) => { map[key] = true; });
+    }
+    if (['TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) {
+        [CAPABILITY_KEYS.MAINTENANCE_WRITE, CAPABILITY_KEYS.WORK_ORDERS_WRITE,
+            CAPABILITY_KEYS.INVENTORY_WRITE, CAPABILITY_KEYS.MATERIAL_REQUESTS_CREATE,
+            CAPABILITY_KEYS.PROCUREMENT_CREATE].forEach((key) => { map[key] = true; });
+    }
+    if (role === 'ADMIN' || role === 'SUPER_ADMIN' || rank?.canManagePersonnel) {
+        map[CAPABILITY_KEYS.CHECKLISTS_READ] = true;
+        map[CAPABILITY_KEYS.PERSONNEL_OPERATIONAL_MANAGE] = true;
+    }
+    if (role === 'ADMIN') {
+        map[CAPABILITY_KEYS.TENANT_ACCESS_MANAGE] = true;
+        map[CAPABILITY_KEYS.SETTINGS_MANAGE] = true;
+        map[CAPABILITY_KEYS.FACILITIES_MANAGE] = true;
+        map[CAPABILITY_KEYS.SLA_CONFIGURE] = true;
+    }
+    if (role === 'SUPER_ADMIN') {
+        map[CAPABILITY_KEYS.SETTINGS_MANAGE] = true;
+        map[CAPABILITY_KEYS.FACILITIES_MANAGE] = true;
+    }
+    if (role === 'MANAGER') map[CAPABILITY_KEYS.PROCUREMENT_APPROVE] = true;
+    return map;
+}
+
 describe('Sidebar registry — sector-aware items', () => {
     it.each(SECTORS)('sector %s: sidebar item ids snapshot', (sector) => {
         const snapshot: Record<string, string[]> = {};
         for (const group of GROUPS) {
-            snapshot[group] = getSidebarItemsForSector(sector, group).map((it) => it.id);
+            snapshot[group] = getSidebarDefinitionsForSector(sector, group).map((it) => it.id);
         }
         expect(snapshot).toMatchSnapshot();
     });
@@ -44,7 +84,9 @@ describe('Sidebar registry — RBAC-aware items', () => {
     it('removes reports, purchase orders, SLA and checklists for REQUESTER', () => {
         const user = makeUser('REQUESTER');
         const ids = GROUPS.flatMap((group) =>
-            getSidebarItemsForSector('DEFAULT', group, user).map((item) => item.id),
+            getSidebarItemsForSector('DEFAULT', group, user, {
+                capabilities: capabilityMapFor(user.role), facilityId: 'facility-1', slaEnabled: true,
+            }).map((item) => item.id),
         );
 
         expect(ids).not.toContain('reports');
@@ -56,31 +98,35 @@ describe('Sidebar registry — RBAC-aware items', () => {
     it('keeps read-only report and purchase-order navigation for VIEWER', () => {
         const user = makeUser('VIEWER');
         const ids = GROUPS.flatMap((group) =>
-            getSidebarItemsForSector('DEFAULT', group, user).map((item) => item.id),
+            getSidebarItemsForSector('DEFAULT', group, user, {
+                capabilities: capabilityMapFor(user.role), facilityId: 'facility-1', slaEnabled: true,
+            }).map((item) => item.id),
         );
 
         expect(ids).toContain('reports');
         expect(ids).toContain('purchase-orders');
-        expect(ids).not.toContain('sla');
+        expect(ids).toContain('sla');
         expect(ids).not.toContain('checklists');
     });
 
     it('shows personnel-managed modules only with the matching rank capability', () => {
-        const withoutCapability = getSidebarItemsForSector('DEFAULT', 'OPERATIONS', makeUser('MANAGER'));
-        const withCapability = getSidebarItemsForSector(
-            'DEFAULT',
-            'OPERATIONS',
-            makeUser('MANAGER', {
+        const withoutCapability = getSidebarItemsForSector('DEFAULT', 'OPERATIONS', makeUser('MANAGER'), {
+            capabilities: capabilityMapFor('MANAGER'), facilityId: 'facility-1', slaEnabled: true,
+        });
+        const manager = makeUser('MANAGER', {
                 id: 'rank-1',
                 name: 'Maintenance Manager',
                 level: 1,
                 canApprove: true,
                 canManagePersonnel: true,
-            }),
+            });
+        const withCapability = getSidebarItemsForSector(
+            'DEFAULT', 'OPERATIONS', manager,
+            { capabilities: capabilityMapFor('MANAGER', manager.rank), facilityId: 'facility-1', slaEnabled: true },
         );
 
-        expect(withoutCapability.map((item) => item.id)).not.toEqual(expect.arrayContaining(['sla', 'checklists']));
-        expect(withCapability.map((item) => item.id)).toEqual(expect.arrayContaining(['sla', 'checklists']));
+        expect(withoutCapability.map((item) => item.id)).not.toContain('checklists');
+        expect(withCapability.map((item) => item.id)).toContain('checklists');
     });
 });
 
@@ -92,32 +138,32 @@ describe('Dashboard widgets — sector-aware composition', () => {
 });
 
 describe('Sidebar — fleet visibility rules', () => {
-    it('MARITIME shows /fleet but hides /facilities', () => {
-        const assets = getSidebarItemsForSector('MARITIME', 'ASSETS').map((it) => it.id);
+    it('MARITIME shows both /fleet and tenant-level /facilities', () => {
+        const assets = getSidebarDefinitionsForSector('MARITIME', 'ASSETS').map((it) => it.id);
         expect(assets).toContain('fleet');
-        expect(assets).not.toContain('facilities');
+        expect(assets).toContain('facilities');
     });
 
-    it('AVIATION shows /fleet but hides /facilities', () => {
-        const assets = getSidebarItemsForSector('AVIATION', 'ASSETS').map((it) => it.id);
+    it('AVIATION shows both /fleet and tenant-level /facilities', () => {
+        const assets = getSidebarDefinitionsForSector('AVIATION', 'ASSETS').map((it) => it.id);
         expect(assets).toContain('fleet');
-        expect(assets).not.toContain('facilities');
+        expect(assets).toContain('facilities');
     });
 
-    it('TRANSPORTATION shows /fleet but hides /facilities', () => {
-        const assets = getSidebarItemsForSector('TRANSPORTATION', 'ASSETS').map((it) => it.id);
+    it('TRANSPORTATION shows both /fleet and tenant-level /facilities', () => {
+        const assets = getSidebarDefinitionsForSector('TRANSPORTATION', 'ASSETS').map((it) => it.id);
         expect(assets).toContain('fleet');
-        expect(assets).not.toContain('facilities');
+        expect(assets).toContain('facilities');
     });
 
     it('MANUFACTURING hides /fleet, shows /facilities', () => {
-        const assets = getSidebarItemsForSector('MANUFACTURING', 'ASSETS').map((it) => it.id);
+        const assets = getSidebarDefinitionsForSector('MANUFACTURING', 'ASSETS').map((it) => it.id);
         expect(assets).not.toContain('fleet');
         expect(assets).toContain('facilities');
     });
 
     it('TELECOMMUNICATIONS hides /fleet, shows /facilities', () => {
-        const assets = getSidebarItemsForSector('TELECOMMUNICATIONS', 'ASSETS').map((it) => it.id);
+        const assets = getSidebarDefinitionsForSector('TELECOMMUNICATIONS', 'ASSETS').map((it) => it.id);
         expect(assets).not.toContain('fleet');
         expect(assets).toContain('facilities');
     });
@@ -125,12 +171,12 @@ describe('Sidebar — fleet visibility rules', () => {
 
 describe('Sidebar — REFERENCE section per sector', () => {
     it('MARITIME has certificates, surveys, compliance', () => {
-        const ref = getSidebarItemsForSector('MARITIME', 'REFERENCE').map((it) => it.id);
+        const ref = getSidebarDefinitionsForSector('MARITIME', 'REFERENCE').map((it) => it.id);
         expect(ref).toEqual(expect.arrayContaining(['certificates', 'surveys', 'compliance']));
     });
 
     it('MANUFACTURING has only manuals', () => {
-        const ref = getSidebarItemsForSector('MANUFACTURING', 'REFERENCE').map((it) => it.id);
+        const ref = getSidebarDefinitionsForSector('MANUFACTURING', 'REFERENCE').map((it) => it.id);
         expect(ref).toContain('manuals');
         expect(ref).not.toContain('certificates');
         expect(ref).not.toContain('surveys');
@@ -138,14 +184,14 @@ describe('Sidebar — REFERENCE section per sector', () => {
     });
 
     it('ENERGY has compliance pinned (first in list after manuals)', () => {
-        const ref = getSidebarItemsForSector('ENERGY', 'REFERENCE').map((it) => it.id);
+        const ref = getSidebarDefinitionsForSector('ENERGY', 'REFERENCE').map((it) => it.id);
         expect(ref).toContain('compliance');
         expect(ref).toContain('certificates');
         expect(ref).not.toContain('surveys');
     });
 
     it('AGRICULTURE only has manuals', () => {
-        const ref = getSidebarItemsForSector('AGRICULTURE', 'REFERENCE').map((it) => it.id);
+        const ref = getSidebarDefinitionsForSector('AGRICULTURE', 'REFERENCE').map((it) => it.id);
         expect(ref).toEqual(['manuals']);
     });
 });
@@ -205,7 +251,7 @@ const GATED_MATRIX: Record<string, Sector[]> = {
 describe('Sidebar ↔ sector preset drift guard', () => {
     it.each(Object.keys(GATED_MATRIX))('%s appears only in preset-enabled sectors', (id) => {
         for (const sector of SECTORS) {
-            const ids = GROUPS.flatMap((g) => getSidebarItemsForSector(sector, g).map((it) => it.id));
+            const ids = GROUPS.flatMap((g) => getSidebarDefinitionsForSector(sector, g).map((it) => it.id));
             expect(ids.includes(id), `${id} @ ${sector}`).toBe(GATED_MATRIX[id].includes(sector));
         }
     });

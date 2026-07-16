@@ -1,41 +1,47 @@
-import { Router, Request, Response } from 'express';
+import { NextFunction, Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate } from '../middleware/auth';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
-import { UserRole } from '@prisma/client';
+import { authenticate, requireRole } from '../middleware';
+import { MaintenanceStatus, Prisma, UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { getStorageService } from '../services/storageService';
+import {
+    DOCUMENT_FACILITY_INCLUDE,
+    FacilityScopeError,
+    assertDocumentFacilityAccess,
+    isTenantAdmin,
+    resolveMaintenanceParent,
+    resolveWorkOrderParent,
+} from '../services/facilityScopeService';
+import { protectedMediaHeaders } from '../middleware/protectedUploads';
 
 const router = Router();
 const storageService = getStorageService();
 
-// H2 fix — a document's facility is not always stored directly: maintenance-record
-// uploads carry only maintenanceRecordId. Resolve the owning facility by walking the
-// relations so facility isolation can be enforced on view/download.
-const DOC_FACILITY_INCLUDE = {
-    system: { select: { facilityId: true } },
-    part: { select: { system: { select: { facilityId: true } } } },
-    maintenanceRecord: { select: { part: { select: { system: { select: { facilityId: true } } } } } },
-    workOrder: { select: { facilityId: true } }
-} as const;
+function toDocumentUploadResponse<T extends { filePath?: unknown }>(document: T): Omit<T, 'filePath'> {
+    const safeDocument = { ...document };
+    delete safeDocument.filePath;
+    return safeDocument;
+}
 
-function resolveDocumentFacilityId(doc: any): string | null {
-    return (
-        doc.facilityId ||
-        doc.system?.facilityId ||
-        doc.part?.system?.facilityId ||
-        doc.maintenanceRecord?.part?.system?.facilityId ||
-        doc.workOrder?.facilityId ||
-        null
-    );
+async function cleanupFailedUpload(storageKey: string | null, context: string): Promise<void> {
+    if (!storageKey) return;
+    try {
+        await storageService.delete(storageKey);
+    } catch (cleanupError) {
+        logger.warn('Failed to clean up orphaned document upload', {
+            context,
+            error: cleanupError,
+        });
+    }
 }
 
 // Rate limiter for file uploads (10 uploads per 15 minutes per user)
 const uploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 10,
+    keyGenerator: (req) => req.user!.id,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many upload requests. Please try again later.' } }});
@@ -65,13 +71,103 @@ const upload = multer({
     limits: { fileSize: 10 * 1024 * 1024 }
 });
 
+type AuthenticatedUser = NonNullable<Request['user']>;
+
+function hasRankPermission(user: AuthenticatedUser, permission: string): boolean {
+    return user.rank?.permissions?.includes(permission) ?? false;
+}
+
+function sendDocumentScopeError(res: Response, error: unknown, fallback: string): boolean {
+    if (!(error instanceof FacilityScopeError)) return false;
+    res.status(error.status).json({ success: false, error: error.message || fallback });
+    return true;
+}
+
+function assertMaintenanceDocumentWrite(
+    user: AuthenticatedUser,
+    parent: Awaited<ReturnType<typeof resolveMaintenanceParent>>
+): void {
+    if (isTenantAdmin(user.role)) return;
+    if (user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
+        throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
+    }
+    if (parent.status === MaintenanceStatus.APPROVED) {
+        throw new FacilityScopeError(409, 'MAINTENANCE_IMMUTABLE', 'Approved maintenance records cannot be modified');
+    }
+    if (parent.performedById === user.id || hasRankPermission(user, 'MAINTENANCE_MANAGE')) return;
+    throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
+}
+
+function assertWorkOrderDocumentWrite(
+    user: AuthenticatedUser,
+    parent: Awaited<ReturnType<typeof resolveWorkOrderParent>>
+): void {
+    if (isTenantAdmin(user.role)) return;
+    if (user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
+        throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
+    }
+    if (parent.assignedToId === user.id || hasRankPermission(user, 'WORK_ORDER_MANAGE')) return;
+    throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
+}
+
+async function authorizeMaintenanceDocumentUpload(
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const parent = await resolveMaintenanceParent(
+            db,
+            user,
+            req.params.maintenanceRecordId,
+            'write'
+        );
+        assertMaintenanceDocumentWrite(user, parent);
+        next();
+    } catch (error) {
+        if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
+        logger.error('Maintenance document pre-upload authorization failed', {
+            error,
+            userId: req.user?.id,
+        });
+        res.status(500).json({ success: false, error: 'Failed to authorize document upload' });
+    }
+}
+
+async function authorizeWorkOrderDocumentUpload(
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const parent = await resolveWorkOrderParent(db, user, req.params.workOrderId);
+        assertWorkOrderDocumentWrite(user, parent);
+        next();
+    } catch (error) {
+        if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
+        logger.error('Work-order document pre-upload authorization failed', {
+            error,
+            userId: req.user?.id,
+        });
+        res.status(500).json({ success: false, error: 'Failed to authorize document upload' });
+    }
+}
+
 // Upload document for a maintenance record
 router.post(
     '/upload/:maintenanceRecordId',
-    uploadLimiter,
     authenticate,
+    requireRole('TECHNICIAN'),
+    uploadLimiter,
+    authorizeMaintenanceDocumentUpload,
     upload.single('file'),
     async (req: Request, res: Response) => {
+        let storageKey: string | null = null;
+        let documentCreated = false;
         try {
             const { maintenanceRecordId } = req.params;
             const file = req.file;
@@ -83,50 +179,66 @@ router.post(
                 return;
             }
 
-            // Verify maintenance record exists (extension scopes to company)
-            const record = await db.maintenanceRecord.findFirst({
-                where: { id: maintenanceRecordId },
-                include: { part: { select: { system: { select: { facilityId: true } } } } }
-            });
-
-            if (!record) {
-                res.status(404).json({ success: false, error: 'Maintenance record not found' });
-                return;
-            }
-
-            // run-2 #8/#12 — facility isolation: only upload to a maintenance record in a
-            // facility the user can access (record → part → system → facility).
-            const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
-            const recordFacilityId = record.part?.system?.facilityId ?? null;
-            if (!isAdmin && recordFacilityId && !(await assertFacilityAccess(user, recordFacilityId))) {
-                res.status(403).json({ success: false, error: 'No access to this facility' });
-                return;
-            }
+            const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
+            assertMaintenanceDocumentWrite(user, parent);
 
             // Upload via StorageService (S3 or local)
-            const storageKey = await storageService.upload(
+            const uploadedStorageKey = await storageService.upload(
                 user.companyId,
                 'documents',
                 file.originalname,
                 file.buffer,
                 file.mimetype
             );
+            storageKey = uploadedStorageKey;
 
-            const document = await db.document.create({
-                data: {
-                    maintenanceRecordId,
-                    fileName: file.originalname,
-                    filePath: storageKey,
-                    fileType: file.mimetype,
-                    fileSize: file.size,
-                    category: 'MAINTENANCE_RECORD',
-                    uploadedById: user.id,
-                    companyId: user.companyId
+            const document = await db.$transaction(async (tx: any) => {
+                const lockedRows = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "maintenance_records"
+                    WHERE "id" = ${maintenanceRecordId}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (lockedRows.length === 0) {
+                    throw new FacilityScopeError(
+                        404,
+                        'MAINTENANCE_NOT_FOUND',
+                        'Maintenance record not found'
+                    );
                 }
-            });
 
-            res.status(201).json({ success: true, data: document });
+                // Storage is external to PostgreSQL. Re-authorize only after it
+                // succeeds, under the same parent lock as the document insert.
+                const commitParent = await resolveMaintenanceParent(
+                    tx,
+                    user,
+                    maintenanceRecordId,
+                    'write'
+                );
+                assertMaintenanceDocumentWrite(user, commitParent);
+
+                return tx.document.create({
+                    data: {
+                        maintenanceRecordId,
+                        fileName: file.originalname,
+                        filePath: uploadedStorageKey,
+                        fileType: file.mimetype,
+                        fileSize: file.size,
+                        category: 'MAINTENANCE_RECORD',
+                        uploadedById: user.id,
+                        companyId: user.companyId
+                    }
+                });
+            });
+            documentCreated = true;
+
+            res.status(201).json({ success: true, data: toDocumentUploadResponse(document) });
         } catch (error) {
+            if (!documentCreated) {
+                await cleanupFailedUpload(storageKey, 'maintenance-record-document');
+            }
+            if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
         }
@@ -136,10 +248,14 @@ router.post(
 // Upload document for a work order (service report, PDF attachment, etc.)
 router.post(
     '/upload/wo/:workOrderId',
-    uploadLimiter,
     authenticate,
+    requireRole('TECHNICIAN'),
+    uploadLimiter,
+    authorizeWorkOrderDocumentUpload,
     upload.single('file'),
     async (req: Request, res: Response) => {
+        let storageKey: string | null = null;
+        let documentCreated = false;
         try {
             const { workOrderId } = req.params;
             const file = req.file;
@@ -151,49 +267,59 @@ router.post(
                 return;
             }
 
-            // Verify work order exists (extension scopes to company)
-            const workOrder = await db.workOrder.findFirst({
-                where: { id: workOrderId },
-                select: { id: true, facilityId: true }
-            });
-
-            if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            // H2-fix pattern — facility isolation: only upload to a work order in a
-            // facility the user can access.
-            const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
-            if (!isAdmin && workOrder.facilityId && !(await assertFacilityAccess(user, workOrder.facilityId))) {
-                res.status(403).json({ success: false, error: 'No access to this facility' });
-                return;
-            }
+            const parent = await resolveWorkOrderParent(db, user, workOrderId);
+            assertWorkOrderDocumentWrite(user, parent);
 
             // Upload via StorageService (S3 or local)
-            const storageKey = await storageService.upload(
+            const uploadedStorageKey = await storageService.upload(
                 user.companyId,
                 'documents',
                 file.originalname,
                 file.buffer,
                 file.mimetype
             );
+            storageKey = uploadedStorageKey;
 
-            const document = await db.document.create({
-                data: {
-                    workOrderId,
-                    fileName: file.originalname,
-                    filePath: storageKey,
-                    fileType: file.mimetype,
-                    fileSize: file.size,
-                    category: 'GENERAL',
-                    uploadedById: user.id,
-                    companyId: user.companyId
+            const document = await db.$transaction(async (tx: any) => {
+                const lockedRows = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "work_orders"
+                    WHERE "id" = ${workOrderId}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (lockedRows.length === 0) {
+                    throw new FacilityScopeError(
+                        404,
+                        'WORK_ORDER_NOT_FOUND',
+                        'Work order not found'
+                    );
                 }
-            });
 
-            res.status(201).json({ success: true, data: document });
+                const commitParent = await resolveWorkOrderParent(tx, user, workOrderId);
+                assertWorkOrderDocumentWrite(user, commitParent);
+
+                return tx.document.create({
+                    data: {
+                        workOrderId,
+                        fileName: file.originalname,
+                        filePath: uploadedStorageKey,
+                        fileType: file.mimetype,
+                        fileSize: file.size,
+                        category: 'GENERAL',
+                        uploadedById: user.id,
+                        companyId: user.companyId
+                    }
+                });
+            });
+            documentCreated = true;
+
+            res.status(201).json({ success: true, data: toDocumentUploadResponse(document) });
         } catch (error) {
+            if (!documentCreated) {
+                await cleanupFailedUpload(storageKey, 'work-order-document');
+            }
+            if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
         }
@@ -201,14 +327,14 @@ router.post(
 );
 
 // Get document by ID (view/preview)
-router.get('/:id', authenticate, async (req: Request, res: Response) => {
+router.get('/:id', protectedMediaHeaders, authenticate, async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const db = getTenantPrisma(req.user!.companyId);
 
         const document = await db.document.findFirst({
             where: { id },
-            include: DOC_FACILITY_INCLUDE
+            include: DOCUMENT_FACILITY_INCLUDE
         });
 
         if (!document) {
@@ -216,13 +342,11 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        // H2 fix — facility isolation: resolve the document's facility and verify
-        // non-admin access before issuing a signed URL.
-        const facilityId = resolveDocumentFacilityId(document);
-        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
-        if (!isAdmin && facilityId && !(await assertFacilityAccess(req.user!, facilityId))) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
-            return;
+        try {
+            await assertDocumentFacilityAccess(db, req.user!, document);
+        } catch (error) {
+            if (sendDocumentScopeError(res, error, 'No access to this document')) return;
+            throw error;
         }
 
         // Generate a signed download URL
@@ -235,14 +359,14 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Download document
-router.get('/:id/download', authenticate, async (req: Request, res: Response) => {
+router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const db = getTenantPrisma(req.user!.companyId);
 
         const document = await db.document.findFirst({
             where: { id },
-            include: DOC_FACILITY_INCLUDE
+            include: DOCUMENT_FACILITY_INCLUDE
         });
 
         if (!document) {
@@ -250,13 +374,11 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
             return;
         }
 
-        // H2 fix — facility isolation: resolve the document's facility and verify
-        // non-admin access before issuing a signed download URL.
-        const facilityId = resolveDocumentFacilityId(document);
-        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
-        if (!isAdmin && facilityId && !(await assertFacilityAccess(req.user!, facilityId))) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
-            return;
+        try {
+            await assertDocumentFacilityAccess(db, req.user!, document);
+        } catch (error) {
+            if (sendDocumentScopeError(res, error, 'No access to this document')) return;
+            throw error;
         }
 
         // Generate a signed download URL
@@ -269,40 +391,67 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
 });
 
 // Delete document (own record or admin)
-router.delete('/:id', authenticate, async (req: Request, res: Response) => {
+router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const document = await db.document.findFirst({ where: { id }, include: DOC_FACILITY_INCLUDE });
+        const document = await db.document.findFirst({
+            where: { id },
+            include: DOCUMENT_FACILITY_INCLUDE,
+        });
 
         if (!document) {
             res.status(404).json({ success: false, error: 'Document not found' });
             return;
         }
 
-        // run-2 #7 — facility isolation on delete, in addition to the ownership check
-        const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
-        const docFacilityId = resolveDocumentFacilityId(document);
-        if (!isAdmin && docFacilityId && !(await assertFacilityAccess(user, docFacilityId))) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
-            return;
-        }
-
-        // Only uploader or admin can delete
-        if (document.uploadedById !== user.id && user.role !== UserRole.ADMIN) {
-            res.status(403).json({ success: false, error: 'Cannot delete this document' });
-            return;
-        }
-
-        // Delete file from storage
         try {
-            await storageService.delete(document.filePath);
-        } catch (storageErr) {
-            logger.warn('Failed to delete file from storage', { key: document.filePath, error: storageErr });
+            await assertDocumentFacilityAccess(db, user, document);
+            // Preserve ownership as the first mutation boundary so a caller who
+            // does not own the row cannot infer its parent/action policy.
+            if (document.uploadedById !== user.id && !isTenantAdmin(user.role)) {
+                throw new FacilityScopeError(
+                    403,
+                    'DOCUMENT_DELETE_FORBIDDEN',
+                    'Cannot delete this document'
+                );
+            }
+            if (
+                !isTenantAdmin(user.role)
+                && !document.maintenanceRecord
+                && !document.workOrder
+            ) {
+                throw new FacilityScopeError(
+                    403,
+                    'DOCUMENT_DELETE_FORBIDDEN',
+                    'Only admins can delete manuals and organization-wide documents'
+                );
+            }
+            if (document.maintenanceRecord) {
+                assertMaintenanceDocumentWrite(user, {
+                    id: document.maintenanceRecord.id,
+                    status: document.maintenanceRecord.status,
+                    performedById: document.maintenanceRecord.performedById,
+                    facilityId: document.maintenanceRecord.part.system.facilityId,
+                });
+            }
+            if (document.workOrder) {
+                assertWorkOrderDocumentWrite(user, {
+                    id: document.workOrder.id,
+                    assignedToId: document.workOrder.assignedToId,
+                    facilityId: document.workOrder.facilityId!,
+                });
+            }
+        } catch (error) {
+            if (sendDocumentScopeError(res, error, 'No access to this document')) return;
+            throw error;
         }
 
+        // Keep the row as a retry handle when storage is unavailable; deleting the
+        // database record first would turn a transient failure into a permanent orphan.
+        await storageService.delete(document.filePath);
         await db.document.delete({ where: { id } });
         res.json({ success: true, message: 'Document deleted' });
     } catch (error) {

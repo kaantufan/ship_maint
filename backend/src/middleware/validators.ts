@@ -1,5 +1,7 @@
 ﻿import { body, param, query } from 'express-validator';
 
+import { parseQuantityDecimalString } from '../lib/decimalString';
+
 // Common validation chains
 export const validateUUID = (field: string, location: 'param' | 'body' | 'query' = 'param') => {
     const validator = location === 'param' ? param(field) : location === 'body' ? body(field) : query(field);
@@ -224,68 +226,134 @@ export const validateMaintenanceUpdate = [
         .withMessage('maintenanceTypeId must be a valid UUID')
 ];
 
-// Inventory validations
+// Inventory validations. These deliberately avoid express-validator's numeric
+// coercion: stock/version values are canonical JSON numbers, never strings.
+const INT_MAX = 2_147_483_647;
+const INVENTORY_CREATE_FIELDS = new Set([
+    'name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId', 'facilityId',
+]);
+const INVENTORY_UPDATE_FIELDS = new Set([
+    'name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId', 'expectedVersion',
+]);
+const INVENTORY_CATALOG_FIELDS = new Set([
+    'name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId',
+]);
+
+const exactBody = (allowed: Set<string>) => body().custom((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('body must be an object');
+    if (Object.keys(value).some((field) => !allowed.has(field))) throw new Error('body contains unsupported fields');
+    return true;
+});
+const jsonInt = (field: string, min: number, max: number, optional = false) => {
+    let validator = body(field);
+    if (optional) validator = validator.optional();
+    return validator.custom((value) => {
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+            throw new Error(`${field} must be a JSON integer between ${min} and ${max}`);
+        }
+        return true;
+    });
+};
+const optionalNullableUuid = (field: string) => body(field).optional().custom((value) => {
+    if (value === null) return true;
+    if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+        throw new Error(`${field} must be null or a valid UUID`);
+    }
+    return true;
+});
+const catalogString = (
+    field: string,
+    max: number,
+    options: { required?: boolean; nullable?: boolean; nonEmpty?: boolean } = {},
+) => {
+    let validator = body(field);
+    if (!options.required) validator = validator.optional();
+    return validator.custom((value) => {
+        if (value === null && options.nullable) return true;
+        if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+        const trimmed = value.trim();
+        if ((options.required || options.nonEmpty) && trimmed.length === 0) throw new Error(`${field} cannot be empty`);
+        if (trimmed.length > max) throw new Error(`${field} must be at most ${max} characters`);
+        return true;
+    });
+};
+
 export const validateInventoryItemCreate = [
-    validateRequiredString('name'),
-    validateOptionalString('partNumber', 100),
-    validateOptionalString('description', 1000),
-    validateOptionalString('unit', 50),
-    body('currentStock')
-        .optional({ values: 'falsy' })
-        .isInt({ min: 0 })
-        .withMessage('currentStock must be a non-negative integer')
-        .toInt(),
-    body('minimumStock')
-        .optional({ values: 'falsy' })
-        .isInt({ min: 0 })
-        .withMessage('minimumStock must be a non-negative integer')
-        .toInt(),
-    validateOptionalString('location'),
-    body('supplierId')
-        .optional({ values: 'falsy' })
-        .isUUID()
-        .withMessage('supplierId must be a valid UUID')
+    exactBody(INVENTORY_CREATE_FIELDS),
+    catalogString('name', 255, { required: true }),
+    catalogString('partNumber', 100, { nullable: true }),
+    catalogString('description', 1000, { nullable: true }),
+    catalogString('unit', 50, { nonEmpty: true }),
+    jsonInt('minimumStock', 0, INT_MAX, true),
+    catalogString('location', 255, { nullable: true }),
+    optionalNullableUuid('supplierId'),
+    validateUUID('facilityId', 'body'),
 ];
 
 export const validateInventoryItemUpdate = [
-    validateOptionalString('name'),
-    validateOptionalString('partNumber', 100),
-    validateOptionalString('description', 1000),
-    validateOptionalString('unit', 50),
-    body('minimumStock')
-        .optional({ values: 'falsy' })
-        .isInt({ min: 0 })
-        .withMessage('minimumStock must be a non-negative integer')
-        .toInt(),
-    validateOptionalString('location'),
-    body('supplierId')
-        .optional({ values: 'falsy' })
-        .isUUID()
-        .withMessage('supplierId must be a valid UUID')
+    exactBody(INVENTORY_UPDATE_FIELDS),
+    body().custom((value) => {
+        if (!Object.keys(value).some((field) => INVENTORY_CATALOG_FIELDS.has(field))) {
+            throw new Error('at least one catalog field is required');
+        }
+        return true;
+    }),
+    catalogString('name', 255, { nonEmpty: true }),
+    catalogString('partNumber', 100, { nullable: true }),
+    catalogString('description', 1000, { nullable: true }),
+    catalogString('unit', 50, { nonEmpty: true }),
+    jsonInt('minimumStock', 0, INT_MAX, true),
+    catalogString('location', 255, { nullable: true }),
+    optionalNullableUuid('supplierId'),
+    jsonInt('expectedVersion', 1, INT_MAX),
 ];
 
-export const validateStockMovement = [
-    body('type')
-        .notEmpty()
-        .isIn(['IN', 'OUT', 'TRANSFER', 'ADJUSTMENT'])
-        .withMessage('type must be IN, OUT, TRANSFER, or ADJUSTMENT'),
-    body('quantity')
-        .notEmpty()
-        .isInt({ min: 1 })
-        .withMessage('quantity must be a positive integer')
-        .toInt(),
-    body('expectedVersion')
-        .notEmpty()
-        .withMessage('expectedVersion is required for optimistic locking')
-        .isInt({ min: 0 })
-        .withMessage('expectedVersion must be a non-negative integer')
-        .toInt(),
-    validateOptionalString('reason', 1000),
-    body('maintenanceRecordId')
-        .optional({ values: 'falsy' })
-        .isUUID()
-        .withMessage('maintenanceRecordId must be a valid UUID')
+const ADJUSTMENT_BASE_FIELDS = ['type', 'reason', 'expectedVersion', 'idempotencyKey'];
+export const validateInventoryAdjustment = [
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('body must be an object');
+        const allowedTypes = ['RESTOCK', 'REMOVE', 'COUNT_CORRECTION'];
+        if (!allowedTypes.includes(value.type)) throw new Error('unsupported inventory operation');
+        const allowed = new Set([...ADJUSTMENT_BASE_FIELDS, value.type === 'COUNT_CORRECTION' ? 'newQuantity' : 'quantity']);
+        if (Object.keys(value).some((field) => !allowed.has(field))) throw new Error('body contains unsupported fields');
+        const amount = value.type === 'COUNT_CORRECTION' ? value.newQuantity : value.quantity;
+        const min = value.type === 'COUNT_CORRECTION' ? 0 : 1;
+        if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < min || amount > INT_MAX) {
+            throw new Error('inventory quantity is out of range');
+        }
+        if (typeof value.expectedVersion !== 'number' || !Number.isSafeInteger(value.expectedVersion)
+            || value.expectedVersion < 1 || value.expectedVersion > INT_MAX) {
+            throw new Error('expectedVersion is out of range');
+        }
+        if (typeof value.idempotencyKey !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.idempotencyKey)) {
+            throw new Error('idempotencyKey must be a UUID');
+        }
+        const reason = typeof value.reason === 'string' ? value.reason.trim() : '';
+        if ((value.type === 'REMOVE' || value.type === 'COUNT_CORRECTION') && reason.length === 0) {
+            throw new Error('reason is required');
+        }
+        if (value.reason !== undefined && (typeof value.reason !== 'string' || value.reason.trim().length > 1000)) {
+            throw new Error('reason must be at most 1000 characters');
+        }
+        return true;
+    }),
 ];
+
+export const validateInventoryDelete = [
+    exactBody(new Set(['expectedVersion'])),
+    jsonInt('expectedVersion', 1, INT_MAX),
+];
+
+export const validateInventoryFacilityAssignment = [
+    exactBody(new Set(['facilityId', 'expectedVersion', 'idempotencyKey', 'reason'])),
+    validateUUID('facilityId', 'body'),
+    jsonInt('expectedVersion', 1, INT_MAX),
+    validateUUID('idempotencyKey', 'body'),
+    body('reason').custom((value) => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 1000),
+];
+
+// Backward export retained for callers while the CP2 API accepts only commands.
+export const validateStockMovement = validateInventoryAdjustment;
 
 // FacilityType validations
 export const validateFacilityTypeCreate = [
@@ -304,7 +372,10 @@ export const validateRankCreate = [
     body('canApprove')
         .optional({ values: 'falsy' })
         .isBoolean()
-        .withMessage('canApprove must be a boolean')
+        .withMessage('canApprove must be a boolean'),
+    body('permissions').optional().isArray({ max: 200 })
+        .withMessage('permissions must be an array with at most 200 entries'),
+    body('permissions.*').optional().isString().isLength({ min: 1, max: 100 }),
 ];
 
 // MaintenanceType validations
@@ -444,8 +515,9 @@ export const validateRankUpdate = [
         .withMessage('canApprove must be a boolean'),
     body('permissions')
         .optional({ values: 'falsy' })
-        .isArray()
-        .withMessage('permissions must be an array'),
+        .isArray({ max: 200 })
+        .withMessage('permissions must be an array with at most 200 entries'),
+    body('permissions.*').optional().isString().isLength({ min: 1, max: 100 }),
     validateOptionalString('department', 100)
 ];
 
@@ -482,27 +554,35 @@ export const validateRunningHoursLog = [
 ];
 
 // BOM (Bill of Materials) validations
+const validateCanonicalQuantity = (field: string, required: boolean) => {
+    const chain = body(field);
+    if (required) {
+        chain.notEmpty().withMessage(`${field} is required`);
+    } else {
+        chain.optional({ values: 'undefined' });
+    }
+    return chain.custom((value: unknown) => {
+        try {
+            parseQuantityDecimalString(value);
+            return true;
+        } catch {
+            throw new Error(`${field} must be a canonical positive decimal quantity`);
+        }
+    });
+};
+
 export const validateBomCreate = [
     body('inventoryItemId')
         .notEmpty()
         .withMessage('inventoryItemId is required')
         .isUUID()
         .withMessage('inventoryItemId must be a valid UUID'),
-    body('quantity')
-        .notEmpty()
-        .withMessage('quantity is required')
-        .isInt({ min: 1 })
-        .withMessage('quantity must be a positive integer')
-        .toInt(),
+    validateCanonicalQuantity('quantity', true),
     validateOptionalString('notes', 1000)
 ];
 
 export const validateBomUpdate = [
-    body('quantity')
-        .optional({ values: 'falsy' })
-        .isInt({ min: 1 })
-        .withMessage('quantity must be a positive integer')
-        .toInt(),
+    validateCanonicalQuantity('quantity', false),
     validateOptionalString('notes', 1000)
 ];
 

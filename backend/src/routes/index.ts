@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from './auth';
+import adminAuthRoutes from './adminAuth';
 import adminRoutes, { checkDomainHandler } from './admin';
 import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
@@ -14,11 +15,13 @@ import searchRoutes from './search';
 import documentRoutes from './documents';
 import manualRoutes from './manuals';
 import personnelRoutes from './personnel';
+import tenantAccessRoutes from './tenantAccess';
 import rankRoutes from './ranks';
 import inventoryRoutes from './inventory';
 import supplierRoutes from './suppliers';
 import notificationRoutes from './notifications';
 import workOrderRoutes from './workOrders';
+import workOrderMaterialRoutes from './workOrderMaterials';
 import runningHoursRoutes from './runningHours';
 import bomRoutes from './bom';
 import fleetRoutes from './fleet';
@@ -47,8 +50,16 @@ import certificateRoutes from './certificates';
 import surveyRoutes from './surveys';
 import complianceRoutes from './compliance';
 import purchaseOrderRoutes from './purchaseOrders';
+import materialRequestRoutes from './materialRequests';
+import procurementInboxRoutes from './procurementInbox';
+import procurementReconciliationRoutes from './procurementReconciliation';
 import timeEntryRoutes from './timeEntries';
-import { authenticateAdmin, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
+import adminActivityRoutes from './adminActivity';
+import adminUsageRoutes from './adminUsage';
+import adminAiUsageRoutes from './adminAiUsage';
+import supportRoutes from './support';
+import adminSupportRoutes from './adminSupport';
+import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
@@ -152,11 +163,18 @@ router.post('/error-report', errorReportLimiter, async (req, res) => {
 // ============================================
 const v1 = Router();
 
+// Keep the public admin login URL stable, but route it through the hardened
+// password -> passkey/recovery flow before the legacy user-auth router.
+v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
-v1.use('/admin', authenticateAdmin, adminRoutes);
-v1.use('/admin/analytics', authenticateAdmin, adminAnalyticsRoutes);
-v1.use('/admin/god', authenticateAdmin, godDashboardRoutes);
+v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, adminRoutes);
+v1.use('/admin/activity', authenticateAdmin, requireNonRecoveryAdminSession, adminActivityRoutes);
+v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, adminUsageRoutes);
+v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, adminAiUsageRoutes);
+v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, adminSupportRoutes);
+v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, adminAnalyticsRoutes);
+v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, godDashboardRoutes);
 v1.use('/facilities', facilityRoutes);
 v1.use('/facility-types', facilityTypeRoutes);
 v1.use('/systems', systemRoutes);
@@ -168,12 +186,14 @@ v1.use('/search', searchRoutes); // v7.4 A12 — global record search (command p
 v1.use('/documents', documentRoutes);
 v1.use('/manuals', manualRoutes);
 v1.use('/personnel', personnelRoutes);
+v1.use('/tenant-access', tenantAccessRoutes);
 v1.use('/ranks', rankRoutes);
 v1.use('/inventory', inventoryRoutes);
 v1.use('/suppliers', supplierRoutes);
 v1.use('/notifications', notificationRoutes);
 v1.use('/notifications', notificationStreamRoutes);
 v1.use('/work-orders', workOrderRoutes);
+v1.use('/work-orders', workOrderMaterialRoutes);
 v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/time-entries', timeEntryRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
@@ -185,6 +205,7 @@ v1.use('/api-keys', apiKeyRoutes);
 v1.use('/webhooks', webhookRoutes);
 v1.use('/devices', deviceRoutes);
 v1.use('/feedback', feedbackRoutes);
+v1.use('/support', supportRoutes);
 v1.use('/checklists', checklistRoutes);
 v1.use('/sla', slaRoutes);
 v1.use('/pm-thresholds', pmThresholdRoutes);
@@ -199,6 +220,9 @@ v1.use('/certificates', authenticate, facilityResolver, checkFacilityFeature('CE
 v1.use('/surveys', authenticate, facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
 v1.use('/compliance', authenticate, facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
 v1.use('/purchase-orders', purchaseOrderRoutes);
+v1.use('/material-requests', materialRequestRoutes);
+v1.use('/procurement-inbox', procurementInboxRoutes);
+v1.use('/procurement/reconciliation', procurementReconciliationRoutes);
 
 // External API (API key auth, separate from user auth)
 router.use('/external', externalApiRoutes);

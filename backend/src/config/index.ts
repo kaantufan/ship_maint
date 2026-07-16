@@ -30,7 +30,9 @@ const envPath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
     dotenv.config();
 } else {
-    console.info('No .env file found — using environment variables directly');
+    if (process.env.NODE_ENV !== 'test') {
+        console.info('No .env file found — using environment variables directly');
+    }
 }
 
 export const config = {
@@ -47,6 +49,19 @@ export const config = {
     jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',  // Long-lived refresh token
     // Legacy alias for backward compat
     jwtExpiresIn: process.env.JWT_EXPIRES_IN || '15m',
+
+    // Platform-admin auth is deliberately isolated from tenant-user JWTs.
+    adminJwtSecret: process.env.ADMIN_JWT_SECRET || '',
+    adminSessionHmacSecret: process.env.ADMIN_SESSION_HMAC_SECRET || '',
+    adminWebAuthnRpId: process.env.ADMIN_WEBAUTHN_RP_ID || 'admin.neryth.com',
+    adminWebAuthnOrigin: process.env.ADMIN_WEBAUTHN_ORIGIN || 'https://admin.neryth.com',
+
+    turnstile: {
+        secretKey: process.env.TURNSTILE_SECRET_KEY || '',
+        expectedHostname: process.env.TURNSTILE_EXPECTED_HOSTNAME || '',
+        expectedAction: process.env.TURNSTILE_EXPECTED_ACTION || (process.env.NODE_ENV === 'production' ? '' : 'admin-login'),
+        allowNonProductionBypass: process.env.TURNSTILE_ALLOW_NON_PRODUCTION_BYPASS === 'true',
+    },
 
     // File Upload
     uploadDir: process.env.UPLOAD_DIR || './uploads',
@@ -99,6 +114,18 @@ export function validateConfig(): void {
     // (e.g. `openssl rand -hex 32` produces 64 hex chars = 256 bits).
     if (config.jwtSecret.length < 32) {
         throw new Error('JWT_SECRET must be at least 32 characters long. Generate with: openssl rand -hex 32');
+    }
+
+    if (config.nodeEnv === 'production') {
+        if (config.adminJwtSecret.length < 32) {
+            throw new Error('ADMIN_JWT_SECRET must be set to a dedicated 32+ character secret in production.');
+        }
+        if (config.adminSessionHmacSecret.length < 32 || config.adminSessionHmacSecret === config.jwtSecret) {
+            throw new Error('ADMIN_SESSION_HMAC_SECRET must be a dedicated 32+ character secret in production.');
+        }
+        if (!config.turnstile.secretKey || !config.turnstile.expectedHostname || !config.turnstile.expectedAction) {
+            throw new Error('Production admin auth requires Turnstile secret, expected hostname, and expected action.');
+        }
     }
 
     // B-16: In production, Sentry is strongly recommended. Warn loudly if missing.

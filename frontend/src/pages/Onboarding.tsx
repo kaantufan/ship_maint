@@ -58,6 +58,9 @@ export default function Onboarding() {
                 id: facility.id,
                 name: facility.name,
                 sector: facility.sector || 'DEFAULT',
+                slaEnabled: false,
+                isActive: true,
+                isDeleted: false,
             });
             setFacilityCreated(true);
             toast.success(i18t('onboarding.facilityCreated'));

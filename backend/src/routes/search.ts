@@ -3,6 +3,11 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import {
+    buildPersonnelVisibilityWhere,
+    isEmptyPersonnelVisibilityWhere,
+} from '../services/personnelAuthorizationService';
 
 const router = Router();
 
@@ -11,8 +16,8 @@ const router = Router();
  * GET /api/v1/search?q=pump
  *
  * Tenant isolation: every query runs through the tenant-scoped Prisma client.
- * Facility isolation: TECHNICIAN results are limited to assigned facilities /
- * assigned work, mirroring the workOrders & dashboard route filters.
+ * Facility isolation: every non-admin result is limited to assigned facilities;
+ * work-order responsibility remains narrower for technicians.
  * Personnel results are only returned to MANAGER and above.
  */
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -28,7 +33,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const query = q.slice(0, 100);
         const db = getTenantPrisma(user.companyId);
         const isTechnician = user.role === UserRole.TECHNICIAN;
-        const canSeePersonnel = ([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER] as UserRole[]).includes(user.role);
+        const isTenantAdmin = user.role === UserRole.ADMIN || user.role === UserRole.SUPER_ADMIN;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
         const contains = { contains: query, mode: 'insensitive' as const };
 
@@ -36,6 +42,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             deletedAt: null,
             OR: [{ title: contains }, { description: contains }],
         };
+        if (accessibleFacilityIds !== null) {
+            workOrderWhere.facilityId = { in: accessibleFacilityIds };
+        }
         if (isTechnician) {
             workOrderWhere.AND = [{
                 OR: [
@@ -46,19 +55,46 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         }
 
         const facilityWhere: any = { deletedAt: null, name: contains };
-        if (isTechnician) {
-            facilityWhere.assignments = { some: { userId: user.id } };
+        if (accessibleFacilityIds !== null) {
+            facilityWhere.id = { in: accessibleFacilityIds };
         }
 
-        const partWhere: any = { deletedAt: null, name: contains };
-        if (isTechnician) {
-            partWhere.assignments = { some: { userId: user.id } };
-        }
+        const partWhere: any = {
+            deletedAt: null,
+            name: contains,
+            system: {
+                deletedAt: null,
+                ...(accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+                facility: { deletedAt: null, isActive: true },
+            },
+        };
+
+        const personnelVisibility = await buildPersonnelVisibilityWhere(db, {
+            id: user.id,
+            companyId: user.companyId,
+            name: user.name,
+            role: user.role,
+            rank: user.rank,
+            facilityIds: accessibleFacilityIds ?? undefined,
+        });
+        const personnelSearchFields = isTenantAdmin
+            ? [{ name: contains }, { email: contains }]
+            : [{ name: contains }];
+        const personnelWhere = personnelVisibility
+            && !isEmptyPersonnelVisibilityWhere(personnelVisibility) ? {
+            AND: [
+                personnelVisibility,
+                { deletedAt: null },
+                { OR: personnelSearchFields },
+            ],
+        } : null;
 
         const [workOrders, facilities, parts, personnel] = await Promise.all([
             db.workOrder.findMany({
                 where: workOrderWhere,
-                select: { id: true, title: true, status: true, facility: { select: { name: true } } },
+                select: { id: true, title: true, status: true, facilityId: true, facility: { select: { name: true } } },
                 orderBy: { updatedAt: 'desc' },
                 take: 5,
             }),
@@ -72,10 +108,16 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 select: { id: true, name: true, system: { select: { name: true, facility: { select: { id: true, name: true } } } } },
                 take: 5,
             }),
-            canSeePersonnel
+            personnelWhere
                 ? db.user.findMany({
-                    where: { deletedAt: null, OR: [{ name: contains }, { email: contains }] },
-                    select: { id: true, name: true, email: true, role: true },
+                    where: personnelWhere,
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true,
+                        rank: { select: { id: true, name: true } },
+                    },
                     take: 5,
                 })
                 : Promise.resolve([]),
@@ -84,10 +126,16 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         res.json({
             success: true,
             data: {
-                workOrders: workOrders.map(wo => ({ id: wo.id, title: wo.title, status: wo.status, facility: wo.facility?.name ?? null })),
+                workOrders: workOrders.map(wo => ({ id: wo.id, title: wo.title, status: wo.status, facility: wo.facility?.name ?? null, facilityId: wo.facilityId })),
                 facilities: facilities.map(f => ({ id: f.id, name: f.name, sector: f.sector })),
                 parts: parts.map(p => ({ id: p.id, name: p.name, system: p.system?.name ?? null, facility: p.system?.facility?.name ?? null, facilityId: p.system?.facility?.id ?? null })),
-                personnel: personnel.map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role })),
+                personnel: personnel.map(u => isTenantAdmin
+                    ? { id: u.id, name: u.name, email: u.email, role: u.role }
+                    : {
+                        id: u.id,
+                        name: u.name,
+                        operationalRank: u.rank ? { id: u.rank.id, name: u.rank.name } : null,
+                    }),
             },
         });
     } catch (error) {

@@ -66,12 +66,14 @@ exports[`Sidebar registry — sector-aware items > sector AGRICULTURE: sidebar i
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -91,15 +93,18 @@ exports[`Sidebar registry — sector-aware items > sector AVIATION: sidebar item
 {
   "ASSETS": [
     "fleet",
+    "facilities",
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -124,12 +129,14 @@ exports[`Sidebar registry — sector-aware items > sector CONSTRUCTION: sidebar 
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -152,12 +159,14 @@ exports[`Sidebar registry — sector-aware items > sector DEFAULT: sidebar item 
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -180,12 +189,14 @@ exports[`Sidebar registry — sector-aware items > sector ENERGY: sidebar item i
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -210,12 +221,14 @@ exports[`Sidebar registry — sector-aware items > sector FACILITY_MANAGEMENT: s
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -238,12 +251,14 @@ exports[`Sidebar registry — sector-aware items > sector MANUFACTURING: sidebar
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -263,15 +278,18 @@ exports[`Sidebar registry — sector-aware items > sector MARITIME: sidebar item
 {
   "ASSETS": [
     "fleet",
+    "facilities",
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -297,12 +315,14 @@ exports[`Sidebar registry — sector-aware items > sector TELECOMMUNICATIONS: si
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -322,15 +342,18 @@ exports[`Sidebar registry — sector-aware items > sector TRANSPORTATION: sideba
 {
   "ASSETS": [
     "fleet",
+    "facilities",
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [
@@ -353,12 +376,14 @@ exports[`Sidebar registry — sector-aware items > sector WATER_WASTEWATER: side
     "inventory",
     "suppliers",
     "purchase-orders",
+    "material-requests",
   ],
   "INSIGHTS": [
     "reports",
   ],
   "MANAGEMENT": [
     "personnel",
+    "access-management",
     "settings",
   ],
   "OPERATIONS": [

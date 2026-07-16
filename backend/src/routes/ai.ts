@@ -7,6 +7,15 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { scheduleDocumentProcessing } from '../queues';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
+import { ForbiddenError } from '../utils/errors';
+import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
+import { estimateCost } from '../services/ai/costTracker';
+import { getModelInfo } from '../config/aiConfig';
+import {
+  DOCUMENT_FACILITY_INCLUDE,
+  FacilityScopeError,
+  assertDocumentFacilityAccess,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -100,6 +109,12 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         tokensUsed: result.tokensUsed}});
   } catch (error) {
     logger.error('AI chat failed', { error: error instanceof Error ? error.message : String(error) });
+    if (error instanceof ForbiddenError) {
+      return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+    }
+    if (error instanceof Error && error.message === 'AI_QUOTA_UNAVAILABLE') {
+      return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
+    }
     res.status(500).json({
       error: { code: 'AI_CHAT_ERROR', message: 'Failed to process AI chat request' }});
   }
@@ -129,6 +144,21 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
     }
   }
 
+  let quotaReservation: AiQuotaReservation | null;
+  try {
+    const modelInfo = getModelInfo();
+    const estimatedTokens = message.length / 4 + 1500;
+    quotaReservation = await assertAiQuotaAvailable(
+      req.user!.companyId,
+      req.user!.id,
+      estimatedTokens,
+      estimateCost(modelInfo.provider, modelInfo.chatModel, Math.ceil(estimatedTokens * 0.75), Math.ceil(estimatedTokens * 0.25)),
+    );
+  } catch (error) {
+    if (error instanceof ForbiddenError) return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+    return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
+  }
+
   // SSE headers
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -154,7 +184,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
       chatbotType,
       req.user!.companyId,
       req.user!.id,
-      { facilityId, conversationId }
+      { facilityId, conversationId, quotaReservation: quotaReservation ?? undefined }
     )) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       if (chunk.done) break;
@@ -182,31 +212,42 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
     // Verify document belongs to the company
     const tenantDb = getTenantPrisma(req.user!.companyId);
     const document = await tenantDb.document.findFirst({
-      where: { id: documentId }});
+      where: { id: documentId },
+      include: DOCUMENT_FACILITY_INCLUDE});
 
     if (!document) {
       return res.status(404).json({
         error: { code: 'NOT_FOUND', message: 'Document not found' }});
     }
 
-    // run-3 #10 — facility isolation: a non-admin (e.g. MANAGER) may only (re-)embed a
-    // document belonging to a facility they can access.
-    const docFacilityId = (document as any).facilityId ?? null;
-    if (docFacilityId && !(await assertFacilityAccess(req.user!, docFacilityId))) {
+    let docFacilityId: string | null;
+    try {
+      docFacilityId = await assertDocumentFacilityAccess(tenantDb, req.user!, document);
+    } catch (error) {
+      if (!(error instanceof FacilityScopeError)) throw error;
       return res.status(403).json({
         error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' }});
+    }
+    // RAG reads are always facility-bound. A truly unlinked document may remain
+    // downloadable, but it cannot create a globally visible NULL embedding.
+    if (!docFacilityId) {
+      return res.status(409).json({
+        error: {
+          code: 'FACILITY_REQUIRED_FOR_EMBEDDING',
+          message: 'Document must belong to a facility before embedding',
+        }});
     }
 
     // Queue the document for async embedding via BullMQ
     const job = await scheduleDocumentProcessing({
       documentId,
       companyId: req.user!.companyId,
-      facilityId: (document as any).facilityId || undefined,
-      filePath: (document as any).filePath || '',
-      fileType: (document as any).fileType || 'unknown',
+      facilityId: docFacilityId,
+      filePath: document.filePath,
+      fileType: document.fileType,
       fileName: document.title || document.fileName || 'untitled',
       uploadedById: req.user!.id,
-      category: (document as any).category || undefined});
+      category: document.category});
 
     if (!job) {
       return res.status(503).json({

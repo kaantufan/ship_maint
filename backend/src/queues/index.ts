@@ -271,6 +271,57 @@ export { documentQueue, predictionQueue, emailQueue, pdfQueue, queues };
 // Job Scheduling Helpers
 // ============================================
 
+/**
+ * A completed/failed BullMQ job remains retained for diagnostics. Reusing a
+ * static `doc-<id>` would make later repair/re-embed requests look queued while
+ * BullMQ deduplicates them against that terminal job. Remove only terminal
+ * generations before reusing the stable id; active generations stay deduped.
+ */
+export async function enqueueDocumentProcessing(
+    queue: Queue<DocumentJobData>,
+    data: DocumentJobData,
+    options?: { delay?: number; priority?: number; jobId?: string },
+): Promise<Job<DocumentJobData>> {
+    const jobId = options?.jobId || `doc-${data.documentId}`;
+    const existing = await queue.getJob(jobId);
+    if (existing) {
+        let state = 'unknown';
+        try {
+            state = await existing.getState();
+        } catch {
+            // A concurrent scheduler may have removed the terminal row between
+            // getJob and getState. Fall through to idempotent remove/re-add.
+        }
+        const activeStates = new Set([
+            'active',
+            'waiting',
+            'delayed',
+            'prioritized',
+            'waiting-children',
+            'paused',
+        ]);
+        if (activeStates.has(state)) {
+            return existing;
+        }
+
+        try {
+            await existing.remove();
+        } catch (error) {
+            logger.debug('Terminal document job was already removed', {
+                documentId: data.documentId,
+                jobId,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    }
+
+    return queue.add('process-document', data, {
+        delay: options?.delay,
+        priority: options?.priority,
+        jobId,
+    });
+}
+
 export async function scheduleDocumentProcessing(
     data: DocumentJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
@@ -279,11 +330,7 @@ export async function scheduleDocumentProcessing(
         logger.warn('Document queue not available — Redis is offline. Job skipped.');
         return null;
     }
-    return documentQueue.add('process-document', data, {
-        delay: options?.delay,
-        priority: options?.priority,
-        jobId: options?.jobId || `doc-${data.documentId}`,
-    });
+    return enqueueDocumentProcessing(documentQueue, data, options);
 }
 
 export async function schedulePrediction(

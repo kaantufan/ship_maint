@@ -2,6 +2,7 @@ import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from 'ax
 import { AxiosError } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import api from '../client';
+import { _setSessionRefreshAdapterForTesting } from '../sessionRefresh';
 import { useAuthStore } from '../../store/authStore';
 import { documentsAPI } from './documents';
 
@@ -21,9 +22,12 @@ function response(
 
 describe('expired-session download preflight', () => {
     const originalAdapter = api.defaults.adapter;
+    let restoreSessionRefreshAdapter: () => void = () => undefined;
 
     afterEach(() => {
         api.defaults.adapter = originalAdapter;
+        restoreSessionRefreshAdapter();
+        restoreSessionRefreshAdapter = () => undefined;
         useAuthStore.getState().logout();
         vi.restoreAllMocks();
     });
@@ -59,13 +63,31 @@ describe('expired-session download preflight', () => {
             }
 
             if (config.url === '/auth/me') {
-                return response(config, 200, { success: true, data: { id: 'user-1' } });
+                return response(config, 200, {
+                    success: true,
+                    data: {
+                        id: 'user-1',
+                        email: 'user@neryth.test',
+                        name: 'User',
+                        role: 'ADMIN',
+                        companyId: 'company-1',
+                        company: { name: 'Neryth Test' },
+                    },
+                });
             }
 
             throw new Error(`Unexpected request: ${config.url}`);
         };
         api.defaults.adapter = adapter;
-        useAuthStore.getState().setTokens('expired-access-token', 'refresh-token');
+        restoreSessionRefreshAdapter = _setSessionRefreshAdapterForTesting(adapter);
+        useAuthStore.getState().login('expired-access-token', 'refresh-token', {
+            id: 'user-1',
+            email: 'user@neryth.test',
+            name: 'User',
+            role: 'ADMIN',
+            companyId: 'company-1',
+            companyName: 'Neryth Test',
+        });
 
         const popup = {
             opener: window,
@@ -76,7 +98,7 @@ describe('expired-session download preflight', () => {
 
         await documentsAPI.openDownload('doc-1');
 
-        expect(requests).toEqual(['/auth/me', '/auth/refresh', '/auth/me']);
+        expect(requests).toEqual(['/auth/me', '/auth/refresh', '/auth/me', '/auth/me']);
         expect(useAuthStore.getState().token).toBe('fresh-access-token');
         expect(popup.location.replace).toHaveBeenCalledWith('/api/documents/doc-1/download');
         expect(popup.close).not.toHaveBeenCalled();

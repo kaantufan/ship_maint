@@ -63,6 +63,14 @@ function createMockDb() {
         notification: {
             createMany: vi.fn().mockResolvedValue({ count: 0 }),
         },
+        document: {
+            findMany: vi.fn().mockResolvedValue([]),
+        },
+        documentEmbedding: {
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        $queryRaw: vi.fn().mockResolvedValue([]),
         $transaction: vi.fn().mockImplementation(async (fn: any) => fn(db)),
     };
     return db;
@@ -401,6 +409,86 @@ describe('updateWorkOrder', () => {
         const updateCall = db.workOrder.update.mock.calls[0][0];
         expect(updateCall.data.scheduledDate).toBeNull();
         expect(updateCall.data.estimatedHours).toBeNull();
+    });
+
+    it('moves only unambiguous linked-document embeddings to the new facility', async () => {
+        const existing = buildWorkOrder({
+            status: 'DRAFT',
+            version: 1,
+            facilityId: 'facility-a',
+            systemId: null,
+            partId: null,
+        });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-b' });
+        db.document.findMany.mockResolvedValue([
+            {
+                id: 'pure-work-order-document',
+                facilityId: null,
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+            },
+            {
+                id: 'conflicting-document',
+                facilityId: 'facility-a',
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+            },
+        ]);
+        db.workOrder.update.mockResolvedValue({ ...existing, facilityId: 'facility-b' });
+
+        await updateWorkOrder(db, existing.id, {
+            version: 1,
+            facilityId: 'facility-b',
+        }, testUser);
+
+        expect(db.documentEmbedding.updateMany).toHaveBeenCalledWith({
+            where: {
+                companyId: 'company-1',
+                documentId: { in: ['pure-work-order-document'] },
+            },
+            data: { facilityId: 'facility-b' },
+        });
+        expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+            where: {
+                companyId: 'company-1',
+                documentId: { in: ['conflicting-document'] },
+            },
+        });
+    });
+
+    it('quarantines all linked embeddings when the work order loses its facility', async () => {
+        const existing = buildWorkOrder({
+            status: 'DRAFT',
+            version: 1,
+            facilityId: 'facility-a',
+            systemId: null,
+            partId: null,
+        });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.document.findMany.mockResolvedValue([{
+            id: 'work-order-document',
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+        }]);
+        db.workOrder.update.mockResolvedValue({ ...existing, facilityId: null });
+
+        await updateWorkOrder(db, existing.id, {
+            version: 1,
+            facilityId: null,
+        }, testUser);
+
+        expect(db.documentEmbedding.updateMany).not.toHaveBeenCalled();
+        expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+            where: {
+                companyId: 'company-1',
+                documentId: { in: ['work-order-document'] },
+            },
+        });
     });
 });
 

@@ -32,17 +32,17 @@ export default function QuickActionsBar() {
     if (actions.length === 0) return null;
 
     return (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
             {actions.map((a) => (
                 <Link
                     key={a.to}
                     to={a.to}
-                    className="card p-4 flex items-center gap-3 hover:bg-n-panel-alt transition-colors min-h-[64px] group"
+                    className="card min-w-0 p-4 flex items-center gap-3 hover:bg-n-panel-alt transition-colors min-h-[64px] group"
                 >
-                    <div className={`p-2 rounded-lg bg-n-panel-alt ${a.color}`}>
+                    <div className={`shrink-0 p-2 rounded-lg bg-n-panel-alt ${a.color}`}>
                         <a.icon className="w-5 h-5" weight="bold" />
                     </div>
-                    <span className="text-sm font-medium text-n-text">{a.label}</span>
+                    <span className="min-w-0 text-sm font-medium leading-tight text-n-text">{a.label}</span>
                 </Link>
             ))}
         </div>

@@ -11,6 +11,9 @@
  *  2. On every cache invalidation, publish the userId to the
  *     "user-cache:invalidate" Redis channel so ALL instances clear their local
  *     entry within ~10 ms.
+ *  3. Personnel security mutations use a separate "user-socket:revoke"
+ *     channel carrying companyId + userId. Socket revocation is intentionally
+ *     distinct so harmless profile/cache refreshes do not disconnect users.
  *
  * This module owns both the publisher and subscriber ioredis connections. Both
  * must be SEPARATE clients — a client in subscribe mode cannot issue commands.
@@ -26,6 +29,13 @@ import Redis from 'ioredis';
 import logger from '../config/logger';
 
 export const CACHE_INVALIDATE_CHANNEL = 'user-cache:invalidate';
+export const SOCKET_REVOKE_CHANNEL = 'user-socket:revoke';
+
+export interface SocketRevocationEvent {
+    companyId: string;
+    userId: string;
+    reason: string;
+}
 
 // Redis config mirrors queues/index.ts so all instances connect to the same server.
 const redisConfig = {
@@ -42,16 +52,38 @@ const redisConfig = {
 let pubClient: Redis | null = null;
 let subClient: Redis | null = null;
 
-// Callback registered by auth.ts — called when an invalidation message arrives
-// on this instance from another instance.
-let _onInvalidate: ((userId: string) => void) | null = null;
+export class RevocationStoreUnavailableError extends Error {
+    readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+
+    constructor(message = 'Redis revocation store unavailable') {
+        super(message);
+        this.name = 'RevocationStoreUnavailableError';
+    }
+}
+
+export function isRedisRevocationStoreAvailable(): boolean {
+    return pubClient?.status === 'ready';
+}
+
+// Local consumers registered by auth.ts and Socket.IO. A Set is intentional:
+// replacing a single callback would let the later registration silently disable
+// either HTTP cache invalidation or open-socket revocation.
+const invalidationListeners = new Set<(userId: string) => void>();
+const socketRevocationListeners = new Set<(event: SocketRevocationEvent) => void>();
 
 /**
  * Register a callback that is invoked whenever a remote invalidation message
- * arrives. Called once during application bootstrap (from auth.ts or index.ts).
+ * arrives. Multiple independent consumers may register during bootstrap.
  */
 export function onRemoteInvalidation(callback: (userId: string) => void): void {
-    _onInvalidate = callback;
+    invalidationListeners.add(callback);
+}
+
+/** Register a cross-instance open-socket revocation consumer. */
+export function onRemoteSocketRevocation(
+    callback: (event: SocketRevocationEvent) => void,
+): void {
+    socketRevocationListeners.add(callback);
 }
 
 /**
@@ -70,6 +102,24 @@ export async function publishUserCacheInvalidation(userId: string): Promise<bool
     } catch (err: any) {
         logger.warn('user-cache publish failed — degraded to local-only invalidation', {
             userId,
+            error: err?.message,
+        });
+        return false;
+    }
+}
+
+/** Publish a tenant/user-scoped socket revocation to every backend instance. */
+export async function publishUserSocketRevocation(
+    event: SocketRevocationEvent,
+): Promise<boolean> {
+    if (!pubClient) return false;
+    try {
+        await pubClient.publish(SOCKET_REVOKE_CHANNEL, JSON.stringify(event));
+        return true;
+    } catch (err: any) {
+        logger.warn('user-socket revocation publish failed — degraded to local-only disconnect', {
+            companyId: event.companyId,
+            userId: event.userId,
             error: err?.message,
         });
         return false;
@@ -105,6 +155,41 @@ export async function redisIsRevokedToken(tokenHash: string): Promise<boolean> {
     }
 }
 
+/** Fail-closed variant used by realtime authorization. */
+export async function redisIsRevokedTokenStrict(tokenHash: string): Promise<boolean> {
+    if (!isRedisRevocationStoreAvailable()) throw new RevocationStoreUnavailableError();
+    try {
+        return (await pubClient!.exists(`${REVOKED_TOKEN_PREFIX}${tokenHash}`)) === 1;
+    } catch (error: any) {
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
+
+/** Check many access-token digests in one Redis round-trip. */
+export async function redisFindRevokedTokens(tokenHashes: string[]): Promise<Set<string>> {
+    const unique = [...new Set(tokenHashes)];
+    if (unique.length === 0) return new Set();
+    if (!pubClient) throw new Error('Redis revocation store unavailable');
+    try {
+        const revoked = new Set<string>();
+        for (let offset = 0; offset < unique.length; offset += 500) {
+            const chunk = unique.slice(offset, offset + 500);
+            const values = await pubClient.mget(
+                ...chunk.map((hash) => `${REVOKED_TOKEN_PREFIX}${hash}`),
+            );
+            chunk.forEach((hash, index) => {
+                if (values[index] !== null) revoked.add(hash);
+            });
+        }
+        return revoked;
+    } catch (err: any) {
+        logger.warn('redisFindRevokedTokens failed — socket sweep will fail closed', {
+            error: err?.message,
+        });
+        throw err;
+    }
+}
+
 /**
  * Initialize both the publisher and subscriber Redis clients and subscribe to
  * the invalidation channel. Call this once after Redis availability is confirmed
@@ -136,16 +221,34 @@ export async function initCacheInvalidator(): Promise<void> {
         });
         await subClient.connect();
 
-        await subClient.subscribe(CACHE_INVALIDATE_CHANNEL);
+        await subClient.subscribe(CACHE_INVALIDATE_CHANNEL, SOCKET_REVOKE_CHANNEL);
 
-        subClient.on('message', (channel: string, userId: string) => {
-            if (channel === CACHE_INVALIDATE_CHANNEL && userId && _onInvalidate) {
-                _onInvalidate(userId);
+        subClient.on('message', (channel: string, message: string) => {
+            if (channel === CACHE_INVALIDATE_CHANNEL && message) {
+                for (const listener of invalidationListeners) listener(message);
+                return;
+            }
+            if (channel === SOCKET_REVOKE_CHANNEL && message) {
+                try {
+                    const event = JSON.parse(message) as Partial<SocketRevocationEvent>;
+                    if (
+                        typeof event.companyId !== 'string'
+                        || typeof event.userId !== 'string'
+                        || typeof event.reason !== 'string'
+                    ) {
+                        throw new Error('invalid socket revocation payload');
+                    }
+                    for (const listener of socketRevocationListeners) {
+                        listener(event as SocketRevocationEvent);
+                    }
+                } catch (error) {
+                    logger.warn('Ignored malformed user-socket revocation event', { error });
+                }
             }
         });
 
         logger.info('cacheInvalidator: subscriber connected and listening on', {
-            channel: CACHE_INVALIDATE_CHANNEL,
+            channels: [CACHE_INVALIDATE_CHANNEL, SOCKET_REVOKE_CHANNEL],
         });
     } catch (err: any) {
         logger.warn('cacheInvalidator: subscriber connect failed — cross-instance invalidation disabled', {
@@ -176,7 +279,8 @@ export async function closeCacheInvalidator(): Promise<void> {
 export function _resetCacheInvalidatorForTesting(): void {
     pubClient = null;
     subClient = null;
-    _onInvalidate = null;
+    invalidationListeners.clear();
+    socketRevocationListeners.clear();
 }
 
 /**

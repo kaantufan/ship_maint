@@ -42,7 +42,7 @@ export default function DashboardCalendar({ upcoming, overdue }: Props) {
                         role="tab"
                         aria-selected={view === 'week'}
                         onClick={() => setView('week')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-colors duration-120"
+                        className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-colors duration-120"
                         style={view === 'week'
                             ? { background: 'rgb(var(--n-accent) / 0.14)', color: 'rgb(var(--n-accent))' }
                             : { color: 'rgb(var(--n-muted))' }}
@@ -54,7 +54,7 @@ export default function DashboardCalendar({ upcoming, overdue }: Props) {
                         role="tab"
                         aria-selected={view === 'month'}
                         onClick={() => setView('month')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-colors duration-120"
+                        className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-colors duration-120"
                         style={view === 'month'
                             ? { background: 'rgb(var(--n-accent) / 0.14)', color: 'rgb(var(--n-accent))' }
                             : { color: 'rgb(var(--n-muted))' }}

@@ -88,6 +88,6 @@ describe('mobile chrome localization', () => {
         mockNotificationsAPI.getUnreadCount.mockResolvedValue({ data: { count: 3 } });
         renderNotificationBell();
 
-        expect(await screen.findByRole('button', { name: '3 Okunmamış' })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Bildirimler — 3 Okunmamış' })).toBeInTheDocument();
     });
 });

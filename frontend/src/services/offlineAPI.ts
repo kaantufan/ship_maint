@@ -4,19 +4,28 @@
  * Only available when running inside Electron.
  */
 
-const electron = () => window.electronAPI;
-const isElectron = () => !!window.electronAPI?.isElectron;
+/**
+ * The legacy Electron bridge is intentionally unavailable in this release.
+ * Cached reads are served by the browser/query cache; no local database is
+ * trusted for mutations until the bridge source and principal binding live in
+ * this repository and pass an independent security review.
+ */
+export function assertElectronOfflineUnavailable(): never {
+    throw new Error('OFFLINE_ADAPTER_DISABLED');
+}
+
+const electron = () => typeof window !== 'undefined' ? window.electronAPI : undefined;
+const isElectron = () => false;
 
 /**
  * Returns the electronAPI or throws a descriptive error if not available.
  * Use this instead of electron()! to get a clear error message.
  */
 function requireElectron(): ElectronAPI {
-    const api = electron();
-    if (!api) {
-        throw new Error('Electron API is not available. This function can only be used inside Electron.');
-    }
-    return api;
+    // Keep the bridge lookup above for backwards-compatible tree-shaking and
+    // diagnostics, but never let a page-controlled bridge authorize access.
+    void electron();
+    return assertElectronOfflineUnavailable();
 }
 
 /**

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { AdminRole } from '@prisma/client';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 // ============================================
@@ -82,7 +83,9 @@ vi.mock('../middleware/auth', () => ({
     authenticateAdmin: (req: any, _res: any, next: any) => next()}));
 
 vi.mock('../middleware', () => ({
-    authenticateAdmin: (req: any, _res: any, next: any) => next()}));
+    authenticateAdmin: (req: any, _res: any, next: any) => next(),
+    requireAdminPermission: () => (_req: any, _res: any, next: any) => next(),
+    requireFreshAdminStepUp: () => (_req: any, _res: any, next: any) => next()}));
 
 // ============================================
 // Import the router under test
@@ -149,7 +152,7 @@ const MOCK_ADMIN_USER = {
     id: 'admin-1',
     email: 'admin@platform.com',
     name: 'Platform Admin',
-    role: 'SUPER_ADMIN'};
+    role: AdminRole.SUPER_ADMIN};
 
 function buildAdminReq(overrides: Record<string, any> = {}) {
     return createMockReq({
@@ -174,6 +177,31 @@ describe('Admin Routes', () => {
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+    });
+
+    describe('GET /me', () => {
+        const handler = getHandler('get', '/me');
+
+        it('returns the auth context needed by recovery passkey bootstrap', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                ...MOCK_ADMIN_USER,
+                isActive: true,
+                lastLoginAt: null,
+                createdAt: new Date('2026-07-15T12:00:00.000Z'),
+            });
+            const req = buildAdminReq({
+                adminAuthLevel: 'RECOVERY',
+                adminSessionId: 'session-1',
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.data.user.id).toBe(MOCK_ADMIN_USER.id);
+            expect(res.body.data.authLevel).toBe('RECOVERY');
+            expect(res.body.data.sessionId).toBe('session-1');
+        });
     });
 
     // ==========================================

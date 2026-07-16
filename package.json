@@ -43,6 +43,7 @@
     "quality:landing": "npm run test:landing:unit && npm run build:landing && npm run check:landing-release && node scripts/landing/seo-check.mjs landing_page && node scripts/landing/performance-budget.mjs landing_page && npm run test:landing"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.12.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.60.0",
     "concurrently": "^8.2.2",

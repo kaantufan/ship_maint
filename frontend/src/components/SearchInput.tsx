@@ -3,11 +3,11 @@ import { MagnifyingGlass as Search } from '@phosphor-icons/react';
 interface SearchInputProps {
     value: string;
     onChange: (value: string) => void;
-    placeholder?: string;
+    placeholder: string;
     className?: string;
 }
 
-export default function SearchInput({ value, onChange, placeholder = 'Search...', className = '' }: SearchInputProps) {
+export default function SearchInput({ value, onChange, placeholder, className = '' }: SearchInputProps) {
     return (
         <div className={`relative max-w-md ${className}`}>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-n-muted pointer-events-none" />
@@ -16,7 +16,7 @@ export default function SearchInput({ value, onChange, placeholder = 'Search...'
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 placeholder={placeholder}
-                aria-label="Search"
+                aria-label={placeholder}
                 className="input !pl-10"
             />
         </div>

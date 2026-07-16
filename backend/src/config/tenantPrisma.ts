@@ -19,6 +19,16 @@ const TENANT_SCOPED_MODELS = new Set([
     'workOrderChecklist',
     'inventoryItem',
     'stockMovement',
+    'inventoryCommand',
+    'workOrderMaterialLine',
+    'materialRequest',
+    'materialRequestItem',
+    'procurementCommand',
+    'procurementAudit',
+    'notificationOutbox',
+    'purchaseReceipt',
+    'purchaseReceiptLine',
+    'purchaseOrderItem',
     'supplier',
     'document',
     'photo',
@@ -60,6 +70,10 @@ const TENANT_SCOPED_MODELS = new Set([
     'anomalyLog',
     'predictionLog',
     'aiCostLog',
+    'usageMeteringBucket',
+    'aiUsageQuota',
+    'supportThread',
+    'supportMessage',
     // PurchaseOrderItem has no companyId and is scoped through its parent PurchaseOrder.
     // LoginAttempt.companyId is nullable, so it cannot be safely auto-scoped here.
 ].map((name) => name.toLowerCase()));

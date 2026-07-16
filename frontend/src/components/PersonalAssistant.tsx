@@ -3,12 +3,18 @@
  * Shows on first visit of a session unless the user has opted out.
  * Reads user info from authStore, provides quick-action cards.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClipboardText, Users, Buildings } from '@phosphor-icons/react';
 import { useAuthStore } from '../store/authStore';
 import { useTranslation } from 'react-i18next';
+import {
+    PRINCIPAL_STORAGE_NAMESPACE,
+    readPrincipalValue,
+    toStoragePrincipal,
+    writePrincipalValue,
+} from '../lib/principalStorage';
 
 interface QuickAction {
     icon: React.ElementType;
@@ -19,23 +25,48 @@ interface QuickAction {
 export default function PersonalAssistant() {
     const navigate = useNavigate();
     const user = useAuthStore((s) => s.user);
+    const principal = useMemo(
+        () => toStoragePrincipal(user),
+        [user],
+    );
+    const principalKey = principal ? `${principal.companyId}:${principal.userId}` : null;
     const { t } = useTranslation();
     const [visible, setVisible] = useState(false);
     const [dontShowAgain, setDontShowAgain] = useState(false);
 
     useEffect(() => {
-        const skipGreeting = localStorage.getItem('skipAssistantGreeting') === 'true';
-        const alreadyShown = sessionStorage.getItem('greetingShown') === 'true';
+        setVisible(false);
+        setDontShowAgain(false);
+        if (!principal) return;
+
+        const skipGreeting = readPrincipalValue<boolean>(
+            `${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:skip`,
+            principal,
+        ) === true;
+        const alreadyShown = readPrincipalValue<boolean>(
+            `${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:shown`,
+            principal,
+            'session',
+        ) === true;
 
         if (!skipGreeting && !alreadyShown) {
             setVisible(true);
-            sessionStorage.setItem('greetingShown', 'true');
+            writePrincipalValue(
+                `${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:shown`,
+                principal,
+                true,
+                'session',
+            );
         }
-    }, []);
+    }, [principalKey, principal]);
 
     const handleClose = (path?: string) => {
         if (dontShowAgain) {
-            localStorage.setItem('skipAssistantGreeting', 'true');
+            writePrincipalValue(
+                `${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:skip`,
+                principal,
+                true,
+            );
         }
         setVisible(false);
         if (path) {

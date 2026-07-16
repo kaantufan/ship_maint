@@ -1,14 +1,57 @@
-import { Router, Request, Response } from 'express';
+import { NextFunction, Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
-import { Sector } from '@prisma/client';
+import { Prisma, Sector, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { getSectorFeatures, sectorPresets, UNIVERSAL_FEATURES } from '../config/sectorPresets';
+import {
+    CAPABILITY_KEYS,
+    getActorCapabilities,
+    getFacilityCapabilities,
+} from '../services/capabilityService';
 import { seedFacilityDefaults } from '../services/facilityService';
 import logger from '../config/logger';
+import {
+    COMPANY_AUTHENTICATION_STATE_SELECT,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+    nextAuthorizationUpdatedAt,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
+import { invalidateUserCache } from '../middleware/auth';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
 const router = Router();
+
+/**
+ * SLA module configuration is intentionally an exact capability, not a
+ * hierarchy check.  `requireRole('ADMIN')` would also allow SUPER_ADMIN,
+ * while the tenant capability contract reserves this tenant-level switch for
+ * the ADMIN role only.  Keep the guard local to this route so the same
+ * server-authoritative decision protects both direct API calls and the UI
+ * affordance.
+ */
+function requireSlaConfigureCapability(req: Request, res: Response, next: NextFunction): void {
+    if (!req.user) {
+        res.status(401).json({ error: { code: 'NOT_AUTHENTICATED', message: 'Authentication required' } });
+        return;
+    }
+
+    const capabilities = getActorCapabilities({ role: req.user.role, rank: req.user.rank });
+    if (capabilities[CAPABILITY_KEYS.SLA_CONFIGURE] !== true) {
+        res.status(403).json({
+            error: {
+                code: 'INSUFFICIENT_CAPABILITY',
+                message: 'SLA configuration capability is not available for this user',
+            },
+        });
+        return;
+    }
+
+    next();
+}
 
 // List all facilities (company-scoped)
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -16,7 +59,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const whereClause: any = { deletedAt: null };
+        const whereClause: any = { deletedAt: null, isActive: true };
 
         // Non-admin users only see assigned facilities
         if (!isAdminRole(user.role)) {
@@ -58,11 +101,20 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
         const db = getTenantPrisma(user.companyId);
 
         const facility = await db.facility.findFirst({
-            where: { id: req.params.id, deletedAt: null },
-            select: { id: true, sector: true, name: true }});
+            // Capability discovery is a security boundary.  An inactive
+            // facility must be indistinguishable from a deleted one here;
+            // otherwise a stale client can retain its SLA/module navigation
+            // and continue probing facility-scoped endpoints.
+            where: { id: req.params.id, deletedAt: null, isActive: true },
+            select: { id: true, sector: true, name: true, isActive: true, slaEnabled: true }});
 
         if (!facility) {
-            res.status(404).json({ success: false, error: 'Facility not found' });
+            // Feature discovery is consumed by capability-aware clients. Keep this
+            // endpoint on the canonical API error envelope instead of the legacy
+            // `{ success: false, ... }` compatibility shape used by older routes.
+            res.status(404).json({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
             return;
         }
 
@@ -74,12 +126,17 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
                 select: { id: true }
             });
             if (!hasAccess) {
-                res.status(403).json({ success: false, error: 'No access to this facility' });
+                res.status(403).json({
+                    error: { code: 'FACILITY_ACCESS_DENIED', message: 'No access to this facility' },
+                });
                 return;
             }
         }
 
-        const features = getSectorFeatures(facility.sector);
+        const features = [
+            ...getSectorFeatures(facility.sector),
+            ...(facility.slaEnabled ? ['SLA' as const] : []),
+        ];
         const preset = sectorPresets[facility.sector];
 
         res.json({
@@ -89,10 +146,75 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
                 sector: facility.sector,
                 sectorName: preset.name,
                 sectorIcon: preset.icon,
+                // Echo the active-row invariant so clients can reject a
+                // stale persisted facility snapshot before exposing module
+                // affordances. The value is selected from the same
+                // non-deleted/isActive row above, never from local state.
+                isActive: facility.isActive,
+                slaEnabled: facility.slaEnabled,
                 features,
+                capabilities: getFacilityCapabilities(
+                    { role: user.role, rank: user.rank },
+                    { sector: facility.sector, slaEnabled: facility.slaEnabled },
+                ),
+                // `authzVersion` is recalculated by authentication middleware
+                // whenever role/rank/status/tenant scope changes. Consumers
+                // must include it in their cache key and never reuse a prior
+                // actor's facility decision.
+                authzEpoch: user.authzVersion ?? 'unknown',
                 terminology: preset.terminology}});
     } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch facility features' });
+        res.status(500).json({
+            error: {
+                code: 'FACILITY_FEATURES_FETCH_FAILED',
+                message: 'Failed to fetch facility features',
+            },
+        });
+    }
+});
+
+// SLA is an explicit per-facility advanced module and is disabled by default.
+router.patch('/:id/modules/sla', authenticate, requireSlaConfigureCapability, async (req: Request, res: Response) => {
+    try {
+        if (typeof req.body?.enabled !== 'boolean') {
+            return res.status(400).json({
+                error: { code: 'VALIDATION_ERROR', message: 'enabled must be a boolean' },
+            });
+        }
+        const db = getTenantPrisma(req.user!.companyId);
+        const facility = await db.facility.findFirst({
+            where: {
+                id: req.params.id,
+                companyId: req.user!.companyId,
+                deletedAt: null,
+                isActive: true,
+            },
+            select: { id: true },
+        });
+        if (!facility) {
+            return res.status(404).json({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+        }
+        const result = await db.facility.updateMany({
+            where: {
+                id: facility.id,
+                companyId: req.user!.companyId,
+                deletedAt: null,
+                isActive: true,
+            },
+            data: { slaEnabled: req.body.enabled },
+        });
+        if (result.count !== 1) {
+            return res.status(404).json({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+        }
+        res.json({ success: true, data: { id: facility.id, slaEnabled: req.body.enabled } });
+    } catch {
+        res.status(500).json({
+            error: { code: 'SLA_MODULE_UPDATE_FAILED', message: 'Failed to update SLA module' },
+        });
     }
 });
 
@@ -192,25 +314,91 @@ router.post('/',
                 ? sector as Sector
                 : Sector.DEFAULT;
 
-            const facility = await db.facility.create({
-                data: {
-                    name,
-                    identifier: identifier?.trim() || null,
-                    flag: flag?.trim() || null,
-                    facilityTypeId: facilityTypeId || null,
-                    sector: sectorValue,
-                    companyId: req.user!.companyId},
-                include: {
-                    facilityType: true
+            const facility = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${req.user!.companyId}
+                      AND "id" = ${req.user!.id}
+                    FOR UPDATE
+                `);
+                const quota = await lockAndCheckTenantQuota(
+                    tx,
+                    req.user!.companyId,
+                    'facility',
+                );
+                if (!quota.allowed) {
+                    throw Object.assign(new Error('Facility limit reached'), {
+                        statusCode: 403,
+                        code: 'FACILITY_LIMIT_REACHED',
+                        max: quota.max,
+                    });
                 }
-            });
+                const creator = await tx.user.findFirst({
+                    where: { id: req.user!.id, _includeDeleted: true },
+                    select: {
+                        ...USER_AUTHORIZATION_STATE_SELECT,
+                        company: { select: COMPANY_AUTHENTICATION_STATE_SELECT },
+                    },
+                });
+                if (
+                    !creator
+                    || creator.companyId !== req.user!.companyId
+                    || creator.deletedAt !== null
+                    || !creator.isActive
+                    || (creator.role !== UserRole.ADMIN && creator.role !== UserRole.SUPER_ADMIN)
+                    || !isUserAuthenticationEligible(creator)
+                    || !creator.company
+                    || !isCompanyAuthenticationEligible(creator.company)
+                ) {
+                    throw Object.assign(
+                        new Error('Facility creator authorization changed'),
+                        { statusCode: 403 },
+                    );
+                }
 
-            // Auto-assign the creator to this facility
-            await db.facilityAssignment.create({
-                data: {
-                    userId: req.user!.id,
-                    facilityId: facility.id,
-                    companyId: req.user!.companyId}});
+                const created = await tx.facility.create({
+                    data: {
+                        name,
+                        identifier: identifier?.trim() || null,
+                        flag: flag?.trim() || null,
+                        facilityTypeId: facilityTypeId || null,
+                        sector: sectorValue,
+                        companyId: req.user!.companyId,
+                    },
+                    include: { facilityType: true },
+                });
+
+                await tx.facilityAssignment.create({
+                    data: {
+                        userId: req.user!.id,
+                        facilityId: created.id,
+                        companyId: req.user!.companyId,
+                    },
+                });
+                const touched = await tx.user.updateMany({
+                    where: {
+                        id: req.user!.id,
+                        updatedAt: creator.updatedAt,
+                        isActive: true,
+                        deletedAt: null,
+                    },
+                    data: {
+                        updatedAt: nextAuthorizationUpdatedAt(creator.updatedAt),
+                    },
+                });
+                if (touched.count !== 1) {
+                    throw new Error('Facility creator authorization changed');
+                }
+
+                return created;
+            });
+            invalidateUserCache(req.user!.id);
+            disconnectPersonnelSockets(
+                req.user!.companyId,
+                [req.user!.id],
+                'facility-assignment-changed',
+            );
 
             // Seed sector defaults (non-blocking)
             try {
@@ -233,6 +421,24 @@ router.post('/',
                         maintenanceTypes: preset.defaultMaintenanceTypes,
                         terminology: preset.terminology}}});
         } catch (error: any) {
+            if (error.code === 'FACILITY_LIMIT_REACHED') {
+                res.status(403).json({
+                    error: {
+                        code: error.code,
+                        message: `Facility limit reached (${error.max}). Please upgrade your plan.`,
+                    },
+                });
+                return;
+            }
+            if (error.statusCode === 403) {
+                res.status(403).json({
+                    error: {
+                        code: 'FACILITY_ACTOR_STATE_CHANGED',
+                        message: 'Facility creator authorization changed',
+                    },
+                });
+                return;
+            }
             if (error.code === 'P2002') {
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
                 return;

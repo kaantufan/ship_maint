@@ -1,18 +1,16 @@
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useAuthStore, getRankDisplayName, isAdmin, canManagePersonnel } from '../store/authStore';
+import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
 import { useFacilityStore } from '../store/facilityStore';
 import {
-    Users,
     SignOut as LogOut,
     User,
     List as Menu,
     X,
-    GearSix as Settings,
     CaretDoubleLeft as ChevronsLeft,
     CaretDoubleRight as ChevronsRight,
     CaretDown as ChevronDown,
@@ -46,19 +44,13 @@ import OnboardingTour from './onboarding/OnboardingTour';
 import HelpButton from './onboarding/HelpButton';
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
+import { useCapabilities } from '../hooks/useCapabilities';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 
 /* ── Navigation sections ── */
-const personnelNavigation = [
-    { name: 'personnel', href: '/personnel', icon: Users },
-];
-const settingsNavigation = [
-    { name: 'settings', href: '/settings', icon: Settings },
-];
-
 export default function Layout() {
-    const { user, logout } = useAuthStore();
+    const { user, logout, updateUser } = useAuthStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const { impersonation, stopImpersonation } = useAdminStore();
@@ -66,6 +58,7 @@ export default function Layout() {
     const { branding } = useBranding();
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
+    const capabilitySnapshot = useCapabilities();
 
     // V7.1 — Sidebar registry-driven (config/sidebarRegistry.ts)
     // Sektör görünürlüğü ve sıralaması registry'den gelir.
@@ -82,10 +75,19 @@ export default function Layout() {
         icon: it.icon,
         dataTour: it.dataTour,
     }));
-    const operationsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'OPERATIONS', user));
-    const assetsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'ASSETS', user));
-    const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE', user));
-    const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS', user));
+    const modules = {
+        slaEnabled: currentFacility?.slaEnabled === true,
+        facilityId: capabilitySnapshot.facilityId,
+        // The capability hook returns an all-false map while the actor/facility
+        // snapshot is loading or errored. Passing it unconditionally keeps the
+        // navigation fail-closed; no role-based fallback is used in the shell.
+        capabilities: capabilitySnapshot.capabilities,
+    };
+    const operationsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'OPERATIONS', user, modules));
+    const assetsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'ASSETS', user, modules));
+    const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE', user, modules));
+    const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS', user, modules));
+    const managementNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'MANAGEMENT', user, modules));
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [isDesktop, setIsDesktop] = useState(() => {
@@ -107,6 +109,15 @@ export default function Layout() {
         queryFn: authAPI.me,
         staleTime: 5 * 60 * 1000,
     });
+    useEffect(() => {
+        const current = meData?.data;
+        if (!current) return;
+        updateUser({
+            ...current,
+            companyName: current.company?.name,
+            terminology: current.company?.terminology,
+        });
+    }, [meData, updateUser]);
     const companyInfo = meData?.data?.company;
 
     useEffect(() => {
@@ -341,7 +352,7 @@ export default function Layout() {
                     )}
                     <button
                         ref={sidebarCloseRef}
-                        className="text-n-muted p-1.5 rounded-lg md:hidden ml-2 hover:text-n-accent hover:bg-n-panel-alt/50 transition-colors"
+                        className="min-h-11 min-w-11 flex items-center justify-center text-n-muted p-1.5 rounded-lg md:hidden ml-2 hover:text-n-accent hover:bg-n-panel-alt/50 transition-colors"
                         onClick={() => setSidebarOpen(false)}
                         aria-label={i18t('common.close')}
                     >
@@ -368,37 +379,11 @@ export default function Layout() {
                     <SectionLabel label={i18t('nav.insights')} />
                     {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* Management — Personnel (visible to managers) + Settings (admin only) */}
-                    {user && (isAdmin(user) || canManagePersonnel(user)) && (
+                    {/* Management — projected from the same capability registry as every other surface. */}
+                    {managementNav.length > 0 && (
                         <>
                             <SectionLabel label={t.management} />
-                            {[
-                                ...(canManagePersonnel(user) ? personnelNavigation : []),
-                                ...(isAdmin(user) ? settingsNavigation : [])
-                            ].map(item => (
-                                <NavLink
-                                    key={item.name}
-                                    to={item.href}
-                                    className={({ isActive }) =>
-                                        `nav-item ${isActive ? 'is-active' : ''} ${collapsed ? 'justify-center !px-2 !rounded-btn' : ''}`
-                                    }
-                                    onClick={() => setSidebarOpen(false)}
-                                    title={collapsed ? t[item.name as keyof typeof t] : undefined}
-                                >
-                                    {({ isActive }) => (
-                                        <>
-                                            <item.icon
-                                                className="w-[18px] h-[18px] flex-shrink-0"
-                                                style={{ color: isActive ? 'rgb(var(--n-accent))' : 'rgb(var(--n-muted))' }}
-                                                weight="duotone"
-                                            />
-                                            {!collapsed && (
-                                                <span className="truncate">{t[item.name as keyof typeof t]}</span>
-                                            )}
-                                        </>
-                                    )}
-                                </NavLink>
-                            ))}
+                            {managementNav.map(item => <NavItem key={item.href} item={item} />)}
                         </>
                     )}
                 </nav>
@@ -407,7 +392,7 @@ export default function Layout() {
                 <div className="relative z-10 hidden md:block flex-shrink-0" style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
                         <button
                             onClick={() => setCollapsed(!collapsed)}
-                            className={`w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-panel-alt/50 ${collapsed ? 'justify-center' : ''}`}
+                            className={`min-h-11 w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-panel-alt/50 ${collapsed ? 'justify-center' : ''}`}
                             title={collapsed ? t.expandMenu : t.collapseMenu}
                             aria-label={collapsed ? t.expandMenu : t.collapseMenu}
                         >
@@ -444,7 +429,7 @@ export default function Layout() {
                     </Link>
                         <button
                             onClick={handleLogout}
-                            className={`flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                            className={`min-h-11 flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
                             title={collapsed ? i18t('nav.logOut') : undefined}
                             aria-label={i18t('nav.logOut')}
                         >
@@ -468,7 +453,7 @@ export default function Layout() {
                         {/* Mobile menu */}
                         <button
                             ref={sidebarTriggerRef}
-                            className="p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl md:hidden transition-all duration-200"
+                            className="min-h-11 min-w-11 flex items-center justify-center p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl md:hidden transition-all duration-200"
                             onClick={() => setSidebarOpen(true)}
                             aria-label={i18t('nav.operations')}
                             aria-controls="primary-navigation-drawer"
@@ -505,7 +490,7 @@ export default function Layout() {
                                     });
                                     window.dispatchEvent(event);
                                 }}
-                                className="hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
+                                className="hidden md:flex min-h-11 items-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
                                 title={i18t('layout.commandPaletteTitle')}
                             >
                                 <Command className="w-4 h-4" />
@@ -519,7 +504,7 @@ export default function Layout() {
                             <div className="relative hidden sm:block" ref={profileRef}>
                                 <button
                                     onClick={() => setProfileOpen(!profileOpen)}
-                                    className="flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-xl transition-all duration-200"
+                                    className="min-h-11 flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-xl transition-all duration-200"
                                     style={{ background: profileOpen ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
                                     onMouseEnter={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'rgb(var(--n-panel-alt) / 0.45)'; }}
                                     onMouseLeave={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
@@ -578,13 +563,13 @@ export default function Layout() {
                 </header>
 
                 {/* Page content */}
-                <main className="p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
+                <main className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
                     <Outlet />
                 </main>
             </div>
 
             {/* ===== PWA: Bottom Navigation (mobile only) ===== */}
-            <BottomNav />
+            <BottomNav capabilities={modules.capabilities} />
 
             {/* ===== PWA: Update + Install Prompts ===== */}
             <UpdatePrompt />
@@ -599,7 +584,7 @@ export default function Layout() {
             <OnboardingTour />
 
             {/* ===== Command Palette ===== */}
-            <CommandPalette />
+            <CommandPalette capabilities={modules.capabilities} />
             <ShortcutHelpModal />
         </div>
     );
