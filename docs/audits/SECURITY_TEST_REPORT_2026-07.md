@@ -49,9 +49,11 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 | i18n leak + strict parity | PASS; 2640 keys in each of 11 locale files, zero missing/extra/empty |
 | API contract | PASS; 308 client calls matched 382 backend routes |
 | Ops security + production artifacts | PASS |
+| `npm run check:security-fast` | HOLD exactly on route inventory; parser/scope/contracts/Gitleaks and focused suite passed (121 passed, 3 skipped because the disposable database was not attached to this fast run) |
 | Root/backend/frontend npm audit | PASS; zero vulnerabilities |
 | Gitleaks reachable history | PASS after one exact synthetic private-key fixture fingerprint exception; no broad path/regex exception |
 | Trivy filesystem | HOLD; 11 off-limits dashboard dependency findings and one protected Dockerfile misconfiguration; zero secret findings |
+| CycloneDX SBOM generation | PASS; Syft generated CycloneDX 1.7 in memory with 1498 components (1492 libraries, 6 files); raw SBOM was not committed |
 | Semgrep `auto` | HOLD; 105 candidates and 34 partial-parse/rule errors. Both `ERROR` candidates were manually triaged as false positives: an exact local field allowlist copied into a new object, and the documented synthetic constant-time-login bcrypt dummy hash. The 103 warnings were not fully baselined. |
 
 ## Read-only server posture
