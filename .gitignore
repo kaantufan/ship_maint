@@ -54,3 +54,4 @@ output/
 .playwright-cli/
 stress-test/reports/*
 !stress-test/reports/README.md
+reports/security/raw/

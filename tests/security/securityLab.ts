@@ -20,6 +20,7 @@ export {
     assertSafeSecurityFixtureExecution,
     assertSafeSecurityTarget,
     authorizeSecurityStagingPlaywrightTarget,
+    authorizeSecurityStagingK6Target,
     createSecurityLocalListenerPreflight,
     securityStagingAttestationSigningPayload,
 } from '../../backend/src/__tests__/security/securityLab';

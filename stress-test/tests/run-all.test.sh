@@ -32,11 +32,46 @@ if K6="$TMP/k6" K6_LOG="$TMP/rejected.log" \
   exit 1
 fi
 
-# Production additionally requires explicit approval.
+# Non-smoke production traffic is refused even when the limiter is isolated.
 if K6="$TMP/k6" K6_LOG="$TMP/rejected-production.log" \
   NERYTH_BASE_URL=https://app.neryth.com NERYTH_STRESS_PROFILE=load \
   NERYTH_RATE_LIMIT_MODE=isolated bash "$RUN_ALL" >"$TMP/rejected-production.out" 2>&1; then
   echo 'production load unexpectedly ran without explicit approval' >&2
+  exit 1
+fi
+
+# Security profiles refuse arbitrary staging hosts before any k6 request.
+if K6="$TMP/k6" K6_LOG="$TMP/security-rejected.log" \
+  NERYTH_BASE_URL=https://staging.neryth.example NERYTH_STRESS_PROFILE=security \
+  NERYTH_RATE_LIMIT_MODE=isolated bash "$RUN_ALL" >"$TMP/security-rejected.out" 2>&1; then
+  echo 'security profile unexpectedly accepted an unverified staging host' >&2
+  exit 1
+fi
+if [[ -s "$TMP/security-rejected.log" ]]; then
+  echo 'security profile reached k6 before staging verification' >&2
+  exit 1
+fi
+
+# Even the exact staging hostname needs a valid signed attestation.
+: >"$TMP/security-no-attestation.log"
+if K6="$TMP/k6" K6_LOG="$TMP/security-no-attestation.log" \
+  NERYTH_BASE_URL=https://security-staging.neryth.com NERYTH_STRESS_PROFILE=security \
+  NERYTH_RATE_LIMIT_MODE=isolated NERYTH_SECURITY_RUN_ID=security-aaaaaaaaaaaaaaaaaaaaaaaa \
+  bash "$RUN_ALL" >"$TMP/security-no-attestation.out" 2>&1; then
+  echo 'security profile unexpectedly ran without signed staging attestation' >&2
+  exit 1
+fi
+if [[ -s "$TMP/security-no-attestation.log" ]]; then
+  echo 'security profile reached k6 before signed attestation verification' >&2
+  exit 1
+fi
+
+# Security gates can never be converted into warnings.
+if K6="$TMP/k6" K6_LOG="$TMP/security-continue.log" \
+  NERYTH_BASE_URL=https://security-staging.neryth.com NERYTH_STRESS_PROFILE=security \
+  NERYTH_RATE_LIMIT_MODE=isolated NERYTH_CONTINUE_ON_FAILURE=1 \
+  bash "$RUN_ALL" >"$TMP/security-continue.out" 2>&1; then
+  echo 'security profile unexpectedly accepted continue-on-failure' >&2
   exit 1
 fi
 

@@ -15,6 +15,13 @@ export function commonHeaders(extra) {
   return h;
 }
 
+export function publicProbeHeaders(extra) {
+  var h = { 'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'k6-neryth-security/1.0' };
+  if (extra) { for (var k in extra) { h[k] = extra[k]; } }
+  if (TENANT_HOST) h['Host'] = TENANT_HOST;
+  return h;
+}
+
 export function isRateLimited(res) {
   return res.status === 429 || res.status === 1015 ||
     (res.body && typeof res.body === 'string' && res.body.indexOf('1015') !== -1);
@@ -23,4 +30,24 @@ export function isRateLimited(res) {
 export function hasExpectedStatus(res, expectedStatuses) {
   var statuses = expectedStatuses && expectedStatuses.length > 0 ? expectedStatuses : [200];
   return statuses.indexOf(res.status) !== -1;
+}
+
+export function boundedInteger(raw, fallback, minimum, maximum, label) {
+  const value = raw == null || raw === '' ? fallback : Number(raw);
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new Error(label + ' must be an integer from ' + minimum + ' to ' + maximum + '.');
+  }
+  return value;
+}
+
+export function boundedDuration(raw, fallback, maximumSeconds, label) {
+  const value = raw || fallback;
+  const match = /^(\d+)(ms|s|m)$/.exec(value);
+  if (!match) throw new Error(label + ' must use ms, s, or m duration syntax.');
+  const amount = Number(match[1]);
+  const seconds = match[2] === 'm' ? amount * 60 : match[2] === 'ms' ? amount / 1000 : amount;
+  if (seconds < 1 || seconds > maximumSeconds) {
+    throw new Error(label + ' must be between 1 second and ' + maximumSeconds + ' seconds.');
+  }
+  return value;
 }

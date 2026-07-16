@@ -19,6 +19,7 @@ import {
     assertSafeSecurityDatabase,
     assertSafeSecurityFixtureExecution,
     assertSafeSecurityTarget,
+    authorizeSecurityStagingK6Target,
     createSecurityLab,
     createSecurityLocalListenerPreflight,
     securityStagingAttestationSigningPayload,
@@ -158,6 +159,13 @@ function labOptions(store: SecurityLabStore) {
 }
 
 describe('security lab safety gates', () => {
+    it('accepts a signed k6 staging attestation once and refuses replay', () => {
+        const attestation = stagingPreflight(stagingChallenge());
+
+        expect(authorizeSecurityStagingK6Target(STAGING_TARGET, attestation)).toBe(STAGING_TARGET);
+        expect(() => authorizeSecurityStagingK6Target(STAGING_TARGET, attestation)).toThrow('preflight');
+    });
+
     it('accepts only explicitly disposable PostgreSQL database identifiers', () => {
         expect(() => assertSafeSecurityDatabase('postgresql://db/neryth')).toThrow();
         expect(() => assertSafeSecurityDatabase('postgresql://db/neryth_test')).not.toThrow();

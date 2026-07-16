@@ -10,6 +10,10 @@ const scenarioNames = [
   '04-spike.js',
   '05-rag-chat.js',
   '06-multi-tenant.js',
+  '07-edge-abuse.js',
+  '08-auth-abuse.js',
+  '09-resource-exhaustion.js',
+  '10-protection-overhead.js',
 ];
 
 async function source(name) {
@@ -35,10 +39,36 @@ test('scenarios request all percentiles used by summaries', async () => {
 });
 
 test('read scenarios reject loose less-than-500 checks', async () => {
-  for (const name of scenarioNames.filter((name) => name !== '05-rag-chat.js')) {
+  for (const name of scenarioNames.filter((name) => ![
+    '05-rag-chat.js',
+    '07-edge-abuse.js',
+    '08-auth-abuse.js',
+    '09-resource-exhaustion.js',
+  ].includes(name))) {
     const contents = await source(name);
     assert.doesNotMatch(contents, /status\s*<\s*500|status<500/, name);
-    assert.match(contents, /expected status/, name);
+    if (name === '10-protection-overhead.js') {
+      assert.match(contents, /recordGoldenOutcome\(response, \[200\]\)/, name);
+    } else {
+      assert.match(contents, /expected status/, name);
+    }
+  }
+});
+
+test('attack scenarios never attach the authenticated golden-traffic token', async () => {
+  for (const name of ['07-edge-abuse.js', '08-auth-abuse.js', '09-resource-exhaustion.js']) {
+    const contents = await source(name);
+    assert.match(contents, /publicProbeHeaders/);
+    assert.doesNotMatch(contents, /commonHeaders\(/);
+  }
+});
+
+test('security scenarios are bounded and carry explicit fail-closed metrics', async () => {
+  for (const name of ['07-edge-abuse.js', '08-auth-abuse.js', '09-resource-exhaustion.js']) {
+    const contents = await source(name);
+    assert.match(contents, /NERYTH_SECURITY_RUN_ID/);
+    assert.match(contents, /security_uncontrolled_5xx/);
+    assert.match(contents, /bounded(?:Duration|Integer)/);
   }
 });
 

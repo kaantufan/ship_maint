@@ -453,7 +453,7 @@ const localListenerProofRegistry = new WeakMap<object, SecurityLocalListenerProo
 const SECURITY_STAGING_ATTESTATION_VERSION = 'neryth-security-staging-v1';
 const SECURITY_STAGING_ATTESTATION_MAX_LIFETIME_MS = 5 * 60 * 1_000;
 const SECURITY_STAGING_ATTESTATION_CLOCK_SKEW_MS = 5_000;
-type SecurityStagingAttestationConsumer = 'fixture' | 'playwright';
+type SecurityStagingAttestationConsumer = 'fixture' | 'k6' | 'playwright';
 
 interface SecurityStagingAttestationConsumption {
     readonly consumers: Set<SecurityStagingAttestationConsumer>;
@@ -638,6 +638,22 @@ export function authorizeSecurityStagingPlaywrightTarget(
         return refuseStagingPreflight();
     }
     consumeVerifiedStagingAttestation(target, ownership, preflight, 'playwright');
+    return target.origin;
+}
+
+export function authorizeSecurityStagingK6Target(
+    rawTarget: string,
+    preflight: SecurityStagingPreflight,
+): string {
+    const target = assertSafeSecurityTarget(rawTarget);
+    if (normalizeHostname(target.hostname) !== 'security-staging.neryth.com') return refuseStagingPreflight();
+    let ownership: Pick<SecurityLabOwnership, 'ownershipNonce' | 'runId'>;
+    try {
+        ownership = { ownershipNonce: preflight.ownershipNonce, runId: preflight.runId };
+    } catch {
+        return refuseStagingPreflight();
+    }
+    consumeVerifiedStagingAttestation(target, ownership, preflight, 'k6');
     return target.origin;
 }
 

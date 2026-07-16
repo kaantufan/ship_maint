@@ -9,16 +9,16 @@ REPORT_DIR=stress-test/reports
 BASE_URL=${NERYTH_BASE_URL:-https://app.neryth.com}
 PROFILE=${NERYTH_STRESS_PROFILE:-smoke}
 RATE_LIMIT_MODE=${NERYTH_RATE_LIMIT_MODE:-shared}
-ALLOW_PRODUCTION_LOAD=${NERYTH_ALLOW_PRODUCTION_LOAD:-}
 CONTINUE_ON_FAILURE=${NERYTH_CONTINUE_ON_FAILURE:-0}
 PRODUCTION_SMOKE_DURATION=${NERYTH_PRODUCTION_SMOKE_DURATION:-10s}
 
 mkdir -p "$REPORT_DIR"
+mkdir -p reports/security/raw
 
 case "$PROFILE" in
-  smoke|load|full) ;;
+  smoke|load|full|security|protection-overhead) ;;
   *)
-    echo "ERROR: NERYTH_STRESS_PROFILE must be smoke, load, or full." >&2
+    echo "ERROR: NERYTH_STRESS_PROFILE must be smoke, load, full, security, or protection-overhead." >&2
     exit 2
     ;;
 esac
@@ -34,10 +34,28 @@ if [[ "$PROFILE" != "smoke" && "$RATE_LIMIT_MODE" != "isolated" ]]; then
   exit 2
 fi
 
-if [[ "$IS_PRODUCTION" == "1" && "$PROFILE" != "smoke" && "$ALLOW_PRODUCTION_LOAD" != "I_UNDERSTAND" ]]; then
-  echo "ERROR: Refusing $PROFILE profile against production." >&2
-  echo "Prefer staging. An approved production run additionally requires NERYTH_ALLOW_PRODUCTION_LOAD=I_UNDERSTAND." >&2
+if [[ "$IS_PRODUCTION" == "1" && "$PROFILE" != "smoke" ]]; then
+  echo "ERROR: Refusing $PROFILE profile against production; only bounded smoke is allowed." >&2
   exit 2
+fi
+
+if [[ "$PROFILE" == "security" || "$PROFILE" == "protection-overhead" ]]; then
+  if [[ "$CONTINUE_ON_FAILURE" == "1" ]]; then
+    echo "ERROR: security profiles refuse NERYTH_CONTINUE_ON_FAILURE=1." >&2
+    exit 2
+  fi
+  if [[ "${BASE_URL%/}" != "https://security-staging.neryth.com" ]]; then
+    echo "ERROR: $PROFILE requires the exact verified https://security-staging.neryth.com target." >&2
+    exit 2
+  fi
+  if [[ ! -x backend/node_modules/.bin/ts-node ]]; then
+    echo "ERROR: signed staging verifier is unavailable; install backend dependencies." >&2
+    exit 2
+  fi
+  backend/node_modules/.bin/ts-node --transpile-only backend/scripts/verify-security-staging-k6.ts
+  if [[ -z "${NERYTH_LANDING_URL:-}" ]]; then
+    export NERYTH_LANDING_URL=${BASE_URL%/}
+  fi
 fi
 
 if [[ "$K6" == */* ]]; then
@@ -107,7 +125,19 @@ if [[ "$PROFILE" == "full" ]]; then
   fi
 fi
 
-if command -v lighthouse >/dev/null 2>&1; then
+if [[ "$PROFILE" == "security" ]]; then
+  if ! run_k6 "[EDGE] Bounded bot and scan corpus" stress-test/scripts/07-edge-abuse.js; then exit 1; fi
+  if ! run_k6 "[AUTH] Synthetic identity abuse" stress-test/scripts/08-auth-abuse.js; then exit 1; fi
+  if ! run_k6 "[RESOURCE] Bounded exhaustion rejection" stress-test/scripts/09-resource-exhaustion.js; then exit 1; fi
+fi
+
+if [[ "$PROFILE" == "protection-overhead" ]]; then
+  if ! run_k6 "[PERFORMANCE] Golden traffic protection overhead" stress-test/scripts/10-protection-overhead.js; then exit 1; fi
+fi
+
+if [[ "$PROFILE" == "security" || "$PROFILE" == "protection-overhead" ]]; then
+  echo "[LIGHTHOUSE] skipped for isolated security profile"
+elif command -v lighthouse >/dev/null 2>&1; then
   echo ""
   echo "[LIGHTHOUSE]"
   lighthouse https://neryth.com --quiet --chrome-flags="--headless --no-sandbox" \
