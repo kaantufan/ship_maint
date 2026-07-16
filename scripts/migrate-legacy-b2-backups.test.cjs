@@ -19,7 +19,8 @@ const realTar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).
 const realPython = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
 const realNode = process.execPath;
 
-const backendGenericRcloneContractOverrides = [
+const policyRelevantB2RcloneContractOverrides = [
+  ['TYPE', 's3'],
   ['ACCOUNT', 'other-account'],
   ['KEY', 'other-key'],
   ['HARD_DELETE', 'true'],
@@ -28,11 +29,77 @@ const backendGenericRcloneContractOverrides = [
   ['TEST_MODE', 'force_cap_exceeded'],
   ['VERSIONS', 'true'],
   ['VERSION_AT', '2026-07-01T00:00:00Z'],
+  ['LIFECYCLE', '1'],
   ['SSE_CUSTOMER_ALGORITHM', 'AES256'],
   ['SSE_CUSTOMER_KEY', 'other-sse-key'],
   ['SSE_CUSTOMER_KEY_BASE64', 'fixture'],
   ['SSE_CUSTOMER_KEY_MD5', 'fixture'],
   ['DISABLE_CHECKSUM', 'true'],
+  ['ENCODING', 'Slash,Del,Ctl,InvalidUtf8,Dot'],
+];
+
+const policyRelevantGlobalRcloneContractOverrides = [
+  ['DRY_RUN', 'true'],
+  ['NO_CHECK_DEST', 'true'],
+  ['NO_CHECK_CERTIFICATE', 'true'],
+  ['IGNORE_EXISTING', 'true'],
+  ['IGNORE_CHECKSUM', 'true'],
+  ['IGNORE_SIZE', 'true'],
+  ['SIZE_ONLY', 'true'],
+  ['FILTER', '- **'],
+  ['FILTER_FROM', '/tmp/other-filter'],
+  ['INCLUDE', '*.gpg'],
+  ['INCLUDE_FROM', '/tmp/other-include'],
+  ['EXCLUDE', '*'],
+  ['EXCLUDE_FROM', '/tmp/other-exclude'],
+  ['EXCLUDE_IF_PRESENT', '.skip-backup'],
+  ['FILES_FROM', '/tmp/other-files'],
+  ['FILES_FROM_RAW', '/tmp/other-raw-files'],
+  ['DELETE_EXCLUDED', 'true'],
+  ['MIN_SIZE', '1G'],
+  ['MAX_SIZE', '1B'],
+  ['MIN_AGE', '1d'],
+  ['MAX_AGE', '1s'],
+  ['HASH_FILTER', '1/2'],
+  ['MAX_DEPTH', '0'],
+  ['METADATA_INCLUDE', 'x-test=*'],
+  ['METADATA_INCLUDE_FROM', '/tmp/other-metadata-include'],
+  ['METADATA_EXCLUDE', '*'],
+  ['METADATA_EXCLUDE_FROM', '/tmp/other-metadata-exclude'],
+  ['METADATA_FILTER', '- **'],
+  ['METADATA_FILTER_FROM', '/tmp/other-metadata-filter'],
+  ['COMPARE_DEST', 'fixture-backup:other'],
+  ['COPY_DEST', 'fixture-backup:other'],
+  ['BACKUP_DIR', 'fixture-backup:other'],
+  ['SUFFIX', '.other'],
+  ['SUFFIX_KEEP_EXTENSION', 'true'],
+  ['UPDATE', 'true'],
+  ['NO_UPDATE_MODTIME', 'true'],
+  ['NO_UPDATE_DIR_MODTIME', 'true'],
+  ['NO_TRAVERSE', 'true'],
+  ['IMMUTABLE', 'false'],
+  ['INPLACE', 'true'],
+  ['INTERACTIVE', 'true'],
+  ['OFFLINE', 'true'],
+  ['IGNORE_TIMES', 'true'],
+  ['FIX_CASE', 'true'],
+  ['NAME_TRANSFORM', 'prefix=other'],
+  ['NO_UNICODE_NORMALIZATION', 'true'],
+  ['REFRESH_TIMES', 'true'],
+  ['DISABLE', 'copy'],
+  ['DUMP', 'auth'],
+  ['DUMP_AUTH', 'true'],
+  ['DUMP_HEADERS', 'true'],
+  ['DUMP_BODIES', 'true'],
+  ['DUMP_REQUESTS', 'true'],
+  ['DUMP_RESPONSES', 'true'],
+  ['CA_CERT', '/tmp/other-ca.pem'],
+  ['CLIENT_CERT', '/tmp/other-client.pem'],
+  ['CLIENT_KEY', '/tmp/other-client.key'],
+  ['CLIENT_PASS', 'other-client-pass'],
+  ['HEADER', 'Authorization: other'],
+  ['HEADER_UPLOAD', 'X-Backup-Test: other'],
+  ['HEADER_DOWNLOAD', 'X-Backup-Test: other'],
 ];
 
 const rcloneRemoteEnvironmentNames = (remoteName) => [...new Set([
@@ -42,20 +109,36 @@ const rcloneRemoteEnvironmentNames = (remoteName) => [...new Set([
 
 const rcloneContractOverrideScenarios = (remoteName) => [
   { RCLONE_CONFIG: '/tmp/attacker-rclone.conf' },
-  ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+  ...policyRelevantGlobalRcloneContractOverrides.map(([suffix, value]) => ({
     [`RCLONE_${suffix}`]: value,
   })),
+  ...policyRelevantB2RcloneContractOverrides.map(([suffix, value]) => ({
+    [`RCLONE_${suffix}`]: value,
+  })),
+  ...policyRelevantB2RcloneContractOverrides.map(([suffix, value]) => ({
+    [`RCLONE_B2_${suffix}`]: value,
+  })),
   ...rcloneRemoteEnvironmentNames(remoteName).flatMap((environmentRemote) => [
-    { [`RCLONE_CONFIG_${environmentRemote}_TYPE`]: 's3' },
-    ...backendGenericRcloneContractOverrides.map(([suffix, value]) => ({
+    ...policyRelevantB2RcloneContractOverrides.map(([suffix, value]) => ({
       [`RCLONE_CONFIG_${environmentRemote}_${suffix}`]: value,
     })),
+    { [`RCLONE_CONFIG_${environmentRemote}_GLOBAL_DRY_RUN`]: 'true' },
+    { [`RCLONE_CONFIG_${environmentRemote}_OVERRIDE_NO_CHECK_CERTIFICATE`]: 'true' },
+    { [`RCLONE_CONFIG_${environmentRemote}_GLOBAL_B2_ENCODING`]: 'Slash,Del,Ctl,InvalidUtf8,Dot' },
   ]),
-  { RCLONE_B2_ACCOUNT: 'other-account' },
-  { RCLONE_B2_KEY: 'other-key' },
-  { RCLONE_B2_ENDPOINT: 'https://attacker.invalid' },
-  { RCLONE_B2_SSE_CUSTOMER_KEY: 'other-sse-key' },
-  { RCLONE_B2_DISABLE_CHECKSUM: 'true' },
+];
+
+const unrelatedRcloneTuningScenarios = (remoteName) => [
+  { RCLONE_STATS: '5s' },
+  { RCLONE_BWLIMIT: '10M' },
+  { RCLONE_TRANSFERS: '8' },
+  { RCLONE_CHECKERS: '8' },
+  { RCLONE_B2_CHUNK_SIZE: '128M' },
+  { RCLONE_B2_UPLOAD_CONCURRENCY: '8' },
+  ...rcloneRemoteEnvironmentNames(remoteName).flatMap((environmentRemote) => [
+    { [`RCLONE_CONFIG_${environmentRemote}_CHUNK_SIZE`]: '128M' },
+    { [`RCLONE_CONFIG_${environmentRemote}_UPLOAD_CONCURRENCY`]: '8' },
+  ]),
 ];
 
 const writeExecutable = (filePath, contents) => fs.writeFileSync(filePath, contents, { mode: 0o755 });
@@ -145,7 +228,7 @@ const args = rawArgs.filter((argument, index, all) => {
   if (index > 0 && all[index - 1] === '--config') return false;
   return true;
 });
-const remotePrefix = 'fixture:fixture-bucket';
+const remotePrefix = process.env.B2_REMOTE_NAME + ':fixture-bucket';
 const root = process.env.REMOTE_FS;
 const log = (message) => fs.appendFileSync(process.env.RCLONE_LOG, message + '\\n');
 const sha1 = (filePath) => crypto.createHash('sha1').update(fs.readFileSync(filePath)).digest('hex');
@@ -171,7 +254,8 @@ if (args[0] === 'config' && args[1] === 'show') {
     process.stderr.write('rclone contract snapshot was not owner-only while written\\n');
     process.exit(93);
   }
-  process.stdout.write('[fixture]\\ntype = b2\\nhard_delete = false\\naccount = hidden\\nkey = hidden\\n');
+  process.stdout.write('[' + process.env.B2_REMOTE_NAME + ']\\ntype = b2\\nhard_delete = false\\naccount = hidden\\nkey = hidden\\n'
+    + (process.env.FAKE_RCLONE_CONFIG_EXTRA || ''));
   process.exit(0);
 }
 if (args[0] === 'lsjson') {
@@ -848,6 +932,44 @@ test('rejects every effective rclone contract override before any transfer', () 
       assert.match(result.stderr, /rclone environment override/i);
       const log = fs.existsSync(harness.rcloneLog) ? fs.readFileSync(harness.rcloneLog, 'utf8') : '';
       assert.doesNotMatch(log, /copyto/);
+    } finally {
+      cleanupHarness(harness);
+    }
+  }
+});
+
+test('migration permits unrelated global, B2, and named-remote rclone tuning', () => {
+  const remoteName = 'fixture-backup';
+
+  for (const environment of unrelatedRcloneTuningScenarios(remoteName)) {
+    const harness = createHarness();
+    try {
+      const result = runMigration(harness, [], {
+        ...environment,
+        B2_REMOTE_NAME: remoteName,
+      });
+      assert.equal(result.status, 0, `${JSON.stringify(environment)}\n${result.stdout}\n${result.stderr}`);
+      assert.match(result.stdout, /"mode":"inventory"/);
+      assert.doesNotMatch(`${result.stdout}${result.stderr}`, /rclone environment override/i);
+    } finally {
+      cleanupHarness(harness);
+    }
+  }
+});
+
+test('migration rejects unsafe encoding and per-remote global config before inventory', () => {
+  for (const configLine of [
+    'lifecycle = 1\\n',
+    'encoding = Slash,Del,Ctl,InvalidUtf8,Dot\\n',
+    'global.dry_run = true\\n',
+    'override.no_check_certificate = true\\n',
+    'global.b2_encoding = Slash,Del,Ctl,InvalidUtf8,Dot\\n',
+  ]) {
+    const harness = createHarness();
+    try {
+      const result = runMigration(harness, [], { FAKE_RCLONE_CONFIG_EXTRA: configLine });
+      assert.notEqual(result.status, 0, `${configLine}\n${result.stdout}\n${result.stderr}`);
+      assert.match(result.stderr, /must not configure .*overrides/i);
     } finally {
       cleanupHarness(harness);
     }

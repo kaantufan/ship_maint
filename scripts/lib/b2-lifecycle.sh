@@ -1,7 +1,117 @@
 #!/bin/bash
 
 # Verify the complete immutable off-site contract before an upload is allowed.
-# This helper never mutates the provider and never prints credential material.
+# These helpers never mutate the provider and never print credential material.
+b2_rclone_contract_suffix_is_policy_relevant() {
+    case "${1:-}" in
+        TYPE|ACCOUNT|KEY|HARD_DELETE|ENDPOINT|DOWNLOAD_URL|TEST_MODE|\
+        VERSIONS|VERSION_AT|LIFECYCLE|SSE_CUSTOMER_ALGORITHM|SSE_CUSTOMER_KEY|\
+        SSE_CUSTOMER_KEY_BASE64|SSE_CUSTOMER_KEY_MD5|DISABLE_CHECKSUM|ENCODING)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+rclone_global_contract_suffix_is_policy_relevant() {
+    case "${1:-}" in
+        DRY_RUN|NO_CHECK_DEST|NO_CHECK_CERTIFICATE|\
+        IGNORE_EXISTING|IGNORE_CHECKSUM|IGNORE_SIZE|SIZE_ONLY|\
+        FILTER|FILTER_FROM|INCLUDE|INCLUDE_FROM|EXCLUDE|EXCLUDE_FROM|\
+        EXCLUDE_IF_PRESENT|FILES_FROM|FILES_FROM_RAW|DELETE_EXCLUDED|\
+        MIN_SIZE|MAX_SIZE|MIN_AGE|MAX_AGE|HASH_FILTER|MAX_DEPTH|\
+        METADATA_INCLUDE|METADATA_INCLUDE_FROM|METADATA_EXCLUDE|\
+        METADATA_EXCLUDE_FROM|METADATA_FILTER|METADATA_FILTER_FROM|\
+        COMPARE_DEST|COPY_DEST|BACKUP_DIR|SUFFIX|SUFFIX_KEEP_EXTENSION|\
+        UPDATE|NO_UPDATE_MODTIME|NO_UPDATE_DIR_MODTIME|NO_TRAVERSE|\
+        IMMUTABLE|INPLACE|INTERACTIVE|OFFLINE|IGNORE_TIMES|FIX_CASE|NAME_TRANSFORM|\
+        NO_UNICODE_NORMALIZATION|REFRESH_TIMES|DISABLE|\
+        DUMP|DUMP_AUTH|DUMP_HEADERS|DUMP_BODIES|DUMP_REQUESTS|DUMP_RESPONSES|\
+        CA_CERT|CLIENT_CERT|CLIENT_KEY|CLIENT_PASS|\
+        HEADER|HEADER_UPLOAD|HEADER_DOWNLOAD)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+rclone_environment_override_is_policy_relevant() {
+    local variable_name="${1:-}"
+    local environment_remote="${2:-}"
+    local normalized_environment_remote="${3:-}"
+    local suffix nested_suffix
+
+    case "$variable_name" in
+        RCLONE_CONFIG)
+            return 0
+            ;;
+        RCLONE_B2_*)
+            suffix=${variable_name#RCLONE_B2_}
+            b2_rclone_contract_suffix_is_policy_relevant "$suffix"
+            return
+            ;;
+        RCLONE_CONFIG_"${environment_remote}"_*)
+            suffix=${variable_name#RCLONE_CONFIG_"${environment_remote}"_}
+            ;;
+        RCLONE_CONFIG_"${normalized_environment_remote}"_*)
+            suffix=${variable_name#RCLONE_CONFIG_"${normalized_environment_remote}"_}
+            ;;
+        RCLONE_*)
+            suffix=${variable_name#RCLONE_}
+            if b2_rclone_contract_suffix_is_policy_relevant "$suffix" \
+                || rclone_global_contract_suffix_is_policy_relevant "$suffix"; then
+                return 0
+            fi
+            return 1
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    if b2_rclone_contract_suffix_is_policy_relevant "$suffix"; then
+        return 0
+    fi
+    case "$suffix" in
+        GLOBAL_*|OVERRIDE_*) nested_suffix=${suffix#*_} ;;
+        GLOBAL.*|OVERRIDE.*) nested_suffix=${suffix#*.} ;;
+        *) return 1 ;;
+    esac
+    if rclone_global_contract_suffix_is_policy_relevant "$nested_suffix" \
+        || b2_rclone_contract_suffix_is_policy_relevant "$nested_suffix"; then
+        return 0
+    fi
+    case "$nested_suffix" in
+        B2_*) b2_rclone_contract_suffix_is_policy_relevant "${nested_suffix#B2_}" ;;
+        *) return 1 ;;
+    esac
+}
+
+rclone_config_contains_policy_global_override() {
+    local config_key suffix normalized_suffix
+
+    while IFS= read -r config_key; do
+        case "$config_key" in
+            global.*|override.*)
+                suffix=${config_key#*.}
+                normalized_suffix=$(printf '%s' "$suffix" | tr '[:lower:].-' '[:upper:]__')
+                if rclone_global_contract_suffix_is_policy_relevant "$normalized_suffix" \
+                    || b2_rclone_contract_suffix_is_policy_relevant "$normalized_suffix"; then
+                    return 0
+                fi
+                case "$normalized_suffix" in
+                    B2_*)
+                        if b2_rclone_contract_suffix_is_policy_relevant "${normalized_suffix#B2_}"; then
+                            return 0
+                        fi
+                        ;;
+                esac
+                ;;
+        esac
+    done
+    return 1
+}
+
 require_safe_b2_rclone_environment() {
     local remote_name="${1:-}"
     local environment_remote normalized_environment_remote variable_name
@@ -18,22 +128,15 @@ require_safe_b2_rclone_environment() {
     normalized_environment_remote=$(printf '%s' "$remote_name" | tr '[:lower:]-' '[:upper:]_')
 
     # Backend and named-remote options override the pinned config at runtime.
-    # The listed backend-generic aliases cover every B2 option whose identity,
-    # endpoint, retention/version, SSE-C, or checksum semantics are attested.
-    # Reject only those global aliases; unrelated tuning knobs remain allowed.
+    # Reject only suffixes that alter identity, transport, object mapping,
+    # retention/version, confidentiality, or transfer-integrity semantics.
+    # Unrelated observability and performance tuning remains allowed.
     while IFS='=' read -r variable_name _; do
-        case "$variable_name" in
-            RCLONE_CONFIG|\
-            RCLONE_ACCOUNT|RCLONE_KEY|RCLONE_HARD_DELETE|\
-            RCLONE_ENDPOINT|RCLONE_DOWNLOAD_URL|RCLONE_TEST_MODE|\
-            RCLONE_VERSIONS|RCLONE_VERSION_AT|RCLONE_SSE_CUSTOMER_*|\
-            RCLONE_DISABLE_CHECKSUM|\
-            RCLONE_B2_*|RCLONE_CONFIG_"${environment_remote}"_*|\
-            RCLONE_CONFIG_"${normalized_environment_remote}"_*)
-                echo "⚠️  Immutable B2 policy rejected: an rclone environment override changes the effective remote contract." >&2
-                return 1
-                ;;
-        esac
+        if rclone_environment_override_is_policy_relevant \
+            "$variable_name" "$environment_remote" "$normalized_environment_remote"; then
+            echo "⚠️  Immutable B2 policy rejected: an rclone environment override changes the effective remote contract." >&2
+            return 1
+        fi
     done < <(env)
 }
 
@@ -97,7 +200,7 @@ verify_b2_immutable_backup_policy() (
     local contract_config_path="${5:-}"
     local netrc_file authorization_response authorization_header request_body bucket_response
     local remote_config application_key_id application_key api_url account_id authorization_token http_status
-    local remote_type hard_delete versions endpoint download_url test_mode version_at
+    local remote_type hard_delete versions endpoint download_url test_mode version_at lifecycle encoding
     local sse_algorithm sse_key sse_key_base64 sse_key_md5 disable_checksum
     local -a rclone_command=(command rclone)
 
@@ -129,11 +232,13 @@ verify_b2_immutable_backup_policy() (
     download_url=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "download_url" { print $2; exit }')
     test_mode=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "test_mode" { print $2; exit }')
     version_at=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "version_at" { print $2; exit }')
+    lifecycle=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "lifecycle" { print $2 }')
     sse_algorithm=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_algorithm" { print $2; exit }')
     sse_key=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key" { print $2; exit }')
     sse_key_base64=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_base64" { print $2; exit }')
     sse_key_md5=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_md5" { print $2; exit }')
     disable_checksum=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "disable_checksum" { print $2; exit }')
+    encoding=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "encoding" { print $2 }')
     if [ "$remote_type" != b2 ] || [ "$hard_delete" != false ]; then
         echo "⚠️  Immutable B2 policy rejected: remote must use type=b2 with explicit hard_delete=false."
         return 1
@@ -142,8 +247,13 @@ verify_b2_immutable_backup_policy() (
         || [ -n "$endpoint" ] || [ -n "$download_url" ] || [ -n "$test_mode" ] \
         || [ -n "$version_at" ] || [ -n "$sse_algorithm" ] || [ -n "$sse_key" ] \
         || [ -n "$sse_key_base64" ] || [ -n "$sse_key_md5" ] \
-        || { [ -n "$disable_checksum" ] && [ "$disable_checksum" != false ]; }; then
-        echo "⚠️  Immutable B2 policy rejected: endpoint, version, SSE-C, test, or checksum overrides are forbidden."
+        || { [ -n "$disable_checksum" ] && [ "$disable_checksum" != false ]; } \
+        || { [ -n "$lifecycle" ] && [ "$lifecycle" != 0 ]; } \
+        || { [ -n "$encoding" ] && [ "$encoding" != 'Slash,BackSlash,Del,Ctl,InvalidUtf8,Dot' ]; } \
+        || rclone_config_contains_policy_global_override < <(
+            printf '%s\n' "$remote_config" | awk -F ' = ' 'NF >= 2 { print $1 }'
+        ); then
+        echo "⚠️  Immutable B2 policy rejected: endpoint, version, lifecycle, SSE-C, test, checksum, encoding, or global overrides are forbidden."
         return 1
     fi
 

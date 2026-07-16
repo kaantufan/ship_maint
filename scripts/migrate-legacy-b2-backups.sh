@@ -88,7 +88,7 @@ run_pinned_b2_rclone() {
 }
 
 validate_native_b2_remote() {
-    local remote_config remote_type hard_delete versions endpoint download_url test_mode version_at
+    local remote_config remote_type hard_delete versions endpoint download_url test_mode version_at lifecycle encoding
     local sse_algorithm sse_key sse_key_base64 sse_key_md5 disable_checksum
 
     require_safe_b2_rclone_environment "$B2_REMOTE_NAME" || return 1
@@ -104,12 +104,13 @@ validate_native_b2_remote() {
     download_url=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "download_url" { print $2; exit }')
     test_mode=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "test_mode" { print $2; exit }')
     version_at=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "version_at" { print $2; exit }')
+    lifecycle=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "lifecycle" { print $2 }')
     sse_algorithm=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_algorithm" { print $2; exit }')
     sse_key=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key" { print $2; exit }')
     sse_key_base64=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_base64" { print $2; exit }')
     sse_key_md5=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "sse_customer_key_md5" { print $2; exit }')
     disable_checksum=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "disable_checksum" { print $2; exit }')
-    unset remote_config
+    encoding=$(printf '%s\n' "$remote_config" | awk -F ' = ' '$1 == "encoding" { print $2 }')
 
     if [ "$remote_type" != b2 ] || [ "$hard_delete" != false ]; then
         echo "Migration requires a native type=b2 remote with hard_delete=false." >&2
@@ -119,10 +120,16 @@ validate_native_b2_remote() {
         || [ -n "$endpoint" ] || [ -n "$download_url" ] || [ -n "$test_mode" ] \
         || [ -n "$version_at" ] || [ -n "$sse_algorithm" ] || [ -n "$sse_key" ] \
         || [ -n "$sse_key_base64" ] || [ -n "$sse_key_md5" ] \
-        || { [ -n "$disable_checksum" ] && [ "$disable_checksum" != false ]; }; then
-        echo "The B2 remote must not configure endpoint, version, SSE-C, test, or checksum overrides." >&2
+        || { [ -n "$disable_checksum" ] && [ "$disable_checksum" != false ]; } \
+        || { [ -n "$lifecycle" ] && [ "$lifecycle" != 0 ]; } \
+        || { [ -n "$encoding" ] && [ "$encoding" != 'Slash,BackSlash,Del,Ctl,InvalidUtf8,Dot' ]; } \
+        || rclone_config_contains_policy_global_override < <(
+            printf '%s\n' "$remote_config" | awk -F ' = ' 'NF >= 2 { print $1 }'
+        ); then
+        echo "The B2 remote must not configure endpoint, version, lifecycle, SSE-C, test, checksum, encoding, or global overrides." >&2
         return 1
     fi
+    unset remote_config
 }
 
 TEMP_DIR=''
