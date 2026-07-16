@@ -246,18 +246,22 @@ router.get('/tenants/:id', requireAdminPermission('tenant.read'),
 // Create new tenant (Company provisioning)
 router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     body('name').isString().isLength({ min: 2 }),
-    body('subdomain').optional({ checkFalsy: true }).isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
+    body('subdomain').optional().isString().bail().custom((value) =>
+        value === '' || (value.length >= 2 && value.length <= 50 && /^[a-z0-9-]+$/.test(value))
+    ),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('adminEmail').optional().isEmail(),
     body('adminName').optional().isString(),
     body('adminPassword').custom((value, { req }) => {
-        if (!req.body.adminEmail && !value) return true;
+        const adminEmailSupplied = req.body.adminEmail !== undefined && req.body.adminEmail !== '';
+        const passwordAbsent = value === undefined || value === '';
+        if (!adminEmailSupplied && passwordAbsent) return true;
         if (typeof value !== 'string' || value.length < 12 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(value)) {
             throw new Error('Admin password must be 12+ chars with uppercase, lowercase, and a number');
         }
         return true;
     }),
-    body('billingEmail').optional({ checkFalsy: true }).isEmail(),
+    body('billingEmail').optional().isString().bail().trim().if((value) => value !== '').isEmail(),
     body('trialDays').optional().isInt({ min: 0, max: 3650 }),
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
@@ -428,7 +432,7 @@ router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFre
     body('maxFacilities').optional().isInt({ min: 1, max: 10000 }).toInt(),
     body('status').optional().isIn(['active', 'suspended', 'trial', 'cancelled']),
     body('logoUrl').optional({ nullable: true }).custom(isAllowedLogoReference),
-    body('billingEmail').optional({ nullable: true, checkFalsy: true }).trim().isEmail(),
+    body('billingEmail').optional({ nullable: true }).isString().bail().trim().if((value) => value !== '').isEmail(),
     body('subscriptionStartDate').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
     body('subscriptionEndDate').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
     body('trialEndsAt').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
@@ -470,7 +474,7 @@ router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFre
 // Suspend tenant
 router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
-    body('reason').optional({ checkFalsy: true }).isString().trim().isLength({ max: 1000 }),
+    body('reason').optional().isString().trim().isLength({ max: 1000 }),
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;
@@ -550,10 +554,11 @@ const impersonateLimiter = rateLimit({
 router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersonate'), requireFreshAdminStepUp(),
     param('id').isUUID(),
     body('confirmPassword').exists().bail().isString().bail().isLength({ min: 8, max: 200 }),
-    body('targetUserId').optional({ checkFalsy: true }).isUUID(),
+    body('targetUserId').optional().isUUID(),
     enforceValidRequest,
     impersonateLimiter,
     async (req: Request, res: Response) => {
+    if (rejectInvalidRequest(req, res)) return;
     try {
         // Only PLATFORM_ADMIN can impersonate
         if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {

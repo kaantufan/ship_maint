@@ -298,11 +298,47 @@ describe('Admin Routes', () => {
             expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
         });
 
+        it.each([
+            ['boolean false', false],
+            ['numeric zero', 0],
+        ])('rejects PATCH billingEmail %s before update/audit', async (_case, billingEmail) => {
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: VALID_TENANT_ID },
+                body: { billingEmail },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('patch', '/tenants/:id', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
         it('rejects an oversized suspension reason before update/audit', async () => {
             const req = buildAdminReq({
                 method: 'POST',
                 params: { id: VALID_TENANT_ID },
                 body: { reason: 'x'.repeat(1001) },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/suspend', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['boolean false', false],
+            ['numeric zero', 0],
+        ])('rejects suspension reason %s before update/audit', async (_case, reason) => {
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { reason },
             });
             const res = createMockRes();
 
@@ -334,6 +370,49 @@ describe('Admin Routes', () => {
             expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
             expect(mockBcrypt.compare).not.toHaveBeenCalled();
             expect(mockPrisma.godAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['boolean false', false],
+            ['numeric zero', 0],
+        ])('rejects impersonation targetUserId %s before password/database/audit', async (_case, targetUserId) => {
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { confirmPassword: 'ValidAdminPassword123', targetUserId },
+                adminUser: { ...MOCK_ADMIN_USER, role: AdminRole.PLATFORM_ADMIN },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/impersonate', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.godAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['subdomain boolean false', { subdomain: false }],
+            ['subdomain numeric zero', { subdomain: 0 }],
+            ['billingEmail boolean false', { subdomain: 'valid-subdomain', billingEmail: false }],
+            ['billingEmail numeric zero', { subdomain: 'valid-subdomain', billingEmail: 0 }],
+            ['adminPassword boolean false', { subdomain: 'valid-subdomain', adminPassword: false }],
+            ['adminPassword numeric zero', { subdomain: 'valid-subdomain', adminPassword: 0 }],
+        ])('rejects tenant-create %s before provisioning/audit', async (_case, fields) => {
+            const req = buildAdminReq({
+                method: 'POST',
+                body: { name: 'Valid Tenant', ...fields },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
         });
 
         it.each([
