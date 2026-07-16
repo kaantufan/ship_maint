@@ -89,6 +89,23 @@ describe('route security inventory gate', () => {
         expect(inventory.routes.some((route) => route.path.startsWith('/api/v1/'))).toBe(false);
     });
 
+    it('does not pass real routes whose custom access or session guard semantics are unresolved', () => {
+        const inventory = buildInventory({ rootDir: repositoryRoot });
+        const guardedRoutes = [
+            ['GET', '/api/purchase-orders/:id', 'requirePurchaseOrderAccess'],
+            ['POST', '/api/work-orders/:id/checklist', 'requireWorkOrderFacilityAccess'],
+            ['PATCH', '/api/maintenance/:id/photos/:photoId', 'authorizeMaintenancePhotoWriteMiddleware'],
+            ['GET', '/api/admin/god/dashboard', 'requireNonRecoveryAdminSession'],
+        ] as const;
+
+        for (const [method, routePath, guard] of guardedRoutes) {
+            const route = inventory.routes.find((entry) => entry.method === method && entry.path === routePath);
+            expect(route, `${method} ${routePath} must be inventoried`).toBeDefined();
+            expect(route?.securityStatus, `${guard} semantics must fail closed`).toBe('UNKNOWN');
+            expect(route?.evidence.reasons.join(' ')).toContain(guard);
+        }
+    });
+
     it('rejects every FAIL or UNKNOWN route before G2 can pass', () => {
         const inventory = buildInventory({ rootDir: repositoryRoot });
         const findings = inventory.routes.filter((route) => route.securityStatus !== 'PASS');

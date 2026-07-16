@@ -86,13 +86,36 @@ with the legacy `/api/...` alias into one canonical row. Public access requires
 an exact `METHOD /path` entry in `PUBLIC_ROUTES`; there is no prefix or regular
 expression allowlist.
 
-The 2026-07-16 static baseline contains **385 canonical rows: 182 PASS, 120
-FAIL, and 83 UNKNOWN**. Therefore G2 is RED. The dominant exact causes are 121
-mutations without provable route-level validation, 58 mutations without a
-provable successful `req.user`/`res.json` or explicit audit path, and unresolved
-custom role/permission semantics (including 44 `requireAdminPermission` and 12
-`canManagePersonnelMiddleware` rows). These counts are generated evidence, not
+The 2026-07-16 static baseline contains **385 canonical rows: 156 PASS, 98
+FAIL, and 131 UNKNOWN**. Therefore G2 is RED. Exact reason counts follow; a row
+can contribute more than one reason. These counts are generated evidence, not
 waivers.
+
+| Count | Exact reason |
+|---:|---|
+| 121 | mutation has no provable route-level validation |
+| 58 | mutation has no provable successful `req.user`/`res.json` or explicit audit path |
+| 58 | unresolved custom security guard semantics: `requireNonRecoveryAdminSession` |
+| 44 | unresolved custom security guard semantics: `requireAdminPermission` |
+| 16 | unresolved custom security guard semantics: `requireAdminStepUp` |
+| 12 | unresolved custom security guard semantics: `canManagePersonnelMiddleware` |
+| 12 | unresolved custom security guard semantics: `requireFreshAdminStepUp` |
+| 10 | unresolved custom security guard semantics: `hasPermission` |
+| 10 | unresolved custom security guard semantics: `requirePurchaseOrderAccess` |
+| 9 | unresolved custom security guard semantics: `requireWorkOrderFacilityAccess` |
+| 6 | unresolved custom security guard semantics: `requirePredictionFacility` |
+| 6 | unresolved custom security guard semantics: `requireSlaCapability` |
+| 4 | unresolved custom security guard semantics: `requireApiPermission` |
+| 4 | unresolved custom security guard semantics: `requireExactSlaConfigureRole` |
+| 3 | unresolved custom security guard semantics: `authorizeMaintenancePhotoWriteMiddleware` |
+| 3 | unresolved custom security guard semantics: `canManageRanksMiddleware` |
+| 3 | unresolved custom security guard semantics: `requirePrivilegedAnalyticsAccess` |
+| 2 | unresolved dynamic route path |
+| 1 | dynamic app mount `mountBullBoardRoutes` requires manual inventory |
+| 1 | unresolved custom security guard semantics: `authorizeMaintenanceDocumentUpload` |
+| 1 | unresolved custom security guard semantics: `authorizeWorkOrderDocumentUpload` |
+| 1 | unresolved custom security guard semantics: `requireSlaConfigureCapability` |
+| 1 | unresolved custom security guard semantics: `requireSlaStatusCapability` |
 
 Two intentionally unresolved HTTP surfaces are retained:
 

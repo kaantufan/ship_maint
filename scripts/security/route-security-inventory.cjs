@@ -346,12 +346,14 @@ function unresolvedAuthorizationMiddleware(expression) {
   const name = expressionName(expression);
   if (!name) return false;
   if (name === 'requireRole') return roleFromMiddleware(expression) === null;
-  if (['requireAdminPermission', 'requireApiPermission', 'hasPermission', 'canManagePersonnelMiddleware'].includes(name)) {
-    return true;
-  }
-  return /(?:Capability|Permission)$/.test(name)
+  if (['requireExactTenantAdmin', 'requirePlatformAdmin'].includes(name)) return false;
+
+  return /^authorize[A-Z]/.test(name)
+    || /^can[A-Z].*Middleware$/.test(name)
+    || /^has[A-Z].*Permission$/.test(name)
+    || /^require[A-Z].*(?:Access|Session|Capability|Permission|StepUp|Facility)$/.test(name)
     || (/^requireExact.*Role$/.test(name) && roleFromMiddleware(expression) === null)
-    || /^can[A-Z].*Middleware$/.test(name);
+    || ['hasPermission', 'requireAdminPermission', 'requireApiPermission'].includes(name);
 }
 
 function isFacilityMiddleware(expression) {
@@ -433,7 +435,7 @@ function securityForVariant(variant, publicRoutes) {
       if (!auth && publicRoute && !rateLimited) reasons.push('public mutation has no provable rate limiter');
     }
     for (const name of unresolvedAuthorization) {
-      reasons.push(`unresolved minimum role or permission semantics: ${name}`);
+      reasons.push(`unresolved custom security guard semantics: ${name}`);
     }
   }
 

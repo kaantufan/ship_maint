@@ -72,6 +72,15 @@ const FIXTURE_FILES = {
     router.patch('/:id/nickname', authenticate, updateNickname);
     router.delete('/:id', authenticate, requireRole(UserRole.ADMIN), validateUUID('id'), auditLog('PERSONNEL_DELETE'), deletePersonnel);
     router.put('/:id/custom', authenticate, canManagePersonnelMiddleware, validateCustomUpdate, auditLog('PERSONNEL_CUSTOM'), updatePersonnel);
+    router.get('/guard/purchase', authenticate, requirePurchaseOrderAccess, guardedHandler);
+    router.get('/guard/work-order', authenticate, requireWorkOrderFacilityAccess, guardedHandler);
+    router.get('/guard/photo', authenticate, authorizeMaintenancePhotoWriteMiddleware, guardedHandler);
+    router.get('/guard/non-recovery', authenticateAdmin, requireNonRecoveryAdminSession, guardedHandler);
+    router.get('/guard/generic-access', authenticate, requireTenantObjectAccess, guardedHandler);
+    router.get('/guard/generic-authorize', authenticate, authorizeWidgetMiddleware, guardedHandler);
+    router.get('/guard/generic-session', authenticate, requireStrongSession, guardedHandler);
+    router.get('/guard/generic-capability', authenticate, requireWidgetCapability, guardedHandler);
+    router.get('/known/non-security-helper', authenticate, requirementNormalizer, guardedHandler);
     router.get(dynamicPath, authenticate, dynamicHandler);
     export default router;
   `,
@@ -154,7 +163,25 @@ test('combines route, router mount, direct app endpoint, limiter and audit evide
 
   const customRole = routeBy(inventory, 'PUT', '/api/personnel/:id/custom');
   assert.equal(customRole.securityStatus, 'UNKNOWN');
-  assert.match(customRole.evidence.reasons.join(' '), /unresolved minimum role or permission semantics/);
+  assert.match(customRole.evidence.reasons.join(' '), /unresolved custom security guard semantics/);
+
+  const unresolvedGuards = [
+    ['/api/personnel/guard/purchase', 'requirePurchaseOrderAccess'],
+    ['/api/personnel/guard/work-order', 'requireWorkOrderFacilityAccess'],
+    ['/api/personnel/guard/photo', 'authorizeMaintenancePhotoWriteMiddleware'],
+    ['/api/personnel/guard/non-recovery', 'requireNonRecoveryAdminSession'],
+    ['/api/personnel/guard/generic-access', 'requireTenantObjectAccess'],
+    ['/api/personnel/guard/generic-authorize', 'authorizeWidgetMiddleware'],
+    ['/api/personnel/guard/generic-session', 'requireStrongSession'],
+    ['/api/personnel/guard/generic-capability', 'requireWidgetCapability'],
+  ];
+  for (const [routePath, guard] of unresolvedGuards) {
+    const route = routeBy(inventory, 'GET', routePath);
+    assert.equal(route.securityStatus, 'UNKNOWN', `${guard} must fail closed`);
+    assert.match(route.evidence.reasons.join(' '), new RegExp(guard));
+  }
+
+  assert.equal(routeBy(inventory, 'GET', '/api/personnel/known/non-security-helper').securityStatus, 'PASS');
 });
 
 test('fails closed for unallowlisted public routes and mutation guard gaps', (t) => {
