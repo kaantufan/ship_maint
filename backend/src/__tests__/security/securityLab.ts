@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { types as utilTypes } from 'node:util';
 
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 export const SECURITY_LAB_ROLES = [
     'SUPER_ADMIN',
@@ -308,6 +309,46 @@ function securityDatabaseFingerprint(rawDatabaseUrl: string): string {
     if (!databaseUrl.port) databaseUrl.port = '5432';
     databaseUrl.searchParams.sort();
     return createHash('sha256').update(databaseUrl.toString()).digest('hex');
+}
+
+interface SecurityDatabaseConnectionExpectation {
+    readonly databaseName: string;
+    readonly hostname: string;
+    readonly port: number;
+    readonly schemaName: string;
+}
+
+interface SecurityDatabaseConnectionIdentity {
+    readonly databaseName: string;
+    readonly schemaName: string | null;
+    readonly serverAddress: string | null;
+    readonly serverPort: number | bigint | null;
+}
+
+function securityDatabaseConnectionExpectation(rawDatabaseUrl: string): SecurityDatabaseConnectionExpectation {
+    const databaseUrl = assertSafeSecurityDatabase(rawDatabaseUrl);
+    const databaseName = decodeURIComponent(databaseUrl.pathname.replace(/^\//u, ''));
+    const port = Number(databaseUrl.port || '5432');
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) return refuseDatabase();
+    return Object.freeze({
+        databaseName,
+        hostname: normalizeHostname(databaseUrl.hostname),
+        port,
+        schemaName: databaseUrl.searchParams.get('schema') || 'public',
+    });
+}
+
+function normalizeServerAddress(address: string): string {
+    const normalized = address.toLowerCase().split('/', 1)[0];
+    return normalized.startsWith('::ffff:') ? normalized.slice('::ffff:'.length) : normalized;
+}
+
+async function resolveExpectedServerAddresses(hostname: string): Promise<ReadonlySet<string>> {
+    if (hostname === 'localhost') return new Set(['127.0.0.1', '::1']);
+    if (hostname === '127.0.0.1' || hostname === '::1') return new Set([hostname]);
+    const addresses = await lookup(hostname, { all: true, verbatim: true });
+    if (addresses.length === 0) throw new Error('Security lab database host resolution refused.');
+    return new Set(addresses.map(({ address }) => normalizeServerAddress(address)));
 }
 
 function refuseTarget(): never {
@@ -913,9 +954,11 @@ function assertRealFixtureShape(rows: readonly SecurityLabRow[]): void {
 
 export class PrismaSecurityLabStore implements SecurityLabStore {
     private readonly databaseFingerprint: string;
+    private readonly expectedConnection: SecurityDatabaseConnectionExpectation;
 
     constructor(private readonly prisma: PrismaClient, databaseUrl: string) {
         this.databaseFingerprint = securityDatabaseFingerprint(databaseUrl);
+        this.expectedConnection = securityDatabaseConnectionExpectation(databaseUrl);
     }
 
     assertDatabaseUrl(databaseUrl: string): void {
@@ -931,6 +974,7 @@ export class PrismaSecurityLabStore implements SecurityLabStore {
         assertExactOwnership(ownership);
         try {
             return await this.prisma.$transaction(async (database) => {
+                await this.assertActualDatabaseConnection(database);
                 const pendingRows: SecurityLabRow[] = [];
                 const transaction: SecurityLabTransaction = {
                     countOwned: () => this.countOwnedRows(database, ownership),
@@ -954,9 +998,41 @@ export class PrismaSecurityLabStore implements SecurityLabStore {
     async countOwned(ownership: SecurityLabOwnership): Promise<number> {
         assertExactOwnership(ownership);
         try {
-            return await this.prisma.$transaction((database) => this.countOwnedRows(database, ownership));
+            return await this.prisma.$transaction(async (database) => {
+                await this.assertActualDatabaseConnection(database);
+                return this.countOwnedRows(database, ownership);
+            });
         } catch {
             throw new Error('Security lab Prisma ownership count failed.');
+        }
+    }
+
+    private async assertActualDatabaseConnection(database: Prisma.TransactionClient): Promise<void> {
+        const rows = await database.$queryRaw<SecurityDatabaseConnectionIdentity[]>(Prisma.sql`
+            SELECT
+                current_database()::text AS "databaseName",
+                current_schema()::text AS "schemaName",
+                inet_server_addr()::text AS "serverAddress",
+                inet_server_port() AS "serverPort"
+        `);
+        const identity = rows[0];
+        const expectedAddresses = await resolveExpectedServerAddresses(this.expectedConnection.hostname);
+        const serverAddress = typeof identity?.serverAddress === 'string'
+            ? normalizeServerAddress(identity.serverAddress)
+            : '';
+        const serverPort = identity?.serverPort === null || identity?.serverPort === undefined
+            ? Number.NaN
+            : Number(identity.serverPort);
+        if (
+            rows.length !== 1 ||
+            !identity ||
+            identity.databaseName !== this.expectedConnection.databaseName ||
+            identity.schemaName !== this.expectedConnection.schemaName ||
+            !Number.isSafeInteger(serverPort) ||
+            serverPort !== this.expectedConnection.port ||
+            !expectedAddresses.has(serverAddress)
+        ) {
+            throw new Error('Security lab Prisma connection identity refused.');
         }
     }
 

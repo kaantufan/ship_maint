@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { format } from 'node:util';
 
+import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -654,9 +655,76 @@ describe('review hardening regressions', () => {
         expect(bindingMessage).not.toContain(mismatchedDatabaseUrl);
         expect(bindingMessage).not.toContain('mismatch-secret');
     });
+
+    it('verifies the injected Prisma connection identity before any model access', async () => {
+        const expectedDatabaseUrl =
+            'postgresql://security-user:claimed-secret@127.0.0.1:5432/claimed_security_test';
+        const actualDatabaseName = 'actual_security_secret_test';
+        const companyCount = vi.fn(async () => 0);
+        const transaction = {
+            $queryRaw: vi.fn(async () => [{
+                databaseName: actualDatabaseName,
+                schemaName: 'public',
+                serverAddress: '127.0.0.1',
+                serverPort: 5432,
+            }]),
+            company: { count: companyCount },
+        };
+        const prisma = {
+            $transaction: vi.fn(async (
+                operation: (database: typeof transaction) => Promise<unknown>,
+            ) => operation(transaction)),
+        } as unknown as PrismaClient;
+        const store = new PrismaSecurityLabStore(prisma, expectedDatabaseUrl);
+        const ownership: SecurityLabOwnership = {
+            companyIds: [
+                '89b8b07f-a532-4a65-9a52-f5fc73abb980',
+                '3698b8ec-2c08-448f-883a-cd5e185be821',
+            ],
+            ownershipNonce: 'a'.repeat(64),
+            runId: `security-${'b'.repeat(24)}`,
+        };
+
+        let message = '';
+        try {
+            await store.countOwned(ownership);
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+
+        expect(transaction.$queryRaw).toHaveBeenCalledOnce();
+        expect(companyCount).not.toHaveBeenCalled();
+        expect(message).toContain('ownership count failed');
+        expect(message).not.toContain(expectedDatabaseUrl);
+        expect(message).not.toContain('claimed-secret');
+        expect(message).not.toContain('claimed_security_test');
+        expect(message).not.toContain(actualDatabaseName);
+    });
 });
 
 const realDatabaseIt = process.env.SECURITY_REAL_DB_TEST === '1' ? it : it.skip;
+const twoDatabaseIt =
+    process.env.SECURITY_REAL_DB_TEST === '1' && process.env.SECURITY_SECOND_DATABASE_URL ? it : it.skip;
+
+async function securityFixtureTableCounts(prisma: PrismaClient): Promise<readonly number[]> {
+    return Promise.all([
+        prisma.company.count(),
+        prisma.facility.count(),
+        prisma.user.count(),
+        prisma.facilityAssignment.count(),
+        prisma.system.count(),
+        prisma.part.count(),
+        prisma.workOrder.count(),
+        prisma.document.count(),
+        prisma.workOrderComment.count(),
+        prisma.sensorReading.count(),
+        prisma.purchaseOrder.count(),
+        prisma.report.count(),
+        prisma.notification.count(),
+        prisma.documentEmbedding.count(),
+        prisma.refreshToken.count(),
+    ]);
+}
 
 describe('real PostgreSQL security lab integration', () => {
     realDatabaseIt('materializes the full Prisma graph with application auth and tears it down exactly', async () => {
@@ -748,6 +816,61 @@ describe('real PostgreSQL security lab integration', () => {
             await prisma.$disconnect();
             const { prisma: applicationPrisma } = await import('../../config/database');
             await applicationPrisma.$disconnect();
+            await new Promise<void>((resolve, reject) => {
+                listener.close((error) => error ? reject(error) : resolve());
+            });
+        }
+    }, 60_000);
+
+    twoDatabaseIt('rejects a claimed database that differs from the injected Prisma connection', async () => {
+        const actualDatabaseUrl = process.env.SECURITY_DATABASE_URL;
+        const claimedDatabaseUrl = process.env.SECURITY_SECOND_DATABASE_URL;
+        if (!actualDatabaseUrl || !claimedDatabaseUrl) {
+            throw new Error('Two distinct disposable security database URLs are required.');
+        }
+        expect(claimedDatabaseUrl).not.toBe(actualDatabaseUrl);
+
+        const listener = createServer((_request, response) => {
+            response.writeHead(204).end();
+        });
+        await new Promise<void>((resolve, reject) => {
+            listener.once('error', reject);
+            listener.listen(0, '127.0.0.1', () => resolve());
+        });
+        const address = listener.address();
+        if (!address || typeof address === 'string') throw new Error('Run-owned listener did not expose a TCP port.');
+        const target = `http://127.0.0.1:${address.port}`;
+
+        const { PrismaClient: RuntimePrismaClient } = await import('@prisma/client');
+        const actualPrisma = new RuntimePrismaClient({ datasources: { db: { url: actualDatabaseUrl } } });
+        const claimedPrisma = new RuntimePrismaClient({ datasources: { db: { url: claimedDatabaseUrl } } });
+        let unexpectedFixture: SecurityLabFixture | undefined;
+        try {
+            const actualBefore = await securityFixtureTableCounts(actualPrisma);
+            const claimedBefore = await securityFixtureTableCounts(claimedPrisma);
+            let message = '';
+            try {
+                unexpectedFixture = await createSecurityLab({
+                    adapters: DISABLED_SECURITY_LAB_ADAPTERS,
+                    databaseUrl: claimedDatabaseUrl,
+                    preflight: localPreflight,
+                    store: new PrismaSecurityLabStore(actualPrisma, claimedDatabaseUrl),
+                    target,
+                });
+            } catch (error) {
+                message = error instanceof Error ? error.message : String(error);
+            }
+            const actualAfter = await securityFixtureTableCounts(actualPrisma);
+            const claimedAfter = await securityFixtureTableCounts(claimedPrisma);
+
+            expect(message).toContain('fixture creation failed');
+            expect(message).not.toContain(actualDatabaseUrl);
+            expect(message).not.toContain(claimedDatabaseUrl);
+            expect(actualAfter).toEqual(actualBefore);
+            expect(claimedAfter).toEqual(claimedBefore);
+        } finally {
+            if (unexpectedFixture) await unexpectedFixture.teardown().catch(() => undefined);
+            await Promise.all([actualPrisma.$disconnect(), claimedPrisma.$disconnect()]);
             await new Promise<void>((resolve, reject) => {
                 listener.close((error) => error ? reject(error) : resolve());
             });
