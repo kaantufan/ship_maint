@@ -479,6 +479,10 @@ test('public copy policy rejects demo and synthetic identifiers in text assets',
     ['site.js', 'const statusDEMOID = true;'],
     ['site.js', 'const SYNTHETICAPI = true;'],
     ['site.js', 'const SENTETIKID = true;'],
+    ['site.js', 'const DEMORequest = true;'],
+    ['site.js', 'const statusDEMORequest = true;'],
+    ['site.js', 'const SYNTHETICRecord = true;'],
+    ['site.js', 'const statusSENTETIKPanel = true;'],
     ['site.svg', '<svg><g id="sentetik-veri"></g></svg>'],
   ]) {
     assert.throws(() => auditReleaseText(payload, file), /forbidden content/);

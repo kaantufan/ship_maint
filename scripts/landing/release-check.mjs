@@ -43,6 +43,8 @@ const forbiddenPublicIdentifiers = [
   /(?<=\p{Ll})(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=$|[^\p{L}\p{N}]|\p{Lu}|\p{N})/u,
   /(?:^|[^\p{L}\p{N}])(?:DEMO|SYNTHETIC|SENTETIK)(?:URL|ID|API)(?=$|[^\p{L}\p{N}])/u,
   /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?:URL|ID|API)(?=$|[^\p{L}\p{N}])/u,
+  /(?:^|[^\p{L}\p{N}])(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
+  /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
 ];
 const forbiddenHtmlDisclosure = [
   /(?:^|[^\p{L}\p{N}])(?:demo(?:\d+|s|su|sü|sunu|sünü|muz(?:u|a)?|yla|yle|da|de|dan|den|ya|ye|yu|yü|nun|nün|lar(?:ımız(?:ı|a)?|ı|da|dan)?|ler(?:imiz|i|de|den)?)?|synthetic(?:ally|s)?|sentetik(?:tir|te|ten|ler(?:imiz|i|de|den)?|lik(?:ten|le)?|liği(?:n)?)?|temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
