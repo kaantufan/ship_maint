@@ -1,5 +1,5 @@
 /* ============================================================
-   NERYTH, v6 — shared behaviour
+   Shared browser behaviour
    nav dropdown, accessible drawer, reveal,
    parallax, scrollspy, image-failure fallbacks
    ============================================================ */

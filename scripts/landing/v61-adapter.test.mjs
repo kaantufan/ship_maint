@@ -188,6 +188,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
 test('tracked landing source and generated output contain no fixed-duration, preview, external-font, local-path, or legal-draft leak', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-leaks-'));
   await buildLanding({ outDir, publish: false });
+  const internalReleaseMarker = /(?:NERYTH\s*[,·-]?\s*v\d+(?:\.\d+)?|data-v\d+-)/i;
   for (const [root, label] of [[landingSourceRoot, 'source'], [outDir, 'output']]) {
     for (const file of await walk(root)) {
       if (!/\.(?:html|css|js|mjs|json|xml|txt)$/i.test(file)) continue;
@@ -195,7 +196,7 @@ test('tracked landing source and generated output contain no fixed-duration, pre
       const body = await readFile(path.join(root, file), 'utf8');
       assert.doesNotMatch(body, forbiddenDuration, `${label}:${file}`);
       assert.doesNotMatch(body, /fonts\.googleapis\.com|fonts\.gstatic\.com|preview-tweaks|data-preview-only|\/Users\//i, `${label}:${file}`);
-      if (label === 'output') assert.doesNotMatch(body, /v6\.1|data-v61-/i, `${label}:${file}`);
+      assert.doesNotMatch(body, internalReleaseMarker, `${label}:${file}`);
     }
   }
   const publicFiles = (await walk(outDir)).join('\n');

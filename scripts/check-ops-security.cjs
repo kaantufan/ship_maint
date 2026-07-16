@@ -74,7 +74,8 @@ const lockIndex = backup.indexOf('flock -n 8');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
 requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
-requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source live B2 lifecycle verification');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source immutable B2 policy verification');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-manifest.sh"'), 'Backup workflow must source signed provenance support');
 requireMatch(backup.includes('BACKUP_KIND="${BACKUP_KIND:-scheduled}"') && /scheduled\|predeploy\)/.test(backup), 'Backup kind must default to scheduled and reject unknown classes');
 for (const setting of [
   'BACKUP_SCHEDULED_MAX_SETS:-7',
@@ -88,126 +89,95 @@ requireMatch(backup.includes('find "${BACKUP_DIR}" -maxdepth 1 -type f -exec chm
 requireMatch(/_\$\$\.(?:dump|tar\.gz)/.test(backup), 'Backup temporary names must be process-unique');
 requireMatch(backup.includes('rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"'), 'Backup temp cleanup must terminate rm options before process-derived paths');
 const localSetIncompleteIndex = backup.indexOf('LOCAL_SET_COMPLETE=false');
-const finalDatabaseMoveIndex = backup.indexOf('mv "$DB_TEMP" "$DB_BACKUP"');
-const finalUploadsMoveIndex = backup.indexOf('mv "$UPLOADS_TEMP" "$UPLOADS_BACKUP"');
+const encryptedDatabaseMoveIndex = backup.indexOf('mv "$GPG_DB_TEMP" "$DB_GPG_BACKUP"');
+const encryptedUploadsMoveIndex = backup.indexOf('mv "$GPG_UPLOADS_TEMP" "$UPLOADS_GPG_BACKUP"');
+const manifestMoveIndex = backup.indexOf('mv "$MANIFEST_TEMP" "$MANIFEST_BACKUP"');
+const signatureMoveIndex = backup.indexOf('mv "$MANIFEST_SIGNATURE_TEMP" "$MANIFEST_SIGNATURE_BACKUP"');
 const localSetCompleteIndex = backup.indexOf('LOCAL_SET_COMPLETE=true');
 const partialSetCleanup = backup.slice(backup.indexOf('cleanup_partial_backups()'), backup.indexOf('\necho "📦 Starting'));
 requireMatch(
   localSetIncompleteIndex >= 0 &&
-    localSetIncompleteIndex < finalDatabaseMoveIndex &&
-    finalDatabaseMoveIndex < finalUploadsMoveIndex &&
-    finalUploadsMoveIndex < localSetCompleteIndex &&
+    localSetIncompleteIndex < encryptedDatabaseMoveIndex &&
+    encryptedDatabaseMoveIndex < encryptedUploadsMoveIndex &&
+    encryptedUploadsMoveIndex < manifestMoveIndex &&
+    manifestMoveIndex < signatureMoveIndex &&
+    signatureMoveIndex < localSetCompleteIndex &&
     partialSetCleanup.includes('if [ "$LOCAL_SET_COMPLETE" != true ]') &&
-    partialSetCleanup.includes('rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP"'),
-  'Backup creation must remove finalized partial sets until both DB and uploads archives are accepted',
+    partialSetCleanup.includes('"$MANIFEST_BACKUP" "$MANIFEST_SIGNATURE_BACKUP"'),
+  'Backup creation must remove partial ciphertext and provenance until the complete set is committed',
 );
 requireMatch(
-  backup.includes('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_RETENTION_MANIFEST"') &&
-    backup.includes('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_ORPHAN_RECHECK_MANIFEST"') &&
-    (backup.match(/rclone delete "b2-backup:\$\{B2_BUCKET\}\//g) || []).length === 2,
-  'Remote retention may address the bucket root only through exact generated pair and orphan manifests',
+  backup.includes('create_backup_manifest') &&
+    backup.includes('sign_backup_manifest') &&
+    backup.includes('rm -f -- "$DB_TEMP" "$UPLOADS_TEMP"'),
+  'Production backup must sign ciphertext provenance and remove plaintext staging before local commit',
 );
 requireMatch(
-  backup.includes('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only') &&
-    backup.includes('-f "${SCRIPT_DIR}/lib/remote-backup-retention.jq"'),
-  'Remote retention inventory must avoid provider metadata calls and use the reviewed complete-pair planner',
+  backup.includes('BACKUP_LOCAL_ENCRYPTION_REQUIRED:-true') &&
+    backup.includes('BACKUP_SIGNED_MANIFEST_REQUIRED:-true') &&
+    backup.includes('plaintext backups are forbidden') &&
+    backup.includes('unsigned backups are forbidden') &&
+    !backup.includes('mv "$DB_TEMP" "$DB_BACKUP"') &&
+    !backup.includes('mv "$UPLOADS_TEMP" "$UPLOADS_BACKUP"'),
+  'Local and off-site backups must always commit only encrypted signed recovery sets',
 );
 requireMatch(
-  backup.includes('B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7') &&
-    backup.includes('B2_ORPHAN_GRACE_DAYS must be at least 7'),
-  'Remote hidden-version and orphan cleanup must enforce a conservative minimum grace period',
+  /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/.test(backup) &&
+    /BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint/.test(backup) &&
+    /\{40\}.*\{64\}/.test(backup),
+  'Encryption and signing identities must use pinned full OpenPGP fingerprints',
 );
 requireMatch(
-  /B2_BUCKET is set but BACKUP_GPG_RECIPIENT is missing; refusing plaintext off-site backup/.test(backup) &&
-    !/off-site archives are not application-layer encrypted/.test(backup),
-  'A configured off-site target must fail closed when application-layer encryption is unavailable',
+  backup.includes('B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7'),
+  'Provider hidden-version cleanup must enforce a conservative minimum grace period',
 );
-requireMatch(
-  /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/.test(backup) && /\{40\}.*\{64\}/.test(backup),
-  'Off-site encryption must pin a full OpenPGP fingerprint rather than a mutable UID or short key ID',
-);
-const firstOffsiteCopyIndex = backup.indexOf('rclone copy "${UPLOAD_DB}"');
-const secondOffsiteCopyIndex = backup.indexOf('rclone copy "${UPLOAD_UPLOADS}"');
-const lifecycleVerificationIndex = backup.indexOf('if verify_b2_hidden_version_lifecycle');
-const remotePairDeleteIndex = backup.indexOf('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_RETENTION_MANIFEST"');
-const remotePairPostcheckIndex = backup.indexOf('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_POSTCHECK"');
-const remoteOrphanRecheckIndex = backup.indexOf('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_ORPHAN_RECHECK_INVENTORY"');
-const remoteOrphanPlanCompareIndex = backup.indexOf('cmp -s "$REMOTE_ORPHAN_MANIFEST" "$REMOTE_ORPHAN_RECHECK_MANIFEST"');
-const remoteOrphanDeleteIndex = backup.indexOf('rclone delete "b2-backup:${B2_BUCKET}/" --files-from "$REMOTE_ORPHAN_RECHECK_MANIFEST"');
-const remoteOrphanPostcheckIndex = backup.lastIndexOf('rclone lsf "b2-backup:${B2_BUCKET}/" --recursive --files-only > "$REMOTE_RETENTION_POSTCHECK"');
-const encryptedCopyCleanupIndex = backup.indexOf('if [ "$UPLOAD_DB" != "$DB_BACKUP" ] && [ "$UPLOAD_UPLOADS" != "$UPLOADS_BACKUP" ]');
 const localRetentionIndex = backup.indexOf('prune_local_backup_sets \\');
+const immutablePolicyIndex = backup.indexOf('if ! verify_b2_immutable_backup_policy');
+const firstOffsiteCopyIndex = backup.indexOf('rclone copyto "$DB_GPG_BACKUP"');
+const secondOffsiteCopyIndex = backup.indexOf('rclone copyto "$UPLOADS_GPG_BACKUP"');
+const manifestOffsiteCopyIndex = backup.indexOf('rclone copyto "$MANIFEST_BACKUP"');
+const signatureOffsiteCopyIndex = backup.indexOf('rclone copyto "$MANIFEST_SIGNATURE_BACKUP"');
 requireMatch(
   lockIndex >= 0 &&
-    lockIndex < firstOffsiteCopyIndex &&
-    firstOffsiteCopyIndex >= 0 &&
+    lockIndex < localSetCompleteIndex &&
+    localSetCompleteIndex < localRetentionIndex &&
+    localRetentionIndex < immutablePolicyIndex &&
+    immutablePolicyIndex < firstOffsiteCopyIndex &&
     firstOffsiteCopyIndex < secondOffsiteCopyIndex &&
-    secondOffsiteCopyIndex < lifecycleVerificationIndex &&
-    lifecycleVerificationIndex < remotePairDeleteIndex &&
-    remotePairDeleteIndex < remotePairPostcheckIndex &&
-    remotePairPostcheckIndex < remoteOrphanRecheckIndex &&
-    remoteOrphanRecheckIndex < remoteOrphanPlanCompareIndex &&
-    remoteOrphanPlanCompareIndex < remoteOrphanDeleteIndex &&
-    remoteOrphanDeleteIndex < remoteOrphanPostcheckIndex &&
-    remoteOrphanPostcheckIndex < encryptedCopyCleanupIndex &&
-    encryptedCopyCleanupIndex < localRetentionIndex,
-  'The shared backup lock must cover uploads, lifecycle-gated pair/orphan retention, encrypted cleanup, and local retention',
+    secondOffsiteCopyIndex < manifestOffsiteCopyIndex &&
+    manifestOffsiteCopyIndex < signatureOffsiteCopyIndex,
+  'Local bounds must run before provider verification, and detached signature must be the final off-site commit marker',
 );
 requireMatch(
-  backup.includes('grep -Fxf "$REMOTE_RETENTION_MANIFEST" "$REMOTE_RETENTION_POSTCHECK"') &&
-    backup.includes('grep -Fxf "$REMOTE_ORPHAN_RECHECK_MANIFEST" "$REMOTE_RETENTION_POSTCHECK"') &&
-    !backup.includes('rclone backend cleanup-hidden'),
-  'Remote retention must postcheck pair and orphan manifests while preserving hidden recovery versions',
-);
-const encryptedCopyCleanup = backup.slice(encryptedCopyCleanupIndex, localRetentionIndex);
-requireMatch(
-  encryptedCopyCleanup.includes('rm -f -- "$UPLOAD_DB" "$UPLOAD_UPLOADS"'),
-  'Post-upload cleanup must remove only the temporary encrypted upload copies',
-);
-requireMatch(
-  !backup.includes('find "${BACKUP_DIR}" \\( -name "db_*.dump"') &&
-    !backup.includes('find "${BACKUP_DIR}" \\( -name "uploads_*.tar.gz"'),
-  'Backup workflow must not run the legacy age-only deletion block before off-site upload',
+  !/rclone\s+(?:delete|purge|cleanup|sync|move)\b/.test(backup) &&
+    !/rclone\s+backend\s+cleanup/.test(backup),
+  'Production backup host must be append-only and contain no remote mutation beyond copyto',
 );
 
 const backupRetention = read('scripts/lib/backup-retention.sh');
 requireMatch(backupRetention.includes('remove_backup_set()'), 'Retention library must delete complete backup sets through one guarded function');
 requireMatch(
   backupRetention.includes('_backup_set_is_complete()') &&
-    backupRetention.includes('[ -f "${backup_dir}/db_${set_id}.dump" ]') &&
-    backupRetention.includes('[ -f "${backup_dir}/uploads_${set_id}.tar.gz" ]'),
-  'Retention quotas must consider only complete DB and uploads archive pairs',
-);
-for (const pattern of [
-  'db_scheduled_[0-9]*.dump',
-  'db_predeploy_[0-9]*.dump',
-  'db_[0-9]*.dump',
-]) {
-  requireMatch(backupRetention.includes(pattern), `Retention library must bound ${pattern}`);
-}
-
-const remoteBackupRetention = read('scripts/lib/remote-backup-retention.jq');
-requireMatch(
-  remoteBackupRetention.includes('index($uploads_path)') &&
-    remoteBackupRetention.includes('set_epoch') &&
-    remoteBackupRetention.includes('unique[]'),
-  'Remote retention planner must require an exact uploads counterpart and an old safe set timestamp',
-);
-const remoteBackupOrphans = read('scripts/lib/remote-backup-orphans.jq');
-requireMatch(
-  remoteBackupOrphans.includes('index($counterpart)') &&
-    remoteBackupOrphans.includes('set_epoch') &&
-    remoteBackupOrphans.includes('unique[]'),
-  'Remote orphan planner must select only old safe-ID objects missing their exact counterpart',
+    backupRetention.includes('db_${set_id}.dump.gpg') &&
+    backupRetention.includes('uploads_${set_id}.tar.gz.gpg') &&
+    backupRetention.includes('backup_${set_id}.manifest.json.asc') &&
+    backupRetention.includes('[ -f "${backup_dir}/db_${set_id}.dump" ]'),
+  'Retention quotas must recognize complete signed ciphertext sets and bounded legacy plaintext pairs',
 );
 const b2Lifecycle = read('scripts/lib/b2-lifecycle.sh');
 requireMatch(
   b2Lifecycle.includes('b2_authorize_account') &&
     b2Lifecycle.includes('b2_list_buckets') &&
+    b2Lifecycle.includes('remote_type" != b2') &&
+    b2Lifecycle.includes('hard_delete" != false') &&
+    b2Lifecycle.includes('($allowed.capabilities | sort)') &&
+    b2Lifecycle.includes('($allowed.capabilities | unique | length)') &&
+    b2Lifecycle.includes('["listBuckets", "listFiles", "readFiles", "writeFiles", "readBucketRetentions", "readBucketEncryption"] | sort') &&
+    b2Lifecycle.includes('isFileLockEnabled == true') &&
+    b2Lifecycle.includes('defaultServerSideEncryption.value.mode == "SSE-B2"') &&
     b2Lifecycle.includes('def overlaps($namespace; $rule_prefix)') &&
-    b2Lifecycle.includes('daysFromUploadingToHiding != null') &&
-    b2Lifecycle.includes('| min) == $grace'),
-  'B2 lifecycle verification must read the live provider policy and require the effective hidden-version-only grace',
+    b2Lifecycle.includes('["db/", "uploads/", "manifests/"]'),
+  'B2 verifier must require native non-destructive config, an exact capability set, encryption, Object Lock, and all lifecycle namespaces',
 );
 requireMatch(
   b2Lifecycle.includes('--netrc-file "$netrc_file"') &&
@@ -216,13 +186,27 @@ requireMatch(
   'B2 lifecycle verification must keep application credentials and authorization tokens out of process argv',
 );
 
+const backupManifest = read('scripts/lib/backup-manifest.sh');
+requireMatch(
+  backupManifest.includes('\\"version\\":1') &&
+    backupManifest.includes('sha256') &&
+    backupManifest.includes('bytes') &&
+    backupManifest.includes('--detach-sign') &&
+    backupManifest.includes('VALIDSIG') &&
+    backupManifest.includes('total == 1 && exact == 1') &&
+    backupManifest.includes('cmp -s -- "$manifest_path" "$expected_manifest"'),
+  'Signed backup provenance must bind canonical set metadata, hashes, bytes, and one exact signer',
+);
+
 const productionEnv = read('.env.production.example');
 for (const setting of [
   'BACKUP_SCHEDULED_MAX_SETS=7',
   'BACKUP_PREDEPLOY_MAX_SETS=3',
   'BACKUP_LEGACY_MAX_SETS=3',
+  'BACKUP_LOCAL_ENCRYPTION_REQUIRED=true',
+  'BACKUP_SIGNED_MANIFEST_REQUIRED=true',
+  'B2_REMOTE_RETAIN_DAYS=90',
   'B2_HIDDEN_VERSION_GRACE_DAYS=30',
-  'B2_ORPHAN_GRACE_DAYS=14',
 ]) {
   requireMatch(productionEnv.split(/\r?\n/).includes(setting), `.env.production.example must document ${setting}`);
 }
@@ -250,6 +234,21 @@ requireMatch(
   'Legacy plaintext off-site restore must require an explicit operator override',
 );
 requireMatch(
+  restoreOffsite.includes('source "$BACKUP_MANIFEST_LIBRARY"') &&
+    restoreOffsite.includes('ALLOW_UNSIGNED_ENCRYPTED_RESTORE:-false') &&
+    restoreOffsite.includes('Cannot enumerate signed backup manifests; refusing a downgrade to unsigned restore.'),
+  'Encrypted restores must require signed provenance unless an explicit legacy-only override is set',
+);
+const manifestVerifyIndex = restoreOffsite.indexOf('verify_backup_manifest \\');
+const databaseDecryptIndex = restoreOffsite.indexOf('gpg --batch --yes --output "$DB_TEMP" --decrypt');
+const uploadsDecryptIndex = restoreOffsite.indexOf('gpg --batch --yes --output "$UPLOADS_TEMP" --decrypt');
+requireMatch(
+  manifestVerifyIndex >= 0 &&
+    manifestVerifyIndex < databaseDecryptIndex &&
+    manifestVerifyIndex < uploadsDecryptIndex,
+  'Encrypted restore must verify the exact signed ciphertext set before decrypting either artifact',
+);
+requireMatch(
   restoreOffsite.includes('RESTORE_COMPLETE=false') &&
     restoreOffsite.includes('trap cleanup_restore_partials EXIT') &&
     restoreOffsite.includes('if [ "$DB_OUTPUT_CREATED" = true ]; then rm -f -- "$DB_OUTPUT"; fi') &&
@@ -258,11 +257,14 @@ requireMatch(
 );
 requireMatch(
   restoreOffsite.includes('pg_restore --list "$DB_TEMP"') &&
-    restoreOffsite.includes('tar -tzf "$UPLOADS_TEMP"') &&
+    restoreOffsite.includes('tar -tzf "$archive_path"') &&
+    restoreOffsite.includes('tar -tvzf "$archive_path"') &&
+    restoreOffsite.includes('entry_type != "-" && entry_type != "d"') &&
+    restoreOffsite.includes('index(entry, "app/uploads/") != 1') &&
     restoreOffsite.includes('mv -n -- "$source_path" "$destination_path"') &&
     restoreOffsite.indexOf('chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"') < restoreOffsite.indexOf('commit_restore_artifact()') &&
     !restoreOffsite.includes('chmod 600 "$destination_path"'),
-  'Off-site restore must validate and mode temporary archives before the no-clobber final move',
+  'Off-site restore must validate database and safe uploads archive policy before the no-clobber final move',
 );
 
 const compose = read('docker-compose.prod.yml');

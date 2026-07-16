@@ -1,0 +1,283 @@
+#!/bin/bash
+# Canonical, signed provenance manifests for encrypted Neryth backup sets.
+#
+# Public interface:
+#   create_backup_manifest SET_ID DB_CIPHERTEXT UPLOADS_CIPHERTEXT OUTPUT_JSON
+#   sign_backup_manifest MANIFEST_JSON OUTPUT_ASC SIGNING_FINGERPRINT
+#   verify_backup_manifest MANIFEST_JSON SIGNATURE_ASC EXPECTED_FINGERPRINT \
+#       SET_ID DB_CIPHERTEXT UPLOADS_CIPHERTEXT
+
+backup_manifest_validate_set_id() {
+    local set_id="${1:-}"
+    [[ "$set_id" =~ ^(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}$ ]]
+}
+
+backup_manifest_remote_path() {
+    local set_id="${1:-}"
+    if ! backup_manifest_validate_set_id "$set_id"; then
+        echo "Refusing unsafe backup set id." >&2
+        return 2
+    fi
+    printf 'manifests/backup_%s.manifest.json\n' "$set_id"
+}
+
+backup_manifest_signature_remote_path() {
+    local set_id="${1:-}"
+    if ! backup_manifest_validate_set_id "$set_id"; then
+        echo "Refusing unsafe backup set id." >&2
+        return 2
+    fi
+    printf 'manifests/backup_%s.manifest.json.asc\n' "$set_id"
+}
+
+_backup_manifest_set_fields() {
+    local set_id="$1"
+    local kind_variable="$2"
+    local timestamp_variable="$3"
+    local resolved_kind resolved_timestamp
+
+    case "$set_id" in
+        scheduled_*)
+            resolved_kind='scheduled'
+            resolved_timestamp="${set_id#scheduled_}"
+            ;;
+        predeploy_*)
+            resolved_kind='predeploy'
+            resolved_timestamp="${set_id#predeploy_}"
+            ;;
+        *)
+            resolved_kind='legacy'
+            resolved_timestamp="$set_id"
+            ;;
+    esac
+
+    printf -v "$kind_variable" '%s' "$resolved_kind"
+    printf -v "$timestamp_variable" '%s' "$resolved_timestamp"
+}
+
+_backup_manifest_sha256() {
+    local input_path="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -- "$input_path" | awk '{print tolower($1)}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 -- "$input_path" | awk '{print tolower($1)}'
+    else
+        echo "sha256sum or shasum is required for backup manifests." >&2
+        return 1
+    fi
+}
+
+_backup_manifest_require_ciphertext() {
+    local input_path="$1"
+    if [ -L "$input_path" ] || [ ! -f "$input_path" ] || [ ! -s "$input_path" ]; then
+        echo "Backup manifest inputs must be non-empty regular ciphertext files." >&2
+        return 1
+    fi
+}
+
+_backup_manifest_require_fingerprint() {
+    local fingerprint="${1:-}"
+    [[ "$fingerprint" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]] || {
+        echo "BACKUP_SIGNING_FINGERPRINT must be a pinned full 40- or 64-character fingerprint." >&2
+        return 1
+    }
+}
+
+_backup_manifest_write_canonical() {
+    local set_id="$1"
+    local database_ciphertext="$2"
+    local uploads_ciphertext="$3"
+    local output_path="$4"
+    local kind timestamp database_hash uploads_hash database_bytes uploads_bytes
+    local temporary_output output_directory
+    if [ -z "$output_path" ] || [ -e "$output_path" ] || [ -L "$output_path" ]; then
+        echo "Refusing to overwrite an existing backup manifest." >&2
+        return 1
+    fi
+    for ciphertext_input in "$database_ciphertext" "$uploads_ciphertext"; do
+        if [ -L "$ciphertext_input" ] || [ ! -f "$ciphertext_input" ] || [ ! -s "$ciphertext_input" ]; then
+            echo "Backup manifest inputs must be non-empty regular ciphertext files." >&2
+            return 1
+        fi
+    done
+    _backup_manifest_set_fields "$set_id" kind timestamp
+
+    database_hash=$(_backup_manifest_sha256 "$database_ciphertext") || return
+    uploads_hash=$(_backup_manifest_sha256 "$uploads_ciphertext") || return
+    database_bytes=$(wc -c < "$database_ciphertext" | tr -d '[:space:]')
+    uploads_bytes=$(wc -c < "$uploads_ciphertext" | tr -d '[:space:]')
+    [[ "$database_bytes" =~ ^[1-9][0-9]*$ && "$uploads_bytes" =~ ^[1-9][0-9]*$ ]] || {
+        echo "Backup manifest byte sizes must be positive integers." >&2
+        return 1
+    }
+
+    output_directory=$(dirname -- "$output_path")
+    if [ -L "$output_directory" ] || [ ! -d "$output_directory" ]; then
+        echo "Backup manifest output directory must be a real directory." >&2
+        return 1
+    fi
+    temporary_output=$(mktemp "${output_path}.tmp.XXXXXX") || return
+    chmod 600 "$temporary_output"
+
+    if ! printf '%s\n' \
+        "{\"version\":1,\"set_id\":\"${set_id}\",\"kind\":\"${kind}\",\"timestamp\":\"${timestamp}\",\"artifacts\":{\"database\":{\"path\":\"db/db_${set_id}.dump.gpg\",\"sha256\":\"${database_hash}\",\"bytes\":${database_bytes}},\"uploads\":{\"path\":\"uploads/uploads_${set_id}.tar.gz.gpg\",\"sha256\":\"${uploads_hash}\",\"bytes\":${uploads_bytes}}}}" \
+        > "$temporary_output"; then
+        rm -f -- "$temporary_output"
+        return 1
+    fi
+
+    if ! mv -n -- "$temporary_output" "$output_path" || [ -e "$temporary_output" ]; then
+        rm -f -- "$temporary_output"
+        echo "Backup manifest destination appeared concurrently." >&2
+        return 1
+    fi
+    chmod 600 "$output_path"
+}
+
+create_backup_manifest() {
+    local set_id="${1:-}"
+    local database_ciphertext="${2:-}"
+    local uploads_ciphertext="${3:-}"
+    local output_path="${4:-}"
+
+    if [ "$#" -ne 4 ] || ! backup_manifest_validate_set_id "$set_id"; then
+        echo "create_backup_manifest requires a safe SET_ID and three file paths." >&2
+        return 2
+    fi
+    _backup_manifest_require_ciphertext "$database_ciphertext" || return
+    _backup_manifest_require_ciphertext "$uploads_ciphertext" || return
+    _backup_manifest_write_canonical \
+        "$set_id" "$database_ciphertext" "$uploads_ciphertext" "$output_path"
+}
+
+_backup_manifest_has_exact_secret_key() {
+    local expected_fingerprint="$1"
+    local key_listing
+
+    key_listing=$(gpg --batch --with-colons --fingerprint --list-secret-keys "$expected_fingerprint" 2>/dev/null) || return 1
+    awk -F: -v expected="$expected_fingerprint" '
+        $1 == "sec" || $1 == "ssb" { awaiting_secret = 1; next }
+        awaiting_secret && $1 == "fpr" {
+            if (toupper($10) == expected) found = 1
+            awaiting_secret = 0
+        }
+        END { exit(found ? 0 : 1) }
+    ' <<< "$key_listing"
+}
+
+sign_backup_manifest() {
+    local manifest_path="${1:-}"
+    local signature_path="${2:-}"
+    local fingerprint="${3:-}"
+    local normalized_fingerprint temporary_signature
+
+    if [ "$#" -ne 3 ]; then
+        echo "sign_backup_manifest requires MANIFEST, SIGNATURE, and SIGNING_FINGERPRINT." >&2
+        return 2
+    fi
+    _backup_manifest_require_fingerprint "$fingerprint" || return
+    normalized_fingerprint=$(printf '%s' "$fingerprint" | tr '[:lower:]' '[:upper:]')
+    if [ -L "$manifest_path" ] || [ ! -s "$manifest_path" ]; then
+        echo "Cannot sign a missing, empty, or symlinked backup manifest." >&2
+        return 1
+    fi
+    if [ -z "$signature_path" ] || [ -e "$signature_path" ] || [ -L "$signature_path" ]; then
+        echo "Refusing to overwrite an existing backup manifest signature." >&2
+        return 1
+    fi
+    command -v gpg >/dev/null 2>&1 || {
+        echo "gpg is required to sign backup manifests." >&2
+        return 1
+    }
+    if ! _backup_manifest_has_exact_secret_key "$normalized_fingerprint"; then
+        echo "BACKUP_SIGNING_FINGERPRINT does not resolve to the exact pinned secret key." >&2
+        return 1
+    fi
+
+    temporary_signature=$(mktemp "${signature_path}.tmp.XXXXXX") || return
+    rm -f -- "$temporary_signature"
+    if ! gpg --batch --yes --armor --detach-sign \
+        --local-user "${normalized_fingerprint}!" \
+        --output "$temporary_signature" "$manifest_path"; then
+        rm -f -- "$temporary_signature"
+        echo "Backup manifest signing failed." >&2
+        return 1
+    fi
+    if [ -L "$temporary_signature" ] || [ ! -s "$temporary_signature" ]; then
+        rm -f -- "$temporary_signature"
+        echo "Backup manifest signing produced no detached signature." >&2
+        return 1
+    fi
+    chmod 600 "$temporary_signature"
+    if ! mv -n -- "$temporary_signature" "$signature_path" || [ -e "$temporary_signature" ]; then
+        rm -f -- "$temporary_signature"
+        echo "Backup manifest signature destination appeared concurrently." >&2
+        return 1
+    fi
+    chmod 600 "$signature_path"
+}
+
+verify_backup_manifest() {
+    local manifest_path="${1:-}"
+    local signature_path="${2:-}"
+    local fingerprint="${3:-}"
+    local set_id="${4:-}"
+    local database_ciphertext="${5:-}"
+    local uploads_ciphertext="${6:-}"
+    local normalized_fingerprint status_file expected_manifest valid_signature_count
+
+    if [ "$#" -ne 6 ] || ! backup_manifest_validate_set_id "$set_id"; then
+        echo "verify_backup_manifest requires signed provenance and an exact safe backup set." >&2
+        return 2
+    fi
+    _backup_manifest_require_fingerprint "$fingerprint" || return
+    normalized_fingerprint=$(printf '%s' "$fingerprint" | tr '[:lower:]' '[:upper:]')
+    for signed_input in "$manifest_path" "$signature_path"; do
+        if [ -L "$signed_input" ] || [ ! -s "$signed_input" ]; then
+            echo "Signed backup provenance must use non-empty regular files." >&2
+            return 1
+        fi
+    done
+    command -v gpg >/dev/null 2>&1 || {
+        echo "gpg is required to verify signed backup manifests." >&2
+        return 1
+    }
+
+    status_file=$(mktemp "${TMPDIR:-/tmp}/neryth-manifest-status.XXXXXX") || return
+    expected_manifest="${status_file}.expected.json"
+    if ! gpg --batch --status-fd 1 --verify "$signature_path" "$manifest_path" \
+        > "$status_file" 2>/dev/null; then
+        rm -f -- "$status_file" "$expected_manifest"
+        echo "Backup manifest signature verification failed." >&2
+        return 1
+    fi
+    valid_signature_count=$(awk -v expected="$normalized_fingerprint" '
+        $1 == "[GNUPG:]" && $2 == "VALIDSIG" {
+            total += 1
+            if (toupper($3) == expected) exact += 1
+        }
+        END {
+            if (total == 1 && exact == 1) print 1
+            else print 0
+        }
+    ' "$status_file")
+    if [ "$valid_signature_count" != 1 ]; then
+        rm -f -- "$status_file" "$expected_manifest"
+        echo "Backup manifest was not signed by the exact pinned fingerprint." >&2
+        return 1
+    fi
+
+    if ! _backup_manifest_write_canonical \
+        "$set_id" "$database_ciphertext" "$uploads_ciphertext" "$expected_manifest"; then
+        rm -f -- "$status_file" "$expected_manifest"
+        return 1
+    fi
+    if ! cmp -s -- "$manifest_path" "$expected_manifest"; then
+        rm -f -- "$status_file" "$expected_manifest"
+        echo "Backup manifest metadata, ciphertext hash, or byte size does not match this exact set." >&2
+        return 1
+    fi
+
+    rm -f -- "$status_file" "$expected_manifest"
+    echo "✅ Signed backup manifest verified."
+}

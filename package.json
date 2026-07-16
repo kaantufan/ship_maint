@@ -26,7 +26,7 @@
     "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs",
     "check:upsert": "node backend/scripts/check-upsert-scope.cjs",
     "check:api-contract": "node scripts/check-api-contract.cjs",
-    "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/restore-offsite.sh scripts/monitor.sh && node --test scripts/backup-retention.test.cjs scripts/deploy-rollback.test.cjs && node scripts/check-ops-security.cjs",
+    "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/restore-offsite.sh scripts/monitor.sh scripts/lib/backup-manifest.sh scripts/lib/backup-retention.sh scripts/lib/b2-lifecycle.sh && node --test scripts/backup-manifest.test.cjs scripts/backup-retention.test.cjs scripts/deploy-rollback.test.cjs && node scripts/check-ops-security.cjs",
     "check:coverage": "node scripts/check-coverage.cjs",
     "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",

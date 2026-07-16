@@ -20,20 +20,31 @@ remove_backup_set() {
         "${backup_dir}/db_${set_id}.dump" \
         "${backup_dir}/db_${set_id}.dump.gpg" \
         "${backup_dir}/uploads_${set_id}.tar.gz" \
-        "${backup_dir}/uploads_${set_id}.tar.gz.gpg"
+        "${backup_dir}/uploads_${set_id}.tar.gz.gpg" \
+        "${backup_dir}/backup_${set_id}.manifest.json" \
+        "${backup_dir}/backup_${set_id}.manifest.json.asc"
 }
 
 _backup_set_is_complete() {
     local backup_dir="$1"
     local set_id="$2"
 
+    if [ -f "${backup_dir}/db_${set_id}.dump.gpg" ] && \
+       [ -f "${backup_dir}/uploads_${set_id}.tar.gz.gpg" ] && \
+       [ -f "${backup_dir}/backup_${set_id}.manifest.json" ] && \
+       [ -f "${backup_dir}/backup_${set_id}.manifest.json.asc" ]; then
+        return 0
+    fi
+
+    # Legacy plaintext sets remain recoverable and count toward the bounded
+    # quota until they are migrated. Mixed or unsigned encrypted sets do not.
     [ -f "${backup_dir}/db_${set_id}.dump" ] && \
         [ -f "${backup_dir}/uploads_${set_id}.tar.gz" ]
 }
 
 _prune_backup_pattern() {
     local backup_dir="$1"
-    local filename_pattern="$2"
+    local backup_kind="$2"
     local max_sets="$3"
     local archive_path
     local archive_name
@@ -43,6 +54,7 @@ _prune_backup_pattern() {
     while IFS= read -r archive_path; do
         archive_name="${archive_path##*/}"
         set_id="${archive_name#db_}"
+        set_id="${set_id%.gpg}"
         set_id="${set_id%.dump}"
 
         # find(1) patterns are intentionally broad enough for timestamps, so
@@ -51,7 +63,15 @@ _prune_backup_pattern() {
             continue
         fi
 
-        # Never let an orphan consume quota and evict a recoverable set.
+        case "$backup_kind" in
+            scheduled) [[ "$set_id" == scheduled_* ]] || continue ;;
+            predeploy) [[ "$set_id" == predeploy_* ]] || continue ;;
+            legacy) [[ "$set_id" != scheduled_* && "$set_id" != predeploy_* ]] || continue ;;
+            *) echo "❌ Unknown backup kind: ${backup_kind}" >&2; return 2 ;;
+        esac
+
+        # Never let an orphan, mixed pair, or unsigned ciphertext consume quota
+        # and evict a recoverable set.
         if ! _backup_set_is_complete "$backup_dir" "$set_id"; then
             continue
         fi
@@ -61,8 +81,10 @@ _prune_backup_pattern() {
             remove_backup_set "$backup_dir" "$set_id"
         fi
     done < <(
-        find "$backup_dir" -maxdepth 1 -type f -name "$filename_pattern" -print \
-            | LC_ALL=C sort -r
+        find "$backup_dir" -maxdepth 1 -type f \
+            \( -name 'db_*.dump' -o -name 'db_*.dump.gpg' \) -print \
+            | sed -E 's/[.]gpg$//' \
+            | LC_ALL=C sort -ru
     )
 }
 
@@ -76,6 +98,7 @@ _prune_backup_sets_by_age() {
     while IFS= read -r archive_path; do
         archive_name="${archive_path##*/}"
         set_id="${archive_name#db_}"
+        set_id="${set_id%.gpg}"
         set_id="${set_id%.dump}"
 
         # Older releases may have left unrelated archives in the same folder.
@@ -84,8 +107,11 @@ _prune_backup_sets_by_age() {
             remove_backup_set "$backup_dir" "$set_id"
         fi
     done < <(
-        find "$backup_dir" -maxdepth 1 -type f -name 'db_*.dump' \
-            -mtime "+${retain_days}" -print
+        find "$backup_dir" -maxdepth 1 -type f \
+            \( -name 'db_*.dump' -o -name 'db_*.dump.gpg' \) \
+            -mtime "+${retain_days}" -print \
+            | sed -E 's/[.]gpg$//' \
+            | LC_ALL=C sort -u
     )
 }
 
@@ -107,7 +133,7 @@ prune_local_backup_sets() {
     fi
 
     _prune_backup_sets_by_age "$backup_dir" "$retain_days"
-    _prune_backup_pattern "$backup_dir" 'db_scheduled_[0-9]*.dump' "$scheduled_max"
-    _prune_backup_pattern "$backup_dir" 'db_predeploy_[0-9]*.dump' "$predeploy_max"
-    _prune_backup_pattern "$backup_dir" 'db_[0-9]*.dump' "$legacy_max"
+    _prune_backup_pattern "$backup_dir" scheduled "$scheduled_max"
+    _prune_backup_pattern "$backup_dir" predeploy "$predeploy_max"
+    _prune_backup_pattern "$backup_dir" legacy "$legacy_max"
 }

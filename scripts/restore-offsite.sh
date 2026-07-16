@@ -37,6 +37,7 @@ if [ -z "${B2_BUCKET:-}" ]; then
     echo "❌ B2_BUCKET not set in .env — cannot restore from off-site"
     exit 1
 fi
+B2_REMOTE_NAME="${B2_REMOTE_NAME:-b2-backup}"
 
 if ! command -v rclone &> /dev/null; then
     echo "❌ rclone not installed. Install: curl https://rclone.org/install.sh | sudo bash"
@@ -63,28 +64,41 @@ DB_OUTPUT="${BACKUP_DIR}/db_${SET_ID}.dump"
 UPLOADS_OUTPUT="${BACKUP_DIR}/uploads_${SET_ID}.tar.gz"
 DB_GPG_OUTPUT="${DB_OUTPUT}.gpg"
 UPLOADS_GPG_OUTPUT="${UPLOADS_OUTPUT}.gpg"
+MANIFEST_OUTPUT="${BACKUP_DIR}/backup_${SET_ID}.manifest.json"
+SIGNATURE_OUTPUT="${MANIFEST_OUTPUT}.asc"
 DB_TEMP="${BACKUP_DIR}/.db_${SET_ID}_$$.dump.tmp"
 UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${SET_ID}_$$.tar.gz.tmp"
 DB_GPG_TEMP="${DB_TEMP}.gpg"
 UPLOADS_GPG_TEMP="${UPLOADS_TEMP}.gpg"
+MANIFEST_TEMP="${BACKUP_DIR}/.backup_${SET_ID}_$$.manifest.json.tmp"
+SIGNATURE_TEMP="${MANIFEST_TEMP}.asc"
 RESTORE_COMPLETE=false
 DB_OUTPUT_CREATED=false
 UPLOADS_OUTPUT_CREATED=false
 DB_GPG_OUTPUT_CREATED=false
 UPLOADS_GPG_OUTPUT_CREATED=false
+MANIFEST_OUTPUT_CREATED=false
+SIGNATURE_OUTPUT_CREATED=false
+SIGNED_MANIFEST_PRESENT=false
 
 cleanup_restore_partials() {
-    rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$DB_GPG_TEMP" "$UPLOADS_GPG_TEMP"
+    rm -f -- \
+        "$DB_TEMP" "$UPLOADS_TEMP" "$DB_GPG_TEMP" "$UPLOADS_GPG_TEMP" \
+        "$MANIFEST_TEMP" "$SIGNATURE_TEMP"
     if [ "$RESTORE_COMPLETE" != true ]; then
         if [ "$DB_OUTPUT_CREATED" = true ]; then rm -f -- "$DB_OUTPUT"; fi
         if [ "$UPLOADS_OUTPUT_CREATED" = true ]; then rm -f -- "$UPLOADS_OUTPUT"; fi
         if [ "$DB_GPG_OUTPUT_CREATED" = true ]; then rm -f -- "$DB_GPG_OUTPUT"; fi
         if [ "$UPLOADS_GPG_OUTPUT_CREATED" = true ]; then rm -f -- "$UPLOADS_GPG_OUTPUT"; fi
+        if [ "$MANIFEST_OUTPUT_CREATED" = true ]; then rm -f -- "$MANIFEST_OUTPUT"; fi
+        if [ "$SIGNATURE_OUTPUT_CREATED" = true ]; then rm -f -- "$SIGNATURE_OUTPUT"; fi
     fi
 }
 trap cleanup_restore_partials EXIT
 
-for output_path in "$DB_OUTPUT" "$UPLOADS_OUTPUT" "$DB_GPG_OUTPUT" "$UPLOADS_GPG_OUTPUT"; do
+for output_path in \
+    "$DB_OUTPUT" "$UPLOADS_OUTPUT" "$DB_GPG_OUTPUT" "$UPLOADS_GPG_OUTPUT" \
+    "$MANIFEST_OUTPUT" "$SIGNATURE_OUTPUT"; do
     if [ -e "$output_path" ] || [ -L "$output_path" ]; then
         echo "❌ Refusing to overwrite existing restore artifact: ${output_path##*/}"
         exit 1
@@ -94,8 +108,8 @@ done
 echo "📥 Downloading from Backblaze B2..."
 
 # Encrypted (.gpg) vs explicitly authorized legacy plaintext restore.
-REMOTE_DB_FILES=$(rclone lsf "b2-backup:${B2_BUCKET}/db/" --files-only)
-REMOTE_UPLOADS_FILES=$(rclone lsf "b2-backup:${B2_BUCKET}/uploads/" --files-only)
+REMOTE_DB_FILES=$(rclone lsf "${B2_REMOTE_NAME}:${B2_BUCKET}/db/" --files-only)
+REMOTE_UPLOADS_FILES=$(rclone lsf "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/" --files-only)
 DB_GPG_PRESENT=false
 UPLOADS_GPG_PRESENT=false
 grep -Fxq "db_${SET_ID}.dump.gpg" <<<"$REMOTE_DB_FILES" && DB_GPG_PRESENT=true
@@ -111,9 +125,56 @@ if [ "$DB_GPG_PRESENT" = true ]; then
         echo "❌ gpg is required to restore encrypted off-site backups."
         exit 1
     fi
-    rclone copyto "b2-backup:${B2_BUCKET}/db/db_${SET_ID}.dump.gpg" "$DB_GPG_TEMP" --progress
-    rclone copyto "b2-backup:${B2_BUCKET}/uploads/uploads_${SET_ID}.tar.gz.gpg" "$UPLOADS_GPG_TEMP" --progress
+
+    BACKUP_MANIFEST_LIBRARY="${SCRIPT_DIR}/lib/backup-manifest.sh"
+    if [ -L "$BACKUP_MANIFEST_LIBRARY" ] || [ ! -f "$BACKUP_MANIFEST_LIBRARY" ]; then
+        echo "❌ Signed backup manifest verification library is unavailable."
+        exit 1
+    fi
+    # shellcheck source=lib/backup-manifest.sh
+    source "$BACKUP_MANIFEST_LIBRARY"
+
+    MANIFEST_REMOTE_PATH=$(backup_manifest_remote_path "$SET_ID")
+    SIGNATURE_REMOTE_PATH=$(backup_manifest_signature_remote_path "$SET_ID")
+    if ! REMOTE_MANIFEST_FILES=$(rclone lsf "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/" --files-only); then
+        echo "❌ Cannot enumerate signed backup manifests; refusing a downgrade to unsigned restore."
+        exit 1
+    fi
+    MANIFEST_FILE_NAME="${MANIFEST_REMOTE_PATH#manifests/}"
+    SIGNATURE_FILE_NAME="${SIGNATURE_REMOTE_PATH#manifests/}"
+    MANIFEST_COUNT=$(awk -v expected="$MANIFEST_FILE_NAME" '$0 == expected { count += 1 } END { print count + 0 }' <<< "$REMOTE_MANIFEST_FILES")
+    SIGNATURE_COUNT=$(awk -v expected="$SIGNATURE_FILE_NAME" '$0 == expected { count += 1 } END { print count + 0 }' <<< "$REMOTE_MANIFEST_FILES")
+
+    if [ "$MANIFEST_COUNT" -eq 1 ] && [ "$SIGNATURE_COUNT" -eq 1 ]; then
+        if [ -z "${BACKUP_SIGNING_FINGERPRINT:-}" ]; then
+            echo "❌ BACKUP_SIGNING_FINGERPRINT is required to verify encrypted backup provenance."
+            exit 1
+        fi
+        rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/${MANIFEST_REMOTE_PATH}" "$MANIFEST_TEMP" --progress
+        rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/${SIGNATURE_REMOTE_PATH}" "$SIGNATURE_TEMP" --progress
+        chmod 600 "$MANIFEST_TEMP" "$SIGNATURE_TEMP"
+        SIGNED_MANIFEST_PRESENT=true
+    elif [ "$MANIFEST_COUNT" -ne 0 ] || [ "$SIGNATURE_COUNT" -ne 0 ]; then
+        echo "❌ Signed backup provenance is incomplete or duplicated; refusing mix-and-match restore."
+        exit 1
+    elif [ "${ALLOW_UNSIGNED_ENCRYPTED_RESTORE:-false}" != true ]; then
+        echo "❌ Encrypted backup has no signed manifest; legacy restore requires ALLOW_UNSIGNED_ENCRYPTED_RESTORE=true."
+        exit 1
+    else
+        echo "⚠️  Explicitly restoring a legacy unsigned encrypted backup."
+    fi
+
+    rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/db/db_${SET_ID}.dump.gpg" "$DB_GPG_TEMP" --progress
+    rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/uploads_${SET_ID}.tar.gz.gpg" "$UPLOADS_GPG_TEMP" --progress
     chmod 600 "$DB_GPG_TEMP" "$UPLOADS_GPG_TEMP"
+
+    # Authenticity and exact ciphertext integrity are checked before either
+    # archive is decrypted or any restore artifact is committed.
+    if [ "$SIGNED_MANIFEST_PRESENT" = true ]; then
+        verify_backup_manifest \
+            "$MANIFEST_TEMP" "$SIGNATURE_TEMP" "$BACKUP_SIGNING_FINGERPRINT" \
+            "$SET_ID" "$DB_GPG_TEMP" "$UPLOADS_GPG_TEMP"
+    fi
 
     echo "🔓 Decrypting backups (requires GPG private key)..."
     gpg --batch --yes --output "$DB_TEMP" --decrypt "$DB_GPG_TEMP"
@@ -131,8 +192,8 @@ else
         echo "❌ Off-site plaintext backup set is incomplete or missing."
         exit 1
     fi
-    rclone copyto "b2-backup:${B2_BUCKET}/db/db_${SET_ID}.dump" "$DB_TEMP" --progress
-    rclone copyto "b2-backup:${B2_BUCKET}/uploads/uploads_${SET_ID}.tar.gz" "$UPLOADS_TEMP" --progress
+    rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/db/db_${SET_ID}.dump" "$DB_TEMP" --progress
+    rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/uploads_${SET_ID}.tar.gz" "$UPLOADS_TEMP" --progress
 fi
 
 chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"
@@ -144,7 +205,46 @@ else
     echo "❌ pg_restore or the production Docker stack is required to validate the database archive."
     exit 1
 fi
-tar -tzf "$UPLOADS_TEMP" >/dev/null
+
+validate_uploads_archive_policy() {
+    local archive_path="$1"
+
+    # Listing is intentionally evaluated before any extraction. Only regular
+    # files and directories rooted at app/uploads are accepted. Newline-bearing
+    # or otherwise ambiguous names become invalid extra records and fail closed.
+    if ! tar -tzf "$archive_path" | awk '
+        BEGIN { count = 0 }
+        {
+            entry = $0
+            count += 1
+            if (entry != "app/uploads" && entry != "app/uploads/" && index(entry, "app/uploads/") != 1) exit 1
+            if (entry ~ /^\// || entry ~ /\/\//) exit 1
+            segment_count = split(entry, segments, "/")
+            for (index_value = 1; index_value <= segment_count; index_value += 1) {
+                if (segments[index_value] == ".." || segments[index_value] == ".") exit 1
+            }
+        }
+        END { if (count == 0) exit 1 }
+    '; then
+        echo "❌ Uploads archive contains an unsafe or out-of-scope path."
+        return 1
+    fi
+
+    if ! tar -tvzf "$archive_path" | awk '
+        BEGIN { count = 0 }
+        {
+            count += 1
+            entry_type = substr($1, 1, 1)
+            if (entry_type != "-" && entry_type != "d") exit 1
+        }
+        END { if (count == 0) exit 1 }
+    '; then
+        echo "❌ Uploads archive contains a link or another unsafe entry type."
+        return 1
+    fi
+}
+
+validate_uploads_archive_policy "$UPLOADS_TEMP"
 
 commit_restore_artifact() {
     local source_path="$1"
@@ -161,6 +261,12 @@ if [ "$DB_GPG_PRESENT" = true ]; then
     commit_restore_artifact "$UPLOADS_GPG_TEMP" "$UPLOADS_GPG_OUTPUT"
     UPLOADS_GPG_OUTPUT_CREATED=true
 fi
+if [ "$SIGNED_MANIFEST_PRESENT" = true ]; then
+    commit_restore_artifact "$MANIFEST_TEMP" "$MANIFEST_OUTPUT"
+    MANIFEST_OUTPUT_CREATED=true
+    commit_restore_artifact "$SIGNATURE_TEMP" "$SIGNATURE_OUTPUT"
+    SIGNATURE_OUTPUT_CREATED=true
+fi
 commit_restore_artifact "$DB_TEMP" "$DB_OUTPUT"
 DB_OUTPUT_CREATED=true
 commit_restore_artifact "$UPLOADS_TEMP" "$UPLOADS_OUTPUT"
@@ -170,6 +276,10 @@ RESTORE_COMPLETE=true
 echo "✅ Downloaded:"
 echo "   ${DB_OUTPUT}"
 echo "   ${UPLOADS_OUTPUT}"
+if [ "$SIGNED_MANIFEST_PRESENT" = true ]; then
+    echo "   ${MANIFEST_OUTPUT}"
+    echo "   ${SIGNATURE_OUTPUT}"
+fi
 echo ""
 echo "➡️  To restore: ./scripts/restore.sh db_${SET_ID}.dump"
 echo "   (destination: ${POSTGRES_DB:-neryth} DB, WARNING: overwrites current data)"

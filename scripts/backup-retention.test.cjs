@@ -10,8 +10,7 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const retentionLibrary = path.join(root, 'scripts/lib/backup-retention.sh');
 const b2LifecycleLibrary = path.join(root, 'scripts/lib/b2-lifecycle.sh');
-const remoteRetentionFilter = path.join(root, 'scripts/lib/remote-backup-retention.jq');
-const remoteOrphanFilter = path.join(root, 'scripts/lib/remote-backup-orphans.jq');
+const backupManifestLibrary = path.join(root, 'scripts/lib/backup-manifest.sh');
 const backupScript = path.join(root, 'scripts/backup.sh');
 const restoreOffsiteScript = path.join(root, 'scripts/restore-offsite.sh');
 
@@ -20,6 +19,8 @@ const fileNamesForSet = (setId) => [
   `db_${setId}.dump.gpg`,
   `uploads_${setId}.tar.gz`,
   `uploads_${setId}.tar.gz.gpg`,
+  `backup_${setId}.manifest.json`,
+  `backup_${setId}.manifest.json.asc`,
 ];
 
 const createBackupSet = (directory, setId) => {
@@ -46,8 +47,7 @@ const createBackupHarness = (prefix) => {
   fs.copyFileSync(backupScript, harnessBackupScript);
   fs.copyFileSync(retentionLibrary, path.join(libraryDirectory, 'backup-retention.sh'));
   fs.copyFileSync(b2LifecycleLibrary, path.join(libraryDirectory, 'b2-lifecycle.sh'));
-  fs.copyFileSync(remoteRetentionFilter, path.join(libraryDirectory, 'remote-backup-retention.jq'));
-  fs.copyFileSync(remoteOrphanFilter, path.join(libraryDirectory, 'remote-backup-orphans.jq'));
+  fs.copyFileSync(backupManifestLibrary, path.join(libraryDirectory, 'backup-manifest.sh'));
 
   return { projectDirectory, fakeBinDirectory, harnessBackupScript };
 };
@@ -61,6 +61,43 @@ case " $* " in
   *" pg_dump "*) printf 'database dump\\n' ;;
   *" tar czf - /app/uploads "*) /usr/bin/tar -czf - --files-from /dev/null ;;
   *) exit 24 ;;
+esac
+`);
+};
+
+const installFakeBackupGpg = (fakeBinDirectory, fingerprint = 'A'.repeat(40)) => {
+  writeExecutable(path.join(fakeBinDirectory, 'gpg'), `#!/bin/bash
+set -euo pipefail
+case " $* " in
+  *" --with-colons "*" --list-secret-keys "*)
+    printf 'sec:u:2048:1:0000000000000000:0:0:::::::\\n'
+    printf 'fpr:::::::::${fingerprint}:\\n'
+    ;;
+  *" --list-secret-keys "*|*" --list-keys "*)
+    exit 0
+    ;;
+  *" --encrypt "*)
+    output=''
+    input=''
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -o) output="$2"; shift 2 ;;
+        -r) shift 2 ;;
+        --encrypt) shift ;;
+        --batch|--yes|--trust-model|always) shift ;;
+        *) input="$1"; shift ;;
+      esac
+    done
+    cp "$input" "$output"
+    ;;
+  *" --detach-sign "*)
+    output=''
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = '--output' ]; then output="$2"; shift 2; else shift; fi
+    done
+    printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----' > "$output"
+    ;;
+  *) exit 93 ;;
 esac
 `);
 };
@@ -168,13 +205,16 @@ test('failed uploads-stage creation removes temporary and finalized partial set 
   const harnessBackupScript = path.join(scriptsDirectory, 'backup.sh');
 
   try {
+    const fingerprint = 'A'.repeat(40);
     fs.mkdirSync(libraryDirectory, { recursive: true });
     fs.mkdirSync(fakeBinDirectory, { recursive: true });
     fs.copyFileSync(backupScript, harnessBackupScript);
     fs.copyFileSync(retentionLibrary, path.join(libraryDirectory, 'backup-retention.sh'));
     fs.copyFileSync(b2LifecycleLibrary, path.join(libraryDirectory, 'b2-lifecycle.sh'));
+    fs.copyFileSync(backupManifestLibrary, path.join(libraryDirectory, 'backup-manifest.sh'));
 
     writeExecutable(path.join(fakeBinDirectory, 'flock'), '#!/bin/bash\nexit 0\n');
+    installFakeBackupGpg(fakeBinDirectory, fingerprint);
     writeExecutable(path.join(fakeBinDirectory, 'docker'), `#!/bin/bash
 case " $* " in
   *" pg_restore --list "*) cat >/dev/null ;;
@@ -189,6 +229,8 @@ esac
       env: {
         ...process.env,
         BACKUP_KIND: 'scheduled',
+        BACKUP_GPG_RECIPIENT: fingerprint,
+        BACKUP_SIGNING_FINGERPRINT: fingerprint,
         B2_BUCKET: '',
         PATH: `${fakeBinDirectory}:${process.env.PATH}`,
       },
@@ -200,6 +242,34 @@ esac
     assert.deepEqual(backupFiles, []);
   } finally {
     fs.rmSync(projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('local-only backup rejects missing cryptographic identities before plaintext creation', () => {
+  const harness = createBackupHarness('neryth-backup-local-fail-closed-');
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
+
+  try {
+    installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
+    const result = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BACKUP_GPG_RECIPIENT: '',
+        BACKUP_SIGNING_FINGERPRINT: '',
+        B2_BUCKET: '',
+        PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/);
+    assert.equal(fs.existsSync(dockerMarker), false);
+    const backupFiles = listFiles(path.join(harness.projectDirectory, 'backups'))
+      .filter((fileName) => fileName !== '.backup.lock');
+    assert.deepEqual(backupFiles, []);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
   }
 });
 
@@ -236,22 +306,23 @@ test('backup entrypoint rejects unknown kinds and invalid bounded settings befor
     assert.equal(invalidMaximum.status, 2);
     assert.match(invalidMaximum.stderr, /BACKUP_SCHEDULED_MAX_SETS must be a positive integer/);
 
-    const unsafeOrphanGrace = spawnSync('bash', [harness.harnessBackupScript], {
+    const unsafeHiddenGrace = spawnSync('bash', [harness.harnessBackupScript], {
       encoding: 'utf8',
       env: {
         ...process.env,
+        B2_BUCKET: 'configured-private-bucket',
         B2_REMOTE_RETAIN_DAYS: '90',
-        B2_ORPHAN_GRACE_DAYS: '1',
+        B2_HIDDEN_VERSION_GRACE_DAYS: '1',
       },
     });
-    assert.equal(unsafeOrphanGrace.status, 2);
-    assert.match(unsafeOrphanGrace.stdout, /B2_ORPHAN_GRACE_DAYS must be at least 7/);
+    assert.equal(unsafeHiddenGrace.status, 2);
+    assert.match(unsafeHiddenGrace.stdout, /B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7/);
   } finally {
     fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
   }
 });
 
-test('configured off-site backup keeps a fresh local set but refuses a plaintext upload without a GPG recipient', () => {
+test('configured off-site backup rejects missing encryption identity before plaintext creation', () => {
   const harness = createBackupHarness('neryth-backup-offsite-fail-closed-');
   const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
   const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
@@ -271,14 +342,12 @@ test('configured off-site backup keeps a fresh local set but refuses a plaintext
     });
 
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
-    assert.match(result.stdout, /refusing plaintext off-site backup/);
-    assert.equal(fs.existsSync(dockerMarker), true);
+    assert.match(result.stdout, /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/);
+    assert.equal(fs.existsSync(dockerMarker), false);
     assert.equal(fs.existsSync(rcloneMarker), false);
     const backupFiles = listFiles(path.join(harness.projectDirectory, 'backups'))
       .filter((fileName) => fileName !== '.backup.lock');
-    assert.equal(backupFiles.length, 2);
-    assert.equal(backupFiles.some((fileName) => /^db_scheduled_[0-9]{8}_[0-9]{6}\.dump$/.test(fileName)), true);
-    assert.equal(backupFiles.some((fileName) => /^uploads_scheduled_[0-9]{8}_[0-9]{6}\.tar\.gz$/.test(fileName)), true);
+    assert.deepEqual(backupFiles, []);
   } finally {
     fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
   }
@@ -310,70 +379,73 @@ test('configured off-site backup rejects mutable or abbreviated GPG recipient id
   }
 });
 
-test('remote retention selects only complete safe pairs whose set timestamps are old enough', () => {
-  const cutoff = Math.floor(Date.parse('2026-07-10T00:00:00Z') / 1000);
-  const inventory = [
-    'db/db_scheduled_20260701_010101.dump.gpg',
-    'uploads/uploads_scheduled_20260701_010101.tar.gz.gpg',
-    'db/db_predeploy_20260702_020202.dump',
-    'uploads/uploads_predeploy_20260702_020202.tar.gz',
-    'db/db_scheduled_20260703_030303.dump.gpg',
-    'db/db_scheduled_20260704_040404.dump',
-    'uploads/uploads_scheduled_20260704_040404.tar.gz.gpg',
-    'db/db_scheduled_20260712_050505.dump.gpg',
-    'uploads/uploads_scheduled_20260712_050505.tar.gz.gpg',
-    'db/db_scheduled_20260701_010101.dump.gpg/../../unrelated',
-    'unrelated/pre-v76_critical.dump',
-  ].join('\n');
+test('provider policy failure keeps one encrypted signed local set and still applies bounded retention', () => {
+  const harness = createBackupHarness('neryth-backup-provider-failure-');
+  const backupDirectory = path.join(harness.projectDirectory, 'backups');
+  const fingerprint = 'A'.repeat(40);
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
 
-  const result = execFileSync(
-    'jq',
-    ['-Rrs', '--argjson', 'cutoff', String(cutoff), '-f', remoteRetentionFilter],
-    { encoding: 'utf8', input: `${inventory}\n` },
-  ).trim().split('\n');
+  try {
+    fs.mkdirSync(backupDirectory, { recursive: true });
+    for (const oldSetId of ['scheduled_20260101_010101', 'scheduled_20260102_010101']) {
+      for (const fileName of [
+        `db_${oldSetId}.dump.gpg`,
+        `uploads_${oldSetId}.tar.gz.gpg`,
+        `backup_${oldSetId}.manifest.json`,
+        `backup_${oldSetId}.manifest.json.asc`,
+      ]) {
+        fs.writeFileSync(path.join(backupDirectory, fileName), `${oldSetId}\n`, { mode: 0o600 });
+      }
+    }
 
-  assert.deepEqual(result, [
-    'db/db_predeploy_20260702_020202.dump',
-    'db/db_scheduled_20260701_010101.dump.gpg',
-    'uploads/uploads_predeploy_20260702_020202.tar.gz',
-    'uploads/uploads_scheduled_20260701_010101.tar.gz.gpg',
-  ]);
+    installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
+    installFakeBackupGpg(harness.fakeBinDirectory, fingerprint);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'rclone'), `#!/bin/bash
+if [ "$1" = config ] && [ "$2" = show ]; then
+  printf '[b2-backup]\\ntype = s3\\nprovider = Other\\n'
+  exit 0
+fi
+exit 94
+`);
+
+    const result = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BACKUP_GPG_RECIPIENT: fingerprint,
+        BACKUP_SIGNING_FINGERPRINT: fingerprint,
+        BACKUP_SCHEDULED_MAX_SETS: '1',
+        B2_BUCKET: 'configured-private-bucket',
+        PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /Off-site upload refused: immutable provider policy is not verified/);
+    assert.equal(fs.existsSync(dockerMarker), true);
+    const files = listFiles(backupDirectory).filter((fileName) => !fileName.startsWith('.'));
+    assert.equal(files.filter((fileName) => /^db_scheduled_.*\.dump\.gpg$/.test(fileName)).length, 1);
+    assert.equal(files.filter((fileName) => /^uploads_scheduled_.*\.tar\.gz\.gpg$/.test(fileName)).length, 1);
+    assert.equal(files.filter((fileName) => /^backup_scheduled_.*\.manifest\.json$/.test(fileName)).length, 1);
+    assert.equal(files.filter((fileName) => /^backup_scheduled_.*\.manifest\.json\.asc$/.test(fileName)).length, 1);
+    assert.equal(files.some((fileName) => /\.dump$|\.tar\.gz$/.test(fileName)), false);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
 });
 
-test('remote orphan cleanup selects only old safe-ID objects without an exact counterpart', () => {
-  const cutoff = Math.floor(Date.parse('2026-07-10T00:00:00Z') / 1000);
-  const inventory = [
-    'db/db_scheduled_20260701_010101.dump.gpg',
-    'uploads/uploads_predeploy_20260702_020202.tar.gz',
-    'db/db_scheduled_20260703_030303.dump',
-    'uploads/uploads_scheduled_20260703_030303.tar.gz',
-    'db/db_scheduled_20260712_040404.dump.gpg',
-    'unrelated/db_scheduled_20260701_010101.dump.gpg',
-    'db/db_unsafe.dump',
-  ].join('\n');
-
-  const result = execFileSync(
-    'jq',
-    ['-Rrs', '--argjson', 'cutoff', String(cutoff), '-f', remoteOrphanFilter],
-    { encoding: 'utf8', input: `${inventory}\n` },
-  ).trim().split('\n');
-
-  assert.deepEqual(result, [
-    'db/db_scheduled_20260701_010101.dump.gpg',
-    'uploads/uploads_predeploy_20260702_020202.tar.gz',
-  ]);
-});
-
-test('B2 lifecycle verification reads the live policy without exposing credentials', () => {
+test('B2 immutable policy verification rejects destructive or mutable provider drift', () => {
   const fixtureDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-b2-lifecycle-'));
   const fakeBinDirectory = path.join(fixtureDirectory, 'fake-bin');
+  const configFile = path.join(fixtureDirectory, 'rclone.conf');
+  const authorizationFile = path.join(fixtureDirectory, 'authorization.json');
   const responseFile = path.join(fixtureDirectory, 'bucket-response.json');
 
   try {
     fs.mkdirSync(fakeBinDirectory, { recursive: true });
     writeExecutable(path.join(fakeBinDirectory, 'rclone'), `#!/bin/bash
 if [ "$1" = config ] && [ "$2" = show ]; then
-  printf '[b2-backup]\\naccess_key_id = dummy-key-id\\nsecret_access_key = dummy-application-key\\n'
+  cat "$B2_RCLONE_CONFIG_FILE"
   exit 0
 fi
 exit 41
@@ -390,7 +462,7 @@ while [ "$#" -gt 0 ]; do
 done
 case "$url" in
   */b2_authorize_account)
-    printf '%s' '{"accountId":"dummy-account","authorizationToken":"dummy-token","apiInfo":{"storageApi":{"apiUrl":"https://api001.backblazeb2.com"}}}' > "$output"
+    cp "$B2_AUTHORIZATION_FILE" "$output"
     ;;
   */b2_list_buckets)
     cp "$B2_RESPONSE_FILE" "$output"
@@ -400,18 +472,72 @@ esac
 printf '200'
 `);
 
-    const runVerification = (lifecycleRules) => {
-      fs.writeFileSync(responseFile, JSON.stringify({
-        buckets: [{ bucketName: 'configured-private-bucket', lifecycleRules }],
-      }));
+    const validConfig = [
+      '[b2-backup]',
+      'type = b2',
+      'account = dummy-key-id',
+      'key = dummy-application-key',
+      'hard_delete = false',
+      '',
+    ].join('\n');
+    const validAuthorization = {
+      accountId: 'dummy-account',
+      authorizationToken: 'dummy-token',
+      apiInfo: {
+        storageApi: {
+          apiUrl: 'https://api001.backblazeb2.com',
+          allowed: {
+            buckets: [{ id: 'bucket-id', name: 'configured-private-bucket' }],
+            capabilities: [
+              'listBuckets', 'listFiles', 'readFiles', 'writeFiles',
+              'readBucketRetentions', 'readBucketEncryption',
+            ],
+            namePrefix: null,
+          },
+        },
+      },
+    };
+    const validBucket = {
+      bucketName: 'configured-private-bucket',
+      bucketType: 'allPrivate',
+      defaultServerSideEncryption: {
+        isClientAuthorizedToRead: true,
+        value: { mode: 'SSE-B2', algorithm: 'AES256' },
+      },
+      fileLockConfiguration: {
+        isClientAuthorizedToRead: true,
+        value: {
+          isFileLockEnabled: true,
+          defaultRetention: { mode: 'governance', period: { duration: 90, unit: 'days' } },
+        },
+      },
+      lifecycleRules: ['db/', 'uploads/', 'manifests/'].map((fileNamePrefix) => ({
+        fileNamePrefix,
+        daysFromUploadingToHiding: 90,
+        daysFromHidingToDeleting: 30,
+      })),
+    };
+
+    const runVerification = ({
+      config = validConfig,
+      authorization = validAuthorization,
+      bucket = validBucket,
+      extraEnvironment = {},
+    } = {}) => {
+      fs.writeFileSync(configFile, config);
+      fs.writeFileSync(authorizationFile, JSON.stringify(authorization));
+      fs.writeFileSync(responseFile, JSON.stringify({ buckets: [bucket] }));
       return spawnSync(
         'bash',
-        ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; verify_b2_hidden_version_lifecycle b2-backup configured-private-bucket 30'],
+        ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; verify_b2_immutable_backup_policy b2-backup configured-private-bucket 90 30'],
         {
           encoding: 'utf8',
           env: {
             ...process.env,
+            ...extraEnvironment,
             B2_LIFECYCLE_LIBRARY: b2LifecycleLibrary,
+            B2_RCLONE_CONFIG_FILE: configFile,
+            B2_AUTHORIZATION_FILE: authorizationFile,
             B2_RESPONSE_FILE: responseFile,
             PATH: `${fakeBinDirectory}:${process.env.PATH}`,
           },
@@ -419,51 +545,47 @@ printf '200'
       );
     };
 
-    const valid = runVerification([
-      { fileNamePrefix: 'db/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'uploads/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-    ]);
+    const valid = runVerification();
     assert.equal(valid.status, 0, `${valid.stdout}\n${valid.stderr}`);
-    assert.match(valid.stdout, /lifecycle verified/);
+    assert.match(valid.stdout, /Immutable B2 backup policy verified/);
     assert.doesNotMatch(`${valid.stdout}${valid.stderr}`, /dummy-(application-key|token)/);
 
-    const missing = runVerification([]);
-    assert.equal(missing.status, 1, `${missing.stdout}\n${missing.stderr}`);
-    assert.match(missing.stdout, /remote deletion skipped/);
+    const destructiveBackend = runVerification({ config: validConfig.replace('hard_delete = false', 'hard_delete = true') });
+    assert.equal(destructiveBackend.status, 1);
+    assert.match(destructiveBackend.stdout, /hard_delete=false/);
 
-    const shorterOverlap = runVerification([
-      { fileNamePrefix: '', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 7 },
-      { fileNamePrefix: 'db/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'uploads/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-    ]);
-    assert.equal(shorterOverlap.status, 1, `${shorterOverlap.stdout}\n${shorterOverlap.stderr}`);
+    const wrongBackend = runVerification({ config: validConfig.replace('type = b2', 'type = s3') });
+    assert.equal(wrongBackend.status, 1);
 
-    const automaticHidingOverlap = runVerification([
-      { fileNamePrefix: '', daysFromUploadingToHiding: 7, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'db/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'uploads/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-    ]);
-    assert.equal(automaticHidingOverlap.status, 1, `${automaticHidingOverlap.stdout}\n${automaticHidingOverlap.stderr}`);
+    const broadKey = structuredClone(validAuthorization);
+    broadKey.apiInfo.storageApi.allowed.capabilities.push('deleteFiles');
+    const broadKeyResult = runVerification({ authorization: broadKey });
+    assert.equal(broadKeyResult.status, 1);
+    assert.match(broadKeyResult.stdout, /least privilege/);
 
-    const nestedShorterOverlap = runVerification([
-      { fileNamePrefix: 'db/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'db/db_scheduled_', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 7 },
-      { fileNamePrefix: 'uploads/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-    ]);
-    assert.equal(nestedShorterOverlap.status, 1, `${nestedShorterOverlap.stdout}\n${nestedShorterOverlap.stderr}`);
+    for (const unexpectedCapability of ['writeKeys', 'deleteKeys', 'writeFileRetentions', 'writeFileLegalHolds']) {
+      const overprivilegedKey = structuredClone(validAuthorization);
+      overprivilegedKey.apiInfo.storageApi.allowed.capabilities.push(unexpectedCapability);
+      const overprivilegedResult = runVerification({ authorization: overprivilegedKey });
+      assert.equal(overprivilegedResult.status, 1, unexpectedCapability);
+      assert.match(overprivilegedResult.stdout, /least privilege/);
+    }
 
-    const nestedAutomaticHiding = runVerification([
-      { fileNamePrefix: 'db/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'uploads/', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'uploads/uploads_predeploy_', daysFromUploadingToHiding: 1, daysFromHidingToDeleting: 30 },
-    ]);
-    assert.equal(nestedAutomaticHiding.status, 1, `${nestedAutomaticHiding.stdout}\n${nestedAutomaticHiding.stderr}`);
+    const duplicateCapability = structuredClone(validAuthorization);
+    duplicateCapability.apiInfo.storageApi.allowed.capabilities.push('writeFiles');
+    assert.equal(runVerification({ authorization: duplicateCapability }).status, 1);
 
-    const narrowOnlyCoverage = runVerification([
-      { fileNamePrefix: 'db/db_scheduled_', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-      { fileNamePrefix: 'uploads/uploads_scheduled_', daysFromUploadingToHiding: null, daysFromHidingToDeleting: 30 },
-    ]);
-    assert.equal(narrowOnlyCoverage.status, 1, `${narrowOnlyCoverage.stdout}\n${narrowOnlyCoverage.stderr}`);
+    const unlockedBucket = structuredClone(validBucket);
+    unlockedBucket.fileLockConfiguration.value.isFileLockEnabled = false;
+    assert.equal(runVerification({ bucket: unlockedBucket }).status, 1);
+
+    const shortLifecycle = structuredClone(validBucket);
+    shortLifecycle.lifecycleRules[0].daysFromUploadingToHiding = 7;
+    assert.equal(runVerification({ bucket: shortLifecycle }).status, 1);
+
+    const hardDeleteOverride = runVerification({ extraEnvironment: { RCLONE_B2_HARD_DELETE: 'true' } });
+    assert.equal(hardDeleteOverride.status, 1);
+    assert.match(hardDeleteOverride.stdout, /environment override/);
   } finally {
     fs.rmSync(fixtureDirectory, { force: true, recursive: true });
   }
@@ -508,8 +630,9 @@ test('off-site restore requires plaintext opt-in and commits validated artifacts
     fs.mkdirSync(fixtureDirectory, { recursive: true });
     fs.copyFileSync(restoreOffsiteScript, harnessRestoreScript);
     fs.writeFileSync(fixtureDatabase, 'validated database fixture\n', { mode: 0o600 });
-    fs.writeFileSync(path.join(fixtureDirectory, 'upload.txt'), 'validated upload fixture\n');
-    execFileSync('tar', ['-czf', fixtureUploads, '-C', fixtureDirectory, 'upload.txt']);
+    fs.mkdirSync(path.join(fixtureDirectory, 'app/uploads'), { recursive: true });
+    fs.writeFileSync(path.join(fixtureDirectory, 'app/uploads/upload.txt'), 'validated upload fixture\n');
+    execFileSync('tar', ['-czf', fixtureUploads, '-C', fixtureDirectory, 'app/uploads']);
 
     writeExecutable(path.join(fakeBinDirectory, 'flock'), '#!/bin/bash\nexit 0\n');
     writeExecutable(path.join(fakeBinDirectory, 'pg_restore'), '#!/bin/bash\nexit 0\n');
