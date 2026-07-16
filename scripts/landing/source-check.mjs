@@ -2,7 +2,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertAuditableSourcePath, isSourceTextArtifact } from './artifact-policy.mjs';
-import { auditReleaseText } from './release-check.mjs';
+import { auditSourceText } from './release-check.mjs';
 
 const landingRoot = path.dirname(fileURLToPath(import.meta.url));
 const forbiddenSourceName = /(?:^|\/)(?:private[._-]?(?:media|legal)|masters?|prompts?|provenance)(?:\/|[._-]|$)/i;
@@ -38,7 +38,7 @@ export async function checkLandingSources(inputs = sourceInputs) {
     if (forbiddenSourceName.test(file.relative)) throw new Error(`Landing source audit rejects private material: ${file.relative}`);
     assertAuditableSourcePath(file.relative);
     if (!isSourceTextArtifact(file.relative)) continue;
-    auditReleaseText(await readFile(file.absolute, 'utf8'), file.relative, { publicCopy: false });
+    auditSourceText(await readFile(file.absolute, 'utf8'), file.relative);
     audited += 1;
   }
   return Object.freeze({ checked: files.length, audited });
