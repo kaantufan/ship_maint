@@ -9,6 +9,7 @@ const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
         },
         supportMessage: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         adminUser: { findFirst: vi.fn().mockResolvedValue(null) },
+        adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
     };
     const mockTenantDb = {
         supportMessage: {
@@ -58,6 +59,7 @@ describe('admin support authorization and tenant writes', () => {
             { id: 'message-1' },
             { id: 'thread-1' },
             { id: 'notification-1' },
+            { id: 'audit-1' },
         ]);
     });
 
@@ -139,8 +141,100 @@ describe('admin support authorization and tenant writes', () => {
         expect(mockTenantDb.notification.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
         }));
+        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith({
+            data: {
+                adminUserId: 'admin-1',
+                action: 'ADMIN_SUPPORT_REPLY',
+                targetCompanyId: 'company-1',
+                targetUserId: 'user-1',
+                description: 'Platform admin replied to support thread thread-1',
+                metadata: { threadId: 'thread-1' },
+            },
+        });
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(201);
+    });
+
+    it('fails closed when the reply and its audit record cannot commit atomically', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1',
+            companyId: 'company-1',
+            createdByUserId: 'user-1',
+            status: 'OPEN',
+        });
+        mockTenantDb.$transaction.mockRejectedValueOnce(new Error('audit unavailable'));
+        const handler = getHandler('post', '/threads/:id/reply');
+        const req = createMockReq({
+            adminUser: admin(),
+            params: { id: 'thread-1' },
+            body: { body: 'Do not log this private message.', token: 'do-not-log-this-token' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error.code).toBe('SUPPORT_AUDIT_UNAVAILABLE');
+        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.not.objectContaining({ body: expect.anything() }),
+        }));
+        expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain('Do not log this private message.');
+        expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain('do-not-log-this-token');
+        expect(res.body).not.toEqual(expect.objectContaining({ data: expect.anything() }));
+    });
+
+    it('updates a thread and writes its actor, tenant, and target in the same transaction', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1',
+            companyId: 'company-1',
+            createdByUserId: 'user-1',
+        });
+        const handler = getHandler('patch', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin('PLATFORM_ADMIN'),
+            params: { id: 'thread-1' },
+            body: { status: 'CLOSED' },
+        });
+        const res = createMockRes();
+        (res as any).send = vi.fn(() => res);
+
+        await handler(req, res);
+
+        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith({
+            data: {
+                adminUserId: 'admin-1',
+                action: 'ADMIN_SUPPORT_THREAD_UPDATE',
+                targetCompanyId: 'company-1',
+                targetUserId: 'user-1',
+                description: 'Platform admin updated support thread thread-1',
+                metadata: { changedFields: ['status'], threadId: 'thread-1' },
+            },
+        });
+        expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(204);
+    });
+
+    it('fails closed when a thread update and its audit record cannot commit atomically', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1',
+            companyId: 'company-1',
+            createdByUserId: 'user-1',
+        });
+        mockTenantDb.$transaction.mockRejectedValueOnce(new Error('audit unavailable'));
+        const handler = getHandler('patch', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin('PLATFORM_ADMIN'),
+            params: { id: 'thread-1' },
+            body: { status: 'CLOSED' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error.code).toBe('SUPPORT_AUDIT_UNAVAILABLE');
+        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledOnce();
+        expect(res.body).not.toEqual(expect.objectContaining({ data: expect.anything() }));
     });
 
     it('does not let PLATFORM_SUPPORT change thread assignment', async () => {
@@ -158,5 +252,6 @@ describe('admin support authorization and tenant writes', () => {
         expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
         expect(mockPrisma.supportThread.findFirst).not.toHaveBeenCalled();
         expect(mockGetTenantPrisma).not.toHaveBeenCalled();
+        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
     });
 });

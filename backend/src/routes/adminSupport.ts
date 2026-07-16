@@ -109,31 +109,47 @@ router.post(
         }
 
         const db = getTenantPrisma(thread.companyId);
-        const [message] = await db.$transaction([
-            db.supportMessage.create({
-                data: {
-                    threadId: thread.id,
-                    companyId: thread.companyId,
-                    senderAdminId: req.adminUser!.id,
-                    body: String(req.body.body).trim(),
-                },
-            }),
-            db.supportThread.update({
-                where: { id: thread.id },
-                data: { status: SupportThreadStatus.WAITING_FOR_USER, lastMessageAt: new Date() },
-            }),
-            db.notification.create({
-                data: {
-                    userId: thread.createdByUserId,
-                    companyId: thread.companyId,
-                    type: NotificationType.SYSTEM_ALERT,
-                    title: 'Support reply',
-                    message: 'An admin replied to your support message.',
-                    metadata: { source: 'SUPPORT_THREAD', threadId: thread.id },
-                },
-            }),
-        ]);
-        res.status(201).json({ data: message });
+        try {
+            const [message] = await db.$transaction([
+                db.supportMessage.create({
+                    data: {
+                        threadId: thread.id,
+                        companyId: thread.companyId,
+                        senderAdminId: req.adminUser!.id,
+                        body: String(req.body.body).trim(),
+                    },
+                }),
+                db.supportThread.update({
+                    where: { id: thread.id },
+                    data: { status: SupportThreadStatus.WAITING_FOR_USER, lastMessageAt: new Date() },
+                }),
+                db.notification.create({
+                    data: {
+                        userId: thread.createdByUserId,
+                        companyId: thread.companyId,
+                        type: NotificationType.SYSTEM_ALERT,
+                        title: 'Support reply',
+                        message: 'An admin replied to your support message.',
+                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id },
+                    },
+                }),
+                prisma.adminAuditLog.create({
+                    data: {
+                        adminUserId: req.adminUser!.id,
+                        action: 'ADMIN_SUPPORT_REPLY',
+                        targetCompanyId: thread.companyId,
+                        targetUserId: thread.createdByUserId,
+                        description: `Platform admin replied to support thread ${thread.id}`,
+                        metadata: { threadId: thread.id },
+                    },
+                }),
+            ]);
+            res.status(201).json({ data: message });
+        } catch {
+            // Privileged support mutations are not allowed to commit without
+            // their platform audit record. Prisma rolls this transaction back.
+            res.status(503).json({ error: { code: 'SUPPORT_AUDIT_UNAVAILABLE', message: 'Support reply was not committed.' } });
+        }
     },
 );
 
@@ -160,7 +176,7 @@ router.patch(
 
         const thread = await prisma.supportThread.findFirst({
             where: visibleThreadWhere(req, { id: req.params.id }),
-            select: { id: true, companyId: true },
+            select: { id: true, companyId: true, createdByUserId: true },
         });
         if (!thread) {
             res.status(404).json({ error: { code: 'SUPPORT_THREAD_NOT_FOUND', message: 'Support thread not found.' } });
@@ -179,14 +195,37 @@ router.patch(
         }
 
         const db = getTenantPrisma(thread.companyId);
-        await db.supportThread.update({
-            where: { id: thread.id },
-            data: {
-                ...(hasStatusChange ? { status: req.body.status as SupportThreadStatus } : {}),
-                ...(hasAssignmentChange ? { assignedAdminId: req.body.assignedAdminId } : {}),
-            },
-        });
-        res.status(204).send();
+        try {
+            await db.$transaction([
+                db.supportThread.update({
+                    where: { id: thread.id },
+                    data: {
+                        ...(hasStatusChange ? { status: req.body.status as SupportThreadStatus } : {}),
+                        ...(hasAssignmentChange ? { assignedAdminId: req.body.assignedAdminId } : {}),
+                    },
+                }),
+                prisma.adminAuditLog.create({
+                    data: {
+                        adminUserId: req.adminUser!.id,
+                        action: 'ADMIN_SUPPORT_THREAD_UPDATE',
+                        targetCompanyId: thread.companyId,
+                        targetUserId: thread.createdByUserId,
+                        description: `Platform admin updated support thread ${thread.id}`,
+                        metadata: {
+                            changedFields: [
+                                ...(hasStatusChange ? ['status'] : []),
+                                ...(hasAssignmentChange ? ['assignedAdminId'] : []),
+                            ],
+                            threadId: thread.id,
+                        },
+                    },
+                }),
+            ]);
+            res.status(204).send();
+        } catch {
+            // Keep the state change and its audit evidence atomic.
+            res.status(503).json({ error: { code: 'SUPPORT_AUDIT_UNAVAILABLE', message: 'Support thread update was not committed.' } });
+        }
     },
 );
 
