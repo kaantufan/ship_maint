@@ -195,6 +195,38 @@ requireMatch(
   'B2 lifecycle verification must keep application credentials and authorization tokens out of process argv',
 );
 
+const existingCiphertextRetention = read('scripts/lock-existing-b2-ciphertext.sh');
+const retentionEvidenceIndex = existingCiphertextRetention.indexOf('EVIDENCE_STAGING_PATH="$(mktemp');
+const retentionCredentialIndex = existingCiphertextRetention.indexOf('load_credentials\n');
+requireMatch(
+  existingCiphertextRetention.includes('B2_RETENTION_CUTOVER_APPROVED:-false') &&
+    existingCiphertextRetention.includes('Apply mode requires a durable owner-only --evidence destination.') &&
+    retentionEvidenceIndex >= 0 &&
+    retentionCredentialIndex >= 0 &&
+    retentionEvidenceIndex < retentionCredentialIndex &&
+    existingCiphertextRetention.includes('chmod 600 "$EVIDENCE_STAGING_PATH"') &&
+    existingCiphertextRetention.includes('ln -- "$EVIDENCE_STAGING_PATH" "$EVIDENCE_PATH"'),
+  'Existing ciphertext retention apply must require separate approval and reserve durable owner-only evidence before credentials',
+);
+requireMatch(
+  existingCiphertextRetention.includes('b2_list_file_versions') &&
+    existingCiphertextRetention.includes('api_post b2_update_file_retention') &&
+    existingCiphertextRetention.includes('readFileRetentions') &&
+    existingCiphertextRetention.includes('writeFileRetentions') &&
+    !existingCiphertextRetention.includes('b2_delete_file_version') &&
+    !existingCiphertextRetention.includes('b2_hide_file') &&
+    !existingCiphertextRetention.includes('b2_copy_file') &&
+    !existingCiphertextRetention.includes('b2_upload_file') &&
+    !existingCiphertextRetention.includes('bypassGovernance'),
+  'Existing ciphertext retention must expose only exact version inventory and non-bypass retention updates',
+);
+requireMatch(
+  (existingCiphertextRetention.match(/curl -q /g) || []).length === 2 &&
+    existingCiphertextRetention.includes('handle_signal SIGTERM 143') &&
+    existingCiphertextRetention.includes('mutationMayHaveOccurred'),
+  'Existing ciphertext retention must ignore curlrc and preserve partial-mutation evidence on handled signals',
+);
+
 const backupManifest = read('scripts/lib/backup-manifest.sh');
 requireMatch(
   backupManifest.includes('\\"version\\":1') &&
