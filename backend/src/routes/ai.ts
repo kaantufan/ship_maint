@@ -47,6 +47,17 @@ const aiRateLimitDaily = rateLimit({
   legacyHeaders: false,
   validate: false});
 
+// Status polling is cheaper than chat but still reaches the provider when the
+// short service cache expires. Keep it user-scoped and bounded independently.
+const aiStatusRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 12,
+  keyGenerator: aiUserKey,
+  message: { error: { code: 'AI_STATUS_LIMIT', message: 'Too many AI status checks. Please try again shortly.' } },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false});
+
 // --- POST /chat ---
 
 const VALID_CHATBOT_TYPES = ['HELP', 'MANUAL', 'MAINTENANCE'] as const;
@@ -171,12 +182,24 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
     res.write(': ping\n\n');
   }, 15000);
 
+  const abortController = new AbortController();
+  let streamCompleted = false;
+  let cleanedUp = false;
   const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     clearInterval(heartbeat);
-    try { res.end(); } catch { /* connection already closed */ }
+    res.off('close', handleConnectionClose);
+    if (!res.writableEnded) {
+      try { res.end(); } catch { /* connection already closed */ }
+    }
+  };
+  const handleConnectionClose = () => {
+    if (!streamCompleted) abortController.abort();
+    cleanup();
   };
 
-  req.on('close', cleanup);
+  res.on('close', handleConnectionClose);
 
   try {
     for await (const chunk of streamChatSvc(
@@ -184,16 +207,30 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
       chatbotType,
       req.user!.companyId,
       req.user!.id,
-      { facilityId, conversationId, quotaReservation: quotaReservation ?? undefined }
+      {
+        facilityId,
+        conversationId,
+        quotaReservation: quotaReservation ?? undefined,
+        abortSignal: abortController.signal,
+      }
     )) {
+      if (abortController.signal.aborted) break;
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       if (chunk.done) break;
     }
-    res.write('event: end\ndata: {}\n\n');
-  } catch (error) {
-    logger.error('AI stream failed', { error: error instanceof Error ? error.message : String(error) });
-    res.write(`event: error\ndata: ${JSON.stringify({ message: 'Stream failed' })}\n\n`);
+    if (!abortController.signal.aborted) {
+      res.write('event: end\ndata: {}\n\n');
+    }
+  } catch {
+    if (!abortController.signal.aborted) {
+      logger.error('AI stream failed', {
+        companyId: req.user!.companyId,
+        event: 'AI_CHAT_STREAM_ROUTE_FAILED',
+      });
+      res.write(`event: error\ndata: ${JSON.stringify({ message: 'Stream failed' })}\n\n`);
+    }
   } finally {
+    streamCompleted = true;
     cleanup();
   }
 });
@@ -333,7 +370,7 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
 });
 
 // --- GET /status — provider-aware health check ---
-router.get('/status', authenticate, async (_req: Request, res: Response) => {
+router.get('/status', authenticate, aiStatusRateLimit, async (_req: Request, res: Response) => {
   try {
     const health = await checkChatHealth();
     res.json({
@@ -342,11 +379,11 @@ router.get('/status', authenticate, async (_req: Request, res: Response) => {
         available: health.healthy,
         provider: health.provider,
         models: {
-          embedding: process.env.OPENAI_EMBEDDING_MODEL || process.env.OLLAMA_EMBEDDING_MODEL || 'text-embedding-3-small',
+          embedding: health.embeddingModel,
           chat: health.chatModel},
         error: health.error}});
-  } catch (error) {
-    logger.error('AI status check failed', { error });
+  } catch {
+    logger.error('AI status check failed', { event: 'AI_STATUS_CHECK_FAILED' });
     res.status(500).json({
       error: { code: 'STATUS_ERROR', message: 'Failed to check AI status' }});
   }

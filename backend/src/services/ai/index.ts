@@ -20,6 +20,7 @@ export {
     createChatModel,
     createEmbeddingModel,
     withRateLimit,
+    withRateLimitAsyncIterable,
     getRateLimitStatus,
     checkProviderHealth,
     AIProviderError,

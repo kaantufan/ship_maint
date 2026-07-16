@@ -13,6 +13,10 @@ const CHAT_MODEL = process.env.OLLAMA_CHAT_MODEL || 'llama3.3:8b';
 
 const MOCK_EMBEDDING_SIZE = 1024;
 
+function estimateTokensFromCharacters(characterCount: number): number {
+  return Math.max(1, Math.ceil(characterCount / 4));
+}
+
 export async function generateEmbedding(text: string): Promise<number[]> {
   return withRateLimit(async () => {
     try {
@@ -36,7 +40,7 @@ export async function generateEmbedding(text: string): Promise<number[]> {
       logger.warn('Ollama embedding request failed; returning a zero vector');
       return new Array(MOCK_EMBEDDING_SIZE).fill(0);
     }
-  });
+  }, estimateTokensFromCharacters(text.length));
 }
 
 // --- Chat completion ---
@@ -45,6 +49,11 @@ export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
   systemPrompt?: string
 ): Promise<{ content: string; totalTokens: number }> {
+  const estimatedTokens = estimateTokensFromCharacters(
+    (systemPrompt?.length ?? 0) +
+    messages.reduce((total, message) => total + message.content.length, 0)
+  );
+
   return withRateLimit(async () => {
     try {
       const boundaryPolicy = resolveProviderDataBoundaryPolicy('ollama', 'chat', {
@@ -98,7 +107,7 @@ export async function chatCompletion(
         totalTokens: 0,
       };
     }
-  });
+  }, estimatedTokens);
 }
 
 // --- Health check ---

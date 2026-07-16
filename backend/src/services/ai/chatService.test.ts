@@ -10,6 +10,7 @@ const {
     mockLogger,
     mockGetModelInfo,
     mockAIConfig,
+    mockLogAiCost,
 } = vi.hoisted(() => {
     const mockPrisma = {
         aiUsageQuota: {
@@ -33,9 +34,16 @@ const {
         createChatModel: vi.fn(),
         getSystemPrompt: vi.fn().mockReturnValue('System prompt here'),
         withRateLimit: vi.fn((fn: () => any) => fn()),
+        withRateLimitAsyncIterable: vi.fn(async function* (
+            createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>
+        ) {
+            const iterable = await createIterable();
+            for await (const item of iterable) yield item;
+        }),
         checkProviderHealth: vi.fn().mockResolvedValue({
             healthy: true,
             provider: 'openai',
+            embeddingModel: 'text-embedding-3-small',
             chatModel: 'gpt-4o-mini',
         }),
         AIProviderError: class AIProviderError extends Error {
@@ -96,6 +104,7 @@ const {
         embeddings: { dimensions: 1536, chunkSize: 1000, chunkOverlap: 200, batchSize: 100 },
         rateLimit: { maxConcurrent: 3, maxRequestsPerMinute: 60, tokenBudgetPerDay: 1000000 },
     };
+    const mockLogAiCost = vi.fn().mockResolvedValue(undefined);
 
     return {
         mockTenantPrisma,
@@ -105,6 +114,7 @@ const {
         mockGetModelInfo,
         mockAIConfig,
         mockPrisma,
+        mockLogAiCost,
     };
 });
 
@@ -143,7 +153,7 @@ vi.mock('./ragPipeline', () => mockRAGPipeline);
 // the real prisma instance — without mocking we get Prisma binary engine
 // errors in stderr. Mock it as no-op.
 vi.mock('./costTracker', () => ({
-    logAiCost: vi.fn().mockResolvedValue(undefined),
+    logAiCost: mockLogAiCost,
     estimateCost: vi.fn().mockReturnValue(0),
 }));
 
@@ -206,10 +216,17 @@ describe('Chat Service', () => {
         mockAIProviderService.checkProviderHealth.mockResolvedValue({
             healthy: true,
             provider: 'openai',
+            embeddingModel: 'text-embedding-3-small',
             chatModel: 'gpt-4o-mini',
         });
         mockAIProviderService.getSystemPrompt.mockReturnValue('System prompt here');
         mockAIProviderService.withRateLimit.mockImplementation((fn: () => any) => fn());
+        mockAIProviderService.withRateLimitAsyncIterable.mockImplementation(async function* (
+            createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>
+        ) {
+            const iterable = await createIterable();
+            for await (const item of iterable) yield item;
+        });
         mockAIConfig.provider = 'openai';
         mockAIConfig.ollama.baseUrl = 'http://127.0.0.1:11434';
         mockGetModelInfo.mockReturnValue({
@@ -218,6 +235,7 @@ describe('Chat Service', () => {
             embeddingModel: 'text-embedding-3-small',
             dimensions: 1536,
         });
+        mockLogAiCost.mockResolvedValue(undefined);
     });
 
     afterEach(() => {
@@ -584,6 +602,154 @@ describe('Chat Service', () => {
             expect(providerPayload).toContain('pump P-101');
             expect(providerPayload).not.toContain(sentinel);
         });
+
+        it('persists messages and cost before done, then releases quota on consumer break', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const mockModel = {
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'Complete response' };
+                })()),
+            };
+            mockAIProviderService.createChatModel.mockReturnValue(mockModel);
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            const observed: any[] = [];
+            for await (const chunk of streamChat(
+                'Question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false, quotaReservation: { release } },
+            )) {
+                observed.push(chunk);
+                if (chunk.done) {
+                    expect(mockPrisma.ragConversation.update).toHaveBeenCalledOnce();
+                    expect(mockLogAiCost).toHaveBeenCalledWith(expect.objectContaining({
+                        companyId: 'company-1',
+                        success: true,
+                    }));
+                    break;
+                }
+            }
+
+            expect(observed[observed.length - 1]).toMatchObject({ done: true });
+            expect(release).toHaveBeenCalledOnce();
+        });
+
+        it('releases quota and closes the provider stream on early consumer cancellation', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const providerClosed = vi.fn();
+            const mockModel = {
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    try {
+                        yield { content: 'First chunk' };
+                        yield { content: 'Unused chunk' };
+                    } finally {
+                        providerClosed();
+                    }
+                })()),
+            };
+            mockAIProviderService.createChatModel.mockReturnValue(mockModel);
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            const iterator = streamChat(
+                'Question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false, quotaReservation: { release } },
+            );
+            await expect(iterator.next()).resolves.toMatchObject({
+                value: { content: 'First chunk', done: false },
+                done: false,
+            });
+            await iterator.return(undefined);
+
+            expect(providerClosed).toHaveBeenCalledOnce();
+            expect(release).toHaveBeenCalledOnce();
+            expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+        });
+
+        it('releases quota exactly once on provider failure without logging provider content', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const mockModel = {
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    throw new Error('secret provider response body');
+                })()),
+            };
+            mockAIProviderService.createChatModel.mockReturnValue(mockModel);
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            await expect(async () => {
+                for await (const _chunk of streamChat(
+                    'Question?',
+                    'HELP',
+                    'company-1',
+                    'user-1',
+                    { enableRAG: false, quotaReservation: { release } },
+                )) {
+                    // Consume until the provider rejects.
+                }
+            }).rejects.toThrow('Streaming chat failed');
+
+            expect(release).toHaveBeenCalledOnce();
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('secret provider response body');
+        });
+
+        it('withholds done and releases quota exactly once when persistence fails', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const mockModel = {
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'Response before persistence' };
+                })()),
+            };
+            mockAIProviderService.createChatModel.mockReturnValue(mockModel);
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockRejectedValue(new Error('database unavailable'));
+            const observed: any[] = [];
+
+            await expect(async () => {
+                for await (const chunk of streamChat(
+                    'Question?',
+                    'HELP',
+                    'company-1',
+                    'user-1',
+                    { enableRAG: false, quotaReservation: { release } },
+                )) {
+                    observed.push(chunk);
+                }
+            }).rejects.toMatchObject({ code: 'DATABASE_ERROR' });
+
+            expect(observed).not.toContainEqual(expect.objectContaining({ done: true }));
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+            expect(release).toHaveBeenCalledOnce();
+        });
     });
 
     // ==========================================
@@ -724,6 +890,7 @@ describe('Chat Service', () => {
             mockAIProviderService.checkProviderHealth.mockResolvedValue({
                 healthy: false,
                 provider: 'openai',
+                embeddingModel: 'text-embedding-3-small',
                 chatModel: 'gpt-4o-mini',
                 error: 'Connection failed',
             });

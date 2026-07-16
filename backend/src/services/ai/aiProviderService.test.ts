@@ -8,13 +8,13 @@ const { mockConfig, mockLogger, mockChatOpenAI, mockOpenAIEmbeddings, mockChatAn
         provider: 'openai',
         openai: {
             apiKey: 'sk-test-key',
-            baseUrl: undefined,
+            baseUrl: undefined as string | undefined,
             chatModel: 'gpt-4o-mini',
             embeddingModel: 'text-embedding-3-small',
         },
         anthropic: {
             apiKey: 'sk-ant-test-key',
-            baseUrl: undefined,
+            baseUrl: undefined as string | undefined,
             chatModel: 'claude-3-5-sonnet-20241022',
         },
         ollama: {
@@ -128,6 +128,7 @@ import {
     createChatModel,
     createEmbeddingModel,
     withRateLimit,
+    withRateLimitAsyncIterable,
     getRateLimitStatus,
     resetRateLimitStateForTesting,
     checkProviderHealth,
@@ -143,10 +144,23 @@ import {
 describe('AI Provider Service', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockConfig.provider = 'openai';
+        mockConfig.openai.apiKey = 'sk-test-key';
+        mockConfig.openai.baseUrl = undefined;
+        mockConfig.anthropic.apiKey = 'sk-ant-test-key';
+        mockConfig.anthropic.baseUrl = undefined;
+        Object.assign(mockConfig.rateLimit, {
+            maxConcurrent: 3,
+            maxRequestsPerMinute: 60,
+            tokenBudgetPerDay: 1000000,
+            maxQueuedRequests: 10,
+            maxQueueWaitMs: 30000,
+        });
+        resetRateLimitStateForTesting();
     });
 
     afterEach(() => {
-        vi.resetAllMocks();
+        vi.clearAllMocks();
     });
 
     // ==========================================
@@ -218,9 +232,12 @@ describe('AI Provider Service', () => {
         it('should fallback to OpenAI embeddings for Anthropic provider', () => {
             mockConfig.provider = 'anthropic';
             mockConfig.openai.apiKey = 'sk-test-key';
+            mockConfig.openai.baseUrl = 'https://openai-proxy.example/v1';
             const model = createEmbeddingModel();
 
-            expect(mockOpenAIEmbeddings).toHaveBeenCalled();
+            expect(mockOpenAIEmbeddings).toHaveBeenCalledWith(expect.objectContaining({
+                baseURL: 'https://openai-proxy.example/v1',
+            }));
             expect(model).toBeDefined();
         });
 
@@ -633,6 +650,133 @@ describe('AI Provider Service', () => {
             });
         });
 
+        it('holds one admission slot until a provider stream is fully consumed', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                maxRequestsPerMinute: 10,
+                tokenBudgetPerDay: 100,
+                maxQueueWaitMs: 120000,
+            });
+            const streamGate = createDeferred<void>();
+            const stream = withRateLimitAsyncIterable(async () => (async function* () {
+                yield 'first';
+                await streamGate.promise;
+                yield 'second';
+            })(), 40);
+
+            await expect(stream.next()).resolves.toEqual({ value: 'first', done: false });
+
+            const queuedFn = vi.fn().mockResolvedValue('queued');
+            const queuedRequest = withRateLimit(queuedFn, 10);
+            await Promise.resolve();
+            expect(queuedFn).not.toHaveBeenCalled();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 1,
+                queuedRequests: 1,
+                tokensToday: 0,
+            });
+
+            streamGate.resolve();
+            await expect(stream.next()).resolves.toEqual({ value: 'second', done: false });
+            expect(queuedFn).not.toHaveBeenCalled();
+            await expect(stream.next()).resolves.toEqual({ value: undefined, done: true });
+            await expect(queuedRequest).resolves.toBe('queued');
+
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 50,
+            });
+        });
+
+        it('releases a stream slot and token reservation when the consumer returns early', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                tokenBudgetPerDay: 50,
+            });
+            const providerClosed = vi.fn();
+            const stream = withRateLimitAsyncIterable(async () => (async function* () {
+                try {
+                    yield 'first';
+                    yield 'unused';
+                } finally {
+                    providerClosed();
+                }
+            })(), 50);
+
+            await expect(stream.next()).resolves.toEqual({ value: 'first', done: false });
+            await expect(stream.return(undefined)).resolves.toEqual({ value: undefined, done: true });
+
+            expect(providerClosed).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 0,
+            });
+            await expect(withRateLimit(vi.fn().mockResolvedValue('retry'), 50))
+                .resolves.toBe('retry');
+        });
+
+        it('releases a stream slot when the provider throws during iteration', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                tokenBudgetPerDay: 25,
+            });
+            const stream = withRateLimitAsyncIterable(async () => (async function* () {
+                yield 'first';
+                throw new Error('provider stream failed');
+            })(), 25);
+
+            await expect(stream.next()).resolves.toEqual({ value: 'first', done: false });
+            await expect(stream.next()).rejects.toThrow('provider stream failed');
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 0,
+            });
+            await expect(withRateLimit(vi.fn().mockResolvedValue('recovered'), 25))
+                .resolves.toBe('recovered');
+        });
+
+        it('bounds and times out queued streams without leaving pending waiters', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                maxQueuedRequests: 1,
+                maxQueueWaitMs: 1000,
+                tokenBudgetPerDay: 100,
+            });
+            const activeGate = createDeferred<void>();
+            const active = withRateLimit(() => activeGate.promise);
+            await Promise.resolve();
+
+            const queuedFactory = vi.fn(async () => (async function* () { yield 'late'; })());
+            const queuedStream = withRateLimitAsyncIterable(queuedFactory, 50);
+            const queuedNext = queuedStream.next();
+            const timeoutAssertion = expect(queuedNext).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+            await Promise.resolve();
+
+            const overflowFactory = vi.fn(async () => (async function* () { yield 'overflow'; })());
+            const overflowStream = withRateLimitAsyncIterable(overflowFactory, 50);
+            await expect(overflowStream.next()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+            expect(overflowFactory).not.toHaveBeenCalled();
+
+            await vi.advanceTimersByTimeAsync(1000);
+            await timeoutAssertion;
+            expect(queuedFactory).not.toHaveBeenCalled();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 1,
+                queuedRequests: 0,
+                tokensToday: 0,
+            });
+
+            activeGate.resolve();
+            await active;
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+            });
+        });
+
         it('routes legacy Ollama embedding and chat calls through the shared controller', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
@@ -675,6 +819,7 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
+                tokensToday: 6,
             });
         });
     });
@@ -760,27 +905,99 @@ describe('AI Provider Service', () => {
     // Health Check Tests
     // ==========================================
     describe('checkProviderHealth', () => {
-        it('should return status for provider', async () => {
+        const HEALTH_TEST_START = new Date('2026-07-16T12:00:00.000Z');
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(HEALTH_TEST_START);
+        });
+
+        afterEach(() => {
+            resetRateLimitStateForTesting();
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        });
+
+        it('returns a content-free provider status through shared admission', async () => {
             mockConfig.provider = 'openai';
             const health = await checkProviderHealth();
 
-            expect(health.provider).toBe('openai');
-            expect(health.embeddingModel).toBeDefined();
-            expect(health.chatModel).toBeDefined();
+            expect(health).toEqual({
+                healthy: true,
+                provider: 'openai',
+                embeddingModel: 'text-embedding-3-small',
+                chatModel: 'gpt-4o-mini',
+            });
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 3,
+            });
         });
 
-        it('should handle provider errors gracefully', async () => {
-            // Make the embedQuery reject for the next call
+        it('single-flights concurrent probes and caches rapid status reads', async () => {
+            let resolveProbe!: (value: number[]) => void;
+            const probePromise = new Promise<number[]>(resolve => {
+                resolveProbe = resolve;
+            });
+            const embedQuery = vi.fn().mockReturnValue(probePromise);
             mockOpenAIEmbeddings.mockImplementationOnce(() => ({
-                embedQuery: vi.fn().mockRejectedValue(new Error('Connection failed')),
+                embedQuery,
                 embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
             }));
 
-            const health = await checkProviderHealth();
+            const first = checkProviderHealth();
+            const second = checkProviderHealth();
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(mockOpenAIEmbeddings).toHaveBeenCalledOnce();
+            expect(embedQuery).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 1,
+                queuedRequests: 0,
+            });
 
-            // Health check should complete without throwing
-            expect(health).toHaveProperty('healthy');
-            expect(health).toHaveProperty('error');
+            resolveProbe(Array(1536).fill(0.1));
+            await expect(Promise.all([first, second])).resolves.toEqual([
+                expect.objectContaining({ healthy: true }),
+                expect.objectContaining({ healthy: true }),
+            ]);
+
+            await expect(checkProviderHealth()).resolves.toMatchObject({ healthy: true });
+            await vi.advanceTimersByTimeAsync(4999);
+            await expect(checkProviderHealth()).resolves.toMatchObject({ healthy: true });
+            expect(mockOpenAIEmbeddings).toHaveBeenCalledOnce();
+
+            await vi.advanceTimersByTimeAsync(1);
+            await expect(checkProviderHealth()).resolves.toMatchObject({ healthy: true });
+            expect(mockOpenAIEmbeddings).toHaveBeenCalledTimes(2);
+        });
+
+        it('caches failed probes briefly without exposing provider error content', async () => {
+            mockOpenAIEmbeddings.mockImplementationOnce(() => ({
+                embedQuery: vi.fn().mockRejectedValue(new Error('secret upstream endpoint failed')),
+                embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
+            }));
+
+            const first = await checkProviderHealth();
+            const cached = await checkProviderHealth();
+
+            expect(first).toEqual({
+                healthy: false,
+                provider: 'openai',
+                embeddingModel: 'text-embedding-3-small',
+                chatModel: 'gpt-4o-mini',
+                error: 'AI provider health check failed',
+            });
+            expect(cached).toEqual(first);
+            expect(JSON.stringify(first)).not.toContain('secret upstream endpoint');
+            expect(mockOpenAIEmbeddings).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 0,
+            });
         });
     });
 
