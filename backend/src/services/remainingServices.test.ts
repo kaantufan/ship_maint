@@ -146,6 +146,10 @@ vi.mock('../utils/urlValidator', async (importOriginal) => {
     };
 });
 
+vi.mock('../utils/safeOutboundRequest', () => ({
+    postToPublicUrl: mockFetch,
+}));
+
 // Mock global fetch
 vi.stubGlobal('fetch', mockFetch);
 
@@ -806,7 +810,6 @@ describe('webhookService', () => {
             expect(mockFetch).toHaveBeenCalledWith(
                 'https://hook.test/endpoint',
                 expect.objectContaining({
-                    method: 'POST',
                     headers: expect.objectContaining({
                         'Content-Type': 'application/json',
                         'X-Webhook-Event': 'test',
@@ -949,7 +952,10 @@ describe('webhookService', () => {
 
             expect(mockFetch).toHaveBeenCalledWith(
                 'https://hook.test/worker',
-                expect.objectContaining({ method: 'POST' })
+                expect.objectContaining({
+                    body: expect.any(String),
+                    timeoutMs: 10_000,
+                })
             );
         });
     });

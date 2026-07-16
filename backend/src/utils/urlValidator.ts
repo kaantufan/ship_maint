@@ -134,6 +134,9 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
     if (!['https:', 'http:'].includes(parsedUrl.protocol)) {
         return { error: 'URL must use https or http protocol' };
     }
+    if (parsedUrl.username || parsedUrl.password) {
+        return { error: 'URL credentials are not allowed' };
+    }
 
     const hostname = parsedUrl.hostname.toLowerCase();
 

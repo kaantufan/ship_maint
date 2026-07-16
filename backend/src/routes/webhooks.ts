@@ -17,6 +17,7 @@ import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
 import { WEBHOOK_EVENTS, sendTestWebhook } from '../services/webhookService';
 import { validatePublicUrl } from '../utils/urlValidator';
+import { postToPublicUrl } from '../utils/safeOutboundRequest';
 import logger from '../config/logger';
 import { validationResult } from 'express-validator';
 import { validateWebhookCreate } from '../middleware/validators';
@@ -127,11 +128,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
         // `skipVerification: true` explicitly.
         if (!skipVerification) {
             try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 5000);
-
-                const testResponse = await fetch(url, {
-                    method: 'POST',
+                const testResponse = await postToPublicUrl(url, {
                     headers: {
                         'Content-Type': 'application/json',
                         'X-Webhook-Event': 'verification',
@@ -140,23 +137,24 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
                         event: 'verification',
                         timestamp: new Date().toISOString(),
                         data: { message: 'Webhook URL verification' }}),
-                    signal: controller.signal});
-
-                clearTimeout(timeout);
+                    timeoutMs: 5_000,
+                });
 
                 if (!testResponse.ok) {
-                    logger.warn('Webhook URL verification failed', { url, status: testResponse.status });
+                    logger.warn('Webhook URL verification failed', { status: testResponse.status });
                     res.status(400).json({
                         success: false,
                         error: `Webhook URL returned HTTP ${testResponse.status} on verification. Pass skipVerification: true to register anyway.`,
                     });
                     return;
                 }
-            } catch (verifyErr: any) {
-                logger.warn('Webhook URL unreachable during verification', { url, error: verifyErr.message });
+            } catch (verifyErr: unknown) {
+                logger.warn('Webhook URL unreachable during verification', {
+                    error: verifyErr instanceof Error ? verifyErr.message : 'request failed',
+                });
                 res.status(400).json({
                     success: false,
-                    error: `Webhook URL was unreachable during verification (${verifyErr.message}). Pass skipVerification: true to register anyway.`,
+                    error: 'Webhook URL verification failed. Pass skipVerification: true to register an offline public URL.',
                 });
                 return;
             }
@@ -177,7 +175,6 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
 
         logger.info('Webhook subscription created', {
             subscriptionId: subscription.id,
-            url,
             companyId: req.user!.companyId,
             eventCount: validEvents.length});
 

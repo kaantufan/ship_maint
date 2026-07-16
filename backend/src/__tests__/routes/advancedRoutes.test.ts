@@ -220,6 +220,10 @@ vi.mock('../../services/workOrderService', () => ({
 vi.mock('../../utils/urlValidator', () => ({
     validatePublicUrl: vi.fn().mockResolvedValue(null)}));
 
+vi.mock('../../utils/safeOutboundRequest', () => ({
+    postToPublicUrl: vi.fn().mockResolvedValue({ ok: true, status: 204 }),
+}));
+
 vi.mock('../../middleware/validators', () => ({
     validateApiKeyCreate: [] as any[],
     validateWebhookCreate: [] as any[],
@@ -237,6 +241,7 @@ import { prisma } from '../../config/database';
 import { validationResult } from 'express-validator';
 import { sendTestWebhook } from '../../services/webhookService';
 import { validatePublicUrl } from '../../utils/urlValidator';
+import { postToPublicUrl } from '../../utils/safeOutboundRequest';
 import fleetRouter from '../../routes/fleet';
 import brandingRouter from '../../routes/branding';
 import apiKeysRouter from '../../routes/apiKeys';
@@ -1285,6 +1290,34 @@ describe('Webhooks Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data).toHaveProperty('secret');
             expect(res.body.warning).toContain('will not be shown again');
+        });
+
+        it('uses the pinned outbound helper for URL verification', async () => {
+            mockPrisma.webhookSubscription.count.mockResolvedValue(0);
+            mockPrisma.webhookSubscription.create.mockResolvedValue({
+                id: 'wh-pinned', url: 'https://example.com/hook',
+                events: ['work_order.created'], isActive: true,
+                createdAt: new Date(),
+            });
+            const req = createMockReq({
+                user: createMockUser(),
+                body: {
+                    url: 'https://example.com/hook',
+                    events: ['work_order.created'],
+                    skipVerification: false,
+                },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(postToPublicUrl).toHaveBeenCalledWith(
+                'https://example.com/hook',
+                expect.objectContaining({ timeoutMs: 5_000 }),
+            );
+            expect(res.statusCode).toBe(201);
         });
 
         it('returns 400 when URL is missing', async () => {

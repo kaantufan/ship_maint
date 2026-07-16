@@ -13,8 +13,8 @@ import crypto from 'crypto';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { enqueueJob, boss } from './jobQueue';
-import { validatePublicUrlEx } from '../utils/urlValidator';
 import { decryptSecret } from '../utils/encryption';
+import { postToPublicUrl } from '../utils/safeOutboundRequest';
 import logger from '../config/logger';
 
 // B-03 audit note: Global `prisma` is kept ONLY inside internal delivery paths
@@ -159,34 +159,10 @@ async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> 
     const signature = signPayload(bodyStr, decryptSecret(secret));
     const startTime = Date.now();
 
-    // P2-01 hardening (12 May 2026): re-validate the URL right before delivery.
-    // Closes the DNS rebinding TOCTOU window between create-time validation and
-    // actual outbound request. If DNS now resolves to a private/internal IP, abort.
-    const revalidation = await validatePublicUrlEx(url);
-    if (revalidation.error) {
-        const errMsg = `URL revalidation failed: ${revalidation.error}`;
-        await handleFailure(subscriptionId, errMsg, attempt, maxAttempts, payload);
-        logger.warn('Webhook delivery aborted: revalidation failed', {
-            subscriptionId,
-            url,
-            reason: revalidation.error,
-            attempt,
-        });
-        return {
-            subscriptionId,
-            url,
-            success: false,
-            error: errMsg,
-            duration: Date.now() - startTime,
-        };
-    }
-
     try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000); // 10s timeout
-
-        const response = await fetch(url, {
-            method: 'POST',
+        // Validate immediately before connection, pin the approved public IP,
+        // preserve the original HTTPS hostname/SNI, and never follow redirects.
+        const response = await postToPublicUrl(url, {
             headers: {
                 'Content-Type': 'application/json',
                 'X-Webhook-Signature': `sha256=${signature}`,
@@ -196,10 +172,8 @@ async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> 
                 'User-Agent': 'Neryth-Webhook/1.0',
             },
             body: bodyStr,
-            signal: controller.signal,
+            timeoutMs: 10_000,
         });
-
-        clearTimeout(timeout);
         const duration = Date.now() - startTime;
         const success = response.status >= 200 && response.status < 300;
 
@@ -223,9 +197,11 @@ async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> 
         });
 
         return { subscriptionId, url, success, statusCode: response.status, duration };
-    } catch (error: any) {
+    } catch (error: unknown) {
         const duration = Date.now() - startTime;
-        const errorMsg = error.name === 'AbortError' ? 'Timeout (10s)' : error.message;
+        const errorMsg = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+            ? 'Timeout (10s)'
+            : error instanceof Error ? error.message : 'Webhook request failed';
 
         await handleFailure(subscriptionId, errorMsg, attempt, maxAttempts, payload);
 
@@ -273,7 +249,6 @@ async function handleFailure(
         if (shouldDisable) {
             logger.warn('Webhook subscription auto-disabled after 5 consecutive failures', {
                 subscriptionId,
-                url: sub.url,
                 companyId: sub.companyId,
             });
             return;
