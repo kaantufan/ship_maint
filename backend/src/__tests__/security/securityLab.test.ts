@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { format } from 'node:util';
 
@@ -7,22 +9,31 @@ import { describe, expect, it, vi } from 'vitest';
 import {
     DISABLED_SECURITY_LAB_ADAPTERS,
     InMemorySecurityLabStore,
+    NerythApplicationSecurityAuthAdapter,
+    PrismaSecurityLabStore,
     SECURITY_LAB_ROLES,
     SECURITY_OBJECT_FAMILIES,
+    SECURITY_STAGING_EVIDENCE_KINDS,
     assertSafeSecurityDatabase,
     assertSafeSecurityFixtureExecution,
     assertSafeSecurityTarget,
     createSecurityLab,
+    type SecurityExecutionChallenge,
+    type SecurityExecutionPreflight,
+    type SecurityLabAuthAdapter,
     type SecurityLabAdapters,
     type SecurityLabFixture,
     type SecurityLabOwnership,
     type SecurityLabStore,
+    type SecurityStagingEvidence,
+    type SecurityStagingPreflight,
 } from './securityLab';
 
 interface SecurityLabBridgeModule {
     createPlaywrightSecurityLab(options: {
         adapters: SecurityLabAdapters;
         environment: Readonly<Record<string, string | undefined>>;
+        preflight: typeof localPreflight;
         store: SecurityLabStore;
     }): Promise<SecurityLabFixture>;
     securityTargetFromEnvironment(environment: Readonly<Record<string, string | undefined>>): string;
@@ -34,6 +45,45 @@ function loadSecurityLabBridge(): Promise<SecurityLabBridgeModule> {
 
 const LOCAL_TARGET = 'http://127.0.0.1:4173';
 const SAFE_DATABASE = 'postgresql://security_user:security_password@db/neryth_security_test';
+
+function localPreflight(challenge: SecurityExecutionChallenge): SecurityExecutionPreflight {
+    const target = new URL(challenge.target);
+    return Object.freeze({
+        host: target.hostname,
+        kind: 'local-listener' as const,
+        owned: true as const,
+        ownershipNonce: challenge.ownershipNonce,
+        port: Number(target.port),
+        processId: process.pid,
+        runId: challenge.runId,
+        target: target.origin,
+    });
+}
+
+function stagingPreflight(challenge: SecurityExecutionChallenge): SecurityStagingPreflight {
+    const evidence = Object.freeze(
+        SECURITY_STAGING_EVIDENCE_KINDS.map((kind, index) =>
+            Object.freeze({ kind, recordId: `security-evidence-${String(index + 1).repeat(32)}` }),
+        ),
+    ) as unknown as SecurityStagingEvidence;
+    return Object.freeze({
+        evidence,
+        kind: 'security-staging' as const,
+        ownershipNonce: challenge.ownershipNonce,
+        runId: challenge.runId,
+        target: challenge.target,
+    });
+}
+
+function labOptions(store: SecurityLabStore) {
+    return {
+        adapters: DISABLED_SECURITY_LAB_ADAPTERS,
+        databaseUrl: SAFE_DATABASE,
+        preflight: localPreflight,
+        store,
+        target: LOCAL_TARGET,
+    } as const;
+}
 
 describe('security lab safety gates', () => {
     it('accepts only explicitly disposable PostgreSQL database identifiers', () => {
@@ -80,34 +130,26 @@ describe('security lab safety gates', () => {
         expect(() => assertSafeSecurityTarget('https://user:password@localhost:4173')).toThrow();
     });
 
-    it('requires both provisioned and verified gates before staging fixture execution', () => {
-        const stagingInput = {
-            databaseUrl: SAFE_DATABASE,
+    it('requires exact immutable preflight evidence before fixture execution', () => {
+        const ownership = { ownershipNonce: 'a'.repeat(64), runId: `security-${'b'.repeat(24)}` };
+        const stagingChallenge = {
+            ...ownership,
             target: 'https://security-staging.neryth.com',
         };
+        const localChallenge = { ...ownership, target: LOCAL_TARGET };
 
-        expect(() => assertSafeSecurityFixtureExecution(stagingInput)).toThrow();
-        expect(() =>
-            assertSafeSecurityFixtureExecution({
-                ...stagingInput,
-                staging: { provisioned: true, verified: false },
-            }),
-        ).toThrow();
-        expect(() =>
-            assertSafeSecurityFixtureExecution({
-                ...stagingInput,
-                staging: { provisioned: false, verified: true },
-            }),
-        ).toThrow();
-        expect(() =>
-            assertSafeSecurityFixtureExecution({
-                ...stagingInput,
-                staging: { provisioned: true, verified: true },
-            }),
-        ).not.toThrow();
-        expect(() =>
-            assertSafeSecurityFixtureExecution({ databaseUrl: SAFE_DATABASE, target: LOCAL_TARGET }),
-        ).not.toThrow();
+        expect(() => assertSafeSecurityFixtureExecution({
+            databaseUrl: SAFE_DATABASE,
+            ownership,
+            preflight: stagingPreflight(stagingChallenge),
+            target: stagingChallenge.target,
+        })).not.toThrow();
+        expect(() => assertSafeSecurityFixtureExecution({
+            databaseUrl: SAFE_DATABASE,
+            ownership,
+            preflight: localPreflight(localChallenge),
+            target: LOCAL_TARGET,
+        })).not.toThrow();
     });
 
     it('refuses remote side-effect adapters before any rows are created', async () => {
@@ -115,13 +157,11 @@ describe('security lab safety gates', () => {
 
         await expect(
             createSecurityLab({
+                ...labOptions(store),
                 adapters: {
                     ...DISABLED_SECURITY_LAB_ADAPTERS,
                     storage: { mode: 'remote' as never },
                 },
-                databaseUrl: SAFE_DATABASE,
-                store,
-                target: LOCAL_TARGET,
             }),
         ).rejects.toThrow('adapter');
         expect(store.countAll()).toBe(0);
@@ -133,21 +173,17 @@ describe('security lab safety gates', () => {
 
         await expect(
             createSecurityLab({
+                ...labOptions(missingStore),
                 adapters: {} as typeof DISABLED_SECURITY_LAB_ADAPTERS,
-                databaseUrl: SAFE_DATABASE,
-                store: missingStore,
-                target: LOCAL_TARGET,
             }),
         ).rejects.toThrow('adapter');
         await expect(
             createSecurityLab({
+                ...labOptions(extraStore),
                 adapters: {
                     ...DISABLED_SECURITY_LAB_ADAPTERS,
                     webhook: { mode: 'disabled' },
                 } as typeof DISABLED_SECURITY_LAB_ADAPTERS,
-                databaseUrl: SAFE_DATABASE,
-                store: extraStore,
-                target: LOCAL_TARGET,
             }),
         ).rejects.toThrow('adapter');
         expect(missingStore.countAll()).toBe(0);
@@ -159,18 +195,8 @@ describe('disposable two-tenant fixture', () => {
     it('creates the complete deterministic shape with random ownership markers', async () => {
         const firstStore = new InMemorySecurityLabStore();
         const secondStore = new InMemorySecurityLabStore();
-        const first = await createSecurityLab({
-            adapters: DISABLED_SECURITY_LAB_ADAPTERS,
-            databaseUrl: SAFE_DATABASE,
-            store: firstStore,
-            target: LOCAL_TARGET,
-        });
-        const second = await createSecurityLab({
-            adapters: DISABLED_SECURITY_LAB_ADAPTERS,
-            databaseUrl: SAFE_DATABASE,
-            store: secondStore,
-            target: LOCAL_TARGET,
-        });
+        const first = await createSecurityLab(labOptions(firstStore));
+        const second = await createSecurityLab(labOptions(secondStore));
 
         expect(first.runId).toMatch(/^security-[a-f0-9]{24}$/);
         expect(first.ownershipNonce).toMatch(/^[a-f0-9]{64}$/);
@@ -231,18 +257,15 @@ describe('disposable two-tenant fixture', () => {
         const secrets = {
             accessToken: 'access-secret-value',
             authHeader: 'Bearer access-secret-value',
-            cookie: 'session-cookie-secret-value',
+            csrfToken: 'csrf-secret-value',
             refreshToken: 'refresh-secret-value',
         };
         const store = new InMemorySecurityLabStore();
         const fixture = await createSecurityLab({
-            adapters: DISABLED_SECURITY_LAB_ADAPTERS,
-            databaseUrl: SAFE_DATABASE,
-            store,
-            target: LOCAL_TARGET,
+            ...labOptions(store),
             tokenFactory: () => ({
                 accessToken: secrets.accessToken,
-                cookie: secrets.cookie,
+                csrfToken: secrets.csrfToken,
                 refreshToken: secrets.refreshToken,
             }),
         });
@@ -270,10 +293,10 @@ describe('disposable two-tenant fixture', () => {
         expect(headers.authorization).toBe(secrets.authHeader);
         expect(headers.cookie).toContain(secrets.accessToken);
         expect(headers.cookie).toContain(secrets.refreshToken);
-        expect(headers.cookie).toContain(secrets.cookie);
+        expect(headers.cookie).toContain(secrets.csrfToken);
 
         await fixture.teardown();
-        expect(() => fixture.requestContext(admin.id)).toThrow('torn down');
+        expect(() => fixture.requestContext(admin.id)).toThrow('active');
     });
 
     it('rolls back every row when fixture creation fails part-way through', async () => {
@@ -281,12 +304,9 @@ describe('disposable two-tenant fixture', () => {
 
         await expect(
             createSecurityLab({
-                adapters: DISABLED_SECURITY_LAB_ADAPTERS,
-                databaseUrl: SAFE_DATABASE,
-                store,
-                target: LOCAL_TARGET,
+                ...labOptions(store),
             }),
-        ).rejects.toThrow('Injected security lab store failure');
+        ).rejects.toThrow('fixture creation');
 
         expect(store.countAll()).toBe(0);
     });
@@ -296,27 +316,19 @@ describe('disposable two-tenant fixture', () => {
 
         await expect(
             createSecurityLab({
-                adapters: DISABLED_SECURITY_LAB_ADAPTERS,
-                databaseUrl: SAFE_DATABASE,
-                store,
-                target: LOCAL_TARGET,
+                ...labOptions(store),
                 tokenFactory: () => {
                     throw new Error('Injected token factory failure.');
                 },
             }),
-        ).rejects.toThrow('Injected token factory failure');
+        ).rejects.toThrow('credential issuance');
 
         expect(store.countAll()).toBe(0);
     });
 
     it('uses exact tenant-aware cleanup selectors and is idempotent with zero owned rows remaining', async () => {
         const store = new InMemorySecurityLabStore();
-        const fixture = await createSecurityLab({
-            adapters: DISABLED_SECURITY_LAB_ADAPTERS,
-            databaseUrl: SAFE_DATABASE,
-            store,
-            target: LOCAL_TARGET,
-        });
+        const fixture = await createSecurityLab(labOptions(store));
         const expectedOwnership: SecurityLabOwnership = {
             companyIds: [fixture.companies.companyA.id, fixture.companies.companyB.id],
             ownershipNonce: fixture.ownershipNonce,
@@ -343,27 +355,14 @@ describe('disposable two-tenant fixture', () => {
 });
 
 describe('Playwright security lab bridge', () => {
-    it('uses a safe loopback default and fails closed for arbitrary or unverified staging targets', async () => {
+    it('uses a safe loopback default and permits only the exact staging hostname', async () => {
         const { securityTargetFromEnvironment } = await loadSecurityLabBridge();
 
         expect(securityTargetFromEnvironment({})).toBe('http://127.0.0.1:4173');
         expect(() => securityTargetFromEnvironment({ SECURITY_BASE_URL: 'https://example.com' })).toThrow();
-        expect(() =>
-            securityTargetFromEnvironment({
-                SECURITY_BASE_URL: 'https://security-staging.neryth.com',
-            }),
-        ).toThrow('provisioned and verified');
-        expect(() =>
-            securityTargetFromEnvironment({
-                SECURITY_BASE_URL: 'https://security-staging.neryth.com',
-                SECURITY_STAGING_PROVISIONED: '1',
-            }),
-        ).toThrow('provisioned and verified');
         expect(
             securityTargetFromEnvironment({
                 SECURITY_BASE_URL: 'https://security-staging.neryth.com',
-                SECURITY_STAGING_PROVISIONED: '1',
-                SECURITY_STAGING_VERIFIED: '1',
             }),
         ).toBe('https://security-staging.neryth.com');
     });
@@ -376,6 +375,7 @@ describe('Playwright security lab bridge', () => {
             createPlaywrightSecurityLab({
                 adapters: DISABLED_SECURITY_LAB_ADAPTERS,
                 environment: {},
+                preflight: localPreflight,
                 store,
             }),
         ).rejects.toThrow('database');
@@ -399,4 +399,358 @@ describe('Playwright security lab bridge', () => {
         expect(configSource).toContain("trace: 'off'");
         expect(configSource).toContain("video: 'off'");
     });
+});
+
+describe('review hardening regressions', () => {
+    it('requires exact HTTP loopback listener ownership proof', async () => {
+        expect(() => assertSafeSecurityTarget('https://127.0.0.1:4173')).toThrow();
+
+        await expect(
+            createSecurityLab({
+                ...labOptions(new InMemorySecurityLabStore()),
+                preflight: undefined as never,
+            }),
+        ).rejects.toThrow('preflight');
+        await expect(
+            createSecurityLab({
+                ...labOptions(new InMemorySecurityLabStore()),
+                preflight: (challenge) => ({ ...localPreflight(challenge) }),
+            }),
+        ).rejects.toThrow('preflight');
+        await expect(
+            createSecurityLab({
+                ...labOptions(new InMemorySecurityLabStore()),
+                preflight: (challenge) =>
+                    Object.freeze({ ...localPreflight(challenge), processId: process.pid + 1 }),
+            }),
+        ).rejects.toThrow('preflight');
+        await expect(
+            createSecurityLab({
+                ...labOptions(new InMemorySecurityLabStore()),
+                preflight: (challenge) => Object.freeze({ ...localPreflight(challenge), owned: false as never }),
+            }),
+        ).rejects.toThrow('preflight');
+    });
+
+    it.each(SECURITY_STAGING_EVIDENCE_KINDS)('requires immutable staging preflight evidence %s', async (kind) => {
+        await expect(
+            createSecurityLab({
+                ...labOptions(new InMemorySecurityLabStore()),
+                preflight: (challenge) => {
+                    const valid = stagingPreflight({
+                        ...challenge,
+                        target: 'https://security-staging.neryth.com',
+                    });
+                    const evidence = Object.freeze(
+                        valid.evidence.map((record) =>
+                            record.kind === kind
+                                ? Object.freeze({ ...record, recordId: 'unrecorded' })
+                                : record,
+                        ),
+                    ) as unknown as SecurityStagingEvidence;
+                    return Object.freeze({
+                        ...valid,
+                        evidence,
+                    }) as SecurityExecutionPreflight;
+                },
+                target: 'https://security-staging.neryth.com',
+            }),
+        ).rejects.toThrow('preflight');
+    });
+
+    it('rejects adapter getters, proxies, inherited values and nested extras without leaking thrown credentials', async () => {
+        const secret = 'adapter-secret-must-not-leak';
+        const invalidAdapters = [
+            {
+                ...DISABLED_SECURITY_LAB_ADAPTERS,
+                ai: { mode: 'disabled', nested: true },
+            },
+            {
+                ...DISABLED_SECURITY_LAB_ADAPTERS,
+                ai: Object.create({ mode: 'disabled' }),
+            },
+            {
+                ...DISABLED_SECURITY_LAB_ADAPTERS,
+                ai: Object.defineProperty({}, 'mode', {
+                    enumerable: true,
+                    get: () => {
+                        throw new Error(secret);
+                    },
+                }),
+            },
+            new Proxy(DISABLED_SECURITY_LAB_ADAPTERS, {}),
+        ];
+
+        for (const adapters of invalidAdapters) {
+            let message = '';
+            try {
+                await createSecurityLab({
+                    ...labOptions(new InMemorySecurityLabStore()),
+                    adapters: adapters as typeof DISABLED_SECURITY_LAB_ADAPTERS,
+                });
+            } catch (error) {
+                message = error instanceof Error ? error.message : String(error);
+            }
+            expect(message).toContain('adapter');
+            expect(message).not.toContain(secret);
+        }
+    });
+
+    it('serializes parallel creates and parallel teardown without losing either fixture', async () => {
+        const store = new InMemorySecurityLabStore();
+        const [first, second] = await Promise.all([
+            createSecurityLab(labOptions(store)),
+            createSecurityLab(labOptions(store)),
+        ]);
+
+        expect(store.countAll()).toBe(124);
+        const [firstCleanup, secondCleanup] = await Promise.all([first.teardown(), second.teardown()]);
+        expect(firstCleanup.remainingRows).toBe(0);
+        expect(secondCleanup.remainingRows).toBe(0);
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('invalidates existing contexts as teardown starts and shares the parallel cleanup attempt', async () => {
+        let releaseCleanup!: () => void;
+        let cleanupStarted!: () => void;
+        const release = new Promise<void>((resolve) => {
+            releaseCleanup = resolve;
+        });
+        const started = new Promise<void>((resolve) => {
+            cleanupStarted = resolve;
+        });
+        const delegate = new InMemorySecurityLabStore();
+        const store: SecurityLabStore = {
+            countOwned: (ownership) => delegate.countOwned(ownership),
+            transaction: (ownership, operation) =>
+                delegate.transaction(ownership, (transaction) =>
+                    operation({
+                        ...transaction,
+                        deleteOwned: async () => {
+                            cleanupStarted();
+                            await release;
+                            return transaction.deleteOwned();
+                        },
+                    }),
+                ),
+        };
+        const fixture = await createSecurityLab(labOptions(store));
+        const context = fixture.requestContext(fixture.roles.companyA.ADMIN.id);
+        const firstCleanup = fixture.teardown();
+        await started;
+
+        expect(() => context.withHeaders(() => undefined)).toThrow('active');
+        const secondCleanup = fixture.teardown();
+        releaseCleanup();
+        expect(await firstCleanup).toEqual(await secondCleanup);
+        expect(delegate.countAll()).toBe(0);
+    });
+
+    it('keeps contexts invalid after cleanup failure and permits exact retry', async () => {
+        const delegate = new InMemorySecurityLabStore();
+        let failCleanup = true;
+        const store: SecurityLabStore = {
+            countOwned: (ownership) => delegate.countOwned(ownership),
+            transaction: (ownership, operation) =>
+                delegate.transaction(ownership, (transaction) =>
+                    operation({
+                        ...transaction,
+                        deleteOwned: async () => {
+                            if (failCleanup) {
+                                failCleanup = false;
+                                throw new Error('cleanup-credential-secret');
+                            }
+                            return transaction.deleteOwned();
+                        },
+                    }),
+                ),
+        };
+        const fixture = await createSecurityLab(labOptions(store));
+        const context = fixture.requestContext(fixture.roles.companyA.ADMIN.id);
+
+        await expect(fixture.teardown()).rejects.not.toThrow('cleanup-credential-secret');
+        expect(() => context.withHeaders(() => undefined)).toThrow('active');
+        expect(delegate.countAll()).toBe(62);
+        expect((await fixture.teardown()).remainingRows).toBe(0);
+        expect(delegate.countAll()).toBe(0);
+    });
+
+    it('counts remaining rows in the same transaction as exact deletion', async () => {
+        const store = new InMemorySecurityLabStore();
+        const fixture = await createSecurityLab(labOptions(store));
+        await fixture.teardown();
+
+        const cleanupEvents = store.auditTrail().filter((event) =>
+            ['deleteOwned', 'countOwned'].includes(event.operation),
+        );
+        const deleteEvent = cleanupEvents.find((event) => event.operation === 'deleteOwned');
+        const countEvent = cleanupEvents.find((event) => event.operation === 'countOwned');
+        expect(deleteEvent?.transactionId).toBeTruthy();
+        expect(countEvent?.transactionId).toBe(deleteEvent?.transactionId);
+    });
+
+    it('redacts credentials thrown by the auth adapter and leaves no rows', async () => {
+        const secret = 'auth-adapter-credential-secret';
+        const authAdapter: SecurityLabAuthAdapter = {
+            issue: async () => {
+                throw new Error(secret);
+            },
+            prepareIdentity: async () => ({ password: secret, passwordHash: secret }),
+        };
+        const store = new InMemorySecurityLabStore();
+        let message = '';
+        try {
+            await createSecurityLab({ ...labOptions(store), authAdapter });
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+        expect(message).toContain('credential issuance');
+        expect(message).not.toContain(secret);
+        expect(store.countAll()).toBe(0);
+    });
+
+    it('refuses an application-auth database mismatch before import without leaking either URL', async () => {
+        const previousDatabaseUrl = process.env.DATABASE_URL;
+        const mismatchedDatabaseUrl =
+            'postgresql://mismatch-secret-user:mismatch-secret-password@db/other_security_test';
+        process.env.DATABASE_URL = mismatchedDatabaseUrl;
+        let message = '';
+        let bindingMessage = '';
+        const store = new InMemorySecurityLabStore();
+        try {
+            const adapter = new NerythApplicationSecurityAuthAdapter(SAFE_DATABASE);
+            await adapter.issue(
+                {
+                    companyId: '7eb35bc4-55dd-4137-92ef-6115364b2481',
+                    email: 'mismatch@example.invalid',
+                    facilityIds: [],
+                    id: '51557e41-ae38-41d6-84b9-a6418f5cc849',
+                    role: 'ADMIN',
+                },
+                { password: 'not-materialized', passwordHash: 'not-materialized' },
+            );
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+        try {
+            await createSecurityLab({
+                ...labOptions(store),
+                authAdapter: new NerythApplicationSecurityAuthAdapter(mismatchedDatabaseUrl),
+            });
+        } catch (error) {
+            bindingMessage = error instanceof Error ? error.message : String(error);
+        } finally {
+            if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+            else process.env.DATABASE_URL = previousDatabaseUrl;
+        }
+
+        expect(message).toContain('application credential issuance failed');
+        expect(bindingMessage).toContain('database binding refused');
+        expect(store.countAll()).toBe(0);
+        expect(message).not.toContain(SAFE_DATABASE);
+        expect(message).not.toContain(mismatchedDatabaseUrl);
+        expect(message).not.toContain('mismatch-secret');
+        expect(bindingMessage).not.toContain(SAFE_DATABASE);
+        expect(bindingMessage).not.toContain(mismatchedDatabaseUrl);
+        expect(bindingMessage).not.toContain('mismatch-secret');
+    });
+});
+
+const realDatabaseIt = process.env.SECURITY_REAL_DB_TEST === '1' ? it : it.skip;
+
+describe('real PostgreSQL security lab integration', () => {
+    realDatabaseIt('materializes the full Prisma graph with application auth and tears it down exactly', async () => {
+        const databaseUrl = process.env.SECURITY_DATABASE_URL;
+        if (!databaseUrl) throw new Error('SECURITY_DATABASE_URL is required for the real database integration test.');
+
+        const listener = createServer((_request, response) => {
+            response.writeHead(204).end();
+        });
+        await new Promise<void>((resolve, reject) => {
+            listener.once('error', reject);
+            listener.listen(0, '127.0.0.1', () => resolve());
+        });
+        const address = listener.address();
+        if (!address || typeof address === 'string') throw new Error('Run-owned listener did not expose a TCP port.');
+        const target = `http://127.0.0.1:${address.port}`;
+
+        const { PrismaClient } = await import('@prisma/client');
+        const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+        let fixture: SecurityLabFixture | undefined;
+        try {
+            fixture = await createSecurityLab({
+                adapters: DISABLED_SECURITY_LAB_ADAPTERS,
+                authAdapter: new NerythApplicationSecurityAuthAdapter(databaseUrl),
+                databaseUrl,
+                preflight: localPreflight,
+                store: new PrismaSecurityLabStore(prisma, databaseUrl),
+                target,
+            });
+
+            const companyIds = [fixture.companies.companyA.id, fixture.companies.companyB.id];
+            const where = { companyId: { in: companyIds } };
+            const counts = await Promise.all([
+                prisma.company.count({ where: { id: { in: companyIds } } }),
+                prisma.facility.count({ where }),
+                prisma.user.count({ where }),
+                prisma.facilityAssignment.count({ where }),
+                prisma.system.count({ where }),
+                prisma.part.count({ where }),
+                prisma.workOrder.count({ where }),
+                prisma.document.count({ where }),
+                prisma.workOrderComment.count({ where }),
+                prisma.sensorReading.count({ where }),
+                prisma.purchaseOrder.count({ where }),
+                prisma.report.count({ where }),
+                prisma.notification.count({ where }),
+                prisma.documentEmbedding.count({ where }),
+                prisma.refreshToken.count({ where }),
+            ]);
+            expect(counts).toEqual([2, 4, 16, 22, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 12]);
+
+            const admin = fixture.roles.companyA.ADMIN;
+            const context = fixture.requestContext(admin.id);
+            const headers = context.withHeaders((value) => ({ ...value }));
+            const accessToken = headers.authorization.replace(/^Bearer /u, '');
+            const refreshToken = decodeURIComponent(
+                /(?:^|; )refresh_token=([^;]+)/u.exec(headers.cookie)?.[1] ?? '',
+            );
+            const { verify } = await import('jsonwebtoken');
+            const payload = verify(accessToken, process.env.JWT_SECRET!) as Record<string, unknown>;
+            expect(payload).toMatchObject({
+                companyId: admin.companyId,
+                role: 'ADMIN',
+                type: 'user',
+                userId: admin.id,
+            });
+            expect(typeof payload.authzVersion).toBe('string');
+            expect(await prisma.refreshToken.findUnique({
+                where: { token: createHash('sha256').update(refreshToken).digest('hex') },
+            })).toMatchObject({ companyId: admin.companyId, userId: admin.id });
+
+            const credentials = context.withCredentials((value) => ({ ...value }));
+            const storedAdmin = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
+            const bcrypt = (await import('bcryptjs')).default;
+            expect(await bcrypt.compare(credentials.password, storedAdmin.passwordHash)).toBe(true);
+
+            expect(await fixture.teardown()).toEqual({ deletedRows: 96, remainingRows: 0 });
+            expect(await fixture.teardown()).toEqual({ deletedRows: 0, remainingRows: 0 });
+            expect(await Promise.all([
+                prisma.company.count({ where: { id: { in: companyIds } } }),
+                prisma.user.count({ where }),
+                prisma.documentEmbedding.count({ where }),
+                prisma.purchaseOrder.count({ where }),
+                prisma.refreshToken.count({ where }),
+            ])).toEqual([0, 0, 0, 0, 0]);
+            fixture = undefined;
+        } finally {
+            if (fixture) await fixture.teardown().catch(() => undefined);
+            await prisma.$disconnect();
+            const { prisma: applicationPrisma } = await import('../../config/database');
+            await applicationPrisma.$disconnect();
+            await new Promise<void>((resolve, reject) => {
+                listener.close((error) => error ? reject(error) : resolve());
+            });
+        }
+    }, 60_000);
 });

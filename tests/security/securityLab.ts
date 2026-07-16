@@ -4,61 +4,48 @@ import {
     createSecurityLab,
     type CreateSecurityLabOptions,
     type SecurityLabFixture,
-    type SecurityStagingGate,
 } from '../../backend/src/__tests__/security/securityLab';
 
 export {
     DISABLED_SECURITY_LAB_ADAPTERS,
+    NerythApplicationSecurityAuthAdapter,
+    PrismaSecurityLabStore,
     SECURITY_LAB_ROLES,
     SECURITY_OBJECT_FAMILIES,
+    SECURITY_STAGING_EVIDENCE_KINDS,
     assertSafeSecurityDatabase,
     assertSafeSecurityFixtureExecution,
     assertSafeSecurityTarget,
 } from '../../backend/src/__tests__/security/securityLab';
 
 export type {
+    SecurityExecutionChallenge,
+    SecurityExecutionPreflight,
     SecurityIdentity,
+    SecurityLabAuthAdapter,
     SecurityLabAdapters,
     SecurityLabFixture,
     SecurityLabRole,
     SecurityLabStore,
     SecurityObjectFamily,
     SecurityRequestContext,
+    SecurityStagingEvidence,
+    SecurityStagingPreflight,
 } from '../../backend/src/__tests__/security/securityLab';
 
 export interface SecurityLabEnvironment {
     readonly SECURITY_BASE_URL?: string;
     readonly SECURITY_DATABASE_URL?: string;
-    readonly SECURITY_STAGING_PROVISIONED?: string;
-    readonly SECURITY_STAGING_VERIFIED?: string;
 }
 
 const DEFAULT_LOCAL_SECURITY_TARGET = 'http://127.0.0.1:4173';
-const SECURITY_STAGING_HOSTNAME = 'security-staging.neryth.com';
-
-function stagingGateFromEnvironment(environment: SecurityLabEnvironment): SecurityStagingGate {
-    return Object.freeze({
-        provisioned: environment.SECURITY_STAGING_PROVISIONED === '1',
-        verified: environment.SECURITY_STAGING_VERIFIED === '1',
-    });
-}
-
 export function securityTargetFromEnvironment(environment: SecurityLabEnvironment = process.env): string {
     const rawTarget = environment.SECURITY_BASE_URL?.trim() || DEFAULT_LOCAL_SECURITY_TARGET;
-    const target = assertSafeSecurityTarget(rawTarget);
-    if (target.hostname.toLowerCase() === SECURITY_STAGING_HOSTNAME) {
-        const staging = stagingGateFromEnvironment(environment);
-        if (!staging.provisioned || !staging.verified) {
-            throw new Error(
-                'Security staging target refused: provisioned and verified environment gates are required.',
-            );
-        }
-    }
-    return target.origin;
+    return assertSafeSecurityTarget(rawTarget).origin;
 }
 
 export interface CreatePlaywrightSecurityLabOptions
-    extends Omit<CreateSecurityLabOptions, 'databaseUrl' | 'staging' | 'target'> {
+    extends Omit<CreateSecurityLabOptions, 'databaseUrl' | 'target'> {
     readonly environment?: SecurityLabEnvironment;
 }
 
@@ -73,16 +60,12 @@ export async function createPlaywrightSecurityLab(
     assertSafeSecurityDatabase(databaseUrl);
 
     const target = securityTargetFromEnvironment(environment);
-    const targetUrl = assertSafeSecurityTarget(target);
-    const staging =
-        targetUrl.hostname.toLowerCase() === SECURITY_STAGING_HOSTNAME
-            ? stagingGateFromEnvironment(environment)
-            : undefined;
 
     return createSecurityLab({
         adapters: options.adapters,
+        authAdapter: options.authAdapter,
         databaseUrl,
-        staging,
+        preflight: options.preflight,
         store: options.store,
         target,
         tokenFactory: options.tokenFactory,
