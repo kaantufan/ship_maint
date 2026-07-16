@@ -35,7 +35,9 @@ const {
         getSystemPrompt: vi.fn().mockReturnValue('System prompt here'),
         withRateLimit: vi.fn((fn: () => any) => fn()),
         withRateLimitAsyncIterable: vi.fn(async function* (
-            createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>
+            createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>,
+            _estimatedTokens?: number,
+            _options: { signal?: AbortSignal } = {},
         ) {
             const iterable = await createIterable();
             for await (const item of iterable) yield item;
@@ -719,6 +721,68 @@ describe('Chat Service', () => {
             await iterator.return(undefined);
 
             expect(providerClosed).toHaveBeenCalledOnce();
+            expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+        });
+
+        it('releases quota through generator finalization when abort wins before provider setup', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            const controller = new AbortController();
+            const providerStream = vi.fn();
+            let markSetupStarted!: () => void;
+            const setupStarted = new Promise<void>(resolve => {
+                markSetupStarted = resolve;
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ stream: providerStream });
+            mockAIProviderService.withRateLimitAsyncIterable.mockImplementationOnce(
+                async function* (
+                    _createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>,
+                    _estimate?: number,
+                    options: { signal?: AbortSignal } = {},
+                ) {
+                    markSetupStarted();
+                    await new Promise<never>((_resolve, reject) => {
+                        const rejectAbort = () => reject(new mockAIProviderService.AIProviderError(
+                            'AI provider request aborted',
+                            'openai',
+                            'SERVICE_UNAVAILABLE',
+                        ));
+                        options.signal?.addEventListener('abort', rejectAbort, { once: true });
+                        if (options.signal?.aborted) rejectAbort();
+                    });
+                },
+            );
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            const streamFailure = expect((async () => {
+                for await (const _chunk of streamChat(
+                    'Question?',
+                    'HELP',
+                    'company-1',
+                    'user-1',
+                    {
+                        enableRAG: false,
+                        quotaReservation: { release, retainUntilExpiry },
+                        abortSignal: controller.signal,
+                    },
+                )) {
+                    // The admission wrapper must fail before provider setup.
+                }
+            })()).rejects.toThrow('Streaming chat failed');
+            await setupStarted;
+            controller.abort();
+            await streamFailure;
+
+            expect(providerStream).not.toHaveBeenCalled();
             expect(release).toHaveBeenCalledOnce();
             expect(retainUntilExpiry).not.toHaveBeenCalled();
             expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();

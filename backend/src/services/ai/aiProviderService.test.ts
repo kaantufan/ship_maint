@@ -169,6 +169,7 @@ describe('AI Provider Service', () => {
     describe('createChatModel', () => {
         it('should create OpenAI chat model', () => {
             mockConfig.provider = 'openai';
+            mockConfig.openai.baseUrl = 'https://openai-chat-proxy.example/v1';
             const model = createChatModel(true, 0.5);
 
             expect(mockChatOpenAI).toHaveBeenCalledWith(expect.objectContaining({
@@ -176,12 +177,16 @@ describe('AI Provider Service', () => {
                 temperature: 0.5,
                 streaming: true,
                 apiKey: 'sk-test-key',
+                configuration: {
+                    baseURL: 'https://openai-chat-proxy.example/v1',
+                },
             }));
             expect(model).toBeDefined();
         });
 
         it('should create Anthropic chat model', () => {
             mockConfig.provider = 'anthropic';
+            mockConfig.anthropic.baseUrl = 'https://anthropic-chat-proxy.example';
             const model = createChatModel(false, 0.7);
 
             expect(mockChatAnthropic).toHaveBeenCalledWith(expect.objectContaining({
@@ -189,6 +194,7 @@ describe('AI Provider Service', () => {
                 temperature: 0.7,
                 streaming: false,
                 apiKey: 'sk-ant-test-key',
+                anthropicApiUrl: 'https://anthropic-chat-proxy.example',
             }));
             expect(model).toBeDefined();
         });
@@ -868,6 +874,119 @@ describe('AI Provider Service', () => {
             });
             await expect(withRateLimit(vi.fn().mockResolvedValue('recovered'), 25))
                 .resolves.toBe('recovered');
+        });
+
+        it('releases setup admission promptly and closes a provider iterable that resolves after abort', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                tokenBudgetPerDay: 25,
+            });
+            const controller = new AbortController();
+            const setup = createDeferred<AsyncIterable<string>>();
+            const setupStarted = createDeferred<void>();
+            const setupFactory = vi.fn(() => {
+                setupStarted.resolve();
+                return setup.promise;
+            });
+            const closeResult = createDeferred<IteratorResult<string>>();
+            const iterator: AsyncIterator<string> = {
+                next: vi.fn(),
+                return: vi.fn().mockReturnValue(closeResult.promise),
+            };
+            const lateIterable: AsyncIterable<string> = {
+                [Symbol.asyncIterator]: () => iterator,
+            };
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+
+            try {
+                const stream = withRateLimitAsyncIterable(
+                    setupFactory,
+                    25,
+                    { signal: controller.signal },
+                );
+                const pendingNext = stream.next();
+                const abortAssertion = expect(pendingNext).rejects.toMatchObject({
+                    message: 'AI provider request aborted',
+                });
+                await setupStarted.promise;
+                expect(setupFactory).toHaveBeenCalledOnce();
+                expect(getRateLimitStatus()).toMatchObject({
+                    activeRequests: 1,
+                    reservedTokensToday: 25,
+                    tokensToday: 0,
+                });
+
+                controller.abort();
+                await abortAssertion;
+                expect(getRateLimitStatus()).toMatchObject({
+                    activeRequests: 0,
+                    reservedTokensToday: 0,
+                    tokensToday: 0,
+                });
+
+                setup.resolve(lateIterable);
+                await Promise.resolve();
+                await Promise.resolve();
+                expect(iterator.return).toHaveBeenCalledOnce();
+                expect(iterator.next).not.toHaveBeenCalled();
+
+                closeResult.reject(new Error('late provider close failure'));
+                await Promise.resolve();
+                await Promise.resolve();
+                expect(unhandled).not.toHaveBeenCalled();
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
+        });
+
+        it('releases setup admission promptly and observes a provider factory rejection after abort', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                tokenBudgetPerDay: 25,
+            });
+            const controller = new AbortController();
+            const setup = createDeferred<AsyncIterable<string>>();
+            const setupStarted = createDeferred<void>();
+            const setupFactory = vi.fn(() => {
+                setupStarted.resolve();
+                return setup.promise;
+            });
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+
+            try {
+                const stream = withRateLimitAsyncIterable(
+                    setupFactory,
+                    25,
+                    { signal: controller.signal },
+                );
+                const pendingNext = stream.next();
+                const abortAssertion = expect(pendingNext).rejects.toMatchObject({
+                    message: 'AI provider request aborted',
+                });
+                await setupStarted.promise;
+                expect(setupFactory).toHaveBeenCalledOnce();
+                expect(getRateLimitStatus()).toMatchObject({
+                    activeRequests: 1,
+                    reservedTokensToday: 25,
+                });
+
+                controller.abort();
+                await abortAssertion;
+                expect(getRateLimitStatus()).toMatchObject({
+                    activeRequests: 0,
+                    reservedTokensToday: 0,
+                    tokensToday: 0,
+                });
+
+                setup.reject(new Error('late provider setup rejection'));
+                await Promise.resolve();
+                await Promise.resolve();
+                expect(unhandled).not.toHaveBeenCalled();
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
         });
 
         it('settles promptly on abort when provider return hangs and observes late next rejection', async () => {

@@ -462,6 +462,94 @@ async function closeProviderIterator<T>(
     }
 }
 
+function observeLateSetupCleanup<T>(
+    value: T,
+    cleanup?: (lateValue: T) => void | Promise<void>,
+): void {
+    if (!cleanup) return;
+
+    try {
+        void Promise.resolve(cleanup(value)).catch(() => undefined);
+    } catch {
+        // Setup has already been aborted and its lease released. Cleanup is
+        // best-effort here, but every synchronous/asynchronous failure remains
+        // contained so it cannot surface as an unhandled rejection.
+    }
+}
+
+function raceProviderSetupWithAbort<T>(
+    setup: () => T | Promise<T>,
+    signal: AbortSignal,
+    provider: AIProvider,
+    cleanupLateResolve?: (lateValue: T) => void | Promise<void>,
+): Promise<T> {
+    if (signal.aborted) {
+        return Promise.reject(createAdmissionAbortError(provider));
+    }
+
+    return new Promise<T>((resolve, reject) => {
+        let state: 'pending' | 'aborted' | 'settled' = 'pending';
+        const detachAbortHandler = () => signal.removeEventListener('abort', handleAbort);
+        const handleAbort = () => {
+            if (state !== 'pending') return;
+            state = 'aborted';
+            detachAbortHandler();
+            reject(createAdmissionAbortError(provider));
+        };
+
+        signal.addEventListener('abort', handleAbort, { once: true });
+        if (signal.aborted) {
+            handleAbort();
+            return;
+        }
+
+        let setupPromise: Promise<T>;
+        try {
+            setupPromise = Promise.resolve(setup());
+        } catch (error) {
+            state = 'settled';
+            detachAbortHandler();
+            reject(error);
+            return;
+        }
+
+        // Attach both handlers directly. If abort wins, a late rejection is
+        // still observed and a late value receives detached cleanup without
+        // keeping the application admission lease alive.
+        void setupPromise.then(
+            value => {
+                if (state === 'aborted') {
+                    observeLateSetupCleanup(value, cleanupLateResolve);
+                    return;
+                }
+                if (state !== 'pending') return;
+                state = 'settled';
+                detachAbortHandler();
+                resolve(value);
+            },
+            error => {
+                if (state !== 'pending') return;
+                state = 'settled';
+                detachAbortHandler();
+                reject(error);
+            },
+        );
+    });
+}
+
+function closeLateProviderIterable<T>(
+    iterable: AsyncIterable<T>,
+    signal: AbortSignal,
+): void {
+    try {
+        const iterator = iterable[Symbol.asyncIterator]();
+        void closeProviderIterator(iterator, signal).catch(() => undefined);
+    } catch {
+        // The owning request has already settled. A malformed late iterable
+        // cannot be allowed to re-open or reject that completed request.
+    }
+}
+
 /**
  * Execute and consume a provider stream while holding one admission slot.
  * Returning only the provider's AsyncIterable would release the slot before
@@ -472,21 +560,29 @@ export async function* withRateLimitAsyncIterable<T>(
     estimatedTokens?: number,
     options: { signal?: AbortSignal } = {},
 ): AsyncGenerator<T> {
-    const lease = await acquireRateLimitLease(estimatedTokens, options.signal);
+    const signal = options.signal;
+    const lease = await acquireRateLimitLease(estimatedTokens, signal);
     const provider = getAIConfig().provider;
     let completed = false;
     let iterator: AsyncIterator<T> | undefined;
 
     try {
-        if (options.signal?.aborted) {
+        if (signal?.aborted) {
             throw createAdmissionAbortError(provider);
         }
-        const iterable = await createIterable();
+        const iterable = signal
+            ? await raceProviderSetupWithAbort(
+                createIterable,
+                signal,
+                provider,
+                lateIterable => closeLateProviderIterable(lateIterable, signal),
+            )
+            : await createIterable();
         iterator = iterable[Symbol.asyncIterator]();
 
         while (true) {
-            const result = options.signal
-                ? await nextIteratorWithAbort(iterator, options.signal, provider)
+            const result = signal
+                ? await nextIteratorWithAbort(iterator, signal, provider)
                 : await iterator.next();
 
             if (result.done) break;
@@ -496,7 +592,7 @@ export async function* withRateLimitAsyncIterable<T>(
     } finally {
         try {
             if (!completed && iterator) {
-                await closeProviderIterator(iterator, options.signal);
+                await closeProviderIterator(iterator, signal);
             }
         } finally {
             if (completed) lease.commit();
@@ -553,7 +649,9 @@ export function createChatModel(
                     temperature,
                     streaming,
                     apiKey: config.openai.apiKey,
-                    ...(config.openai.baseUrl && { baseURL: config.openai.baseUrl }),
+                    ...(config.openai.baseUrl && {
+                        configuration: { baseURL: config.openai.baseUrl },
+                    }),
                 });
             }
 
@@ -563,7 +661,9 @@ export function createChatModel(
                     temperature,
                     streaming,
                     apiKey: config.anthropic.apiKey,
-                    ...(config.anthropic.baseUrl && { baseURL: config.anthropic.baseUrl }),
+                    ...(config.anthropic.baseUrl && {
+                        anthropicApiUrl: config.anthropic.baseUrl,
+                    }),
                 });
             }
 
@@ -685,6 +785,7 @@ export function getRateLimitStatus(): {
     activeRequests: number;
     requestsThisMinute: number;
     tokensToday: number;
+    reservedTokensToday: number;
     queuedRequests: number;
     limits: {
         maxConcurrent: number;
@@ -701,6 +802,7 @@ export function getRateLimitStatus(): {
         activeRequests: rateLimitState.activeRequests,
         requestsThisMinute: rateLimitState.requestsThisMinute,
         tokensToday: rateLimitState.tokensToday,
+        reservedTokensToday: rateLimitState.reservedTokensToday,
         queuedRequests: rateLimitState.queue.length,
         limits: {
             maxConcurrent: config.rateLimit.maxConcurrent,
