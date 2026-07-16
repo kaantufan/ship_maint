@@ -841,7 +841,12 @@ describe('Admin Routes', () => {
                     userId: 'tenant-admin-1',
                     type: 'impersonation'}),
                 'test-secret-key-at-least-16-chars',
-                { expiresIn: '15m' }
+                {
+                    algorithm: 'HS256',
+                    issuer: 'neryth-user',
+                    audience: 'neryth-api',
+                    expiresIn: '15m',
+                }
             );
             expect(mockPrisma.godAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({

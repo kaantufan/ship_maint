@@ -318,7 +318,12 @@ describe('AuthService', () => {
                     authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
                 },
                 'test-secret-minimum-16-chars!!',
-                { expiresIn: '15m' }
+                {
+                    algorithm: 'HS256',
+                    issuer: 'neryth-user',
+                    audience: 'neryth-api',
+                    expiresIn: '15m',
+                }
             );
         });
 

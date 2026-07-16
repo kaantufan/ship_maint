@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
@@ -63,6 +63,11 @@ import {
     invalidateUserCache,
 } from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import {
+    USER_ACCESS_TOKEN_AUDIENCE,
+    USER_ACCESS_TOKEN_ISSUER,
+    userAccessTokenSignOptions,
+} from '../config/userAccessTokenContract';
 
 function buildAuthDbUser(overrides: Record<string, unknown> = {}) {
     return {
@@ -102,6 +107,7 @@ function signUserToken(user = buildAuthDbUser(), overrides: Record<string, unkno
             ...overrides,
         },
         'test-secret-key-at-least-16-chars',
+        userAccessTokenSignOptions('15m'),
     );
 }
 
@@ -161,7 +167,8 @@ describe('authenticate middleware', () => {
     it('rejects admin type tokens', async () => {
         const token = jwt.sign(
             { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin' },
-            'test-secret-key-at-least-16-chars'
+            'test-secret-key-at-least-16-chars',
+            userAccessTokenSignOptions('15m'),
         );
         const req = createMockReq({
             headers: { authorization: `Bearer ${token}` },
@@ -177,7 +184,7 @@ describe('authenticate middleware', () => {
     });
 
     it('fails closed when impersonation authority changes later in the JWT issue second', async () => {
-        const issuedAt = 1_752_448_000;
+        const issuedAt = Math.floor(Date.now() / 1_000);
         const token = jwt.sign({
             userId: 'u1',
             email: 'test@test.com',
@@ -187,7 +194,7 @@ describe('authenticate middleware', () => {
             isGodSession: true,
             godAdminId: 'god-1',
             iat: issuedAt,
-        }, 'test-secret-key-at-least-16-chars');
+        }, 'test-secret-key-at-least-16-chars', userAccessTokenSignOptions('15m'));
         mockPrisma.adminUser.findUnique.mockResolvedValue({
             isActive: true,
             role: 'PLATFORM_ADMIN',
@@ -252,7 +259,7 @@ describe('authenticate middleware', () => {
         const token = jwt.sign(
             { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars',
-            { expiresIn: '-1s' }
+            userAccessTokenSignOptions('-1s'),
         );
         const req = createMockReq({
             headers: { authorization: `Bearer ${token}` },
@@ -279,6 +286,50 @@ describe('authenticate middleware', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toContain('Invalid token');
+    });
+
+    it.each([
+        ['missing issuer', {
+            algorithm: 'HS256',
+            audience: USER_ACCESS_TOKEN_AUDIENCE,
+        }],
+        ['wrong audience', {
+            algorithm: 'HS256',
+            issuer: USER_ACCESS_TOKEN_ISSUER,
+            audience: 'other-audience',
+        }],
+        ['wrong algorithm', {
+            algorithm: 'HS384',
+            issuer: USER_ACCESS_TOKEN_ISSUER,
+            audience: USER_ACCESS_TOKEN_AUDIENCE,
+        }],
+    ] satisfies ReadonlyArray<readonly [string, SignOptions]>)('rejects a token with %s', async (
+        _caseName,
+        signOptions,
+    ) => {
+        const token = jwt.sign(
+            {
+                userId: 'u1',
+                email: 'test@test.com',
+                role: 'ADMIN',
+                companyId: 'c1',
+                type: 'user',
+            },
+            'test-secret-key-at-least-16-chars',
+            signOptions,
+        );
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await authenticate(req, res as any, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
     });
 });
 

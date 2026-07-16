@@ -10,6 +10,7 @@ import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
 import { requireAdminPermission, requireFreshAdminStepUp } from '../middleware';
+import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -568,7 +569,7 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
                 isGodSession: true
             },
             config.jwtSecret,
-            { expiresIn: '15m' }
+            userAccessTokenSignOptions('15m')
         );
 
         // Log to GodAuditLog (NOT AdminAuditLog — invisible to tenants)

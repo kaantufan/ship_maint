@@ -36,6 +36,7 @@ import {
     PASSWORD_POLICY_PATTERN,
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
+import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
 
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
@@ -451,7 +452,11 @@ router.post('/logout', async (req: Request, res: Response) => {
             // Claims are signature-verified before selecting a tenant/user; using
             // jwt.decode here would permit a forged logout request to kick a victim.
             try {
-                const decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                const decoded = jwt.verify(
+                    accessToken,
+                    config.jwtSecret,
+                    USER_ACCESS_TOKEN_VERIFY_OPTIONS,
+                ) as {
                     userId?: string;
                     companyId?: string;
                     type?: string;

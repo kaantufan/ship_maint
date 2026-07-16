@@ -17,6 +17,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { buildErrorResponse } from '../utils/errors';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
 
 // Short-lived user cache to avoid hitting DB on every single API call
 //
@@ -173,7 +174,11 @@ export const authenticate = async (
             return;
         }
 
-        const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
+        const decoded = jwt.verify(
+            token,
+            config.jwtSecret,
+            USER_ACCESS_TOKEN_VERIFY_OPTIONS,
+        ) as JwtPayload;
 
         // Verify cheaply before consulting Redis; otherwise arbitrary garbage
         // handshakes/requests become an unauthenticated Redis workload.

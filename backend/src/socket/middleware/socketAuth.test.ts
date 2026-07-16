@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../../config/userAccessTokenContract';
 
 const mocks = vi.hoisted(() => ({
     verify: vi.fn(),
@@ -203,7 +204,11 @@ describe('socket authorization refresh', () => {
         mocks.verify.mockReturnValue({ type: 'user' });
 
         await expect(verifySocketToken('logged-out-token')).resolves.toBeNull();
-        expect(mocks.verify).toHaveBeenCalledWith('logged-out-token', 'test-secret');
+        expect(mocks.verify).toHaveBeenCalledWith(
+            'logged-out-token',
+            'test-secret',
+            USER_ACCESS_TOKEN_VERIFY_OPTIONS,
+        );
         expect(mocks.findFirst).not.toHaveBeenCalled();
     });
 });

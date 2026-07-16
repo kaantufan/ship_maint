@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Request, Response } from 'express';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
 
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
@@ -1058,6 +1059,11 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
+            expect(mockJwt.verify).toHaveBeenCalledWith(
+                'valid-access-token',
+                'test-secret-key-at-least-16-chars',
+                USER_ACCESS_TOKEN_VERIFY_OPTIONS,
+            );
             expect(mockAuthService.revokeAccessToken).toHaveBeenCalledWith('valid-access-token');
             expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
                 'company-1',

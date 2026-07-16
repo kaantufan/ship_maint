@@ -21,6 +21,7 @@ import {
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
+import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
 
 /**
  * Token pair returned after login or refresh.
@@ -208,7 +209,7 @@ export class AuthService {
                 authzVersion,
             } as AccessTokenPayload,
             config.jwtSecret,
-            { expiresIn: config.jwtAccessExpiresIn as any },
+            userAccessTokenSignOptions(config.jwtAccessExpiresIn as any),
         );
         const refreshTokenValue = crypto.randomBytes(64).toString('hex');
         const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);
@@ -586,16 +587,18 @@ export class AuthService {
             if (consumed.count !== 1) return null;
 
             const authzVersion = buildUserAuthorizationVersion(authorizationState);
-            const accessToken = jwt.sign({
-                userId: authorizationState.id,
-                email: authorizationState.email,
-                role: authorizationState.role,
-                companyId: authorizationState.companyId,
-                type: 'user',
-                authzVersion,
-            } as AccessTokenPayload, config.jwtSecret, {
-                expiresIn: config.jwtAccessExpiresIn as any,
-            });
+            const accessToken = jwt.sign(
+                {
+                    userId: authorizationState.id,
+                    email: authorizationState.email,
+                    role: authorizationState.role,
+                    companyId: authorizationState.companyId,
+                    type: 'user',
+                    authzVersion,
+                } as AccessTokenPayload,
+                config.jwtSecret,
+                userAccessTokenSignOptions(config.jwtAccessExpiresIn as any),
+            );
             const replacement = await tx.refreshToken.create({
                 data: {
                     token: this.hashToken(replacementValue),

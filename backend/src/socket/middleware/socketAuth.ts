@@ -15,6 +15,7 @@ import {
     isUserAuthenticationEligible,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../../utils/userAuthorizationVersion';
+import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../../config/userAccessTokenContract';
 
 export interface SocketJwtPayload {
     userId: string;
@@ -31,7 +32,11 @@ export interface SocketJwtPayload {
 /** Signature/claim-only handshake phase; performs no Redis or database I/O. */
 export const preverifySocketToken = (token: string): SocketJwtPayload | null => {
     try {
-        const decoded = jwt.verify(token, config.jwtSecret) as SocketJwtPayload;
+        const decoded = jwt.verify(
+            token,
+            config.jwtSecret,
+            USER_ACCESS_TOKEN_VERIFY_OPTIONS,
+        ) as SocketJwtPayload;
         if (
             decoded.type !== 'user'
             || typeof decoded.userId !== 'string'
