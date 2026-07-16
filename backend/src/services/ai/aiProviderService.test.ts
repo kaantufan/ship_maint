@@ -224,12 +224,16 @@ describe('AI Provider Service', () => {
             expect(model).toBeDefined();
         });
 
-        it('should throw error for Anthropic without OpenAI fallback', () => {
+        it('should fallback to Ollama embeddings for Anthropic without an OpenAI key', () => {
             mockConfig.provider = 'anthropic';
             mockConfig.openai.apiKey = undefined as unknown as string;
+            const model = createEmbeddingModel();
 
-            expect(() => createEmbeddingModel()).toThrow(AIProviderError);
-            expect(() => createEmbeddingModel()).toThrow('Anthropic provider requires OPENAI_API_KEY');
+            expect(mockOllama).toHaveBeenCalledWith(expect.objectContaining({
+                model: 'nomic-embed-text',
+                baseUrl: 'http://localhost:11434',
+            }));
+            expect(model).toBeDefined();
         });
 
         it('should create Ollama embedding model', () => {

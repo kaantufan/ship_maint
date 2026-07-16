@@ -413,7 +413,8 @@ export function createEmbeddingModel(): Embeddings {
             }
 
             case 'anthropic': {
-                // Anthropic doesn't have embeddings API, fallback to OpenAI if available
+                // Anthropic doesn't expose embeddings. Prefer the configured OpenAI
+                // embedding provider, then use the validated Ollama fallback.
                 if (config.openai.apiKey) {
                     logger.info('Using OpenAI embeddings for Anthropic provider (Anthropic has no embedding API)');
                     return new OpenAIEmbeddings({
@@ -422,10 +423,11 @@ export function createEmbeddingModel(): Embeddings {
                         dimensions: config.embeddings.dimensions,
                     });
                 }
-                throw new AIProviderError(
-                    'Anthropic provider requires OPENAI_API_KEY for embeddings (Anthropic has no embedding API)',
-                    'anthropic'
-                );
+                logger.info('Using Ollama embeddings for Anthropic provider (Anthropic has no embedding API)');
+                return new Ollama({
+                    model: config.ollama.embeddingModel,
+                    baseUrl: config.ollama.baseUrl,
+                }) as unknown as Embeddings;
             }
 
             case 'ollama': {
