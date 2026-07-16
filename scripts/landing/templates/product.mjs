@@ -20,18 +20,18 @@ function renderProofStrip(items, locale) {
   return `<ul class="product-proof-strip" aria-label="${escapeHtml(label)}">${items.map((item) => `<li data-product-proof-item>${escapeHtml(item)}</li>`).join('')}</ul>`;
 }
 
-function renderProofTabs({ tabs, syntheticLabel, locale }) {
-  const label = locale === 'tr' ? 'Ürün akışları' : 'Product workflows';
+function renderProofTabs({ tabs, viewLabel, locale }) {
+  const label = locale === 'tr' ? 'Ürün alanları' : 'Product areas';
   const tabList = tabs.map((tab, index) => `<button type="button" role="tab" id="product-proof-tab-${escapeHtml(tab.id)}" aria-controls="product-proof-panel-${escapeHtml(tab.id)}" aria-selected="${index === 0}" tabindex="${index === 0 ? '0' : '-1'}" data-product-proof-tab="${escapeHtml(tab.id)}">${escapeHtml(tab.label)}</button>`).join('');
-  const panels = tabs.map((tab, index) => `<article role="tabpanel" id="product-proof-panel-${escapeHtml(tab.id)}" aria-labelledby="product-proof-tab-${escapeHtml(tab.id)}" tabindex="0" aria-hidden="false" data-product-proof-panel="${escapeHtml(tab.id)}" data-proof-active="${index === 0}"><div class="product-proof-tabs__index" aria-hidden="true">${String(index + 1).padStart(2, '0')}</div><div><p class="eyebrow">${escapeHtml(syntheticLabel)}</p><h3>${escapeHtml(tab.title)}</h3><p>${escapeHtml(tab.body)}</p></div><div class="product-proof-tabs__visual" aria-hidden="true"><span></span><span></span><span></span></div></article>`).join('');
+  const panels = tabs.map((tab, index) => `<article role="tabpanel" id="product-proof-panel-${escapeHtml(tab.id)}" aria-labelledby="product-proof-tab-${escapeHtml(tab.id)}" tabindex="0" aria-hidden="false" data-product-proof-panel="${escapeHtml(tab.id)}" data-proof-active="${index === 0}"><div class="product-proof-tabs__index" aria-hidden="true">${String(index + 1).padStart(2, '0')}</div><div><p class="eyebrow">${escapeHtml(viewLabel)}</p><h3>${escapeHtml(tab.title)}</h3><p>${escapeHtml(tab.body)}</p></div><div class="product-proof-tabs__visual" aria-hidden="true"><span></span><span></span><span></span></div></article>`).join('');
   return `<div class="product-proof-tabs" data-product-proof-controller><div role="tablist" aria-label="${escapeHtml(label)}">${tabList}</div><div class="product-proof-tabs__panels">${panels}</div></div>`;
 }
 
 export function renderProductPage({ page, language, locale, assetMap }) {
   const content = language.product;
-  if (!Array.isArray(content?.modules) || content.modules.length !== 8 || !Array.isArray(content.proofStrip) || content.proofStrip.length !== 4 || !Array.isArray(content.proofTabs) || content.proofTabs.length !== 4) throw new Error('Product page requires the approved capability and proof contract');
-  const actionLabel = locale === 'tr' ? 'Demo talep et' : 'Request demo';
-  const mailto = createMailto({ to: SALES_EMAIL, subject: locale === 'tr' ? 'Neryth Demo Talebi' : 'Neryth Demo Request' });
+  if (!Array.isArray(content?.modules) || content.modules.length !== 8 || !Array.isArray(content.proofStrip) || content.proofStrip.length < 3 || !Array.isArray(content.proofTabs) || content.proofTabs.length !== 4) throw new Error('Product page requires the approved capability and proof contract');
+  const actionLabel = locale === 'tr' ? 'Görüşme isteyin' : 'Request a conversation';
+  const mailto = createMailto({ to: SALES_EMAIL, subject: locale === 'tr' ? 'Neryth Görüşme Talebi' : 'Neryth Conversation Request' });
   return `<div class="page-shell page-shell--product">
     <section class="page-intro page-intro--product container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
@@ -45,7 +45,7 @@ export function renderProductPage({ page, language, locale, assetMap }) {
       ${renderResponsiveMedia({ id: 'product-field', locale, assetMap, className: 'product-field-slot', loading: 'lazy', fetchPriority: 'low' })}
       ${renderModules(content.modules, locale)}
     </section>
-    <section class="honest-process honest-process--product container" aria-labelledby="product-tour-title"><div data-reveal><p class="eyebrow"><span class="availability-tag" data-availability="private-beta">${escapeHtml(locale === 'tr' ? 'Özel beta' : 'Private beta')}</span></p><h2 id="product-tour-title">${escapeHtml(content.proofTitle)}</h2><p>${escapeHtml(content.proofLead)}</p></div>${renderProofTabs({ tabs: content.proofTabs, syntheticLabel: content.syntheticLabel, locale })}</section>
+    <section class="honest-process honest-process--product container" aria-labelledby="product-tour-title"><div data-reveal><p class="eyebrow"><span class="availability-tag">${escapeHtml(locale === 'tr' ? 'Ürün görünümü' : 'Product view')}</span></p><h2 id="product-tour-title">${escapeHtml(content.proofTitle)}</h2><p>${escapeHtml(content.proofLead)}</p></div>${renderProofTabs({ tabs: content.proofTabs, viewLabel: content.viewLabel, locale })}</section>
     <section class="page-cta container" aria-labelledby="product-cta-title" data-reveal><div><h2 id="product-cta-title">${escapeHtml(content.ctaTitle)}</h2><p>${escapeHtml(content.ctaBody)}</p></div><div class="page-cta__actions"><a class="button button--amber" href="${escapeHtml(mailto)}">${escapeHtml(actionLabel)}</a><a class="text-link" href="${escapeHtml(routeHref(locale, 'solutions'))}">${escapeHtml(locale === 'tr' ? 'Çözümleri gör' : 'See solutions')}</a></div></section>
   </div>`;
 }

@@ -25,7 +25,7 @@ export function renderLocaleGateway(assetMap = {}) {
   if (!gatewayStyles) throw new Error('Locale gateway requires its hashed self-hosted stylesheet');
   return documentShell({
     locale: 'tr',
-    title: 'Dil seçin — Neryth / Choose a language — Neryth',
+    title: 'Dil seçin | Neryth / Choose a language | Neryth',
     canonical: '/tr/',
     body: `<main><h1>Neryth</h1><p>Dil seçin / Choose a language</p><nav aria-label="Dil seçimi / Language selection"><a href="/tr/">Türkçe</a> <a href="/en/" hreflang="en">English</a></nav></main>`,
     script: gatewayScript,
@@ -35,7 +35,7 @@ export function renderLocaleGateway(assetMap = {}) {
 
 export function renderCompatibilityRedirect({ locale, to }) {
   const isTurkish = locale === 'tr';
-  const title = isTurkish ? 'Yönlendiriliyor — Neryth' : 'Redirecting — Neryth';
+  const title = isTurkish ? 'Yönlendiriliyor | Neryth' : 'Redirecting | Neryth';
   const label = isTurkish ? 'Yeni sayfaya geçin' : 'Continue to the new page';
   return documentShell({
     locale,

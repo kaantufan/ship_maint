@@ -38,7 +38,7 @@ export function renderResponsiveMedia({
   const fallback = media.sources.jpeg.at(-1);
   const fallbackSrc = resolveAsset(assetMap, fallback.path, media.id);
   const classes = ['representative-media', className].filter(Boolean).join(' ');
-  const captionText = locale === 'tr' ? 'Temsili görsel' : 'Representative image';
+  const captionText = locale === 'tr' ? 'Ürün görseli' : 'Product image';
   const aspectToken = media.aspectRatio.replace(/\s+/g, '').replace('/', '-');
 
   const heroImageAttribute = id === 'home-hero' ? ' data-hero-image' : '';

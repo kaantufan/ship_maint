@@ -5,9 +5,9 @@ import { renderResponsiveMedia } from './media.mjs';
 import { routeHref } from './route-links.mjs';
 import { renderSectorAtlas } from './sectors.mjs';
 
-const demoSubjects = Object.freeze({
-  tr: 'Neryth Demo Talebi',
-  en: 'Neryth Demo Request',
+const conversationSubjects = Object.freeze({
+  tr: 'Neryth Görüşme Talebi',
+  en: 'Neryth Conversation Request',
 });
 
 function renderList(items, className = '') {
@@ -21,14 +21,12 @@ function renderStory(states) {
 }
 
 function renderHeroMedia({ locale, assetMap = {} }) {
-  const label = locale === 'tr'
-    ? 'Sentetik bakım kaydı: saha sinyali ve sonraki adım'
-    : 'Synthetic maintenance record: field signal and next step';
-  const signalLabel = locale === 'tr' ? 'Saha sinyali' : 'Field signal';
-  const meterLabel = locale === 'tr' ? 'Sayaç okuması' : 'Meter reading';
-  const nextLabel = locale === 'tr' ? 'Sonraki adım' : 'Next step';
-  const signalValue = locale === 'tr' ? 'Basınç dalgalanması' : 'Pressure variation';
-  const nextValue = locale === 'tr' ? 'İnceleme bekliyor' : 'Inspection queued';
+  const label = locale === 'tr' ? 'Neryth ürün görünümü' : 'Neryth product view';
+  const signalLabel = locale === 'tr' ? 'Bakım işi' : 'Maintenance work';
+  const meterLabel = locale === 'tr' ? 'Güncel görünüm' : 'Current view';
+  const nextLabel = locale === 'tr' ? 'Durum' : 'Status';
+  const signalValue = locale === 'tr' ? 'İncelenen iş' : 'Work in review';
+  const nextValue = locale === 'tr' ? 'Hazır' : 'Ready';
   const picture = renderResponsiveMedia({
     id: 'home-hero',
     locale,
@@ -40,23 +38,23 @@ function renderHeroMedia({ locale, assetMap = {} }) {
 
   return `<div class="home-hero__media" data-hero-media data-parallax aria-label="${escapeHtml(label)}">
     <div class="home-signal-board" data-hero-fallback aria-hidden="true">
-      <div class="home-signal-board__topline"><span>NERYTH / DEMO OPERATIONS</span><span>DEMO · SYNTHETIC RECORD</span></div>
+      <div class="home-signal-board__topline"><span>NERYTH</span><span>PRODUCT VIEW</span></div>
       <div class="home-signal-board__line"></div>
       <p class="home-signal-board__eyebrow">${escapeHtml(signalLabel)}</p>
       <p class="home-signal-board__signal">${escapeHtml(signalValue)}</p>
       <div class="home-signal-board__metrics">
-        <div><span>${escapeHtml(meterLabel)}</span><strong>72.4 <small>bar</small></strong></div>
+        <div><span>${escapeHtml(meterLabel)}</span><strong>•</strong></div>
         <div><span>${escapeHtml(nextLabel)}</span><strong>${escapeHtml(nextValue)}</strong></div>
       </div>
       <div class="home-signal-board__trace"><span></span><span></span><span></span><span></span><span></span><span></span></div>
-      <div class="home-signal-board__footer"><span>WO-DEMO-2041</span><span class="home-signal-board__status">REVIEW</span></div>
+      <div class="home-signal-board__footer"><span>NERYTH PRODUCT</span><span class="home-signal-board__status">READY</span></div>
     </div>
     ${picture}
   </div>`;
 }
 
 function renderClosing({ copy, locale }) {
-  const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
+  const mailto = createMailto({ to: SALES_EMAIL, subject: conversationSubjects[locale] ?? conversationSubjects.tr });
   const productHref = routeHref(locale, 'product');
   return `<section id="closing-loop" class="home-section home-closing" aria-labelledby="closing-title" data-motion-scene="closing-loop">
     <div class="container home-closing__inner" data-reveal>
@@ -73,10 +71,10 @@ function renderClosing({ copy, locale }) {
 }
 
 export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
-  if (!copy?.hero || !copy?.field || !copy?.sectors || !copy?.workOrder || !copy?.ai || !copy?.trust || !copy?.proof || !copy?.closing) {
+  if (!copy?.hero || !copy?.field || !copy?.sectors || !copy?.workOrder || !copy?.assistant || !copy?.trust || !copy?.proof || !copy?.closing) {
     throw new Error('Incomplete home narrative content');
   }
-  const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
+  const mailto = createMailto({ to: SALES_EMAIL, subject: conversationSubjects[locale] ?? conversationSubjects.tr });
   const productHref = routeHref(locale, 'product');
 
   return `<div class="home-shell">
@@ -91,7 +89,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
           <a class="button button--amber" href="${escapeHtml(mailto)}">${escapeHtml(copy.hero.primary)} <span aria-hidden="true">↗</span></a>
           <a class="text-link" href="${escapeHtml(productHref)}" data-home-secondary-cta>${escapeHtml(copy.hero.secondary)} <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="home-hero__note">${escapeHtml(locale === 'tr' ? 'Sentetik demo verisi · Gerçek müşteri kaydı içermez' : 'Synthetic demo data · Contains no customer record')}</p>
+        <p class="home-hero__note">${escapeHtml(locale === 'tr' ? 'Neryth ürün görünümü' : 'Neryth product view')}</p>
       </div>
       ${renderHeroMedia({ locale, assetMap })}
     </div>
@@ -112,8 +110,8 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
         <p class="home-section__index" aria-hidden="true">03</p>
         <p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Kayıt zinciri' : 'Record chain')}</p>
         <h2 id="work-order-title">${escapeHtml(copy.workOrder.title)}</h2>
-        <p class="home-record-id">WO-DEMO-2041</p>
-        <p class="home-story__caption">${escapeHtml(locale === 'tr' ? 'Neryth Demo Operations · Sentetik senaryo' : 'Neryth Demo Operations · Synthetic scenario')}</p>
+        <p class="home-record-id">NERYTH PRODUCT</p>
+        <p class="home-story__caption">${escapeHtml(locale === 'tr' ? 'Bakım işi görünümü' : 'Maintenance work view')}</p>
         <div class="home-story__signal" data-story-signal aria-hidden="true">
           <svg viewBox="0 0 160 96" width="160" height="96" focusable="false" role="presentation">
             <path class="home-story__signal-path" data-signal-path d="M 8 48 C 20 48 22 30 36 30 S 50 66 64 66 S 80 22 96 22 S 114 54 132 54 S 146 42 152 42"></path>
@@ -125,10 +123,10 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
     </div>
   </section>
 
-  <section id="ai-receipts" class="home-section home-ai" aria-labelledby="ai-title" data-motion-scene="ai-receipts">
+  <section id="operations-support" class="home-section home-ai" aria-labelledby="operations-support-title" data-motion-scene="operations-support">
     <div class="container home-section__grid">
-      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bakım bilgisinde' : 'In maintenance knowledge')}</p><h2 id="ai-title">${escapeHtml(copy.ai.title)}</h2></div>
-      <div class="home-ai__receipt" data-reveal><p class="home-ai__quote">${escapeHtml(locale === 'tr' ? 'Bir sonraki kararı destekleyen kaynak görünür kalır.' : 'The source behind the next decision stays visible.')}</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><span class="home-ai__label">${escapeHtml(locale === 'tr' ? 'Sentetik kaynak' : 'Synthetic reference')}</span><cite>${escapeHtml(copy.ai.citation)}</cite></p></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Operasyon desteği' : 'Operations support')}</p><h2 id="operations-support-title">${escapeHtml(copy.assistant.title)}</h2></div>
+      <div class="home-ai__receipt" data-reveal><p class="home-ai__quote">${escapeHtml(locale === 'tr' ? 'Önemli noktaları ekibinizle gözden geçirin.' : 'Review important points with your team.')}</p><p class="home-ai__source"><span class="home-ai__label">${escapeHtml(locale === 'tr' ? 'Ekip incelemesi' : 'Team review')}</span><cite>${escapeHtml(copy.assistant.citation)}</cite></p></div>
     </div>
   </section>
 

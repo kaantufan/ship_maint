@@ -15,7 +15,7 @@ export function renderPricingPage({ page, language, locale }) {
   if (!content?.badge || !Array.isArray(content.factors) || content.factors.length !== 3) {
     throw new Error('Pricing page requires private-beta scope content');
   }
-  const subject = locale === 'tr' ? 'Neryth Demo Talebi' : 'Neryth Demo Request';
+  const subject = locale === 'tr' ? 'Neryth Görüşme Talebi' : 'Neryth Conversation Request';
   const mailto = createMailto({ to: SALES_EMAIL, subject });
   return `<div class="page-shell page-shell--pricing">
     <section class="page-intro page-intro--pricing container" aria-labelledby="page-title" data-reveal>

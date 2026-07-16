@@ -140,7 +140,7 @@ function renderCompactAtlas({ language, locale, sectors }) {
   const intro = locale === 'tr'
     ? 'Sektör değişir; kayıt disiplininin omurgası aynı kalır.'
     : 'The sector changes; the backbone of a good record stays clear.';
-  const explore = locale === 'tr' ? '11 sektörün tamamını incele' : 'Explore all 11 sectors';
+  const explore = locale === 'tr' ? 'Sektörleri inceleyin' : 'Explore sectors';
   const href = locale === 'tr' ? '/tr/cozumler/' : '/en/solutions/';
   return `<section id="sector-atlas" class="home-section home-atlas sector-atlas sector-atlas--compact" aria-labelledby="sector-title" data-sector-atlas data-motion-scene="sector-atlas">
     <div class="container home-section__grid">

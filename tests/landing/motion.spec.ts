@@ -59,7 +59,7 @@ test('all seven product widgets execute their authored V6.1 state sequence', asy
   }
 });
 
-test('English assistant scenario types and restores the localized answer', async ({ page }) => {
+test('English assistant scenario types and restores the localized product copy', async ({ page }) => {
   await page.goto('/en/product/');
   const tour = page.locator('[data-product-tour]');
   await tour.scrollIntoViewIfNeeded();
@@ -69,7 +69,7 @@ test('English assistant scenario types and restores the localized answer', async
     () => panel.getAttribute('data-scenario-phase'),
     { timeout: 7_000 },
   ).toBe('complete');
-  await expect(panel.locator('.b.bot > .L-en')).toContainText('relevant manual excerpt');
+  await expect(panel.locator('.b.bot > .L-en')).toContainText('important points together');
   await expect(panel.locator('.src')).toBeVisible();
 });
 

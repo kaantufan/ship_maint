@@ -39,16 +39,16 @@ function renderHeader({ locale, routeId }) {
   const home = href('home', locale);
   const appLogin = `${APP_ORIGIN}/login`;
   const sectorLinks = [
-    ['denizcilik', 'Denizcilik', 'Maritime', 'Sektör terminolojisi', 'Sector terminology'],
-    ['havacilik', 'Havacılık', 'Aviation', 'Sektör terminolojisi', 'Sector terminology'],
-    ['uretim', 'Üretim', 'Manufacturing', 'OEE', 'OEE'],
-    ['tesis', 'Tesis', 'Facilities', 'HVAC', 'HVAC'],
-    ['lojistik', 'Lojistik', 'Logistics', 'Filo', 'Fleet'],
-    ['enerji', 'Enerji', 'Energy', 'Trafo', 'Transformer'],
-    ['telekom', 'Telekom', 'Telecom', 'BTS', 'BTS'],
-    ['tarim', 'Tarım', 'Agriculture', 'Sera', 'Greenhouse'],
-    ['insaat', 'İnşaat', 'Construction', 'Vinç', 'Crane'],
-    ['su-atik', 'Su &amp; Atık', 'Water &amp; Waste', 'Pompa', 'Pump'],
+    ['denizcilik', 'Denizcilik', 'Maritime', 'Sektörü inceleyin', 'Explore sector'],
+    ['havacilik', 'Havacılık', 'Aviation', 'Sektörü inceleyin', 'Explore sector'],
+    ['uretim', 'Üretim', 'Manufacturing', 'Sektörü inceleyin', 'Explore sector'],
+    ['tesis', 'Tesis Yönetimi', 'Facility Management', 'Sektörü inceleyin', 'Explore sector'],
+    ['lojistik', 'Ulaşım', 'Transportation', 'Sektörü inceleyin', 'Explore sector'],
+    ['enerji', 'Enerji', 'Energy', 'Sektörü inceleyin', 'Explore sector'],
+    ['telekom', 'Telekomünikasyon', 'Telecommunications', 'Sektörü inceleyin', 'Explore sector'],
+    ['tarim', 'Tarım', 'Agriculture', 'Sektörü inceleyin', 'Explore sector'],
+    ['insaat', 'İnşaat', 'Construction', 'Sektörü inceleyin', 'Explore sector'],
+    ['su-atik', 'Su ve Atık Su', 'Water and Wastewater', 'Sektörü inceleyin', 'Explore sector'],
   ];
   const dropdown = sectorLinks.map(([id, tr, en, metaTr, metaEn]) => `            <a href="${solutions}#${id}"><span>${bilingual(tr, en)}</span><span class="meta">${bilingual(metaTr, metaEn)}</span></a>`).join('\n');
   const noJsLinks = [
@@ -69,7 +69,7 @@ function renderHeader({ locale, routeId }) {
         </button>
         <div class="dd" role="menu">
           <div class="dd-head">
-            ${bilingual('11 sektör, tek platform', '11 sectors, one platform').replace('class="L-tr"', 'class="t L-tr"').replace('class="L-en"', 'class="t L-en"')}
+            ${bilingual('Sektörler', 'Sectors').replace('class="L-tr"', 'class="t L-tr"').replace('class="L-en"', 'class="t L-en"')}
             <a href="${solutions}" class="lnk">${bilingual('Tümü', 'All')} →</a>
           </div>
           <div class="dd-grid">
@@ -84,7 +84,7 @@ ${dropdown}
     <div class="nav-cta">
       ${renderLanguageSwitch(locale, routeId)}
       <a href="${appLogin}" class="lnk nav-login">${bilingual('Giriş', 'Log in')}</a>
-      <a href="${contact}" class="btn btn-accent">${bilingual('Özel beta demosu iste', 'Request a private beta demo')} <span class="ar">→</span></a>
+      <a href="${contact}" class="btn btn-accent">${bilingual('Görüşme isteyin', 'Request a conversation')} <span class="ar">→</span></a>
       <button class="nav-burger" id="burger" type="button" aria-label="${locale === 'tr' ? 'Menü' : 'Menu'}" aria-controls="drawer" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
       </button>
@@ -107,7 +107,7 @@ ${dropdown}
   <div class="drawer-foot">
     ${renderLanguageSwitch(locale, routeId)}
     <a href="${appLogin}" class="lnk nav-login">${bilingual('Panele giriş', 'Open dashboard')} →</a>
-    <a href="${contact}" class="btn btn-accent">${bilingual('Özel beta demosu iste', 'Request a private beta demo')}</a>
+    <a href="${contact}" class="btn btn-accent">${bilingual('Görüşme isteyin', 'Request a conversation')}</a>
   </div>
 </aside>`;
 }
@@ -123,7 +123,7 @@ function renderFooter({ locale, routeId }) {
     <div class="foot-grid">
       <div class="foot-brand">
         <div class="b">NERYTH</div>
-        <p class="pitch">${bilingual('Tesis bazlı sektör ön ayarlarıyla bakım operasyonu. Özel beta.', 'Maintenance operations with facility-level sector presets. Private beta.')}</p>
+        <p class="pitch">${bilingual('Bakım ekipleri için ortak çalışma alanı.', 'A shared workspace for maintenance teams.')}</p>
         <div class="foot-news">
           <div class="lab">${bilingual('Ürün notları', 'Product notes')}</div>
           <a class="lnk" href="mailto:${SALES_EMAIL}?subject=%C3%9Cr%C3%BCn%20notlar%C4%B1%20%2F%20Product%20notes">${bilingual('E-posta ile bilgi isteyin', 'Ask for updates by e-mail')} →</a>
@@ -139,7 +139,7 @@ function renderFooter({ locale, routeId }) {
         <li><a href="${solutions}#denizcilik">${bilingual('Denizcilik', 'Maritime')}</a></li>
         <li><a href="${solutions}#uretim">${bilingual('Üretim', 'Manufacturing')}</a></li>
         <li><a href="${solutions}#enerji">${bilingual('Enerji', 'Energy')}</a></li>
-        <li><a href="${solutions}">${bilingual('Tüm sektörler (11)', 'All sectors (11)')}</a></li>
+        <li><a href="${solutions}">${bilingual('Tüm sektörler', 'All sectors')}</a></li>
       </ul></div>
       <div class="foot-col"><h5>${bilingual('Şirket', 'Company')}</h5><ul>
         <li><a href="${about}">${bilingual('Hakkımızda', 'About')}</a></li>
@@ -152,7 +152,7 @@ function renderFooter({ locale, routeId }) {
       </ul></div>
     </div>
     <div class="foot-strip">
-      <span>© 2024–2026 NERYTH, ${bilingual('ÖZEL BETA', 'PRIVATE BETA')}</span>
+      <span>© 2026 NERYTH</span>
       ${renderLanguageSwitch(locale, routeId)}
     </div>
   </div>

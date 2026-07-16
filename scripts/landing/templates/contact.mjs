@@ -3,20 +3,20 @@ import { escapeHtml } from '../escape-html.mjs';
 import { createMailto } from '../mailto.mjs';
 import { routeHref } from './route-links.mjs';
 
-function demoMailto(locale) {
-  const subject = locale === 'tr' ? 'Neryth Demo Talebi' : 'Neryth Demo Request';
+function conversationMailto(locale) {
+  const subject = locale === 'tr' ? 'Neryth Görüşme Talebi' : 'Neryth Conversation Request';
   const body = locale === 'tr'
-    ? 'Sektör:\nTesis sayısı:\nEn acil bakım senaryosu:'
-    : 'Sector:\nNumber of facilities:\nMost urgent maintenance scenario:';
+    ? 'Sektör:\nGenel bakım ihtiyacı:\n\nGizli veya kişisel bilgi eklemeyin.'
+    : 'Sector:\nGeneral maintenance need:\n\nDo not include confidential or personal information.';
   return createMailto({ to: SALES_EMAIL, subject, body });
 }
 
 export function renderContactPage({ page, language, locale }) {
   const content = language.contact;
-  if (!content?.draftTitle || !Array.isArray(content.prompts) || content.prompts.length !== 3) {
+  if (!content?.draftTitle || !Array.isArray(content.prompts) || content.prompts.length !== 2) {
     throw new Error('Contact page requires the approved email draft contract');
   }
-  const mailto = demoMailto(locale);
+  const mailto = conversationMailto(locale);
   return `<div class="page-shell page-shell--contact">
     <section class="page-intro page-intro--contact container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
