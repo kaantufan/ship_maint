@@ -50,6 +50,7 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 | API contract | PASS; 308 client calls matched 382 backend routes |
 | Ops security + production artifacts | PASS |
 | `npm run check:security-fast` | HOLD exactly on route inventory; parser/scope/contracts/Gitleaks and focused suite passed (121 passed, 3 skipped because the disposable database was not attached to this fast run) |
+| `npm run test:security` | HOLD on three gates: route inventory, the same route gate inside backend full Vitest, and Trivy protected-scope findings. All remaining orchestrated audits, tests, builds and lints passed. |
 | Root/backend/frontend npm audit | PASS; zero vulnerabilities |
 | Gitleaks reachable history | PASS after one exact synthetic private-key fixture fingerprint exception; no broad path/regex exception |
 | Trivy filesystem | HOLD; 11 off-limits dashboard dependency findings and one protected Dockerfile misconfiguration; zero secret findings |
