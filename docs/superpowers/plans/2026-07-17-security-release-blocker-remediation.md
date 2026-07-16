@@ -146,14 +146,19 @@ npm --prefix backend run lint
 **Interfaces:**
 - Custom guard semantics are declared in an exact name-to-capability registry containing `auth`, `role`, `facility`, `validation`, `audit` and `stepUp` booleans.
 - Any undeclared custom guard remains `UNKNOWN`.
+- The first admin/auth wave currently contains 77 routes: 9 PASS, 17 FAIL and 51 UNKNOWN. Its 51 UNKNOWN rows are exact reviewed admin-guard parser gaps; its validation and audit gaps remain real failures.
+- A validator middleware counts only when its error result is consumed or the exact middleware is registered as self-terminating; merely naming an `express-validator` chain does not prove rejection.
 
-- [ ] **Step 1: Export current JSON and split findings into parser-semantic UNKNOWN, real missing validation and real missing audit**
-- [ ] **Step 2: Add parser tests for each reviewed custom guard before registering its semantics**
-- [ ] **Step 3: Add route-level validators to every real mutation gap and explicit successful audit paths to every real audit gap**
-- [ ] **Step 4: Process route modules in deterministic waves: admin/auth, personnel/facility, work-order/maintenance, inventory/procurement, reports/AI/integrations**
-- [ ] **Step 5: After every wave run parser tests plus affected route tests; regenerate counts and require monotonic decrease**
-- [ ] **Step 6: Finish only when `npm run check:route-security` and `routeGuardInventory.test.ts` pass at zero findings**
-- [ ] **Step 7: Commit one conventional commit per route wave**
+- [x] **Step 1: Export current JSON and split findings into parser-semantic UNKNOWN, real missing validation and real missing audit**
+- [x] **Step 2: Add exact parser tests/registry for `requireAdminPermission`, both admin step-up guards, non-recovery and privileged-analytics restrictions; keep lookalike guards UNKNOWN**
+- [x] **Step 3: Recognize only exact successful audit calls (`adminAuditLog`, `godAuditLog`, `writeAdminAudit`, `recordLoginAttempt`) and reject logger/name-only lookalikes**
+- [ ] **Step 4: Harden the parser so validator presence without error consumption cannot produce a false PASS**
+- [ ] **Step 5: Add malformed-input negative tests and exact validators to the seven real `admin.ts` mutation gaps; make PATCH/suspend consume validation errors**
+- [ ] **Step 6: Process real audit gaps in order: `adminAuth → adminUsage → adminAiUsage → adminSupport → auth`; preserve denied-attempt and successful-mutation evidence**
+- [ ] **Step 7: Continue deterministic waves: personnel/facility, work-order/maintenance, inventory/procurement, reports/AI/integrations**
+- [ ] **Step 8: After every wave run parser tests plus affected route tests; regenerate counts and require monotonic decrease**
+- [ ] **Step 9: Finish only when `npm run check:route-security` and `routeGuardInventory.test.ts` pass at zero findings**
+- [ ] **Step 10: Commit one conventional commit per parser/route wave**
 
 ### Task 5: Move auth, API-key and AI limits to shared Redis counters
 

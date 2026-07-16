@@ -4,7 +4,7 @@
 
 **Audit/source-hardening outcome: complete. Release outcome: HOLD.**
 
-The branch materially improves secret handling, upload validation, webhook SSRF resistance, log redaction, QR output handling, user JWT claim binding, disposable tenant-isolation evidence, CI secret scanning and bounded security/performance harnesses. It does not justify a claim that leakage is impossible. Direct-origin exposure, 226 unresolved route-security rows, browser token transport, process-local rate limiting, runtime image CVEs, unproven backup recovery and missing staging evidence remain release blockers.
+The branch materially improves secret handling, upload validation, webhook SSRF resistance, log redaction, QR output handling, user JWT claim binding, route-guard inventory accuracy, disposable tenant-isolation evidence, CI secret scanning and bounded security/performance harnesses. It does not justify a claim that leakage is impossible. Direct-origin exposure, 183 unresolved route-security rows, browser token transport, process-local rate limiting, runtime image CVEs, unproven backup recovery and missing staging evidence remain release blockers.
 
 No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Dockerfile, secret rotation or backup restore was performed.
 
@@ -14,7 +14,7 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 |---|---|---|
 | Tenant/facility/RBAC request chain | PASS for exercised matrix | Fresh PostgreSQL lab 43/43; real loopback `resolveTenant → authenticate → facilityResolver → requireRole` chain 117/117; foreign company 403, foreign object 404, unassigned facility 403, role escalation 403, positive controls |
 | Raw SQL and upsert tenant scope | PASS | 329 TypeScript files scanned; 13 raw-SQL callsites with 7 exact exemptions, all remaining company-scoped; 6 upserts company-scoped in `where` and `create` |
-| Route authorization inventory | HOLD | 385 total; 159 PASS, 95 FAIL, 131 UNKNOWN; 226 unresolved and 115 mutation validation gaps |
+| Route authorization inventory | HOLD | 385 total; 202 PASS, 107 FAIL, 76 UNKNOWN; 183 unresolved, 115 mutation validation gaps and 40 audit gaps; exact guard/audit parser wave independently reviewed |
 | Upload/content trust | PASS for implemented parsers | 204 focused tests; signature, OOXML traversal/entry/expanded-size/compression-ratio limits and invalid-upload cleanup |
 | Webhook/SSRF | PASS for implemented helper | 167 focused tests; public-IP validation, DNS pin, original TLS hostname, manual redirects, bounded response/time, no embedded credentials |
 | Secret/log/artifact | PARTIAL PASS | Gitleaks full history after exact fixture allowlist; free-form logger 3/3; production artifact gate; no production backup/image-layer secret claim |
