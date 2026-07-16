@@ -27,12 +27,14 @@ import {
     type SecurityLabAuthAdapter,
     type SecurityLabAdapters,
     type SecurityLabFixture,
+    type SecurityIdentity,
     type SecurityLabOwnership,
     type SecurityLabStore,
     type SecurityPreflightProvider,
     type SecurityStagingEvidence,
     type SecurityStagingPreflight,
     type SecurityStagingUnsignedAttestation,
+    type SecurityTokenMaterial,
 } from './securityLab';
 
 interface SecurityLabBridgeModule {
@@ -367,6 +369,38 @@ describe('disposable two-tenant fixture', () => {
 
         await fixture.teardown();
         expect(() => fixture.requestContext(admin.id)).toThrow('active');
+    });
+
+    it('revokes every issued identity exactly once before idempotent teardown completes', async () => {
+        const store = new InMemorySecurityLabStore();
+        const revokedIdentityIds: string[] = [];
+        const revoke = vi.fn(async (
+            identity: SecurityIdentity,
+            _tokens: SecurityTokenMaterial,
+        ): Promise<void> => {
+            revokedIdentityIds.push(identity.id);
+        });
+        const authAdapter: SecurityLabAuthAdapter = {
+            issue: async (identity) => ({
+                accessToken: `access-${identity.id}`,
+                csrfToken: `csrf-${identity.id}`,
+                refreshToken: `refresh-${identity.id}`,
+            }),
+            prepareIdentity: async (identity) => ({
+                password: `password-${identity.id}`,
+                passwordHash: `password-hash-${identity.id}`,
+            }),
+            revoke,
+        };
+        const fixture = await createSecurityLab({ ...labOptions(store), authAdapter });
+
+        expect(await fixture.teardown()).toEqual({ deletedRows: 62, remainingRows: 0 });
+        expect(await fixture.teardown()).toEqual({ deletedRows: 0, remainingRows: 0 });
+        expect(revoke).toHaveBeenCalledTimes(12);
+        expect(new Set(revokedIdentityIds)).toEqual(new Set([
+            ...Object.values(fixture.roles.companyA),
+            ...Object.values(fixture.roles.companyB),
+        ].map((identity) => identity.id)));
     });
 
     it('rolls back every row when fixture creation fails part-way through', async () => {
@@ -1185,13 +1219,12 @@ describe('real PostgreSQL security lab integration', () => {
                 prisma.refreshToken.count({ where }),
             ])).toEqual([0, 0, 0, 0, 0]);
 
-            _clearUserCacheForTesting();
             const afterTeardown = await authenticateBoundary(admin.companyId);
             expect(afterTeardown.next).not.toHaveBeenCalled();
             expect(afterTeardown.responseState).toMatchObject({
                 body: {
                     error: {
-                        code: 'ACCOUNT_NOT_ELIGIBLE',
+                        code: 'TOKEN_REVOKED',
                     },
                 },
                 statusCode: 401,

@@ -858,6 +858,7 @@ export interface SecurityLabAuthAdapter {
     assertDatabaseUrl?(databaseUrl: string): void;
     issue(identity: SecurityIdentity, prepared: SecurityPreparedIdentity): Promise<SecurityTokenMaterial>;
     prepareIdentity(identity: SecurityIdentity): Promise<SecurityPreparedIdentity>;
+    revoke?(identity: SecurityIdentity, tokens: SecurityTokenMaterial): Promise<void>;
 }
 
 export interface SecurityRequestContext {
@@ -1004,6 +1005,19 @@ export class NerythApplicationSecurityAuthAdapter implements SecurityLabAuthAdap
             });
         } catch {
             throw new Error('Security lab application credential issuance failed.');
+        }
+    }
+
+    async revoke(identity: SecurityIdentity, tokens: SecurityTokenMaterial): Promise<void> {
+        try {
+            const [{ authService }, { invalidateUserCache }] = await Promise.all([
+                import('../../services/authService'),
+                import('../../middleware/auth'),
+            ]);
+            authService.revokeAccessToken(tokens.accessToken);
+            invalidateUserCache(identity.id);
+        } catch {
+            throw new Error('Security lab application credential revocation failed.');
         }
     }
 }
@@ -1629,7 +1643,8 @@ export async function createSecurityLab(options: CreateSecurityLabOptions): Prom
     });
 
     const identities = [...Object.values(rolesA), ...Object.values(rolesB)];
-    const authAdapter = options.authAdapter ?? new InMemorySecurityAuthAdapter(options.tokenFactory ?? defaultTokenFactory);
+    const authAdapter: SecurityLabAuthAdapter =
+        options.authAdapter ?? new InMemorySecurityAuthAdapter(options.tokenFactory ?? defaultTokenFactory);
     const preparedVault = new Map<string, SecurityPreparedIdentity>();
     try {
         for (const identity of identities) {
@@ -1695,6 +1710,7 @@ export async function createSecurityLab(options: CreateSecurityLabOptions): Prom
     type Lifecycle = 'ACTIVE' | 'CLEANUP_FAILED' | 'TEARING_DOWN' | 'TORN_DOWN';
     let lifecycle: Lifecycle = 'ACTIVE';
     let inFlightTeardown: Promise<SecurityLabTeardownResult> | null = null;
+    let credentialsRevoked = false;
     const sanitizedReport = (): SecurityLabSanitizedReport =>
         Object.freeze({
             adapters: adapterSnapshot,
@@ -1754,9 +1770,19 @@ export async function createSecurityLab(options: CreateSecurityLabOptions): Prom
             value: async (): Promise<SecurityLabTeardownResult> => {
                 if (inFlightTeardown) return inFlightTeardown;
                 lifecycle = 'TEARING_DOWN';
-                credentialVault.clear();
                 const currentTeardown = (async () => {
                     try {
+                        if (!credentialsRevoked) {
+                            if (authAdapter.revoke) {
+                                for (const identity of identities) {
+                                    const entry = credentialVault.get(identity.id);
+                                    if (!entry) throw new Error('credential material unavailable');
+                                    await authAdapter.revoke(identity, entry.tokens);
+                                }
+                            }
+                            credentialsRevoked = true;
+                            credentialVault.clear();
+                        }
                         return await options.store.transaction(ownership, async (transaction) => {
                             const deletedRows = await transaction.deleteOwned();
                             const remainingRows = await transaction.countOwned();
