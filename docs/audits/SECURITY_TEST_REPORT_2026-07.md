@@ -4,7 +4,7 @@
 
 **Audit/source-hardening outcome: complete. Release outcome: HOLD.**
 
-The branch materially improves secret handling, upload validation, webhook SSRF resistance, log redaction, QR output handling, disposable tenant-isolation evidence, CI secret scanning and bounded security/performance harnesses. It does not justify a claim that leakage is impossible. Direct-origin exposure, 226 unresolved route-security rows, process-local rate limiting, runtime image CVEs, unproven backup recovery, authentication contract gaps and missing staging evidence remain release blockers.
+The branch materially improves secret handling, upload validation, webhook SSRF resistance, log redaction, QR output handling, user JWT claim binding, disposable tenant-isolation evidence, CI secret scanning and bounded security/performance harnesses. It does not justify a claim that leakage is impossible. Direct-origin exposure, 226 unresolved route-security rows, browser token transport, process-local rate limiting, runtime image CVEs, unproven backup recovery and missing staging evidence remain release blockers.
 
 No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Dockerfile, secret rotation or backup restore was performed.
 
@@ -19,6 +19,7 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 | Webhook/SSRF | PASS for implemented helper | 167 focused tests; public-IP validation, DNS pin, original TLS hostname, manual redirects, bounded response/time, no embedded credentials |
 | Secret/log/artifact | PARTIAL PASS | Gitleaks full history after exact fixture allowlist; free-form logger 3/3; production artifact gate; no production backup/image-layer secret claim |
 | QR/output | PASS for changed paths | Backend 8/8 plus frontend renderer/component 5/5; no active SVG references or HTML string sinks; stored hostile values remain inert `textContent`; popup activation and image-settle printing independently replayed |
+| User access JWT context | PASS for changed paths | Login/refresh/impersonation issuance plus HTTP, logout and Socket.IO verification share HS256, `neryth-user`, `neryth-api`; 210/210 focused tests, backend typecheck and independent review passed |
 | Dependency audit | PASS for root/backend/frontend | `npm audit --audit-level=high`: zero vulnerabilities in all three package trees |
 | Filesystem/image configuration | HOLD | Trivy source scan: 11 dependency findings in off-limits `god-dashboard`; one protected Dockerfile misconfiguration; running server images separately have fixed HIGH/CRITICAL CVEs |
 | Edge/bot/WAF | HOLD | Direct origin remains reachable; no authorized WAF/firewall mutation or staging bot corpus |
@@ -35,6 +36,7 @@ No production mutation, deployment, firewall, Cloudflare, Caddy, Compose, Docker
 - Outbound webhooks connect to the already validated IP and refuse redirects/credential-bearing URLs.
 - Logger redaction covers structured and free-form secret shapes.
 - QR routes/services apply strict input and output boundaries; batch printing prevalidates PNG data URLs and constructs the popup exclusively with DOM APIs and `textContent`.
+- User and impersonation access tokens are cryptographically bound to one HS256 issuer/audience context without merging setup/reset/admin token realms.
 - Bounded k6 profiles refuse production and require a short-lived signed staging attestation; the comparator refuses incomplete or incomparable cohorts.
 - A lockout-safe origin-hardening runbook was prepared without modifying protected infrastructure.
 
@@ -95,7 +97,7 @@ Release remains **HOLD** until, at minimum:
 
 1. direct origin is closed and trusted client IP behavior is independently verified;
 2. SEC-ROUTE-001 reaches zero unresolved rows or every exact exception has named negative evidence;
-3. user token transport/claim contracts and distributed limiters are hardened;
+3. browser token transport and distributed limiters are hardened;
 4. patched, digest-pinned runtime images are deployed and scanned;
 5. production key provisioning/legacy rotation and encrypted restore evidence exist;
 6. signed staging passes authenticated DAST/security flows, bot effectiveness/false-positive gates and the 5+5 performance comparator;

@@ -67,7 +67,7 @@ export const USER_ACCESS_TOKEN_VERIFY_OPTIONS = Object.freeze({
 });
 ```
 
-- [ ] **Step 1: Add tests that reject missing issuer, wrong audience and non-HS256 user/impersonation tokens**
+- [x] **Step 1: Add tests that reject missing issuer, wrong audience and non-HS256 user/impersonation tokens**
 
 Run:
 
@@ -77,7 +77,7 @@ npm --prefix backend test -- --run src/config/userAccessTokenContract.test.ts sr
 
 Expected before implementation: wrong-audience and missing-issuer tokens are accepted or sign helpers are missing.
 
-- [ ] **Step 2: Centralize sign/verify options and apply them to login, refresh, logout, socket and impersonation paths**
+- [x] **Step 2: Centralize sign/verify options and apply them to login, refresh, logout, socket and impersonation paths**
 
 Every access-token sign call uses:
 
@@ -91,7 +91,7 @@ Every access-token verification uses:
 jwt.verify(token, config.jwtSecret, USER_ACCESS_TOKEN_VERIFY_OPTIONS);
 ```
 
-- [ ] **Step 3: Run focused suites, backend typecheck and lint**
+- [x] **Step 3: Run focused suites, backend typecheck and lint**
 
 ```bash
 npm --prefix backend test -- --run src/config/userAccessTokenContract.test.ts src/middleware/auth.test.ts src/socket/middleware/socketAuth.test.ts src/routes/auth.test.ts
@@ -99,7 +99,7 @@ npm --prefix backend exec -- tsc --noEmit
 npm --prefix backend run lint
 ```
 
-- [ ] **Step 4: Commit `fix(auth): bind user tokens to issuer and audience`**
+- [x] **Step 4: Commit `fix(security): enforce user access token contract`**
 
 ### Task 3: Migrate browser sessions to cookie-only transport
 
@@ -113,18 +113,27 @@ npm --prefix backend run lint
 - Modify: `frontend/src/services/sessionRefresh.test.ts`
 - Modify: `frontend/src/pages/Login.tsx`
 - Modify: `frontend/src/services/api/auth.ts`
+- Modify: `frontend/src/hooks/useAIChat.ts`
+- Modify: `frontend/src/hooks/useSocket.ts`
+- Modify: `frontend/src/store/adminStore.ts`
+- Modify: `frontend/src/pages/admin/TenantDetail.tsx`
+- Modify: `backend/src/socket/socketServer.ts`
+- Modify: `backend/src/routes/admin.ts`
 
 **Interfaces:**
 - Login response: `{ success: true, data: { user } }`; refresh response: `{ success: true, data: null }`.
 - `authenticate` may still accept `Authorization: Bearer` for explicit API clients, but the SPA never reads or sends it.
 - `refreshAndHydrateSession(): Promise<void>` rotates cookies and hydrates `/auth/me` using cookies.
+- Socket.IO browser handshakes read the `access_token` cookie; query-string and browser `auth.token` credentials are removed. An explicit reviewed non-browser bearer handshake may remain separate.
+- Admin impersonation writes a short-lived user access cookie without exposing the impersonation JWT to JavaScript; stopping impersonation clears that cookie before returning to the admin surface.
 
 - [ ] **Step 1: Change route tests to assert `accessToken` and `refreshToken` are absent from login/refresh bodies and body refresh fallback is rejected**
 - [ ] **Step 2: Change frontend tests so auth state contains no token fields and retry requests rely on `withCredentials`**
 - [ ] **Step 3: Remove body tokens and body/header refresh fallback; retain HttpOnly `Secure` `SameSite=Strict` cookies and CSRF header**
-- [ ] **Step 4: Refactor login, hydration, retry queue and Socket.IO recovery to use cookie state plus `/auth/me`**
-- [ ] **Step 5: Run backend auth, frontend authStore/sessionRefresh/client/Login tests, both typechecks and builds**
-- [ ] **Step 6: Commit `fix(auth): make browser sessions cookie only`**
+- [ ] **Step 4: Refactor login, hydration, retry queue, raw AI streaming and Socket.IO recovery to use cookie state plus `/auth/me`**
+- [ ] **Step 5: Make browser impersonation cookie-bound and prove stop/failure paths clear the tenant cookie without disturbing the admin session**
+- [ ] **Step 6: Run backend auth/socket/admin, frontend authStore/sessionRefresh/client/Login/socket/AI/impersonation tests, both typechecks and builds**
+- [ ] **Step 7: Commit `fix(auth): make browser sessions cookie only`**
 
 ### Task 4: Close the route-security inventory without exemptions that hide controls
 
