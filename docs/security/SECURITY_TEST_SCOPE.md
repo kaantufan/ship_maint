@@ -18,9 +18,43 @@ session identifier, and cleanup result for every active run.
 | Security staging | `https://security-staging.neryth.com` | **Not assumed to exist and not authorized until provisioned and verified** | Once verified, the same active tests as local against isolated synthetic data only |
 | Production landing | `https://neryth.com` | Authorized within the production limits below | Public, unauthenticated, semantically read-only `GET` and `HEAD` requests only |
 | Production application | `https://app.neryth.com` | Authorized within the production limits below | Public, unauthenticated, semantically read-only `GET` and `HEAD` requests only |
+| Owned server posture | SSH alias `neryth` and its configured host `86.105.4.3` | Authorized by the owner for the read-only posture profile below | Read-only SSH metadata collection and the exact bounded external TCP-connect set below; no application attack traffic or mutation |
 
-Direct origin IPs, alternate hostnames, customer domains, preview deployments,
-third-party providers, and any other host are out of scope.
+Except for the owned-server posture profile, direct origin IPs, alternate
+hostnames, customer domains, preview deployments, third-party providers, and
+any other host are out of scope.
+
+### Owned-server read-only posture profile
+
+SSH must use the configured `ssh neryth` alias and public-key authentication.
+The auditor may collect only sanitized operating-system, kernel, patch-age,
+listener, firewall, effective SSH-policy, fail2ban, unattended-upgrade,
+user/group-count, sudo/docker-membership, timer/cron, file-permission,
+container-hardening, time-sync, log-retention, backup-metadata, and storage
+encryption posture. Commands must be non-interactive and read-only.
+
+The auditor must never read or print `.env` values, process environments,
+container environment variables, database rows, Redis values, tokens, private
+keys, credentials, customer identifiers, file contents that may contain
+secrets, or command histories. It must not write files, install/update/remove
+packages, restart/reload/stop services, change users/groups/permissions,
+modify firewall/SSH/container/database/Redis/cron configuration, rotate keys,
+restore backups, deploy, or invoke privileged commands that mutate state.
+
+From the current authorized workstation, external exposure verification is
+limited to one TCP-connect attempt per port for this exact set:
+`22, 80, 443, 5432, 6379, 2375, 2376, 2019, 3001`. The aggregate rate is at
+most one connection per second, the timeout is at most three seconds, and the
+whole profile is limited to 20 connection attempts. No UDP, SYN/stealth scan,
+top-port expansion, banner brute force, password attempt, exploit payload,
+direct-origin HTTP request, or scan of another address is authorized. An
+unexpectedly reachable management/data port is recorded and the scan stops;
+the service is not probed further.
+
+Any host hardening change, package update, firewall action, SSH restriction,
+container recreation, database/Redis policy change, secret rotation, backup
+restore, or deployment remains a separate explicit-approval action with a
+verified recovery path.
 
 ### Staging verification gate
 
@@ -143,6 +177,9 @@ the following occurs:
 
 - traffic reaches an unlisted, unverified, production, customer, or third-party
   target outside the production allowance;
+- the owned-server audit reaches an address or port outside its exact profile,
+  observes a write attempt, or finds an unexpectedly reachable management/data
+  port;
 - a production mutation or unexpected side effect is observed;
 - the rate, duration, request, concurrency, or payload budget is exceeded;
 - a cross-tenant or cross-facility disclosure, active credential, P0/P1 signal,
@@ -204,5 +241,11 @@ Before sending active traffic, the security orchestrator records:
 - [ ] raw evidence path permissions and tracked-report sanitization;
 - [ ] exact cleanup selectors and idempotent dry-run result; and
 - [ ] production mutation remains disabled.
+
+Before the owned-server profile, the orchestrator additionally records the SSH
+alias resolution without printing key material, the exact nine-port set, the
+one-connection-per-second/20-attempt budget, the command allowlist, and a
+sanitized evidence destination. If any command would require reading secret
+values or mutating host state, that command is skipped and the gap is reported.
 
 If any item is not proven, the run does not start.
