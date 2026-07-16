@@ -202,17 +202,6 @@ if [ "$APPLY" = true ] && [ -z "$EVIDENCE_PATH" ]; then
     fail 'Apply mode requires a durable owner-only --evidence destination.'
 fi
 
-load_credentials
-
-TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/neryth-b2-retention.XXXXXX")"
-chmod 700 "$TEMP_DIR"
-for temp_file in \
-    netrc auth.json authorization.headers request.json response.json \
-    bucket.json inventory-before.jsonl inventory-after.jsonl targets.json evidence.json; do
-    : > "${TEMP_DIR}/${temp_file}"
-    chmod 600 "${TEMP_DIR}/${temp_file}"
-done
-
 if [ -n "$EVIDENCE_PATH" ]; then
     local_mode=""
     local_owner=""
@@ -224,6 +213,17 @@ if [ -n "$EVIDENCE_PATH" ]; then
     [ "$local_owner" = "$current_uid" ] || fail 'Evidence parent must be owned by the current user.'
     (( (8#$local_mode & 8#022) == 0 )) || fail 'Evidence parent must not be writable by group or others.'
 fi
+
+load_credentials
+
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/neryth-b2-retention.XXXXXX")"
+chmod 700 "$TEMP_DIR"
+for temp_file in \
+    netrc auth.json authorization.headers request.json response.json \
+    bucket.json inventory-before.jsonl inventory-after.jsonl targets.json evidence.json; do
+    : > "${TEMP_DIR}/${temp_file}"
+    chmod 600 "${TEMP_DIR}/${temp_file}"
+done
 
 printf 'machine api.backblazeb2.com\nlogin %s\npassword %s\n' \
     "$B2_RETENTION_APPLICATION_KEY_ID" "$B2_RETENTION_APPLICATION_KEY" > "${TEMP_DIR}/netrc"
