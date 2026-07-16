@@ -27,7 +27,6 @@ export function renderResponsiveMedia({
   className = '',
   loading = 'lazy',
   fetchPriority = 'low',
-  caption = true,
 } = {}) {
   const media = getMedia(id);
   if (locale !== 'tr' && locale !== 'en') throw new Error(`Unsupported media locale: ${locale}`);
@@ -38,7 +37,6 @@ export function renderResponsiveMedia({
   const fallback = media.sources.jpeg.at(-1);
   const fallbackSrc = resolveAsset(assetMap, fallback.path, media.id);
   const classes = ['representative-media', className].filter(Boolean).join(' ');
-  const captionText = locale === 'tr' ? 'Temsili görsel' : 'Representative image';
   const aspectToken = media.aspectRatio.replace(/\s+/g, '').replace('/', '-');
 
   const heroImageAttribute = id === 'home-hero' ? ' data-hero-image' : '';
@@ -49,6 +47,5 @@ export function renderResponsiveMedia({
       <source type="image/jpeg" srcset="${escapeHtml(media.sources.jpeg.map(({ path, width }) => `${resolveAsset(assetMap, path, media.id)} ${width}w`).join(', '))}" sizes="${escapeHtml(media.sizes)}">
       <img${heroImageAttribute} src="${escapeHtml(fallbackSrc)}" width="${media.intrinsic.width}" height="${media.intrinsic.height}" alt="${escapeHtml(alt)}" loading="${loading}" fetchpriority="${fetchPriority}" decoding="async">
     </picture>
-    ${caption ? `<figcaption>${escapeHtml(captionText)}</figcaption>` : ''}
   </figure>`;
 }

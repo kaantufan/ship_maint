@@ -26,70 +26,11 @@ test('reduced motion reveals content and disables long-running transforms across
   }
 });
 
-test('home showcase runs its V6.1 scenario and auto-advances while visible', async ({ page }) => {
+test('static product areas stay visible without scenario playback', async ({ page }) => {
   await page.goto('/tr/');
-  const showcase = page.locator('[data-showcase]');
-  await showcase.scrollIntoViewIfNeeded();
-  const selected = page.locator('[data-showcase-tab][aria-selected="true"]');
-  await expect(selected).toHaveCount(1);
-  await expect.poll(
-    () => page.locator('[data-showcase-panel]:not([hidden])').getAttribute('data-scenario-phase'),
-    { timeout: 6_000 },
-  ).toBe('complete');
-  await expect.poll(
-    () => page.locator('[data-showcase-tab][aria-selected="true"]').getAttribute('id'),
-    { timeout: 10_000 },
-  ).toBe('sc-tab-1');
-});
-
-test('all seven product widgets execute their authored V6.1 state sequence', async ({ page }) => {
+  await expect(page.locator('[data-product-area]')).toHaveCount(3);
+  await expect(page.locator('[data-scenario-phase], [data-auto-advance]')).toHaveCount(0);
   await page.goto('/tr/urun/');
-  const tour = page.locator('[data-product-tour]');
-  await tour.scrollIntoViewIfNeeded();
-  const tabs = tour.locator('[data-tour-tab]');
-  const panels = tour.locator('[data-tour-panel]');
-
-  for (let index = 0; index < 7; index += 1) {
-    await tabs.nth(index).click();
-    await expect(panels.nth(index)).toBeVisible();
-    await expect.poll(
-      () => panels.nth(index).getAttribute('data-scenario-phase'),
-      { timeout: 7_000 },
-    ).toBe('complete');
-  }
-});
-
-test('English assistant scenario types and restores the localized answer', async ({ page }) => {
-  await page.goto('/en/product/');
-  const tour = page.locator('[data-product-tour]');
-  await tour.scrollIntoViewIfNeeded();
-  await tour.locator('[data-tour-tab]').nth(1).click();
-  const panel = tour.locator('[data-tour-panel]').nth(1);
-  await expect.poll(
-    () => panel.getAttribute('data-scenario-phase'),
-    { timeout: 7_000 },
-  ).toBe('complete');
-  await expect(panel.locator('.b.bot > .L-en')).toContainText('relevant manual excerpt');
-  await expect(panel.locator('.src')).toBeVisible();
-});
-
-test('dashboard scenario restores all four V6 scenes and advances when visible', async ({ page }) => {
-  await page.goto('/tr/urun/');
-  const dashboard = page.locator('[data-dashboard-scenes]');
-  await dashboard.scrollIntoViewIfNeeded();
-  const tabs = dashboard.locator('[data-dashboard-tab]');
-  const panels = dashboard.locator('[data-dashboard-panel]');
-  const narratives = dashboard.locator('[data-dashboard-narrative]');
-
-  await expect(dashboard).toHaveAttribute('data-enhanced', 'true');
-  await expect(tabs).toHaveCount(4);
-  await expect(panels).toHaveCount(4);
-  await expect(narratives).toHaveCount(4);
-  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
-  await expect.poll(() => tabs.nth(1).getAttribute('aria-selected'), { timeout: 5_000 }).toBe('true');
-
-  await tabs.nth(2).click();
-  await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
-  await expect(panels.nth(2)).toBeVisible();
-  await expect(narratives.nth(2)).toBeVisible();
+  await expect(page.locator('[data-product-area]')).toHaveCount(4);
+  await expect(page.locator('[data-scenario-phase], [data-auto-advance]')).toHaveCount(0);
 });

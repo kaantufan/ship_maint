@@ -7,9 +7,14 @@ import { APPROVED_V61_IMAGES } from './config.mjs';
 import { hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
 
 const namedEntities = Object.freeze({
-  amp: '&', apos: "'", bsol: '\\', colon: ':', comma: ',', equals: '=', gt: '>',
-  lpar: '(', lt: '<', nbsp: ' ', newline: '\n', num: '#', period: '.', quot: '"',
-  rpar: ')', semi: ';', sol: '/', tab: '\t',
+  af: '\u2061', amp: '&', applyfunction: '\u2061', apos: "'", bsol: '\\', colon: ':', comma: ',', equals: '=', gt: '>',
+  emsp: '\u2003', emsp13: '\u2004', emsp14: '\u2005', ensp: '\u2002', hairsp: '\u200a',
+  ic: '\u2063', idot: '\u0130', invisibletimes: '\u2062', invisiblecomma: '\u2063', it: '\u2062', lpar: '(', lrm: '\u200e', lt: '<',
+  mediumspace: '\u205f', nbsp: ' ', negativeverythinspace: '\u200b', negativethinspace: '\u200b',
+  negativemediumspace: '\u200b', negativethickspace: '\u200b', newline: '\n', nobreak: '\u2060', num: '#',
+  numsp: '\u2007', period: '.', puncsp: '\u2008', quot: '"', rlm: '\u200f', rpar: ')', semi: ';', shy: '\u00ad',
+  sol: '/', tab: '\t', thickspace: '\u205f\u200a', thinspace: '\u2009', thinsp: '\u2009', verythinspace: '\u200a',
+  zerowidthspace: '\u200b', zwj: '\u200d', zwnj: '\u200c',
 });
 
 const forbiddenText = [
@@ -32,6 +37,49 @@ const forbiddenText = [
   /googletagmanager|google-analytics|\bgtag\s*\(/i,
   /document\s*\.\s*cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/i,
 ];
+const forbiddenPublicIdentifiers = [
+  /(?:^|[^\p{L}\p{N}])(?:demo|synthetic|sentetik)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=\p{Lu}|\p{N})/u,
+  /(?<=\p{Ll})(?!(?:DEMO|SYNTHETIC|SENTETIK)\p{Lu})(?:[dD][eE][mM][oO]|[sS][yY][nN][tT][hH][eE][tT][iI][cC]|[sS][eE][nN][tT][eE][tT][iI][kK])(?=$|[^\p{L}\p{N}]|\p{Lu}|\p{N})/u,
+  /(?:^|[^\p{L}\p{N}])(?:DEMO|SYNTHETIC|SENTETIK)(?:URL|ID|API)(?=$|[^\p{L}\p{N}])/u,
+  /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?:URL|ID|API)(?=$|[^\p{L}\p{N}])/u,
+  /(?:^|[^\p{L}\p{N}])(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
+  /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
+];
+const forbiddenHtmlDisclosure = [
+  /(?:^|[^\p{L}\p{N}])(?:temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:RBAC|Open(?:AI|\s+AI|[.\-/·]AI)|GPT|LLM|R(?:\s+|[.\-/·]?)A(?:\s+|[.\-/·]?)G|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:webhooks?|subprocessors?)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+(?:supported|operational|configurable)){0,2}(?:\s*-\s*|\s*)sectors?|(?:11|on\s*bir)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}(?:\s*-\s*|\s*)sektör(?:ler)?|(?:6|six)(?:\s+(?:supported|operational|configurable)){0,2}(?:\s*-\s*|\s*)roles?|(?:6|altı)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}(?:\s*-\s*|\s*)rol(?:ler)?)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:manual\s*excerpts?|kılavuz\s*parçalar(?:ı|i))(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:sample[\s-]+(?:data|records?)|(?:data|records?)[\s-]+sample)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:örnek[\s-]+(?:veri(?:ler|leri)?|kayıt(?:lar|ları)?)|(?:veri|kayıt)[\s-]+örne(?:k|ği))(?=$|[^\p{L}\p{N}])/iu,
+];
+const forbiddenHtmlProsePunctuation = [
+  /\p{L}\s*[–—]\s*\p{L}/u,
+  /\p{L}\s+-\s+\p{L}/u,
+];
+const allowedMarketingStemFamilies = [
+  /^demonstr(?:able|ably|at(?:e|es|ed|ing|ion|ions|ive|ives|ively))$/u,
+  /^demograph(?:ic|ics|ical|ically|y|ies)$/u,
+  /^democra(?:cy|cies|t|ts|tic|tically|tize|tizes|tized|tizing|tization|tizations)$/u,
+  /^demoli(?:sh|shes|shed|shing|tion|tions|tionist|tionists)$/u,
+  /^demot(?:e|es|ed|ing|ion|ions)$/u,
+  /^sentetikasyon\p{L}*$/u,
+];
+
+function hasForbiddenMarketingStem(value) {
+  for (const match of value.matchAll(/(?:^|[^\p{L}\p{N}])((?:demo|synthetic|sentetik)[\p{L}\p{N}]*)/giu)) {
+    const token = match[1].toLowerCase();
+    if (!allowedMarketingStemFamilies.some((pattern) => pattern.test(token))) return true;
+  }
+  return false;
+}
+
+const htmlBlockTags = 'address|article|aside|blockquote|dd|div|dl|dt|fieldset|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul';
+const htmlBlockBoundary = '\u241e';
 const allowedHosts = new Set(['neryth.com', 'app.neryth.com', 'schema.org']);
 const navigationHosts = new Set(['neryth.com', 'app.neryth.com']);
 const allowedNamespaceUrls = new Set([
@@ -67,7 +115,7 @@ export function decodeSecurityEntities(value) {
         const codePoint = Number.parseInt(valueDecimal, 10);
         return Number.isSafeInteger(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : match;
       })
-      .replace(/&([a-z]+);/gi, (match, name) => namedEntities[name.toLowerCase()] ?? match);
+      .replace(/&([a-z][a-z0-9]*);/gi, (match, name) => namedEntities[name.toLowerCase()] ?? match);
     if (next === decoded) break;
     decoded = next;
   }
@@ -75,7 +123,10 @@ export function decodeSecurityEntities(value) {
 }
 
 function normalizeSecurityText(value) {
-  const normalized = decodeSecurityEntities(value).normalize('NFKC');
+  const normalized = decodeSecurityEntities(value)
+    .normalize('NFKC')
+    .replace(/\u0130/g, 'I')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
   return [...normalized].filter((character) => {
     const codePoint = character.codePointAt(0);
     return !(
@@ -92,8 +143,21 @@ function normalizeSecurityText(value) {
   }).join('').replace(/\s+/g, ' ');
 }
 
+function canonicalVisibleSecurityText(value, blockBoundary) {
+  return normalizeSecurityText(value)
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(new RegExp(`<\\/?(?:${htmlBlockTags})\\b[^>]*>`, 'gi'), blockBoundary)
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/\s+/g, ' ');
+}
+
 function visibleSecurityText(value) {
-  return normalizeSecurityText(value).replace(/<\/?[a-z][^>]*>/gi, '').replace(/\s+/g, ' ');
+  return canonicalVisibleSecurityText(value, htmlBlockBoundary);
+}
+
+function joinedVisibleSecurityText(value) {
+  return canonicalVisibleSecurityText(value, '');
 }
 
 function normalizeRelative(file) {
@@ -132,7 +196,10 @@ function decodeCssEscapes(value) {
 }
 
 function normalizeUrlValue(value) {
-  const normalized = decodeSecurityEntities(value).normalize('NFKC').replace(/\\/g, '/');
+  const normalized = decodeSecurityEntities(value)
+    .normalize('NFKC')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(/\\/g, '/');
   return [...normalized].filter((character) => {
     const codePoint = character.codePointAt(0);
     return !(
@@ -472,19 +539,69 @@ function assertAllowedOrigins(body, file) {
   }
 }
 
-export function auditReleaseText(body, file = 'unknown') {
+function identifierSecurityText(normalizedBody, extension) {
+  if (extension === '.css') return normalizeSecurityText(decodeCssEscapes(normalizedBody));
+  if (extension === '.js') return normalizeSecurityText(decodeJavaScriptEscapes(normalizedBody));
+  return normalizedBody;
+}
+
+function auditText(body, file, publicCopy) {
   const normalizedBody = normalizeSecurityText(body);
   const visibleBody = visibleSecurityText(body);
-  if (forbiddenText.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody))) {
+  const joinedVisibleBody = joinedVisibleSecurityText(body);
+  const extension = path.posix.extname(file).toLowerCase();
+  const hasForbiddenGeneralText = forbiddenText.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody));
+  const hasForbiddenIdentifier = publicCopy
+    && forbiddenPublicIdentifiers.some((pattern) => pattern.test(identifierSecurityText(normalizedBody, extension)));
+  const hasForbiddenHtmlCopy = publicCopy && extension === '.html' && (
+    hasForbiddenMarketingStem(normalizedBody)
+    || hasForbiddenMarketingStem(visibleBody)
+    || hasForbiddenMarketingStem(joinedVisibleBody)
+    || forbiddenHtmlDisclosure.some((pattern) => (
+      pattern.test(normalizedBody) || pattern.test(visibleBody) || pattern.test(joinedVisibleBody)
+    ))
+    || forbiddenHtmlProsePunctuation.some((pattern) => pattern.test(visibleBody))
+  );
+  if (hasForbiddenGeneralText || hasForbiddenIdentifier || hasForbiddenHtmlCopy) {
     throw new Error(`forbidden content: ${file}`);
   }
   // HTML character references are decoded by the browser in attribute values,
   // not into new markup. Parse raw markup and decode each attribute in
   // parseAttributes() so escaped documentation cannot become a synthetic tag.
   assertSafeHtml(String(body), file);
-  if (path.posix.extname(file).toLowerCase() === '.css') assertSafeCss(String(body), file);
+  if (extension === '.css') assertSafeCss(String(body), file);
   assertSafeExecutableText(normalizedBody, file);
   assertAllowedOrigins(normalizedBody, file);
+}
+
+export function auditReleaseText(body, file = 'unknown') {
+  auditText(body, file, true);
+}
+
+const approvedSourceAuditPaths = new Set([
+  'templates/v61-layout.mjs',
+  'templates/gateway.mjs',
+  'config.mjs',
+  'escape-html.mjs',
+]);
+
+function assertApprovedSourceAuditPath(file) {
+  if (typeof file !== 'string') throw new TypeError('Landing source audit path must be a string');
+  const normalized = file.replaceAll('\\', '/');
+  const segments = normalized.split('/');
+  const isSafeRelativePath = normalized
+    && !normalized.startsWith('/')
+    && segments.every((segment) => segment && segment !== '.' && segment !== '..' && !segment.startsWith('.'));
+  const isApprovedPath = approvedSourceAuditPaths.has(normalized)
+    || (normalized.startsWith('v61-source/') && normalized.length > 'v61-source/'.length);
+  if (!isSafeRelativePath || !isApprovedPath) {
+    throw new Error(`forbidden landing source audit path: ${file}`);
+  }
+  return normalized;
+}
+
+export function auditSourceText(body, file = 'unknown') {
+  auditText(body, assertApprovedSourceAuditPath(file), false);
 }
 
 export async function checkRelease(rootDir, manifest) {

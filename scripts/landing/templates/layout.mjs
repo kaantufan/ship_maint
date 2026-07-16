@@ -57,11 +57,9 @@ function renderNavLink({ href, label, current = false, className = '' }) {
 
 function renderNavigation({ language, locale, routeId, routes, drawer = false }) {
   const route = getRoute(routeId, routes);
-  const securityRoute = getRoute('home', routes);
   const links = [
     { id: 'product', label: language.nav.product, href: routeHref(getRoute('product', routes), locale) },
     { id: 'solutions', label: language.nav.sectors, href: routeHref(getRoute('solutions', routes), locale) },
-    { id: 'trust', label: language.nav.security, href: `${routeHref(securityRoute, locale)}#trust-boundary` },
     { id: 'pricing', label: language.nav.pricing, href: routeHref(getRoute('pricing', routes), locale) },
     { id: 'resources', label: language.nav.resources, href: routeHref(getRoute('resources', routes), locale) },
     { id: 'about', label: language.nav.about, href: routeHref(getRoute('about', routes), locale) },
@@ -72,11 +70,11 @@ function renderNavigation({ language, locale, routeId, routes, drawer = false })
     current: link.id === routeId,
   })}</li>`).join('');
   const login = renderNavLink({ href: `${APP_ORIGIN}/login`, label: language.nav.login, className: 'button button--quiet' });
-  const demo = renderNavLink({ href: mailto, label: language.nav.demo, className: 'button button--amber' });
+  const contactAction = renderNavLink({ href: mailto, label: language.nav.contact, className: 'button button--amber' });
   const languageRoute = routeHref(route, locale === 'tr' ? 'en' : 'tr');
   const languageLink = renderNavLink({ href: languageRoute, label: language.alternateLanguageName, className: 'language-link' });
   const listClass = drawer ? 'nav-list nav-list--drawer' : 'nav-list';
-  return `<ul class="${listClass}">${list}<li class="nav-list__login">${login}</li><li>${demo}</li><li>${languageLink}</li></ul>`;
+  return `<ul class="${listClass}">${list}<li class="nav-list__login">${login}</li><li>${contactAction}</li><li>${languageLink}</li></ul>`;
 }
 
 function renderStaticHeader({ language, locale, routeId, routes, assetMap }) {
@@ -84,7 +82,7 @@ function renderStaticHeader({ language, locale, routeId, routes, assetMap }) {
   const mark = assetMap?.['img/neryth-mark.svg'];
   return `<header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="${escapeHtml(homeHref)}" aria-label="Neryth — ${escapeHtml(language.languageName)}" data-nav-background>
+    <a class="brand" href="${escapeHtml(homeHref)}" aria-label="Neryth | ${escapeHtml(language.languageName)}" data-nav-background>
       ${mark ? `<img class="brand__mark" src="/${escapeHtml(mark)}" width="32" height="32" alt="">` : '<span class="brand__mark brand__mark--fallback" aria-hidden="true">N</span>'}<span class="brand__word">Neryth</span>
     </a>
     <nav class="site-nav" aria-label="${escapeHtml(language.nav.navigationLabel)}" data-nav-static data-nav-background>

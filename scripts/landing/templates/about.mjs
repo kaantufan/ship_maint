@@ -12,7 +12,7 @@ export function renderAboutPage({ page, language, locale }) {
   if (!content?.quote || !Array.isArray(content.principles) || content.principles.length < 3) {
     throw new Error('About page requires a typographic narrative');
   }
-  const mailto = createMailto({ to: SALES_EMAIL, subject: locale === 'tr' ? 'Neryth Demo Talebi' : 'Neryth Demo Request' });
+  const mailto = createMailto({ to: SALES_EMAIL, subject: locale === 'tr' ? 'Neryth Görüşme Talebi' : 'Neryth Conversation Request' });
   return `<div class="page-shell page-shell--about">
     <section class="page-intro page-intro--about container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>

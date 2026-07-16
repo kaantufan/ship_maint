@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { auditReleaseText, checkRelease } from './release-check.mjs';
+import { auditReleaseText, auditSourceText, checkRelease } from './release-check.mjs';
 
 test('release check rejects undeclared files and internal markers', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
@@ -172,9 +172,9 @@ test('release check rejects private review trees, masters, and unapproved PNG fi
   }
 });
 
-test('release check enforces the exact public artifact extension and dotfile allowlist', async () => {
+test('release check enforces the exact public artifact extension and rejects all dotfiles', async () => {
   for (const file of [
-    '.env', 'secret.env', 'secret.bin', 'hero.tiff', 'hero.bmp', 'hero.psd',
+    '.env', '.generated-by-neryth-landing', 'secret.env', 'secret.bin', 'hero.tiff', 'hero.bmp', 'hero.psd',
     'secret.sqlite', 'credentials.yml', 'claims.md', 'backup.sql', 'review.pdf',
   ]) {
     const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
@@ -307,6 +307,243 @@ test('release scanner rejects normalized claims, local paths, tokens, and encryp
   for (const [index, payload] of payloads.entries()) {
     assert.throws(() => auditReleaseText(payload, `claim-${index}.html`), /forbidden content/i);
   }
+});
+
+const forbiddenPublicCopyCases = [
+  ['English demo label', '<main>Request a demo</main>'],
+  ['Turkish demo inflection', '<main>Demodan önce görüşelim</main>'],
+  ['Turkish demo location inflection', '<main>Demoda görüşelim</main>'],
+  ['Turkish demo plural inflection', '<main>Demolarımız hazır</main>'],
+  ['Turkish demo possessive inflection', '<main>Demomuz hazır</main>'],
+  ['Turkish demo possessive location chain', '<main>Demomuzda inceleyin</main>'],
+  ['Turkish demo accusative inflection', '<main>Demomuzu değerlendirin</main>'],
+  ['Turkish demo dative inflection', '<main>Demomuza katılın</main>'],
+  ['Turkish demo plural accusative inflection', '<main>Demolarımızı değerlendirin</main>'],
+  ['Turkish demo plural possessive location chain', '<main>Demolarımızda inceleyin</main>'],
+  ['Turkish demo connective inflection', '<main>Demoyla başlayın</main>'],
+  ['English synthetic label', '<main>Synthetic data</main>'],
+  ['English synthetic adverb', '<main>Synthetically generated record</main>'],
+  ['Turkish sentetik label', '<main>Sentetik veri</main>'],
+  ['Turkic uppercase dotted-I sentetik label', '<main>SENTETİK VERİ</main>'],
+  ['Turkic uppercase dotted-I entity sentetik label', '<main>SENTET&Idot;K VERİ</main>'],
+  ['Turkish sentetik plural', '<main>Sentetikler hazır</main>'],
+  ['Turkish sentetik noun', '<main>Sentetiklik değerlendirmesi</main>'],
+  ['Turkish sentetik accusative noun', '<main>Sentetikliği değerlendirin</main>'],
+  ['Turkic uppercase dotted-I sentetik inflection', '<main>SENTETİKLİĞİ değerlendirin</main>'],
+  ['Turkish sentetik dative noun', '<main>Sentetikliğe yaklaşın</main>'],
+  ['Turkish sentetik genitive noun', '<main>Sentetikliğin etkisi</main>'],
+  ['Turkish sentetik connective noun', '<main>Sentetiklikle karşılaştırın</main>'],
+  ['Turkish sentetik ablative noun', '<main>Sentetiklikten kaçının</main>'],
+  ['Turkish temsili label', '<main>Temsili kayıt</main>'],
+  ['English illustrative label', '<main>Illustrative record</main>'],
+  ['English sample-data label', '<main>Sample record</main>'],
+  ['English hyphenated sample-data label', '<main>Sample-data label</main>'],
+  ['Turkish sample-data label', '<main>Örnek kayıt</main>'],
+  ['Turkish hyphenated sample-data label', '<main>Örnek-veri etiketi</main>'],
+  ['RBAC disclosure', '<main>RBAC permissions</main>'],
+  ['provider disclosure', '<main>OpenAI assistant</main>'],
+  ['model disclosure', '<main>GPT, LLM and RAG</main>'],
+  ['spaced provider disclosure', '<main>Open AI assistant</main>'],
+  ['hyphenated provider disclosure', '<main>Open-AI assistant</main>'],
+  ['dotted provider disclosure', '<main>Open.AI assistant</main>'],
+  ['slashed provider disclosure', '<main>Open/AI assistant</main>'],
+  ['middle-dot provider disclosure', '<main>Open·AI assistant</main>'],
+  ['spaced model disclosure', '<main>R A G assistant</main>'],
+  ['hyphenated model disclosure', '<main>R-A-G assistant</main>'],
+  ['slashed model disclosure', '<main>R/A/G assistant</main>'],
+  ['middle-dot model disclosure', '<main>R·A·G assistant</main>'],
+  ['dotted model disclosure', '<main>R.A.G. pipeline</main>'],
+  ['database disclosure', '<main>pgvector with Prisma</main>'],
+  ['queue disclosure', '<main>Redis and BullMQ</main>'],
+  ['token disclosure', '<main>JWT authentication</main>'],
+  ['integration disclosure', '<main>API and webhook access</main>'],
+  ['processor disclosure', '<main>Subprocessor list</main>'],
+  ['Turkish processor disclosure', '<main>Alt işleyen listesi</main>'],
+  ['multi-tenant disclosure', '<main>Multi-tenant architecture</main>'],
+  ['tenant-isolation disclosure', '<main>Tenant isolation</main>'],
+  ['exact English sector count', '<main>Built for 11 sectors</main>'],
+  ['hyphenated singular English sector count', '<main>Built for 11-sector coverage</main>'],
+  ['qualified English sector count', '<main>Built for 11 supported sectors</main>'],
+  ['operational English sector count', '<main>Built for 11 operational sectors</main>'],
+  ['two-qualifier English sector count', '<main>Built for 11 supported operational sectors</main>'],
+  ['configurable English sector count', '<main>Built for 11 configurable sectors</main>'],
+  ['worded English sector count', '<main>Built for eleven sectors</main>'],
+  ['exact Turkish sector count', '<main>11 sektör için</main>'],
+  ['qualified Turkish sector count', '<main>11 farklı sektör için</main>'],
+  ['worded Turkish sector count', '<main>On bir sektör için</main>'],
+  ['exact English role count', '<main>Supports 6 roles</main>'],
+  ['hyphenated singular English role count', '<main>Supports 6-role access</main>'],
+  ['worded English role count', '<main>Supports six roles</main>'],
+  ['qualified English role count', '<main>Supports 6 operational roles</main>'],
+  ['two-qualifier English role count', '<main>Supports six supported operational roles</main>'],
+  ['configurable English role count', '<main>Supports 6 configurable roles</main>'],
+  ['exact Turkish role count', '<main>6 rol bulunur</main>'],
+  ['worded Turkish role count', '<main>Altı rol bulunur</main>'],
+  ['qualified Turkish role count', '<main>Altı farklı rol bulunur</main>'],
+  ['manual-excerpt disclosure', '<main>Relevant manual excerpt</main>'],
+  ['Turkish manual-excerpt disclosure', '<main>Kılavuz parçaları</main>'],
+  ['em-dash prose', '<main>Bakım — tek yerde</main>'],
+  ['unspaced em-dash prose', '<main>Bakım—tek yerde</main>'],
+  ['en-dash prose', '<main>Maintenance – one place</main>'],
+  ['unspaced en-dash prose', '<main>Maintenance–one place</main>'],
+  ['ASCII prose dash', '<main>Maintenance - one place</main>'],
+  ['entity-obfuscated label', '<main>Syn&#x74;hetic data</main>'],
+  ['soft-hyphen entity-obfuscated label', '<main>Syn&shy;thetic data</main>'],
+  ['numeric soft-hyphen-obfuscated label', '<main>Syn&#173;thetic data</main>'],
+  ['control-obfuscated architecture term', '<main>R\u200bAG assistant</main>'],
+  ['combining-grapheme-obfuscated architecture term', '<main>R&#x034F;AG assistant</main>'],
+  ['isolate-obfuscated architecture term', '<main>R&#x2066;AG assistant</main>'],
+  ['named zero-width-space-obfuscated architecture term', '<main>R&ZeroWidthSpace;AG assistant</main>'],
+  ['named invisible-times-obfuscated architecture term', '<main>R&InvisibleTimes;AG assistant</main>'],
+  ['comment-separated architecture term', '<main>R<!-- hidden -->AG assistant</main>'],
+  ['template-separated architecture term', '<main>R<template>hidden</template>AG assistant</main>'],
+  ['script-separated architecture term', '<main>R<script type="application/ld+json">{"safe":true}</script>AG assistant</main>'],
+  ['style-separated architecture term', '<main>R<style>.hidden{display:none}</style>AG assistant</main>'],
+  ['block-split architecture term', '<div>Open</div><div>AI</div>'],
+  ['block-split count disclosure', '<div>11</div><div>sectors</div>'],
+  ['noscript disclosure', '<noscript>Manual<span>excerpt</span></noscript>'],
+  ['number-suffixed identifier', '<main id="demo2">Preview</main>'],
+  ['mixed-case camel identifier', '<main id="DeMoRequest">Preview</main>'],
+  ['tag-separated disclosure', '<main>Manual <span>excerpt</span></main>'],
+];
+
+for (const [name, payload] of forbiddenPublicCopyCases) {
+  test(`release scanner rejects public copy disclosure: ${name}`, () => {
+    assert.throws(() => auditReleaseText(payload, 'public-copy.html'), /forbidden content/);
+  });
+}
+
+test('release scanner removes named HTML invisible characters before copy matching', () => {
+  const entityNames = [
+    'ZeroWidthSpace',
+    'NegativeVeryThinSpace',
+    'NegativeThinSpace',
+    'NegativeMediumSpace',
+    'NegativeThickSpace',
+    'zwnj',
+    'zwj',
+    'lrm',
+    'rlm',
+    'NoBreak',
+    'ApplyFunction',
+    'af',
+    'InvisibleTimes',
+    'it',
+    'InvisibleComma',
+    'ic',
+  ];
+  for (const entity of entityNames) {
+    assert.throws(() => auditReleaseText(`<main>R&${entity};AG assistant</main>`, 'public-copy.html'), /forbidden content/, entity);
+  }
+});
+
+test('release scanner canonicalizes named HTML whitespace inside spaced architecture terms', () => {
+  const entityNames = [
+    'ThinSpace',
+    'VeryThinSpace',
+    'hairsp',
+    'MediumSpace',
+    'ThickSpace',
+    'emsp',
+    'ensp',
+    'emsp13',
+    'emsp14',
+    'numsp',
+    'puncsp',
+    'thinsp',
+  ];
+  for (const entity of entityNames) {
+    assert.throws(
+      () => auditReleaseText(`<main>R&${entity};A&${entity};G assistant</main>`, 'public-copy.html'),
+      /forbidden content/,
+      entity,
+    );
+  }
+});
+
+test('public copy policy stays scoped to HTML prose and bounded terms', () => {
+  assert.doesNotThrow(() => auditReleaseText('<main>Paragraphs, fragments and sample collection schedules.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Coverage for 2025 - 2026</main><a href="/feature-guides/product-tour/">Read</a>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Coverage for 2025–2026</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Safe</main><!-- Maintenance — one place -->', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<a href="/maintenance—operations/">Read</a>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<script type="application/ld+json">{"range":"2025–2026"}</script>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Democracy and demographic research.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Sentetikasyon yaklaşımı.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Open air, paragraphs and fragments.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>Keep communication open. AI guidance is optional.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('<main>11 assets across sectors and 6 technicians with roles.</main>', 'safe.html'));
+  assert.doesNotThrow(() => auditReleaseText('const DEMOCRACY = true; const DEMOGRAPHIC = true;', 'safe.js'));
+  assert.doesNotThrow(() => auditReleaseText('main { --content-gap: 1rem; margin: calc(2rem - 1px); }', 'safe.css'));
+  assert.doesNotThrow(() => auditReleaseText('const API = client; const range = end - start;', 'safe.js'));
+});
+
+test('public copy policy permits bounded non-marketing demo stem families', () => {
+  for (const term of [
+    'demonstrate',
+    'demonstrated',
+    'demonstration',
+    'demonstrations',
+    'demographic',
+    'demographics',
+    'democratic',
+    'democratically',
+    'demolition',
+    'demolitions',
+    'demote',
+    'demoted',
+    'sentetikasyon',
+    'sentetikasyonun',
+  ]) {
+    assert.doesNotThrow(() => auditReleaseText(`<main>${term}</main>`, 'safe.html'), term);
+  }
+});
+
+test('public copy policy rejects demo and synthetic identifiers in text assets', () => {
+  for (const [file, payload] of [
+    ['site.css', '.demo-panel { display: block; }'],
+    ['site.js', 'const synthetic_state = true;'],
+    ['site.js', 'const demoRequest = true;'],
+    ['site.js', 'const syntheticData = true;'],
+    ['site.js', 'const statusSentetik = true;'],
+    ['site.css', '.\\64 emo-panel { display: block; }'],
+    ['site.js', 'const d\\u0065moRequest = true;'],
+    ['site.js', 'const demoURL = true;'],
+    ['site.js', 'const demoID = true;'],
+    ['site.js', 'const syntheticAPI = true;'],
+    ['site.js', 'const statusSentetikID = true;'],
+    ['site.js', 'const DEMOURL = true;'],
+    ['site.js', 'const statusDEMOID = true;'],
+    ['site.js', 'const SYNTHETICAPI = true;'],
+    ['site.js', 'const SENTETIKID = true;'],
+    ['site.js', 'const SENTETİKID = true;'],
+    ['site.js', 'const DEMORequest = true;'],
+    ['site.js', 'const statusDEMORequest = true;'],
+    ['site.js', 'const SYNTHETICRecord = true;'],
+    ['site.js', 'const statusSENTETIKPanel = true;'],
+    ['site.svg', '<svg><g id="sentetik-veri"></g></svg>'],
+  ]) {
+    assert.throws(() => auditReleaseText(payload, file), /forbidden content/);
+  }
+});
+
+test('public copy policy has separate fail-closed public and authoring entrypoints', () => {
+  const payload = '<main>Request a demo</main>';
+  assert.throws(() => auditReleaseText(payload, 'v61-source/pages/spoofed.html'), /forbidden content/);
+  assert.throws(() => auditReleaseText(payload, 'public.html', { publicCopy: false }), /forbidden content/);
+  assert.doesNotThrow(() => auditSourceText(payload, 'v61-source/pages/authoring.html'));
+  assert.doesNotThrow(() => auditSourceText(payload, 'templates/v61-layout.mjs'));
+  assert.throws(() => auditSourceText(payload, 'public.html'), /forbidden.*source.*path/i);
+  assert.throws(() => auditSourceText(payload, 'templates/layout.mjs'), /forbidden.*source.*path/i);
+  assert.throws(() => auditSourceText(payload, 'v61-source/../public.html'), /forbidden.*source.*path/i);
+  assert.throws(
+    () => auditSourceText('<script>eval("unsafe")</script>', 'v61-source/pages/authoring.html'),
+    /inline executable|unsafe executable|forbidden content/,
+  );
+  assert.throws(
+    () => auditSourceText('<main>JWT_SECRET=unsafe-secret-value</main>', 'v61-source/pages/authoring.html'),
+    /forbidden content/,
+  );
 });
 
 test('release scanner accepts entity-separated safe rel values', () => {

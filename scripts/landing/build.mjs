@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { assertPublicSourceAssetPath, GENERATED_MARKER } from './artifact-policy.mjs';
+import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { checkRelease } from './release-check.mjs';
 import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
@@ -14,7 +14,6 @@ import { checkLandingSources } from './source-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
-const marker = GENERATED_MARKER;
 const defaultFsOps = { chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile };
 const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
@@ -368,7 +367,6 @@ async function renderFiles(outDir, fsOps) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
-  await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
   const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap);
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
@@ -393,7 +391,7 @@ async function renderFiles(outDir, fsOps) {
     await fsOps.writeFile(absoluteOutputPath, renderCompatibilityRedirect(redirect));
     htmlFiles.push(outputPath);
   }
-  return { files: [marker, ...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate, contract };
+  return { files: [...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate, contract };
 }
 
 export async function buildLanding(options = {}) {
