@@ -50,27 +50,26 @@ const trPages = Object.freeze({
   }),
 });
 
-function trSector({ name, proofLine, imageKey = null, href }) {
+function trSector({ name, imageKey = null, href }) {
   return Object.freeze({
     name,
-    proofLine,
     imageKey,
     href,
   });
 }
 
 const trSectorAtlas = Object.freeze({
-  default: trSector({ name: 'Genel', proofLine: 'Neryth’i bakım ekipleri için inceleyin.', href: '/tr/cozumler/#sector-default' }),
-  maritime: trSector({ name: 'Denizcilik', proofLine: 'Denizcilik yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-maritime' }),
-  aviation: trSector({ name: 'Havacılık', proofLine: 'Havacılık yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-aviation' }),
-  manufacturing: trSector({ name: 'Üretim', proofLine: 'Üretim yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-manufacturing' }),
-  facility: trSector({ name: 'Tesis Yönetimi', proofLine: 'Tesis yönetimi yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-facility' }),
-  transportation: trSector({ name: 'Ulaşım', proofLine: 'Ulaşım yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-transportation' }),
-  energy: trSector({ name: 'Enerji', proofLine: 'Enerji yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-energy' }),
-  telecommunications: trSector({ name: 'Telekomünikasyon', proofLine: 'Telekomünikasyon yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-telecommunications' }),
-  agriculture: trSector({ name: 'Tarım', proofLine: 'Tarım yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-agriculture' }),
-  construction: trSector({ name: 'İnşaat', proofLine: 'İnşaat yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-construction' }),
-  water: trSector({ name: 'Su ve Atık Su', proofLine: 'Su ve atık su yaklaşımını inceleyin.', href: '/tr/cozumler/#sector-water' }),
+  default: trSector({ name: 'Genel', href: '/tr/cozumler/#sector-default' }),
+  maritime: trSector({ name: 'Denizcilik', href: '/tr/cozumler/#sector-maritime' }),
+  aviation: trSector({ name: 'Havacılık', href: '/tr/cozumler/#sector-aviation' }),
+  manufacturing: trSector({ name: 'Üretim', href: '/tr/cozumler/#sector-manufacturing' }),
+  facility: trSector({ name: 'Tesis Yönetimi', href: '/tr/cozumler/#sector-facility' }),
+  transportation: trSector({ name: 'Ulaşım', href: '/tr/cozumler/#sector-transportation' }),
+  energy: trSector({ name: 'Enerji', href: '/tr/cozumler/#sector-energy' }),
+  telecommunications: trSector({ name: 'Telekomünikasyon', href: '/tr/cozumler/#sector-telecommunications' }),
+  agriculture: trSector({ name: 'Tarım', href: '/tr/cozumler/#sector-agriculture' }),
+  construction: trSector({ name: 'İnşaat', href: '/tr/cozumler/#sector-construction' }),
+  water: trSector({ name: 'Su ve Atık Su', href: '/tr/cozumler/#sector-water' }),
 });
 
 const trProduct = Object.freeze({
@@ -89,14 +88,6 @@ const trProduct = Object.freeze({
 const trPricing = Object.freeze({
   badge: 'Fiyatlandırma',
   scopeNote: 'Fiyatlandırma görüşme sırasında paylaşılır.',
-  factorsKicker: 'Değerlendirme',
-  factorsTitle: 'Önce uygunluğu netleştirin.',
-  factorsLead: 'Önceliklerinizi ve ürünü yüksek seviyede konuşuruz.',
-  factors: Object.freeze([
-    Object.freeze({ title: 'İhtiyaç', body: 'Bakım sorununu yüksek seviyede paylaşın.' }),
-    Object.freeze({ title: 'Ürün', body: 'Neryth’in ekibinize uygunluğunu inceleyin.' }),
-    Object.freeze({ title: 'Sonraki adım', body: 'Uygunluk varsa kapsam ve fiyatlandırma net paylaşılır.' }),
-  ]),
   ctaKicker: 'Sonraki adım',
   ctaTitle: 'Neryth’i birlikte değerlendirelim.',
   ctaBody: 'Ürün uygunluğunu konuşmak için görüşme isteyin.',

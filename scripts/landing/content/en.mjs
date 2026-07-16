@@ -50,27 +50,26 @@ const enPages = Object.freeze({
   }),
 });
 
-function enSector({ name, proofLine, imageKey = null, href }) {
+function enSector({ name, imageKey = null, href }) {
   return Object.freeze({
     name,
-    proofLine,
     imageKey,
     href,
   });
 }
 
 const enSectorAtlas = Object.freeze({
-  default: enSector({ name: 'General', proofLine: 'Explore Neryth for maintenance teams.', href: '/en/solutions/#sector-default' }),
-  maritime: enSector({ name: 'Maritime', proofLine: 'Explore the maritime approach.', href: '/en/solutions/#sector-maritime' }),
-  aviation: enSector({ name: 'Aviation', proofLine: 'Explore the aviation approach.', href: '/en/solutions/#sector-aviation' }),
-  manufacturing: enSector({ name: 'Manufacturing', proofLine: 'Explore the manufacturing approach.', href: '/en/solutions/#sector-manufacturing' }),
-  facility: enSector({ name: 'Facility Management', proofLine: 'Explore the facility management approach.', href: '/en/solutions/#sector-facility' }),
-  transportation: enSector({ name: 'Transportation', proofLine: 'Explore the transportation approach.', href: '/en/solutions/#sector-transportation' }),
-  energy: enSector({ name: 'Energy', proofLine: 'Explore the energy approach.', href: '/en/solutions/#sector-energy' }),
-  telecommunications: enSector({ name: 'Telecommunications', proofLine: 'Explore the telecommunications approach.', href: '/en/solutions/#sector-telecommunications' }),
-  agriculture: enSector({ name: 'Agriculture', proofLine: 'Explore the agriculture approach.', href: '/en/solutions/#sector-agriculture' }),
-  construction: enSector({ name: 'Construction', proofLine: 'Explore the construction approach.', href: '/en/solutions/#sector-construction' }),
-  water: enSector({ name: 'Water and Wastewater', proofLine: 'Explore the water and wastewater approach.', href: '/en/solutions/#sector-water' }),
+  default: enSector({ name: 'General', href: '/en/solutions/#sector-default' }),
+  maritime: enSector({ name: 'Maritime', href: '/en/solutions/#sector-maritime' }),
+  aviation: enSector({ name: 'Aviation', href: '/en/solutions/#sector-aviation' }),
+  manufacturing: enSector({ name: 'Manufacturing', href: '/en/solutions/#sector-manufacturing' }),
+  facility: enSector({ name: 'Facility Management', href: '/en/solutions/#sector-facility' }),
+  transportation: enSector({ name: 'Transportation', href: '/en/solutions/#sector-transportation' }),
+  energy: enSector({ name: 'Energy', href: '/en/solutions/#sector-energy' }),
+  telecommunications: enSector({ name: 'Telecommunications', href: '/en/solutions/#sector-telecommunications' }),
+  agriculture: enSector({ name: 'Agriculture', href: '/en/solutions/#sector-agriculture' }),
+  construction: enSector({ name: 'Construction', href: '/en/solutions/#sector-construction' }),
+  water: enSector({ name: 'Water and Wastewater', href: '/en/solutions/#sector-water' }),
 });
 
 const enProduct = Object.freeze({
@@ -89,14 +88,6 @@ const enProduct = Object.freeze({
 const enPricing = Object.freeze({
   badge: 'Pricing',
   scopeNote: 'Pricing is shared during the conversation.',
-  factorsKicker: 'Evaluation',
-  factorsTitle: 'Start by clarifying the fit.',
-  factorsLead: 'We discuss your priorities and the product at a high level.',
-  factors: Object.freeze([
-    Object.freeze({ title: 'Need', body: 'Share the maintenance challenge at a high level.' }),
-    Object.freeze({ title: 'Product', body: 'Explore whether Neryth fits your team.' }),
-    Object.freeze({ title: 'Next step', body: 'If there is a fit, scope and pricing are shared clearly.' }),
-  ]),
   ctaKicker: 'Next step',
   ctaTitle: 'Let’s evaluate Neryth together.',
   ctaBody: 'Request a conversation to discuss the product fit.',

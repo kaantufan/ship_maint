@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
 import { APPROVED_V61_IMAGES, ROUTES, V61_PAGES } from './config.mjs';
+import { en } from './content/en.mjs';
+import { tr } from './content/tr.mjs';
+import { renderPricingPage } from './templates/pricing.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const landingSourceRoot = path.join(repoRoot, 'scripts', 'landing');
@@ -137,6 +140,21 @@ test('home and product publish only concise static product areas', async () => {
   }
   for (const asset of ['css/widgets.css', 'css/tour.css', 'js/widget-scenarios.js', 'js/widgets.js', 'js/tour.js']) {
     assert.equal(result.assetMap[asset], undefined, asset);
+  }
+});
+
+test('pricing and sector dormant contracts contain no residual process or filler copy', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pricing-'));
+  await buildLanding({ outDir, publish: false });
+  const pricingRoute = ROUTES.find(({ id }) => id === 'pricing');
+  const pricing = await readFile(path.join(outDir, outputPath(pricingRoute, 'tr')), 'utf8');
+  assert.doesNotMatch(pricing, /class="road-(?:grid|card)/);
+
+  for (const [locale, language] of [['tr', tr], ['en', en]]) {
+    assert.equal(Object.hasOwn(language.pricing, 'factors'), false);
+    for (const sector of Object.values(language.sectorAtlas)) assert.equal(Object.hasOwn(sector, 'proofLine'), false);
+    const rendered = renderPricingPage({ page: language.pages.pricing, language, locale });
+    assert.doesNotMatch(rendered, /honest-scope|road-(?:grid|card)/);
   }
 });
 

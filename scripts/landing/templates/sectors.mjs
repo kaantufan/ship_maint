@@ -22,7 +22,7 @@ function getSectors(language) {
   if (!entries || typeof entries !== 'object') throw new Error('Missing sector atlas content');
   for (const id of SECTOR_IDS) {
     const sector = entries[id];
-    if (!sector || typeof sector.name !== 'string' || typeof sector.proofLine !== 'string' || !Object.hasOwn(sector, 'imageKey') || typeof sector.href !== 'string') {
+    if (!sector || typeof sector.name !== 'string' || !Object.hasOwn(sector, 'imageKey') || typeof sector.href !== 'string') {
       throw new Error(`Incomplete sector atlas content: ${id}`);
     }
   }
@@ -43,7 +43,7 @@ function renderPanel({ id, sector, locale, assetMap }) {
   const mediaKey = sector.imageKey ?? `sector-${id}`;
   const inspect = locale === 'tr' ? 'Bu sektörü incele' : 'Explore this sector';
   return `<article class="sector-panel" id="${escapeHtml(panelId)}" aria-labelledby="${escapeHtml(headingId)}" data-sector-panel="${escapeHtml(id)}" data-reveal>
-    <div class="sector-panel__copy"><h3 id="${escapeHtml(headingId)}">${escapeHtml(sector.name)}</h3><p>${escapeHtml(sector.proofLine)}</p><a class="text-link sector-panel__anchor" href="${escapeHtml(panelHref(sector.href))}">${escapeHtml(inspect)}</a></div>
+    <div class="sector-panel__copy"><h3 id="${escapeHtml(headingId)}">${escapeHtml(sector.name)}</h3><a class="text-link sector-panel__anchor" href="${escapeHtml(panelHref(sector.href))}">${escapeHtml(inspect)}</a></div>
     ${renderResponsiveMedia({ id: mediaKey, locale, assetMap, className: 'sector-panel__media', loading: 'lazy', fetchPriority: 'low' })}
   </article>`;
 }

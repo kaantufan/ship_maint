@@ -84,6 +84,23 @@ test('home and product expose concise static product areas without invented oper
   expect(await page.locator('main').innerText()).not.toMatch(/\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
 });
 
+test('pricing stays hero plus CTA while solutions remain navigable', async ({ page }) => {
+  for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
+    await page.goto(route);
+    await expect(page.locator('main > section')).toHaveCount(2);
+    await expect(page.locator('main .hero h1')).toBeVisible();
+    await expect(page.locator('main .outro h2')).toBeVisible();
+    await expect(page.locator('.road-grid, .road-card')).toHaveCount(0);
+  }
+
+  for (const route of ['/tr/cozumler/', '/en/solutions/']) {
+    await page.goto(route);
+    await expect(page.locator('main .sector')).toHaveCount(11);
+    await expect(page.locator('main .sector h2')).toHaveCount(11);
+    await expect(page.locator('main .sector img').first()).toBeVisible();
+  }
+});
+
 test('mobile drawer and skip link preserve focus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/tr/');
