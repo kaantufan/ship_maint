@@ -23,6 +23,17 @@ for (const entry of [
   requireMatch(dockerignore.split(/\r?\n/).includes(entry), `.dockerignore must exclude ${entry}`);
 }
 
+const ci = read('.github/workflows/ci.yml');
+const actionReferences = [...ci.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#\s*(\S+))?\s*$/gm)];
+requireMatch(actionReferences.length > 0, 'CI must contain auditable action references');
+for (const [, reference, versionComment] of actionReferences) {
+  requireMatch(
+    /@[0-9a-f]{40}$/i.test(reference),
+    `GitHub Action must be pinned to an immutable full commit SHA: ${reference}`,
+  );
+  requireMatch(Boolean(versionComment), `Pinned GitHub Action must retain a human-readable version comment: ${reference}`);
+}
+
 const deploy = read('scripts/deploy.sh');
 requireMatch(!/--fresh|dist\/prisma\/seed/.test(deploy), 'Production deploy must never expose or execute the development seed');
 requireMatch(/flock is required for concurrency-safe production deployments/.test(deploy), 'Production deploy must fail closed without flock');
