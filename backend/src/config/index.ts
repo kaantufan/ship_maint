@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { validateProductionRateLimitRedisContract } from './cache';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -121,6 +122,7 @@ export function validateConfig(): void {
     }
 
     if (config.nodeEnv === 'production') {
+        validateProductionRateLimitRedisContract(config.nodeEnv);
         if (config.adminJwtSecret.length < 32) {
             throw new Error('ADMIN_JWT_SECRET must be set to a dedicated 32+ character secret in production.');
         }

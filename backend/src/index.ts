@@ -27,6 +27,7 @@ import { checkRedisAvailability, closeQueues, initializeRedisConnection, initial
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
 import { startUsageMeteringFlush } from './services/usageMeteringService';
 import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
+import { RedisRateLimitStore, criticalRateLimitFailureMode } from './middleware/redisRateLimitStore';
 
 // Validate configuration
 validateConfig();
@@ -146,17 +147,34 @@ const tenantKeyGenerator = (req: express.Request): string => {
     return `${tenantId}:${req.ip}`;
 };
 
+const GENERAL_RATE_WINDOW_MS = 15 * 60 * 1000;
+const GENERAL_RATE_MAX = config.nodeEnv === 'production' ? 500 : 10_000;
+const GENERAL_EMERGENCY_MAX = config.nodeEnv === 'production' ? 100 : 2_000;
+const generalRateStore = new RedisRateLimitStore({
+    limiterName: 'general',
+    windowMs: GENERAL_RATE_WINDOW_MS,
+    environment: config.nodeEnv,
+    failureMode: 'emergency-local',
+});
+const authRateStore = new RedisRateLimitStore({
+    limiterName: 'auth',
+    windowMs: GENERAL_RATE_WINDOW_MS,
+    environment: config.nodeEnv,
+    failureMode: criticalRateLimitFailureMode(config.nodeEnv),
+});
+
 const generalLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
+    windowMs: GENERAL_RATE_WINDOW_MS, // 15 minutes
     // A single SPA route may fan out into several scoped API requests. The old
     // 500-request ceiling could lock every user behind the same tenant/IP out
     // during legitimate multi-page sessions and accessibility audits. Keep a
     // production abuse ceiling while allowing deterministic local/E2E runs.
-    max: config.nodeEnv === 'production' ? 500 : 10_000,
+    max: () => generalRateStore.isDegraded() ? GENERAL_EMERGENCY_MAX : GENERAL_RATE_MAX,
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: generalRateStore,
     // Authentication endpoints have dedicated, substantially tighter limiters
     // below. Do not double-count them against the ordinary SPA request budget.
     skip: (req) => /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(req.originalUrl),
@@ -164,12 +182,13 @@ const generalLimiter = rateLimit({
 });
 
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: GENERAL_RATE_WINDOW_MS,
     max: 20,
     message: { success: false, error: 'Too many login attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: authRateStore,
     validate: false,
 });
 
@@ -321,6 +340,12 @@ const sensitiveAuthLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: new RedisRateLimitStore({
+        limiterName: 'sensitive-auth',
+        windowMs: GENERAL_RATE_WINDOW_MS,
+        environment: config.nodeEnv,
+        failureMode: criticalRateLimitFailureMode(config.nodeEnv),
+    }),
     validate: false,
 });
 
@@ -332,6 +357,12 @@ const refreshLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: new RedisRateLimitStore({
+        limiterName: 'refresh',
+        windowMs: GENERAL_RATE_WINDOW_MS,
+        environment: config.nodeEnv,
+        failureMode: criticalRateLimitFailureMode(config.nodeEnv),
+    }),
     validate: false,
 });
 

@@ -50,7 +50,8 @@ vi.mock('bcryptjs', () => ({
 
 // ─── Import modules under test ──────────────────────────────────
 import { resolveTenant } from './tenantResolver';
-import { authenticateApiKey, authenticateAny, requireApiPermission, API_PERMISSIONS } from './apiKeyAuth';
+import { authenticateApiKey, authenticateAny, requireApiPermission, API_PERMISSIONS, apiKeyRateStore } from './apiKeyAuth';
+import { RateLimitStoreUnavailableError } from './redisRateLimitStore';
 import { logActivity, getClientIp, auditMiddleware } from './audit';
 
 // ═════════════════════════════════════════════════════════════════
@@ -655,6 +656,30 @@ describe('authenticateApiKey middleware', () => {
         expect(res2.statusCode).toBe(429);
         expect(res2.body.error).toContain('Rate limit exceeded');
         expect(res2.body.retryAfter).toBe('1 hour');
+    });
+
+    it('passes a Redis rate-store failure to the normalized 503 error path', async () => {
+        const req = createMockReq({
+            headers: { authorization: 'Bearer gemi_abc1234defgh' },
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        mockPrisma.apiKey.findFirst.mockResolvedValue({
+            id: 'ak-redis-failure', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
+            name: 'Key', rateLimit: 1000, expiresAt: null, permissions: [],
+            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+        });
+        mockPlanService.canUseFeature.mockResolvedValue(true);
+        mockBcrypt.compare.mockResolvedValue(true);
+        vi.spyOn(apiKeyRateStore, 'increment').mockRejectedValueOnce(new RateLimitStoreUnavailableError());
+
+        await authenticateApiKey(req, res as any, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            statusCode: 503,
+            code: 'SERVICE_UNAVAILABLE',
+        }));
+        expect(res.statusCode).toBe(200);
     });
 
     it('returns 500 when an unexpected error occurs', async () => {

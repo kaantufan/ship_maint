@@ -55,6 +55,7 @@ describe('validateConfig', () => {
         vi.resetModules();
         // Create a copy of the env to avoid leaking state
         process.env = { ...originalEnv };
+        process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY = 'noeviction';
     });
 
     afterEach(() => {
@@ -323,6 +324,26 @@ describe('validateConfig', () => {
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).toThrow('ADMIN_JWT_SECRET must be set');
+    });
+
+    it('fails closed in production when the Redis rate-limit eviction contract is missing', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        delete process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('REDIS_RATE_LIMIT_MAXMEMORY_POLICY=noeviction');
+    });
+
+    it('rejects an evicting Redis policy for production rate limits', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY = 'allkeys-lru';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('REDIS_RATE_LIMIT_MAXMEMORY_POLICY=noeviction');
     });
 
     it('accepts production admin security configuration when secrets are dedicated', async () => {

@@ -7,7 +7,7 @@
  * 2. Lookup by prefix in ApiKey table
  * 3. Verify full key against stored bcrypt hash
  * 4. Check isActive, expiresAt, plan feature flag
- * 5. In-memory sliding window rate limit
+ * 5. Shared Redis fixed-window rate limit
  * 6. Update lastUsedAt
  * 7. Set req.user (synthetic) + req.apiKeyId + req.apiKeyPermissions
  */
@@ -16,6 +16,8 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../config/database';
 import { planService } from '../services/planService';
 import logger from '../config/logger';
+import { HttpError } from '../utils/errors';
+import { RedisRateLimitStore, criticalRateLimitFailureMode } from './redisRateLimitStore';
 
 // Extend Express Request for API key auth
 declare global {
@@ -27,64 +29,12 @@ declare global {
     }
 }
 
-// ─── In-memory sliding window rate limiter with cleanup ──────────
-interface RateBucket {
-    count: number;
-    windowStart: number;
-}
-const rateBuckets = new Map<string, RateBucket>();
 const RATE_WINDOW_MS = 60 * 60 * 1000; // 1 hour
-const MAX_BUCKETS = 10000;
-const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
-
-// Periodic cleanup of expired buckets to prevent memory leak
-setInterval(() => {
-    const now = Date.now();
-    let cleaned = 0;
-    for (const [key, bucket] of rateBuckets.entries()) {
-        if (now - bucket.windowStart > RATE_WINDOW_MS) {
-            rateBuckets.delete(key);
-            cleaned++;
-        }
-    }
-    if (cleaned > 0) {
-        logger.debug(`Rate bucket cleanup: removed ${cleaned} expired entries, ${rateBuckets.size} remaining`);
-    }
-}, CLEANUP_INTERVAL_MS).unref();
-
-function checkRateLimit(keyId: string, limit: number): boolean {
-    const now = Date.now();
-    const bucket = rateBuckets.get(keyId);
-
-    if (!bucket || now - bucket.windowStart > RATE_WINDOW_MS) {
-        // Enforce max bucket count to prevent memory exhaustion
-        if (rateBuckets.size >= MAX_BUCKETS && !rateBuckets.has(keyId)) {
-            const sorted = [...rateBuckets.entries()].sort((a, b) => a[1].windowStart - b[1].windowStart);
-            const toRemove = Math.floor(sorted.length / 2);
-            for (let i = 0; i < toRemove; i++) {
-                rateBuckets.delete(sorted[i][0]);
-            }
-            logger.warn(`Rate bucket size cap hit: evicted ${toRemove} oldest entries`);
-        }
-        rateBuckets.set(keyId, { count: 1, windowStart: now });
-        return true;
-    }
-
-    if (bucket.count >= limit) {
-        return false;
-    }
-
-    bucket.count++;
-    return true;
-}
-
-function getRemainingRequests(keyId: string, limit: number): number {
-    const bucket = rateBuckets.get(keyId);
-    if (!bucket) return limit;
-    const now = Date.now();
-    if (now - bucket.windowStart > RATE_WINDOW_MS) return limit;
-    return Math.max(0, limit - bucket.count);
-}
+export const apiKeyRateStore = new RedisRateLimitStore({
+    limiterName: 'api-key',
+    windowMs: RATE_WINDOW_MS,
+    failureMode: criticalRateLimitFailureMode(),
+});
 
 // ─── Main middleware ──────────────────────────────────────────────
 
@@ -155,8 +105,9 @@ export const authenticateApiKey = async (
         }
 
         // Rate limit check
-        if (!checkRateLimit(apiKey.id, apiKey.rateLimit)) {
-            const remaining = getRemainingRequests(apiKey.id, apiKey.rateLimit);
+        const rateInfo = await apiKeyRateStore.increment(apiKey.id);
+        const remaining = Math.max(0, apiKey.rateLimit - rateInfo.totalHits);
+        if (rateInfo.totalHits > apiKey.rateLimit) {
             res.status(429).json({
                 error: 'Rate limit exceeded',
                 limit: apiKey.rateLimit,
@@ -167,7 +118,6 @@ export const authenticateApiKey = async (
         }
 
         // Set rate limit headers
-        const remaining = getRemainingRequests(apiKey.id, apiKey.rateLimit);
         res.setHeader('X-RateLimit-Limit', apiKey.rateLimit);
         res.setHeader('X-RateLimit-Remaining', remaining);
 
@@ -195,6 +145,10 @@ export const authenticateApiKey = async (
 
         next();
     } catch (error) {
+        if (error instanceof HttpError) {
+            next(error);
+            return;
+        }
         logger.error('API key authentication error', { error });
         res.status(500).json({ error: 'Authentication error' });
     }

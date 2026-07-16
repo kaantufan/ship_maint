@@ -16,6 +16,7 @@ import {
   FacilityScopeError,
   assertDocumentFacilityAccess,
 } from '../services/facilityScopeService';
+import { RedisRateLimitStore, criticalRateLimitFailureMode } from '../middleware/redisRateLimitStore';
 
 const router = Router();
 
@@ -32,6 +33,11 @@ const aiRateLimitBurst = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
   keyGenerator: aiUserKey,
+  store: new RedisRateLimitStore({
+    limiterName: 'ai-burst',
+    windowMs: 60 * 1000,
+    failureMode: criticalRateLimitFailureMode(),
+  }),
   message: { error: { code: 'AI_BURST_LIMIT', message: 'Cok hizli istek atiyorsunuz. Lutfen biraz bekleyin.' } },
   standardHeaders: true,
   legacyHeaders: false,
@@ -42,6 +48,11 @@ const aiRateLimitDaily = rateLimit({
   windowMs: 24 * 60 * 60 * 1000,
   max: 100,
   keyGenerator: aiUserKey,
+  store: new RedisRateLimitStore({
+    limiterName: 'ai-daily',
+    windowMs: 24 * 60 * 60 * 1000,
+    failureMode: criticalRateLimitFailureMode(),
+  }),
   message: { error: { code: 'AI_DAILY_LIMIT', message: 'Gunluk AI sorgu limitiniz (100) doldu. Yarin tekrar deneyin.' } },
   standardHeaders: true,
   legacyHeaders: false,
