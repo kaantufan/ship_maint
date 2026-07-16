@@ -183,17 +183,17 @@ Expected: mocked external providers and loggers contain no sentinel PII/secret s
 - [ ] After explicit approval, enable Object Lock and 90-day default Governance retention; install exact lifecycle rules for `db/`, `uploads/`, and `manifests/`.
 - [ ] Re-run attestation and require exact native-B2 type, `hard_delete=false`, exact unique capability allowlist, private bucket, SSE-B2, Object Lock, default retention, and lifecycle equality.
 - [ ] Run one new production signed/encrypted backup and controlled-host restore validation using the new key.
-- [ ] Migrate all legacy plaintext sets with Task 2; independently decrypt at least one migrated set on the controlled host and validate `pg_restore --list` plus uploads archive policy.
+- [ ] Backfill signed provenance for all encrypted sets. On the controlled host, decrypt every one of the 24 same-set-ID encrypted pairs, validate `pg_restore --list` plus uploads archive policy, and byte/hash-compare each result to its plaintext counterpart before any plaintext deletion; also restore-check at least one GPG-only historical set.
 - [ ] Prove all retained set IDs have complete ciphertext pairs plus signed manifests and remote hash/size equality.
 - [ ] After a second explicit destructive-phase approval, delete plaintext current versions, verify/delete hidden plaintext versions according to retention policy, and revoke the old broad key.
-- [ ] Verify inventory has zero plaintext objects, zero unexpected hidden plaintext versions, and scheduled backup remains green.
+- [ ] Verify inventory has zero plaintext objects, zero unexpected hidden plaintext versions, and the reconciled daily backup cron remains installed and green.
 
 **Provider verification:**
 
 ```bash
 ssh neryth 'cd /home/kaan/neryth && source scripts/lib/b2-lifecycle.sh && verify_b2_immutable_backup_policy "$B2_REMOTE_NAME" "$B2_BUCKET" 90 30'
 ssh neryth 'cd /home/kaan/neryth && ./scripts/backup.sh scheduled'
-ssh neryth 'systemctl --user status neryth-backup.timer --no-pager'
+ssh neryth 'crontab -l | grep -F "/home/kaan/neryth/scripts/backup.sh"'
 ```
 
 Expected: attestation and new backup succeed; ciphertext + signed provenance exist remotely; restore validation passes; no plaintext deletion occurs before the second approval.
@@ -256,7 +256,7 @@ Expected: every command exits 0 and final CIA verdict is GREEN.
 - [ ] Push the integration branch and fast-forward `landing_page_write_sec` only after all gates pass.
 - [ ] Record the immutable remote SHA and deploy with `scripts/deploy.sh --branch landing_page_write_sec --expected-sha <sha>`.
 - [ ] Verify server HEAD, deployed marker, and remote branch SHA all equal.
-- [ ] Verify application/API health, landing asset integrity, root disk use, container health, backup timer/service status, native-B2 attestation, and a post-deploy signed encrypted backup/restore smoke test.
+- [ ] Verify application/API health, landing asset integrity, root disk use, container health, backup cron/log status, native-B2 attestation, and a post-deploy signed encrypted backup/restore smoke test.
 - [ ] Confirm GitHub issues #2 and #3 acceptance criteria; close only when no external or destructive gate remains.
 - [ ] Leave `/Users/kaantufan/Desktop/neryth` untouched and report that its local branch pointer remains stale behind the safely deployed remote.
 
