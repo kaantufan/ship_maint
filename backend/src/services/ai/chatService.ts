@@ -15,7 +15,14 @@
 
 import { HumanMessage, SystemMessage, AIMessage, BaseMessage } from '@langchain/core/messages';
 import { getTenantPrisma } from '../../config/tenantPrisma';
-import { createChatModel, getSystemPrompt, withRateLimit, AIProviderError, checkProviderHealth } from './aiProviderService';
+import {
+    createChatModel,
+    getSystemPrompt,
+    withRateLimit,
+    withRateLimitAsyncIterable,
+    AIProviderError,
+    checkProviderHealth,
+} from './aiProviderService';
 import { retrieveContext, RAGContext } from './ragPipeline';
 import { ChatbotType, getAIConfig, getModelInfo } from '../../config/aiConfig';
 import { estimateCost, logAiCost } from './costTracker';
@@ -78,6 +85,8 @@ export interface ChatOptions {
     metadata?: Record<string, unknown>;
     /** Internal route-level reservation used to validate SSE before headers flush. */
     quotaReservation?: AiQuotaReservation;
+    /** Internal request signal used to stop provider work after an SSE disconnect. */
+    abortSignal?: AbortSignal;
 }
 
 /** Conversation summary */
@@ -601,9 +610,19 @@ export async function* streamChat(
         // Get streaming chat model
         const model = createChatModel(true, options.temperature ?? 0.3);
 
-        // Stream response
+        // Stream response while holding the shared provider admission slot for
+        // the complete async iteration, including consumer cancellation.
         let fullContent = '';
-        const stream = await model.stream(messages);
+        const providerTokenEstimate = Math.ceil(
+            messages.reduce((sum, item) => sum + String(item.content).length / 4, 0)
+        );
+        const stream = withRateLimitAsyncIterable(
+            () => model.stream(
+                messages,
+                options.abortSignal ? { signal: options.abortSignal } : undefined
+            ),
+            providerTokenEstimate
+        );
 
         for await (const chunk of stream) {
             const content = typeof chunk.content === 'string'
@@ -631,14 +650,8 @@ export async function* streamChat(
             };
         }
 
-        // Final chunk with sources
-        yield {
-            content: '',
-            done: true,
-            sources: context.sources,
-        };
-
-        // Save complete response
+        // Persist all required side effects before publishing the terminal
+        // chunk. SSE consumers are allowed to stop as soon as done is true.
         await saveConversationMessages(
             conversationId,
             companyId,
@@ -657,12 +670,11 @@ export async function* streamChat(
             model: completedModelInfo.chatModel,
             operation: 'chat',
             chatbotType,
-            inputTokens: Math.ceil(messages.reduce((sum, m) => sum + (m.content as string).length / 4, 0)),
+            inputTokens: providerTokenEstimate,
             outputTokens: Math.ceil(fullContent.length / 4),
             durationMs: Date.now() - startTime,
             success: true,
         });
-        await quotaReservation?.release();
 
         const duration = Date.now() - startTime;
         logger.info('Streaming chat completed', {
@@ -671,8 +683,13 @@ export async function* streamChat(
             conversationId,
             durationMs: duration,
         });
+
+        yield {
+            content: '',
+            done: true,
+            sources: context.sources,
+        };
     } catch (error) {
-        await quotaReservation?.release();
         logger.error('Streaming chat failed', {
             companyId,
             chatbotType,
@@ -684,6 +701,8 @@ export async function* streamChat(
             throw new AIProviderError('AI request rate limited', error.provider, error.code);
         }
         throw new ChatServiceError('Streaming chat failed');
+    } finally {
+        await quotaReservation?.release();
     }
 }
 
@@ -860,6 +879,7 @@ export async function clearConversations(
 export async function checkChatHealth(): Promise<{
     healthy: boolean;
     provider: string;
+    embeddingModel: string;
     chatModel: string;
     error?: string;
 }> {
@@ -868,6 +888,7 @@ export async function checkChatHealth(): Promise<{
     return {
         healthy: providerHealth.healthy,
         provider: providerHealth.provider,
+        embeddingModel: providerHealth.embeddingModel,
         chatModel: providerHealth.chatModel,
         error: providerHealth.error,
     };

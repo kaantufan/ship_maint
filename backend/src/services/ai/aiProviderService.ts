@@ -44,6 +44,11 @@ interface DailyTokenReservation {
     state: 'reserved' | 'committed' | 'released';
 }
 
+interface RateLimitLease {
+    commit(): void;
+    release(): void;
+}
+
 /** Rate limit tracking for admission and token usage. */
 interface RateLimitState {
     activeRequests: number;
@@ -71,6 +76,28 @@ const rateLimitState: RateLimitState = {
 
 const MINUTE_WINDOW_MS = 60000;
 const DAY_WINDOW_MS = 86400000;
+const PROVIDER_HEALTH_CACHE_TTL_MS = 5000;
+const PROVIDER_HEALTH_TOKEN_ESTIMATE = 3;
+
+interface ProviderHealthStatus {
+    healthy: boolean;
+    provider: AIProvider;
+    embeddingModel: string;
+    chatModel: string;
+    error?: string;
+}
+
+interface ProviderHealthCacheEntry {
+    key: string;
+    expiresAtMs: number;
+    value: ProviderHealthStatus;
+}
+
+let providerHealthCache: ProviderHealthCacheEntry | null = null;
+let providerHealthInFlight: {
+    key: string;
+    promise: Promise<ProviderHealthStatus>;
+} | null = null;
 
 /**
  * Reset rate limit counters if needed based on time windows.
@@ -276,32 +303,72 @@ function releaseRateLimitSlot(): void {
     runAdmissionScheduler();
 }
 
+async function acquireRateLimitLease(estimatedTokens?: number): Promise<RateLimitLease> {
+    const config = getAIConfig();
+    const tokenEstimate = estimatedTokens && estimatedTokens > 0 ? estimatedTokens : 0;
+    const tokenReservation = reserveDailyTokenBudget(tokenEstimate, config);
+
+    try {
+        await acquireRateLimitSlot();
+    } catch (error) {
+        releaseDailyTokenReservation(tokenReservation);
+        throw error;
+    }
+
+    let settled = false;
+    const settle = (successful: boolean): void => {
+        if (settled) return;
+        settled = true;
+        try {
+            if (successful) commitDailyTokenReservation(tokenReservation);
+            else releaseDailyTokenReservation(tokenReservation);
+        } finally {
+            releaseRateLimitSlot();
+        }
+    };
+
+    return {
+        commit: () => settle(true),
+        release: () => settle(false),
+    };
+}
+
 /**
  * Execute a function with rate limiting.
  */
 export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: number): Promise<T> {
-    const config = getAIConfig();
-    const tokenEstimate = estimatedTokens && estimatedTokens > 0 ? estimatedTokens : 0;
-    const tokenReservation = reserveDailyTokenBudget(tokenEstimate, config);
-    let slotAcquired = false;
+    const lease = await acquireRateLimitLease(estimatedTokens);
 
     try {
-        // Queue overflow throws synchronously so its token reservation is released
-        // before another request can observe transient reserved capacity.
-        const admission = acquireRateLimitSlot();
-        await admission;
-        slotAcquired = true;
-
         const result = await fn();
-        commitDailyTokenReservation(tokenReservation);
+        lease.commit();
         return result;
-    } catch (error) {
-        releaseDailyTokenReservation(tokenReservation);
-        throw error;
     } finally {
-        if (slotAcquired) {
-            releaseRateLimitSlot();
+        lease.release();
+    }
+}
+
+/**
+ * Execute and consume a provider stream while holding one admission slot.
+ * Returning only the provider's AsyncIterable would release the slot before
+ * network iteration begins, so this wrapper owns the complete iteration.
+ */
+export async function* withRateLimitAsyncIterable<T>(
+    createIterable: () => AsyncIterable<T> | Promise<AsyncIterable<T>>,
+    estimatedTokens?: number,
+): AsyncGenerator<T> {
+    const lease = await acquireRateLimitLease(estimatedTokens);
+    let completed = false;
+
+    try {
+        const iterable = await createIterable();
+        for await (const item of iterable) {
+            yield item;
         }
+        completed = true;
+    } finally {
+        if (completed) lease.commit();
+        else lease.release();
     }
 }
 
@@ -327,6 +394,8 @@ export function resetRateLimitStateForTesting(): void {
     rateLimitState.dayWindowId += 1;
     rateLimitState.lastMinuteReset = now;
     rateLimitState.lastDayReset = now;
+    providerHealthCache = null;
+    providerHealthInFlight = null;
 }
 
 /**
@@ -421,6 +490,7 @@ export function createEmbeddingModel(): Embeddings {
                         modelName: config.openai.embeddingModel,
                         apiKey: config.openai.apiKey,
                         dimensions: config.embeddings.dimensions,
+                        ...(config.openai.baseUrl && { baseURL: config.openai.baseUrl }),
                     });
                 }
                 logger.info('Using Ollama embeddings for Anthropic provider (Anthropic has no embedding API)');
@@ -507,45 +577,92 @@ export function getRateLimitStatus(): {
 /**
  * Health check for AI provider connectivity.
  */
-export async function checkProviderHealth(): Promise<{
-    healthy: boolean;
-    provider: AIProvider;
-    embeddingModel: string;
-    chatModel: string;
-    error?: string;
-}> {
-    const config = getAIConfig();
+function getProviderHealthMetadata(
+    config: ReturnType<typeof getAIConfig>
+): Omit<ProviderHealthStatus, 'healthy' | 'error'> {
+    const embeddingModel = config.provider === 'openai' ||
+        (config.provider === 'anthropic' && Boolean(config.openai.apiKey))
+        ? config.openai.embeddingModel
+        : config.ollama.embeddingModel;
+    const chatModel = config.provider === 'openai'
+        ? config.openai.chatModel
+        : config.provider === 'anthropic'
+            ? config.anthropic.chatModel
+            : config.ollama.chatModel;
+
+    return {
+        provider: config.provider,
+        embeddingModel,
+        chatModel,
+    };
+}
+
+function getProviderHealthCacheKey(config: ReturnType<typeof getAIConfig>): string {
+    return JSON.stringify({
+        provider: config.provider,
+        openAIEmbeddingModel: config.openai.embeddingModel,
+        openAIChatModel: config.openai.chatModel,
+        openAIBaseUrl: config.openai.baseUrl,
+        hasOpenAICredentials: Boolean(config.openai.apiKey),
+        anthropicChatModel: config.anthropic.chatModel,
+        ollamaEmbeddingModel: config.ollama.embeddingModel,
+        ollamaChatModel: config.ollama.chatModel,
+        ollamaBaseUrl: config.ollama.baseUrl,
+    });
+}
+
+async function probeProviderHealth(
+    config: ReturnType<typeof getAIConfig>
+): Promise<ProviderHealthStatus> {
+    const metadata = getProviderHealthMetadata(config);
 
     try {
-        // Test embedding model
         const embeddingModel = createEmbeddingModel();
-        await embeddingModel.embedQuery('health check');
+        await withRateLimit(
+            () => embeddingModel.embedQuery('health check'),
+            PROVIDER_HEALTH_TOKEN_ESTIMATE
+        );
 
         return {
             healthy: true,
-            provider: config.provider,
-            embeddingModel: config.provider === 'openai'
-                ? config.openai.embeddingModel
-                : config.ollama.embeddingModel,
-            chatModel: config.provider === 'openai'
-                ? config.openai.chatModel
-                : config.provider === 'anthropic'
-                    ? config.anthropic.chatModel
-                    : config.ollama.chatModel,
+            ...metadata,
         };
-    } catch (error) {
+    } catch {
         return {
             healthy: false,
-            provider: config.provider,
-            embeddingModel: config.provider === 'openai'
-                ? config.openai.embeddingModel
-                : config.ollama.embeddingModel,
-            chatModel: config.provider === 'openai'
-                ? config.openai.chatModel
-                : config.provider === 'anthropic'
-                    ? config.anthropic.chatModel
-                    : config.ollama.chatModel,
-            error: error instanceof Error ? error.message : String(error),
+            ...metadata,
+            error: 'AI provider health check failed',
         };
     }
+}
+
+export async function checkProviderHealth(): Promise<ProviderHealthStatus> {
+    const config = getAIConfig();
+    const cacheKey = getProviderHealthCacheKey(config);
+    const nowMs = Date.now();
+
+    if (providerHealthCache?.key === cacheKey && providerHealthCache.expiresAtMs > nowMs) {
+        return providerHealthCache.value;
+    }
+    if (providerHealthInFlight?.key === cacheKey) {
+        return providerHealthInFlight.promise;
+    }
+
+    const probePromise: Promise<ProviderHealthStatus> = probeProviderHealth(config)
+        .then(value => {
+            providerHealthCache = {
+                key: cacheKey,
+                expiresAtMs: Date.now() + PROVIDER_HEALTH_CACHE_TTL_MS,
+                value,
+            };
+            return value;
+        })
+        .finally(() => {
+            if (providerHealthInFlight?.promise === probePromise) {
+                providerHealthInFlight = null;
+            }
+        });
+
+    providerHealthInFlight = { key: cacheKey, promise: probePromise };
+    return probePromise;
 }

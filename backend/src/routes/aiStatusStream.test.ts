@@ -1,0 +1,243 @@
+import { EventEmitter } from 'node:events';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+  mockRateLimit,
+  mockStreamChat,
+  mockCheckChatHealth,
+  mockAssertAiQuotaAvailable,
+  mockLogger,
+} = vi.hoisted(() => ({
+  mockRateLimit: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
+  mockStreamChat: vi.fn(),
+  mockCheckChatHealth: vi.fn(),
+  mockAssertAiQuotaAvailable: vi.fn(),
+  mockLogger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+}));
+
+vi.mock('../middleware', () => ({
+  authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock('../middleware/requireRole', () => ({
+  requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock('../middleware/facilityAccess', () => ({ assertFacilityAccess: vi.fn() }));
+vi.mock('../services/ai/chatService', () => ({
+  chat: vi.fn(),
+  streamChat: mockStreamChat,
+  checkChatHealth: mockCheckChatHealth,
+}));
+vi.mock('../services/ai/quotaService', () => ({
+  assertAiQuotaAvailable: mockAssertAiQuotaAvailable,
+}));
+vi.mock('../services/ai/costTracker', () => ({
+  estimateCost: vi.fn().mockReturnValue(0),
+}));
+vi.mock('../config/aiConfig', () => ({
+  getModelInfo: vi.fn(() => ({ provider: 'openai', chatModel: 'gpt-4o-mini' })),
+}));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
+vi.mock('../queues', () => ({ scheduleDocumentProcessing: vi.fn() }));
+vi.mock('../services/facilityScopeService', () => ({
+  DOCUMENT_FACILITY_INCLUDE: {},
+  FacilityScopeError: class FacilityScopeError extends Error {},
+  assertDocumentFacilityAccess: vi.fn(),
+}));
+vi.mock('../config/logger', () => ({ default: mockLogger }));
+vi.mock('express-rate-limit', () => ({ default: mockRateLimit }));
+
+import aiRouter from './ai';
+
+function routeHandler(method: 'get' | 'post', path: string) {
+  const layer = (aiRouter as any).stack.find(
+    (entry: any) => entry.route?.path === path && entry.route.methods[method],
+  );
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function request(body: Record<string, unknown> = {}) {
+  return {
+    user: {
+      id: 'user-1',
+      companyId: 'company-1',
+      role: 'VIEWER',
+      name: 'User',
+      email: 'user@example.com',
+    },
+    body,
+    ip: '127.0.0.1',
+  } as any;
+}
+
+function jsonResponse() {
+  const res: any = { statusCode: 200, body: undefined };
+  res.status = vi.fn((statusCode: number) => {
+    res.statusCode = statusCode;
+    return res;
+  });
+  res.json = vi.fn((body: unknown) => {
+    res.body = body;
+    return res;
+  });
+  return res;
+}
+
+function streamResponse() {
+  const res: any = new EventEmitter();
+  res.writableEnded = false;
+  res.setHeader = vi.fn();
+  res.flushHeaders = vi.fn();
+  res.write = vi.fn().mockReturnValue(true);
+  res.end = vi.fn(() => {
+    res.writableEnded = true;
+  });
+  return res;
+}
+
+const statusLimiterOptions = (mockRateLimit.mock.calls as unknown as Array<[any]>)
+  .map(call => call[0] as any)
+  .find(options => options?.message?.error?.code === 'AI_STATUS_LIMIT');
+
+describe('AI status and streaming route hardening', () => {
+  beforeEach(() => {
+    mockStreamChat.mockReset();
+    mockCheckChatHealth.mockReset();
+    mockAssertAiQuotaAvailable.mockReset();
+    mockLogger.error.mockClear();
+    mockCheckChatHealth.mockResolvedValue({
+      healthy: true,
+      provider: 'openai',
+      embeddingModel: 'text-embedding-3-small',
+      chatModel: 'gpt-4o-mini',
+    });
+    mockAssertAiQuotaAvailable.mockResolvedValue(null);
+  });
+
+  it('uses an authenticated per-user limiter for status polling', () => {
+    expect(statusLimiterOptions).toMatchObject({
+      windowMs: 60_000,
+      max: 12,
+      message: {
+        error: {
+          code: 'AI_STATUS_LIMIT',
+        },
+      },
+      standardHeaders: true,
+      legacyHeaders: false,
+      validate: false,
+    });
+    expect(statusLimiterOptions.keyGenerator(request())).toBe('user-1');
+
+    const statusRoute = (aiRouter as any).stack.find(
+      (entry: any) => entry.route?.path === '/status' && entry.route.methods.get,
+    );
+    expect(statusRoute.route.stack).toHaveLength(3);
+  });
+
+  it('returns cached provider metadata without tenant or user data', async () => {
+    const res = jsonResponse();
+    await routeHandler('get', '/status')(request(), res);
+
+    expect(res.body).toEqual({
+      success: true,
+      data: {
+        available: true,
+        provider: 'openai',
+        models: {
+          embedding: 'text-embedding-3-small',
+          chat: 'gpt-4o-mini',
+        },
+        error: undefined,
+      },
+    });
+    expect(JSON.stringify(res.body)).not.toContain('company-1');
+    expect(JSON.stringify(res.body)).not.toContain('user-1');
+  });
+
+  it('preserves the error contract when the status service fails', async () => {
+    mockCheckChatHealth.mockRejectedValue(new Error('private upstream failure'));
+    const res = jsonResponse();
+
+    await routeHandler('get', '/status')(request(), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({
+      error: { code: 'STATUS_ERROR', message: 'Failed to check AI status' },
+    });
+    expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('private upstream failure');
+  });
+
+  it('breaks on done and closes the service iterator', async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const providerClosed = vi.fn();
+    mockAssertAiQuotaAvailable.mockResolvedValue({ release });
+    mockStreamChat.mockImplementation(async function* (...args: any[]) {
+      const options = args[4];
+      try {
+        yield { content: 'first', done: false };
+        yield { content: '', done: true, sources: [] };
+        yield { content: 'must not be written', done: false };
+      } finally {
+        providerClosed();
+        await options.quotaReservation?.release();
+      }
+    });
+    const res = streamResponse();
+
+    await routeHandler('post', '/chat/stream')(
+      request({ message: 'Question?', chatbotType: 'HELP' }),
+      res,
+    );
+
+    const output = res.write.mock.calls.flat().join('');
+    expect(output).toContain('"content":"first"');
+    expect(output).toContain('"done":true');
+    expect(output).not.toContain('must not be written');
+    expect(output).toContain('event: end');
+    expect(providerClosed).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('aborts and closes the service iterator after an early SSE disconnect', async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const providerClosed = vi.fn();
+    let capturedSignal: AbortSignal | undefined;
+    let resolveFirstWrite!: () => void;
+    const firstWrite = new Promise<void>(resolve => {
+      resolveFirstWrite = resolve;
+    });
+    mockAssertAiQuotaAvailable.mockResolvedValue({ release });
+    mockStreamChat.mockImplementation(async function* (...args: any[]) {
+      const options = args[4];
+      capturedSignal = options.abortSignal;
+      try {
+        yield { content: 'first', done: false };
+        await new Promise<void>(resolve => {
+          if (capturedSignal?.aborted) resolve();
+          else capturedSignal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+      } finally {
+        providerClosed();
+        await options.quotaReservation?.release();
+      }
+    });
+    const res = streamResponse();
+    res.write.mockImplementation((payload: string) => {
+      if (payload.includes('"content":"first"')) resolveFirstWrite();
+      return true;
+    });
+
+    const handlerPromise = routeHandler('post', '/chat/stream')(
+      request({ message: 'Question?', chatbotType: 'HELP' }),
+      res,
+    );
+    await firstWrite;
+    res.emit('close');
+    await handlerPromise;
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(providerClosed).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+    expect(res.write.mock.calls.flat().join('')).not.toContain('event: end');
+  });
+});
