@@ -77,7 +77,8 @@ changed while implementing and testing this task.
     same partial/unverified failure evidence before exiting with the
     signal-specific status;
   - publishes an optional evidence file only beneath a current-user-owned,
-    non-group/other-writable real directory, using a `0600` staged inode and an
+    owner-writable, non-group/other-writable real directory; reserves the
+    `0600` staged inode before credentials or provider access, then uses an
     atomic no-clobber hard link so a raced path or symlink is never followed or
     overwritten;
   - uses a `0700` temporary directory, `0600` files, and cleanup traps for
@@ -142,8 +143,8 @@ The isolated test suite covers:
 - malformed retention mode/timestamp tuples;
 - partial-failure evidence, `SIGTERM` interruption evidence, and
   temporary-directory cleanup;
-- atomic owner-only evidence publication plus unsafe-parent and symlink
-  rejection;
+- preflight-reserved atomic owner-only evidence publication plus read-only,
+  unsafe-parent, and symlink rejection;
 - shared-lock contention;
 - secret non-disclosure in stdout, stderr, and curl arguments;
 - `.curlrc` isolation through a first-argument `-q` assertion on every request;
@@ -164,7 +165,7 @@ git diff --check
 gitleaks detect --no-banner --redact --pipe < <each changed file>
 ```
 
-The focused suite passed 33/33 tests. The existing operational security suite
+The focused suite passed 34/34 tests. The existing operational security suite
 also passed 23/23 tests and its static contract check. All three changed files
 passed individual Gitleaks pipe scans with no findings. A full repository-history
 Gitleaks scan still reports 56 pre-existing findings; this task neither modifies

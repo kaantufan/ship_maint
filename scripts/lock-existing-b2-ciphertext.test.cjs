@@ -681,6 +681,16 @@ test('evidence parent writable by group or others is rejected before API calls',
   assert.equal(outcome.calls.length, 0);
 });
 
+test('evidence publication is reserved in an owner-writable parent before API calls', () => {
+  const fixture = setup(baseScenario());
+  const evidenceDir = path.join(fixture.temp, 'read-only-evidence');
+  fs.mkdirSync(evidenceDir, { mode: 0o500 });
+  fs.chmodSync(evidenceDir, 0o500);
+  const outcome = run({ args: ['--evidence', path.join(evidenceDir, 'inventory.json')] });
+  assertFailed(outcome, /must be writable by its owner/i);
+  assert.equal(outcome.calls.length, 0);
+});
+
 test('an existing evidence symlink is never followed or replaced', () => {
   const fixture = setup(baseScenario());
   const evidenceDir = path.join(fixture.temp, 'evidence');
