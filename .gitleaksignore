@@ -1,0 +1,5 @@
+# Test-only placeholder credentials. These exact historical fingerprints are
+# intentionally synthetic and are exercised by configuration/security tests.
+c11b55e68641dcea17780106075819e187396905:backend/src/config/config.test.ts:generic-api-key:102
+c11b55e68641dcea17780106075819e187396905:backend/src/config/config.test.ts:generic-api-key:115
+1c0684dfef4b83eed0bdf6eb339007751be362b2:backend/src/services/ai/providerDataBoundary.test.ts:jwt:23
