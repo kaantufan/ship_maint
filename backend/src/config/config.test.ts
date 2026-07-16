@@ -93,6 +93,36 @@ describe('validateConfig', () => {
         expect(() => validateConfig()).not.toThrow();
     });
 
+    it.each([
+        ['AI_MAX_QUEUED_REQUESTS', '10001'],
+        ['AI_MAX_QUEUE_WAIT_MS', '0'],
+    ])('eagerly rejects invalid %s during startup validation', async (name, value) => {
+        process.env.NODE_ENV = 'test';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.AI_MAX_QUEUED_REQUESTS = '100';
+        process.env.AI_MAX_QUEUE_WAIT_MS = '30000';
+        process.env[name] = value;
+
+        const { validateConfig } = await import('./index');
+
+        expect(() => validateConfig()).toThrow(name);
+    });
+
+    it('keeps provider credential validation lazy while validating queue settings', async () => {
+        process.env.NODE_ENV = 'test';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.AI_PROVIDER = 'openai';
+        delete process.env.OPENAI_API_KEY;
+        process.env.AI_MAX_QUEUED_REQUESTS = '100';
+        process.env.AI_MAX_QUEUE_WAIT_MS = '30000';
+
+        const { validateConfig } = await import('./index');
+
+        expect(() => validateConfig()).not.toThrow();
+    });
+
     it('reads PORT from env', async () => {
         process.env.PORT = '4000';
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';

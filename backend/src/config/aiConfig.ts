@@ -42,6 +42,8 @@ export interface AIConfig {
         maxConcurrent: number;
         maxRequestsPerMinute: number;
         tokenBudgetPerDay: number;
+        maxQueuedRequests: number;
+        maxQueueWaitMs: number;
     };
 }
 
@@ -61,7 +63,57 @@ const DEFAULTS = {
     MAX_CONCURRENT: 5,
     MAX_REQUESTS_PER_MINUTE: 60,
     TOKEN_BUDGET_PER_DAY: 1000000,
+    MAX_QUEUED_REQUESTS: 100,
+    MAX_QUEUE_WAIT_MS: 30000,
 };
+
+const MAX_TIMER_DELAY_MS = 2147483647;
+/** Prevent environment misconfiguration from authorizing an impractical in-memory queue. */
+const MAX_QUEUED_REQUESTS_HARD_LIMIT = 10000;
+
+function readPositiveInteger(
+    environmentName: string,
+    defaultValue: number,
+    maximum: number = Number.MAX_SAFE_INTEGER
+): number {
+    const rawValue = process.env[environmentName];
+    const value = rawValue === undefined ? defaultValue : Number(rawValue);
+
+    if (!Number.isSafeInteger(value) || value <= 0 || value > maximum) {
+        throw new Error(
+            `${environmentName} must be a positive integer no greater than ${maximum}`
+        );
+    }
+
+    return value;
+}
+
+function readAIQueueConfigEnvironment(): Pick<
+    AIConfig['rateLimit'],
+    'maxQueuedRequests' | 'maxQueueWaitMs'
+> {
+    return {
+        maxQueuedRequests: readPositiveInteger(
+            'AI_MAX_QUEUED_REQUESTS',
+            DEFAULTS.MAX_QUEUED_REQUESTS,
+            MAX_QUEUED_REQUESTS_HARD_LIMIT
+        ),
+        maxQueueWaitMs: readPositiveInteger(
+            'AI_MAX_QUEUE_WAIT_MS',
+            DEFAULTS.MAX_QUEUE_WAIT_MS,
+            MAX_TIMER_DELAY_MS
+        ),
+    };
+}
+
+/**
+ * Validate only the bounded queue environment controls during app bootstrap.
+ * Provider credentials intentionally remain lazy and are still checked only
+ * when the AI configuration is first requested.
+ */
+export function validateAIQueueConfigEnvironment(): void {
+    readAIQueueConfigEnvironment();
+}
 
 /**
  * Load and validate AI configuration from environment variables.
@@ -69,6 +121,7 @@ const DEFAULTS = {
  */
 export function loadAIConfig(): AIConfig {
     const provider = (process.env.AI_PROVIDER as AIProvider) || DEFAULTS.PROVIDER;
+    const queueConfig = readAIQueueConfigEnvironment();
 
     // Validate provider
     const validProviders: AIProvider[] = ['openai', 'anthropic', 'ollama'];
@@ -106,6 +159,7 @@ export function loadAIConfig(): AIConfig {
             maxConcurrent: parseInt(process.env.AI_MAX_CONCURRENT || String(DEFAULTS.MAX_CONCURRENT), 10),
             maxRequestsPerMinute: parseInt(process.env.AI_MAX_REQUESTS_PER_MINUTE || String(DEFAULTS.MAX_REQUESTS_PER_MINUTE), 10),
             tokenBudgetPerDay: parseInt(process.env.AI_TOKEN_BUDGET_PER_DAY || String(DEFAULTS.TOKEN_BUDGET_PER_DAY), 10),
+            ...queueConfig,
         },
     };
 

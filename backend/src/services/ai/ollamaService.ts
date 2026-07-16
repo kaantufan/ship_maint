@@ -1,27 +1,9 @@
 import logger from '../../config/logger';
+import { withRateLimit } from './aiProviderService';
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
 const EMBEDDING_MODEL = process.env.OLLAMA_EMBEDDING_MODEL || 'qwen3-embedding:8b';
 const CHAT_MODEL = process.env.OLLAMA_CHAT_MODEL || 'llama3.3:8b';
-
-// --- Rate limiting (simple semaphore) ---
-
-let activeRequests = 0;
-const MAX_CONCURRENT = 5;
-const queue: Array<() => void> = [];
-
-async function withRateLimit<T>(fn: () => Promise<T>): Promise<T> {
-  if (activeRequests >= MAX_CONCURRENT) {
-    await new Promise<void>(resolve => queue.push(resolve));
-  }
-  activeRequests++;
-  try {
-    return await fn();
-  } finally {
-    activeRequests--;
-    if (queue.length > 0) queue.shift()!();
-  }
-}
 
 // --- Embedding generation ---
 
