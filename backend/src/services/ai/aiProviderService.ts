@@ -28,7 +28,7 @@ export class AIProviderError extends Error {
     }
 }
 
-type QueuedRequestState = 'queued' | 'admitted' | 'timed_out';
+type QueuedRequestState = 'queued' | 'admitted' | 'timed_out' | 'aborted';
 
 interface QueuedRequest {
     resolve: () => void;
@@ -36,6 +36,8 @@ interface QueuedRequest {
     deadlineMs: number;
     provider: AIProvider;
     state: QueuedRequestState;
+    abortSignal?: AbortSignal;
+    abortHandler?: () => void;
 }
 
 interface DailyTokenReservation {
@@ -190,6 +192,21 @@ function clearWakeTimer(): void {
     }
 }
 
+function createAdmissionAbortError(provider: AIProvider): AIProviderError {
+    return new AIProviderError(
+        'AI provider request aborted',
+        provider,
+        ErrorCode.SERVICE_UNAVAILABLE
+    );
+}
+
+function detachQueuedAbortHandler(waiter: QueuedRequest): void {
+    if (waiter.abortSignal && waiter.abortHandler) {
+        waiter.abortSignal.removeEventListener('abort', waiter.abortHandler);
+    }
+    waiter.abortHandler = undefined;
+}
+
 function expireQueuedRequests(nowMs: number): void {
     for (let index = 0; index < rateLimitState.queue.length;) {
         const waiter = rateLimitState.queue[index];
@@ -204,6 +221,7 @@ function expireQueuedRequests(nowMs: number): void {
 
         rateLimitState.queue.splice(index, 1);
         waiter.state = 'timed_out';
+        detachQueuedAbortHandler(waiter);
         waiter.reject(new AIProviderError(
             'AI provider queue wait timed out',
             waiter.provider,
@@ -253,6 +271,7 @@ function runAdmissionScheduler(): void {
         if (!waiter || waiter.state !== 'queued') continue;
 
         waiter.state = 'admitted';
+        detachQueuedAbortHandler(waiter);
         reserveAdmissionSlot();
         waiter.resolve();
     }
@@ -261,8 +280,12 @@ function runAdmissionScheduler(): void {
 }
 
 /** Acquire one rate-limit slot or join the bounded FIFO queue. */
-function acquireRateLimitSlot(): Promise<void> {
+function acquireRateLimitSlot(signal?: AbortSignal): Promise<void> {
     const config = getAIConfig();
+
+    if (signal?.aborted) {
+        throw createAdmissionAbortError(config.provider);
+    }
 
     runAdmissionScheduler();
 
@@ -282,13 +305,30 @@ function acquireRateLimitSlot(): Promise<void> {
     }
 
     return new Promise<void>((resolve, reject) => {
-        rateLimitState.queue.push({
+        const waiter: QueuedRequest = {
             resolve,
             reject,
             deadlineMs: Date.now() + config.rateLimit.maxQueueWaitMs,
             provider: config.provider,
             state: 'queued',
-        });
+            abortSignal: signal,
+        };
+        waiter.abortHandler = () => {
+            if (waiter.state !== 'queued') return;
+            const queueIndex = rateLimitState.queue.indexOf(waiter);
+            if (queueIndex >= 0) rateLimitState.queue.splice(queueIndex, 1);
+            waiter.state = 'aborted';
+            detachQueuedAbortHandler(waiter);
+            reject(createAdmissionAbortError(waiter.provider));
+            runAdmissionScheduler();
+        };
+
+        rateLimitState.queue.push(waiter);
+        if (signal) {
+            signal.addEventListener('abort', waiter.abortHandler, { once: true });
+            // Close the narrow race between the initial check and listener setup.
+            if (signal.aborted) waiter.abortHandler();
+        }
         runAdmissionScheduler();
     });
 }
@@ -303,14 +343,21 @@ function releaseRateLimitSlot(): void {
     runAdmissionScheduler();
 }
 
-async function acquireRateLimitLease(estimatedTokens?: number): Promise<RateLimitLease> {
+async function acquireRateLimitLease(
+    estimatedTokens?: number,
+    signal?: AbortSignal
+): Promise<RateLimitLease> {
     const config = getAIConfig();
     const tokenEstimate = estimatedTokens && estimatedTokens > 0 ? estimatedTokens : 0;
     const tokenReservation = reserveDailyTokenBudget(tokenEstimate, config);
+    let slotAcquired = false;
 
     try {
-        await acquireRateLimitSlot();
+        await acquireRateLimitSlot(signal);
+        slotAcquired = true;
+        if (signal?.aborted) throw createAdmissionAbortError(config.provider);
     } catch (error) {
+        if (slotAcquired) releaseRateLimitSlot();
         releaseDailyTokenReservation(tokenReservation);
         throw error;
     }
@@ -348,6 +395,73 @@ export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: n
     }
 }
 
+function nextIteratorWithAbort<T>(
+    iterator: AsyncIterator<T>,
+    signal: AbortSignal,
+    provider: AIProvider,
+): Promise<IteratorResult<T>> {
+    return new Promise<IteratorResult<T>>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => signal.removeEventListener('abort', handleAbort);
+        const handleAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(createAdmissionAbortError(provider));
+        };
+        const resolveNext = (result: IteratorResult<T>) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(result);
+        };
+        const rejectNext = (error: unknown) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(error);
+        };
+
+        signal.addEventListener('abort', handleAbort, { once: true });
+        if (signal.aborted) {
+            handleAbort();
+            return;
+        }
+
+        // Both branches are attached directly to the provider promise. A late
+        // rejection after abort remains observed and cannot become unhandled.
+        let nextPromise: Promise<IteratorResult<T>>;
+        try {
+            nextPromise = Promise.resolve(iterator.next());
+        } catch (error) {
+            rejectNext(error);
+            return;
+        }
+        void nextPromise.then(resolveNext, rejectNext);
+    });
+}
+
+async function closeProviderIterator<T>(
+    iterator: AsyncIterator<T>,
+    signal?: AbortSignal,
+): Promise<void> {
+    if (!iterator.return) return;
+
+    try {
+        const returnPromise = Promise.resolve(iterator.return());
+        if (signal?.aborted) {
+            // The provider already received the same abort signal. Observe a
+            // late return rejection, but do not let a broken transport keep the
+            // application lease and quota reservation pending forever.
+            void returnPromise.catch(() => undefined);
+            return;
+        }
+        await returnPromise;
+    } catch (error) {
+        if (!signal?.aborted) throw error;
+    }
+}
+
 /**
  * Execute and consume a provider stream while holding one admission slot.
  * Returning only the provider's AsyncIterable would release the slot before
@@ -356,19 +470,38 @@ export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: n
 export async function* withRateLimitAsyncIterable<T>(
     createIterable: () => AsyncIterable<T> | Promise<AsyncIterable<T>>,
     estimatedTokens?: number,
+    options: { signal?: AbortSignal } = {},
 ): AsyncGenerator<T> {
-    const lease = await acquireRateLimitLease(estimatedTokens);
+    const lease = await acquireRateLimitLease(estimatedTokens, options.signal);
+    const provider = getAIConfig().provider;
     let completed = false;
+    let iterator: AsyncIterator<T> | undefined;
 
     try {
+        if (options.signal?.aborted) {
+            throw createAdmissionAbortError(provider);
+        }
         const iterable = await createIterable();
-        for await (const item of iterable) {
-            yield item;
+        iterator = iterable[Symbol.asyncIterator]();
+
+        while (true) {
+            const result = options.signal
+                ? await nextIteratorWithAbort(iterator, options.signal, provider)
+                : await iterator.next();
+
+            if (result.done) break;
+            yield result.value;
         }
         completed = true;
     } finally {
-        if (completed) lease.commit();
-        else lease.release();
+        try {
+            if (!completed && iterator) {
+                await closeProviderIterator(iterator, options.signal);
+            }
+        } finally {
+            if (completed) lease.commit();
+            else lease.release();
+        }
     }
 }
 
@@ -379,6 +512,7 @@ export function resetRateLimitStateForTesting(): void {
     for (const waiter of pendingWaiters) {
         if (waiter.state !== 'queued') continue;
         waiter.state = 'timed_out';
+        detachQueuedAbortHandler(waiter);
         waiter.reject(new AIProviderError(
             'AI provider rate limit state reset',
             waiter.provider,
@@ -477,7 +611,9 @@ export function createEmbeddingModel(): Embeddings {
                     modelName: config.openai.embeddingModel,
                     apiKey: config.openai.apiKey,
                     dimensions: config.embeddings.dimensions,
-                    ...(config.openai.baseUrl && { baseURL: config.openai.baseUrl }),
+                    ...(config.openai.baseUrl && {
+                        configuration: { baseURL: config.openai.baseUrl },
+                    }),
                 });
             }
 
@@ -490,7 +626,9 @@ export function createEmbeddingModel(): Embeddings {
                         modelName: config.openai.embeddingModel,
                         apiKey: config.openai.apiKey,
                         dimensions: config.embeddings.dimensions,
-                        ...(config.openai.baseUrl && { baseURL: config.openai.baseUrl }),
+                        ...(config.openai.baseUrl && {
+                            configuration: { baseURL: config.openai.baseUrl },
+                        }),
                     });
                 }
                 logger.info('Using Ollama embeddings for Anthropic provider (Anthropic has no embedding API)');

@@ -236,7 +236,9 @@ describe('AI Provider Service', () => {
             const model = createEmbeddingModel();
 
             expect(mockOpenAIEmbeddings).toHaveBeenCalledWith(expect.objectContaining({
-                baseURL: 'https://openai-proxy.example/v1',
+                configuration: {
+                    baseURL: 'https://openai-proxy.example/v1',
+                },
             }));
             expect(model).toBeDefined();
         });
@@ -775,6 +777,146 @@ describe('AI Provider Service', () => {
                 activeRequests: 0,
                 queuedRequests: 0,
             });
+        });
+
+        it('removes an aborted queued stream without disturbing FIFO admission', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                maxQueuedRequests: 2,
+                maxQueueWaitMs: 120000,
+                tokenBudgetPerDay: 100,
+            });
+            const activeGate = createDeferred<void>();
+            const active = withRateLimit(() => activeGate.promise);
+            await Promise.resolve();
+
+            const controller = new AbortController();
+            const abortedFactory = vi.fn(async () => (async function* () { yield 'unused'; })());
+            const abortedStream = withRateLimitAsyncIterable(
+                abortedFactory,
+                50,
+                { signal: controller.signal },
+            );
+            const abortedNext = abortedStream.next();
+            const abortAssertion = expect(abortedNext).rejects.toMatchObject({
+                message: 'AI provider request aborted',
+                code: 'SERVICE_UNAVAILABLE',
+            });
+
+            const admittedFn = vi.fn().mockResolvedValue('next');
+            const admitted = withRateLimit(admittedFn, 50);
+            await Promise.resolve();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 1,
+                queuedRequests: 2,
+                tokensToday: 0,
+            });
+
+            controller.abort();
+            await abortAssertion;
+            expect(abortedFactory).not.toHaveBeenCalled();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 1,
+                queuedRequests: 1,
+                tokensToday: 0,
+            });
+
+            activeGate.resolve();
+            await active;
+            await expect(admitted).resolves.toBe('next');
+            expect(admittedFn).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 50,
+            });
+        });
+
+        it('aborts active stream iteration, closes the provider, and releases its lease', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                tokenBudgetPerDay: 25,
+            });
+            const controller = new AbortController();
+            const providerClosed = vi.fn();
+            const stream = withRateLimitAsyncIterable(async () => (async function* () {
+                try {
+                    yield 'first';
+                    await new Promise<void>(resolve => {
+                        controller.signal.addEventListener('abort', () => resolve(), { once: true });
+                    });
+                    yield 'after abort';
+                } finally {
+                    providerClosed();
+                }
+            })(), 25, { signal: controller.signal });
+
+            await expect(stream.next()).resolves.toEqual({ value: 'first', done: false });
+            const pendingNext = stream.next();
+            const abortAssertion = expect(pendingNext).rejects.toMatchObject({
+                message: 'AI provider request aborted',
+            });
+            await Promise.resolve();
+            controller.abort();
+            await abortAssertion;
+
+            expect(providerClosed).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                queuedRequests: 0,
+                tokensToday: 0,
+            });
+            await expect(withRateLimit(vi.fn().mockResolvedValue('recovered'), 25))
+                .resolves.toBe('recovered');
+        });
+
+        it('settles promptly on abort when provider return hangs and observes late next rejection', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 1,
+                tokenBudgetPerDay: 25,
+            });
+            const controller = new AbortController();
+            const lateNext = createDeferred<IteratorResult<string>>();
+            const neverReturns = new Promise<IteratorResult<string>>(() => undefined);
+            const iterator = {
+                next: vi.fn()
+                    .mockResolvedValueOnce({ value: 'first', done: false })
+                    .mockReturnValueOnce(lateNext.promise),
+                return: vi.fn().mockReturnValue(neverReturns),
+            };
+            const iterable = { [Symbol.asyncIterator]: () => iterator };
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+
+            try {
+                const stream = withRateLimitAsyncIterable(
+                    async () => iterable,
+                    25,
+                    { signal: controller.signal },
+                );
+                await expect(stream.next()).resolves.toEqual({ value: 'first', done: false });
+                const pendingNext = stream.next();
+                const abortAssertion = expect(pendingNext).rejects.toMatchObject({
+                    message: 'AI provider request aborted',
+                });
+                await Promise.resolve();
+
+                controller.abort();
+                await abortAssertion;
+                expect(iterator.return).toHaveBeenCalledOnce();
+                expect(getRateLimitStatus()).toMatchObject({
+                    activeRequests: 0,
+                    queuedRequests: 0,
+                    tokensToday: 0,
+                });
+
+                lateNext.reject(new Error('late provider rejection'));
+                await Promise.resolve();
+                await Promise.resolve();
+                expect(unhandled).not.toHaveBeenCalled();
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
         });
 
         it('routes legacy Ollama embedding and chat calls through the shared controller', async () => {

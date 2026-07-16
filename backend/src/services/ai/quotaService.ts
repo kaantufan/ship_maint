@@ -19,6 +19,8 @@ return 1
 
 export interface AiQuotaReservation {
     release(): Promise<void>;
+    /** Keep the aggregate reservation until its month-bound Redis expiry. */
+    retainUntilExpiry(): void;
 }
 
 function monthStart(now = new Date()): Date {
@@ -109,8 +111,14 @@ export async function assertAiQuotaAvailable(
             .expireat(reservationKey, nextMonthEpochSeconds())
             .exec();
 
+        let reservationState: 'active' | 'released' | 'retained' = 'active';
         return {
+            retainUntilExpiry: () => {
+                if (reservationState === 'active') reservationState = 'retained';
+            },
             release: async () => {
+                if (reservationState !== 'active') return;
+                reservationState = 'released';
                 try {
                     await redis.eval(RELEASE_RESERVATION_SCRIPT, 1, reservationKey, requestedTokens, requestedCost);
                 } catch {

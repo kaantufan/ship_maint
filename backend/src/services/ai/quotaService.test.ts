@@ -47,4 +47,26 @@ describe('assertAiQuotaAvailable', () => {
             mockDb.aiUsageQuota.findFirst = findFirst;
         }
     });
+
+    it('releases an active reservation at most once', async () => {
+        mockDb.aiCostLog.aggregate.mockResolvedValue({ _sum: { totalTokens: 0, costUsd: 0 } });
+        const reservation = await assertAiQuotaAvailable('company-1', 'user-1', 10);
+        mockRedis.eval.mockClear();
+
+        await reservation!.release();
+        await reservation!.release();
+
+        expect(mockRedis.eval).toHaveBeenCalledOnce();
+    });
+
+    it('retains an ambiguous reservation until expiry instead of releasing it', async () => {
+        mockDb.aiCostLog.aggregate.mockResolvedValue({ _sum: { totalTokens: 0, costUsd: 0 } });
+        const reservation = await assertAiQuotaAvailable('company-1', 'user-1', 10);
+        mockRedis.eval.mockClear();
+
+        reservation!.retainUntilExpiry();
+        await reservation!.release();
+
+        expect(mockRedis.eval).not.toHaveBeenCalled();
+    });
 });
