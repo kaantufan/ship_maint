@@ -5,6 +5,7 @@ import logger from '../config/logger';
 import cache, { cacheKey } from '../config/cache';
 
 const router = Router();
+const FLEET_CACHE_VERSION = 'v1';
 
 /**
  * Health score algorithm:
@@ -17,16 +18,22 @@ const router = Router();
  *   +8 per overdue survey
  */
 
-// V6 facility isolation - admins see all company facilities; non-admins only assigned ones.
-// Returns null = no filter (admin); array = filter by these facility ids
-async function getAccessibleFacilityIds(user: { id: string; companyId: string; role: string }): Promise<string[] | null> {
-    if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') return null;
-    const { prisma } = await import('../config/database');
-    const rows = await prisma.facilityAssignment.findMany({
-        where: { userId: user.id },
-        select: { facilityId: true }
-    });
-    return rows.map(r => r.facilityId);
+function getRequiredFacilityId(req: Request, res: Response): string | null {
+    if (!req.facility?.id) {
+        res.status(400).json({
+            error: {
+                code: 'FACILITY_CONTEXT_REQUIRED',
+                message: 'Facility context is required for fleet endpoints. Provide an X-Facility-ID header.',
+            },
+        });
+        return null;
+    }
+
+    return req.facility.id;
+}
+
+function getFleetCacheKey(companyId: string, facilityId: string, endpoint: string): string {
+    return cacheKey(companyId, 'fleet', FLEET_CACHE_VERSION, endpoint, facilityId);
 }
 
 function calculateHealthScore(data: {
@@ -51,18 +58,20 @@ function getHealthColor(score: number): 'good' | 'warning' | 'critical' {
     return 'critical';
 }
 
-// Fleet overview — aggregate totals across all facilities
+// Fleet overview — aggregate totals for the selected facility
 router.get('/overview', authenticate, async (req: Request, res: Response) => {
     try {
+        const facilityId = getRequiredFacilityId(req, res);
+        if (!facilityId) return;
+
         const user = req.user!;
-        const accessibleIds = await getAccessibleFacilityIds(user);
-        const ck = cacheKey(user.companyId, 'fleet', 'overview', accessibleIds ? accessibleIds.sort().join(',') : 'all');
+        const ck = getFleetCacheKey(user.companyId, facilityId, 'overview');
         const cached = cache.get<any>(ck);
-        if (cached) { res.json({ success: true, data: cached }); return; }
+        if (cached !== undefined) { res.json({ success: true, data: cached }); return; }
 
         const db = getTenantPrisma(user.companyId) as any;
         const now = new Date();
-        const partFacilityFilter = accessibleIds ? { system: { facilityId: { in: accessibleIds } } } : {};
+        const partFacilityFilter = { system: { facilityId, deletedAt: null } };
 
         const [
             totalFacilities,
@@ -75,8 +84,8 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
             overdueSurveys,
             openWorkOrders,
         ] = await Promise.all([
-            db.facility.count({ where: { deletedAt: null, ...(accessibleIds ? { id: { in: accessibleIds } } : {}) } }),
-            db.system.count({ where: { deletedAt: null, ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {}) } }),
+            db.facility.count({ where: { id: facilityId, deletedAt: null } }),
+            db.system.count({ where: { facilityId, deletedAt: null } }),
             db.part.count({ where: { deletedAt: null, ...partFacilityFilter } }),
             db.part.count({ where: { deletedAt: null, nextMaintenanceDate: { lt: now }, ...partFacilityFilter } }),
             db.part.count({
@@ -84,19 +93,22 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
                     deletedAt: null,
                     nextMaintenanceDate: {
                         gte: now,
-                        lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)}}}),
-            db.certificate.count({ where: { expiryDate: { lt: now }, status: { not: 'RENEWED' } } }),
+                        lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)},
+                    ...partFacilityFilter}}),
+            db.certificate.count({ where: { facilityId, expiryDate: { lt: now }, status: { not: 'RENEWED' } } }),
             db.certificate.count({
                 where: {
+                    facilityId,
                     expiryDate: {
                         gte: now,
                         lte: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)},
                     status: { not: 'RENEWED' }}}),
             db.survey.count({
                 where: {
+                    facilityId,
                     dueDate: { lt: now },
                     status: { notIn: ['COMPLETED', 'POSTPONED'] }}}),
-            db.workOrder.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+            db.workOrder.count({ where: { facilityId, status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
         ]);
 
         const overallHealth = calculateHealthScore({
@@ -123,18 +135,22 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
         res.json({ success: true, data });
     } catch (error) {
         logger.error('Fleet overview error:', error);
-        res.status(500).json({ success: false, error: 'Could not load fleet overview' });
+        res.status(500).json({
+            error: { code: 'FLEET_OVERVIEW_ERROR', message: 'Could not load fleet overview' },
+        });
     }
 });
 
 // Health scores per facility
 router.get('/health-scores', authenticate, async (req: Request, res: Response) => {
     try {
+        const facilityId = getRequiredFacilityId(req, res);
+        if (!facilityId) return;
+
         const user = req.user!;
-        const accessibleIds = await getAccessibleFacilityIds(user);
-        const ck = cacheKey(user.companyId, 'fleet', 'health-scores');
+        const ck = getFleetCacheKey(user.companyId, facilityId, 'health-scores');
         const cached = cache.get<any>(ck);
-        if (cached) { res.json({ success: true, data: cached }); return; }
+        if (cached !== undefined) { res.json({ success: true, data: cached }); return; }
 
         const db = getTenantPrisma(user.companyId) as any;
         const now = new Date();
@@ -142,18 +158,16 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
         const thirtyDaysLater = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
         const facilities = await db.facility.findMany({
-            where: { deletedAt: null, ...(accessibleIds ? { id: { in: accessibleIds } } : {}) },
+            where: { id: facilityId, deletedAt: null },
             include: {
                 facilityType: true,
                 systems: {
-                    where: { deletedAt: null },
+                    where: { facilityId, deletedAt: null },
                     select: { id: true }}},
             orderBy: { name: 'asc' }});
 
         const scores = await Promise.all(
             facilities.map(async (facility: any) => {
-                const systemIds = facility.systems.map((s: any) => s.id);
-
                 const [
                     overdueMaintenanceCount,
                     upcomingMaintenanceCount,
@@ -163,42 +177,38 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                     totalParts,
                     openWorkOrders,
                 ] = await Promise.all([
-                    systemIds.length > 0
-                        ? db.part.count({
-                              where: {
-                                  systemId: { in: systemIds },
-                                  deletedAt: null,
-                                  nextMaintenanceDate: { lt: now }}})
-                        : 0,
-                    systemIds.length > 0
-                        ? db.part.count({
-                              where: {
-                                  systemId: { in: systemIds },
-                                  deletedAt: null,
-                                  nextMaintenanceDate: { gte: now, lte: sevenDaysLater }}})
-                        : 0,
+                    db.part.count({
+                        where: {
+                            deletedAt: null,
+                            system: { facilityId, deletedAt: null },
+                            nextMaintenanceDate: { lt: now }}}),
+                    db.part.count({
+                        where: {
+                            deletedAt: null,
+                            system: { facilityId, deletedAt: null },
+                            nextMaintenanceDate: { gte: now, lte: sevenDaysLater }}}),
                     db.certificate.count({
                         where: {
-                            facilityId: facility.id,
+                            facilityId,
                             expiryDate: { lt: now },
                             status: { not: 'RENEWED' }}}),
                     db.certificate.count({
                         where: {
-                            facilityId: facility.id,
+                            facilityId,
                             expiryDate: { gte: now, lte: thirtyDaysLater },
                             status: { not: 'RENEWED' }}}),
                     db.survey.count({
                         where: {
-                            facilityId: facility.id,
+                            facilityId,
                             dueDate: { lt: now },
                             status: { notIn: ['COMPLETED', 'POSTPONED'] }}}),
-                    systemIds.length > 0
-                        ? db.part.count({
-                              where: { systemId: { in: systemIds }, deletedAt: null }})
-                        : 0,
+                    db.part.count({
+                        where: {
+                            deletedAt: null,
+                            system: { facilityId, deletedAt: null }}}),
                     db.workOrder.count({
                         where: {
-                            facilityId: facility.id,
+                            facilityId,
                             status: { in: ['OPEN', 'IN_PROGRESS'] }}}),
                 ]);
 
@@ -235,15 +245,19 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
         res.json({ success: true, data: scores });
     } catch (error) {
         logger.error('Fleet health scores error:', error);
-        res.status(500).json({ success: false, error: 'Could not load health scores' });
+        res.status(500).json({
+            error: { code: 'FLEET_HEALTH_SCORES_ERROR', message: 'Could not load health scores' },
+        });
     }
 });
 
-// Fleet alerts — top priority alerts across all facilities
+// Fleet alerts — top priority alerts for the selected facility
 router.get('/alerts', authenticate, async (req: Request, res: Response) => {
     try {
+        const facilityId = getRequiredFacilityId(req, res);
+        if (!facilityId) return;
+
         const user = req.user!;
-        const accessibleIds = await getAccessibleFacilityIds(user);
         const limit = Math.min(Number(req.query.limit) || 20, 50);
 
         const db = getTenantPrisma(user.companyId) as any;
@@ -254,7 +268,11 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         // Collect alerts from different sources in parallel
         const [overdueParts, expiringCerts, overdueSurveys] = await Promise.all([
             db.part.findMany({
-                where: { deletedAt: null, nextMaintenanceDate: { lt: now }, ...(accessibleIds ? { system: { facilityId: { in: accessibleIds } } } : {}) },
+                where: {
+                    deletedAt: null,
+                    nextMaintenanceDate: { lt: now },
+                    system: { facilityId, deletedAt: null },
+                },
                 select: {
                     id: true,
                     name: true,
@@ -268,9 +286,9 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 take: limit}),
             db.certificate.findMany({
                 where: {
+                    facilityId,
                     expiryDate: { lte: thirtyDays },
-                    status: { not: 'RENEWED' },
-                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {})},
+                    status: { not: 'RENEWED' }},
                 select: {
                     id: true,
                     name: true,
@@ -281,9 +299,9 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 take: limit}),
             db.survey.findMany({
                 where: {
+                    facilityId,
                     dueDate: { lte: sevenDays },
-                    status: { notIn: ['COMPLETED', 'POSTPONED'] },
-                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {})},
+                    status: { notIn: ['COMPLETED', 'POSTPONED'] }},
                 select: {
                     id: true,
                     surveyType: true,
@@ -350,58 +368,69 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         res.json({ success: true, data: alerts.slice(0, limit) });
     } catch (error) {
         logger.error('Fleet alerts error:', error);
-        res.status(500).json({ success: false, error: 'Could not load fleet alerts' });
+        res.status(500).json({
+            error: { code: 'FLEET_ALERTS_ERROR', message: 'Could not load fleet alerts' },
+        });
     }
 });
 
-// Fleet comparison — side-by-side health data
+// Fleet comparison — selected-facility health data in the legacy comparison shape
 router.get('/comparison', authenticate, async (req: Request, res: Response) => {
     try {
+        const facilityId = getRequiredFacilityId(req, res);
+        if (!facilityId) return;
+
         const user = req.user!;
-        const accessibleIds = await getAccessibleFacilityIds(user);
-        const ck = cacheKey(user.companyId, 'fleet', 'comparison');
+        const ck = getFleetCacheKey(user.companyId, facilityId, 'comparison');
         const cached = cache.get<any>(ck);
-        if (cached) { res.json({ success: true, data: cached }); return; }
+        if (cached !== undefined) { res.json({ success: true, data: cached }); return; }
 
         const db = getTenantPrisma(user.companyId) as any;
         const now = new Date();
 
         const facilities = await db.facility.findMany({
-            where: { deletedAt: null, ...(accessibleIds ? { id: { in: accessibleIds } } : {}) },
+            where: { id: facilityId, deletedAt: null },
             select: {
                 id: true,
                 name: true,
                 _count: {
                     select: {
-                        systems: true,
-                        certificates: true,
-                        surveys: true,
-                        workOrders: true}}},
+                        systems: { where: { facilityId } },
+                        certificates: { where: { facilityId } },
+                        surveys: { where: { facilityId } },
+                        workOrders: { where: { facilityId } }}}},
             orderBy: { name: 'asc' }});
 
         const comparison = await Promise.all(
             facilities.map(async (f: any) => {
                 const systemIds = await db.system
                     .findMany({
-                        where: { facilityId: f.id, deletedAt: null },
+                        where: { facilityId, deletedAt: null },
                         select: { id: true }})
                     .then((systems: any[]) => systems.map((s) => s.id));
 
                 const [totalParts, overdueParts, completedRecords] = await Promise.all([
                     systemIds.length > 0
-                        ? db.part.count({ where: { systemId: { in: systemIds }, deletedAt: null } })
+                        ? db.part.count({
+                              where: {
+                                  systemId: { in: systemIds },
+                                  deletedAt: null,
+                                  system: { facilityId }}})
                         : 0,
                     systemIds.length > 0
                         ? db.part.count({
                               where: {
                                   systemId: { in: systemIds },
                                   deletedAt: null,
+                                  system: { facilityId },
                                   nextMaintenanceDate: { lt: now }}})
                         : 0,
                     systemIds.length > 0
                         ? db.maintenanceRecord.count({
                               where: {
-                                  part: { systemId: { in: systemIds } },
+                                  part: {
+                                      systemId: { in: systemIds },
+                                      system: { facilityId }},
                                   status: 'APPROVED'}})
                         : 0,
                 ]);
@@ -423,7 +452,9 @@ router.get('/comparison', authenticate, async (req: Request, res: Response) => {
         res.json({ success: true, data: comparison });
     } catch (error) {
         logger.error('Fleet comparison error:', error);
-        res.status(500).json({ success: false, error: 'Could not load fleet comparison data' });
+        res.status(500).json({
+            error: { code: 'FLEET_COMPARISON_ERROR', message: 'Could not load fleet comparison data' },
+        });
     }
 });
 
