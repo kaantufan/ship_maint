@@ -21,6 +21,7 @@ import { RedisRateLimitStore, criticalRateLimitFailureMode } from '../middleware
 const router = Router();
 const AI_STREAM_PROVIDER_TIMEOUT_MS = 60_000;
 const AI_HEALTH_CACHE_TTL_MS = 30_000;
+const AI_HEALTH_PROVIDER_TIMEOUT_MS = 5_000;
 
 type AiHealth = Awaited<ReturnType<typeof checkChatHealth>>;
 let cachedAiHealth: { value: AiHealth; expiresAt: number } | null = null;
@@ -29,12 +30,20 @@ let aiHealthInFlight: Promise<AiHealth> | null = null;
 async function getCachedAiHealth(): Promise<AiHealth> {
   if (cachedAiHealth && cachedAiHealth.expiresAt > Date.now()) return cachedAiHealth.value;
   if (aiHealthInFlight) return aiHealthInFlight;
-  aiHealthInFlight = checkChatHealth()
+  let timeout: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error('AI health provider timeout')), AI_HEALTH_PROVIDER_TIMEOUT_MS);
+    timeout.unref?.();
+  });
+  aiHealthInFlight = Promise.race([checkChatHealth(), deadline])
     .then((value) => {
       cachedAiHealth = { value, expiresAt: Date.now() + AI_HEALTH_CACHE_TTL_MS };
       return value;
     })
-    .finally(() => { aiHealthInFlight = null; });
+    .finally(() => {
+      if (timeout) clearTimeout(timeout);
+      aiHealthInFlight = null;
+    });
   return aiHealthInFlight;
 }
 

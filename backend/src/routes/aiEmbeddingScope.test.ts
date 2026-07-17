@@ -1,7 +1,8 @@
 import { UserRole } from '@prisma/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockGetTenantPrisma, mockScheduleDocumentProcessing } = vi.hoisted(() => ({
+const { mockCheckChatHealth, mockGetTenantPrisma, mockScheduleDocumentProcessing } = vi.hoisted(() => ({
+    mockCheckChatHealth: vi.fn(),
     mockGetTenantPrisma: vi.fn(),
     mockScheduleDocumentProcessing: vi.fn(),
 }));
@@ -16,7 +17,7 @@ vi.mock('../middleware/facilityAccess', () => ({ assertFacilityAccess: vi.fn() }
 vi.mock('../services/ai/chatService', () => ({
     chat: vi.fn(),
     streamChat: vi.fn(),
-    checkChatHealth: vi.fn(),
+    checkChatHealth: mockCheckChatHealth,
 }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../queues', () => ({
@@ -35,6 +36,13 @@ function handler() {
     const layer = (aiRouter as any).stack.find(
         (entry: any) => entry.route?.path === '/embed-document'
             && entry.route.methods.post,
+    );
+    return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function statusHandler() {
+    const layer = (aiRouter as any).stack.find(
+        (entry: any) => entry.route?.path === '/status' && entry.route.methods.get,
     );
     return layer.route.stack[layer.route.stack.length - 1].handle;
 }
@@ -160,6 +168,11 @@ describe('POST /ai/embed-document canonical facility scope', () => {
 });
 
 describe('GET /ai/status provider admission', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        mockCheckChatHealth.mockReset();
+    });
+
     it('keeps provider health behind both AI request-rate gates', () => {
         const layer = (aiRouter as any).stack.find(
             (entry: any) => entry.route?.path === '/status'
@@ -168,5 +181,23 @@ describe('GET /ai/status provider admission', () => {
 
         // authenticate + VIEWER role + burst limiter + daily limiter + handler
         expect(layer.route.stack).toHaveLength(5);
+    });
+
+    it('evicts a stuck single-flight probe after the bounded timeout', async () => {
+        vi.useFakeTimers();
+        mockCheckChatHealth
+            .mockImplementationOnce(() => new Promise(() => undefined))
+            .mockResolvedValueOnce({ healthy: true, provider: 'openai', chatModel: 'gpt-4o-mini' });
+
+        const firstResponse = response();
+        const first = statusHandler()({} as any, firstResponse);
+        await vi.advanceTimersByTimeAsync(5_000);
+        await first;
+        expect(firstResponse.statusCode).toBe(500);
+
+        const retryResponse = response();
+        await statusHandler()({} as any, retryResponse);
+        expect(retryResponse.statusCode).toBe(200);
+        expect(mockCheckChatHealth).toHaveBeenCalledTimes(2);
     });
 });

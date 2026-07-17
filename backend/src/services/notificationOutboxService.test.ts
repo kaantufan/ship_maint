@@ -155,7 +155,8 @@ describe('notification outbox processor', () => {
     expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
     expect(tenant.user.updateMany).toHaveBeenCalledWith({
       where: {
-        id: 'user-1', companyId: 'company-1', passwordResetToken: token, passwordResetExpires: expiresAt,
+        id: 'user-1', companyId: 'company-1', email: 'new@example.test', isActive: true,
+        passwordResetToken: token, passwordResetExpires: expiresAt,
       },
       data: { passwordResetToken: null, passwordResetExpires: null },
     });
@@ -182,7 +183,7 @@ describe('notification outbox processor', () => {
     expect(result).toBe('dead');
     expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 'user-1', companyId: 'company-1', passwordResetToken: token, passwordResetExpires: expiresAt },
+      where: { id: 'user-1', companyId: 'company-1', email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt },
       data: { passwordResetToken: null, passwordResetExpires: null },
     });
   });
@@ -207,9 +208,39 @@ describe('notification outbox processor', () => {
 
     expect(result).toBe('dead');
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 'user-1', companyId: 'company-1', passwordResetToken: token, passwordResetExpires: expiresAt },
+      where: { id: 'user-1', companyId: 'company-1', email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt },
       data: { passwordResetToken: null, passwordResetExpires: null },
     });
+  });
+
+  it('preserves the reset credential when an inactive-account decision loses a reactivation race', async () => {
+    const token = '2'.repeat(64);
+    const expiresAt = new Date(Date.now() + 60_000);
+    let storedToken: string | null = token;
+    const liveState = { email: 'requester@example.test', isActive: true };
+    const updateMany = vi.fn(async ({ where }: any) => {
+      const matchesDecisionState = where.email === liveState.email && where.isActive === liveState.isActive;
+      if (matchesDecisionState) storedToken = null;
+      return { count: matchesDecisionState ? 1 : 0 };
+    });
+    const tenant = db({
+      user: {
+        findFirst: vi.fn().mockResolvedValue({
+          email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt,
+        }),
+        updateMany,
+      },
+    });
+
+    await processNotificationOutboxRow(tenant, row({
+      eventType: 'PASSWORD_RESET', channel: NotificationOutboxChannel.EMAIL, actionUrl: '/reset-password',
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
+    }));
+
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({
+      email: 'requester@example.test', isActive: false,
+    });
+    expect(storedToken).toBe(token);
   });
 
   it('preserves a newer reset generation when an older outbox row is superseded', async () => {

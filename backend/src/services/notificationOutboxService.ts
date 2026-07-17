@@ -318,6 +318,8 @@ async function currentPasswordResetCredential(
       where: {
         id: row.recipientId!,
         companyId: row.companyId,
+        email: current.email,
+        isActive: current.isActive,
         passwordResetToken: current.passwordResetToken,
         passwordResetExpires: current.passwordResetExpires,
       },
