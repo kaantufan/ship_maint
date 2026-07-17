@@ -163,7 +163,7 @@ function createHarness(
 }
 
 describe('RateLimitRedisClientManager', () => {
-    it('keeps the authenticated REDIS_URL and drops its passwordless host alias', async () => {
+    it('keeps the live REDIS_HOST credential and drops its duplicate URL alias', async () => {
         const sharedRedisUrls = sharedRedisUrlsFromEnvironment({
             REDIS_URL: 'redis://:queue-secret@redis:6379/0',
             REDIS_HOST: 'redis',
@@ -175,10 +175,24 @@ describe('RateLimitRedisClientManager', () => {
             sharedRedisUrls,
         });
 
-        expect(sharedRedisUrls).toEqual(['redis://:queue-secret@redis:6379/0']);
+        expect(sharedRedisUrls).toEqual(['redis://:queue-secret@redis:6379']);
         await expect(harness.manager.initialize()).resolves.toBe(true);
         expect(harness.probes()).toHaveLength(1);
-        expect(harness.probes()[0].url).toContain('queue-secret@10.0.0.10:6379/0');
+        expect(harness.probes()[0].url).toContain('queue-secret@10.0.0.10:6379');
+    });
+
+    it('does not let a stale same-endpoint REDIS_URL replace the live shared credential', () => {
+        const sharedRedisUrls = sharedRedisUrlsFromEnvironment({
+            REDIS_URL: 'redis://:stale-secret@redis:6379/0',
+            REDIS_HOST: 'redis',
+            REDIS_PORT: '6379',
+            REDIS_PASSWORD: 'live-shared-secret',
+        });
+
+        expect(sharedRedisUrls).toHaveLength(1);
+        const target = new URL(sharedRedisUrls[0]);
+        expect(decodeURIComponent(target.password)).toBe('live-shared-secret');
+        expect(sharedRedisUrls[0]).not.toContain('stale-secret');
     });
 
     it('adds a distinct REDIS_HOST target with a safely encoded REDIS_PASSWORD', () => {

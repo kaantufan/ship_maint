@@ -111,14 +111,11 @@ export function sharedRedisUrlsFromEnvironment(env: NodeJS.ProcessEnv = process.
     const addTarget = (url: string): void => {
         const endpoint = redisEndpoint(url);
         const key = `${endpoint.hostname}\0${endpoint.port}`;
-        // REDIS_URL is added first because it is the authoritative connection
-        // string and carries the credentials/TLS mode used by the shared client.
-        // A synthetic REDIS_HOST/PORT alias for the same socket must not replace
-        // it with a passwordless probe target.
+        // The first target for a socket wins so the connection contract used by
+        // the live shared client cannot be replaced by a stale alias.
         if (!urlsByEndpoint.has(key)) urlsByEndpoint.set(key, url);
     };
 
-    if (env.REDIS_URL) addTarget(env.REDIS_URL);
     const host = env.REDIS_HOST || 'localhost';
     const port = env.REDIS_PORT || '6379';
     const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
@@ -127,7 +124,12 @@ export function sharedRedisUrlsFromEnvironment(env: NodeJS.ProcessEnv = process.
     // (for example to defeat a decoy URL), preserve authentication for the live
     // identity probe. URL.password performs the required percent encoding.
     if (env.REDIS_PASSWORD) hostTarget.password = env.REDIS_PASSWORD;
-    addTarget(hostTarget.toString());
+    // BullMQ, cache invalidation and socket revocation all use the explicit
+    // REDIS_HOST/PORT/PASSWORD tuple. When it is configured, that live client
+    // contract must win endpoint deduplication over a stale/passwordless URL.
+    if (env.REDIS_HOST) addTarget(hostTarget.toString());
+    if (env.REDIS_URL) addTarget(env.REDIS_URL);
+    if (!env.REDIS_HOST) addTarget(hostTarget.toString());
     return [...urlsByEndpoint.values()];
 }
 
