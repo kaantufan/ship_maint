@@ -123,6 +123,8 @@ describe('RateLimitRedisClientManager', () => {
         await expect(harness.manager.initialize()).resolves.toBe(true);
 
         expect(harness.observedUrl()).toContain('dedicated-secret');
+        expect(harness.observedUrl()).toContain('@10.0.0.20:6380/0');
+        expect(harness.observedUrl()).not.toContain('rate-limit.internal');
         expect(harness.observedOptions()).toMatchObject({
             lazyConnect: true,
             enableOfflineQueue: false,
@@ -130,6 +132,7 @@ describe('RateLimitRedisClientManager', () => {
             maxRetriesPerRequest: 0,
             connectTimeout: 500,
             commandTimeout: 500,
+            tls: { servername: 'rate-limit.internal' },
         });
         expect(harness.observedOptions().retryStrategy?.(1)).toBeNull();
         expect(harness.manager.getClient()).toBe(harness.client());
@@ -173,6 +176,21 @@ describe('RateLimitRedisClientManager', () => {
 
         await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
         expect(harness.observedUrl()).toBe('');
+    });
+
+    it.each([
+        'redis://rate-limit.internal:6380/0?path=%2Frun%2Fredis.sock',
+        'redis://rate-limit.internal:6380/0?tls=false',
+        'redis://rate-limit.internal:6380/0#path=/run/redis.sock',
+    ])('rejects URL option overrides and fragments before creating IORedis: %s', async (redisUrl) => {
+        const harness = createHarness({ redisUrl });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.observedUrl()).toBe('');
+        expect(harness.warn).toHaveBeenCalledWith(
+            'SECURITY_RATE_REDIS_INITIALIZATION_FAILED',
+            { reason: 'invalid-url' }
+        );
     });
 
     it('rejects distinct DNS names that resolve to an overlapping IP and port', async () => {
@@ -226,7 +244,7 @@ describe('RateLimitRedisClientManager', () => {
         expect(harness.observedUrl()).toBe('');
     });
 
-    it('allows overlapping IPs only when effective ports are different', async () => {
+    it('rejects an overlapping deployment even when effective ports are different', async () => {
         const resolver = vi.fn(async () => ['10.0.0.50']);
         const harness = createHarness({
             redisUrl: 'redis://rate-limit.internal:6380/0',
@@ -234,9 +252,10 @@ describe('RateLimitRedisClientManager', () => {
             hostnameResolver: resolver,
         });
 
-        await expect(harness.manager.initialize()).resolves.toBe(true);
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
         expect(resolver).toHaveBeenCalledWith('rate-limit.internal');
         expect(resolver).toHaveBeenCalledWith('redis');
+        expect(harness.observedUrl()).toBe('');
     });
 
     it('does not enqueue or replay increments issued while the client is offline', async () => {

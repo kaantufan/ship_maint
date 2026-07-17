@@ -47,6 +47,12 @@ function normalizedRedisUrl(value: string): string {
     if (!['redis:', 'rediss:'].includes(parsed.protocol)) {
         throw new RateLimitRedisInitializationError();
     }
+    // IORedis merges URL query parameters into connection options. In
+    // particular, `?path=/run/redis.sock` switches the transport to a Unix
+    // socket and bypasses every hostname/IP/port isolation check below.
+    if (parsed.search || parsed.hash) {
+        throw new RateLimitRedisInitializationError();
+    }
     normalizeRedisHostname(parsed.hostname);
     return parsed.toString();
 }
@@ -73,6 +79,12 @@ function redisEndpoint(value: string): RedisEndpoint {
         hostname: normalizeRedisHostname(parsed.hostname),
         port: parsed.port || '6379',
     };
+}
+
+function pinnedRedisUrl(value: string, address: string): string {
+    const parsed = new URL(normalizedRedisUrl(value));
+    parsed.hostname = isIP(address) === 6 ? `[${address}]` : address;
+    return parsed.toString();
 }
 
 export function areSameRedisEndpoint(first: string, second: string): boolean {
@@ -169,14 +181,18 @@ export class RateLimitRedisClientManager {
         }
         if (matchesConfiguredSharedEndpoint) return this.initializationFailure('shared-url');
 
+        let resolvedDedicatedAddress: string;
         let overlapsResolvedSharedEndpoint: boolean;
         try {
-            overlapsResolvedSharedEndpoint = await this.hasResolvedEndpointOverlap(dedicatedUrl);
+            const resolvedEndpoints = await this.resolveAndCompareEndpoints(dedicatedUrl);
+            resolvedDedicatedAddress = resolvedEndpoints.dedicatedAddress;
+            overlapsResolvedSharedEndpoint = resolvedEndpoints.overlapsSharedDeployment;
         } catch {
             return this.initializationFailure('endpoint-resolution-failed');
         }
         if (overlapsResolvedSharedEndpoint) return this.initializationFailure('shared-address');
 
+        const dedicatedEndpoint = redisEndpoint(dedicatedUrl);
         const options: RedisOptions = {
             lazyConnect: true,
             enableOfflineQueue: false,
@@ -186,8 +202,20 @@ export class RateLimitRedisClientManager {
             connectTimeout: RATE_LIMIT_REDIS_TIMEOUT_MS,
             commandTimeout: RATE_LIMIT_REDIS_TIMEOUT_MS,
         };
+        if (
+            new URL(dedicatedUrl).protocol === 'rediss:'
+            && isIP(dedicatedEndpoint.hostname) === 0
+        ) {
+            // The TCP destination is pinned to the address that passed the
+            // separation check. Preserve the original DNS name only for TLS
+            // SNI/certificate verification.
+            options.tls = { servername: dedicatedEndpoint.hostname };
+        }
 
-        const client = this.clientFactory(dedicatedUrl, options);
+        const client = this.clientFactory(
+            pinnedRedisUrl(dedicatedUrl, resolvedDedicatedAddress),
+            options
+        );
         this.client = client;
         client.on('error', () => {
             this.ready = false;
@@ -257,10 +285,12 @@ export class RateLimitRedisClientManager {
         }
     }
 
-    private async hasResolvedEndpointOverlap(dedicatedUrl: string): Promise<boolean> {
+    private async resolveAndCompareEndpoints(dedicatedUrl: string): Promise<{
+        dedicatedAddress: string;
+        overlapsSharedDeployment: boolean;
+    }> {
         const dedicated = redisEndpoint(dedicatedUrl);
         const sharedEndpoints = this.sharedRedisUrls.map(redisEndpoint);
-        if (sharedEndpoints.length === 0) return false;
 
         const resolutionCache = new Map<string, Promise<Set<string>>>();
         const resolve = (hostname: string): Promise<Set<string>> => {
@@ -279,10 +309,15 @@ export class RateLimitRedisClientManager {
             resolve(dedicated.hostname),
             ...sharedEndpoints.map((endpoint) => resolve(endpoint.hostname)),
         ]);
-        return sharedEndpoints.some((shared, index) => (
-            shared.port === dedicated.port
-            && [...dedicatedAddresses].some((address) => sharedAddresses[index].has(address))
+        const dedicatedAddress = dedicatedAddresses.values().next().value;
+        if (!dedicatedAddress) throw new RateLimitRedisInitializationError();
+
+        // A different port is not proof of a different Redis deployment. The
+        // same process is commonly exposed through plaintext/TLS proxy ports.
+        const overlapsSharedDeployment = sharedEndpoints.some((_shared, index) => (
+            [...dedicatedAddresses].some((address) => sharedAddresses[index].has(address))
         ));
+        return { dedicatedAddress, overlapsSharedDeployment };
     }
 
     private initializationFailure(reason: string): false {

@@ -379,6 +379,20 @@ describe('validateConfig', () => {
         expect(() => validateConfig()).toThrow('valid dedicated redis://');
     });
 
+    it.each([
+        'redis://dedicated:6380/0?path=%2Frun%2Fredis.sock',
+        'redis://dedicated:6380/0?tls=false',
+        'redis://dedicated:6380/0#socket-override',
+    ])('rejects dedicated Redis URL option overrides in production: %s', async (redisUrl) => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.REDIS_RATE_LIMIT_URL = redisUrl;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
+    });
+
     it('compares the dedicated URL to REDIS_HOST and REDIS_PORT when REDIS_URL is absent', async () => {
         process.env.NODE_ENV = 'production';
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
