@@ -68,6 +68,13 @@ interface InvitationPresentation {
     explanation: string;
 }
 
+interface MutationFeedback {
+    kind: 'success' | 'error';
+    message: string;
+}
+
+const MAX_TIMEOUT_MS = 2_147_000_000;
+
 const INVITATION_PRESENTATIONS: Record<TenantInvitationDeliveryStatus, InvitationPresentation> = {
     QUEUED: {
         labelKey: 'accessManagement.invitation.status.queued',
@@ -143,9 +150,24 @@ function errorCode(error: unknown): string | undefined {
     return typeof payload === 'object' ? payload.code : undefined;
 }
 
+function errorStatus(error: unknown): number | undefined {
+    return (error as ErrorEnvelope).response?.status;
+}
+
+function isUnknownInvitationOutcome(error: unknown): boolean {
+    const status = errorStatus(error);
+    return status === undefined || status >= 500;
+}
+
+export function isCanonicalIsoTimestamp(value: unknown): value is string {
+    if (typeof value !== 'string') return false;
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString() === value;
+}
+
 function retryAt(error: unknown): string | null {
     const value = (error as ErrorEnvelope).response?.data?.details?.retryAt;
-    return typeof value === 'string' && Number.isFinite(new Date(value).getTime()) ? value : null;
+    return isCanonicalIsoTimestamp(value) ? value : null;
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -228,20 +250,59 @@ function InvitationDetails({
         && invitation.status !== 'CONFIRMED'
         && invitation.status !== 'EXPIRED';
     const shouldShowRecovery = isDeadLetter || RECOVERY_STATUSES.has(invitation.status);
-    const resendAtMs = invitation.resendAvailableAt ? new Date(invitation.resendAvailableAt).getTime() : Number.NaN;
+    const resendAtMs = isCanonicalIsoTimestamp(invitation.resendAvailableAt)
+        ? new Date(invitation.resendAvailableAt).getTime()
+        : Number.NaN;
     const cooldownSeconds = Number.isFinite(resendAtMs) && resendAtMs > nowMs
         ? Math.ceil((resendAtMs - nowMs) / 1000)
         : 0;
-    const dates = [
-        ['accessManagement.invitation.lastAttempt', 'Last attempt', invitation.lastAttemptAt],
-        ['accessManagement.invitation.submittedAt', 'Submitted at', invitation.submittedAt],
-        [invitation.status === 'DEFERRED' && invitation.executionStatus === 'SENT'
-            ? 'accessManagement.invitation.providerRetry'
-            : 'accessManagement.invitation.nextRetry', invitation.status === 'DEFERRED' && invitation.executionStatus === 'SENT'
-            ? 'Provider retry reported'
-            : 'Next Neryth retry', invitation.nextRetryAt],
-        ['accessManagement.invitation.resendAvailable', 'Resend available', invitation.resendAvailableAt],
-    ] as const;
+    const renderTimestamp = (value: string | null, nullMessage?: string) => {
+        if (value === null) return nullMessage ?? null;
+        if (!isCanonicalIsoTimestamp(value)) {
+            return t('accessManagement.invitation.timestampUnavailable', { defaultValue: 'Unavailable' });
+        }
+        return <time dateTime={value}>{formatDateTime(value)}</time>;
+    };
+    const isProviderDeferred = invitation.status === 'DEFERRED' && invitation.executionStatus === 'SENT';
+    const isNerythDeferred = invitation.status === 'DEFERRED'
+        && (invitation.executionStatus === 'PENDING' || invitation.executionStatus === 'PROCESSING');
+    const timelineRows = [
+        {
+            key: 'lastAttempt',
+            label: t('accessManagement.invitation.lastAttempt', { defaultValue: 'Last attempt' }),
+            value: renderTimestamp(invitation.lastAttemptAt, t('accessManagement.invitation.noAttemptRecorded', {
+                defaultValue: 'No attempt recorded yet',
+            })),
+        },
+        ...(invitation.submittedAt !== null ? [{
+            key: 'submittedAt',
+            label: t('accessManagement.invitation.submittedToMailServer', { defaultValue: 'Submitted to mail server' }),
+            value: renderTimestamp(invitation.submittedAt),
+        }] : []),
+        ...(isNerythDeferred ? [{
+            key: 'nextNerythRetry',
+            label: t('accessManagement.invitation.nextNerythRetry', { defaultValue: 'Next Neryth retry' }),
+            value: renderTimestamp(invitation.nextRetryAt, t('accessManagement.invitation.timestampUnavailable', {
+                defaultValue: 'Unavailable',
+            })),
+        }] : []),
+        ...(isProviderDeferred ? [{
+            key: 'providerRetry',
+            label: t('accessManagement.invitation.providerRetryReported', { defaultValue: 'Provider retry reported' }),
+            value: renderTimestamp(invitation.nextRetryAt, t('accessManagement.invitation.providerRetryNotReported', {
+                defaultValue: 'Provider did not report a retry time',
+            })),
+        }] : []),
+        ...(invitation.resendAvailableAt !== null ? [{
+            key: 'resendAvailable',
+            label: t('accessManagement.invitation.resendAvailable', { defaultValue: 'Resend available' }),
+            value: renderTimestamp(invitation.resendAvailableAt),
+        }] : []),
+    ];
+    const isAttentionState = isDeadLetter
+        || invitation.status === 'BOUNCED'
+        || invitation.status === 'DROPPED'
+        || invitation.status === 'COMPLAINED';
 
     return (
         <section id={id} className="mt-3 max-w-80 border-t border-n-border pt-3" aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}>
@@ -258,16 +319,14 @@ function InvitationDetails({
                     })
                     : t(presentation.explanationKey, { defaultValue: presentation.explanation })}
             </p>
-            {dates.some(([, , value]) => Boolean(value && Number.isFinite(new Date(value).getTime()))) && (
-                <dl className="mt-2 space-y-1">
-                    {dates.map(([key, fallback, value]) => value && Number.isFinite(new Date(value).getTime()) ? (
-                        <div key={key} className="flex flex-wrap justify-between gap-x-3">
-                            <dt>{t(key, { defaultValue: fallback })}</dt>
-                            <dd className="text-n-text"><time dateTime={value}>{formatDateTime(value)}</time></dd>
-                        </div>
-                    ) : null)}
-                </dl>
-            )}
+            <dl className="mt-2 space-y-1">
+                {timelineRows.map((row) => (
+                    <div key={row.key} className="flex flex-wrap justify-between gap-x-3">
+                        <dt>{row.label}</dt>
+                        <dd className="text-n-text">{row.value}</dd>
+                    </div>
+                ))}
+            </dl>
             {cooldownSeconds > 0 && (
                 <p className="mt-2 text-n-muted" aria-live="polite">
                     {t('accessManagement.invitation.cooldownRemaining', {
@@ -277,7 +336,10 @@ function InvitationDetails({
                 </p>
             )}
             {shouldShowRecovery && (
-                <div className="mt-2 space-y-1 rounded-md border border-n-border bg-n-panel-alt/40 p-2 text-n-muted">
+                <div
+                    className="mt-2 space-y-1 rounded-md border border-n-border bg-n-panel-alt/40 p-2 text-n-muted"
+                    role={isAttentionState ? 'alert' : undefined}
+                >
                     {invitation.status === 'COMPLAINED' ? (
                         <p>{t('accessManagement.invitation.complaintRecovery', {
                             defaultValue: 'Contact the recipient through another channel. If they still want the invitation, ask them to mark it as Not spam, allowlist the sender, and provide consent before another attempt.',
@@ -314,6 +376,7 @@ function AccessManagementContent() {
         accessRole: 'TECHNICIAN',
     });
     const [nowMs, setNowMs] = useState(() => Date.now());
+    const [mutationFeedback, setMutationFeedback] = useState<MutationFeedback | null>(null);
 
     const usersQuery = useQuery({
         queryKey: queryKeys.tenantAccess.all(),
@@ -322,6 +385,14 @@ function AccessManagementContent() {
     });
 
     const refreshUsers = () => queryClient.invalidateQueries({ queryKey: queryKeys.tenantAccess.all() });
+    const reportSuccess = (message: string) => {
+        setMutationFeedback({ kind: 'success', message });
+        toast.success(message);
+    };
+    const reportError = (message: string) => {
+        setMutationFeedback({ kind: 'error', message });
+        toast.error(message);
+    };
 
     const rowMutation = useMutation({
         mutationFn: async (mutation: AccessMutation) => {
@@ -352,6 +423,7 @@ function AccessManagementContent() {
                     });
             }
         },
+        onMutate: () => setMutationFeedback(null),
         onSuccess: (response, mutation) => {
             void refreshUsers();
             const message = mutation.kind === 'role'
@@ -363,7 +435,7 @@ function AccessManagementContent() {
                     : mutation.kind === 'reset'
                         ? t('accessManagement.passwordReset', 'Password reset requested')
                         : invitationQueuedMessage(response, t);
-            toast.success(message);
+            reportSuccess(message);
         },
         onError: (error: unknown, mutation) => {
             if (mutation.kind === 'resend') {
@@ -371,7 +443,7 @@ function AccessManagementContent() {
                 if (code === 'INVITATION_RESEND_COOLDOWN') {
                     void refreshUsers();
                     const availableAt = retryAt(error);
-                    toast.error(availableAt
+                    reportError(availableAt
                         ? t('accessManagement.invitation.cooldownErrorWithDate', {
                             defaultValue: 'Invitation cannot be queued yet. Try again after {{date}}.',
                             date: formatDateTime(availableAt),
@@ -383,49 +455,75 @@ function AccessManagementContent() {
                 }
                 if (code === 'INVITATION_ALREADY_QUEUED') {
                     void refreshUsers();
-                    toast.error(t('accessManagement.invitation.alreadyQueued', {
-                        defaultValue: 'An invitation is already queued for processing.',
-                    }));
+                    const availableAt = retryAt(error);
+                    reportError(availableAt
+                        ? t('accessManagement.invitation.alreadyQueuedWithDate', {
+                            defaultValue: 'An invitation is already queued. The refreshed status is authoritative; check it before retrying after {{date}}.',
+                            date: formatDateTime(availableAt),
+                        })
+                        : t('accessManagement.invitation.alreadyQueued', {
+                            defaultValue: 'An invitation is already queued. Check the refreshed status before retrying.',
+                        }));
                     return;
                 }
                 if (code === 'INVITATION_COMPLAINT_RECONSENT_REQUIRED') {
                     void refreshUsers();
-                    toast.error(t('accessManagement.invitation.complaintConsentRequired', {
+                    reportError(t('accessManagement.invitation.complaintConsentRequired', {
                         defaultValue: 'Do not resend yet. Contact the recipient through another channel and obtain consent first.',
+                    }));
+                    return;
+                }
+                if (code === 'INVITATION_TARGET_INELIGIBLE' || code === 'INVALID_PERSONNEL_STATUS') {
+                    void refreshUsers();
+                    reportError(t('accessManagement.invitation.targetIneligible', {
+                        defaultValue: 'This account is not eligible for an invitation. Check the refreshed account status.',
                     }));
                     return;
                 }
             }
             if (isAccessConflict(error)) {
                 void refreshUsers();
-                toast.error(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
+                reportError(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
                 return;
             }
             if (mutation.kind === 'resend') {
-                toast.error(t('accessManagement.invitation.queueFailed', {
-                    defaultValue: 'The invitation could not be queued. Refresh the status and try again.',
-                }));
+                void refreshUsers();
+                reportError(isUnknownInvitationOutcome(error)
+                    ? t('accessManagement.invitation.queueOutcomeUnknown', {
+                        defaultValue: 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
+                    })
+                    : t('accessManagement.invitation.requestRejected', {
+                        defaultValue: 'The invitation request was not accepted. Check the refreshed status before trying again.',
+                    }));
                 return;
             }
-            toast.error(getErrorMessage(error, t('accessManagement.mutationFailed', 'Access update failed')));
+            reportError(getErrorMessage(error, t('accessManagement.mutationFailed', 'Access update failed')));
         },
     });
 
     const createMutation = useMutation({
         mutationFn: tenantAccessAPI.create,
+        onMutate: () => setMutationFeedback(null),
         onSuccess: (response) => {
             void refreshUsers();
             setCreateOpen(false);
             setDraft({ name: '', email: '', accessRole: 'TECHNICIAN' });
-            toast.success(invitationQueuedMessage(response, t));
+            reportSuccess(invitationQueuedMessage(response, t));
         },
         onError: (error: unknown) => {
             if (isAccessConflict(error)) {
                 void refreshUsers();
-                toast.error(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
+                reportError(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
                 return;
             }
-            toast.error(t('accessManagement.mutationFailed', 'Access update failed'));
+            void refreshUsers();
+            reportError(isUnknownInvitationOutcome(error)
+                ? t('accessManagement.invitation.queueOutcomeUnknown', {
+                    defaultValue: 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
+                })
+                : t('accessManagement.invitation.requestRejected', {
+                    defaultValue: 'The invitation request was not accepted. Check the refreshed status before trying again.',
+                }));
         },
     });
 
@@ -433,26 +531,38 @@ function AccessManagementContent() {
     const nearestCooldown = useMemo(() => users.reduce<number | null>((nearest, user) => {
         const value = user.invitation?.resendAvailableAt;
         if (!value || user.invitation?.resendAllowed) return nearest;
+        if (!isCanonicalIsoTimestamp(value)) return nearest;
         const timestamp = new Date(value).getTime();
-        if (!Number.isFinite(timestamp)) return nearest;
         return nearest === null || timestamp < nearest ? timestamp : nearest;
     }, null), [users]);
 
     useEffect(() => {
         setNowMs(Date.now());
         if (nearestCooldown === null || nearestCooldown <= Date.now()) return undefined;
-        const refreshTimeoutId = window.setTimeout(() => {
-            setNowMs(Date.now());
-            void queryClient.invalidateQueries({ queryKey: queryKeys.tenantAccess.all() });
-        }, Math.min(2_147_000_000, Math.max(0, nearestCooldown - Date.now()) + 25));
-        const intervalId = window.setInterval(() => {
-            const current = Date.now();
-            setNowMs(current);
-            if (current >= nearestCooldown) window.clearInterval(intervalId);
-        }, 1_000);
+        let cancelled = false;
+        let refreshTimeoutId: number | undefined;
+        const scheduleRefresh = () => {
+            const remaining = nearestCooldown - Date.now();
+            if (remaining <= 0) {
+                setNowMs(Date.now());
+                void queryClient.invalidateQueries({ queryKey: queryKeys.tenantAccess.all() });
+                return;
+            }
+            refreshTimeoutId = window.setTimeout(scheduleRefresh, Math.min(MAX_TIMEOUT_MS, remaining + 25));
+        };
+        if (!cancelled) scheduleRefresh();
+        let intervalId: number | undefined;
+        if (nearestCooldown - Date.now() <= 86_400_000) {
+            intervalId = window.setInterval(() => {
+                const current = Date.now();
+                setNowMs(current);
+                if (current >= nearestCooldown && intervalId !== undefined) window.clearInterval(intervalId);
+            }, 1_000);
+        }
         return () => {
-            window.clearInterval(intervalId);
-            window.clearTimeout(refreshTimeoutId);
+            if (intervalId !== undefined) window.clearInterval(intervalId);
+            cancelled = true;
+            if (refreshTimeoutId !== undefined) window.clearTimeout(refreshTimeoutId);
         };
     }, [nearestCooldown, queryClient]);
     const isRowPending = (userId: string) => rowMutation.isPending && rowMutation.variables?.userId === userId;
@@ -515,6 +625,17 @@ function AccessManagementContent() {
                 })}</p>
             </div>
 
+            {mutationFeedback?.kind === 'success' && (
+                <div className="rounded-card border border-n-ok/30 bg-n-ok/10 p-3 text-sm text-n-text" aria-live="polite">
+                    {mutationFeedback.message}
+                </div>
+            )}
+            {mutationFeedback?.kind === 'error' && (
+                <div className="rounded-card border border-n-crit/30 bg-n-crit/10 p-3 text-sm text-n-crit" role="alert">
+                    {mutationFeedback.message}
+                </div>
+            )}
+
             {users.length === 0 ? (
                 <div className="card flex flex-col items-center gap-2 py-16 text-center">
                     <UserCircle className="h-10 w-10 text-n-muted" aria-hidden="true" />
@@ -541,6 +662,15 @@ function AccessManagementContent() {
                                     const roleOptions = user.assignableRoles.length > 0
                                         ? user.assignableRoles
                                         : [user.accessRole];
+                                    const invitationIsActive = user.invitation?.executionStatus === 'PENDING'
+                                        || user.invitation?.executionStatus === 'PROCESSING';
+                                    const resendAvailableAtMs = isCanonicalIsoTimestamp(user.invitation?.resendAvailableAt)
+                                        ? new Date(user.invitation.resendAvailableAt).getTime()
+                                        : Number.NaN;
+                                    const hasFutureCooldown = Boolean(user.invitation)
+                                        && !user.invitation?.resendAllowed
+                                        && Number.isFinite(resendAvailableAtMs)
+                                        && resendAvailableAtMs > nowMs;
                                     return (
                                         <tr key={user.id} className="block rounded-card border border-n-border p-4 md:table-row md:rounded-none md:border-0 md:p-0" aria-busy={pending}>
                                             <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
@@ -622,7 +752,7 @@ function AccessManagementContent() {
                                                     {allows(user, 'ACTIVATE') || allows(user, 'DEACTIVATE') ? (
                                                         <button
                                                             type="button"
-                                                            className="btn-secondary min-h-10 text-xs"
+                                                            className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
                                                             title={user.denialReasons[user.isActive ? 'DEACTIVATE' : 'ACTIVATE']}
                                                             onClick={() => rowMutation.mutate({
@@ -640,7 +770,7 @@ function AccessManagementContent() {
                                                     {allows(user, 'APPROVE') && (
                                                         <button
                                                             type="button"
-                                                            className="btn-secondary min-h-10 text-xs"
+                                                            className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
                                                             title={user.denialReasons.APPROVE}
                                                             aria-label={`${t('accessManagement.approve', 'Approve')} ${user.name}`}
@@ -653,7 +783,7 @@ function AccessManagementContent() {
                                                     {allows(user, 'RESTORE') && (
                                                         <button
                                                             type="button"
-                                                            className="btn-secondary min-h-10 text-xs"
+                                                            className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
                                                             title={user.denialReasons.RESTORE}
                                                             onClick={() => rowMutation.mutate({ kind: 'restore', userId: user.id, expectedVersion: user.version })}
@@ -664,7 +794,7 @@ function AccessManagementContent() {
                                                     {allows(user, 'RESET_PASSWORD') && (
                                                         <button
                                                             type="button"
-                                                            className="btn-secondary min-h-10 text-xs"
+                                                            className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
                                                             title={user.denialReasons.RESET_PASSWORD}
                                                             aria-label={`${t('accessManagement.resetPassword', 'Reset password')} ${user.name}`}
@@ -676,10 +806,11 @@ function AccessManagementContent() {
                                                     )}
                                                     {allows(user, 'RESEND_CONFIRMATION')
                                                         && user.invitation?.status !== 'COMPLAINED'
+                                                        && !invitationIsActive
                                                         && (user.invitation?.resendAllowed || (!user.invitation && !user.emailVerified)) && (
                                                         <button
                                                             type="button"
-                                                            className="btn-secondary min-h-10 text-xs"
+                                                            className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
                                                             title={user.denialReasons.RESEND_CONFIRMATION}
                                                             aria-label={`${t('accessManagement.resendConfirmation', 'Resend confirmation')} ${user.name}`}
@@ -695,10 +826,11 @@ function AccessManagementContent() {
                                                     {allows(user, 'RESEND_CONFIRMATION')
                                                         && user.invitation
                                                         && user.invitation.status !== 'COMPLAINED'
-                                                        && !user.invitation.resendAllowed && (
+                                                        && !invitationIsActive
+                                                        && hasFutureCooldown && (
                                                         <button
                                                             type="button"
-                                                            className="btn-secondary min-h-10 text-xs"
+                                                            className="btn-secondary min-h-11 text-xs"
                                                             disabled
                                                             aria-label={`${t('accessManagement.resendConfirmation', 'Resend confirmation')} ${user.name}`}
                                                             aria-describedby={`invitation-${user.id}`}
@@ -707,7 +839,15 @@ function AccessManagementContent() {
                                                             {t('accessManagement.resendConfirmation', 'Resend confirmation')}
                                                         </button>
                                                     )}
-                                                    {pending && <Loader2 className="h-4 w-4 animate-spin text-n-muted" aria-label={t('accessManagement.saving', 'Saving')} />}
+                                                    {pending && (
+                                                        <>
+                                                            <Loader2 className="h-4 w-4 animate-spin text-n-muted" aria-hidden="true" />
+                                                            <span className="sr-only">{t('accessManagement.updatingUser', {
+                                                                defaultValue: 'Updating {{name}}',
+                                                                name: user.name,
+                                                            })}</span>
+                                                        </>
+                                                    )}
                                                 </div>
                                             </td>
                                         </tr>

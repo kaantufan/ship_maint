@@ -90,38 +90,78 @@ export interface TenantAccessMutationResponse {
     data: TenantAccessUser;
 }
 
+const invitationDeliveryStatuses = new Set<TenantInvitationDeliveryStatus>([
+    'QUEUED', 'SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED',
+    'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED',
+]);
+const invitationExecutionStatuses = new Set<TenantInvitationExecutionStatus>([
+    'PENDING', 'PROCESSING', 'SENT', 'FAILED', 'DEAD_LETTER',
+]);
+
+function sanitizeInvitationSummary(value: unknown): TenantInvitationSummary | null {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+    const invitation = value as Record<string, unknown>;
+    if (!invitationDeliveryStatuses.has(invitation.status as TenantInvitationDeliveryStatus)
+        || !invitationExecutionStatuses.has(invitation.executionStatus as TenantInvitationExecutionStatus)
+        || typeof invitation.resendAllowed !== 'boolean') return null;
+    return {
+        status: invitation.status as TenantInvitationDeliveryStatus,
+        executionStatus: invitation.executionStatus as TenantInvitationExecutionStatus,
+        lastAttemptAt: typeof invitation.lastAttemptAt === 'string' ? invitation.lastAttemptAt : null,
+        submittedAt: typeof invitation.submittedAt === 'string' ? invitation.submittedAt : null,
+        nextRetryAt: typeof invitation.nextRetryAt === 'string' ? invitation.nextRetryAt : null,
+        resendAvailableAt: typeof invitation.resendAvailableAt === 'string' ? invitation.resendAvailableAt : null,
+        resendAllowed: invitation.resendAllowed,
+    };
+}
+
+function sanitizeTenantAccessUser<T>(value: T): T {
+    if (value === null || typeof value !== 'object' || !('invitation' in value)) return value;
+    return {
+        ...value,
+        invitation: sanitizeInvitationSummary((value as { invitation?: unknown }).invitation),
+    };
+}
+
+function sanitizeResponse<T extends { data: unknown }>(response: T): T {
+    if (Array.isArray(response.data)) {
+        return { ...response, data: response.data.map(sanitizeTenantAccessUser) };
+    }
+    return { ...response, data: sanitizeTenantAccessUser(response.data) };
+}
+
 export const tenantAccessAPI = {
     getAll: async (): Promise<TenantAccessListResponse> => {
         const { data } = await api.get('/tenant-access');
-        return data;
+        return sanitizeResponse(data) as TenantAccessListResponse;
     },
 
     create: async (input: CreateTenantAccessInput): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.post('/tenant-access', input);
-        return data;
+        return sanitizeResponse(data) as TenantAccessMutationResponse;
     },
 
     changeRole: async (id: string, input: ChangeTenantAccessRoleInput): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.patch(`/tenant-access/${id}/role`, input);
-        return data;
+        return sanitizeResponse(data) as TenantAccessMutationResponse;
     },
 
     changeState: async (id: string, input: ChangeTenantAccessStateInput): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.patch(`/tenant-access/${id}/state`, input);
-        return data;
+        return sanitizeResponse(data) as TenantAccessMutationResponse;
     },
 
     resetPassword: async (id: string, expectedVersion: string): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.post(`/tenant-access/${id}/reset-password`, {
             expectedVersion,
         });
-        return data;
+        return sanitizeResponse(data) as TenantAccessMutationResponse;
     },
 
     resendConfirmation: async (id: string, expectedVersion: string): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.post(`/tenant-access/${id}/resend-confirmation`, {
             expectedVersion,
         });
-        return data;
+        return sanitizeResponse(data) as TenantAccessMutationResponse;
     },
 };

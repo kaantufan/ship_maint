@@ -12,6 +12,18 @@ vi.mock('../client', () => ({ default: mockApi }));
 
 import { tenantAccessAPI } from './tenantAccess';
 
+const deliveryStatuses = [
+    'QUEUED',
+    'SMTP_ACCEPTED',
+    'PROVIDER_DELIVERED',
+    'DEFERRED',
+    'BOUNCED',
+    'DROPPED',
+    'COMPLAINED',
+    'CONFIRMED',
+    'EXPIRED',
+] as const;
+
 describe('tenant access API contract', () => {
     beforeEach(() => {
         Object.values(mockApi).forEach((request) => {
@@ -72,5 +84,77 @@ describe('tenant access API contract', () => {
         mockApi.get.mockResolvedValueOnce(response);
 
         await expect(tenantAccessAPI.getAll()).resolves.toEqual(response.data);
+    });
+
+    it.each(deliveryStatuses)('preserves the allowlisted %s lifecycle status', async (status) => {
+        mockApi.get.mockResolvedValueOnce({
+            data: {
+                data: [{
+                    id: 'user-1',
+                    invitation: {
+                        status,
+                        executionStatus: 'SENT',
+                        lastAttemptAt: null,
+                        submittedAt: null,
+                        nextRetryAt: null,
+                        resendAvailableAt: null,
+                        resendAllowed: false,
+                    },
+                }],
+            },
+        });
+
+        const response = await tenantAccessAPI.getAll();
+
+        expect(response.data[0]?.invitation?.status).toBe(status);
+    });
+
+    it('enforces the invitation runtime whitelist before data reaches the UI', async () => {
+        mockApi.get.mockResolvedValueOnce({
+            data: {
+                data: [{
+                    id: 'user-1',
+                    invitation: {
+                        status: 'QUEUED',
+                        executionStatus: 'PENDING',
+                        lastAttemptAt: null,
+                        submittedAt: null,
+                        nextRetryAt: null,
+                        resendAvailableAt: null,
+                        resendAllowed: true,
+                        token: 'secret-token',
+                        providerPayload: { diagnostic: 'secret-diagnostic' },
+                        rawHeaders: 'secret-headers',
+                    },
+                }],
+            },
+        });
+
+        const response = await tenantAccessAPI.getAll();
+
+        expect(response.data[0]?.invitation).toEqual({
+            status: 'QUEUED',
+            executionStatus: 'PENDING',
+            lastAttemptAt: null,
+            submittedAt: null,
+            nextRetryAt: null,
+            resendAvailableAt: null,
+            resendAllowed: true,
+        });
+        expect(JSON.stringify(response)).not.toMatch(/secret-token|secret-diagnostic|secret-headers/);
+    });
+
+    it.each([
+        [{ status: 'FUTURE_STATUS', executionStatus: 'SENT', resendAllowed: true, token: 'secret' }],
+        [[]],
+    ])('rejects an invalid invitation summary shape at runtime', async (invitation) => {
+        mockApi.get.mockResolvedValueOnce({
+            data: { data: [{ id: 'user-1', invitation }] },
+        });
+
+        const response = await tenantAccessAPI.getAll();
+
+        expect(response.data[0]?.invitation).toBeNull();
+        expect(JSON.stringify(response)).not.toContain('secret');
     });
 });

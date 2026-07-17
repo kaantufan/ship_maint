@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
@@ -39,8 +39,20 @@ vi.mock('react-i18next', () => ({
             'accessManagement.approve': 'Approve',
             'accessManagement.resetPassword': 'Reset password',
             'accessManagement.resendConfirmation': 'Resend confirmation',
+            'accessManagement.updatingUser': 'Updating {{name}}',
             'accessManagement.noUsers': 'No tenant users',
             'accessManagement.loadError': 'Could not load tenant access',
+            'accessManagement.invitation.submittedToMailServer': 'Submitted to mail server',
+            'accessManagement.invitation.nextNerythRetry': 'Next Neryth retry',
+            'accessManagement.invitation.providerRetryReported': 'Provider retry reported',
+            'accessManagement.invitation.providerRetryNotReported': 'Provider did not report a retry time',
+            'accessManagement.invitation.noAttemptRecorded': 'No attempt recorded yet',
+            'accessManagement.invitation.timestampUnavailable': 'Unavailable',
+            'accessManagement.invitation.alreadyQueued': 'An invitation is already queued. Check the refreshed status before retrying.',
+            'accessManagement.invitation.alreadyQueuedWithDate': 'An invitation is already queued. The refreshed status is authoritative; check it before retrying after {{date}}.',
+            'accessManagement.invitation.queueOutcomeUnknown': 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
+            'accessManagement.invitation.requestRejected': 'The invitation request was not accepted. Check the refreshed status before trying again.',
+            'accessManagement.invitation.targetIneligible': 'This account is not eligible for an invitation. Check the refreshed account status.',
             'roles.TECHNICIAN': 'Technician',
             'roles.VIEWER': 'Viewer',
             'common.retry': 'Retry',
@@ -55,7 +67,8 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-import AccessManagement, { isAccessConflict } from './AccessManagement';
+import AccessManagement, { isAccessConflict, isCanonicalIsoTimestamp } from './AccessManagement';
+import en from '../i18n/locales/en.json';
 import { useAuthStore, type User } from '../store/authStore';
 import { getSidebarItemsForSector } from '../config/sidebarRegistry';
 import { buildPaletteCommands } from '../lib/paletteCommands';
@@ -78,7 +91,7 @@ const accessUser = {
     denialReasons: {},
     invitation: {
         status: 'QUEUED' as const,
-        executionStatus: 'PENDING' as const,
+        executionStatus: 'FAILED' as const,
         lastAttemptAt: null,
         submittedAt: null,
         nextRetryAt: '2026-07-18T10:05:00.000Z',
@@ -144,6 +157,10 @@ function renderPage(role: User['role'] = 'ADMIN') {
 }
 
 describe('Access Management', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
         mockTenantAccessAPI.getAll.mockResolvedValue({ data: [accessUser] });
@@ -153,6 +170,15 @@ describe('Access Management', () => {
             isAuthenticated: false,
             user: null,
             sessionEpoch: 0,
+        });
+    });
+
+    it('pins copy-critical retry ownership to the committed English resource', () => {
+        expect(en.accessManagement.invitation).toMatchObject({
+            nextNerythRetry: 'Next Neryth retry',
+            providerRetryReported: 'Provider retry reported',
+            providerRetryNotReported: 'Provider did not report a retry time',
+            submittedToMailServer: 'Submitted to mail server',
         });
     });
 
@@ -283,6 +309,90 @@ describe('Access Management', () => {
 
         expect(await screen.findByText(label)).toBeInTheDocument();
         expect(screen.getAllByText(new RegExp(explanation, 'i')).length).toBeGreaterThan(0);
+        const invitationRegion = screen.getByText(label).closest('section');
+        expect(invitationRegion).not.toHaveTextContent(/Inbox delivery confirmed|Message read confirmed|Delivered to the inbox/i);
+    });
+
+    it('renders provider-owned deferral without inventing a retry time', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    status: 'DEFERRED',
+                    executionStatus: 'SENT',
+                    nextRetryAt: null,
+                },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Provider retry reported')).toBeInTheDocument();
+        expect(screen.getByText('Provider did not report a retry time')).toBeInTheDocument();
+        expect(screen.queryByText('Next Neryth retry')).not.toBeInTheDocument();
+    });
+
+    it('renders null and malformed lifecycle timestamps without invalid time elements', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    lastAttemptAt: '2026-07-18 09:00:00',
+                    submittedAt: 'not-a-date',
+                    nextRetryAt: null,
+                    resendAvailableAt: null,
+                },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Last attempt')).toBeInTheDocument();
+        expect(screen.getAllByText('Unavailable')).toHaveLength(2);
+        expect(document.querySelectorAll('time')).toHaveLength(0);
+
+        expect(isCanonicalIsoTimestamp('2026-07-18T09:00:00.000Z')).toBe(true);
+        expect(isCanonicalIsoTimestamp('2026-07-18T09:00:00Z')).toBe(false);
+        expect(isCanonicalIsoTimestamp('2026-07-18 09:00:00')).toBe(false);
+        expect(isCanonicalIsoTimestamp(null)).toBe(false);
+    });
+
+    it.each([
+        [true, true, true],
+        [true, false, false],
+        [false, true, false],
+        [false, false, false],
+    ] as const)('double-gates resend: capability=%s serverAllowed=%s', async (hasCapability, resendAllowed, expectedVisible) => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                allowedActions: hasCapability ? ['RESEND_CONFIRMATION'] : [],
+                invitation: { ...accessUser.invitation, executionStatus: 'FAILED', resendAllowed },
+            }],
+        });
+
+        renderPage('ADMIN');
+        await screen.findByText('Ada Lovelace');
+
+        const button = screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' });
+        expect(Boolean(button)).toBe(expectedVisible);
+        if (button) expect(button).toBeEnabled();
+    });
+
+    it.each(['PENDING', 'PROCESSING'] as const)('suppresses resend during an active %s execution', async (executionStatus) => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: { ...accessUser.invitation, executionStatus, resendAllowed: true },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
     });
 
     it('shows dead-letter recovery without leaking diagnostics', async () => {
@@ -309,6 +419,7 @@ describe('Access Management', () => {
         expect(screen.getAllByText(/Spam or Junk/i).length).toBeGreaterThan(0);
         expect(screen.getAllByText(/Resending does not guarantee inbox delivery/i).length).toBeGreaterThan(0);
         expect(screen.queryByText(/secret-provider-payload|secret-raw-headers|secret-token|internal-smtp-diagnostic/i)).not.toBeInTheDocument();
+        expect(screen.getByText(/Check the address/i).closest('[role="alert"]')).toBeInTheDocument();
     });
 
     it('shows safe lifecycle timestamps and gates resend on both server signals', async () => {
@@ -331,29 +442,110 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         expect(await screen.findByText('Last attempt')).toBeInTheDocument();
-        expect(screen.getByText('Submitted at')).toBeInTheDocument();
+        expect(screen.getByText('Submitted to mail server')).toBeInTheDocument();
         expect(screen.getByText('Next Neryth retry')).toBeInTheDocument();
         expect(screen.getByText('Resend available')).toBeInTheDocument();
         expect(screen.getByText(/Resend available in .* seconds/i)).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
     });
 
-    it('refetches server authority when the nearest cooldown boundary passes', async () => {
+    it('shows a disabled resend action only for a real future cooldown', async () => {
         mockTenantAccessAPI.getAll.mockResolvedValue({
             data: [{
                 ...accessUser,
                 invitation: {
                     ...accessUser.invitation,
-                    resendAvailableAt: new Date(Date.now() + 40).toISOString(),
+                    executionStatus: 'FAILED',
+                    resendAvailableAt: '2099-07-18T09:10:00.000Z',
                     resendAllowed: false,
                 },
             }],
         });
+
         renderPage('ADMIN');
 
-        expect(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeDisabled();
-        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2), { timeout: 1_000 });
+        const button = await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' });
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-describedby', 'invitation-user-2');
+        expect(screen.getByText(/Resend available in .* seconds/i)).toBeInTheDocument();
+    });
+
+    it('refetches server authority when the nearest cooldown boundary passes', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-18T09:00:00.000Z'));
+        mockTenantAccessAPI.getAll.mockResolvedValueOnce({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    executionStatus: 'FAILED',
+                    resendAvailableAt: '2026-07-18T09:00:05.000Z',
+                    resendAllowed: false,
+                },
+            }],
+        });
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [accessUser] });
+        const view = renderPage('ADMIN');
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
         expect(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeDisabled();
+        await act(async () => { vi.advanceTimersByTime(5_025); });
+        expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2);
+        view.unmount();
+        vi.useRealTimers();
+    });
+
+    it('chunks far-future cooldown timers and reschedules until the real boundary', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-18T09:00:00.000Z'));
+        const boundary = new Date(Date.now() + 2_147_000_000 + 5_000).toISOString();
+        const timeoutSpy = vi.spyOn(window, 'setTimeout');
+        mockTenantAccessAPI.getAll.mockResolvedValueOnce({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    executionStatus: 'FAILED',
+                    resendAvailableAt: boundary,
+                    resendAllowed: false,
+                },
+            }],
+        });
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [accessUser] });
+        const view = renderPage('ADMIN');
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+        expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 2_147_000_000);
+        await act(async () => { vi.advanceTimersByTime(2_147_000_000); });
+        expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(1);
+        await act(async () => { vi.advanceTimersByTime(5_025); });
+        expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2);
+
+        view.unmount();
+        timeoutSpy.mockRestore();
+    });
+
+    it('cleans up cooldown timers when the page unmounts', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-18T09:00:00.000Z'));
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    executionStatus: 'FAILED',
+                    resendAvailableAt: '2026-07-18T09:00:05.000Z',
+                    resendAllowed: false,
+                },
+            }],
+        });
+        const view = renderPage('ADMIN');
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(1);
+
+        view.unmount();
+        await act(async () => { vi.advanceTimersByTime(10_000); });
+        expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(1);
     });
 
     it('does not render invitation controls for verified or legacy users without a summary', async () => {
@@ -426,11 +618,77 @@ describe('Access Management', () => {
             'Invitation request queued. Current status: Accepted by sending mail server. Inbox placement is not confirmed.',
         ));
         expect(mockToast.success.mock.calls.flat().join(' ')).not.toMatch(/delivered to|sent to|inbox confirmed/i);
+        const message = 'Invitation request queued. Current status: Accepted by sending mail server. Inbox placement is not confirmed.';
+        expect(screen.getByText(message).closest('[aria-live="polite"]')).toBeInTheDocument();
     });
 
     it.each([
+        ['resend', new Error('network reset')],
+        ['resend', { response: { status: 503, data: { error: { message: 'unsafe server text' } } } }],
+        ['create', new Error('network reset')],
+        ['create', { response: { status: 500, data: { error: { message: 'unsafe server text' } } } }],
+    ] as const)('treats an unknown %s outcome as uncertain and reconciles server state', async (operation, failure) => {
+        if (operation === 'resend') {
+            mockTenantAccessAPI.resendConfirmation.mockRejectedValue(failure);
+        } else {
+            mockTenantAccessAPI.create.mockRejectedValue(failure);
+        }
+        renderPage('ADMIN');
+
+        if (operation === 'resend') {
+            fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+        } else {
+            fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+            fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+            fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+            fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+        }
+
+        const message = 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.';
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent(message);
+        expect(mockToast.error).toHaveBeenCalledWith(message);
+        expect(alert).not.toHaveTextContent('The invitation could not be queued');
+        expect(alert).not.toHaveTextContent('Invitation queued for processing');
+        expect(alert).not.toHaveTextContent('unsafe server text');
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it('uses a safe rejection result for an arbitrary 409 without leaking backend text', async () => {
+        mockTenantAccessAPI.resendConfirmation.mockRejectedValue({
+            response: { status: 409, data: { error: { code: 'FUTURE_CONFLICT', message: 'unsafe backend conflict' } } },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('The invitation request was not accepted. Check the refreshed status before trying again.');
+        expect(alert).not.toHaveTextContent('unsafe backend conflict');
+        expect(alert).not.toHaveTextContent('could not confirm whether');
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it.each(['INVITATION_TARGET_INELIGIBLE', 'INVALID_PERSONNEL_STATUS'] as const)(
+        'maps %s to the safe eligibility guidance and refreshes authority',
+        async (code) => {
+            mockTenantAccessAPI.resendConfirmation.mockRejectedValue({
+                response: { status: 409, data: { error: { code, message: 'unsafe eligibility diagnostic' } } },
+            });
+            renderPage('ADMIN');
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+
+            const alert = await screen.findByRole('alert');
+            expect(alert).toHaveTextContent('This account is not eligible for an invitation. Check the refreshed account status.');
+            expect(alert).not.toHaveTextContent('unsafe eligibility diagnostic');
+            await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+        },
+    );
+
+    it.each([
         ['INVITATION_RESEND_COOLDOWN', 'Invitation cannot be queued yet. Try again after'],
-        ['INVITATION_ALREADY_QUEUED', 'An invitation is already queued for processing.'],
+        ['INVITATION_ALREADY_QUEUED', 'An invitation is already queued. The refreshed status is authoritative'],
     ] as const)('handles %s without misclassifying it as stale data', async (code, message) => {
         mockTenantAccessAPI.resendConfirmation.mockRejectedValue({
             response: {
@@ -449,6 +707,27 @@ describe('Access Management', () => {
         expect(mockToast.error.mock.calls.flat()).not.toContain('unsafe backend diagnostic');
         expect(mockToast.error).not.toHaveBeenCalledWith('This account changed. The latest data has been loaded.');
         await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it.each([
+        [{ retryAt: 'not-a-date' }, false],
+        [{ retryAt: '2099-07-18 09:10:00' }, false],
+        [{}, false],
+    ] as const)('does not trust malformed or absent already-queued retry metadata: %j', async (details, expectsDate) => {
+        mockTenantAccessAPI.resendConfirmation.mockRejectedValue({
+            response: {
+                status: 409,
+                data: { error: { code: 'INVITATION_ALREADY_QUEUED', message: 'unsafe' }, details },
+            },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('An invitation is already queued. Check the refreshed status before retrying.');
+        expect(alert.textContent?.includes('formatted:')).toBe(expectsDate);
+        expect(alert).not.toHaveTextContent('unsafe');
     });
 
     it('suppresses resend after a complaint and handles the re-consent policy error safely', async () => {
@@ -499,6 +778,28 @@ describe('Access Management', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
         await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalled());
         view.unmount();
+    });
+
+    it('owns accessible mutation feedback and announces the specific busy user', async () => {
+        let resolveMutation!: (value: { data: typeof accessUser }) => void;
+        mockTenantAccessAPI.changeState.mockReturnValue(new Promise((resolve) => { resolveMutation = resolve; }));
+        renderPage('ADMIN');
+
+        const approve = await screen.findByRole('button', { name: 'Approve Ada Lovelace' });
+        expect(approve).toHaveClass('min-h-11');
+        fireEvent.click(approve);
+
+        const row = screen.getByText('Ada Lovelace').closest('tr');
+        await waitFor(() => expect(row).toHaveAttribute('aria-busy', 'true'));
+        expect(screen.getByText('Updating Ada Lovelace')).toHaveClass('sr-only');
+        const spinner = row?.querySelector('svg.animate-spin');
+        expect(spinner).toHaveAttribute('aria-hidden', 'true');
+
+        resolveMutation({ data: accessUser });
+        await waitFor(() => expect(row).toHaveAttribute('aria-busy', 'false'));
+        const success = screen.getByText('Account state updated');
+        expect(success.closest('[aria-live="polite"]')).toBeInTheDocument();
+        expect(mockToast.success).toHaveBeenCalledWith('Account state updated');
     });
 
     it('executes every server-authorized account action and renders inactive security state', async () => {
