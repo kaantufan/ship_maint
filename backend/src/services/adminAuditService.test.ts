@@ -267,9 +267,9 @@ describe('writeAdminAudit', () => {
         };
         visit(root);
         const directModelWritePatterns = [
-            /\badminAuditLog\s*\.\s*(?:create|createMany|upsert)\s*\(/,
-            /\badminAuditLog\s*\[\s*['"](?:create|createMany|upsert)['"]\s*\]\s*\(/,
-            /\[\s*['"]adminAuditLog['"]\s*\]\s*(?:\.\s*(?:create|createMany|upsert)|\[\s*['"](?:create|createMany|upsert)['"]\s*\])\s*\(/,
+            /\badminAuditLog\s*\.\s*(?:create|createMany|upsert|update|updateMany|delete|deleteMany)\s*\(/,
+            /\badminAuditLog\s*\[\s*['"](?:create|createMany|upsert|update|updateMany|delete|deleteMany)['"]\s*\]\s*\(/,
+            /\[\s*['"]adminAuditLog['"]\s*\]\s*(?:\.\s*(?:create|createMany|upsert|update|updateMany|delete|deleteMany)|\[\s*['"](?:create|createMany|upsert|update|updateMany|delete|deleteMany)['"]\s*\])\s*\(/,
         ];
         const isDirectAdminAuditWrite = (source: string) => {
             const rawAdminAuditWrite = /\.\$(?:executeRaw|queryRaw)(?:Unsafe)?\b[\s\S]{0,1000}?(?:AdminAuditLog|admin_audit)/i.test(source);
@@ -279,9 +279,20 @@ describe('writeAdminAudit', () => {
             'db.adminAuditLog.createMany({ data: [] })',
             "db.adminAuditLog['upsert']({})",
             "db['adminAuditLog']['create']({ data: {} })",
+            'db.adminAuditLog.update({ where: { id: "audit-1" }, data: {} })',
+            'db.adminAuditLog.updateMany({ data: {} })',
+            "db.adminAuditLog['delete']({ where: { id: 'audit-1' } })",
+            "db['adminAuditLog'].deleteMany({})",
             'db.$executeRaw(`INSERT INTO "AdminAuditLog" DEFAULT VALUES`)',
         ]) {
             expect(isDirectAdminAuditWrite(bypass)).toBe(true);
+        }
+        for (const allowedRead of [
+            'db.adminAuditLog.findUnique({ where: { id: "audit-1" } })',
+            'db.adminAuditLog.findMany({ take: 10 })',
+            'db.adminAuditLog.count({})',
+        ]) {
+            expect(isDirectAdminAuditWrite(allowedRead)).toBe(false);
         }
         const bypasses = files.filter((file) => {
             if (file.endsWith(path.join('services', 'adminAuditService.ts'))) return false;
