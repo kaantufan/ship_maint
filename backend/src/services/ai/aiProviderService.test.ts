@@ -367,6 +367,7 @@ describe('AI Provider Service', () => {
             expect(health.provider).toBe('openai');
             expect(health.embeddingModel).toBeDefined();
             expect(health.chatModel).toBeDefined();
+            expect(getRateLimitStatus().requestsThisMinute).toBe(1);
         });
 
         it('should handle provider errors gracefully', async () => {

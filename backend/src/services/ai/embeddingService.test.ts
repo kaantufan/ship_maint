@@ -317,6 +317,20 @@ describe('Embedding Service', () => {
             expect(embeddedChunks).toEqual([]);
         });
 
+        it('blocks a credential split across chunk and provider-batch boundaries', async () => {
+            const mockModel = {
+                embedDocuments: vi.fn(),
+            } as unknown as Parameters<typeof embedChunks>[2];
+
+            await expect(embedChunks([
+                { content: 'sk-proj-', metadata: { chunkIndex: 0, totalChunks: 2 } },
+                { content: 'AbCdEfGhIjKlMnOpQrStUvWx', metadata: { chunkIndex: 1, totalChunks: 2 } },
+            ], undefined, mockModel)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+            expect(mockModel!.embedDocuments).not.toHaveBeenCalled();
+            expect(mockAIProviderService.withRateLimit).not.toHaveBeenCalled();
+        });
+
         it('should batch process large number of chunks', async () => {
             const chunks = Array(150).fill(null).map((_, i) => ({
                 content: `Chunk ${i}`,

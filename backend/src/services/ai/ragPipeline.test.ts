@@ -348,6 +348,36 @@ describe('RAG Pipeline Service', () => {
             expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
         });
 
+        it('revalidates canonical document facility inside the replacement transaction', async () => {
+            mockDocumentLoader.loadDocument.mockResolvedValue({
+                content: 'candidate content',
+                metadata: { filename: 'test.pdf' },
+            });
+            mockEmbeddingService.processDocuments.mockResolvedValue([{
+                content: 'candidate chunk',
+                metadata: { chunkIndex: 0 },
+                embedding: Array(1536).fill(0.1),
+            }]);
+            mockPrisma.document.findFirst
+                .mockResolvedValueOnce({
+                    id: 'doc-1', companyId: 'company-1', facilityId: 'facility-1',
+                    systemId: null, partId: null, maintenanceRecordId: null, workOrderId: null,
+                    system: null, part: null, maintenanceRecord: null, workOrder: null,
+                })
+                .mockResolvedValueOnce({
+                    id: 'doc-1', companyId: 'company-1', facilityId: 'facility-2',
+                    systemId: null, partId: null, maintenanceRecordId: null, workOrderId: null,
+                    system: null, part: null, maintenanceRecord: null, workOrder: null,
+                });
+
+            await expect(ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                facilityId: 'facility-1',
+            })).rejects.toThrow('canonical facility');
+
+            // Only the advisory lock executes; no digest read, delete or insert follows.
+            expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+        });
+
         it('rejects ingestion without a concrete facility before clearing data', async () => {
             await expect(
                 ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {} as any)

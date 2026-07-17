@@ -126,7 +126,7 @@ async function assertCanonicalDocumentFacility(
     facilityId: string,
 ): Promise<void> {
     const document = await db.document.findFirst({
-        where: { id: documentId },
+        where: { id: documentId, companyId },
         include: DOCUMENT_FACILITY_INCLUDE,
     });
     if (!document) {
@@ -179,6 +179,20 @@ async function replaceEmbeddings(
                     hashtextextended(${`${companyId}:${sourceKey}`}, 0)
                 )
             `;
+            if (documentId) {
+                await assertCanonicalDocumentFacility(
+                    tx as unknown as ReturnType<typeof getTenantPrisma>,
+                    companyId,
+                    documentId,
+                    facilityId,
+                );
+            } else {
+                await assertActiveFacility(
+                    tx as unknown as ReturnType<typeof getTenantPrisma>,
+                    companyId,
+                    facilityId,
+                );
+            }
             const currentRows = await tx.$queryRaw<Array<{ contentDigest: string | null }>>`
                 SELECT MIN(metadata->>'contentDigest') AS "contentDigest"
                 FROM document_embeddings
@@ -653,7 +667,7 @@ export async function searchVectors(
     } catch (error) {
         logger.error('Vector search failed', {
             companyId,
-            query: query.substring(0, 100),
+            queryLength: query.length,
             error: error instanceof Error ? error.message : String(error),
         });
         throw new RAGPipelineError(

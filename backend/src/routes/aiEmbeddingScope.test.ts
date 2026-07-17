@@ -158,3 +158,15 @@ describe('POST /ai/embed-document canonical facility scope', () => {
         expect(mockScheduleDocumentProcessing).not.toHaveBeenCalled();
     });
 });
+
+describe('GET /ai/status provider admission', () => {
+    it('keeps provider health behind both AI request-rate gates', () => {
+        const layer = (aiRouter as any).stack.find(
+            (entry: any) => entry.route?.path === '/status'
+                && entry.route.methods.get,
+        );
+
+        // authenticate + burst limiter + daily limiter + handler
+        expect(layer.route.stack).toHaveLength(4);
+    });
+});

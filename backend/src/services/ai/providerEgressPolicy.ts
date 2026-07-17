@@ -18,10 +18,10 @@ const REDACTED_CARD = '[REDACTED_PAYMENT_CARD]';
 const REDACTED_IBAN = '[REDACTED_IBAN]';
 
 const PRIVATE_KEY_PATTERN = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/gi;
-const PROVIDER_SECRET_PATTERN = /\b(?:sk-(?:proj-|ant-)?|gh[opusr]_|AKIA|ASIA|xox[baprs]-|appl_|rk_|pk_)[A-Za-z0-9_+/=-]{12,}\b/gi;
+const PROVIDER_SECRET_PATTERN = /\b(?:sk-(?:proj-|ant-)?|sk_(?:live|test|restricted)_|gh[opusr]_|AKIA|ASIA|xox[baprs]-|appl_|rk_)[A-Za-z0-9_+/=-]{12,}\b/gi;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const AUTH_PATTERN = /\b(?:authorization\s*[:=]\s*)?(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi;
-const ASSIGNED_SECRET_PATTERN = /\b(?:api[-_\s]?key|secret(?:[-_\s]?key)?|access[-_\s]?token|refresh[-_\s]?token|password|passwd|pwd|jwt|session[-_\s]?id)\s*[:=]\s*["']?[^\s,;&"']{8,}["']?/gi;
+const ASSIGNED_SECRET_PATTERN = /["']?\b(?:api[-_\s]?key|secret(?:[-_\s]?key)?|access[-_\s]?token|refresh[-_\s]?token|password|passwd|pwd|jwt|session[-_\s]?id)\b["']?\s*[:=]\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s,;&"']{8,})/gi;
 
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_PATTERN = /(?<!\w)(?:\+?\d[\d\s().-]{8,}\d)(?!\w)/g;
@@ -31,7 +31,13 @@ const CARD_CANDIDATE_PATTERN = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 function canonicalize(value: string): string {
     return value
         .normalize('NFKC')
-        .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, '');
+        // Covers soft hyphen, combining grapheme joiner, bidi controls,
+        // zero-width characters, variation selectors and tag characters.
+        .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+}
+
+function looksLikeDateOrTimestampPrefix(candidate: string): boolean {
+    return /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s+\d{1,2})?$/.test(candidate.trim());
 }
 
 function hasValidLuhn(candidate: string): boolean {
@@ -102,6 +108,9 @@ export function classifyProviderEgress(input: string): ProviderEgressClassificat
 
     PHONE_PATTERN.lastIndex = 0;
     payload = payload.replace(PHONE_PATTERN, (candidate) => {
+        // PHONE_PATTERN intentionally accepts separators, but an ISO/local
+        // timestamp prefix such as "2026-07-17 12" is not a phone number.
+        if (looksLikeDateOrTimestampPrefix(candidate)) return candidate;
         const digitCount = candidate.replace(/\D/g, '').length;
         if (digitCount < 10 || digitCount > 15) return candidate;
         const groups = candidate.trim().split(/\D+/).filter(Boolean);
@@ -127,4 +136,5 @@ export function classifyProviderEgress(input: string): ProviderEgressClassificat
 export const __providerEgressPolicyInternals = {
     canonicalize,
     hasValidLuhn,
+    looksLikeDateOrTimestampPrefix,
 };

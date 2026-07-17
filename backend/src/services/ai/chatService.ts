@@ -120,6 +120,28 @@ function prepareProviderText(value: string): string {
     return classification.payload;
 }
 
+function assertCombinedProviderTexts(values: readonly string[]): void {
+    // Classifying each message independently is not sufficient: a credential
+    // prefix and body can be split across history/current-message boundaries.
+    // Join only for classification; provider roles and message boundaries stay
+    // unchanged in the actual request.
+    const combinedPayload = values.join('');
+    const classification = classifyProviderEgress(combinedPayload);
+    if (classification.decision === 'BLOCK') {
+        logger.warn('Combined AI provider egress blocked', {
+            detectedClasses: classification.detectedClasses,
+        });
+        throw new ChatServiceError(
+            'The request contains credential material that cannot be sent to an AI provider',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+}
+
+function assertCombinedProviderMessages(messages: BaseMessage[]): void {
+    assertCombinedProviderTexts(messages.map((entry) => String(entry.content)));
+}
+
 /**
  * Calculate confidence score based on RAG context.
  *
@@ -409,10 +431,17 @@ export async function chat(
             ? `${systemPrompt}\n\nRelevant context from documentation:\n${safeContext}\n\nUse the above context to answer the user's question. If the context doesn't contain relevant information, say so clearly.`
             : systemPrompt;
 
+        assertCombinedProviderTexts([
+            fullPrompt,
+            ...(history || []).map((entry) => entry.content),
+            providerMessage,
+        ]);
+
         // Build message history
         const messages = buildMessageHistory(history || [], fullPrompt);
         // A-06: Sanitize current user message
         messages.push(new HumanMessage(providerMessage));
+        assertCombinedProviderMessages(messages);
 
         // Get chat model
         const model = createChatModel(true, options.temperature ?? 0.3);
@@ -539,6 +568,13 @@ export async function* streamChat(
 ): AsyncGenerator<StreamingChunk> {
     const startTime = Date.now();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
+    let quotaReleased = false;
+
+    const releaseQuotaReservation = async (): Promise<void> => {
+        if (quotaReleased) return;
+        quotaReleased = true;
+        await quotaReservation?.release();
+    };
 
     try {
         const providerMessage = prepareProviderText(sanitizeUserInput(message));
@@ -593,10 +629,17 @@ export async function* streamChat(
             ? `${systemPrompt}\n\nRelevant context from documentation:\n${safeContext}\n\nUse the above context to answer the user's question. If the context doesn't contain relevant information, say so clearly.`
             : systemPrompt;
 
+        assertCombinedProviderTexts([
+            fullPrompt,
+            ...(history || []).map((entry) => entry.content),
+            providerMessage,
+        ]);
+
         // Build message history
         const messages = buildMessageHistory(history || [], fullPrompt);
         // A-06: Sanitize current user message
         messages.push(new HumanMessage(providerMessage));
+        assertCombinedProviderMessages(messages);
 
         // Get streaming chat model
         const model = createChatModel(true, options.temperature ?? 0.3);
@@ -639,14 +682,9 @@ export async function* streamChat(
             };
         }
 
-        // Final chunk with sources
-        yield {
-            content: '',
-            done: true,
-            sources: context.sources,
-        };
-
-        // Save complete response
+        // Persist accounting and conversation state before exposing the terminal
+        // chunk. The HTTP adapter stops iteration when it sees done=true, which
+        // invokes generator.return() and skips any code placed after this yield.
         await saveConversationMessages(
             conversationId,
             companyId,
@@ -670,7 +708,7 @@ export async function* streamChat(
             durationMs: Date.now() - startTime,
             success: true,
         });
-        await quotaReservation?.release();
+        await releaseQuotaReservation();
 
         const duration = Date.now() - startTime;
         logger.info('Streaming chat completed', {
@@ -679,8 +717,15 @@ export async function* streamChat(
             conversationId,
             durationMs: duration,
         });
+
+        // Final chunk with sources. All success-side effects above are complete,
+        // so an adapter break/return after this yield cannot bypass accounting.
+        yield {
+            content: '',
+            done: true,
+            sources: context.sources,
+        };
     } catch (error) {
-        await quotaReservation?.release();
         logger.error('Streaming chat failed', {
             companyId,
             chatbotType,
@@ -690,6 +735,8 @@ export async function* streamChat(
         throw new ChatServiceError(
             `Streaming chat failed: ${error instanceof Error ? error.message : String(error)}`
         );
+    } finally {
+        await releaseQuotaReservation();
     }
 }
 

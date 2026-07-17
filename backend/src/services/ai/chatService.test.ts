@@ -8,6 +8,7 @@ const {
     mockAIProviderService,
     mockRAGPipeline,
     mockLogger,
+    mockLogAiCost,
 } = vi.hoisted(() => {
     const mockPrisma = {
         aiUsageQuota: {
@@ -68,12 +69,14 @@ const {
         error: vi.fn(),
         debug: vi.fn(),
     };
+    const mockLogAiCost = vi.fn().mockResolvedValue(undefined);
 
     return {
         mockTenantPrisma,
         mockAIProviderService,
         mockRAGPipeline,
         mockLogger,
+        mockLogAiCost,
         mockPrisma,
     };
 });
@@ -127,7 +130,7 @@ vi.mock('./ragPipeline', () => mockRAGPipeline);
 // the real prisma instance — without mocking we get Prisma binary engine
 // errors in stderr. Mock it as no-op.
 vi.mock('./costTracker', () => ({
-    logAiCost: vi.fn().mockResolvedValue(undefined),
+    logAiCost: mockLogAiCost,
     estimateCost: vi.fn().mockReturnValue(0),
 }));
 
@@ -395,6 +398,28 @@ describe('Chat Service', () => {
             const messages = mockModel.invoke.mock.calls[0][0] as Array<{ content: string }>;
             expect(messages.at(-1)?.content).toBe('Email [REDACTED_EMAIL] about pump P-42.');
         });
+
+        it('blocks a credential split across stored and current messages', async () => {
+            mockAIProviderService.getSystemPrompt.mockReturnValueOnce('password=');
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            await expect(chat(
+                'opaque-secret-value',
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false },
+            )).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+            expect(mockAIProviderService.createChatModel).not.toHaveBeenCalled();
+            expect(mockAIProviderService.withRateLimit).not.toHaveBeenCalled();
+        });
     });
 
     // ==========================================
@@ -472,6 +497,73 @@ describe('Chat Service', () => {
 
             await expect(consume()).rejects.toThrow(ChatServiceError);
             expect(release).toHaveBeenCalledOnce();
+        });
+
+        it('persists, accounts and releases quota before exposing the terminal chunk', async () => {
+            const releaseProvider = vi.fn();
+            const releaseQuota = vi.fn().mockResolvedValue(undefined);
+            mockAIProviderService.acquireProviderLease.mockResolvedValueOnce({ release: releaseProvider });
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'complete answer' };
+                })()),
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            const iterator = streamChat('Question?', 'HELP', 'company-1', 'user-1', {
+                enableRAG: false,
+                quotaReservation: { release: releaseQuota },
+            });
+            let terminal: Awaited<ReturnType<typeof iterator.next>>;
+            do {
+                terminal = await iterator.next();
+            } while (!terminal.value?.done);
+
+            expect(mockPrisma.ragConversation.update).toHaveBeenCalledOnce();
+            expect(mockLogAiCost).toHaveBeenCalledOnce();
+            expect(releaseProvider).toHaveBeenCalledWith(expect.any(Number));
+            expect(releaseQuota).toHaveBeenCalledOnce();
+
+            // Mirrors the route's break on payload.done=true.
+            await iterator.return(undefined);
+            expect(releaseQuota).toHaveBeenCalledOnce();
+        });
+
+        it('releases provider admission and quota when the consumer returns early', async () => {
+            const releaseProvider = vi.fn();
+            const releaseQuota = vi.fn().mockResolvedValue(undefined);
+            mockAIProviderService.acquireProviderLease.mockResolvedValueOnce({ release: releaseProvider });
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'partial' };
+                    yield { content: 'unconsumed' };
+                })()),
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            const iterator = streamChat('Question?', 'HELP', 'company-1', 'user-1', {
+                enableRAG: false,
+                quotaReservation: { release: releaseQuota },
+            });
+            await iterator.next();
+            await iterator.return(undefined);
+
+            expect(releaseProvider).toHaveBeenCalledOnce();
+            expect(releaseQuota).toHaveBeenCalledOnce();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
         });
     });
 

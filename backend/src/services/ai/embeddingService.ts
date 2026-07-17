@@ -88,6 +88,21 @@ function prepareEmbeddingText(value: string): string {
     return classification.payload;
 }
 
+function assertCombinedEmbeddingTexts(values: readonly string[]): void {
+    // A credential can straddle chunk or batch boundaries. Classify the
+    // boundary-free aggregate before any individual chunk leaves the process.
+    const classification = classifyProviderEgress(values.join(''));
+    if (classification.decision === 'BLOCK') {
+        logger.warn('Combined embedding provider egress blocked', {
+            detectedClasses: classification.detectedClasses,
+        });
+        throw new EmbeddingError(
+            'Content contains credential material that cannot be sent to an embedding provider',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+}
+
 /**
  * Create a text splitter with configured options.
  *
@@ -228,7 +243,9 @@ export async function generateEmbeddingsBatch(
 
     try {
         // Filter out empty strings
-        const validTexts = texts.filter(t => t.trim().length > 0).map(prepareEmbeddingText);
+        const nonEmptyTexts = texts.filter(t => t.trim().length > 0);
+        assertCombinedEmbeddingTexts(nonEmptyTexts);
+        const validTexts = nonEmptyTexts.map(prepareEmbeddingText);
         if (validTexts.length === 0) {
             return texts.map(() => []);
         }
@@ -319,6 +336,9 @@ export async function embedChunks(
     const config = getAIConfig();
     const batchSize = Math.min(config.embeddings.batchSize, MAX_BATCH_SIZE);
     const model = embeddingModel || createEmbeddingModel();
+
+    // This check covers secrets split across separate provider batches too.
+    assertCombinedEmbeddingTexts(chunks.map((chunk) => chunk.content));
 
     const embeddedChunks: EmbeddedChunk[] = [];
     const totalBatches = Math.ceil(chunks.length / batchSize);

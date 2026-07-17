@@ -182,12 +182,22 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
     res.write(': ping\n\n');
   }, 15000);
 
+  const providerAbortController = new AbortController();
+  const abortProvider = () => {
+    if (!providerAbortController.signal.aborted) providerAbortController.abort();
+  };
+  const handleResponseClose = () => abortProvider();
+  req.once('aborted', abortProvider);
+  res.once('close', handleResponseClose);
+
   const cleanup = () => {
     clearInterval(heartbeat);
-    try { res.end(); } catch { /* connection already closed */ }
+    req.off('aborted', abortProvider);
+    res.off('close', handleResponseClose);
+    if (!res.writableEnded) {
+      try { res.end(); } catch { /* connection already closed */ }
+    }
   };
-
-  req.on('close', cleanup);
 
   try {
     for await (const chunk of streamChatSvc(
@@ -195,7 +205,12 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
       chatbotType,
       req.user!.companyId,
       req.user!.id,
-      { facilityId, conversationId, quotaReservation: quotaReservation ?? undefined }
+      {
+        facilityId,
+        conversationId,
+        quotaReservation: quotaReservation ?? undefined,
+        signal: providerAbortController.signal,
+      }
     )) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       if (chunk.done) break;
@@ -344,7 +359,7 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
 });
 
 // --- GET /status — provider-aware health check ---
-router.get('/status', authenticate, async (_req: Request, res: Response) => {
+router.get('/status', authenticate, aiRateLimitBurst, aiRateLimitDaily, async (_req: Request, res: Response) => {
   try {
     const health = await checkChatHealth();
     res.json({

@@ -25,6 +25,18 @@ describe('classifyProviderEgress', () => {
         expect(result.payload).not.toContain('opaque-secret-value');
     });
 
+    it.each([
+        '"apiKey":"opaque-json-secret"',
+        '"password": "opaque json secret value"',
+        'sk\u00ad-proj-AbCdEfGhIjKlMnOpQrStUvWx',
+        'a\u034Fpi-key: opaque-secret-value',
+    ])('blocks quoted JSON and default-ignorable secret obfuscation: %s', (secret) => {
+        const result = classifyProviderEgress(secret);
+
+        expect(result.decision).toBe('BLOCK');
+        expect(result.detectedClasses).toContain('SECRET');
+    });
+
     it('redacts email, phone, valid payment card and IBAN while preserving ordinary text', () => {
         const result = classifyProviderEgress(
             'Contact operator@example.com or +90 555 123 45 67. Card 4111 1111 1111 1111. IBAN TR33 0006 1005 1978 6457 8413 26. Keep pump P-42.',
@@ -44,6 +56,16 @@ describe('classifyProviderEgress', () => {
 
         expect(result.decision).toBe('ALLOW');
         expect(result.detectedClasses).toEqual([]);
+        expect(result.payload).toBe(input);
+    });
+
+    it.each([
+        'Inspection window: 2026-07-17 12:34:56',
+        'Stripe publishable key pk_live_abcdefghijklmnop is safe to document.',
+    ])('preserves timestamps and explicitly public provider identifiers: %s', (input) => {
+        const result = classifyProviderEgress(input);
+
+        expect(result.decision).toBe('ALLOW');
         expect(result.payload).toBe(input);
     });
 });

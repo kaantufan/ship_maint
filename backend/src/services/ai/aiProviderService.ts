@@ -457,7 +457,10 @@ export async function checkProviderHealth(): Promise<{
     try {
         // Test embedding model
         const embeddingModel = createEmbeddingModel();
-        await embeddingModel.embedQuery('health check');
+        await withRateLimit(
+            () => embeddingModel.embedQuery('health check'),
+            Math.ceil('health check'.length / 4),
+        );
 
         return {
             healthy: true,
