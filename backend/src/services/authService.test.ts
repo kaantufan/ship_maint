@@ -16,6 +16,7 @@ const { mockPrisma } = vi.hoisted(() => {
     return { mockPrisma: {} as any };
 });
 const mockBcryptCompare = vi.hoisted(() => vi.fn());
+const mockLoggerError = vi.hoisted(() => vi.fn());
 
 // Populate mockPrisma with mock models BEFORE vi.mock references it.
 // Because vi.hoisted runs first and vi.mock factory captures the reference,
@@ -45,7 +46,7 @@ const mockBcryptCompare = vi.hoisted(() => vi.fn());
         'refreshToken', 'adminUser', 'rank', 'supplier',
         'facilityAssignment', 'partAssignment', 'tenantDomain',
         'auditLog', 'document', 'facilityType', 'maintenanceType',
-        'loginAttempt', 'deviceSession',
+        'loginAttempt', 'deviceSession', 'activityLog',
     ];
 
     for (const m of models) {
@@ -84,6 +85,10 @@ vi.mock('../config', () => ({
         jwtAccessExpiresIn: '15m',
         jwtRefreshExpiresIn: '7d',
     },
+}));
+
+vi.mock('../config/logger', () => ({
+    default: { error: mockLoggerError },
 }));
 
 vi.mock('bcryptjs', () => ({
@@ -570,6 +575,37 @@ describe('AuthService', () => {
                 where: { companyId: 'company-7', refreshTokenId: 'old-token-id' },
                 data: { refreshTokenId: 'new-token-id', lastActiveAt: expect.any(Date) },
             });
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: 'user-42',
+                    companyId: 'company-7',
+                    entityId: 'device-1',
+                    eventCode: 'USER_SESSION_REFRESHED',
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('valid-refresh-token');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain(result!.refreshToken);
+        });
+
+        it('fails closed when a successful rotation cannot persist its activity audit', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'old-token-id',
+                userId: 'user-42',
+                companyId: 'company-7',
+                revokedAt: null,
+                expiresAt: new Date(Date.now() + 86_400_000),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'new-token-id' });
+            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ id: 'user-42', companyId: 'company-7' }));
+            mockPrisma.deviceSession.findFirst.mockResolvedValue({ id: 'device-1' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+
+            await expect(service.refreshTokens('valid-refresh-token')).rejects.toThrow('audit unavailable');
+
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
         });
 
         it('should create a new refresh token in the database on successful rotation', async () => {
@@ -667,6 +703,33 @@ describe('AuthService', () => {
                 },
                 data: { isActive: false },
             });
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    eventCode: 'USER_SESSION_REVOKED',
+                    metadata: { securityEvent: true, revokedSessionCount: 1 },
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('some-refresh-token');
+        });
+
+        it('keeps logout revoked and emits a degradation event when its post-commit audit fails', async () => {
+            const storedToken = {
+                id: 'token-id', token: hashToken('some-refresh-token'), userId: 'user-1', companyId: 'company-1', revokedAt: null, replacedBy: null,
+            };
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+
+            await expect(service.revokeToken('some-refresh-token')).resolves.toBe(true);
+
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledOnce();
+            expect(mockLoggerError).toHaveBeenCalledWith(
+                'Security audit degraded after logout revocation',
+                expect.objectContaining({ userId: 'user-1', companyId: 'company-1', eventCode: 'USER_SESSION_REVOKED' }),
+            );
+            expect(JSON.stringify(mockLoggerError.mock.calls[0])).not.toContain('some-refresh-token');
         });
 
         it('should return false when token does not exist or is already revoked', async () => {

@@ -3,7 +3,7 @@ import { config } from '../config';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { Prisma, UserRole } from '@prisma/client';
+import { LogAction, Prisma, UserRole } from '@prisma/client';
 import {
     redisFindRevokedTokens,
     redisSetRevokedToken,
@@ -22,6 +22,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
+import logger from '../config/logger';
 
 /**
  * Token pair returned after login or refresh.
@@ -622,6 +623,21 @@ export class AuthService {
             if (relinked.count !== 1) {
                 throw new Error('Device session changed during refresh rotation');
             }
+            await tx.activityLog.create({
+                data: {
+                    userId: authorizationState.id,
+                    action: LogAction.UPDATE,
+                    entityType: 'Session',
+                    entityId: linkedDevice.id,
+                    description: 'USER_SESSION_REFRESHED',
+                    companyId: authorizationState.companyId,
+                    ipAddress: req?.ip,
+                    eventCode: 'USER_SESSION_REFRESHED',
+                    category: 'USER_SESSION',
+                    outcome: 'SUCCESS',
+                    metadata: { securityEvent: true, deviceSessionId: linkedDevice.id },
+                },
+            });
             return { accessToken, refreshToken: replacementValue };
         });
     }
@@ -790,7 +806,7 @@ export class AuthService {
         });
         if (!discovered) return false;
 
-        return prisma.$transaction(async (tx) => {
+        const revokedCount = await prisma.$transaction(async (tx) => {
             await tx.$queryRaw(Prisma.sql`
                 SELECT "id"
                 FROM "users"
@@ -813,7 +829,7 @@ export class AuthService {
                     where: { token: current.replacedBy },
                 });
             }
-            if (chainIds.length === 0) return false;
+            if (chainIds.length === 0) return 0;
 
             await tx.refreshToken.updateMany({
                 where: {
@@ -832,8 +848,36 @@ export class AuthService {
                 },
                 data: { isActive: false },
             });
-            return true;
+            return chainIds.length;
         });
+        if (revokedCount === 0) return false;
+
+        // Logout revocation is the security boundary and has already committed.
+        // Audit degradation must never resurrect or preserve a revoked token.
+        try {
+            const tenantDb = getTenantPrisma(discovered.companyId);
+            await tenantDb.activityLog.create({
+                data: {
+                    userId: discovered.userId,
+                    action: LogAction.LOGOUT,
+                    entityType: 'Session',
+                    description: 'USER_SESSION_REVOKED',
+                    companyId: discovered.companyId,
+                    eventCode: 'USER_SESSION_REVOKED',
+                    category: 'USER_SESSION',
+                    outcome: 'SUCCESS',
+                    metadata: { securityEvent: true, revokedSessionCount: revokedCount },
+                },
+            });
+        } catch (error) {
+            logger.error('Security audit degraded after logout revocation', {
+                error,
+                userId: discovered.userId,
+                companyId: discovered.companyId,
+                eventCode: 'USER_SESSION_REVOKED',
+            });
+        }
+        return true;
     }
 
     /**
