@@ -140,6 +140,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
 import cache, { cacheKey } from '../config/cache';
 import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
+import { HttpError } from '../utils/errors';
 
 import facilitiesRouter from './facilities';
 import dashboardRouter from './dashboard';
@@ -219,6 +220,7 @@ beforeEach(() => {
         maxFacilities: 10,
     } as any);
     mockPrisma.facility.count.mockResolvedValue(0);
+    (mockPrisma as any).deviceSession = { updateMany: vi.fn().mockResolvedValue({ count: 0 }) };
     (getTenantPrisma as any).mockReturnValue(mockPrisma);
     (runUserAuthorizationMutation as any).mockImplementation(
         async (db: MockPrismaClient, _companyId: string, _userId: string, mutation: any) => {
@@ -614,6 +616,108 @@ describe('Facilities Routes', () => {
                     companyId: 'company-1',
                 }),
             });
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { userId: { in: ['user-1'] }, revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalledWith({
+                where: { userId: { in: ['user-1'] }, isActive: true },
+                data: { isActive: false },
+            });
+            expect(mockPrisma.refreshToken.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.activityLog.create.mock.invocationCallOrder[0],
+            );
+            expect((mockPrisma as any).deviceSession.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.activityLog.create.mock.invocationCallOrder[0],
+            );
+        });
+
+        it('locks and binds an explicitly selected facility type to the creator tenant', async () => {
+            const facilityTypeId = 'owned-type';
+            const newFacility = buildFacility({ name: 'Typed Vessel', facilityTypeId } as any);
+            mockPrisma.facility.create.mockResolvedValue(newFacility);
+            mockPrisma.$queryRaw
+                .mockResolvedValueOnce([])
+                .mockResolvedValueOnce([])
+                .mockResolvedValueOnce([{ id: facilityTypeId }]);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Typed Vessel', facilityTypeId },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(mockPrisma.$queryRaw).toHaveBeenLastCalledWith(expect.objectContaining({
+                values: [facilityTypeId, 'company-1'],
+            }));
+            expect(mockPrisma.facility.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    facilityTypeId,
+                    companyId: 'company-1',
+                }),
+            }));
+            expect(beginAuthorizationBarrier).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ['missing', 'missing-type'],
+            ['foreign', 'foreign-type'],
+        ])('rejects a %s facility type under the tenant row lock without writing', async (_label, facilityTypeId) => {
+            mockPrisma.$queryRaw
+                .mockResolvedValueOnce([])
+                .mockResolvedValueOnce([])
+                .mockResolvedValueOnce([]);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Must Not Exist', facilityTypeId },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'INVALID_FACILITY_TYPE',
+                    message: 'Invalid facility type',
+                },
+            });
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(3);
+            expect(mockPrisma.$queryRaw).toHaveBeenLastCalledWith(expect.objectContaining({
+                values: [facilityTypeId, 'company-1'],
+            }));
+            expect(beginAuthorizationBarrier).not.toHaveBeenCalled();
+            expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+            expect(mockPrisma.facilityAssignment.create).not.toHaveBeenCalled();
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+            expect((mockPrisma as any).deviceSession.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['AUTHORIZATION_BARRIER_PREPARATION_FAILED', 'The access change could not be safely started'],
+            ['AUTHORIZATION_BARRIER_FINALIZATION_FAILED', 'The access change committed but authorization remains blocked'],
+            ['AUTHORIZATION_BARRIER_RECONCILIATION_FAILED', 'The access change outcome was read but authorization remains blocked'],
+        ])('returns the typed %s failure as canonical 503', async (code, message) => {
+            (runUserAuthorizationMutation as any).mockRejectedValueOnce(
+                new HttpError(503, code, message),
+            );
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'No Success Response' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({ error: { code, message } });
+            expect(mockPrisma.facility.create).not.toHaveBeenCalled();
         });
 
         it('re-checks the facility quota under the company lock before creating', async () => {

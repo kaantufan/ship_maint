@@ -23,6 +23,8 @@ import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
+import { revokePersonnelSessions } from '../services/personnelAuthorizationService';
+import { BadRequestError, HttpError } from '../utils/errors';
 
 const router = Router();
 
@@ -363,6 +365,22 @@ router.post('/',
                     );
                 }
 
+                if (facilityTypeId) {
+                    const lockedFacilityTypes = await tx.$queryRaw(Prisma.sql`
+                        SELECT "id"
+                        FROM "facility_types"
+                        WHERE "id" = ${facilityTypeId}
+                          AND "companyId" = ${req.user!.companyId}
+                        FOR UPDATE
+                    `) as Array<{ id: string }>;
+                    if (lockedFacilityTypes.length !== 1) {
+                        throw new BadRequestError(
+                            'Invalid facility type',
+                            'INVALID_FACILITY_TYPE',
+                        );
+                    }
+                }
+
                 await beginBarrier();
 
                 const created = await tx.facility.create({
@@ -398,6 +416,8 @@ router.post('/',
                 if (touched.count !== 1) {
                     throw new Error('Facility creator authorization changed');
                 }
+
+                await revokePersonnelSessions(tx, [creator.id]);
 
                 await tx.activityLog.create({
                     data: {
@@ -445,6 +465,15 @@ router.post('/',
                         maintenanceTypes: preset.defaultMaintenanceTypes,
                         terminology: preset.terminology}}});
         } catch (error: any) {
+            if (error instanceof HttpError) {
+                res.status(error.statusCode).json({
+                    error: {
+                        code: error.code,
+                        message: error.message,
+                    },
+                });
+                return;
+            }
             if (error.code === 'FACILITY_LIMIT_REACHED') {
                 res.status(403).json({
                     error: {

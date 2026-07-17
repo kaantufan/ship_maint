@@ -712,14 +712,6 @@ router.put('/:id',
                     );
                 }
 
-                if (
-                    requestedRole !== undefined
-                    || rankId !== undefined
-                    || isActive !== undefined
-                ) {
-                    await revokePersonnelSessions(tx, [req.params.id]);
-                }
-
                 if (facilityIds !== undefined) {
                     await tx.facilityAssignment.deleteMany({ where: { userId: req.params.id } });
                     if (facilityIds.length > 0) {
@@ -744,6 +736,10 @@ router.put('/:id',
                             }))
                         });
                     }
+                }
+
+                if (authorizationChanged) {
+                    await revokePersonnelSessions(tx, [req.params.id]);
                 }
 
                 await writePersonnelAudit(

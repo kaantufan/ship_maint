@@ -66,6 +66,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
+import { HttpError } from '../utils/errors';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildUser, buildPersonnel } from '../__tests__/helpers/factories';
@@ -948,6 +949,9 @@ describe('PUT /:id - update personnel', () => {
         const txDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
         const txCreateMany = vi.fn().mockResolvedValue({ count: 2 });
         const txUserUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const txRefreshTokenUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const txDeviceSessionUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const txActivityLogCreate = vi.fn().mockResolvedValue({});
 
         mockPrisma.$transaction.mockImplementation(async (fn: any) => {
             const txMock: any = {
@@ -960,7 +964,9 @@ describe('PUT /:id - update personnel', () => {
                 part: { findMany: vi.fn().mockResolvedValue([]) },
                 facilityAssignment: { deleteMany: txDeleteMany, createMany: txCreateMany },
                 partAssignment: { deleteMany: vi.fn(), createMany: vi.fn() },
-                activityLog: { create: vi.fn().mockResolvedValue({}) }};
+                refreshToken: { updateMany: txRefreshTokenUpdateMany },
+                deviceSession: { updateMany: txDeviceSessionUpdateMany },
+                activityLog: { create: txActivityLogCreate }};
             return fn(txMock);
         });
 
@@ -980,6 +986,20 @@ describe('PUT /:id - update personnel', () => {
             ['p1'],
             'authorization-changed',
         );
+        expect(txRefreshTokenUpdateMany).toHaveBeenCalledWith({
+            where: { userId: { in: ['p1'] }, revokedAt: null },
+            data: { revokedAt: expect.any(Date) },
+        });
+        expect(txDeviceSessionUpdateMany).toHaveBeenCalledWith({
+            where: { userId: { in: ['p1'] }, isActive: true },
+            data: { isActive: false },
+        });
+        expect(txRefreshTokenUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
+            txActivityLogCreate.mock.invocationCallOrder[0],
+        );
+        expect(txDeviceSessionUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
+            txActivityLogCreate.mock.invocationCallOrder[0],
+        );
     });
 
     it('should replace part assignments when partIds provided', async () => {
@@ -994,6 +1014,9 @@ describe('PUT /:id - update personnel', () => {
         const txPartDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
         const txPartCreateMany = vi.fn().mockResolvedValue({ count: 1 });
         const txUserUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const txRefreshTokenUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const txDeviceSessionUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const txActivityLogCreate = vi.fn().mockResolvedValue({});
 
         mockPrisma.$transaction.mockImplementation(async (fn: any) => {
             const txMock: any = {
@@ -1019,7 +1042,9 @@ describe('PUT /:id - update personnel', () => {
                 },
                 facilityAssignment: { deleteMany: vi.fn(), createMany: vi.fn() },
                 partAssignment: { deleteMany: txPartDeleteMany, createMany: txPartCreateMany },
-                activityLog: { create: vi.fn().mockResolvedValue({}) }};
+                refreshToken: { updateMany: txRefreshTokenUpdateMany },
+                deviceSession: { updateMany: txDeviceSessionUpdateMany },
+                activityLog: { create: txActivityLogCreate }};
             return fn(txMock);
         });
 
@@ -1034,6 +1059,46 @@ describe('PUT /:id - update personnel', () => {
         expect(res.statusCode).toBe(200);
         expect(txPartDeleteMany).toHaveBeenCalledWith({ where: { userId: 'p1' } });
         expect(txPartCreateMany).toHaveBeenCalledTimes(1);
+        expect(txRefreshTokenUpdateMany).toHaveBeenCalledWith({
+            where: { userId: { in: ['p1'] }, revokedAt: null },
+            data: { revokedAt: expect.any(Date) },
+        });
+        expect(txDeviceSessionUpdateMany).toHaveBeenCalledWith({
+            where: { userId: { in: ['p1'] }, isActive: true },
+            data: { isActive: false },
+        });
+        expect(txRefreshTokenUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
+            txActivityLogCreate.mock.invocationCallOrder[0],
+        );
+        expect(txDeviceSessionUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
+            txActivityLogCreate.mock.invocationCallOrder[0],
+        );
+    });
+
+    it.each([
+        ['AUTHORIZATION_BARRIER_PREPARATION_FAILED', 'The access change could not be safely started'],
+        ['AUTHORIZATION_BARRIER_FINALIZATION_FAILED', 'The access change committed but authorization remains blocked'],
+        ['AUTHORIZATION_BARRIER_RECONCILIATION_FAILED', 'The access change outcome was read but authorization remains blocked'],
+    ])('returns the typed %s failure as canonical 503', async (code, message) => {
+        const existing = buildPersonnel({ id: 'p1' });
+        mockPrisma.user.findFirst.mockResolvedValueOnce(existing);
+        (runUserAuthorizationMutation as any).mockRejectedValueOnce(
+            new HttpError(503, code, message),
+        );
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'p1' },
+            body: { facilityIds: ['facility-1'] },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error).toEqual({ code, message });
+        expect(mockPrisma.facilityAssignment.deleteMany).not.toHaveBeenCalled();
+        expect(disconnectPersonnelSockets).not.toHaveBeenCalled();
     });
 
     it('should return 500 when transaction fails during update', async () => {
