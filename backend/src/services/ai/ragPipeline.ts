@@ -12,6 +12,7 @@
  * for secure vector storage.
  */
 
+import { Prisma } from '@prisma/client';
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import { randomUUID } from 'node:crypto';
 import { loadDocument, DocumentLoaderError } from './documentLoader';
@@ -180,6 +181,32 @@ async function replaceEmbeddings(
                 )
             `;
             if (documentId) {
+                // Lock both the canonical document and the expected active
+                // facility before re-reading the full parent graph. Together
+                // with SERIALIZABLE isolation this prevents a facility move or
+                // deactivation from committing between authorization and the
+                // embedding replacement below.
+                const lockedScope = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+                    `SELECT d.id
+                       FROM documents d
+                       JOIN facilities f
+                         ON f.id = $3
+                        AND f."companyId" = $2
+                        AND f."isActive" = TRUE
+                        AND f."deletedAt" IS NULL
+                      WHERE d.id = $1
+                        AND d."companyId" = $2
+                      FOR UPDATE OF d, f`,
+                    documentId,
+                    companyId,
+                    facilityId,
+                );
+                if (lockedScope.length !== 1) {
+                    throw new RAGPipelineError(
+                        'Document facility scope changed during ingestion',
+                        ErrorCode.OPTIMISTIC_LOCK,
+                    );
+                }
                 await assertCanonicalDocumentFacility(
                     tx as unknown as ReturnType<typeof getTenantPrisma>,
                     companyId,
@@ -245,7 +272,7 @@ async function replaceEmbeddings(
                 `;
                 stored++;
             }
-        });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
         logger.info('Embeddings stored successfully', {
             companyId,

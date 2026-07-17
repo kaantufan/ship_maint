@@ -19,6 +19,24 @@ import {
 import { RedisRateLimitStore, criticalRateLimitFailureMode } from '../middleware/redisRateLimitStore';
 
 const router = Router();
+const AI_STREAM_PROVIDER_TIMEOUT_MS = 60_000;
+const AI_HEALTH_CACHE_TTL_MS = 30_000;
+
+type AiHealth = Awaited<ReturnType<typeof checkChatHealth>>;
+let cachedAiHealth: { value: AiHealth; expiresAt: number } | null = null;
+let aiHealthInFlight: Promise<AiHealth> | null = null;
+
+async function getCachedAiHealth(): Promise<AiHealth> {
+  if (cachedAiHealth && cachedAiHealth.expiresAt > Date.now()) return cachedAiHealth.value;
+  if (aiHealthInFlight) return aiHealthInFlight;
+  aiHealthInFlight = checkChatHealth()
+    .then((value) => {
+      cachedAiHealth = { value, expiresAt: Date.now() + AI_HEALTH_CACHE_TTL_MS };
+      return value;
+    })
+    .finally(() => { aiHealthInFlight = null; });
+  return aiHealthInFlight;
+}
 
 // --- Rate limiter for AI endpoints ---
 
@@ -186,14 +204,27 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
   const abortProvider = () => {
     if (!providerAbortController.signal.aborted) providerAbortController.abort();
   };
-  const handleResponseClose = () => abortProvider();
-  req.once('aborted', abortProvider);
+  const providerTimeout = setTimeout(abortProvider, AI_STREAM_PROVIDER_TIMEOUT_MS);
+  providerTimeout.unref?.();
+  const clearStreamingResources = () => {
+    clearInterval(heartbeat);
+    clearTimeout(providerTimeout);
+    req.off('aborted', handleRequestAbort);
+    res.off('close', handleResponseClose);
+  };
+  function handleRequestAbort() {
+    abortProvider();
+    clearStreamingResources();
+  }
+  function handleResponseClose() {
+    abortProvider();
+    clearStreamingResources();
+  }
+  req.once('aborted', handleRequestAbort);
   res.once('close', handleResponseClose);
 
   const cleanup = () => {
-    clearInterval(heartbeat);
-    req.off('aborted', abortProvider);
-    res.off('close', handleResponseClose);
+    clearStreamingResources();
     if (!res.writableEnded) {
       try { res.end(); } catch { /* connection already closed */ }
     }
@@ -359,9 +390,9 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
 });
 
 // --- GET /status — provider-aware health check ---
-router.get('/status', authenticate, aiRateLimitBurst, aiRateLimitDaily, async (_req: Request, res: Response) => {
+router.get('/status', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (_req: Request, res: Response) => {
   try {
-    const health = await checkChatHealth();
+    const health = await getCachedAiHealth();
     res.json({
       success: true,
       data: {

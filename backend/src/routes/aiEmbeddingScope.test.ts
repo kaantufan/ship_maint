@@ -166,7 +166,7 @@ describe('GET /ai/status provider admission', () => {
                 && entry.route.methods.get,
         );
 
-        // authenticate + burst limiter + daily limiter + handler
-        expect(layer.route.stack).toHaveLength(4);
+        // authenticate + VIEWER role + burst limiter + daily limiter + handler
+        expect(layer.route.stack).toHaveLength(5);
     });
 });

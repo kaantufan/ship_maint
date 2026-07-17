@@ -113,6 +113,7 @@ describe('RAG Pipeline Service', () => {
         vi.clearAllMocks();
         mockPrisma.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
         mockPrisma.$queryRaw.mockResolvedValue([]);
+        mockPrisma.$queryRawUnsafe.mockResolvedValue([{ id: 'doc-1' }]);
         mockPrisma.document.findFirst.mockResolvedValue({
             id: 'doc-1',
             companyId: 'company-1',
@@ -348,7 +349,7 @@ describe('RAG Pipeline Service', () => {
             expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
         });
 
-        it('revalidates canonical document facility inside the replacement transaction', async () => {
+        it('locks and revalidates canonical document facility inside the replacement transaction', async () => {
             mockDocumentLoader.loadDocument.mockResolvedValue({
                 content: 'candidate content',
                 metadata: { filename: 'test.pdf' },
@@ -374,7 +375,40 @@ describe('RAG Pipeline Service', () => {
                 facilityId: 'facility-1',
             })).rejects.toThrow('canonical facility');
 
+            expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
+                expect.stringContaining('FOR UPDATE OF d, f'),
+                'doc-1',
+                'company-1',
+                'facility-1',
+            );
+            expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+                expect.any(Function),
+                { isolationLevel: 'Serializable' },
+            );
             // Only the advisory lock executes; no digest read, delete or insert follows.
+            expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+        });
+
+        it('aborts before replacement when the canonical scope lock loses the mutation race', async () => {
+            mockDocumentLoader.loadDocument.mockResolvedValue({
+                content: 'candidate content',
+                metadata: { filename: 'test.pdf' },
+            });
+            mockEmbeddingService.processDocuments.mockResolvedValue([{
+                content: 'candidate chunk',
+                metadata: { chunkIndex: 0 },
+                embedding: Array(1536).fill(0.1),
+            }]);
+            mockPrisma.$queryRawUnsafe.mockResolvedValueOnce([]);
+
+            await expect(ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                facilityId: 'facility-1',
+            })).rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK' });
+
+            expect(mockPrisma.document.findFirst).toHaveBeenCalledOnce();
+            // The pre-provider provenance read is allowed; no transaction-side
+            // digest read or embedding mutation runs after the lock miss.
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledOnce();
             expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
         });
 
