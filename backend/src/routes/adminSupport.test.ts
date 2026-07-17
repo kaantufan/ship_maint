@@ -9,15 +9,15 @@ const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
         },
         supportMessage: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         adminUser: { findFirst: vi.fn().mockResolvedValue(null) },
-        adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
     };
     const mockTenantDb = {
         supportMessage: {
             updateMany: vi.fn().mockResolvedValue({ count: 0 }),
             create: vi.fn().mockResolvedValue({ id: 'message-1' }),
         },
-        supportThread: { update: vi.fn().mockResolvedValue({ id: 'thread-1' }) },
+        supportThread: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         notification: { create: vi.fn().mockResolvedValue({ id: 'notification-1' }) },
+        adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
         $transaction: vi.fn().mockResolvedValue([
             { id: 'message-1' },
             { id: 'thread-1' },
@@ -141,16 +141,18 @@ describe('admin support authorization and tenant writes', () => {
         expect(mockTenantDb.notification.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
         }));
-        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith({
+        expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledWith({
             data: {
                 adminUserId: 'admin-1',
                 action: 'ADMIN_SUPPORT_REPLY',
                 targetCompanyId: 'company-1',
                 targetUserId: 'user-1',
-                description: 'Platform admin replied to support thread thread-1',
-                metadata: { threadId: 'thread-1' },
+                description: 'ADMIN_SUPPORT_REPLY',
             },
         });
+        expect(mockTenantDb.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'thread-1' },
+        }));
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(201);
     });
@@ -175,11 +177,11 @@ describe('admin support authorization and tenant writes', () => {
 
         expect(res.statusCode).toBe(503);
         expect(res.body.error.code).toBe('SUPPORT_AUDIT_UNAVAILABLE');
-        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+        expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.not.objectContaining({ body: expect.anything() }),
         }));
-        expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain('Do not log this private message.');
-        expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain('do-not-log-this-token');
+        expect(JSON.stringify(mockTenantDb.adminAuditLog.create.mock.calls[0])).not.toContain('Do not log this private message.');
+        expect(JSON.stringify(mockTenantDb.adminAuditLog.create.mock.calls[0])).not.toContain('do-not-log-this-token');
         expect(res.body).not.toEqual(expect.objectContaining({ data: expect.anything() }));
     });
 
@@ -200,16 +202,18 @@ describe('admin support authorization and tenant writes', () => {
 
         await handler(req, res);
 
-        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith({
+        expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledWith({
             data: {
                 adminUserId: 'admin-1',
                 action: 'ADMIN_SUPPORT_THREAD_UPDATE',
                 targetCompanyId: 'company-1',
                 targetUserId: 'user-1',
-                description: 'Platform admin updated support thread thread-1',
-                metadata: { changedFields: ['status'], threadId: 'thread-1' },
+                description: 'ADMIN_SUPPORT_THREAD_UPDATE',
             },
         });
+        expect(mockTenantDb.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'thread-1' },
+        }));
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(204);
     });
@@ -233,7 +237,7 @@ describe('admin support authorization and tenant writes', () => {
 
         expect(res.statusCode).toBe(503);
         expect(res.body.error.code).toBe('SUPPORT_AUDIT_UNAVAILABLE');
-        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledOnce();
+        expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledOnce();
         expect(res.body).not.toEqual(expect.objectContaining({ data: expect.anything() }));
     });
 
@@ -252,6 +256,6 @@ describe('admin support authorization and tenant writes', () => {
         expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
         expect(mockPrisma.supportThread.findFirst).not.toHaveBeenCalled();
         expect(mockGetTenantPrisma).not.toHaveBeenCalled();
-        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        expect(mockTenantDb.adminAuditLog.create).not.toHaveBeenCalled();
     });
 });

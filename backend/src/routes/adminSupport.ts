@@ -119,7 +119,10 @@ router.post(
                         body: String(req.body.body).trim(),
                     },
                 }),
-                db.supportThread.update({
+                // updateMany stays on the outer tenant transaction. The tenant
+                // extension's id-based update() wrapper opens its own batch and
+                // would break atomicity with the platform audit write.
+                db.supportThread.updateMany({
                     where: { id: thread.id },
                     data: { status: SupportThreadStatus.WAITING_FOR_USER, lastMessageAt: new Date() },
                 }),
@@ -133,14 +136,15 @@ router.post(
                         metadata: { source: 'SUPPORT_THREAD', threadId: thread.id },
                     },
                 }),
-                prisma.adminAuditLog.create({
+                // Use the same extended client so every PrismaPromise receives
+                // the outer batch transaction id.
+                db.adminAuditLog.create({
                     data: {
                         adminUserId: req.adminUser!.id,
                         action: 'ADMIN_SUPPORT_REPLY',
                         targetCompanyId: thread.companyId,
                         targetUserId: thread.createdByUserId,
-                        description: `Platform admin replied to support thread ${thread.id}`,
-                        metadata: { threadId: thread.id },
+                        description: 'ADMIN_SUPPORT_REPLY',
                     },
                 }),
             ]);
@@ -197,27 +201,22 @@ router.patch(
         const db = getTenantPrisma(thread.companyId);
         try {
             await db.$transaction([
-                db.supportThread.update({
+                // See reply route: updateMany avoids the tenant extension's
+                // nested id-update transaction and remains in this outer batch.
+                db.supportThread.updateMany({
                     where: { id: thread.id },
                     data: {
                         ...(hasStatusChange ? { status: req.body.status as SupportThreadStatus } : {}),
                         ...(hasAssignmentChange ? { assignedAdminId: req.body.assignedAdminId } : {}),
                     },
                 }),
-                prisma.adminAuditLog.create({
+                db.adminAuditLog.create({
                     data: {
                         adminUserId: req.adminUser!.id,
                         action: 'ADMIN_SUPPORT_THREAD_UPDATE',
                         targetCompanyId: thread.companyId,
                         targetUserId: thread.createdByUserId,
-                        description: `Platform admin updated support thread ${thread.id}`,
-                        metadata: {
-                            changedFields: [
-                                ...(hasStatusChange ? ['status'] : []),
-                                ...(hasAssignmentChange ? ['assignedAdminId'] : []),
-                            ],
-                            threadId: thread.id,
-                        },
+                        description: 'ADMIN_SUPPORT_THREAD_UPDATE',
                     },
                 }),
             ]);
