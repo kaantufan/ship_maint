@@ -289,6 +289,23 @@ describe('tenant access invitation lifecycle', () => {
     }));
   });
 
+  it('keeps legacy null-lifecycle token consumption valid without correlation', async () => {
+    const current = user({
+      emailVerificationToken: 'legacy-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: null,
+    });
+    const db = tx({
+      $executeRaw: vi.fn(),
+      notificationOutbox: { findFirst: vi.fn(), updateMany: vi.fn() },
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, 'legacy-token', NOW)).resolves.toBe(true);
+    expect(db.$executeRaw).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.findFirst).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+  });
+
   it('does not consume a token whose durable lifecycle is already expired', async () => {
     const current = user({
       emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
@@ -321,6 +338,55 @@ describe('tenant access invitation lifecycle', () => {
     expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
   });
 
+  it.each([1, 2])('accepts %i production correlation row(s)', async (affectedRows) => {
+    const current = user({
+      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const db = tx({
+      $executeRaw: vi.fn().mockResolvedValue(affectedRows),
+      notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+    });
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW)).resolves.toBe(true);
+  });
+
+  it('rejects zero production correlation rows after token consumption', async () => {
+    const current = user({
+      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const db = tx({
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+    });
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW))
+      .rejects.toThrow('INVITATION_CORRELATION_MISSING');
+    expect(db.user.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it.each([1, 2])('accepts %i combined fallback correlation row(s)', async (affectedRows) => {
+    const current = user({
+      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: affectedRows })
+      .mockResolvedValueOnce({ count: 0 });
+    const db = tx({ notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null), updateMany } });
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW)).resolves.toBe(true);
+  });
+
+  it('rejects zero combined fallback correlation rows', async () => {
+    const current = user({
+      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const db = tx({ notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null), updateMany } });
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW))
+      .rejects.toThrow('INVITATION_CORRELATION_MISSING');
+  });
+
   it('propagates production confirmation correlation failure for transaction rollback', async () => {
     const current = user({
       emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
@@ -347,6 +413,26 @@ describe('tenant access invitation lifecycle', () => {
       nextRetryAt: null, resendAvailableAt: new Date(NOW.getTime() - 1).toISOString(), resendAllowed: true,
     });
     expect(JSON.stringify(summary)).not.toMatch(/provider|token|payload|error/i);
+  });
+
+  it.each([
+    ['verified pending', { emailVerified: true }, { status: 'SENT' }, false],
+    ['inactive', { isActive: false }, { status: 'SENT' }, false],
+    ['deleted', { deletedAt: NOW }, { status: 'SENT' }, false],
+    ['approved', { status: 'APPROVED' }, { status: 'SENT' }, false],
+    ['pending intent', {}, { status: 'PENDING' }, false],
+    ['processing intent', {}, { status: 'PROCESSING' }, false],
+    ['cooldown', { emailVerificationResendAvailableAt: new Date(NOW.getTime() + 1) }, { status: 'SENT' }, false],
+    ['eligible sent', {}, { status: 'SENT' }, true],
+    ['eligible failed', {}, { status: 'FAILED' }, true],
+    ['eligible dead letter', {}, { status: 'DEAD_LETTER' }, true],
+  ])('computes resend eligibility for %s', (_label, userOverrides, rowOverrides, expected) => {
+    const summary = getInvitationSummary(user(userOverrides), {
+      deliveryStatus: 'SMTP_ACCEPTED', invitationExpiresAt: new Date(NOW.getTime() + 60_000),
+      lastAttemptAt: NOW, submittedAt: NOW, availableAt: NOW,
+      ...rowOverrides,
+    }, NOW);
+    expect(summary?.resendAllowed).toBe(expected);
   });
 
   it('enforces the complete frozen transition matrix and event-time guard', () => {

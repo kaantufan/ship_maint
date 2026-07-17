@@ -314,7 +314,10 @@ function iso(value: Date | string | null | undefined): string | null {
 }
 
 export function getInvitationSummary(
-  user: Pick<InvitationLifecycleUser, 'emailVerificationResendAvailableAt'>,
+  user: Pick<
+    InvitationLifecycleUser,
+    'status' | 'isActive' | 'deletedAt' | 'emailVerified' | 'emailVerificationResendAvailableAt'
+  >,
   row: any | null,
   now = new Date(),
 ): InvitationSummary | null {
@@ -325,6 +328,13 @@ export function getInvitationSummary(
   const status = expired ? NotificationDeliveryStatus.EXPIRED : row.deliveryStatus;
   const resendAvailableAt = user.emailVerificationResendAvailableAt;
   const active = row.status === NotificationOutboxStatus.PENDING || row.status === NotificationOutboxStatus.PROCESSING;
+  const terminal = row.status === NotificationOutboxStatus.SENT
+    || row.status === NotificationOutboxStatus.FAILED
+    || row.status === NotificationOutboxStatus.DEAD_LETTER;
+  const eligibleUser = user.status === UserStatus.PENDING
+    && user.isActive
+    && user.deletedAt === null
+    && !user.emailVerified;
   return {
     status,
     executionStatus: row.status,
@@ -332,7 +342,10 @@ export function getInvitationSummary(
     submittedAt: iso(row.submittedAt),
     nextRetryAt: row.status === NotificationOutboxStatus.PENDING ? iso(row.availableAt) : null,
     resendAvailableAt: iso(resendAvailableAt),
-    resendAllowed: !active && (!resendAvailableAt || resendAvailableAt <= now),
+    resendAllowed: eligibleUser
+      && terminal
+      && !active
+      && (!resendAvailableAt || resendAvailableAt <= now),
   };
 }
 
@@ -597,7 +610,7 @@ export async function confirmInvitationInTransaction(
   if (consumed.count !== 1) return false;
   if (invitationId) {
     if (typeof tx.$executeRaw === 'function') {
-      await tx.$executeRaw(Prisma.sql`
+      const correlated = await tx.$executeRaw(Prisma.sql`
         UPDATE "notification_outbox"
            SET "deliveryStatus" = 'CONFIRMED',
                "deliveryStatusAt" = ${now},
@@ -611,11 +624,14 @@ export async function confirmInvitationInTransaction(
            AND "invitationId" = ${invitationId}
            AND "deliveryStatus" <> 'EXPIRED'
       `);
+      if (!(Number(correlated) >= 1)) {
+        throw new Error('INVITATION_CORRELATION_MISSING');
+      }
     } else {
       // Test/legacy transaction doubles do not expose raw SQL. Production uses
       // the single conditional statement above so a live PROCESSING lease is
       // never cleared without its lock token.
-      await tx.notificationOutbox.updateMany({
+      const confirmed = await tx.notificationOutbox.updateMany({
         where: {
           companyId: current.companyId,
           recipientId: current.id,
@@ -628,7 +644,7 @@ export async function confirmInvitationInTransaction(
           deliveryStatusAt: now,
         },
       });
-      await tx.notificationOutbox.updateMany({
+      const terminalized = await tx.notificationOutbox.updateMany({
         where: {
           companyId: current.companyId,
           recipientId: current.id,
@@ -644,6 +660,10 @@ export async function confirmInvitationInTransaction(
           lastError: 'INVITATION_CONFIRMED_BEFORE_SUBMISSION',
         },
       });
+      const affected = Number(confirmed.count) + Number(terminalized.count);
+      if (!(affected >= 1)) {
+        throw new Error('INVITATION_CORRELATION_MISSING');
+      }
     }
   }
   return true;

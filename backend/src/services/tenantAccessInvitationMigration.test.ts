@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { queueInvitationIntent } from './tenantAccessInvitationDelivery';
+import {
+  confirmInvitationInTransaction,
+  queueInvitationIntent,
+} from './tenantAccessInvitationDelivery';
 
 const root = path.resolve(__dirname, '../..');
 const migrationDir = path.join(root, 'prisma/migrations/20260717120000_tenant_access_invitation_delivery');
@@ -52,6 +55,9 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
   const otherCompanyId = `task4-other-${suffix}`;
   const userId = `task4-user-${suffix}`;
   const foreignUserId = `task4-foreign-${suffix}`;
+  const confirmationUserId = `task4-confirm-${suffix}`;
+  const confirmationToken = `task4-confirm-token-${suffix}`;
+  const confirmationInvitationId = `task4-confirm-invitation-${suffix}`;
   const invitationId = `task4-invitation-${suffix}`;
 
   beforeAll(async () => {
@@ -66,12 +72,30 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
       userId, `task4-${suffix}@example.test`, '', 'Task User', companyId,
       foreignUserId, `task4-foreign-${suffix}@example.test`, '', 'Foreign User', otherCompanyId,
     );
+    await client.$executeRawUnsafe(
+      `INSERT INTO "users" (
+        "id","email","passwordHash","name","companyId","updatedAt",
+        "emailVerificationToken","emailVerificationExpires","emailVerificationInvitationId"
+      ) VALUES ($1,$2,$3,$4,$5,CURRENT_TIMESTAMP,$6,CURRENT_TIMESTAMP + INTERVAL '1 day',$7)`,
+      confirmationUserId,
+      `task4-confirm-${suffix}@example.test`,
+      '',
+      'Confirmation User',
+      companyId,
+      confirmationToken,
+      confirmationInvitationId,
+    );
   });
 
   afterAll(async () => {
     if (!client) return;
     await client.$executeRawUnsafe('DELETE FROM "notification_outbox" WHERE "companyId" IN ($1,$2)', companyId, otherCompanyId);
-    await client.$executeRawUnsafe('DELETE FROM "users" WHERE "id" IN ($1,$2)', userId, foreignUserId);
+    await client.$executeRawUnsafe(
+      'DELETE FROM "users" WHERE "id" IN ($1,$2,$3)',
+      userId,
+      foreignUserId,
+      confirmationUserId,
+    );
     await client.$executeRawUnsafe('DELETE FROM "companies" WHERE "id" IN ($1,$2)', companyId, otherCompanyId);
     await client.$disconnect();
   });
@@ -151,6 +175,51 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
       'SELECT "emailVerificationInvitationId" AS value FROM "users" WHERE "id" = $1', userId,
     );
     expect(rows[0]?.value).toBe(before[0]?.value);
+  });
+
+  it.each(['zero', 'error'])('rolls back actual confirmation after %s correlation', async (mode) => {
+    await expect(client.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe(
+        'SELECT "id" FROM "users" WHERE "id" = $1 AND "companyId" = $2 FOR UPDATE',
+        confirmationUserId,
+        companyId,
+      );
+      const current = await tx.user.findFirst({
+        where: { id: confirmationUserId, companyId },
+      });
+      const confirmationTx = mode === 'error'
+        ? new Proxy(tx, {
+            get(target, property, receiver) {
+              if (property === '$executeRaw') {
+                return async () => { throw new Error('forced correlation failure'); };
+              }
+              return Reflect.get(target, property, receiver);
+            },
+          })
+        : tx;
+      return confirmInvitationInTransaction(
+        confirmationTx,
+        current,
+        confirmationToken,
+        new Date(),
+      );
+    })).rejects.toThrow(mode === 'zero'
+      ? 'INVITATION_CORRELATION_MISSING'
+      : 'forced correlation failure');
+
+    const persisted = await client.user.findFirst({
+      where: { id: confirmationUserId, companyId },
+      select: {
+        emailVerified: true,
+        emailVerificationToken: true,
+        emailVerificationInvitationId: true,
+      },
+    });
+    expect(persisted).toEqual({
+      emailVerified: false,
+      emailVerificationToken: confirmationToken,
+      emailVerificationInvitationId: confirmationInvitationId,
+    });
   });
 
   it('retains the cross-tenant recipient trigger', async () => {

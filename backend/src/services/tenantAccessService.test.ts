@@ -168,6 +168,27 @@ describe('tenant access contract', () => {
         }));
     });
 
+    it('serializes invitation resend eligibility from the full user snapshot', async () => {
+        const db = dbWith(target({
+            status: UserStatus.PENDING,
+            emailVerified: true,
+            emailVerificationResendAvailableAt: null,
+            notificationOutbox: [{
+                status: 'SENT',
+                deliveryStatus: 'CONFIRMED',
+                invitationExpiresAt: new Date('2026-07-18T10:00:00.000Z'),
+                lastAttemptAt: updatedAt,
+                submittedAt: updatedAt,
+                availableAt: updatedAt,
+            }],
+        }));
+
+        const [row] = await listTenantAccess(db, actor);
+
+        expect(row.invitation).toMatchObject({ status: 'CONFIRMED', resendAllowed: false });
+        expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+    });
+
     it('exposes only server-computed actions and never offers SUPER_ADMIN assignment', async () => {
         const db = dbWith(target({ id: actor.id, role: UserRole.ADMIN }));
         const [row] = await listTenantAccess(db, actor);
