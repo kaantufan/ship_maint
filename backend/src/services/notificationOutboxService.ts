@@ -5,6 +5,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
 import { sendMail } from '../config/email';
 import { renderEmailTemplate } from '../templates/emailTemplates';
+import { sendPasswordResetEmail } from './emailService';
 import { sendSSEToUser } from '../routes/notificationStream';
 import logger from '../config/logger';
 import {
@@ -249,10 +250,75 @@ async function deliverEmail(row: ClaimedOutboxRow, policyType: string): Promise<
   if (!sent) throw new Error('NOTIFICATION_EMAIL_PROVIDER_FAILED');
 }
 
+function passwordResetPayload(row: ClaimedOutboxRow): { token: string; expiresAt: Date } | null {
+  if (!row.payload || typeof row.payload !== 'object' || Array.isArray(row.payload)) return null;
+  const payload = row.payload as Record<string, unknown>;
+  const token = typeof payload.resetToken === 'string' ? payload.resetToken : '';
+  const expiresAt = new Date(typeof payload.resetExpiresAt === 'string' ? payload.resetExpiresAt : '');
+  if (!/^[a-f0-9]{64}$/.test(token) || !Number.isFinite(expiresAt.getTime())) return null;
+  return { token, expiresAt };
+}
+
+async function processPasswordResetOutboxRow(
+  db: TenantPrismaClient,
+  row: ClaimedOutboxRow,
+): Promise<'sent' | 'dead' | 'retry'> {
+  if (
+    row.channel !== NotificationOutboxChannel.EMAIL
+    || row.actionUrl !== '/reset-password'
+    || !row.recipientId
+    || !row.recipientEmailSnapshot
+  ) {
+    await markDead(db, row, 'INVALID_PASSWORD_RESET_OUTBOX');
+    return 'dead';
+  }
+  const payload = passwordResetPayload(row);
+  if (!payload) {
+    await markDead(db, row, 'INVALID_PASSWORD_RESET_PAYLOAD');
+    return 'dead';
+  }
+  if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
+
+  const currentCredential = payload.expiresAt > new Date()
+    ? await db.user.findFirst({
+        where: {
+          id: row.recipientId,
+          companyId: row.companyId,
+          isActive: true,
+          passwordResetToken: payload.token,
+          passwordResetExpires: payload.expiresAt,
+        },
+        select: { id: true },
+      })
+    : null;
+  if (!currentCredential) {
+    await markDead(db, row, 'PASSWORD_RESET_CREDENTIAL_SUPERSEDED');
+    return 'dead';
+  }
+
+  try {
+    const delivered = await sendPasswordResetEmail(
+      row.recipientEmailSnapshot,
+      payload.token,
+      row.recipientNameSnapshot,
+    );
+    if (!delivered) throw new Error('PASSWORD_RESET_EMAIL_PROVIDER_FAILED');
+    await markSent(db, row);
+    return 'sent';
+  } catch {
+    // Never persist or log a provider error that could echo the credential.
+    await markFailure(db, row, new Error('PASSWORD_RESET_EMAIL_PROVIDER_FAILED'));
+    return row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS ? 'dead' : 'retry';
+  }
+}
+
 export async function processNotificationOutboxRow(
   db: TenantPrismaClient,
   row: ClaimedOutboxRow,
 ): Promise<'sent' | 'dead' | 'retry'> {
+  if (row.eventType === 'PASSWORD_RESET') {
+    return processPasswordResetOutboxRow(db, row);
+  }
   const policy = getProcurementNotificationPolicy(row.eventType);
   if (!policy) {
     await markDead(db, row, `UNKNOWN_NOTIFICATION_EVENT:${row.eventType}`);

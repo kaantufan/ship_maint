@@ -17,6 +17,10 @@ import logger from './logger';
 
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
+// Three worst-case attempts plus 1s/2s backoff remain below the outbox's
+// 60-second processing lease, preventing a second worker from reclaiming a
+// credential email while the first transport is still active.
+export const SMTP_OPERATION_TIMEOUT_MS = 5_000;
 
 const isDevMode = !process.env.SMTP_HOST;
 
@@ -34,6 +38,12 @@ if (isDevMode) {
         host: process.env.SMTP_HOST,
         port,
         secure: process.env.SMTP_SECURE === 'true' || port === 465,
+        // Bound the real transport operation instead of racing the returned
+        // Promise. A Promise.race timeout leaves Nodemailer running and can
+        // produce a late reset email after application-side compensation.
+        connectionTimeout: SMTP_OPERATION_TIMEOUT_MS,
+        greetingTimeout: SMTP_OPERATION_TIMEOUT_MS,
+        socketTimeout: SMTP_OPERATION_TIMEOUT_MS,
         auth: {
             user: process.env.SMTP_USER,
             pass: process.env.SMTP_PASS,
@@ -62,7 +72,6 @@ export async function sendMail(options: {
                 logger.info('📧 [DEV] Email sent:', {
                     to: parsed.to,
                     subject: parsed.subject,
-                    preview: parsed.text?.substring(0, 200) || parsed.html?.substring(0, 200),
                 });
             } else {
                 logger.info('📧 Email sent:', { to: options.to, subject: options.subject, messageId: info.messageId });
