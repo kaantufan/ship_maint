@@ -1716,7 +1716,17 @@
     "overdue": "기한 초과",
     "healthScore": "선단 상태 점수",
     "viewGrid": "그리드",
-    "viewChart": "차트"
+    "viewChart": "차트",
+    "assets": {
+      "description": "선택한 {{facility}}의 {{systems}} 및 해당 {{parts}}입니다.",
+      "selectRequired": "{{systems}} 및 {{parts}}을(를) 보려면 {{facility}}을(를) 선택하세요.",
+      "loading": "{{systems}} 및 {{parts}}을(를) 불러오는 중...",
+      "empty": "선택한 {{facility}}에 아직 {{systems}} 또는 {{parts}}이(가) 추가되지 않았습니다.",
+      "error": "선택한 {{facility}}의 자산을 불러올 수 없습니다.",
+      "scopeMismatch": "선택한 {{facility}} 데이터를 확인할 수 없습니다.",
+      "partCount": "{{count}}개 {{parts}}",
+      "noParts": "이 {{system}}에 아직 {{parts}}이(가) 추가되지 않았습니다."
+    }
   },
   "bulkActions": {
     "exitSelection": "선택 종료",

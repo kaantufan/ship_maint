@@ -1716,7 +1716,17 @@
     "overdue": "متأخر",
     "healthScore": "درجة صحة الأسطول",
     "viewGrid": "شبكة",
-    "viewChart": "مخطط"
+    "viewChart": "مخطط",
+    "assets": {
+      "description": "{{systems}} و{{parts}} التابعة لها في {{facility}} المحددة.",
+      "selectRequired": "اختر {{facility}} لعرض {{systems}} و{{parts}} التابعة لها.",
+      "loading": "جارٍ تحميل {{systems}} و{{parts}}...",
+      "empty": "لم تتم إضافة {{systems}} أو {{parts}} إلى {{facility}} المحددة بعد.",
+      "error": "تعذر تحميل أصول {{facility}} المحددة.",
+      "scopeMismatch": "تعذر التحقق من بيانات {{facility}} المحددة.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "لم تتم إضافة {{parts}} إلى هذا {{system}} بعد."
+    }
   },
   "bulkActions": {
     "exitSelection": "الخروج من التحديد",

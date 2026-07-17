@@ -181,7 +181,7 @@ function TenantRoutes() {
             >
                 <Route index element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
                 <Route path="dashboard" element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
-                <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
+                <Route path="fleet" element={<RequireNavigation navigationId="fleet"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
@@ -284,7 +284,7 @@ function FullRoutes() {
             >
                 <Route index element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
                 <Route path="dashboard" element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
-                <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
+                <Route path="fleet" element={<RequireNavigation navigationId="fleet"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />

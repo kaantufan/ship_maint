@@ -1716,7 +1716,17 @@
     "overdue": "逾期",
     "healthScore": "船队健康评分",
     "viewGrid": "网格",
-    "viewChart": "图表"
+    "viewChart": "图表",
+    "assets": {
+      "description": "所选{{facility}}中的{{systems}}及其{{parts}}。",
+      "selectRequired": "请选择{{facility}}以查看其{{systems}}和{{parts}}。",
+      "loading": "正在加载{{systems}}和{{parts}}...",
+      "empty": "所选{{facility}}尚未添加{{systems}}或{{parts}}。",
+      "error": "无法加载所选{{facility}}的资产。",
+      "scopeMismatch": "无法验证所选{{facility}}的数据。",
+      "partCount": "{{count}} 个{{parts}}",
+      "noParts": "此{{system}}尚未添加{{parts}}。"
+    }
   },
   "bulkActions": {
     "exitSelection": "退出选择",

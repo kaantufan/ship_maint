@@ -137,35 +137,23 @@ describe('Dashboard widgets — sector-aware composition', () => {
     });
 });
 
-describe('Sidebar — fleet visibility rules', () => {
-    it('MARITIME shows both /fleet and tenant-level /facilities', () => {
-        const assets = getSidebarDefinitionsForSector('MARITIME', 'ASSETS').map((it) => it.id);
+describe('Sidebar — selected-facility assets and tenant portfolio placement', () => {
+    it.each(SECTORS)('%s shows local assets universally and keeps Facilities in Management', (sector) => {
+        const assets = getSidebarDefinitionsForSector(sector, 'ASSETS').map((it) => it.id);
+        const management = getSidebarDefinitionsForSector(sector, 'MANAGEMENT').map((it) => it.id);
+
         expect(assets).toContain('fleet');
-        expect(assets).toContain('facilities');
+        expect(assets).not.toContain('facilities');
+        expect(management).toContain('facilities');
     });
 
-    it('AVIATION shows both /fleet and tenant-level /facilities', () => {
-        const assets = getSidebarDefinitionsForSector('AVIATION', 'ASSETS').map((it) => it.id);
-        expect(assets).toContain('fleet');
-        expect(assets).toContain('facilities');
-    });
+    it('labels the /fleet compatibility entry with the local systems terminology', () => {
+        const assets = getSidebarDefinitionsForSector('MANUFACTURING', 'ASSETS');
+        const localAssets = assets.find((item) => item.id === 'fleet');
 
-    it('TRANSPORTATION shows both /fleet and tenant-level /facilities', () => {
-        const assets = getSidebarDefinitionsForSector('TRANSPORTATION', 'ASSETS').map((it) => it.id);
-        expect(assets).toContain('fleet');
-        expect(assets).toContain('facilities');
-    });
-
-    it('MANUFACTURING hides /fleet, shows /facilities', () => {
-        const assets = getSidebarDefinitionsForSector('MANUFACTURING', 'ASSETS').map((it) => it.id);
-        expect(assets).not.toContain('fleet');
-        expect(assets).toContain('facilities');
-    });
-
-    it('TELECOMMUNICATIONS hides /fleet, shows /facilities', () => {
-        const assets = getSidebarDefinitionsForSector('TELECOMMUNICATIONS', 'ASSETS').map((it) => it.id);
-        expect(assets).not.toContain('fleet');
-        expect(assets).toContain('facilities');
+        expect(localAssets?.labelSource).toEqual({ type: 'term', key: 'systems' });
+        expect(localAssets?.capability).toBe(CAPABILITY_KEYS.FACILITIES_READ);
+        expect(localAssets?.sectorScope).toBeUndefined();
     });
 });
 
@@ -245,7 +233,6 @@ const GATED_MATRIX: Record<string, Sector[]> = {
     certificates: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
     surveys: ['MARITIME'],
     compliance: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
-    fleet: ['MARITIME', 'AVIATION', 'TRANSPORTATION'],
 };
 
 describe('Sidebar ↔ sector preset drift guard', () => {

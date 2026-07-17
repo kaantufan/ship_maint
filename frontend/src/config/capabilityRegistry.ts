@@ -49,16 +49,14 @@ export interface NavigationItemDef {
     mobilePlacement?: 'primary' | 'more';
     /**
      * Optional sector gate shared by every navigation presentation.  A
-     * missing scope means the route is available in every sector.  The
-     * named `fleet` scope is kept for the three fleet sectors; all other
-     * scoped entries use an explicit sector list so the policy is inspectable
-     * and cannot drift between desktop, mobile, palette and direct URLs.
+     * missing scope means the route is available in every sector. Scoped
+     * entries use an explicit sector list so the policy is inspectable and
+     * cannot drift between desktop, mobile, palette and direct URLs.
      */
-    sectorScope?: 'fleet' | readonly Sector[];
+    sectorScope?: readonly Sector[];
 }
 
 /** Canonical sector scopes consumed by every navigation surface. */
-export const FLEET_SECTORS: readonly Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
 export const CERTIFICATE_SECTORS: readonly Sector[] = ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'];
 export const SURVEY_SECTORS: readonly Sector[] = ['MARITIME'];
 export const COMPLIANCE_SECTORS: readonly Sector[] = ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'];
@@ -83,7 +81,7 @@ export const NAVIGATION_ITEMS: readonly NavigationItemDef[] = [
     { id: 'dashboard', href: '/', capability: CAPABILITY_KEYS.WORK_ORDERS_READ, facilityContext: 'optional', mobilePlacement: 'primary' },
     { id: 'work-orders', href: '/work-orders', capability: CAPABILITY_KEYS.WORK_ORDERS_READ, facilityContext: 'required', mobilePlacement: 'primary' },
     { id: 'maintenance', href: '/maintenance', capability: CAPABILITY_KEYS.MAINTENANCE_READ, facilityContext: 'required', mobilePlacement: 'primary' },
-    { id: 'fleet', href: '/fleet', capability: CAPABILITY_KEYS.FLEET_READ, facilityContext: 'required', mobilePlacement: 'more', sectorScope: 'fleet' },
+    { id: 'fleet', href: '/fleet', capability: CAPABILITY_KEYS.FACILITIES_READ, facilityContext: 'required', mobilePlacement: 'more' },
     { id: 'facilities', href: '/facilities', capability: CAPABILITY_KEYS.FACILITIES_READ, facilityContext: 'optional', mobilePlacement: 'primary' },
     { id: 'inventory', href: '/inventory', capability: CAPABILITY_KEYS.INVENTORY_READ, facilityContext: 'required', mobilePlacement: 'more' },
     { id: 'suppliers', href: '/suppliers', capability: CAPABILITY_KEYS.SUPPLIERS_READ, facilityContext: 'optional', mobilePlacement: 'more' },
@@ -105,7 +103,6 @@ export const NAVIGATION_ITEMS: readonly NavigationItemDef[] = [
  * map next to the canonical route definitions prevents a feature switch from
  * silently acquiring a different capability than its navigation entry. */
 export const FEATURE_NAVIGATION_IDS = {
-    FLEET: 'fleet',
     CERTIFICATES: 'certificates',
     SURVEYS: 'surveys',
     COMPLIANCE: 'compliance',
@@ -211,7 +208,6 @@ export function isNavigationItemVisibleForSector(
 ): boolean {
     if (!item.sectorScope) return true;
     if (!sector) return false;
-    if (item.sectorScope === 'fleet') return FLEET_SECTORS.includes(sector);
     return item.sectorScope.includes(sector);
 }
 

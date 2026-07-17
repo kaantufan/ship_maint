@@ -152,11 +152,16 @@ const protectedRoutePaths = [
 ] as const;
 
 const featureRouteCases = [
-    { path: '/fleet', feature: 'FLEET', capability: 'fleet.read', sector: 'MARITIME' },
     { path: '/slas', feature: 'SLA', capability: 'sla.read', sector: 'DEFAULT' },
     { path: '/certificates', feature: 'CERTIFICATES', capability: 'certificates.read', sector: 'MARITIME' },
     { path: '/surveys', feature: 'SURVEYS', capability: 'surveys.read', sector: 'MARITIME' },
     { path: '/compliance', feature: 'COMPLIANCE', capability: 'compliance.read', sector: 'MARITIME' },
+] as const;
+
+const assetRouteSectors = [
+    'DEFAULT', 'MARITIME', 'AVIATION', 'MANUFACTURING', 'FACILITY_MANAGEMENT',
+    'TRANSPORTATION', 'ENERGY', 'TELECOMMUNICATIONS', 'AGRICULTURE',
+    'CONSTRUCTION', 'WATER_WASTEWATER',
 ] as const;
 
 function setDeniedPrincipal() {
@@ -276,4 +281,51 @@ describe('App route-tree capability fidelity', () => {
             expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         },
     );
+
+    it.each(assetRouteSectors)(
+        'guards the /fleet compatibility route with facilities.read for %s',
+        async (sector) => {
+            capabilityState.capabilities = { 'facilities.read': true };
+            capabilityState.hasAuthoritativeSnapshot = true;
+            featureState.features.FLEET = false;
+            useFacilityStore.setState({
+                currentFacilityId: 'facility-a',
+                currentFacility: {
+                    id: 'facility-a',
+                    name: 'Facility A',
+                    sector,
+                    isActive: true,
+                    isDeleted: false,
+                },
+            });
+            window.history.pushState({}, '', '/fleet');
+            render(<App />);
+
+            expect(await screen.findByTestId('authorized-feature-page')).toBeInTheDocument();
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        },
+    );
+
+    it('does not accept legacy fleet.read for the /fleet compatibility route', async () => {
+        capabilityState.capabilities = { 'fleet.read': true };
+        capabilityState.hasAuthoritativeSnapshot = true;
+        featureState.features.FLEET = true;
+        window.history.pushState({}, '', '/fleet');
+        render(<App />);
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+    });
+
+    it('requires a selected facility before entering the /fleet compatibility route', async () => {
+        capabilityState.capabilities = { 'facilities.read': true };
+        capabilityState.facilityId = null;
+        capabilityState.hasAuthoritativeSnapshot = true;
+        useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+        window.history.pushState({}, '', '/fleet');
+        render(<App />);
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+    });
 });

@@ -1716,7 +1716,17 @@
     "overdue": "Vencido",
     "healthScore": "Puntuación de salud de la flota",
     "viewGrid": "Cuadrícula",
-    "viewChart": "Gráfico"
+    "viewChart": "Gráfico",
+    "assets": {
+      "description": "{{systems}} y sus {{parts}} en la {{facility}} seleccionada.",
+      "selectRequired": "Seleccione una {{facility}} para ver sus {{systems}} y {{parts}}.",
+      "loading": "Cargando {{systems}} y {{parts}}...",
+      "empty": "Aún no se han añadido {{systems}} ni {{parts}} a la {{facility}} seleccionada.",
+      "error": "No se pudieron cargar los activos de la {{facility}} seleccionada.",
+      "scopeMismatch": "No se pudieron verificar los datos de la {{facility}} seleccionada.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "Aún no se han añadido {{parts}} a este {{system}}."
+    }
   },
   "bulkActions": {
     "exitSelection": "Salir de la selección",

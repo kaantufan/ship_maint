@@ -1716,7 +1716,17 @@
     "overdue": "期限超過",
     "healthScore": "フリート健全性スコア",
     "viewGrid": "グリッド",
-    "viewChart": "チャート"
+    "viewChart": "チャート",
+    "assets": {
+      "description": "選択した{{facility}}の{{systems}}と、それらに属する{{parts}}です。",
+      "selectRequired": "{{systems}}と{{parts}}を表示するには{{facility}}を選択してください。",
+      "loading": "{{systems}}と{{parts}}を読み込んでいます...",
+      "empty": "選択した{{facility}}には{{systems}}または{{parts}}がまだ追加されていません。",
+      "error": "選択した{{facility}}の資産を読み込めませんでした。",
+      "scopeMismatch": "選択した{{facility}}のデータを確認できませんでした。",
+      "partCount": "{{count}}件の{{parts}}",
+      "noParts": "この{{system}}には{{parts}}がまだ追加されていません。"
+    }
   },
   "bulkActions": {
     "exitSelection": "選択を終了",

@@ -1148,7 +1148,17 @@
       "good": "İyi"
     },
     "viewGrid": "Izgara",
-    "viewChart": "Grafik"
+    "viewChart": "Grafik",
+    "assets": {
+      "description": "Seçili {{facility}} içindeki {{systems}} ve bunlara bağlı {{parts}}.",
+      "selectRequired": "{{systems}} ve {{parts}} görünümünü açmak için bir {{facility}} seçin.",
+      "loading": "{{systems}} ve {{parts}} yükleniyor...",
+      "empty": "Seçili {{facility}} için henüz {{systems}} veya {{parts}} eklenmemiş.",
+      "error": "Seçili {{facility}} varlıkları yüklenemedi.",
+      "scopeMismatch": "Seçili {{facility}} verisi doğrulanamadı.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "Bu {{system}} için henüz {{parts}} eklenmemiş."
+    }
   },
   "account": {
     "title": "Hesabım",

@@ -1378,7 +1378,17 @@
     "totalFacilities": "Anlagen gesamt",
     "upcomingMaintenance": "Anstehende Wartung",
     "viewGrid": "Raster",
-    "viewChart": "Diagramm"
+    "viewChart": "Diagramm",
+    "assets": {
+      "description": "{{systems}} und zugehörige {{parts}} in der ausgewählten {{facility}}.",
+      "selectRequired": "Wählen Sie eine {{facility}}, um {{systems}} und {{parts}} anzuzeigen.",
+      "loading": "{{systems}} und {{parts}} werden geladen...",
+      "empty": "Für die ausgewählte {{facility}} wurden noch keine {{systems}} oder {{parts}} hinzugefügt.",
+      "error": "Die Assets der ausgewählten {{facility}} konnten nicht geladen werden.",
+      "scopeMismatch": "Die Daten der ausgewählten {{facility}} konnten nicht verifiziert werden.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "Für dieses {{system}} wurden noch keine {{parts}} hinzugefügt."
+    }
   },
   "forgotPassword": {
     "backToLogin": "Zurück zur Anmeldung",

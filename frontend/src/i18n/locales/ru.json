@@ -1716,7 +1716,17 @@
     "overdue": "Просрочено",
     "healthScore": "Оценка состояния флота",
     "viewGrid": "Сетка",
-    "viewChart": "График"
+    "viewChart": "График",
+    "assets": {
+      "description": "{{systems}} и связанные с ними {{parts}} на выбранном объекте {{facility}}.",
+      "selectRequired": "Выберите {{facility}}, чтобы просмотреть {{systems}} и {{parts}}.",
+      "loading": "Загрузка {{systems}} и {{parts}}...",
+      "empty": "Для выбранного объекта {{facility}} пока не добавлены {{systems}} или {{parts}}.",
+      "error": "Не удалось загрузить активы выбранного объекта {{facility}}.",
+      "scopeMismatch": "Не удалось проверить данные выбранного объекта {{facility}}.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "Для этого {{system}} пока не добавлены {{parts}}."
+    }
   },
   "bulkActions": {
     "exitSelection": "Выйти из режима выбора",

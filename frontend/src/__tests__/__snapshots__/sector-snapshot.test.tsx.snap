@@ -62,7 +62,7 @@ exports[`Dashboard widgets — sector-aware composition > sector WATER_WASTEWATE
 exports[`Sidebar registry — sector-aware items > sector AGRICULTURE: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -72,6 +72,7 @@ exports[`Sidebar registry — sector-aware items > sector AGRICULTURE: sidebar i
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -93,7 +94,6 @@ exports[`Sidebar registry — sector-aware items > sector AVIATION: sidebar item
 {
   "ASSETS": [
     "fleet",
-    "facilities",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -103,6 +103,7 @@ exports[`Sidebar registry — sector-aware items > sector AVIATION: sidebar item
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -125,7 +126,7 @@ exports[`Sidebar registry — sector-aware items > sector AVIATION: sidebar item
 exports[`Sidebar registry — sector-aware items > sector CONSTRUCTION: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -135,6 +136,7 @@ exports[`Sidebar registry — sector-aware items > sector CONSTRUCTION: sidebar 
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -155,7 +157,7 @@ exports[`Sidebar registry — sector-aware items > sector CONSTRUCTION: sidebar 
 exports[`Sidebar registry — sector-aware items > sector DEFAULT: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -165,6 +167,7 @@ exports[`Sidebar registry — sector-aware items > sector DEFAULT: sidebar item 
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -185,7 +188,7 @@ exports[`Sidebar registry — sector-aware items > sector DEFAULT: sidebar item 
 exports[`Sidebar registry — sector-aware items > sector ENERGY: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -195,6 +198,7 @@ exports[`Sidebar registry — sector-aware items > sector ENERGY: sidebar item i
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -217,7 +221,7 @@ exports[`Sidebar registry — sector-aware items > sector ENERGY: sidebar item i
 exports[`Sidebar registry — sector-aware items > sector FACILITY_MANAGEMENT: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -227,6 +231,7 @@ exports[`Sidebar registry — sector-aware items > sector FACILITY_MANAGEMENT: s
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -247,7 +252,7 @@ exports[`Sidebar registry — sector-aware items > sector FACILITY_MANAGEMENT: s
 exports[`Sidebar registry — sector-aware items > sector MANUFACTURING: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -257,6 +262,7 @@ exports[`Sidebar registry — sector-aware items > sector MANUFACTURING: sidebar
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -278,7 +284,6 @@ exports[`Sidebar registry — sector-aware items > sector MARITIME: sidebar item
 {
   "ASSETS": [
     "fleet",
-    "facilities",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -288,6 +293,7 @@ exports[`Sidebar registry — sector-aware items > sector MARITIME: sidebar item
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -311,7 +317,7 @@ exports[`Sidebar registry — sector-aware items > sector MARITIME: sidebar item
 exports[`Sidebar registry — sector-aware items > sector TELECOMMUNICATIONS: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -321,6 +327,7 @@ exports[`Sidebar registry — sector-aware items > sector TELECOMMUNICATIONS: si
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -342,7 +349,6 @@ exports[`Sidebar registry — sector-aware items > sector TRANSPORTATION: sideba
 {
   "ASSETS": [
     "fleet",
-    "facilities",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -352,6 +358,7 @@ exports[`Sidebar registry — sector-aware items > sector TRANSPORTATION: sideba
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",
@@ -372,7 +379,7 @@ exports[`Sidebar registry — sector-aware items > sector TRANSPORTATION: sideba
 exports[`Sidebar registry — sector-aware items > sector WATER_WASTEWATER: sidebar item ids snapshot 1`] = `
 {
   "ASSETS": [
-    "facilities",
+    "fleet",
     "inventory",
     "suppliers",
     "purchase-orders",
@@ -382,6 +389,7 @@ exports[`Sidebar registry — sector-aware items > sector WATER_WASTEWATER: side
     "reports",
   ],
   "MANAGEMENT": [
+    "facilities",
     "personnel",
     "access-management",
     "settings",

@@ -1716,7 +1716,17 @@
     "overdue": "Atrasado",
     "healthScore": "Índice de saúde da frota",
     "viewGrid": "Grade",
-    "viewChart": "Gráfico"
+    "viewChart": "Gráfico",
+    "assets": {
+      "description": "{{systems}} e seus {{parts}} na {{facility}} selecionada.",
+      "selectRequired": "Selecione uma {{facility}} para ver seus {{systems}} e {{parts}}.",
+      "loading": "Carregando {{systems}} e {{parts}}...",
+      "empty": "Ainda não foram adicionados {{systems}} nem {{parts}} à {{facility}} selecionada.",
+      "error": "Não foi possível carregar os ativos da {{facility}} selecionada.",
+      "scopeMismatch": "Não foi possível verificar os dados da {{facility}} selecionada.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "Ainda não foram adicionados {{parts}} a este {{system}}."
+    }
   },
   "bulkActions": {
     "exitSelection": "Sair da seleção",

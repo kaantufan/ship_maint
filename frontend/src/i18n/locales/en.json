@@ -1148,7 +1148,17 @@
       "good": "Good"
     },
     "viewGrid": "Grid",
-    "viewChart": "Chart"
+    "viewChart": "Chart",
+    "assets": {
+      "description": "{{systems}} and their {{parts}} in the selected {{facility}}.",
+      "selectRequired": "Select a {{facility}} to view its {{systems}} and {{parts}}.",
+      "loading": "Loading {{systems}} and {{parts}}...",
+      "empty": "No {{systems}} or {{parts}} have been added to the selected {{facility}}.",
+      "error": "The selected {{facility}} assets could not be loaded.",
+      "scopeMismatch": "The selected {{facility}} data could not be verified.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "No {{parts}} added to this {{system}}."
+    }
   },
   "account": {
     "title": "My Account",

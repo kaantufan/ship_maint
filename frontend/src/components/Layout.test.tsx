@@ -72,7 +72,7 @@ vi.mock('../hooks/useBranding', () => ({
 
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({
-        facility: 'Facility', facilities: 'Facilities', system: 'System',
+        facility: 'Facility', facilities: 'Facilities', system: 'System', systems: 'Systems',
         dashboard: 'Dashboard', workOrders: 'Work Orders', maintenance: 'Maintenance',
         inventory: 'Inventory', fleet: 'Fleet', personnel: 'Personnel',
         systemAdmin: 'System Admin', settings: 'Settings', manuals: 'Manuals',

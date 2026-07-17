@@ -1716,7 +1716,17 @@
     "overdue": "En retard",
     "healthScore": "Indice de santé de la flotte",
     "viewGrid": "Grille",
-    "viewChart": "Graphique"
+    "viewChart": "Graphique",
+    "assets": {
+      "description": "{{systems}} et leurs {{parts}} dans la {{facility}} sélectionnée.",
+      "selectRequired": "Sélectionnez une {{facility}} pour afficher ses {{systems}} et {{parts}}.",
+      "loading": "Chargement des {{systems}} et {{parts}}...",
+      "empty": "Aucun {{systems}} ni {{parts}} n'a encore été ajouté à la {{facility}} sélectionnée.",
+      "error": "Impossible de charger les actifs de la {{facility}} sélectionnée.",
+      "scopeMismatch": "Impossible de vérifier les données de la {{facility}} sélectionnée.",
+      "partCount": "{{count}} {{parts}}",
+      "noParts": "Aucun {{parts}} n'a encore été ajouté à ce {{system}}."
+    }
   },
   "bulkActions": {
     "exitSelection": "Quitter la sélection",
