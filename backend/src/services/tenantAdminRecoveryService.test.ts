@@ -1,22 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminRole, UserRole, UserStatus } from '@prisma/client';
 
-const { bcryptCompare, totpVerify, invalidateUserCache, disconnectPersonnelSockets } = vi.hoisted(() => ({
+const {
+    bcryptCompare,
+    totpVerify,
+    invalidateUserCache,
+    disconnectPersonnelSockets,
+    prepareBarrier,
+    finalizeBarrier,
+} = vi.hoisted(() => ({
     bcryptCompare: vi.fn(),
     totpVerify: vi.fn(),
     invalidateUserCache: vi.fn(),
     disconnectPersonnelSockets: vi.fn(),
+    prepareBarrier: vi.fn(),
+    finalizeBarrier: vi.fn(),
 }));
 
 vi.mock('bcryptjs', () => ({ compare: bcryptCompare }));
 vi.mock('otplib', () => ({ verifySync: totpVerify }));
 vi.mock('../middleware/auth', () => ({ invalidateUserCache }));
 vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets }));
+vi.mock('./cacheInvalidator', () => ({
+    prepareUserAuthorizationBarrierStrict: prepareBarrier,
+    setUserAuthorizationVersionFromBarrierStrict: finalizeBarrier,
+}));
 
 import {
     recoverTenantAdmin,
     TenantAdminRecoveryError,
 } from './tenantAdminRecoveryService';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 const companyId = '00000000-0000-4000-8000-000000000102';
 const targetUserId = '00000000-0000-4000-8000-000000000103';
@@ -28,13 +42,18 @@ function target(overrides: Record<string, unknown> = {}) {
         id: targetUserId,
         companyId,
         email: 'owner@example.com',
+        passwordHash: 'tenant-password-hash',
         name: 'Owner',
         role: UserRole.MANAGER,
         status: UserStatus.APPROVED,
         isActive: true,
         emailVerified: true,
         deletedAt: null,
+        invitedById: null,
+        rankId: null,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
         updatedAt: previousUpdatedAt,
+        rank: null,
         ...overrides,
     };
 }
@@ -54,14 +73,18 @@ function actor(overrides: Record<string, unknown> = {}) {
 }
 
 function makeDb(targetRow = target(), actorRow = actor()) {
+    let currentTarget = targetRow;
     const tx: any = {
         $queryRaw: vi.fn().mockResolvedValue([]),
         adminUser: {
             findUnique: vi.fn().mockResolvedValue(actorRow),
         },
         user: {
-            findFirst: vi.fn().mockResolvedValue(targetRow),
-            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            findFirst: vi.fn().mockImplementation(async () => currentTarget),
+            updateMany: vi.fn().mockImplementation(async (args: any) => {
+                currentTarget = { ...currentTarget, ...args.data };
+                return { count: 1 };
+            }),
         },
         refreshToken: {
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -92,6 +115,8 @@ beforeEach(() => {
     vi.clearAllMocks();
     bcryptCompare.mockResolvedValue(true);
     totpVerify.mockReturnValue({ valid: true });
+    prepareBarrier.mockResolvedValue(undefined);
+    finalizeBarrier.mockResolvedValue(undefined);
 });
 
 describe('tenantAdminRecoveryService', () => {
@@ -158,6 +183,13 @@ describe('tenantAdminRecoveryService', () => {
         }));
         expect(invalidateUserCache).toHaveBeenCalledWith(targetUserId);
         expect(disconnectPersonnelSockets).toHaveBeenCalledWith(companyId, [targetUserId], 'tenant-admin-recovery');
+        expect(prepareBarrier).toHaveBeenCalledBefore(finalizeBarrier);
+        expect(finalizeBarrier).toHaveBeenCalledWith(
+            companyId,
+            targetUserId,
+            expect.any(String),
+            buildUserAuthorizationVersion(target({ role: UserRole.ADMIN, updatedAt: validInput.now }) as any),
+        );
     });
 
     it.each([
@@ -273,5 +305,51 @@ describe('tenantAdminRecoveryService', () => {
             code: 'RECOVERY_TARGET_CHANGED',
         });
         expect(changed.tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('performs no write when barrier preparation fails', async () => {
+        const { db, tx } = makeDb();
+        prepareBarrier.mockRejectedValueOnce(new Error('redis unavailable'));
+
+        await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+        });
+        expect(tx.user.updateMany).not.toHaveBeenCalled();
+        expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+        expect(tx.adminAuditLog.create).not.toHaveBeenCalled();
+        expect(finalizeBarrier).not.toHaveBeenCalled();
+    });
+
+    it('keeps the committed authorization blocked and skips fan-out when finalization fails', async () => {
+        const { db, tx } = makeDb();
+        finalizeBarrier.mockRejectedValueOnce(new Error('redis unavailable'));
+
+        await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({
+            code: 'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+            statusCode: 503,
+        });
+        expect(tx.user.updateMany).toHaveBeenCalledTimes(1);
+        expect(invalidateUserCache).not.toHaveBeenCalled();
+        expect(disconnectPersonnelSockets).not.toHaveBeenCalled();
+    });
+
+    it('reconciles an ambiguous commit from a fresh company-bound current revision', async () => {
+        const { db, tx } = makeDb();
+        db.$transaction.mockImplementationOnce(async (callback: (transaction: any) => unknown) => {
+            await callback(tx);
+            throw new Error('commit acknowledgement lost');
+        });
+
+        await expect(recoverTenantAdmin(db, validInput)).rejects.toThrow('commit acknowledgement lost');
+        expect(finalizeBarrier).toHaveBeenCalledWith(
+            companyId,
+            targetUserId,
+            expect.any(String),
+            buildUserAuthorizationVersion(target({ role: UserRole.ADMIN, updatedAt: validInput.now }) as any),
+        );
+        const freshRead = tx.user.findFirst.mock.calls.at(-1)?.[0];
+        expect(freshRead.where).toEqual({ id: targetUserId, companyId });
+        expect(invalidateUserCache).not.toHaveBeenCalled();
     });
 });

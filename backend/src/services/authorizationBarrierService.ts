@@ -23,6 +23,11 @@ export interface AuthorizationMutationResult<T> {
 
 interface AuthorizationBarrierOptions {
     onFinalizationOutcome?: (outcome: 'accepted' | 'failed') => Promise<void>;
+    /**
+     * Global/platform callers must bind fresh revision reads to the target
+     * company. Tenant-scoped callers can rely on the default reader.
+     */
+    readCurrentVersion?: (db: Pick<AuthorizationBarrierDb, 'user'>, userId: string) => Promise<string>;
 }
 
 interface AuthorizationBarrierHandle {
@@ -57,6 +62,7 @@ export async function runUserAuthorizationMutation<T>(
     ) => Promise<AuthorizationMutationResult<T>>,
     options: AuthorizationBarrierOptions = {},
 ): Promise<T> {
+    const readCurrentVersion = options.readCurrentVersion ?? readUserAuthorizationVersion;
     const barrier: { current: AuthorizationBarrierHandle | null } = { current: null };
     let committedResult: AuthorizationMutationResult<T>;
     let nextVersion = '';
@@ -66,13 +72,24 @@ export async function runUserAuthorizationMutation<T>(
             const beginBarrier = async () => {
                 if (barrier.current) throw new Error('Authorization barrier already prepared');
                 const nonce = crypto.randomBytes(16).toString('hex');
-                await prepareUserAuthorizationBarrierStrict(companyId, userId, nonce);
+                try {
+                    await prepareUserAuthorizationBarrierStrict(companyId, userId, nonce);
+                } catch {
+                    throw new HttpError(
+                        503,
+                        'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+                        'The access change could not be safely started',
+                    );
+                }
                 barrier.current = { nonce };
             };
             const result = await mutation(tx, beginBarrier);
+            if (!result.changed && barrier.current) {
+                throw new Error('Authorization barrier prepared for a no-op mutation');
+            }
             if (result.changed) {
                 if (!barrier.current) throw new Error('Authorization mutation omitted its barrier');
-                nextVersion = await readUserAuthorizationVersion(tx, userId);
+                nextVersion = await readCurrentVersion(tx, userId);
             }
             return result;
         });
@@ -81,7 +98,7 @@ export async function runUserAuthorizationMutation<T>(
 
         let observedVersion: string;
         try {
-            observedVersion = await readUserAuthorizationVersion(db, userId);
+            observedVersion = await readCurrentVersion(db, userId);
         } catch {
             throw new HttpError(
                 503,

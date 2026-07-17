@@ -4,8 +4,13 @@ import { verifySync } from 'otplib';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { ConflictError, HttpError, NotFoundError } from '../utils/errors';
-import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import {
+    buildUserAuthorizationVersion,
+    nextAuthorizationUpdatedAt,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
 import { writeAdminAudit } from './adminAuditService';
+import { runUserAuthorizationMutation } from './authorizationBarrierService';
 
 /** A stable error type for the break-glass CLI and focused tests. */
 export class TenantAdminRecoveryError extends HttpError {
@@ -46,6 +51,21 @@ export interface TenantAdminRecoveryDb {
     adminUser: { findUnique(args: unknown): Promise<PlatformAdminRow | null> };
     user: { findFirst(args: unknown): Promise<RecoveryTargetRow | null> };
     $transaction<T>(callback: (tx: TenantAdminRecoveryTx) => Promise<T>): Promise<T>;
+}
+
+async function readCompanyBoundAuthorizationVersion(
+    db: any,
+    companyId: string,
+    userId: string,
+): Promise<string> {
+    const state = await db.user.findFirst({
+        where: { id: userId, companyId },
+        select: USER_AUTHORIZATION_STATE_SELECT,
+    });
+    if (!state || state.companyId !== companyId) {
+        throw new Error('Company-bound authorization state no longer exists');
+    }
+    return buildUserAuthorizationVersion(state);
 }
 
 interface TenantAdminRecoveryTx {
@@ -309,7 +329,11 @@ export async function recoverTenantAdmin(
         return resultAlreadyActive(input);
     }
 
-    const result = await db.$transaction(async (tx) => {
+    const result = await runUserAuthorizationMutation(
+        db as any,
+        input.companyId,
+        input.targetUserId,
+        async (tx: TenantAdminRecoveryTx, beginBarrier) => {
         // Lock order is stable across recovery and personnel mutations: tenant
         // first, then user. Both predicates include companyId explicitly.
         await tx.$queryRaw(Prisma.sql`
@@ -361,9 +385,10 @@ export async function recoverTenantAdmin(
         const eligibilityError = targetEligibilityError(lockedTarget);
         if (eligibilityError) throw eligibilityError;
         if (lockedTarget.role === UserRole.ADMIN) {
-            return resultAlreadyActive(input);
+            return { changed: false, value: resultAlreadyActive(input) };
         }
 
+        await beginBarrier();
         const updatedAt = nextAuthorizationUpdatedAt(lockedTarget.updatedAt, input.now);
         const updated = await tx.user.updateMany({
             where: {
@@ -411,15 +436,23 @@ export async function recoverTenantAdmin(
         });
 
         return {
-            status: 'RECOVERED' as const,
-            companyId: input.companyId,
-            targetUserId: input.targetUserId,
-            platformAdminId: actor.id,
-            targetRole: UserRole.ADMIN,
-            previousRole: lockedTarget.role,
-            authorizationUpdatedAt: updatedAt.toISOString(),
-        } satisfies TenantAdminRecoveryResult;
-    });
+            changed: true,
+            value: {
+                status: 'RECOVERED' as const,
+                companyId: input.companyId,
+                targetUserId: input.targetUserId,
+                platformAdminId: actor.id,
+                targetRole: UserRole.ADMIN,
+                previousRole: lockedTarget.role,
+                authorizationUpdatedAt: updatedAt.toISOString(),
+            } satisfies TenantAdminRecoveryResult,
+        };
+        },
+        {
+            readCurrentVersion: (readerDb, userId) =>
+                readCompanyBoundAuthorizationVersion(readerDb, input.companyId, userId),
+        },
+    );
 
     if (result.status === 'RECOVERED') {
         invalidateUserCache(input.targetUserId);

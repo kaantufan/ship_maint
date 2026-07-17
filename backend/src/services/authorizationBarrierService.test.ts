@@ -123,4 +123,71 @@ describe('authorization barrier transaction reconciliation', () => {
         });
         expect(barrierMocks.finalize).not.toHaveBeenCalled();
     });
+
+    it('uses the caller reader for both committed and ambiguous fresh revisions', async () => {
+        const reader = vi.fn().mockResolvedValueOnce('tx-version').mockResolvedValueOnce('fresh-version');
+        const db: any = {
+            user: { findFirst: vi.fn() },
+            $transaction: vi.fn(async (callback) => {
+                await callback(db);
+                throw new Error('commit acknowledgement lost');
+            }),
+        };
+
+        await expect(runUserAuthorizationMutation(
+            db,
+            'company-1',
+            'user-1',
+            async (_tx, beginBarrier) => {
+                await beginBarrier();
+                return { changed: true, value: true };
+            },
+            { readCurrentVersion: reader },
+        )).rejects.toThrow('commit acknowledgement lost');
+
+        expect(reader).toHaveBeenCalledTimes(2);
+        expect(barrierMocks.finalize).toHaveBeenCalledWith(
+            'company-1', 'user-1', expect.any(String), 'fresh-version',
+        );
+    });
+
+    it('never leaves a prepared barrier behind when a mutation incorrectly reports no change', async () => {
+        const db: any = {
+            user: { findFirst: vi.fn(async () => state()) },
+            $transaction: vi.fn(async (callback) => callback(db)),
+        };
+
+        await expect(runUserAuthorizationMutation(
+            db,
+            'company-1',
+            'user-1',
+            async (_tx, beginBarrier) => {
+                await beginBarrier();
+                return { changed: false, value: true };
+            },
+        )).rejects.toThrow('Authorization barrier prepared for a no-op mutation');
+        expect(barrierMocks.finalize).toHaveBeenCalledTimes(1);
+    });
+
+    it('maps preparation failure to a canonical 503 without claiming nonce ownership', async () => {
+        barrierMocks.prepare.mockRejectedValueOnce(new Error('redis unavailable'));
+        const db: any = {
+            user: { findFirst: vi.fn(async () => state()) },
+            $transaction: vi.fn(async (callback) => callback(db)),
+        };
+
+        await expect(runUserAuthorizationMutation(
+            db,
+            'company-1',
+            'user-1',
+            async (_tx, beginBarrier) => {
+                await beginBarrier();
+                return { changed: true, value: true };
+            },
+        )).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+        });
+        expect(barrierMocks.finalize).not.toHaveBeenCalled();
+    });
 });

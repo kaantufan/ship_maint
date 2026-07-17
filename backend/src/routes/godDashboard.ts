@@ -1,9 +1,22 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
 import os from 'os';
+import { invalidateUserCache } from '../middleware/auth';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { HttpError } from '../utils/errors';
+import {
+    buildUserAuthorizationVersion,
+    nextAuthorizationUpdatedAt,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
+import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
+import { writeAdminAudit } from '../services/adminAuditService';
+import { requireFreshAdminStepUp } from '../middleware';
+import { DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS } from '../middleware/adminAuthorization';
 
 const router = Router();
 
@@ -28,6 +41,188 @@ const requirePlatformAdmin = (req: Request, res: Response, next: NextFunction): 
     next();
 };
 router.use(requirePlatformAdmin);
+
+const PLATFORM_ACTOR_SELECT = {
+    id: true,
+    role: true,
+    isActive: true,
+    securityVersion: true,
+    updatedAt: true,
+} as const;
+
+const PLATFORM_USER_RESPONSE_SELECT = {
+    id: true,
+    name: true,
+    email: true,
+    role: true,
+    status: true,
+    isActive: true,
+    companyId: true,
+    updatedAt: true,
+    company: { select: { id: true, name: true } },
+    rank: { select: { id: true, name: true } },
+} as const;
+
+async function readPlatformAuthorizationVersion(db: any, companyId: string, userId: string): Promise<string> {
+    const state = await db.user.findFirst({
+        where: { id: userId, companyId },
+        select: USER_AUTHORIZATION_STATE_SELECT,
+    });
+    if (!state || state.companyId !== companyId) {
+        throw new Error('Company-bound authorization state no longer exists');
+    }
+    return buildUserAuthorizationVersion(state);
+}
+
+async function lockAndRevalidatePlatformActor(tx: any, req: Request): Promise<void> {
+    const actorId = req.adminUser!.id;
+    const sessionId = req.adminSessionId;
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "admin_users" WHERE "id" = ${actorId} FOR UPDATE
+    `);
+    const actor = await tx.adminUser.findUnique({
+        where: { id: actorId },
+        select: PLATFORM_ACTOR_SELECT,
+    });
+    if (!actor || !actor.isActive || actor.role !== 'PLATFORM_ADMIN') {
+        throw new HttpError(403, 'PLATFORM_ACTOR_FORBIDDEN', 'Platform administrator authorization changed');
+    }
+    if (!sessionId) {
+        throw new HttpError(403, 'PLATFORM_ACTOR_SESSION_INVALID', 'Platform administrator session changed');
+    }
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "admin_sessions"
+        WHERE "id" = ${sessionId} AND "adminUserId" = ${actorId}
+        FOR UPDATE
+    `);
+    const session = await tx.adminSession.findFirst({
+        where: { id: sessionId, adminUserId: actorId },
+        select: {
+            authLevel: true,
+            stepUpAt: true,
+            idleExpiresAt: true,
+            absoluteExpiresAt: true,
+            revokedAt: true,
+        },
+    });
+    const now = Date.now();
+    if (
+        !session
+        || session.revokedAt !== null
+        || session.authLevel !== 'PASSWORD_WEBAUTHN'
+        || !(session.stepUpAt instanceof Date)
+        || Number.isNaN(session.stepUpAt.getTime())
+        || now - session.stepUpAt.getTime() > DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS
+        || session.idleExpiresAt.getTime() <= now
+        || session.absoluteExpiresAt.getTime() <= now
+    ) {
+        throw new HttpError(403, 'PLATFORM_ACTOR_SESSION_INVALID', 'Platform administrator session changed');
+    }
+}
+
+async function lockPlatformTarget(tx: any, companyId: string, userId: string): Promise<any> {
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "users"
+        WHERE "companyId" = ${companyId} AND "id" = ${userId}
+        FOR UPDATE
+    `);
+    return tx.user.findFirst({
+        where: { id: userId, companyId, deletedAt: null },
+        select: {
+            id: true,
+            companyId: true,
+            name: true,
+            email: true,
+            role: true,
+            status: true,
+            isActive: true,
+            updatedAt: true,
+        },
+    });
+}
+
+async function preserveTenantAdministrator(tx: any, target: any, nextRole: string, nextActive: boolean): Promise<void> {
+    if (!['ADMIN', 'SUPER_ADMIN'].includes(target.role)) return;
+    if (['ADMIN', 'SUPER_ADMIN'].includes(nextRole) && nextActive) return;
+    const remaining = await tx.user.count({
+        where: {
+            companyId: target.companyId,
+            id: { not: target.id },
+            role: { in: ['ADMIN', 'SUPER_ADMIN'] },
+            status: 'APPROVED',
+            isActive: true,
+            deletedAt: null,
+        },
+    });
+    if (remaining < 1) {
+        throw new HttpError(409, 'LAST_TENANT_ADMIN_REQUIRED', 'The tenant must retain an active administrator');
+    }
+}
+
+async function revokePlatformTargetSessions(tx: any, companyId: string, userId: string, now: Date): Promise<void> {
+    await tx.refreshToken.updateMany({
+        where: { userId, companyId, revokedAt: null },
+        data: { revokedAt: now },
+    });
+    await tx.deviceSession.updateMany({
+        where: { userId, companyId, isActive: true },
+        data: { isActive: false },
+    });
+}
+
+function platformAdminAuditInput(req: Request, target: any) {
+    return {
+        actor: { id: req.adminUser!.id, role: req.adminUser!.role as any },
+        action: 'ADMIN_USER_UPDATE' as const,
+        request: { method: req.method, ipAddress: req.ip },
+        target: { companyId: target.companyId, userId: target.id },
+        result: { status: 'committed' },
+    };
+}
+
+async function writeGodUserAudit(
+    tx: any,
+    req: Request,
+    action: string,
+    target: any,
+    after: Record<string, unknown>,
+): Promise<void> {
+    await tx.godAuditLog.create({
+        data: {
+            adminUserId: req.adminUser!.id,
+            action,
+            description: action,
+            targetCompanyId: target.companyId,
+            targetUserId: target.id,
+            metadata: { changedFields: Object.keys(after).sort() },
+            ipAddress: req.ip || 'unknown',
+        },
+    });
+}
+
+function platformMutationOptions(companyId: string) {
+    return {
+        readCurrentVersion: (db: any, userId: string) =>
+            readPlatformAuthorizationVersion(db, companyId, userId),
+    };
+}
+
+function bestEffortPlatformFanout(companyId: string, userId: string, reason: string): void {
+    try {
+        invalidateUserCache(userId);
+        disconnectPersonnelSockets(companyId, [userId], reason);
+    } catch (error) {
+        logger.warn('Platform authorization fan-out failed after durable barrier', { companyId, userId, reason, error });
+    }
+}
+
+function sendPlatformMutationError(res: Response, error: unknown, fallback: string): void {
+    if (error instanceof HttpError) {
+        res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+        return;
+    }
+    res.status(500).json({ error: { code: 'PLATFORM_USER_MUTATION_FAILED', message: fallback } });
+}
 
 // ============================================
 // GOD DASHBOARD — Platform-level monitoring
@@ -370,6 +565,7 @@ router.get('/sessions', async (req: Request, res: Response) => {
 
 // POST /api/admin/god/users/:id/approve — Approve a PENDING user (god-level)
 router.post('/users/:id/approve',
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     async (req: Request, res: Response) => {
         try {
@@ -379,9 +575,9 @@ router.post('/users/:id/approve',
                 return;
             }
 
-            const user = await prisma.user.findUnique({
-                where: { id: req.params.id },
-                select: { id: true, name: true, email: true, status: true, companyId: true }
+            const user = await prisma.user.findFirst({
+                where: { id: req.params.id, deletedAt: null },
+                select: { id: true, name: true, email: true, status: true, companyId: true, updatedAt: true }
             });
 
             if (!user) {
@@ -394,29 +590,41 @@ router.post('/users/:id/approve',
                 return;
             }
 
-            const updated = await prisma.$transaction(async (tx) => {
-                const approved = await tx.user.update({
-                    where: { id: req.params.id },
-                    data: { status: 'APPROVED' },
-                    select: { id: true, name: true, email: true, status: true, companyId: true }
-                });
-                await tx.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'APPROVE_USER',
-                        description: `Approved user ${approved.name} (${approved.email})`,
-                        targetCompanyId: approved.companyId,
-                        ipAddress: req.ip || 'unknown'
-                    }
-                });
-                return approved;
-            });
+            const now = new Date();
+            const updated = await runUserAuthorizationMutation(
+                prisma as any,
+                user.companyId,
+                user.id,
+                async (tx, beginBarrier) => {
+                    await lockAndRevalidatePlatformActor(tx, req);
+                    const locked = await lockPlatformTarget(tx, user.companyId, user.id);
+                    if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+                    if (locked.status === 'APPROVED') return { changed: false, value: locked };
 
+                    await beginBarrier();
+                    const updatedAt = nextAuthorizationUpdatedAt(locked.updatedAt, now);
+                    const changed = await tx.user.updateMany({
+                        where: { id: locked.id, companyId: locked.companyId, updatedAt: locked.updatedAt },
+                        data: { status: 'APPROVED', updatedAt },
+                    });
+                    if (changed.count !== 1) throw new HttpError(409, 'USER_CHANGED', 'User changed; retry');
+                    await revokePlatformTargetSessions(tx, locked.companyId, locked.id, now);
+                    await writeAdminAudit(platformAdminAuditInput(req, locked), tx);
+                    await writeGodUserAudit(tx, req, 'APPROVE_USER', locked, { status: 'APPROVED' });
+                    return {
+                        changed: true,
+                        value: { ...locked, status: 'APPROVED', updatedAt },
+                    };
+                },
+                platformMutationOptions(user.companyId),
+            );
+
+            bestEffortPlatformFanout(user.companyId, user.id, 'god-user-approved');
             logger.info('God approved user', { userId: updated.id, adminId: req.adminUser!.id });
             res.json({ success: true, data: updated });
         } catch (error) {
             logger.error('God approve user error', { error });
-            res.status(500).json({ success: false, error: 'Failed to approve user' });
+            sendPlatformMutationError(res, error, 'Failed to approve user');
         }
     }
 );
@@ -755,21 +963,21 @@ router.get('/facilities',
 
 // PUT /api/admin/god/users/:id — God-level user update (name, role, isActive)
 router.put('/users/:id',
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     body('name').optional().isString().isLength({ min: 2, max: 100 }),
     body('role').optional().isIn(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
     body('isActive').optional().isBoolean(),
     async (req: Request, res: Response) => {
         try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+            if (!validationResult(req).isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed' });
                 return;
             }
 
-            const user = await prisma.user.findUnique({
+            const user = await prisma.user.findFirst({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, role: true, isActive: true, companyId: true }
+                select: PLATFORM_USER_RESPONSE_SELECT,
             });
 
             if (!user) {
@@ -787,29 +995,76 @@ router.put('/users/:id',
                 return;
             }
 
-            const updated = await prisma.user.update({
-                where: { id: req.params.id },
-                data: updateData,
-                select: {
-                    id: true, name: true, email: true, role: true,
-                    status: true, isActive: true, companyId: true,
-                    company: { select: { id: true, name: true } },
-                    rank: { select: { id: true, name: true } }
-                }
-            });
+            const nextRole = updateData.role ?? user.role;
+            const nextActive = updateData.isActive ?? user.isActive;
+            const nextName = updateData.name ?? user.name;
+            const authorizationChanged = nextRole !== user.role || nextActive !== user.isActive;
+            const nameChanged = nextName !== user.name;
 
-            // Audit
-            setImmediate(() => {
-                prisma.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'UPDATE_USER',
-                        description: `Updated user ${updated.name} (${updated.email}): ${JSON.stringify(updateData)}`,
-                        targetCompanyId: updated.companyId,
-                        ipAddress: req.ip || 'unknown'
-                    }
-                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
-            });
+            let updated: any = user;
+            if (authorizationChanged) {
+                const now = new Date();
+                updated = await runUserAuthorizationMutation(
+                    prisma as any,
+                    user.companyId,
+                    user.id,
+                    async (tx, beginBarrier) => {
+                        await lockAndRevalidatePlatformActor(tx, req);
+                        const locked = await lockPlatformTarget(tx, user.companyId, user.id);
+                        if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+                        const lockedRole = updateData.role ?? locked.role;
+                        const lockedActive = updateData.isActive ?? locked.isActive;
+                        const lockedName = updateData.name ?? locked.name;
+                        const lockedAuthorizationChanged = lockedRole !== locked.role || lockedActive !== locked.isActive;
+                        const lockedNameChanged = lockedName !== locked.name;
+                        if (!lockedAuthorizationChanged && !lockedNameChanged) {
+                            return { changed: false, value: locked };
+                        }
+                        if (!lockedAuthorizationChanged) {
+                            throw new HttpError(409, 'USER_CHANGED', 'Authorization state changed; retry');
+                        }
+                        await preserveTenantAdministrator(tx, locked, lockedRole, lockedActive);
+                        await beginBarrier();
+                        const updatedAt = nextAuthorizationUpdatedAt(locked.updatedAt, now);
+                        const changed = await tx.user.updateMany({
+                            where: { id: locked.id, companyId: locked.companyId, updatedAt: locked.updatedAt },
+                            data: { name: lockedName, role: lockedRole, isActive: lockedActive, updatedAt },
+                        });
+                        if (changed.count !== 1) throw new HttpError(409, 'USER_CHANGED', 'User changed; retry');
+                        await revokePlatformTargetSessions(tx, locked.companyId, locked.id, now);
+                        await writeAdminAudit(platformAdminAuditInput(req, locked), tx);
+                        await writeGodUserAudit(tx, req, 'UPDATE_USER', locked,
+                            { name: lockedName, role: lockedRole, isActive: lockedActive });
+                        const value = await tx.user.findFirst({
+                            where: { id: locked.id, companyId: locked.companyId, deletedAt: null },
+                            select: PLATFORM_USER_RESPONSE_SELECT,
+                        });
+                        if (!value) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+                        return { changed: true, value };
+                    },
+                    platformMutationOptions(user.companyId),
+                );
+                bestEffortPlatformFanout(user.companyId, user.id, 'god-user-authorization-updated');
+            } else if (nameChanged) {
+                updated = await prisma.$transaction(async (tx) => {
+                    await lockAndRevalidatePlatformActor(tx, req);
+                    const locked = await lockPlatformTarget(tx, user.companyId, user.id);
+                    if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+                    const changed = await tx.user.updateMany({
+                        where: { id: locked.id, companyId: locked.companyId, updatedAt: locked.updatedAt },
+                        data: { name: nextName, updatedAt: locked.updatedAt },
+                    });
+                    if (changed.count !== 1) throw new HttpError(409, 'USER_CHANGED', 'User changed; retry');
+                    await writeAdminAudit(platformAdminAuditInput(req, locked), tx);
+                    await writeGodUserAudit(tx, req, 'UPDATE_USER', locked, { name: nextName });
+                    const value = await tx.user.findFirst({
+                        where: { id: locked.id, companyId: locked.companyId, deletedAt: null },
+                        select: PLATFORM_USER_RESPONSE_SELECT,
+                    });
+                    if (!value) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+                    return value;
+                });
+            }
 
             logger.info('God updated user', { userId: updated.id, adminId: req.adminUser!.id, changes: updateData });
             res.json({
@@ -828,13 +1083,14 @@ router.put('/users/:id',
             });
         } catch (error) {
             logger.error('God update user error', { error });
-            res.status(500).json({ success: false, error: 'Failed to update user' });
+            sendPlatformMutationError(res, error, 'Failed to update user');
         }
     }
 );
 
 // PUT /api/admin/god/users/:id/deactivate — Soft deactivate user
 router.put('/users/:id/deactivate',
+    requireFreshAdminStepUp(),
     param('id').isUUID(),
     async (req: Request, res: Response) => {
         try {
@@ -844,9 +1100,9 @@ router.put('/users/:id/deactivate',
                 return;
             }
 
-            const user = await prisma.user.findUnique({
+            const user = await prisma.user.findFirst({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, isActive: true, companyId: true }
+                select: { id: true, name: true, email: true, role: true, status: true, isActive: true, companyId: true, updatedAt: true }
             });
 
             if (!user) {
@@ -859,34 +1115,38 @@ router.put('/users/:id/deactivate',
                 return;
             }
 
-            // Deactivation, session revocation and audit evidence commit together.
-            const updated = await prisma.$transaction(async (tx) => {
-                const deactivated = await tx.user.update({
-                    where: { id: req.params.id },
-                    data: { isActive: false },
-                    select: { id: true, name: true, email: true, isActive: true, companyId: true }
-                });
-                await tx.refreshToken.updateMany({
-                    where: { userId: req.params.id, revokedAt: null },
-                    data: { revokedAt: new Date() }
-                });
-                await tx.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'DEACTIVATE_USER',
-                        description: `Deactivated user ${deactivated.name} (${deactivated.email})`,
-                        targetCompanyId: deactivated.companyId,
-                        ipAddress: req.ip || 'unknown'
-                    }
-                });
-                return deactivated;
-            });
+            const now = new Date();
+            const updated = await runUserAuthorizationMutation(
+                prisma as any,
+                user.companyId,
+                user.id,
+                async (tx, beginBarrier) => {
+                    await lockAndRevalidatePlatformActor(tx, req);
+                    const locked = await lockPlatformTarget(tx, user.companyId, user.id);
+                    if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+                    if (!locked.isActive) return { changed: false, value: locked };
+                    await preserveTenantAdministrator(tx, locked, locked.role, false);
+                    await beginBarrier();
+                    const updatedAt = nextAuthorizationUpdatedAt(locked.updatedAt, now);
+                    const changed = await tx.user.updateMany({
+                        where: { id: locked.id, companyId: locked.companyId, updatedAt: locked.updatedAt },
+                        data: { isActive: false, updatedAt },
+                    });
+                    if (changed.count !== 1) throw new HttpError(409, 'USER_CHANGED', 'User changed; retry');
+                    await revokePlatformTargetSessions(tx, locked.companyId, locked.id, now);
+                    await writeAdminAudit(platformAdminAuditInput(req, locked), tx);
+                    await writeGodUserAudit(tx, req, 'DEACTIVATE_USER', locked, { isActive: false });
+                    return { changed: true, value: { ...locked, isActive: false, updatedAt } };
+                },
+                platformMutationOptions(user.companyId),
+            );
 
+            bestEffortPlatformFanout(user.companyId, user.id, 'god-user-deactivated');
             logger.info('God deactivated user', { userId: updated.id, adminId: req.adminUser!.id });
             res.json({ success: true, data: updated });
         } catch (error) {
             logger.error('God deactivate user error', { error });
-            res.status(500).json({ success: false, error: 'Failed to deactivate user' });
+            sendPlatformMutationError(res, error, 'Failed to deactivate user');
         }
     }
 );
