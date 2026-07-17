@@ -829,6 +829,7 @@
         "expired": "A ligação de confirmação expirou antes de ser utilizada.",
         "deadLetter": "O processamento parou após várias tentativas. Verifique o endereço e contacte um administrador antes de tentar novamente.",
         "deferredNeryth": "A tentativa foi temporariamente adiada. A Neryth voltará a tentar automaticamente.",
+        "deferredNerythProcessing": "A Neryth está a tentar novamente a entrega temporariamente adiada.",
         "unavailable": "Não há um estado seguro de entrega disponível."
       }
     },

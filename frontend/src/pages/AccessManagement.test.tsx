@@ -53,6 +53,9 @@ vi.mock('react-i18next', () => ({
             'accessManagement.invitation.queueOutcomeUnknown': 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
             'accessManagement.invitation.requestRejected': 'The invitation request was not accepted. Check the refreshed status before trying again.',
             'accessManagement.invitation.targetIneligible': 'This account is not eligible for an invitation. Check the refreshed account status.',
+            'accessManagement.invitation.explanation.deferred': 'The provider temporarily deferred delivery and may retry it.',
+            'accessManagement.invitation.explanation.deferredNeryth': 'The delivery attempt was temporarily delayed. Neryth will retry automatically.',
+            'accessManagement.invitation.explanation.deferredNerythProcessing': 'Neryth is retrying the temporarily delayed delivery.',
             'roles.TECHNICIAN': 'Technician',
             'roles.VIEWER': 'Viewer',
             'common.retry': 'Retry',
@@ -69,6 +72,7 @@ vi.mock('react-i18next', () => ({
 
 import AccessManagement, { isAccessConflict, isCanonicalIsoTimestamp } from './AccessManagement';
 import en from '../i18n/locales/en.json';
+import tr from '../i18n/locales/tr.json';
 import { useAuthStore, type User } from '../store/authStore';
 import { getSidebarItemsForSector } from '../config/sidebarRegistry';
 import { buildPaletteCommands } from '../lib/paletteCommands';
@@ -180,6 +184,10 @@ describe('Access Management', () => {
             providerRetryNotReported: 'Provider did not report a retry time',
             submittedToMailServer: 'Submitted to mail server',
         });
+        expect(en.accessManagement.invitation.explanation.deferredNerythProcessing)
+            .toBe('Neryth is retrying the temporarily delayed delivery.');
+        expect(tr.accessManagement.invitation.explanation.deferredNerythProcessing)
+            .toBe('Neryth geçici olarak ertelenen teslimatı yeniden deniyor.');
     });
 
     it('renders server-provided role/rank data and only allowed row actions', async () => {
@@ -313,14 +321,18 @@ describe('Access Management', () => {
         expect(invitationRegion).not.toHaveTextContent(/Inbox delivery confirmed|Message read confirmed|Delivered to the inbox/i);
     });
 
-    it('renders provider-owned deferral without inventing a retry time', async () => {
+    it.each([
+        ['PENDING', 'The delivery attempt was temporarily delayed. Neryth will retry automatically.', 'The provider temporarily deferred delivery and may retry it.', 'Next Neryth retry'],
+        ['PROCESSING', 'Neryth is retrying the temporarily delayed delivery.', 'The provider temporarily deferred delivery and may retry it.', 'Next Neryth retry'],
+        ['SENT', 'The provider temporarily deferred delivery and may retry it.', 'Neryth is retrying the temporarily delayed delivery.', 'Provider retry reported'],
+    ] as const)('attributes DEFERRED + %s to the truthful retry owner', async (executionStatus, expectedCopy, forbiddenCopy, ownerLabel) => {
         mockTenantAccessAPI.getAll.mockResolvedValue({
             data: [{
                 ...accessUser,
                 invitation: {
                     ...accessUser.invitation,
                     status: 'DEFERRED',
-                    executionStatus: 'SENT',
+                    executionStatus,
                     nextRetryAt: null,
                 },
             }],
@@ -328,9 +340,16 @@ describe('Access Management', () => {
 
         renderPage('ADMIN');
 
-        expect(await screen.findByText('Provider retry reported')).toBeInTheDocument();
-        expect(screen.getByText('Provider did not report a retry time')).toBeInTheDocument();
-        expect(screen.queryByText('Next Neryth retry')).not.toBeInTheDocument();
+        expect(await screen.findByText(ownerLabel)).toBeInTheDocument();
+        const invitationRegion = screen.getByText(ownerLabel).closest('section');
+        expect(invitationRegion).toHaveTextContent(expectedCopy);
+        expect(invitationRegion).not.toHaveTextContent(forbiddenCopy);
+        if (executionStatus === 'SENT') {
+            expect(invitationRegion).toHaveTextContent('Provider did not report a retry time');
+            expect(invitationRegion).not.toHaveTextContent('Next Neryth retry');
+        } else {
+            expect(invitationRegion).not.toHaveTextContent('Provider retry reported');
+        }
     });
 
     it('renders null and malformed lifecycle timestamps without invalid time elements', async () => {
@@ -569,21 +588,27 @@ describe('Access Management', () => {
         expect(screen.queryByText('Failed')).not.toBeInTheDocument();
     });
 
-    it('uses a neutral fallback for an unknown runtime status and preserves terminal truth over dead letter', async () => {
+    it('renders sanitized schema drift as unavailable without legacy inference or diagnostic leakage', async () => {
         mockTenantAccessAPI.getAll.mockResolvedValue({
             data: [{
                 ...accessUser,
                 invitation: {
                     ...accessUser.invitation,
-                    status: 'FUTURE_PRIVATE_DIAGNOSTIC',
-                    executionStatus: 'SENT',
+                    status: 'UNAVAILABLE',
+                    executionStatus: 'FAILED',
                     resendAllowed: false,
+                    providerPayload: 'secret-provider-payload',
                 },
             }],
         });
         const unknown = renderPage('ADMIN');
         expect(await screen.findByText('Status unavailable')).toBeInTheDocument();
-        expect(screen.queryByText('FUTURE_PRIVATE_DIAGNOSTIC')).not.toBeInTheDocument();
+        expect(screen.getByText('No safe invitation delivery status is available.')).toBeInTheDocument();
+        expect(screen.queryByText(/legacy account/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/secret-provider-payload/i)).not.toBeInTheDocument();
+        const unavailableRegion = screen.getByText('Status unavailable').closest('section');
+        expect(unavailableRegion).not.toHaveTextContent('Resending does not guarantee inbox delivery.');
+        expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
         unknown.unmount();
 
         mockTenantAccessAPI.getAll.mockResolvedValue({

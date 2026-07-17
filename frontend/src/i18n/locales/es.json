@@ -829,6 +829,7 @@
         "expired": "El enlace de confirmación caducó antes de utilizarse.",
         "deadLetter": "El procesamiento se detuvo tras varios intentos. Revise la dirección y contacte con un administrador antes de reintentarlo.",
         "deferredNeryth": "El intento se retrasó temporalmente. Neryth volverá a intentarlo automáticamente.",
+        "deferredNerythProcessing": "Neryth está reintentando la entrega retrasada temporalmente.",
         "unavailable": "No hay un estado seguro de entrega disponible."
       }
     },

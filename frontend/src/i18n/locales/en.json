@@ -881,6 +881,7 @@
         "expired": "The confirmation link expired before it was used.",
         "deadLetter": "Delivery processing stopped after repeated attempts. Review the address and contact an administrator before retrying.",
         "deferredNeryth": "The delivery attempt was temporarily delayed. Neryth will retry automatically.",
+        "deferredNerythProcessing": "Neryth is retrying the temporarily delayed delivery.",
         "unavailable": "No safe invitation delivery status is available."
       }
     },

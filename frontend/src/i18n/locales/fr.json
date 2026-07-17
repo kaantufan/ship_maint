@@ -829,6 +829,7 @@
         "expired": "Le lien de confirmation a expiré avant son utilisation.",
         "deadLetter": "Le traitement a été arrêté après plusieurs tentatives. Vérifiez l’adresse et contactez un administrateur avant de réessayer.",
         "deferredNeryth": "La tentative a été temporairement retardée. Neryth réessaiera automatiquement.",
+        "deferredNerythProcessing": "Neryth réessaie la livraison temporairement retardée.",
         "unavailable": "Aucun état sûr de livraison n’est disponible."
       }
     },

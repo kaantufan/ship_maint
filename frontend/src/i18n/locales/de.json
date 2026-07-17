@@ -829,6 +829,7 @@
         "expired": "Der Bestätigungslink ist vor der Verwendung abgelaufen.",
         "deadLetter": "Die Zustellverarbeitung wurde nach wiederholten Versuchen beendet. Prüfen Sie die Adresse und kontaktieren Sie vor einem neuen Versuch einen Administrator.",
         "deferredNeryth": "Der Zustellversuch wurde vorübergehend verzögert. Neryth versucht es automatisch erneut.",
+        "deferredNerythProcessing": "Neryth versucht die vorübergehend verzögerte Zustellung erneut.",
         "unavailable": "Kein sicherer Einladungszustellstatus ist verfügbar."
       }
     },

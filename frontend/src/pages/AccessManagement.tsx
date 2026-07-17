@@ -130,6 +130,12 @@ const INVITATION_PRESENTATIONS: Record<TenantInvitationDeliveryStatus, Invitatio
         explanationKey: 'accessManagement.invitation.explanation.expired',
         explanation: 'The confirmation link expired before it was used.',
     },
+    UNAVAILABLE: {
+        labelKey: 'accessManagement.invitation.status.unavailable',
+        label: 'Status unavailable',
+        explanationKey: 'accessManagement.invitation.explanation.unavailable',
+        explanation: 'No safe invitation delivery status is available.',
+    },
 };
 
 const RECOVERY_STATUSES = new Set<TenantInvitationDeliveryStatus>([
@@ -208,7 +214,7 @@ function invitationPresentation(invitation: TenantInvitationSummary): Invitation
 }
 
 function invitationTone(invitation: TenantInvitationSummary): string {
-    if (!INVITATION_PRESENTATIONS[invitation.status]) return 'badge-neutral';
+    if (invitation.status === 'UNAVAILABLE' || !INVITATION_PRESENTATIONS[invitation.status]) return 'badge-neutral';
     if (invitation.status === 'CONFIRMED') return 'badge-success';
     if (invitation.status === 'DEFERRED' || invitation.status === 'EXPIRED') return 'badge-warning';
     if (invitation.executionStatus === 'DEAD_LETTER'
@@ -317,7 +323,11 @@ function InvitationDetails({
                     ? t('accessManagement.invitation.explanation.deferredNeryth', {
                         defaultValue: 'The delivery attempt was temporarily delayed. Neryth will retry automatically.',
                     })
-                    : t(presentation.explanationKey, { defaultValue: presentation.explanation })}
+                    : invitation.status === 'DEFERRED' && invitation.executionStatus === 'PROCESSING'
+                        ? t('accessManagement.invitation.explanation.deferredNerythProcessing', {
+                            defaultValue: 'Neryth is retrying the temporarily delayed delivery.',
+                        })
+                        : t(presentation.explanationKey, { defaultValue: presentation.explanation })}
             </p>
             <dl className="mt-2 space-y-1">
                 {timelineRows.map((row) => (

@@ -25,7 +25,8 @@ export type TenantInvitationDeliveryStatus =
     | 'DROPPED'
     | 'COMPLAINED'
     | 'CONFIRMED'
-    | 'EXPIRED';
+    | 'EXPIRED'
+    | 'UNAVAILABLE';
 
 export type TenantInvitationExecutionStatus =
     | 'PENDING'
@@ -90,7 +91,9 @@ export interface TenantAccessMutationResponse {
     data: TenantAccessUser;
 }
 
-const invitationDeliveryStatuses = new Set<TenantInvitationDeliveryStatus>([
+type BackendTenantInvitationDeliveryStatus = Exclude<TenantInvitationDeliveryStatus, 'UNAVAILABLE'>;
+
+const invitationDeliveryStatuses = new Set<BackendTenantInvitationDeliveryStatus>([
     'QUEUED', 'SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED',
     'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED',
 ]);
@@ -99,11 +102,21 @@ const invitationExecutionStatuses = new Set<TenantInvitationExecutionStatus>([
 ]);
 
 function sanitizeInvitationSummary(value: unknown): TenantInvitationSummary | null {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (value === null) return null;
+    const unavailableSummary = (): TenantInvitationSummary => ({
+        status: 'UNAVAILABLE',
+        executionStatus: 'FAILED',
+        lastAttemptAt: null,
+        submittedAt: null,
+        nextRetryAt: null,
+        resendAvailableAt: null,
+        resendAllowed: false,
+    });
+    if (typeof value !== 'object' || Array.isArray(value)) return unavailableSummary();
     const invitation = value as Record<string, unknown>;
-    if (!invitationDeliveryStatuses.has(invitation.status as TenantInvitationDeliveryStatus)
+    if (!invitationDeliveryStatuses.has(invitation.status as BackendTenantInvitationDeliveryStatus)
         || !invitationExecutionStatuses.has(invitation.executionStatus as TenantInvitationExecutionStatus)
-        || typeof invitation.resendAllowed !== 'boolean') return null;
+        || typeof invitation.resendAllowed !== 'boolean') return unavailableSummary();
     return {
         status: invitation.status as TenantInvitationDeliveryStatus,
         executionStatus: invitation.executionStatus as TenantInvitationExecutionStatus,

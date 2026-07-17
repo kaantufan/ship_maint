@@ -154,7 +154,15 @@ describe('tenant access API contract', () => {
 
         const response = await tenantAccessAPI.getAll();
 
-        expect(response.data[0]?.invitation).toBeNull();
+        expect(response.data[0]?.invitation).toEqual({
+            status: 'UNAVAILABLE',
+            executionStatus: 'FAILED',
+            lastAttemptAt: null,
+            submittedAt: null,
+            nextRetryAt: null,
+            resendAvailableAt: null,
+            resendAllowed: false,
+        });
         expect(JSON.stringify(response)).not.toContain('secret');
     });
 });

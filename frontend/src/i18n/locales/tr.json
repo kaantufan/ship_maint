@@ -881,6 +881,7 @@
         "expired": "Onay bağlantısı kullanılmadan önce süresi doldu.",
         "deadLetter": "Teslimat işlemi tekrarlanan denemelerden sonra durdu. Yeniden denemeden önce adresi kontrol edin ve bir yöneticiyle görüşün.",
         "deferredNeryth": "Teslimat denemesi geçici olarak ertelendi. Neryth otomatik olarak yeniden deneyecek.",
+        "deferredNerythProcessing": "Neryth geçici olarak ertelenen teslimatı yeniden deniyor.",
         "unavailable": "Güvenli bir davet teslimat durumu bulunmuyor."
       }
     },
