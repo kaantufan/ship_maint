@@ -23,7 +23,7 @@ import {
     DeviceLimitReachedError,
     RefreshAlreadyRotatedError,
 } from '../services/authService';
-import { sendNewDeviceAlert } from '../services/emailService';
+import { passwordResetTokenDigest, sendNewDeviceAlert } from '../services/emailService';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
@@ -502,8 +502,20 @@ router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (re
         const secret = generateSecret();
         const otpauthUrl = generateURI({ label: adminUser.email, issuer: 'Neryth Admin', secret });
         const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
-        await prisma.$transaction(async (tx) => {
-            await tx.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
+        const transitioned = await prisma.$transaction(async (tx) => {
+            // Exact compare-and-swap protects both enrollment races:
+            // - verify may enable the secret read above while QR generation runs;
+            // - a parallel setup may replace the same pending secret first.
+            // The losing request must never return a secret that was not stored.
+            const update = await tx.adminUser.updateMany({
+                where: {
+                    id: adminId,
+                    totpEnabled: false,
+                    totpSecret: adminUser.totpSecret,
+                },
+                data: { totpSecret: secret, totpEnabled: false },
+            });
+            if (update.count !== 1) return false;
             await writeAdminAudit({
                 actor: {
                     id: req.adminUser!.id,
@@ -522,7 +534,12 @@ router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (re
                 },
                 result: { status: 'committed' },
             }, tx);
+            return true;
         });
+        if (!transitioned) {
+            res.status(409).json({ success: false, error: '2FA state changed; start setup again' });
+            return;
+        }
 
         res.json({ success: true, data: { secret, otpauthUrl, qrDataUrl } });
     } catch (error) {
@@ -1253,40 +1270,31 @@ router.post('/forgot-password',
             // Always respond success to prevent user enumeration
             const successMsg = 'If an account exists with this email, a password reset link has been sent.';
 
-            // Mark the start of the request so we can pad the response to a constant
-            // wall-clock duration regardless of which branch we take. Without this,
-            // an attacker can distinguish "user exists" (DB write + email send,
-            // ~200–800 ms) from "user does not exist" (early return, <50 ms).
+            // Mark the start of the request so every valid request returns in the
+            // same bounded public window, including DB latency above the old floor.
             const startedAt = Date.now();
-            const TARGET_MS = 800;
+            const RESPONSE_WINDOW_MS = 1_000;
+            const WORK_BUDGET_MS = 650;
+            let workBudgetClosed = false;
 
-            // Find user (in tenant context or dev mode)
-            let user;
-            if (req.tenantId) {
-                user = await prisma.user.findUnique({
-                    where: { email_companyId: { email, companyId: req.tenantId } }
-                });
-            } else if (config.nodeEnv === 'development') {
-                user = await prisma.user.findFirst({ where: { email } });
-            }
-
-            const finalize = async () => {
-                const elapsed = Date.now() - startedAt;
-                if (elapsed < TARGET_MS) {
-                    await new Promise(r => setTimeout(r, TARGET_MS - elapsed));
+            const queueReset = async (): Promise<void> => {
+                // Find user (in tenant context or dev mode). The public request
+                // does not wait beyond WORK_BUDGET_MS, so a slow lookup cannot
+                // create an account-existence timing tail above the old 800 ms
+                // floor. A lookup that finishes after the budget is discarded.
+                let user;
+                if (req.tenantId) {
+                    user = await prisma.user.findUnique({
+                        where: { email_companyId: { email, companyId: req.tenantId } }
+                    });
+                } else if (config.nodeEnv === 'development') {
+                    user = await prisma.user.findFirst({ where: { email } });
                 }
-                res.json({ success: true, message: successMsg });
-            };
 
-            if (!user || !user.isActive) {
-                await finalize();
-                return;
-            }
+                if (workBudgetClosed || !user || !user.isActive) return;
 
-            const db = getTenantPrisma(user.companyId);
-            let resetQueued: boolean;
-            try {
-                resetQueued = await db.$transaction(async (tx: any) => {
+                const db = getTenantPrisma(user.companyId);
+                const resetQueued = await db.$transaction(async (tx: any) => {
                     await tx.$queryRaw(Prisma.sql`
                         SELECT "id"
                         FROM "users"
@@ -1344,7 +1352,7 @@ router.post('/forgot-password',
                             title: 'Password reset requested',
                             message: 'Use the secure reset link sent to your email address.',
                             payload: {
-                                resetToken: state.token,
+                                resetTokenDigest: passwordResetTokenDigest(state.token),
                                 resetExpiresAt: state.expiresAt.toISOString(),
                             },
                             status: NotificationOutboxStatus.PENDING,
@@ -1368,24 +1376,40 @@ router.post('/forgot-password',
                         },
                     });
                     return true;
-                });
-            } catch (error) {
+                }, { maxWait: 200, timeout: 600 });
+                if (resetQueued) logger.info('Password reset requested', { userId: user.id });
+            };
+
+            // A fixed public response window hides both fast branches and DB
+            // latency tails. Work that has not started its transaction by the
+            // budget is abandoned; a transaction already in flight has its own
+            // bounded Prisma timeout and may commit its durable delivery intent.
+            const work = queueReset().catch((error) => {
                 // Preserve the indistinguishable public response. An audit or
                 // token-write failure commits neither state nor email side effect.
-                logger.error('Password reset request state was not committed', { error, userId: user.id });
-                await finalize();
-                return;
-            }
-            if (!resetQueued) {
-                await finalize();
-                return;
-            }
-
-            logger.info('Password reset requested', { userId: user.id });
-            await finalize();
+                logger.error('Password reset request state was not committed', { error });
+            });
+            let budgetTimer: ReturnType<typeof setTimeout>;
+            const budget = new Promise<'budget-exhausted'>((resolve) => {
+                budgetTimer = setTimeout(() => {
+                    workBudgetClosed = true;
+                    resolve('budget-exhausted');
+                }, WORK_BUDGET_MS);
+            });
+            const outcome = await Promise.race([work.then(() => 'completed' as const), budget]);
+            if (outcome === 'completed') clearTimeout(budgetTimer!);
+            const remaining = RESPONSE_WINDOW_MS - (Date.now() - startedAt);
+            if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+            workBudgetClosed = true;
+            res.json({ success: true, message: successMsg });
         } catch (error) {
+            // Validation errors are handled above. Operational failures are
+            // intentionally indistinguishable from a missing account.
             logger.error('Forgot password error', { error });
-            res.status(500).json({ success: false, error: 'Failed to process request' });
+            res.json({
+                success: true,
+                message: 'If an account exists with this email, a password reset link has been sent.',
+            });
         }
     }
 );

@@ -1,16 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
 
-const { sendMailMock, sendPasswordResetEmailMock, sseMock, companyFindManyMock, getTenantPrismaMock } = vi.hoisted(() => ({
+const { sendMailMock, sendPasswordResetEmailMock, sseMock, companyFindManyMock, getTenantPrismaMock, tokenDigest } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue(true),
   sendPasswordResetEmailMock: vi.fn().mockResolvedValue(true),
   sseMock: vi.fn(),
   companyFindManyMock: vi.fn().mockResolvedValue([]),
   getTenantPrismaMock: vi.fn(),
+  tokenDigest: (token: string) =>
+    token.charCodeAt(0).toString(16).padStart(2, '0').repeat(32),
 }));
 
 vi.mock('../config/email', () => ({ sendMail: sendMailMock }));
-vi.mock('./emailService', () => ({ sendPasswordResetEmail: sendPasswordResetEmailMock }));
+vi.mock('./emailService', () => ({
+  sendPasswordResetEmail: sendPasswordResetEmailMock,
+  passwordResetTokenDigest: tokenDigest,
+}));
 vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../config/database', () => ({ prisma: { company: { findMany: companyFindManyMock } } }));
@@ -80,13 +85,15 @@ describe('notification outbox processor', () => {
   it('delivers a current password-reset credential from the durable outbox', async () => {
     const token = 'a'.repeat(64);
     const expiresAt = new Date(Date.now() + 60_000);
-    const tenant = db();
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue({ passwordResetToken: token, passwordResetExpires: expiresAt }) },
+    });
 
     const result = await processNotificationOutboxRow(tenant, row({
       eventType: 'PASSWORD_RESET',
       channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/reset-password',
-      payload: { resetToken: token, resetExpiresAt: expiresAt.toISOString() },
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
     }));
 
     expect(result).toBe('sent');
@@ -94,9 +101,8 @@ describe('notification outbox processor', () => {
       where: expect.objectContaining({
         id: 'user-1',
         companyId: 'company-1',
-        passwordResetToken: token,
-        passwordResetExpires: expiresAt,
       }),
+      select: { passwordResetToken: true, passwordResetExpires: true },
     }));
     expect(sendPasswordResetEmailMock).toHaveBeenCalledWith(
       'requester@example.test',
@@ -105,6 +111,7 @@ describe('notification outbox processor', () => {
     );
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.status)
       .toBe(NotificationOutboxStatus.SENT);
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.payload).toEqual({});
   });
 
   it('dead-letters a superseded password-reset generation without sending it', async () => {
@@ -115,13 +122,14 @@ describe('notification outbox processor', () => {
       eventType: 'PASSWORD_RESET',
       channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/reset-password',
-      payload: { resetToken: token, resetExpiresAt: new Date(Date.now() + 60_000).toISOString() },
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: new Date(Date.now() + 60_000).toISOString() },
     }));
 
     expect(result).toBe('dead');
     expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError)
       .toBe('PASSWORD_RESET_CREDENTIAL_SUPERSEDED');
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.payload).toEqual({});
   });
 
   it('awaits the bounded transport and never revokes a token before a late success', async () => {
@@ -130,12 +138,15 @@ describe('notification outbox processor', () => {
     sendPasswordResetEmailMock.mockReturnValueOnce(new Promise((resolve) => {
       finishDelivery = resolve;
     }));
-    const tenant = db();
+    const expiresAt = new Date(Date.now() + 60_000);
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue({ passwordResetToken: token, passwordResetExpires: expiresAt }) },
+    });
     const processing = processNotificationOutboxRow(tenant, row({
       eventType: 'PASSWORD_RESET',
       channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/reset-password',
-      payload: { resetToken: token, resetExpiresAt: new Date(Date.now() + 60_000).toISOString() },
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
     }));
     await vi.waitFor(() => expect(sendPasswordResetEmailMock).toHaveBeenCalledOnce());
 
@@ -153,13 +164,16 @@ describe('notification outbox processor', () => {
   it('retries password-reset provider failure without logging or clearing the credential', async () => {
     const token = 'd'.repeat(64);
     sendPasswordResetEmailMock.mockResolvedValueOnce(false);
-    const tenant = db();
+    const expiresAt = new Date(Date.now() + 60_000);
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue({ passwordResetToken: token, passwordResetExpires: expiresAt }) },
+    });
 
     const result = await processNotificationOutboxRow(tenant, row({
       eventType: 'PASSWORD_RESET',
       channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/reset-password',
-      payload: { resetToken: token, resetExpiresAt: new Date(Date.now() + 60_000).toISOString() },
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
     }));
 
     expect(result).toBe('retry');
@@ -167,6 +181,64 @@ describe('notification outbox processor', () => {
     const persistedFailure = JSON.stringify(tenant.notificationOutbox.updateMany.mock.calls);
     expect(persistedFailure).toContain('PASSWORD_RESET_EMAIL_PROVIDER_FAILED');
     expect(persistedFailure).not.toContain(token);
+  });
+
+  it('fails closed when the credential is superseded while SMTP is in flight', async () => {
+    const token = 'e'.repeat(64);
+    const replacement = 'f'.repeat(64);
+    const expiresAt = new Date(Date.now() + 60_000);
+    const replacementExpiresAt = new Date(Date.now() + 120_000);
+    const findFirst = vi.fn()
+      .mockResolvedValueOnce({ passwordResetToken: token, passwordResetExpires: expiresAt })
+      .mockResolvedValueOnce({ passwordResetToken: token, passwordResetExpires: expiresAt })
+      .mockResolvedValueOnce({ passwordResetToken: replacement, passwordResetExpires: replacementExpiresAt });
+    const tenant = db({ user: { findFirst } });
+
+    const result = await processNotificationOutboxRow(tenant, row({
+      eventType: 'PASSWORD_RESET',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/reset-password',
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
+    }));
+
+    expect(result).toBe('dead');
+    expect(sendPasswordResetEmailMock).toHaveBeenCalledWith('requester@example.test', token, 'Requester');
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      lastError: 'PASSWORD_RESET_CREDENTIAL_SUPERSEDED_DURING_DELIVERY',
+      payload: {},
+    });
+  });
+
+  it('documents the honest at-least-once boundary after an SMTP-success crash', async () => {
+    const token = '9'.repeat(64);
+    const expiresAt = new Date(Date.now() + 60_000);
+    let failSentCommit = true;
+    const updateMany = vi.fn(async ({ data }: any) => {
+      if (data.status === NotificationOutboxStatus.SENT && failSentCommit) {
+        failSentCommit = false;
+        throw new Error('simulated post-SMTP process crash');
+      }
+      return { count: 1 };
+    });
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue({ passwordResetToken: token, passwordResetExpires: expiresAt }) },
+      notificationOutbox: { updateMany, findMany: vi.fn() },
+    });
+    const resetRow = row({
+      eventType: 'PASSWORD_RESET',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/reset-password',
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
+    });
+
+    await expect(processNotificationOutboxRow(tenant, resetRow)).resolves.toBe('retry');
+    await expect(processNotificationOutboxRow(tenant, { ...resetRow, attemptCount: 2 })).resolves.toBe('sent');
+
+    expect(sendPasswordResetEmailMock).toHaveBeenCalledTimes(2);
+    expect(sendPasswordResetEmailMock).toHaveBeenNthCalledWith(1, 'requester@example.test', token, 'Requester');
+    expect(sendPasswordResetEmailMock).toHaveBeenNthCalledWith(2, 'requester@example.test', token, 'Requester');
+    expect((tenant as any).user.updateMany).toBeUndefined();
   });
 
   it('retries provider failure with bounded backoff and dead-letters at the limit', async () => {

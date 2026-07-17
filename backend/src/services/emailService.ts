@@ -1,8 +1,25 @@
+import crypto from 'node:crypto';
 import { sendMail } from '../config/email';
 import { escapeHtml as e } from '../utils/htmlEscape';
 
 const APP_NAME = process.env.APP_NAME || 'Neryth';
 const APP_URL = process.env.APP_URL || 'http://localhost:5173';
+
+const PASSWORD_RESET_DIGEST_DOMAIN = 'neryth:password-reset-outbox:v1';
+
+/**
+ * Produces a non-reversible delivery-generation identifier for a 256-bit
+ * password-reset token. The outbox persists this digest, never the bearer
+ * credential itself; the worker reads the credential from the user record.
+ */
+export function passwordResetTokenDigest(resetToken: string): string {
+    return crypto
+        .createHash('sha256')
+        .update(PASSWORD_RESET_DIGEST_DOMAIN)
+        .update('\0')
+        .update(resetToken, 'utf8')
+        .digest('hex');
+}
 
 // ============================================
 // Shared HTML wrapper
