@@ -59,6 +59,53 @@ const router = Router();
 const DUMMY_BCRYPT_HASH =
     '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
 
+const PASSWORD_RESET_EMAIL_TIMEOUT_MS = 10_000;
+
+async function deliverPasswordResetEmailWithCompensation(input: {
+    db: ReturnType<typeof getTenantPrisma>;
+    user: { id: string; email: string; name: string };
+    token: string;
+    expiresAt: Date;
+}): Promise<void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let delivered = false;
+
+    try {
+        const deliveryAttempt = Promise.resolve().then(() =>
+            sendPasswordResetEmail(input.user.email, input.token, input.user.name)
+        );
+        const deliveryTimeout = new Promise<boolean>((resolve) => {
+            timeout = setTimeout(() => resolve(false), PASSWORD_RESET_EMAIL_TIMEOUT_MS);
+            timeout.unref?.();
+        });
+        delivered = await Promise.race([deliveryAttempt, deliveryTimeout]);
+    } catch (error) {
+        logger.warn('Failed to send password reset email', { error, userId: input.user.id });
+    } finally {
+        if (timeout) clearTimeout(timeout);
+    }
+
+    if (delivered) return;
+
+    try {
+        // A later reset request may already have rotated the credential. Revoke
+        // only the exact undelivered credential created by this request.
+        await input.db.user.updateMany({
+            where: {
+                id: input.user.id,
+                passwordResetToken: input.token,
+                passwordResetExpires: input.expiresAt,
+            },
+            data: { passwordResetToken: null, passwordResetExpires: null },
+        });
+    } catch (error) {
+        logger.error('Failed to revoke an undelivered password reset token', {
+            error,
+            userId: input.user.id,
+        });
+    }
+}
+
 // ============================================
 // LOGIN (tenant-scoped) — supports email or username
 // ============================================
@@ -539,14 +586,26 @@ router.post('/admin/2fa/verify',
             const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
             if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
 
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: true } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
+            await prisma.$transaction(async (tx) => {
+                await tx.adminUser.update({ where: { id: adminId }, data: { totpEnabled: true } });
+                await writeAdminAudit({
+                    actor: {
+                        id: req.adminUser!.id,
+                        email: req.adminUser!.email,
+                        role: req.adminUser!.role,
+                        authLevel: req.adminAuthLevel,
+                        ipAddress: req.ip,
+                    },
+                    sessionId: req.adminSessionId,
+                    requestId: req.requestId,
                     action: 'ADMIN_2FA_ENABLED',
-                    description: `Admin enabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
+                    target: {
+                        userId: adminId,
+                        description: 'Platform admin enabled TOTP authentication',
+                        metadata: { factorType: 'TOTP' },
+                    },
+                    result: { status: 'committed' },
+                }, tx);
             });
             res.json({ success: true, message: '2FA enabled' });
         } catch (error) {
@@ -582,14 +641,26 @@ router.post('/admin/2fa/disable',
             const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
             if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
 
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: false, totpSecret: null } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
+            await prisma.$transaction(async (tx) => {
+                await tx.adminUser.update({ where: { id: adminId }, data: { totpEnabled: false, totpSecret: null } });
+                await writeAdminAudit({
+                    actor: {
+                        id: req.adminUser!.id,
+                        email: req.adminUser!.email,
+                        role: req.adminUser!.role,
+                        authLevel: req.adminAuthLevel,
+                        ipAddress: req.ip,
+                    },
+                    sessionId: req.adminSessionId,
+                    requestId: req.requestId,
                     action: 'ADMIN_2FA_DISABLED',
-                    description: `Admin disabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
+                    target: {
+                        userId: adminId,
+                        description: 'Platform admin disabled TOTP authentication',
+                        metadata: { factorType: 'TOTP' },
+                    },
+                    result: { status: 'committed' },
+                }, tx);
             });
             res.json({ success: true, message: '2FA disabled' });
         } catch (error) {
@@ -1227,7 +1298,7 @@ router.post('/forgot-password',
             }
 
             const db = getTenantPrisma(user.companyId);
-            let resetState: { token: string; expiresAt: Date; issued: boolean } | null;
+            let resetState: { token: string; expiresAt: Date } | null;
             try {
                 resetState = await db.$transaction(async (tx: any) => {
                     await tx.$queryRaw(Prisma.sql`
@@ -1249,35 +1320,25 @@ router.post('/forgot-password',
                     });
                     if (!current || !current.isActive || current.deletedAt) return null;
 
-                    let state: { token: string; expiresAt: Date; issued: boolean } | null = null;
-                    if (
-                        current.passwordResetToken
-                        && current.passwordResetExpires
-                        && current.passwordResetExpires > new Date()
-                    ) {
-                        state = {
-                            token: current.passwordResetToken,
-                            expiresAt: current.passwordResetExpires,
-                            issued: false,
-                        };
-                    } else {
-                        const token = crypto.randomBytes(32).toString('hex');
-                        const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-                        const resetWrite = await tx.user.updateMany({
-                            where: {
-                                id: user.id,
-                                updatedAt: current.updatedAt,
-                                passwordResetToken: current.passwordResetToken,
-                            },
-                            data: {
-                                passwordResetToken: token,
-                                passwordResetExpires: expiresAt,
-                                // Reset-request metadata is not authorization state.
-                                updatedAt: current.updatedAt,
-                            },
-                        });
-                        if (resetWrite.count === 1) state = { token, expiresAt, issued: true };
-                    }
+                    // Every request gets a fresh credential. Reusing an existing
+                    // token lets an older failed delivery revoke a credential that
+                    // a newer request still expects to be valid.
+                    const token = crypto.randomBytes(32).toString('hex');
+                    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+                    const resetWrite = await tx.user.updateMany({
+                        where: {
+                            id: user.id,
+                            updatedAt: current.updatedAt,
+                            passwordResetToken: current.passwordResetToken,
+                        },
+                        data: {
+                            passwordResetToken: token,
+                            passwordResetExpires: expiresAt,
+                            // Reset-request metadata is not authorization state.
+                            updatedAt: current.updatedAt,
+                        },
+                    });
+                    const state = resetWrite.count === 1 ? { token, expiresAt } : null;
                     if (!state) return null;
 
                     await tx.activityLog.create({
@@ -1293,7 +1354,7 @@ router.post('/forgot-password',
                             category: 'USER_SESSION',
                             requestId: req.requestId,
                             outcome: 'SUCCESS',
-                            metadata: { securityEvent: true, credentialReused: !state.issued },
+                            metadata: { securityEvent: true, tokenRotated: true },
                         },
                     });
                     return state;
@@ -1310,29 +1371,17 @@ router.post('/forgot-password',
                 return;
             }
 
-            // Ordering is explicit: token + audit commit first, then the email.
-            // If delivery fails for a newly issued token, revoke that exact
-            // undelivered token with a conditional compensating write.
-            let delivered = false;
-            try {
-                delivered = await sendPasswordResetEmail(user.email, resetState.token, user.name);
-            } catch (error) {
-                logger.warn('Failed to send password reset email', { error });
-            }
-            if (!delivered && resetState.issued) {
-                try {
-                    await db.user.updateMany({
-                        where: {
-                            id: user.id,
-                            passwordResetToken: resetState.token,
-                            passwordResetExpires: resetState.expiresAt,
-                        },
-                        data: { passwordResetToken: null, passwordResetExpires: null },
-                    });
-                } catch (error) {
-                    logger.error('Failed to revoke an undelivered password reset token', { error, userId: user.id });
-                }
-            }
+            // Token + audit commit before delivery. SMTP is deliberately detached
+            // from the fixed public response window; the bounded task owns exact-
+            // credential compensation and catches every failure internally.
+            void deliverPasswordResetEmailWithCompensation({
+                db,
+                user,
+                token: resetState.token,
+                expiresAt: resetState.expiresAt,
+            }).catch((error) => {
+                logger.error('Password reset delivery task failed unexpectedly', { error, userId: user.id });
+            });
 
             logger.info('Password reset requested', { userId: user.id });
             await finalize();

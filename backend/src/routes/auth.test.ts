@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Request, Response } from 'express';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
+import { generateSecret, generateSync } from 'otplib';
 
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
@@ -135,7 +136,9 @@ vi.mock('../config', () => ({
         cookieDomain: ''}}));
 
 vi.mock('../config/logger', () => ({
-    default: mockLogger}));
+    default: mockLogger,
+    redactFreeForm: vi.fn((value: string) => value),
+}));
 
 vi.mock('bcryptjs', () => ({
     default: mockBcrypt}));
@@ -293,6 +296,16 @@ function buildRes(): any {
     return res;
 }
 
+function createDeferred<T>() {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((promiseResolve, promiseReject) => {
+        resolve = promiseResolve;
+        reject = promiseReject;
+    });
+    return { promise, resolve, reject };
+}
+
 // ============================================
 // Shared test data
 // ============================================
@@ -373,6 +386,10 @@ function buildMockLoginSession(overrides: Record<string, any> = {}) {
 // TESTS
 // ============================================
 describe('Auth Routes', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
         // Restore default mock return values after clearAllMocks
@@ -469,6 +486,163 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.data).toBeUndefined();
+        });
+    });
+
+    describe('POST /admin/2fa state audit boundary', () => {
+        const adminId = '11111111-1111-4111-8111-111111111111';
+
+        function buildAdminRequest(totpCode: string) {
+            return createMockReq({
+                method: 'POST',
+                body: { totpCode },
+                adminUser: {
+                    id: adminId,
+                    email: 'admin@example.com',
+                    role: 'PLATFORM_ADMIN',
+                } as any,
+                adminSessionId: 'admin-session-1',
+                adminAuthLevel: 'PASSWORD_WEBAUTHN',
+                requestId: 'request-1',
+            });
+        }
+
+        it('commits 2FA enablement and a sanitized audit in one transaction', async () => {
+            const secret = generateSecret();
+            const totpCode = generateSync({ secret, strategy: 'totp' });
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: adminId,
+                email: 'admin@example.com',
+                totpSecret: secret,
+                totpEnabled: false,
+            });
+            const res = buildRes();
+
+            await getHandler('post', '/admin/2fa/verify')(buildAdminRequest(totpCode), res);
+
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith({
+                where: { id: adminId },
+                data: { totpEnabled: true },
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    adminUserId: adminId,
+                    action: 'ADMIN_2FA_ENABLED',
+                    targetUserId: adminId,
+                    requestId: 'request-1',
+                    sessionId: 'admin-session-1',
+                }),
+            }));
+            const auditPayload = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0]);
+            expect(auditPayload).not.toContain(totpCode);
+            expect(auditPayload).not.toContain(secret);
+            expect(res.statusCode).toBe(200);
+        });
+
+        it('rolls back 2FA enablement when audit persistence fails', async () => {
+            const secret = generateSecret();
+            const totpCode = generateSync({ secret, strategy: 'totp' });
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: adminId,
+                email: 'admin@example.com',
+                totpSecret: secret,
+                totpEnabled: false,
+            });
+            let committedState: Record<string, unknown> | undefined;
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: (tx: any) => unknown) => {
+                let pendingState: Record<string, unknown> | undefined;
+                const tx = {
+                    adminUser: {
+                        update: vi.fn(async ({ data }: any) => {
+                            pendingState = data;
+                            return {};
+                        }),
+                    },
+                    adminAuditLog: {
+                        create: vi.fn().mockRejectedValue(new Error('audit unavailable')),
+                    },
+                };
+                const result = await callback(tx);
+                committedState = pendingState;
+                return result;
+            });
+            const res = buildRes();
+
+            await getHandler('post', '/admin/2fa/verify')(buildAdminRequest(totpCode), res);
+
+            expect(committedState).toBeUndefined();
+            expect(res.statusCode).toBe(500);
+            expect(res.body.success).toBe(false);
+        });
+
+        it('commits 2FA disablement and a sanitized audit in one transaction', async () => {
+            const secret = generateSecret();
+            const totpCode = generateSync({ secret, strategy: 'totp' });
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: adminId,
+                email: 'admin@example.com',
+                totpSecret: secret,
+                totpEnabled: true,
+            });
+            const res = buildRes();
+
+            await getHandler('post', '/admin/2fa/disable')(buildAdminRequest(totpCode), res);
+
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith({
+                where: { id: adminId },
+                data: { totpEnabled: false, totpSecret: null },
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    adminUserId: adminId,
+                    action: 'ADMIN_2FA_DISABLED',
+                    targetUserId: adminId,
+                    requestId: 'request-1',
+                    sessionId: 'admin-session-1',
+                }),
+            }));
+            const auditPayload = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0]);
+            expect(auditPayload).not.toContain(totpCode);
+            expect(auditPayload).not.toContain(secret);
+            expect(res.statusCode).toBe(200);
+        });
+
+        it('rolls back 2FA disablement when audit persistence fails', async () => {
+            const secret = generateSecret();
+            const totpCode = generateSync({ secret, strategy: 'totp' });
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: adminId,
+                email: 'admin@example.com',
+                totpSecret: secret,
+                totpEnabled: true,
+            });
+            let committedState: Record<string, unknown> | undefined;
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: (tx: any) => unknown) => {
+                let pendingState: Record<string, unknown> | undefined;
+                const tx = {
+                    adminUser: {
+                        update: vi.fn(async ({ data }: any) => {
+                            pendingState = data;
+                            return {};
+                        }),
+                    },
+                    adminAuditLog: {
+                        create: vi.fn().mockRejectedValue(new Error('audit unavailable')),
+                    },
+                };
+                const result = await callback(tx);
+                committedState = pendingState;
+                return result;
+            });
+            const res = buildRes();
+
+            await getHandler('post', '/admin/2fa/disable')(buildAdminRequest(totpCode), res);
+
+            expect(committedState).toBeUndefined();
+            expect(res.statusCode).toBe(500);
+            expect(res.body.success).toBe(false);
         });
     });
 
@@ -2303,6 +2477,128 @@ describe('Auth Routes', () => {
                 }),
             }));
             expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('passwordResetToken');
+        });
+
+        it('returns the fixed generic response at 800ms without awaiting slow SMTP', async () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-07-17T12:00:00.000Z'));
+            const delivery = createDeferred<boolean>();
+            const existingUser = {
+                id: 'user-slow-email',
+                email: 'slow@example.com',
+                name: 'Slow Email',
+                isActive: true,
+                companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+                passwordResetToken: null,
+                passwordResetExpires: null,
+                deletedAt: null,
+            };
+            mockPrisma.user.findFirst.mockResolvedValue(existingUser);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+            mockEmailService.sendPasswordResetEmail.mockReturnValueOnce(delivery.promise);
+            const validRes = buildRes();
+
+            const validRequest = handler(createMockReq({
+                method: 'POST',
+                body: { email: existingUser.email },
+            }), validRes);
+            await vi.advanceTimersByTimeAsync(799);
+            expect(validRes.body).toBeNull();
+            await vi.advanceTimersByTimeAsync(1);
+            await validRequest;
+
+            expect(validRes.body).toEqual(expect.objectContaining({ success: true }));
+            expect(mockEmailService.sendPasswordResetEmail).toHaveBeenCalledOnce();
+
+            delivery.resolve(true);
+            await vi.advanceTimersByTimeAsync(0);
+
+            vi.setSystemTime(new Date('2026-07-17T13:00:00.000Z'));
+            mockPrisma.user.findFirst.mockResolvedValue(null);
+            const missingRes = buildRes();
+            const missingRequest = handler(createMockReq({
+                method: 'POST',
+                body: { email: 'missing@example.com' },
+            }), missingRes);
+            await vi.advanceTimersByTimeAsync(799);
+            expect(missingRes.body).toBeNull();
+            await vi.advanceTimersByTimeAsync(1);
+            await missingRequest;
+
+            expect(missingRes.body).toEqual(validRes.body);
+        });
+
+        it('always rotates a reused token and old delivery compensation cannot clear the newer token', async () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-07-17T14:00:00.000Z'));
+            const firstDelivery = createDeferred<boolean>();
+            const existingUser = {
+                id: 'user-overlap',
+                email: 'overlap@example.com',
+                name: 'Overlap User',
+                isActive: true,
+                companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+            };
+            const reusedToken = 'still-valid-token-from-an-earlier-request';
+            const reusedExpiry = new Date('2026-07-17T15:00:00.000Z');
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(existingUser)
+                .mockResolvedValueOnce({
+                    ...existingUser,
+                    deletedAt: null,
+                    passwordResetToken: reusedToken,
+                    passwordResetExpires: reusedExpiry,
+                });
+            mockPrisma.user.updateMany
+                .mockResolvedValueOnce({ count: 1 })
+                .mockResolvedValueOnce({ count: 1 })
+                .mockResolvedValueOnce({ count: 0 });
+            mockEmailService.sendPasswordResetEmail
+                .mockReturnValueOnce(firstDelivery.promise)
+                .mockResolvedValueOnce(true);
+
+            const firstRequest = handler(createMockReq({
+                method: 'POST',
+                body: { email: existingUser.email },
+            }), buildRes());
+            await vi.advanceTimersByTimeAsync(800);
+            await firstRequest;
+            const firstWrite = mockPrisma.user.updateMany.mock.calls[0][0];
+            const firstToken = firstWrite.data.passwordResetToken;
+            expect(firstWrite.where.passwordResetToken).toBe(reusedToken);
+            expect(firstToken).not.toBe(reusedToken);
+
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(existingUser)
+                .mockResolvedValueOnce({
+                    ...existingUser,
+                    deletedAt: null,
+                    passwordResetToken: firstToken,
+                    passwordResetExpires: firstWrite.data.passwordResetExpires,
+                });
+            const secondRequest = handler(createMockReq({
+                method: 'POST',
+                body: { email: existingUser.email },
+            }), buildRes());
+            await vi.advanceTimersByTimeAsync(800);
+            await secondRequest;
+            const secondWrite = mockPrisma.user.updateMany.mock.calls[1][0];
+            const secondToken = secondWrite.data.passwordResetToken;
+            expect(secondWrite.where.passwordResetToken).toBe(firstToken);
+            expect(secondToken).not.toBe(firstToken);
+
+            firstDelivery.resolve(false);
+            await vi.advanceTimersByTimeAsync(0);
+
+            const compensation = mockPrisma.user.updateMany.mock.calls[2][0];
+            expect(compensation.where).toEqual({
+                id: existingUser.id,
+                passwordResetToken: firstToken,
+                passwordResetExpires: firstWrite.data.passwordResetExpires,
+            });
+            expect(compensation.where.passwordResetToken).not.toBe(secondToken);
         });
 
         it('keeps the enumeration-safe response and sends no email when reset-request audit fails', async () => {
