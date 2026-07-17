@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
+import { HttpError } from '../utils/errors';
 
 const mocks = vi.hoisted(() => ({
     getTenantPrisma: vi.fn(),
@@ -124,6 +125,126 @@ function seedLockedActor(db: any, actor = currentActor()) {
         .mockResolvedValueOnce({ rankId: actor.rankId })
         .mockResolvedValueOnce(actor);
 }
+
+type RankMutationCase = {
+    label: string;
+    method: 'post' | 'put' | 'delete';
+    path: '/' | '/:id';
+    operation: 'create' | 'update' | 'delete';
+};
+
+const rankMutationCases: RankMutationCase[] = [
+    { label: 'create', method: 'post', path: '/', operation: 'create' },
+    { label: 'update', method: 'put', path: '/:id', operation: 'update' },
+    { label: 'delete', method: 'delete', path: '/:id', operation: 'delete' },
+];
+
+function rejectRankMutation(
+    db: ReturnType<typeof createDb>,
+    operation: RankMutationCase['operation'],
+    error: unknown,
+): void {
+    if (operation === 'update') {
+        mocks.runUsersAuthorizationMutation.mockRejectedValueOnce(error);
+        return;
+    }
+    db.$transaction.mockRejectedValueOnce(error);
+}
+
+describe('rank mutation error containment', () => {
+    let db: ReturnType<typeof createDb>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        db = createDb();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        installBatchBarrierMock();
+    });
+
+    it.each(rankMutationCases)(
+        'preserves a genuine typed HttpError for $label',
+        async ({ method, path, operation }) => {
+            rejectRankMutation(
+                db,
+                operation,
+                new HttpError(503, 'AUTHORIZATION_BARRIER_PREPARATION_FAILED', 'Retry safely'),
+            );
+            const req = createMockReq({
+                user: currentActor(),
+                params: { id: 'rank-target' },
+                body: { name: 'Rank', level: 6 },
+            });
+            const res = createMockRes();
+
+            await getHandler(method, path)(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+                    message: 'Retry safely',
+                },
+            });
+        },
+    );
+
+    it.each(rankMutationCases)(
+        'contains a duck-typed hostile error for $label',
+        async ({ method, path, operation }) => {
+            rejectRankMutation(db, operation, {
+                statusCode: 503,
+                code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+                message: 'database-secret-should-not-leak',
+            });
+            const req = createMockReq({
+                user: currentActor(),
+                params: { id: 'rank-target' },
+                body: { name: 'Rank', level: 6 },
+            });
+            const res = createMockRes();
+
+            await getHandler(method, path)(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'RANK_OPERATION_FAILED',
+                    message: `Failed to ${operation} rank`,
+                },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('database-secret-should-not-leak');
+            expect(JSON.stringify(res.body)).not.toContain('AUTHORIZATION_BARRIER_PREPARATION_FAILED');
+        },
+    );
+
+    it.each([200, 503.5, 600])(
+        'contains a genuine HttpError with invalid status %s',
+        async (statusCode) => {
+            rejectRankMutation(
+                db,
+                'update',
+                new HttpError(statusCode, 'INVALID_STATUS', 'invalid-status-secret'),
+            );
+            const req = createMockReq({
+                user: currentActor(),
+                params: { id: 'rank-target' },
+                body: { level: 6 },
+            });
+            const res = createMockRes();
+
+            await getHandler('put', '/:id')(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'RANK_OPERATION_FAILED',
+                    message: 'Failed to update rank',
+                },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('invalid-status-secret');
+        },
+    );
+});
 
 describe('rank role and capability matrix', () => {
     let db: ReturnType<typeof createDb>;
@@ -556,9 +677,10 @@ describe('rank mutation authorization locking', () => {
         db.rank.findFirst.mockResolvedValue(target);
         db.user.findMany.mockResolvedValue([{ id: 'user-a' }]);
         seedLockedActor(db);
-        mocks.beginBarriers.mockRejectedValueOnce(Object.assign(
-            new Error('The access change could not be safely started'),
-            { statusCode: 503, code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED' },
+        mocks.beginBarriers.mockRejectedValueOnce(new HttpError(
+            503,
+            'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+            'The access change could not be safely started',
         ));
         const req = createMockReq({
             user: currentActor(),

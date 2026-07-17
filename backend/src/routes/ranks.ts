@@ -256,25 +256,45 @@ async function propagateRankAuthorizationChange(
     }
 }
 
-function sendRankUpdateError(res: Response, error: any): void {
-    if (error?.statusCode) {
+type RankOperation = 'create' | 'update' | 'delete';
+
+const RANK_OPERATION_FAILURE_MESSAGES: Record<RankOperation, string> = {
+    create: 'Failed to create rank',
+    update: 'Failed to update rank',
+    delete: 'Failed to delete rank',
+};
+
+function isSafeRankHttpError(error: unknown): error is HttpError {
+    return error instanceof HttpError
+        && Number.isInteger(error.statusCode)
+        && error.statusCode >= 400
+        && error.statusCode <= 599;
+}
+
+function sendRankOperationError(
+    res: Response,
+    error: unknown,
+    operation: RankOperation,
+): void {
+    if (isSafeRankHttpError(error)) {
         res.status(error.statusCode).json({
             error: {
-                code: error.code ?? 'RANK_MUTATION_REJECTED',
+                code: error.code,
                 message: error.message,
             },
         });
         return;
     }
-    if (error?.code === 'P2002') {
-        res.status(400).json({
-            error: { code: 'RANK_NAME_EXISTS', message: 'Rank name already exists' },
-        });
-        return;
-    }
     res.status(500).json({
-        error: { code: 'RANK_UPDATE_FAILED', message: 'Failed to update rank' },
+        error: {
+            code: 'RANK_OPERATION_FAILED',
+            message: RANK_OPERATION_FAILURE_MESSAGES[operation],
+        },
     });
+}
+
+function sendRankUpdateError(res: Response, error: unknown): void {
+    sendRankOperationError(res, error, 'update');
 }
 
 function validateRankCascadeForActor(
@@ -377,16 +397,8 @@ router.post('/', authenticate, canManageRanksMiddleware, validateRankCreate,
                 });
             });
             res.status(201).json({ success: true, data: rank });
-        } catch (error: any) {
-            if (error.statusCode) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
-                return;
-            }
-            if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Rank name already exists' });
-                return;
-            }
-            res.status(500).json({ success: false, error: 'Failed to create rank' });
+        } catch (error: unknown) {
+            sendRankOperationError(res, error, 'create');
         }
     }
 );
@@ -495,7 +507,7 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
                 );
             }
             res.json({ success: true, data: result.rank });
-        } catch (error: any) {
+        } catch (error: unknown) {
             sendRankUpdateError(res, error);
         }
     }
@@ -527,12 +539,8 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                 await tx.rank.delete({ where: { id: req.params.id } });
             });
             res.json({ success: true, message: 'Rank deleted' });
-        } catch (error: any) {
-            if (error.statusCode) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
-                return;
-            }
-            res.status(500).json({ success: false, error: 'Failed to delete rank' });
+        } catch (error: unknown) {
+            sendRankOperationError(res, error, 'delete');
         }
     }
 );
