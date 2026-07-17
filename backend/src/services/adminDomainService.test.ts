@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../utils/errors';
 import {
     createAdminDomainService,
+    domainEquivalenceValues,
     normalizeDomainHostname,
     validatePlatformAppDomain,
 } from './adminDomainService';
@@ -80,9 +81,10 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
         company: {
             findUnique: vi.fn(async ({ where }: any) => working.companies.get(where.id) ?? null),
             findFirst: vi.fn(async ({ where }: any) => {
-                const expected = where.customDomain?.equals?.toLowerCase();
-                if (!expected) return null;
-                return legacyDomains.some((domain) => domain.toLowerCase() === expected) ? { id: 'legacy' } : null;
+                const expected = (where.OR ?? [])
+                    .map((entry: any) => entry.customDomain?.equals?.toLowerCase())
+                    .filter(Boolean);
+                return legacyDomains.some((domain) => expected.includes(domain.toLowerCase())) ? { id: 'legacy' } : null;
             }),
         },
         tenantDomain: {
@@ -90,8 +92,10 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
                 if (where.id) {
                     return working.domains.find((row) => row.id === where.id && row.companyId === where.companyId) ?? null;
                 }
-                const expected = where.domain?.equals?.toLowerCase();
-                return working.domains.find((row) => row.domain.toLowerCase() === expected) ?? null;
+                const expected = (where.OR ?? [])
+                    .map((entry: any) => entry.domain?.equals?.toLowerCase())
+                    .filter(Boolean);
+                return working.domains.find((row) => expected.includes(row.domain.toLowerCase())) ?? null;
             }),
             create: vi.fn(async ({ data }: any) => {
                 events.push('mutation:create');
@@ -147,17 +151,22 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
     });
 
     const db: any = clientFor(state);
-    db.$transaction = vi.fn(async (callback: Function) => {
-        const working = {
-            domains: structuredClone(state.domains),
-            audits: structuredClone(state.audits),
-            companies: new Map(state.companies),
-        };
-        const tx = clientFor(working);
-        const result = await callback(tx);
-        state.domains = working.domains;
-        state.audits = working.audits;
-        return result;
+    let transactionTail = Promise.resolve();
+    db.$transaction = vi.fn((callback: Function) => {
+        const run = transactionTail.then(async () => {
+            const working = {
+                domains: structuredClone(state.domains),
+                audits: structuredClone(state.audits),
+                companies: new Map(state.companies),
+            };
+            const tx = clientFor(working);
+            const result = await callback(tx);
+            state.domains = working.domains;
+            state.audits = working.audits;
+            return result;
+        });
+        transactionTail = run.then(() => undefined, () => undefined);
+        return run;
     });
     return {
         db,
@@ -186,6 +195,7 @@ function domain(overrides: Partial<DomainRow> = {}): DomainRow {
 describe('custom domain normalization', () => {
     it('normalizes a Unicode hostname to lowercase ASCII using the private PSL', () => {
         expect(normalizeDomainHostname('  BÜCHER.DE  ')).toBe('xn--bcher-kva.de');
+        expect(normalizeDomainHostname('bu\u0308cher.de')).toBe('xn--bcher-kva.de');
         expect(normalizeDomainHostname('Customer.GitHub.IO')).toBe('customer.github.io');
     });
 
@@ -194,8 +204,19 @@ describe('custom domain normalization', () => {
         '*.acme.dev', '127.0.0.1', 'acme.dev.', 'acme%2edev', 'github.io', 'co.uk',
         'example.com', 'a.example.net', 'localhost', 'company.local', 'company.internal',
         'company.test', 'company.invalid', 'company.home.arpa', 'company.onion', 'a\u0000.acme.dev',
+        'company.example', 'company.alt', 'company.notarealtld',
     ])('rejects reserved or non-host input %s', (value) => {
         expect(() => normalizeDomainHostname(value)).toThrow(HttpError);
+    });
+
+    it('builds a bounded deterministic legacy-equivalence set for canonical IDN ASCII', () => {
+        const values = domainEquivalenceValues('xn--bcher-kva.de');
+        expect(values[0]).toBe('xn--bcher-kva.de');
+        expect(values).toContain('bücher.de');
+        expect(values).toContain('bu\u0308cher.de');
+        expect(values).toEqual(domainEquivalenceValues('xn--bcher-kva.de'));
+        expect(new Set(values).size).toBe(values.length);
+        expect(values.length).toBeLessThanOrEqual(5);
     });
 
     it('fails closed unless the platform app domain is present and canonical', () => {
@@ -225,7 +246,7 @@ describe('admin domain mutation service', () => {
         expect(Buffer.byteLength(result.instructions.txt.value, 'utf8')).toBeGreaterThanOrEqual(32);
         expect(result.instructions.cname.value).toBe('app.neryth.com');
         expect(harness.events).toEqual([
-            'lock:actor', 'lock:session', 'lock:domain-key', 'lock:domain-row', 'lock:company',
+            'lock:actor', 'lock:session', 'lock:domain-key', 'lock:company',
             'mutation:create', 'audit:DOMAIN_ADD:committed',
         ]);
         const audit = JSON.stringify(harness.state.audits);
@@ -242,6 +263,37 @@ describe('admin domain mutation service', () => {
         const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
         await expect(service.addDomain(IDS.company, 'portal.acme.dev', 'app.neryth.com', context))
             .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+        expect(harness.state.audits).toEqual([]);
+    });
+
+    it('serializes concurrent composed/decomposed candidates to one canonical registration', async () => {
+        const harness = makeDb();
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+        const candidates = ['BÜCHER.DE', 'BU\u0308CHER.DE'].map(normalizeDomainHostname);
+        expect(new Set(candidates)).toEqual(new Set(['xn--bcher-kva.de']));
+
+        const results = await Promise.allSettled(candidates.map((candidate) => (
+            service.addDomain(IDS.company, candidate, 'app.neryth.com', context)
+        )));
+
+        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+        const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+        expect(rejected?.reason).toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+        expect(harness.state.domains).toHaveLength(1);
+        expect(harness.state.domains[0].domain).toBe('xn--bcher-kva.de');
+    });
+
+    it.each([
+        ['tenant Unicode NFC', [domain({ domain: 'BÜCHER.DE' })], []],
+        ['tenant Unicode NFD', [domain({ domain: 'BU\u0308CHER.DE' })], []],
+        ['legacy company Unicode NFC', [], ['BÜCHER.DE']],
+        ['legacy company Unicode NFD', [], ['BU\u0308CHER.DE']],
+    ])('rejects a legacy IDN equivalent from %s', async (_case, rows, legacy) => {
+        const harness = makeDb(rows as DomainRow[], legacy as string[]);
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+        await expect(service.addDomain(IDS.company, 'xn--bcher-kva.de', 'app.neryth.com', context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+        expect(harness.state.domains).toHaveLength((rows as DomainRow[]).length);
         expect(harness.state.audits).toEqual([]);
     });
 
@@ -358,6 +410,32 @@ describe('admin domain mutation service', () => {
         expect(resolveTxt).not.toHaveBeenCalled();
         expect(harness.events).not.toContain('mutation:verify');
         expect(harness.state.audits).toEqual([]);
+    });
+
+    it('verifies a legacy Unicode row by exact id/company while using the canonical DNS owner name', async () => {
+        const legacy = domain({ domain: 'BÜCHER.DE' });
+        const harness = makeDb([legacy]);
+        const resolveTxt = vi.fn(async () => [['challenge-with-at-least-thirty-two-bytes-1234']]);
+        const service = createAdminDomainService({ db: harness.db, resolveTxt });
+
+        const result = await service.verifyDomain(IDS.company, IDS.domain, context);
+
+        expect(resolveTxt).toHaveBeenCalledWith('_neryth-challenge.xn--bcher-kva.de');
+        expect(result).toEqual(expect.objectContaining({ id: IDS.domain, domain: 'xn--bcher-kva.de', verified: true }));
+        expect(harness.state.domains[0]).toEqual(expect.objectContaining({ id: IDS.domain, companyId: IDS.company, verified: true }));
+    });
+
+    it('deletes a legacy decomposed Unicode row only through the exact id/company binding', async () => {
+        const harness = makeDb([domain({ domain: 'BU\u0308CHER.DE' })]);
+        const service = createAdminDomainService({ db: harness.db });
+
+        await service.deleteDomain(IDS.company, IDS.domain, { ...context, method: 'DELETE' });
+
+        expect(harness.state.domains).toEqual([]);
+        expect(harness.state.audits.at(-1)).toEqual(expect.objectContaining({
+            action: 'DOMAIN_DELETE',
+            targetCompanyId: IDS.company,
+        }));
     });
 
     it('protects primary/platform records and rolls back delete on audit failure', async () => {

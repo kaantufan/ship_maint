@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import { domainToASCII } from 'node:url';
+import { domainToASCII, domainToUnicode } from 'node:url';
 import { parse } from 'tldts';
 import { prisma } from '../config/database';
 import { HttpError } from '../utils/errors';
@@ -115,7 +115,13 @@ function parseHostname(value: unknown): string {
         invalidDomain();
     }
     const parsed = parse(normalized, { allowPrivateDomains: true });
-    if (!parsed.domain || parsed.isIp || !parsed.publicSuffix || !parsed.domainWithoutSuffix) invalidDomain();
+    if (
+        !parsed.domain
+        || parsed.isIp
+        || !parsed.publicSuffix
+        || !parsed.domainWithoutSuffix
+        || (parsed.isIcann !== true && parsed.isPrivate !== true)
+    ) invalidDomain();
     if (RESERVED_SUFFIXES.has(parsed.publicSuffix) || RESERVED_REGISTRABLE_DOMAINS.has(parsed.domain)) {
         invalidDomain('The custom domain is reserved');
     }
@@ -153,10 +159,44 @@ export function assertCustomerDomainAllowed(normalized: string, appDomain: strin
     }
 }
 
-function safeDomain(domain: any): SafeTenantDomain {
+export function domainEquivalenceValues(canonicalAsciiDomain: string): string[] {
+    const unicode = domainToUnicode(canonicalAsciiDomain);
+    const equivalents = new Set<string>([canonicalAsciiDomain]);
+    for (const form of ['NFC', 'NFD', 'NFKC', 'NFKD'] as const) {
+        const value = unicode.normalize(form).toLowerCase();
+        if (
+            value.length > 0
+            && value.length <= 253
+            && Buffer.byteLength(value, 'utf8') <= 1_024
+        ) equivalents.add(value);
+    }
+    return [canonicalAsciiDomain, ...[...equivalents].filter((value) => value !== canonicalAsciiDomain).sort()];
+}
+
+function equivalentDomainWhere(field: 'domain' | 'customDomain', values: string[]): Record<string, unknown> {
+    return {
+        OR: values.map((value) => ({ [field]: { equals: value, mode: 'insensitive' } })),
+    };
+}
+
+function canonicalStoredDomain(value: unknown): string {
+    try {
+        return normalizeDomainHostname(value);
+    } catch {
+        throw new Error('Stored custom domain is invalid');
+    }
+}
+
+function requireCanonicalEquivalence(value: unknown, expected: string): void {
+    if (canonicalStoredDomain(value) !== expected) {
+        throw new HttpError(409, 'CUSTOM_DOMAIN_STATE_CHANGED', 'Custom domain state changed');
+    }
+}
+
+function safeDomain(domain: any, canonicalDomain = domain.domain): SafeTenantDomain {
     return {
         id: domain.id,
-        domain: domain.domain,
+        domain: canonicalDomain,
         type: domain.type,
         isPrimary: domain.isPrimary,
         verified: domain.verified,
@@ -301,25 +341,27 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
         if (Buffer.byteLength(challenge, 'utf8') < 32 || Buffer.byteLength(challenge, 'utf8') > 256) {
             throw new Error('Custom domain challenge generator returned an invalid challenge');
         }
+        const equivalentDomains = domainEquivalenceValues(normalizedDomain);
         const created = await db.$transaction(async (tx: any) => {
             const actor = await lockAndRevalidateAdminMutationActor(tx, context, 'tenant.manage');
             await lockDomainKey(tx, normalizedDomain);
-            await tx.$queryRaw(Prisma.sql`
-                SELECT "id" FROM "tenant_domains"
-                WHERE lower("domain") = lower(${normalizedDomain})
-                ORDER BY "id"
-                FOR UPDATE
-            `);
+            const discoveredDuplicate = await tx.tenantDomain.findFirst({
+                where: equivalentDomainWhere('domain', equivalentDomains),
+                select: { id: true, companyId: true },
+            });
+            if (discoveredDuplicate) {
+                await lockDomainRow(tx, discoveredDuplicate.companyId, discoveredDuplicate.id);
+            }
             await lockCompany(tx, companyId);
             await requireCompany(tx, companyId);
 
             const [tenantDuplicate, legacyDuplicate] = await Promise.all([
                 tx.tenantDomain.findFirst({
-                    where: { domain: { equals: normalizedDomain, mode: 'insensitive' } },
+                    where: equivalentDomainWhere('domain', equivalentDomains),
                     select: { id: true },
                 }),
                 tx.company.findFirst({
-                    where: { customDomain: { equals: normalizedDomain, mode: 'insensitive' } },
+                    where: equivalentDomainWhere('customDomain', equivalentDomains),
                     select: { id: true },
                 }),
             ]);
@@ -360,20 +402,17 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
     ): Promise<RequestedVerification | CompletedVerification> {
         const discovered = await db.tenantDomain.findFirst({ where: { id: domainId, companyId } });
         if (!discovered) throw new HttpError(404, 'CUSTOM_DOMAIN_NOT_FOUND', 'Custom domain not found');
-        const discoveredDomain = normalizeDomainHostname(discovered.domain);
-        if (discovered.domain !== discoveredDomain) throw new Error('Stored custom domain is not canonical');
+        const discoveredDomain = canonicalStoredDomain(discovered.domain);
 
         return db.$transaction(async (tx: any) => {
             const actor = await lockAndRevalidateAdminMutationActor(tx, context, 'tenant.manage');
             await lockDomainKey(tx, discoveredDomain);
             await lockDomainRow(tx, companyId, domainId);
             const domain = await requireLockedDomain(tx, companyId, domainId);
-            if (domain.domain !== discoveredDomain) {
-                throw new HttpError(409, 'CUSTOM_DOMAIN_STATE_CHANGED', 'Custom domain state changed');
-            }
+            requireCanonicalEquivalence(domain.domain, discoveredDomain);
             await lockCompany(tx, companyId);
             await requireCompany(tx, companyId);
-            if (domain.verified) return { state: 'verified', domain: safeDomain(domain) };
+            if (domain.verified) return { state: 'verified', domain: safeDomain(domain, discoveredDomain) };
             if (domain.type !== 'custom' || !domain.dnsChallenge || !(domain.updatedAt instanceof Date)) {
                 throw new HttpError(409, 'CUSTOM_DOMAIN_NOT_VERIFIABLE', 'Custom domain cannot be verified');
             }
@@ -383,7 +422,7 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
             );
             return {
                 state: 'requested',
-                domain: safeDomain(domain),
+                domain: safeDomain(domain, discoveredDomain),
                 challenge: domain.dnsChallenge,
                 updatedAt: domain.updatedAt,
             };
@@ -402,9 +441,7 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
             await lockDomainKey(tx, expectedDomain);
             await lockDomainRow(tx, companyId, domainId);
             const domain = await requireLockedDomain(tx, companyId, domainId);
-            if (domain.domain !== expectedDomain) {
-                throw new HttpError(409, 'CUSTOM_DOMAIN_STATE_CHANGED', 'Custom domain state changed');
-            }
+            requireCanonicalEquivalence(domain.domain, expectedDomain);
             await lockCompany(tx, companyId);
             await requireCompany(tx, companyId);
             await writeAdminAudit(
@@ -428,12 +465,10 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
             await lockDomainKey(tx, requested.domain.domain);
             await lockDomainRow(tx, companyId, domainId);
             const domain = await requireLockedDomain(tx, companyId, domainId);
-            if (domain.domain !== requested.domain.domain) {
-                throw new HttpError(409, 'CUSTOM_DOMAIN_STATE_CHANGED', 'Custom domain state changed');
-            }
+            requireCanonicalEquivalence(domain.domain, requested.domain.domain);
             await lockCompany(tx, companyId);
             await requireCompany(tx, companyId);
-            if (domain.verified) return safeDomain(domain);
+            if (domain.verified) return safeDomain(domain, requested.domain.domain);
             if (
                 domain.dnsChallenge !== requested.challenge
                 || !(domain.updatedAt instanceof Date)
@@ -459,7 +494,10 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
                 makeAuditInput(context, actor, companyId, domainId, 'DOMAIN_VERIFY', { status: 'verified' }),
                 tx,
             );
-            return safeDomain({ ...domain, verified: true, verifiedAt, dnsChallenge: null });
+            return safeDomain(
+                { ...domain, verified: true, verifiedAt, dnsChallenge: null },
+                requested.domain.domain,
+            );
         });
     }
 
@@ -503,17 +541,14 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
     ): Promise<void> {
         const discovered = await db.tenantDomain.findFirst({ where: { id: domainId, companyId } });
         if (!discovered) throw new HttpError(404, 'CUSTOM_DOMAIN_NOT_FOUND', 'Custom domain not found');
-        const discoveredDomain = normalizeDomainHostname(discovered.domain);
-        if (discovered.domain !== discoveredDomain) throw new Error('Stored custom domain is not canonical');
+        const discoveredDomain = canonicalStoredDomain(discovered.domain);
 
         await db.$transaction(async (tx: any) => {
             const actor = await lockAndRevalidateAdminMutationActor(tx, context, 'tenant.manage');
             await lockDomainKey(tx, discoveredDomain);
             await lockDomainRow(tx, companyId, domainId);
             const domain = await requireLockedDomain(tx, companyId, domainId);
-            if (domain.domain !== discoveredDomain) {
-                throw new HttpError(409, 'CUSTOM_DOMAIN_STATE_CHANGED', 'Custom domain state changed');
-            }
+            requireCanonicalEquivalence(domain.domain, discoveredDomain);
             await lockCompany(tx, companyId);
             await requireCompany(tx, companyId);
             if (domain.type !== 'custom' || domain.isPrimary) {
