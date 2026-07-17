@@ -1,4 +1,6 @@
 import Redis, { type RedisOptions } from 'ioredis';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import logger from '../config/logger';
 
 const RATE_LIMIT_REDIS_TIMEOUT_MS = 500;
@@ -25,6 +27,8 @@ export interface RateLimitRedisClientManagerOptions {
     nodeEnv: string;
     redisUrl: string;
     sharedRedisUrl?: string;
+    sharedRedisUrls?: string[];
+    hostnameResolver?: (hostname: string) => Promise<string[]>;
     clientFactory?: (url: string, options: RedisOptions) => ManagedRateLimitRedisClient;
     logger?: RateLimitRedisLogger;
 }
@@ -43,25 +47,76 @@ function normalizedRedisUrl(value: string): string {
     if (!['redis:', 'rediss:'].includes(parsed.protocol)) {
         throw new RateLimitRedisInitializationError();
     }
+    normalizeRedisHostname(parsed.hostname);
     return parsed.toString();
 }
 
-function redisEndpoint(value: string): string {
+interface RedisEndpoint {
+    hostname: string;
+    port: string;
+}
+
+function normalizeRedisHostname(value: string): string {
+    const unwrapped = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value;
+    const hostname = unwrapped.toLowerCase().replace(/\.+$/, '');
+    if (!hostname) throw new RateLimitRedisInitializationError();
+    if (isIP(hostname) > 0) return hostname;
+    if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(hostname)) {
+        throw new RateLimitRedisInitializationError();
+    }
+    return hostname;
+}
+
+function redisEndpoint(value: string): RedisEndpoint {
     const parsed = new URL(normalizedRedisUrl(value));
-    const effectivePort = parsed.port || '6379';
-    return `${parsed.hostname.toLowerCase()}:${effectivePort}`;
+    return {
+        hostname: normalizeRedisHostname(parsed.hostname),
+        port: parsed.port || '6379',
+    };
 }
 
 export function areSameRedisEndpoint(first: string, second: string): boolean {
-    return redisEndpoint(first) === redisEndpoint(second);
+    const firstEndpoint = redisEndpoint(first);
+    const secondEndpoint = redisEndpoint(second);
+    return firstEndpoint.hostname === secondEndpoint.hostname
+        && firstEndpoint.port === secondEndpoint.port;
 }
 
-export function sharedRedisUrlFromEnvironment(env: NodeJS.ProcessEnv = process.env): string {
-    if (env.REDIS_URL) return env.REDIS_URL;
+export function sharedRedisUrlsFromEnvironment(env: NodeJS.ProcessEnv = process.env): string[] {
+    const urls = new Set<string>();
+    if (env.REDIS_URL) urls.add(env.REDIS_URL);
     const host = env.REDIS_HOST || 'localhost';
     const port = env.REDIS_PORT || '6379';
     const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-    return `redis://${urlHost}:${port}`;
+    urls.add(`redis://${urlHost}:${port}`);
+    return [...urls];
+}
+
+export function sharedRedisUrlFromEnvironment(env: NodeJS.ProcessEnv = process.env): string {
+    return sharedRedisUrlsFromEnvironment(env)[0];
+}
+
+async function defaultHostnameResolver(hostname: string): Promise<string[]> {
+    const addresses = await lookup(hostname, { all: true, verbatim: true });
+    return addresses.map(({ address }) => address);
+}
+
+function normalizeResolvedAddress(value: string): string {
+    const address = value.toLowerCase();
+    if (address.startsWith('::ffff:') && isIP(address.slice('::ffff:'.length)) === 4) {
+        return address.slice('::ffff:'.length);
+    }
+    const version = isIP(address);
+    if (version === 4) return address;
+    if (version !== 6) throw new RateLimitRedisInitializationError();
+
+    const canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1).toLowerCase();
+    const mappedIpv4 = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+    if (!mappedIpv4) return canonical;
+
+    const high = Number.parseInt(mappedIpv4[1], 16);
+    const low = Number.parseInt(mappedIpv4[2], 16);
+    return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
 }
 
 function defaultClientFactory(url: string, options: RedisOptions): ManagedRateLimitRedisClient {
@@ -77,7 +132,8 @@ function maxmemoryPolicy(result: string[]): string {
 export class RateLimitRedisClientManager {
     private readonly nodeEnv: string;
     private readonly redisUrl: string;
-    private readonly sharedRedisUrl?: string;
+    private readonly sharedRedisUrls: string[];
+    private readonly hostnameResolver: (hostname: string) => Promise<string[]>;
     private readonly clientFactory: (url: string, options: RedisOptions) => ManagedRateLimitRedisClient;
     private readonly log: RateLimitRedisLogger;
     private client: ManagedRateLimitRedisClient | null = null;
@@ -87,7 +143,11 @@ export class RateLimitRedisClientManager {
     constructor(options: RateLimitRedisClientManagerOptions) {
         this.nodeEnv = options.nodeEnv;
         this.redisUrl = options.redisUrl;
-        this.sharedRedisUrl = options.sharedRedisUrl;
+        this.sharedRedisUrls = [
+            ...(options.sharedRedisUrl ? [options.sharedRedisUrl] : []),
+            ...(options.sharedRedisUrls || []),
+        ];
+        this.hostnameResolver = options.hostnameResolver || defaultHostnameResolver;
         this.clientFactory = options.clientFactory || defaultClientFactory;
         this.log = options.logger || logger;
     }
@@ -98,15 +158,24 @@ export class RateLimitRedisClientManager {
         if (!this.redisUrl) return this.initializationFailure('missing-url');
 
         let dedicatedUrl: string;
+        let matchesConfiguredSharedEndpoint: boolean;
         try {
             dedicatedUrl = normalizedRedisUrl(this.redisUrl);
-            if (
-                this.sharedRedisUrl
-                && areSameRedisEndpoint(dedicatedUrl, this.sharedRedisUrl)
-            ) return this.initializationFailure('shared-url');
+            matchesConfiguredSharedEndpoint = this.sharedRedisUrls.some(
+                (sharedUrl) => areSameRedisEndpoint(dedicatedUrl, sharedUrl)
+            );
         } catch {
             return this.initializationFailure('invalid-url');
         }
+        if (matchesConfiguredSharedEndpoint) return this.initializationFailure('shared-url');
+
+        let overlapsResolvedSharedEndpoint: boolean;
+        try {
+            overlapsResolvedSharedEndpoint = await this.hasResolvedEndpointOverlap(dedicatedUrl);
+        } catch {
+            return this.initializationFailure('endpoint-resolution-failed');
+        }
+        if (overlapsResolvedSharedEndpoint) return this.initializationFailure('shared-address');
 
         const options: RedisOptions = {
             lazyConnect: true,
@@ -188,6 +257,34 @@ export class RateLimitRedisClientManager {
         }
     }
 
+    private async hasResolvedEndpointOverlap(dedicatedUrl: string): Promise<boolean> {
+        const dedicated = redisEndpoint(dedicatedUrl);
+        const sharedEndpoints = this.sharedRedisUrls.map(redisEndpoint);
+        if (sharedEndpoints.length === 0) return false;
+
+        const resolutionCache = new Map<string, Promise<Set<string>>>();
+        const resolve = (hostname: string): Promise<Set<string>> => {
+            if (!resolutionCache.has(hostname)) {
+                resolutionCache.set(hostname, this.withTimeout((async () => {
+                    if (isIP(hostname) > 0) return new Set([normalizeResolvedAddress(hostname)]);
+                    const addresses = await this.hostnameResolver(hostname);
+                    if (addresses.length === 0) throw new RateLimitRedisInitializationError();
+                    return new Set(addresses.map(normalizeResolvedAddress));
+                })()));
+            }
+            return resolutionCache.get(hostname)!;
+        };
+
+        const [dedicatedAddresses, ...sharedAddresses] = await Promise.all([
+            resolve(dedicated.hostname),
+            ...sharedEndpoints.map((endpoint) => resolve(endpoint.hostname)),
+        ]);
+        return sharedEndpoints.some((shared, index) => (
+            shared.port === dedicated.port
+            && [...dedicatedAddresses].some((address) => sharedAddresses[index].has(address))
+        ));
+    }
+
     private initializationFailure(reason: string): false {
         this.ready = false;
         const client = this.client;
@@ -208,7 +305,7 @@ function getSingletonManager(): RateLimitRedisClientManager {
         singletonManager = new RateLimitRedisClientManager({
             nodeEnv: process.env.NODE_ENV || 'development',
             redisUrl: process.env.REDIS_RATE_LIMIT_URL || '',
-            sharedRedisUrl: sharedRedisUrlFromEnvironment(),
+            sharedRedisUrls: sharedRedisUrlsFromEnvironment(),
         });
     }
     return singletonManager;

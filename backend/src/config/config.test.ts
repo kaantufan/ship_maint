@@ -358,6 +358,27 @@ describe('validateConfig', () => {
         expect(() => validateConfig()).toThrow('valid dedicated redis://');
     });
 
+    it('treats a terminal DNS dot as the same preliminary Redis endpoint', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.REDIS_URL = 'redis://shared-redis:6379/0';
+        process.env.REDIS_RATE_LIMIT_URL = 'redis://shared-redis.:6379/8';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
+    });
+
+    it('rejects ambiguous numeric IPv4 syntax in the dedicated Redis URL', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.REDIS_RATE_LIMIT_URL = 'redis://127.1:6379/0';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
+    });
+
     it('compares the dedicated URL to REDIS_HOST and REDIS_PORT when REDIS_URL is absent', async () => {
         process.env.NODE_ENV = 'production';
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
@@ -366,6 +387,19 @@ describe('validateConfig', () => {
         process.env.REDIS_HOST = 'shared-redis';
         process.env.REDIS_PORT = '6381';
         process.env.REDIS_RATE_LIMIT_URL = 'redis://shared-redis:6381/4';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
+    });
+
+    it('compares REDIS_HOST and REDIS_PORT even when REDIS_URL points to a decoy', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.REDIS_URL = 'redis://decoy:6379/0';
+        process.env.REDIS_HOST = 'actual-shared';
+        process.env.REDIS_PORT = '6381';
+        process.env.REDIS_RATE_LIMIT_URL = 'redis://actual-shared:6381/4';
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).toThrow('valid dedicated redis://');

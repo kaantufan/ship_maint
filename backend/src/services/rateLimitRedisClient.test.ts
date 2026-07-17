@@ -86,6 +86,9 @@ function createHarness(
         nodeEnv: 'production',
         redisUrl: 'rediss://:dedicated-secret@rate-limit.internal:6380/0',
         sharedRedisUrl: 'redis://:queue-secret@redis:6379/0',
+        hostnameResolver: async (hostname) => (
+            hostname === 'rate-limit.internal' ? ['10.0.0.20'] : ['10.0.0.10']
+        ),
         clientFactory: (url, options) => {
             observedUrl = url;
             observedOptions = options;
@@ -150,6 +153,92 @@ describe('RateLimitRedisClientManager', () => {
         expect(harness.manager.getClient()).toBeNull();
     });
 
+    it('treats a terminal DNS dot as the same endpoint', async () => {
+        const harness = createHarness({
+            redisUrl: 'redis://redis.:6379/4',
+            sharedRedisUrl: 'redis://redis:6379/0',
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.observedUrl()).toBe('');
+    });
+
+    it.each([
+        'redis://127.1:6379/0',
+        'redis://0177.0.0.1:6379/0',
+        'redis://2130706433:6379/0',
+        'redis://0x7f000001:6379/0',
+    ])('rejects ambiguous numeric IPv4 syntax: %s', async (redisUrl) => {
+        const harness = createHarness({ redisUrl });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.observedUrl()).toBe('');
+    });
+
+    it('rejects distinct DNS names that resolve to an overlapping IP and port', async () => {
+        const resolver = vi.fn(async () => ['10.0.0.50', '2001:db8::50']);
+        const harness = createHarness({
+            sharedRedisUrl: 'redis://redis:6380/0',
+            hostnameResolver: resolver,
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+
+        expect(resolver).toHaveBeenCalledWith('rate-limit.internal');
+        expect(resolver).toHaveBeenCalledWith('redis');
+        expect(harness.observedUrl()).toBe('');
+    });
+
+    it('rejects IPv4-mapped IPv6 and canonical IPv4 aliases returned by DNS', async () => {
+        const harness = createHarness({
+            sharedRedisUrl: 'redis://redis:6380/0',
+            hostnameResolver: async (hostname) => (
+                hostname === 'rate-limit.internal' ? ['::ffff:a00:32'] : ['10.0.0.50']
+            ),
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.observedUrl()).toBe('');
+    });
+
+    it('rejects equivalent expanded and compressed IPv6 addresses returned by DNS', async () => {
+        const harness = createHarness({
+            sharedRedisUrl: 'redis://redis:6380/0',
+            hostnameResolver: async (hostname) => (
+                hostname === 'rate-limit.internal'
+                    ? ['2001:0db8:0000:0000:0000:0000:0000:0050']
+                    : ['2001:db8::50']
+            ),
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.observedUrl()).toBe('');
+    });
+
+    it('checks every configured shared endpoint even when the primary URL is a decoy', async () => {
+        const harness = createHarness({
+            redisUrl: 'redis://actual-shared:6380/8',
+            sharedRedisUrl: 'redis://decoy:6379/0',
+            sharedRedisUrls: ['redis://actual-shared:6380/0'],
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.observedUrl()).toBe('');
+    });
+
+    it('allows overlapping IPs only when effective ports are different', async () => {
+        const resolver = vi.fn(async () => ['10.0.0.50']);
+        const harness = createHarness({
+            redisUrl: 'redis://rate-limit.internal:6380/0',
+            sharedRedisUrl: 'redis://redis:6379/0',
+            hostnameResolver: resolver,
+        });
+
+        await expect(harness.manager.initialize()).resolves.toBe(true);
+        expect(resolver).toHaveBeenCalledWith('rate-limit.internal');
+        expect(resolver).toHaveBeenCalledWith('redis');
+    });
+
     it('does not enqueue or replay increments issued while the client is offline', async () => {
         const harness = createHarness();
         await harness.manager.initialize();
@@ -191,5 +280,25 @@ describe('RateLimitRedisClientManager', () => {
         expect(serializedLogs).not.toContain(secret);
         expect(serializedLogs).not.toContain('rediss://');
         expect(serializedLogs).not.toContain('connect failed');
+    });
+
+    it('never writes raw DNS resolver failures or embedded secrets to logs', async () => {
+        const secret = 'resolver-secret';
+        const harness = createHarness({
+            hostnameResolver: async () => {
+                throw new Error(`lookup failed redis://:${secret}@internal`);
+            },
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+
+        const serializedLogs = JSON.stringify([harness.warn.mock.calls, harness.info.mock.calls]);
+        expect(serializedLogs).not.toContain(secret);
+        expect(serializedLogs).not.toContain('redis://');
+        expect(serializedLogs).not.toContain('lookup failed');
+        expect(harness.warn).toHaveBeenCalledWith(
+            'SECURITY_RATE_REDIS_INITIALIZATION_FAILED',
+            { reason: 'endpoint-resolution-failed' }
+        );
     });
 });

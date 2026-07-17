@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
-import { areSameRedisEndpoint, sharedRedisUrlFromEnvironment } from '../services/rateLimitRedisClient';
+import { areSameRedisEndpoint, sharedRedisUrlsFromEnvironment } from '../services/rateLimitRedisClient';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -130,7 +130,9 @@ export function validateConfig(): void {
         try {
             const dedicatedUrl = new URL(config.rateLimitRedisUrl);
             if (!['redis:', 'rediss:'].includes(dedicatedUrl.protocol)) throw new Error('invalid protocol');
-            if (areSameRedisEndpoint(dedicatedUrl.toString(), sharedRedisUrlFromEnvironment())) {
+            if (sharedRedisUrlsFromEnvironment().some((sharedUrl) => (
+                areSameRedisEndpoint(dedicatedUrl.toString(), sharedUrl)
+            ))) {
                 throw new Error('shared Redis URL');
             }
         } catch {
