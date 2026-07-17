@@ -140,6 +140,23 @@ const REVIEWED_VALIDATION_MIDDLEWARE = Object.freeze([
   'validateWorkOrderUpdate',
 ]);
 
+const REVIEWED_LOCAL_VALIDATOR_SOURCES = Object.freeze({
+  validateAttachBody: 'backend/src/routes/sla.ts',
+  validateBrandingUploadContent: 'backend/src/routes/branding.ts',
+  validateDocumentUploadContent: 'backend/src/routes/documents.ts',
+  validateManualUploadContent: 'backend/src/routes/manuals.ts',
+  validatePOStatusChange: 'backend/src/routes/purchaseOrders.ts',
+  validatePredictionFacilitySelector: 'backend/src/routes/predictions.ts',
+  validateStatusUpdate: 'backend/src/routes/surveys.ts',
+  validateSurveyCreate: 'backend/src/routes/surveys.ts',
+  validateSurveyUpdate: 'backend/src/routes/surveys.ts',
+});
+
+const REVIEWED_VALIDATOR_IMPORT_SOURCES = new Set([
+  '../middleware',
+  '../middleware/validators',
+]);
+
 const EXPRESS_VALIDATOR_MIDDLEWARE_FACTORIES = new Set([
   'body',
   'check',
@@ -552,6 +569,54 @@ function stableExpressValidatorBindings(tokens) {
       ) continue;
       if (!candidates.has(binding.value)) candidates.set(binding.value, []);
       candidates.get(binding.value).push(bindingIndex);
+    }
+  }
+
+  return new Set([...candidates]
+    .filter(([name, declarationIndexes]) => (
+      declarationIndexes.length === 1
+      && hasStableImportedBinding(tokens, name, declarationIndexes[0])
+    ))
+    .map(([name]) => name));
+}
+
+function stableReviewedValidatorBindings(tokens, relativePath, reviewedValidators) {
+  const candidates = new Map();
+  const topLevel = new Set(topLevelTokenIndexes(tokens));
+  const addCandidate = (name, index) => {
+    if (!reviewedValidators.has(name)) return;
+    if (!candidates.has(name)) candidates.set(name, []);
+    candidates.get(name).push(index);
+  };
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (!topLevel.has(index) || tokens[index]?.value !== 'import' || tokens[index + 1]?.value !== '{') continue;
+    const close = matchingTokenIndex(tokens, index + 1, '{', '}');
+    if (
+      close === -1
+      || tokens[close + 1]?.value !== 'from'
+      || tokens[close + 2]?.type !== 'string'
+      || !REVIEWED_VALIDATOR_IMPORT_SOURCES.has(tokens[close + 2].value)
+    ) continue;
+
+    for (let bindingIndex = index + 2; bindingIndex < close; bindingIndex += 1) {
+      const binding = tokens[bindingIndex];
+      if (
+        binding?.type === 'identifier'
+        && ['{', ','].includes(tokens[bindingIndex - 1]?.value)
+        && [',', '}'].includes(tokens[bindingIndex + 1]?.value)
+      ) addCandidate(binding.value, bindingIndex);
+    }
+  }
+
+  for (const [name, expectedSource] of Object.entries(REVIEWED_LOCAL_VALIDATOR_SOURCES)) {
+    if (relativePath !== expectedSource || !reviewedValidators.has(name)) continue;
+    for (let index = 0; index < tokens.length; index += 1) {
+      if (
+        topLevel.has(index)
+        && tokens[index]?.value === name
+        && ['const', 'function'].includes(tokens[index - 1]?.value)
+      ) addCandidate(name, index);
     }
   }
 
@@ -1059,10 +1124,12 @@ function defaultImports(source, filePath) {
   return imports;
 }
 
-function parseSourceFile(rootDir, filePath, includeApp = false) {
+function parseSourceFile(rootDir, filePath, reviewedValidators, includeApp = false) {
   const source = fs.readFileSync(filePath, 'utf8');
   const tokens = tokenize(source);
+  const relativePath = relativeFile(rootDir, filePath);
   const expressValidatorBindings = stableExpressValidatorBindings(tokens);
+  const reviewedValidatorBindings = stableReviewedValidatorBindings(tokens, relativePath, reviewedValidators);
   const hasValidationResultBinding = expressValidatorBindings.has('validationResult');
   const routers = routerVariables(tokens);
   if (includeApp) routers.add('app');
@@ -1093,11 +1160,12 @@ function parseSourceFile(rootDir, filePath, includeApp = false) {
 
   return {
     filePath,
-    relativePath: relativeFile(rootDir, filePath),
+    relativePath,
     source,
     tokens,
     imports: defaultImports(source, filePath),
     expressValidatorBindings,
+    reviewedValidatorBindings,
     hasValidationResultBinding,
     validationConsumers: localValidationConsumers(source, tokens, hasValidationResultBinding),
     routers,
@@ -1186,11 +1254,16 @@ function isExactExpressValidatorCallChain(expression, expressValidatorBindings) 
   return true;
 }
 
-function isValidationMiddleware(expression, reviewedValidationMiddleware, expressValidatorBindings) {
+function isValidationMiddleware(
+  expression,
+  reviewedValidationMiddleware,
+  reviewedValidatorBindings,
+  expressValidatorBindings,
+) {
   const name = expressionName(expression);
   if (!name || GENERIC_STRUCTURE_VALIDATORS.has(name)) return false;
   if (capabilitiesForExpression(expression)?.validation === true) return true;
-  if (reviewedValidationMiddleware.has(name)) return true;
+  if (reviewedValidationMiddleware.has(name) && reviewedValidatorBindings?.has(name)) return true;
   return isExactExpressValidatorCallChain(expression, expressValidatorBindings);
 }
 
@@ -1247,6 +1320,7 @@ function securityForVariant(variant, publicRoutes, reviewedValidationMiddleware)
     isValidationMiddleware(
       expression,
       reviewedValidationMiddleware,
+      variant.reviewedValidatorBindings,
       variant.expressValidatorBindings,
     )
   ));
@@ -1362,8 +1436,12 @@ function buildInventory({
   const indexFile = path.join(absoluteRoot, 'backend/src/index.ts');
   if (!fs.existsSync(indexFile)) throw new Error(`Missing backend entrypoint: ${indexFile}`);
 
+  const reviewedValidatorSet = new Set(reviewedValidationMiddleware);
   const files = [indexFile, ...listRouteFiles(absoluteRoot)];
-  const parsedFiles = new Map(files.map((filePath) => [filePath, parseSourceFile(absoluteRoot, filePath, filePath === indexFile)]));
+  const parsedFiles = new Map(files.map((filePath) => [
+    filePath,
+    parseSourceFile(absoluteRoot, filePath, reviewedValidatorSet, filePath === indexFile),
+  ]));
   const defaultRouters = new Map();
   for (const parsed of parsedFiles.values()) {
     if (parsed.defaultExport && parsed.routers.has(parsed.defaultExport)) {
@@ -1374,7 +1452,6 @@ function buildInventory({
   const variants = [];
   const visitedOperations = new Set();
   const publicRouteSet = new Set(publicRoutes);
-  const reviewedValidatorSet = new Set(reviewedValidationMiddleware);
 
   const visit = (filePath, routerName, prefix, inheritedRules, mountMiddleware, stack) => {
     const parsed = parsedFiles.get(filePath);
@@ -1446,6 +1523,7 @@ function buildInventory({
         path: routePath,
         middleware: [...applicable, ...mountMiddleware, ...routeMiddleware],
         handler: expressions.at(-1) || '',
+        reviewedValidatorBindings: parsed.reviewedValidatorBindings,
         expressValidatorBindings: parsed.expressValidatorBindings,
         hasValidationResultBinding: parsed.hasValidationResultBinding,
         validationConsumers: parsed.validationConsumers,

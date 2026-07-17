@@ -115,6 +115,7 @@ const FIXTURE_FILES = {
     app.use('/api', routes);
   `,
   'backend/src/routes/index.ts': `
+    import { validateRoleMutation } from '../middleware/validators';
     import personnelRoutes, { personnelHelper } from './personnel';
     import facilityRoutes from './facilities';
     import authRoutes from './auth';
@@ -132,6 +133,7 @@ const FIXTURE_FILES = {
   `,
   'backend/src/routes/personnel.ts': `
     import { body, validationResult } from 'express-validator';
+    import { ${FIXTURE_REVIEWED_VALIDATORS.join(', ')} } from '../middleware/validators';
     const router = Router();
     function rejectInvalidRequest(req, res) {
       const errors = validationResult(req);
@@ -278,11 +280,13 @@ const FIXTURE_FILES = {
     export default router;
   `,
   'backend/src/routes/facilities.ts': `
+    import { validateUUID } from '../middleware/validators';
     const router = Router();
     router.get('/:id', checkFacilityAccess, validateUUID('id'), getFacility);
     export default router;
   `,
   'backend/src/routes/auth.ts': `
+    import { validateLogin } from '../middleware/validators';
     const router = Router();
     router.post('/login', validateLogin, loginHandler);
     export default router;
@@ -611,6 +615,9 @@ test('requires stable express-validator bindings and rejects helper destructurin
     `import { validationResult } from 'express-validator'; ${safeHandler.replace('const errors', 'const validationResult = fakeValidationResult; const errors')}`,
     `import { validationResult } from 'express-validator'; ${safeHandler.replace('(req, res)', '(req, res, validationResult)')}`,
     `import { validationResult } from 'express-validator'; ${safeHandler.replace('const errors', 'validationResult = fakeValidationResult; const errors')}`,
+    `import { validationResult } from 'express-validator'; const validateUUID = () => (_req, _res, next) => next(); ${safeHandler}`,
+    `import { validationResult } from 'express-validator'; import { validateUUID } from '../middleware/validators'; validateUUID = fakeValidator; ${safeHandler}`,
+    `import { validationResult } from 'express-validator'; import { validateUUID } from '../middleware/validators'; function shadow(validateUUID) { return validateUUID; } ${safeHandler}`,
     `
       import { validationResult } from 'express-validator';
       const router = Router();
