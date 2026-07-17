@@ -297,18 +297,23 @@ async function currentPasswordResetCredential(
     where: {
       id: row.recipientId!,
       companyId: row.companyId,
-      isActive: true,
     },
-    select: { email: true, passwordResetToken: true, passwordResetExpires: true },
+    select: { email: true, isActive: true, passwordResetToken: true, passwordResetExpires: true },
   });
   if (
     !current?.passwordResetToken
     || !current.passwordResetExpires
-    || current.email !== row.recipientEmailSnapshot
     || current.passwordResetExpires.getTime() !== payload.expiresAt.getTime()
     || passwordResetTokenDigest(current.passwordResetToken) !== payload.tokenDigest
   ) return null;
-  if (payload.expiresAt <= new Date()) {
+
+  if (
+    !current.isActive
+    || current.email !== row.recipientEmailSnapshot
+    || payload.expiresAt <= new Date()
+  ) {
+    // Clear only the credential generation represented by this outbox row.
+    // If another reset won the race, the exact token+expiry CAS preserves it.
     await db.user.updateMany({
       where: {
         id: row.recipientId!,

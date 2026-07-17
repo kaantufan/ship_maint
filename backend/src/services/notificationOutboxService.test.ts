@@ -86,7 +86,7 @@ describe('notification outbox processor', () => {
     const token = 'a'.repeat(64);
     const expiresAt = new Date(Date.now() + 60_000);
     const tenant = db({
-      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', passwordResetToken: token, passwordResetExpires: expiresAt }) },
+      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt }) },
     });
 
     const result = await processNotificationOutboxRow(tenant, row({
@@ -102,7 +102,7 @@ describe('notification outbox processor', () => {
         id: 'user-1',
         companyId: 'company-1',
       }),
-      select: { email: true, passwordResetToken: true, passwordResetExpires: true },
+      select: { email: true, isActive: true, passwordResetToken: true, passwordResetExpires: true },
     }));
     expect(sendPasswordResetEmailMock).toHaveBeenCalledWith(
       'requester@example.test',
@@ -136,9 +136,12 @@ describe('notification outbox processor', () => {
     const token = '7'.repeat(64);
     const expiresAt = new Date(Date.now() + 60_000);
     const tenant = db({
-      user: { findFirst: vi.fn().mockResolvedValue({
-        email: 'new@example.test', passwordResetToken: token, passwordResetExpires: expiresAt,
-      }) },
+      user: {
+        findFirst: vi.fn().mockResolvedValue({
+          email: 'new@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
     });
 
     const result = await processNotificationOutboxRow(tenant, row({
@@ -150,6 +153,88 @@ describe('notification outbox processor', () => {
 
     expect(result).toBe('dead');
     expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
+    expect(tenant.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'user-1', companyId: 'company-1', passwordResetToken: token, passwordResetExpires: expiresAt,
+      },
+      data: { passwordResetToken: null, passwordResetExpires: null },
+    });
+  });
+
+  it('CAS-clears the matching reset generation when the account is inactive', async () => {
+    const token = '6'.repeat(64);
+    const expiresAt = new Date(Date.now() + 60_000);
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const tenant = db({
+      user: {
+        findFirst: vi.fn().mockResolvedValue({
+          email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt,
+        }),
+        updateMany,
+      },
+    });
+
+    const result = await processNotificationOutboxRow(tenant, row({
+      eventType: 'PASSWORD_RESET', channel: NotificationOutboxChannel.EMAIL, actionUrl: '/reset-password',
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
+    }));
+
+    expect(result).toBe('dead');
+    expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'user-1', companyId: 'company-1', passwordResetToken: token, passwordResetExpires: expiresAt },
+      data: { passwordResetToken: null, passwordResetExpires: null },
+    });
+  });
+
+  it('CAS-clears the matching reset generation after it expires', async () => {
+    const token = '5'.repeat(64);
+    const expiresAt = new Date(Date.now() - 1_000);
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const tenant = db({
+      user: {
+        findFirst: vi.fn().mockResolvedValue({
+          email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt,
+        }),
+        updateMany,
+      },
+    });
+
+    const result = await processNotificationOutboxRow(tenant, row({
+      eventType: 'PASSWORD_RESET', channel: NotificationOutboxChannel.EMAIL, actionUrl: '/reset-password',
+      payload: { resetTokenDigest: tokenDigest(token), resetExpiresAt: expiresAt.toISOString() },
+    }));
+
+    expect(result).toBe('dead');
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'user-1', companyId: 'company-1', passwordResetToken: token, passwordResetExpires: expiresAt },
+      data: { passwordResetToken: null, passwordResetExpires: null },
+    });
+  });
+
+  it('preserves a newer reset generation when an older outbox row is superseded', async () => {
+    const oldToken = '3'.repeat(64);
+    const newToken = '4'.repeat(64);
+    const oldExpiresAt = new Date(Date.now() + 60_000);
+    const newExpiresAt = new Date(Date.now() + 120_000);
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const tenant = db({
+      user: {
+        findFirst: vi.fn().mockResolvedValue({
+          email: 'requester@example.test', isActive: true, passwordResetToken: newToken, passwordResetExpires: newExpiresAt,
+        }),
+        updateMany,
+      },
+    });
+
+    const result = await processNotificationOutboxRow(tenant, row({
+      eventType: 'PASSWORD_RESET', channel: NotificationOutboxChannel.EMAIL, actionUrl: '/reset-password',
+      payload: { resetTokenDigest: tokenDigest(oldToken), resetExpiresAt: oldExpiresAt.toISOString() },
+    }));
+
+    expect(result).toBe('dead');
+    expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it('awaits the bounded transport and never revokes a token before a late success', async () => {
@@ -160,7 +245,7 @@ describe('notification outbox processor', () => {
     }));
     const expiresAt = new Date(Date.now() + 60_000);
     const tenant = db({
-      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', passwordResetToken: token, passwordResetExpires: expiresAt }) },
+      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt }) },
     });
     const processing = processNotificationOutboxRow(tenant, row({
       eventType: 'PASSWORD_RESET',
@@ -186,7 +271,7 @@ describe('notification outbox processor', () => {
     sendPasswordResetEmailMock.mockResolvedValueOnce(false);
     const expiresAt = new Date(Date.now() + 60_000);
     const tenant = db({
-      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', passwordResetToken: token, passwordResetExpires: expiresAt }) },
+      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt }) },
     });
 
     const result = await processNotificationOutboxRow(tenant, row({
@@ -209,9 +294,9 @@ describe('notification outbox processor', () => {
     const expiresAt = new Date(Date.now() + 60_000);
     const replacementExpiresAt = new Date(Date.now() + 120_000);
     const findFirst = vi.fn()
-      .mockResolvedValueOnce({ email: 'requester@example.test', passwordResetToken: token, passwordResetExpires: expiresAt })
-      .mockResolvedValueOnce({ email: 'requester@example.test', passwordResetToken: token, passwordResetExpires: expiresAt })
-      .mockResolvedValueOnce({ email: 'requester@example.test', passwordResetToken: replacement, passwordResetExpires: replacementExpiresAt });
+      .mockResolvedValueOnce({ email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt })
+      .mockResolvedValueOnce({ email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt })
+      .mockResolvedValueOnce({ email: 'requester@example.test', isActive: true, passwordResetToken: replacement, passwordResetExpires: replacementExpiresAt });
     const tenant = db({ user: { findFirst } });
 
     const result = await processNotificationOutboxRow(tenant, row({
@@ -242,7 +327,7 @@ describe('notification outbox processor', () => {
       return { count: 1 };
     });
     const tenant = db({
-      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', passwordResetToken: token, passwordResetExpires: expiresAt }) },
+      user: { findFirst: vi.fn().mockResolvedValue({ email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt }) },
       notificationOutbox: { updateMany, findMany: vi.fn() },
     });
     const resetRow = row({

@@ -561,7 +561,7 @@ router.post('/admin/2fa/verify',
             const adminId = (req as any).adminUser?.id;
             const { totpCode } = req.body;
             const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpSecret) { res.status(400).json({ success: false, error: 'No 2FA setup in progress' }); return; }
+            if (!adminUser || !adminUser.isActive || !adminUser.totpSecret) { res.status(400).json({ success: false, error: 'No 2FA setup in progress' }); return; }
             const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
             if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
 
@@ -569,6 +569,8 @@ router.post('/admin/2fa/verify',
                 const update = await tx.adminUser.updateMany({
                     where: {
                         id: adminId,
+                        isActive: true,
+                        securityVersion: adminUser.securityVersion,
                         totpEnabled: false,
                         totpSecret: adminUser.totpSecret,
                     },
@@ -627,7 +629,7 @@ router.post('/admin/2fa/disable',
             const adminId = (req as any).adminUser?.id;
             const { totpCode } = req.body;
             const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpEnabled || !adminUser.totpSecret) {
+            if (!adminUser || !adminUser.isActive || !adminUser.totpEnabled || !adminUser.totpSecret) {
                 res.status(400).json({ success: false, error: '2FA is not enabled' }); return;
             }
             const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
@@ -637,6 +639,8 @@ router.post('/admin/2fa/disable',
                 const update = await tx.adminUser.updateMany({
                     where: {
                         id: adminId,
+                        isActive: true,
+                        securityVersion: adminUser.securityVersion,
                         totpEnabled: true,
                         totpSecret: adminUser.totpSecret,
                     },

@@ -547,6 +547,8 @@ describe('Auth Routes', () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
                 id: adminId,
                 email: 'admin@example.com',
+                isActive: true,
+                securityVersion: 7,
                 totpSecret: secret,
                 totpEnabled: false,
             });
@@ -556,7 +558,7 @@ describe('Auth Routes', () => {
 
             expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
             expect(mockPrisma.adminUser.updateMany).toHaveBeenCalledWith({
-                where: { id: adminId, totpEnabled: false, totpSecret: secret },
+                where: { id: adminId, isActive: true, securityVersion: 7, totpEnabled: false, totpSecret: secret },
                 data: { totpEnabled: true },
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -580,6 +582,8 @@ describe('Auth Routes', () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
                 id: adminId,
                 email: 'admin@example.com',
+                isActive: true,
+                securityVersion: 7,
                 totpSecret: secret,
                 totpEnabled: false,
             });
@@ -610,12 +614,14 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(false);
         });
 
-        it('does not audit a losing concurrent 2FA enable transition', async () => {
+        it('fails closed when a concurrent security generation wins the 2FA enable CAS', async () => {
             const secret = generateSecret();
             const totpCode = generateSync({ secret, strategy: 'totp' });
             mockPrisma.adminUser.findUnique.mockResolvedValue({
                 id: adminId,
                 email: 'admin@example.com',
+                isActive: true,
+                securityVersion: 7,
                 totpSecret: secret,
                 totpEnabled: false,
             });
@@ -625,6 +631,10 @@ describe('Auth Routes', () => {
             await getHandler('post', '/admin/2fa/verify')(buildAdminRequest(totpCode), res);
 
             expect(res.statusCode).toBe(409);
+            expect(mockPrisma.adminUser.updateMany).toHaveBeenCalledWith({
+                where: { id: adminId, isActive: true, securityVersion: 7, totpEnabled: false, totpSecret: secret },
+                data: { totpEnabled: true },
+            });
             expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
         });
 
@@ -634,6 +644,8 @@ describe('Auth Routes', () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
                 id: adminId,
                 email: 'admin@example.com',
+                isActive: true,
+                securityVersion: 7,
                 totpSecret: secret,
                 totpEnabled: true,
             });
@@ -643,7 +655,7 @@ describe('Auth Routes', () => {
 
             expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
             expect(mockPrisma.adminUser.updateMany).toHaveBeenCalledWith({
-                where: { id: adminId, totpEnabled: true, totpSecret: secret },
+                where: { id: adminId, isActive: true, securityVersion: 7, totpEnabled: true, totpSecret: secret },
                 data: { totpEnabled: false, totpSecret: null },
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -667,6 +679,8 @@ describe('Auth Routes', () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
                 id: adminId,
                 email: 'admin@example.com',
+                isActive: true,
+                securityVersion: 7,
                 totpSecret: secret,
                 totpEnabled: true,
             });
@@ -697,12 +711,14 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(false);
         });
 
-        it('does not audit a losing concurrent 2FA disable transition', async () => {
+        it('fails closed when a concurrent security generation wins the 2FA disable CAS', async () => {
             const secret = generateSecret();
             const totpCode = generateSync({ secret, strategy: 'totp' });
             mockPrisma.adminUser.findUnique.mockResolvedValue({
                 id: adminId,
                 email: 'admin@example.com',
+                isActive: true,
+                securityVersion: 7,
                 totpSecret: secret,
                 totpEnabled: true,
             });
@@ -712,6 +728,10 @@ describe('Auth Routes', () => {
             await getHandler('post', '/admin/2fa/disable')(buildAdminRequest(totpCode), res);
 
             expect(res.statusCode).toBe(409);
+            expect(mockPrisma.adminUser.updateMany).toHaveBeenCalledWith({
+                where: { id: adminId, isActive: true, securityVersion: 7, totpEnabled: true, totpSecret: secret },
+                data: { totpEnabled: false, totpSecret: null },
+            });
             expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
         });
     });
