@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { UserStatus } from '@prisma/client';
+import { body, param, validationResult } from 'express-validator';
 import { authenticate } from '../middleware/auth';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { BadRequestError, buildErrorResponse, HttpError } from '../utils/errors';
@@ -16,6 +16,7 @@ import {
     requireExactTenantAdmin,
     resetTenantAccessPassword,
     resendTenantAccessConfirmation,
+    TENANT_ASSIGNABLE_ROLES,
     TenantAccessActor,
     TenantAccessStateInput,
 } from '../services/tenantAccessService';
@@ -31,6 +32,7 @@ function actorFromRequest(req: Request): TenantAccessActor {
         companyId: user.companyId,
         name: user.name,
         role: user.role,
+        requestId: req.requestId,
     };
 }
 
@@ -56,12 +58,12 @@ function bodyObject(req: Request): Record<string, unknown> {
 }
 
 function rejectDisallowedBodyFields(
-    body: Record<string, unknown>,
+    payload: Record<string, unknown>,
     allowed: readonly string[],
 ): void {
-    const unknown = Object.keys(body).filter((field) => !allowed.includes(field));
+    const unknown = Object.keys(payload).filter((field) => !allowed.includes(field));
     if (unknown.length === 0) return;
-    const moved = findLegacyTenantAccessFields(body).filter((field) => !allowed.includes(field));
+    const moved = findLegacyTenantAccessFields(payload).filter((field) => !allowed.includes(field));
     if (moved.length > 0 || unknown.some((field) => ['role', 'rankId', 'password', 'passwordHash', 'delete', 'restore', 'resetPassword'].includes(field))) {
         throw new BadRequestError(
             'Tenant access fields must use the tenant access API',
@@ -82,11 +84,35 @@ function requiredTargetId(req: Request): string {
     return id;
 }
 
-function expectedVersion(body: Record<string, unknown>): string {
-    if (typeof body.expectedVersion !== 'string' || body.expectedVersion.trim().length === 0) {
+function expectedVersion(payload: Record<string, unknown>): string {
+    if (typeof payload.expectedVersion !== 'string' || payload.expectedVersion.trim().length === 0) {
         throw new BadRequestError('expectedVersion is required', 'EXPECTED_VERSION_REQUIRED');
     }
-    return body.expectedVersion;
+    return payload.expectedVersion;
+}
+
+function exactBodyFields(allowed: readonly string[]) {
+    return body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error('Request body must be an object');
+        }
+        const unknown = Object.keys(value).filter((field) => !allowed.includes(field));
+        if (unknown.length > 0) throw new Error('Request body contains unsupported fields');
+        return true;
+    });
+}
+
+function rejectInvalidTenantAccessRequest(req: Request, res: Response): boolean {
+    const errors = validationResult(req);
+    if (errors.isEmpty()) return false;
+    res.status(400).json({
+        success: false,
+        error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Request validation failed',
+        },
+    });
+    return true;
 }
 
 router.get('/', async (req: Request, res: Response) => {
@@ -111,21 +137,34 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 });
 
-router.post('/', async (req: Request, res: Response) => {
+router.post('/',
+    exactBodyFields(['name', 'email', 'accessRole', 'operationalRankId', 'facilityIds', 'partIds']),
+    body('name').isString().bail().trim().isLength({ min: 2, max: 100 }),
+    body('email').isString().bail().isLength({ max: 320 }).bail().isEmail().normalizeEmail(),
+    body('accessRole').optional().isIn(TENANT_ASSIGNABLE_ROLES),
+    body('operationalRankId').optional({ nullable: true }).isUUID(),
+    body('facilityIds').optional().isArray({ max: 100 }).bail()
+        .custom((ids: unknown[]) => new Set(ids).size === ids.length),
+    body('facilityIds.*').optional().isUUID(),
+    body('partIds').optional().isArray({ max: 500 }).bail()
+        .custom((ids: unknown[]) => new Set(ids).size === ids.length),
+    body('partIds.*').optional().isUUID(),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, [
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, [
             'name', 'email', 'accessRole', 'operationalRankId', 'facilityIds', 'partIds',
         ]);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const data = await createTenantAccess(db, actor, {
-            name: body.name as string,
-            email: body.email as string,
-            accessRole: body.accessRole,
-            operationalRankId: body.operationalRankId as string | null | undefined,
-            facilityIds: body.facilityIds as string[] | undefined,
-            partIds: body.partIds as string[] | undefined,
+            name: payload.name as string,
+            email: payload.email as string,
+            accessRole: payload.accessRole,
+            operationalRankId: payload.operationalRankId as string | null | undefined,
+            facilityIds: payload.facilityIds as string[] | undefined,
+            partIds: payload.partIds as string[] | undefined,
         });
         res.status(201).json({ success: true, data });
     } catch (error) {
@@ -133,18 +172,24 @@ router.post('/', async (req: Request, res: Response) => {
     }
 });
 
-router.patch('/:id/role', async (req: Request, res: Response) => {
+router.patch('/:id/role',
+    param('id').isUUID(),
+    exactBodyFields(['expectedVersion', 'accessRole']),
+    body('expectedVersion').isISO8601({ strict: true, strictSeparator: true }),
+    body('accessRole').isIn(TENANT_ASSIGNABLE_ROLES),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion', 'accessRole']);
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, ['expectedVersion', 'accessRole']);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const data = await changeTenantAccessRole(
             db,
             actor,
             requiredTargetId(req),
-            expectedVersion(body),
-            body.accessRole,
+            expectedVersion(payload),
+            payload.accessRole,
         );
         res.json({ success: true, data });
     } catch (error) {
@@ -152,22 +197,26 @@ router.patch('/:id/role', async (req: Request, res: Response) => {
     }
 });
 
-router.patch('/:id/state', async (req: Request, res: Response) => {
+router.patch('/:id/state',
+    param('id').isUUID(),
+    exactBodyFields(['expectedVersion', 'action']),
+    body('expectedVersion').isISO8601({ strict: true, strictSeparator: true }),
+    body('action').isIn(['ACTIVATE', 'DEACTIVATE', 'APPROVE', 'RESTORE']),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion', 'action', 'isActive', 'status']);
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, ['expectedVersion', 'action']);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const input: TenantAccessStateInput = {
-            action: body.action as TenantAccessStateInput['action'],
-            isActive: body.isActive as boolean | undefined,
-            status: body.status as UserStatus | undefined,
+            action: payload.action as TenantAccessStateInput['action'],
         };
         const data = await changeTenantAccessState(
             db,
             actor,
             requiredTargetId(req),
-            expectedVersion(body),
+            expectedVersion(payload),
             input,
         );
         res.json({ success: true, data });
@@ -176,18 +225,26 @@ router.patch('/:id/state', async (req: Request, res: Response) => {
     }
 });
 
-router.patch('/:id/facilities', async (req: Request, res: Response) => {
+router.patch('/:id/facilities',
+    param('id').isUUID(),
+    exactBodyFields(['expectedVersion', 'facilityIds']),
+    body('expectedVersion').isISO8601({ strict: true, strictSeparator: true }),
+    body('facilityIds').isArray({ max: 100 }).bail()
+        .custom((ids: unknown[]) => new Set(ids).size === ids.length),
+    body('facilityIds.*').isUUID(),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion', 'facilityIds']);
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, ['expectedVersion', 'facilityIds']);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const data = await changeTenantAccessFacilities(
             db,
             actor,
             requiredTargetId(req),
-            expectedVersion(body),
-            body.facilityIds,
+            expectedVersion(payload),
+            payload.facilityIds,
         );
         res.json({ success: true, data });
     } catch (error) {
@@ -195,11 +252,19 @@ router.patch('/:id/facilities', async (req: Request, res: Response) => {
     }
 });
 
-router.patch('/:id/operational-rank', async (req: Request, res: Response) => {
+router.patch('/:id/operational-rank',
+    param('id').isUUID(),
+    exactBodyFields(['expectedVersion', 'operationalRankId']),
+    body('expectedVersion').isISO8601({ strict: true, strictSeparator: true }),
+    body('operationalRankId').exists({ values: 'undefined' }).bail().custom((value) => value === null || (
+        typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+    )),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion', 'operationalRankId']);
-        if (body.operationalRankId !== null && typeof body.operationalRankId !== 'string') {
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, ['expectedVersion', 'operationalRankId']);
+        if (payload.operationalRankId !== null && typeof payload.operationalRankId !== 'string') {
             throw new BadRequestError(
                 'operationalRankId must be a string or null',
                 'INVALID_OPERATIONAL_RANK',
@@ -211,8 +276,8 @@ router.patch('/:id/operational-rank', async (req: Request, res: Response) => {
             db,
             actor,
             requiredTargetId(req),
-            expectedVersion(body),
-            body.operationalRankId as string | null,
+            expectedVersion(payload),
+            payload.operationalRankId as string | null,
         );
         res.json({ success: true, data });
     } catch (error) {
@@ -220,26 +285,36 @@ router.patch('/:id/operational-rank', async (req: Request, res: Response) => {
     }
 });
 
-router.post('/:id/reset-password', async (req: Request, res: Response) => {
+router.post('/:id/reset-password',
+    param('id').isUUID(),
+    exactBodyFields(['expectedVersion']),
+    body('expectedVersion').isISO8601({ strict: true, strictSeparator: true }),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion']);
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, ['expectedVersion']);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
-        const data = await resetTenantAccessPassword(db, actor, requiredTargetId(req), expectedVersion(body));
+        const data = await resetTenantAccessPassword(db, actor, requiredTargetId(req), expectedVersion(payload));
         res.json({ success: true, data });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_PASSWORD_RESET_FAILED', 'Failed to initiate password reset');
     }
 });
 
-router.post('/:id/resend-confirmation', async (req: Request, res: Response) => {
+router.post('/:id/resend-confirmation',
+    param('id').isUUID(),
+    exactBodyFields(['expectedVersion']),
+    body('expectedVersion').isISO8601({ strict: true, strictSeparator: true }),
+    async (req: Request, res: Response) => {
+    if (rejectInvalidTenantAccessRequest(req, res)) return;
     try {
-        const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion']);
+        const payload = bodyObject(req);
+        rejectDisallowedBodyFields(payload, ['expectedVersion']);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
-        const data = await resendTenantAccessConfirmation(db, actor, requiredTargetId(req), expectedVersion(body));
+        const data = await resendTenantAccessConfirmation(db, actor, requiredTargetId(req), expectedVersion(payload));
         res.json({ success: true, data });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_CONFIRMATION_FAILED', 'Failed to resend confirmation email');

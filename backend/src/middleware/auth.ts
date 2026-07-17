@@ -81,6 +81,20 @@ export function invalidateUserCache(userId: string): void {
     });
 }
 
+/**
+ * Security-sensitive variant used after authorization mutations. It only
+ * resolves when the shared invalidation channel accepted the event; callers
+ * can then fail closed instead of reporting a globally effective change while
+ * another instance may still hold stale authority.
+ */
+export async function invalidateUserCacheAcrossInstances(userId: string): Promise<void> {
+    userCache.delete(userId);
+    const published = await publishUserCacheInvalidation(userId);
+    if (!published) {
+        throw new Error('Cross-instance user cache invalidation is unavailable');
+    }
+}
+
 function setCachedUser(userId: string, data: any) {
     userCache.set(userId, { data, expiresAt: Date.now() + USER_CACHE_TTL_MS });
     // Evict stale entries periodically (keep map from growing)

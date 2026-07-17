@@ -10,6 +10,11 @@ const {
     writePersonnelAudit,
     lockTenantQuota,
     getTenantPrisma,
+    invalidateUserCacheAcrossInstances,
+    disconnectPersonnelSocketsAcrossInstances,
+    sendPasswordResetEmail,
+    sendVerificationEmail,
+    mockLogger,
 } = vi.hoisted(() => ({
     lockContext: vi.fn(),
     ensureActiveAdminRemains: vi.fn(),
@@ -18,6 +23,11 @@ const {
     writePersonnelAudit: vi.fn(),
     lockTenantQuota: vi.fn(),
     getTenantPrisma: vi.fn(),
+    invalidateUserCacheAcrossInstances: vi.fn(),
+    disconnectPersonnelSocketsAcrossInstances: vi.fn(),
+    sendPasswordResetEmail: vi.fn(),
+    sendVerificationEmail: vi.fn(),
+    mockLogger: { error: vi.fn() },
 }));
 
 vi.mock('./personnelAuthorizationService', () => ({
@@ -27,16 +37,16 @@ vi.mock('./personnelAuthorizationService', () => ({
     validatePersonnelAssignments,
     writePersonnelAudit,
 }));
-vi.mock('../middleware/auth', () => ({ invalidateUserCache: vi.fn() }));
-vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets: vi.fn() }));
+vi.mock('../middleware/auth', () => ({ invalidateUserCacheAcrossInstances }));
+vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSocketsAcrossInstances }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma }));
 vi.mock('./tenantQuotaService', () => ({ lockAndCheckTenantQuota: lockTenantQuota }));
 vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockResolvedValue('new.user') }));
 vi.mock('./emailService', () => ({
-    sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
-    sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
+    sendPasswordResetEmail,
+    sendVerificationEmail,
 }));
-vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
+vi.mock('../config/logger', () => ({ default: mockLogger }));
 
 import {
     assertExactTenantAdmin,
@@ -120,6 +130,10 @@ beforeEach(() => {
     writePersonnelAudit.mockResolvedValue(undefined);
     lockTenantQuota.mockResolvedValue({ allowed: true, max: 100, current: 1 });
     getTenantPrisma.mockReturnValue({ tenant: true });
+    invalidateUserCacheAcrossInstances.mockResolvedValue(undefined);
+    disconnectPersonnelSocketsAcrossInstances.mockResolvedValue(0);
+    sendPasswordResetEmail.mockResolvedValue(true);
+    sendVerificationEmail.mockResolvedValue(true);
 });
 
 function lockFor(row = target(), currentActor = actor) {
@@ -420,7 +434,7 @@ describe('tenant access role mutations', () => {
 });
 
 describe('tenant access state, scope, and rank mutations', () => {
-    it('supports activate, deactivate, approve, restore, and explicit patch state changes', async () => {
+    it('supports activate, deactivate, approve, and restore through explicit actions only', async () => {
         const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any }> = [
             { action: 'ACTIVATE', row: target({ isActive: false }) },
             { action: 'DEACTIVATE', row: target() },
@@ -438,13 +452,11 @@ describe('tenant access state, scope, and rank mutations', () => {
 
         const db = dbWith();
         lockFor(target());
-        await changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {
+        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {
+            action: 'DEACTIVATE',
             isActive: true,
-            status: UserStatus.APPROVED,
-        });
-        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ isActive: true, status: UserStatus.APPROVED }),
-        }));
+        })).rejects.toMatchObject({ code: 'AMBIGUOUS_ACCESS_STATE' });
+        expect(db.user.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects invalid state payloads and state transitions before writes', async () => {
@@ -452,9 +464,9 @@ describe('tenant access state, scope, and rank mutations', () => {
         await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {}))
             .rejects.toMatchObject({ code: 'NO_ACCESS_CHANGES' });
         await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { isActive: 'yes' as any }))
-            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
+            .rejects.toMatchObject({ code: 'AMBIGUOUS_ACCESS_STATE' });
         await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { status: 'NOT_A_STATUS' as any }))
-            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
+            .rejects.toMatchObject({ code: 'AMBIGUOUS_ACCESS_STATE' });
 
         const transitions: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; code: string }> = [
             { action: 'RESTORE', row: target(), code: 'INVALID_ACCESS_STATE' },
@@ -516,6 +528,19 @@ describe('tenant access state, scope, and rank mutations', () => {
         lockFor();
         await expect(changeTenantOperationalRank(db, actor, 'user-2', updatedAt.toISOString(), 'missing-rank'))
             .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+    });
+
+    it('rejects self-scoping changes before assignment or rank writes', async () => {
+        const db = dbWith(target({ id: actor.id }));
+        lockFor(target({ id: actor.id }));
+        await expect(changeTenantAccessFacilities(db, actor, actor.id, updatedAt.toISOString(), ['facility-1']))
+            .rejects.toMatchObject({ code: 'SELF_ACCOUNT_CHANGE_FORBIDDEN' });
+        expect(validatePersonnelAssignments).not.toHaveBeenCalled();
+
+        lockFor(target({ id: actor.id }));
+        await expect(changeTenantOperationalRank(db, actor, actor.id, updatedAt.toISOString(), 'rank-2'))
+            .rejects.toMatchObject({ code: 'SELF_ACCOUNT_CHANGE_FORBIDDEN' });
+        expect(db.rank.findFirst).not.toHaveBeenCalled();
     });
 });
 
@@ -597,5 +622,131 @@ describe('tenant access email and account lifecycle mutations', () => {
     it('returns the tenant-scoped Prisma client for request handlers', () => {
         expect(tenantAccessDbForRequest(actor.companyId)).toEqual({ tenant: true });
         expect(getTenantPrisma).toHaveBeenCalledWith(actor.companyId);
+    });
+
+    it.each([
+        ['create', 'false'],
+        ['create', 'reject'],
+        ['approve', 'false'],
+        ['approve', 'reject'],
+        ['reset', 'false'],
+        ['reset', 'reject'],
+        ['resend', 'false'],
+        ['resend', 'reject'],
+    ] as const)('fails closed and durably records %s email %s outcomes', async (flow, failureMode) => {
+        const pending = target({ status: UserStatus.PENDING });
+        const db = dbWith(flow === 'approve' || flow === 'resend' ? pending : target());
+        const emailMock = flow === 'reset' ? sendPasswordResetEmail : sendVerificationEmail;
+        if (failureMode === 'false') emailMock.mockResolvedValueOnce(false);
+        else emailMock.mockRejectedValueOnce(new Error('provider failure containing client_secret=redacted'));
+
+        let operation: Promise<unknown>;
+        if (flow === 'create') {
+            const created = target({ id: 'new-user', status: UserStatus.PENDING });
+            db.user.findFirst.mockReset();
+            db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(created);
+            db.user.create.mockResolvedValue(created);
+            lockForCreate();
+            operation = createTenantAccess(db, actor, {
+                name: 'New User',
+                email: 'new@example.com',
+            });
+        } else if (flow === 'approve') {
+            lockFor(pending);
+            operation = changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { action: 'APPROVE' });
+        } else if (flow === 'reset') {
+            lockFor();
+            operation = resetTenantAccessPassword(db, actor, 'user-2', updatedAt.toISOString());
+        } else {
+            lockFor(pending);
+            operation = resendTenantAccessConfirmation(db, actor, 'user-2', updatedAt.toISOString());
+        }
+
+        await expect(operation).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'TENANT_ACCESS_EMAIL_DELIVERY_FAILED',
+        });
+        expect(writePersonnelAudit).toHaveBeenCalledWith(
+            db,
+            expect.objectContaining({ companyId: actor.companyId }),
+            LogAction.UPDATE,
+            flow === 'create' ? 'new-user' : 'user-2',
+            'Tenant access external effect outcome',
+            expect.objectContaining({
+                effect: flow === 'reset' ? 'password-reset-email' : 'verification-email',
+                outcome: 'failed',
+            }),
+        );
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'Tenant access email delivery failed',
+            expect.objectContaining({ userId: flow === 'create' ? 'new-user' : 'user-2' }),
+        );
+        expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('client_secret');
+    });
+});
+
+describe('tenant access distributed authorization propagation', () => {
+    it('returns a truthful 503 and failed audit when either fanout path fails', async () => {
+        const db = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN }));
+        invalidateUserCacheAcrossInstances.mockRejectedValueOnce(new Error('redis unavailable'));
+
+        await expect(changeTenantAccessRole(
+            db,
+            actor,
+            'user-2',
+            updatedAt.toISOString(),
+            UserRole.MANAGER,
+        )).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_PROPAGATION_UNAVAILABLE',
+        });
+        expect(disconnectPersonnelSocketsAcrossInstances).toHaveBeenCalledWith(
+            actor.companyId,
+            ['user-2'],
+            'authorization-changed',
+        );
+        expect(writePersonnelAudit).toHaveBeenCalledWith(
+            db,
+            expect.objectContaining({ id: actor.id }),
+            LogAction.UPDATE,
+            'user-2',
+            'Tenant access external effect outcome',
+            expect.objectContaining({ effect: 'authorization-propagation', outcome: 'failed' }),
+        );
+    });
+
+    it('does not attempt external completion when the transactional audit fails', async () => {
+        const db = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN }));
+        writePersonnelAudit.mockRejectedValueOnce(new Error('audit unavailable'));
+
+        await expect(changeTenantAccessRole(
+            db,
+            actor,
+            'user-2',
+            updatedAt.toISOString(),
+            UserRole.MANAGER,
+        )).rejects.toThrow('audit unavailable');
+        expect(invalidateUserCacheAcrossInstances).not.toHaveBeenCalled();
+        expect(disconnectPersonnelSocketsAcrossInstances).not.toHaveBeenCalled();
+    });
+
+    it('never reports success when failed-outcome audit persistence also fails', async () => {
+        const db = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN }));
+        writePersonnelAudit
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error('failure audit unavailable'));
+        disconnectPersonnelSocketsAcrossInstances.mockRejectedValueOnce(new Error('socket fanout unavailable'));
+
+        await expect(changeTenantAccessRole(
+            db,
+            actor,
+            'user-2',
+            updatedAt.toISOString(),
+            UserRole.MANAGER,
+        )).rejects.toThrow('failure audit unavailable');
+        expect(invalidateUserCacheAcrossInstances).toHaveBeenCalledWith('user-2');
     });
 });

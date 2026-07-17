@@ -19,8 +19,8 @@ import {
     writePersonnelAudit,
 } from './personnelAuthorizationService';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
-import { invalidateUserCache } from '../middleware/auth';
-import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { invalidateUserCacheAcrossInstances } from '../middleware/auth';
+import { disconnectPersonnelSocketsAcrossInstances } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { sendPasswordResetEmail, sendVerificationEmail } from './emailService';
 import logger from '../config/logger';
@@ -71,6 +71,7 @@ export interface TenantAccessActor {
     companyId: string;
     name: string;
     role: UserRole;
+    requestId?: string;
 }
 
 export interface TenantAccessCreateInput {
@@ -250,6 +251,73 @@ function toPersonnelActor(actor: TenantAccessActor): PersonnelActor {
         role: actor.role,
         rank: null,
     };
+}
+
+type TenantAccessExternalEffect = 'authorization-propagation' | 'verification-email' | 'password-reset-email';
+
+async function recordExternalEffectOutcome(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    targetId: string,
+    effect: TenantAccessExternalEffect,
+    outcome: 'accepted' | 'failed',
+): Promise<void> {
+    await db.$transaction(async (tx: any) => {
+        await writePersonnelAudit(
+            tx,
+            toPersonnelActor(actor),
+            LogAction.UPDATE,
+            targetId,
+            'Tenant access external effect outcome',
+            { effect, outcome, requestId: actor.requestId },
+        );
+    });
+}
+
+async function propagateAuthorizationChange(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    targetId: string,
+    reason: string,
+): Promise<void> {
+    try {
+        await Promise.all([
+            invalidateUserCacheAcrossInstances(targetId),
+            disconnectPersonnelSocketsAcrossInstances(actor.companyId, [targetId], reason),
+        ]);
+    } catch {
+        await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'failed');
+        throw new HttpError(
+            503,
+            'AUTHORIZATION_PROPAGATION_UNAVAILABLE',
+            'The access change committed but global authorization propagation is unavailable',
+        );
+    }
+    await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'accepted');
+}
+
+async function deliverTenantAccessEmail(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    targetId: string,
+    effect: 'verification-email' | 'password-reset-email',
+    delivery: () => Promise<boolean>,
+): Promise<void> {
+    let delivered: boolean;
+    try {
+        delivered = await delivery();
+    } catch {
+        delivered = false;
+    }
+    await recordExternalEffectOutcome(db, actor, targetId, effect, delivered ? 'accepted' : 'failed');
+    if (!delivered) {
+        logger.error('Tenant access email delivery failed', { userId: targetId, effect });
+        throw new HttpError(
+            503,
+            'TENANT_ACCESS_EMAIL_DELIVERY_FAILED',
+            'The access change committed but the required email was not accepted for delivery',
+        );
+    }
 }
 
 function toLastActiveAt(user: any): string | null {
@@ -537,6 +605,7 @@ export async function changeTenantAccessRole(
     assertExactTenantAdmin(actor);
     const requestedRole = resolveTenantAccessRole(accessRole);
     await assertTargetExistsForTenant(db, targetId);
+    let changed = false;
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
@@ -554,55 +623,49 @@ export async function changeTenantAccessRole(
             LogAction.UPDATE,
             target.id,
             'Tenant access role changed',
-            { previousRole: target.role, accessRole: requestedRole },
+            { previousRole: target.role, accessRole: requestedRole, requestId: actor.requestId },
         );
+        changed = true;
     });
-    invalidateUserCache(targetId);
-    disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
+    if (changed) {
+        await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
+    }
     return getTenantAccessUser(db, actor, targetId);
 }
 
 function resolveStateChange(target: any, input: TenantAccessStateInput): Record<string, unknown> {
+    if (input.isActive !== undefined || input.status !== undefined) {
+        throw new BadRequestError(
+            'State changes must use one explicit action',
+            'AMBIGUOUS_ACCESS_STATE',
+        );
+    }
+    if (!input.action) {
+        throw new BadRequestError('A state action is required', 'NO_ACCESS_CHANGES');
+    }
     const changes: Record<string, unknown> = {};
-    if (input.action) {
-        switch (input.action) {
-            case 'ACTIVATE':
-                changes.isActive = true;
-                break;
-            case 'DEACTIVATE':
-                changes.isActive = false;
-                changes.deletedAt = new Date();
-                break;
-            case 'APPROVE':
-                // Approval starts the existing verified-email + user-chosen
-                // password flow. The account stays PENDING until the invitee
-                // verifies email and completes /auth/set-password.
-                changes.status = UserStatus.PENDING;
-                changes.isActive = true;
-                changes.deletedAt = null;
-                break;
-            case 'RESTORE':
-                changes.isActive = true;
-                changes.deletedAt = null;
-                break;
-            default:
-                throw new BadRequestError('Invalid tenant access state action', 'INVALID_ACCESS_ACTION');
-        }
-    }
-    if (input.isActive !== undefined) {
-        if (typeof input.isActive !== 'boolean') {
-            throw new BadRequestError('isActive must be boolean', 'INVALID_ACCESS_STATE');
-        }
-        changes.isActive = input.isActive;
-    }
-    if (input.status !== undefined) {
-        if (!Object.values(UserStatus).includes(input.status)) {
-            throw new BadRequestError('Invalid user status', 'INVALID_ACCESS_STATE');
-        }
-        changes.status = input.status;
-    }
-    if (Object.keys(changes).length === 0) {
-        throw new BadRequestError('A state change is required', 'NO_ACCESS_CHANGES');
+    switch (input.action) {
+        case 'ACTIVATE':
+            changes.isActive = true;
+            break;
+        case 'DEACTIVATE':
+            changes.isActive = false;
+            changes.deletedAt = new Date();
+            break;
+        case 'APPROVE':
+            // Approval starts the existing verified-email + user-chosen
+            // password flow. The account stays PENDING until the invitee
+            // verifies email and completes /auth/set-password.
+            changes.status = UserStatus.PENDING;
+            changes.isActive = true;
+            changes.deletedAt = null;
+            break;
+        case 'RESTORE':
+            changes.isActive = true;
+            changes.deletedAt = null;
+            break;
+        default:
+            throw new BadRequestError('Invalid tenant access state action', 'INVALID_ACCESS_ACTION');
     }
     return changes;
 }
@@ -673,15 +736,18 @@ export async function changeTenantAccessState(
             action,
             target.id,
             'Tenant access state changed',
-            { action: input.action ?? 'PATCH', before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes },
+            { action: input.action, before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes, requestId: actor.requestId },
         );
     });
-    invalidateUserCache(targetId);
-    disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
+    await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
     if (approvalToken && approvalEmail) {
-        sendVerificationEmail(approvalEmail, approvalToken, approvalName).catch((error) => {
-            logger.error('Failed to send tenant access activation email', { userId: targetId, error });
-        });
+        await deliverTenantAccessEmail(
+            db,
+            actor,
+            targetId,
+            'verification-email',
+            () => sendVerificationEmail(approvalEmail, approvalToken, approvalName),
+        );
     }
     return getTenantAccessUser(db, actor, targetId);
 }
@@ -698,6 +764,7 @@ export async function changeTenantAccessFacilities(
     await assertTargetExistsForTenant(db, targetId);
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
+        ensureNotSelf(actor, target);
         const partIds = (target.partAssignments ?? []).map((assignment: { partId: string }) => assignment.partId);
         assertOperationalTarget(target);
         await validatePersonnelAssignments(tx, currentActor, {
@@ -723,11 +790,10 @@ export async function changeTenantAccessFacilities(
             LogAction.UPDATE,
             target.id,
             'Tenant access facility scope changed',
-            { facilityIds },
+            { facilityIds, requestId: actor.requestId },
         );
     });
-    invalidateUserCache(targetId);
-    disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
+    await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -745,6 +811,7 @@ export async function changeTenantOperationalRank(
     await assertTargetExistsForTenant(db, targetId);
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
+        ensureNotSelf(actor, target);
         assertOperationalTarget(target);
         if (operationalRankId) {
             const rank = await tx.rank.findFirst({ where: { id: operationalRankId } });
@@ -760,11 +827,10 @@ export async function changeTenantOperationalRank(
             LogAction.UPDATE,
             target.id,
             'Operational rank changed',
-            { rankId: operationalRankId },
+            { rankId: operationalRankId, requestId: actor.requestId },
         );
     });
-    invalidateUserCache(targetId);
-    disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
+    await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -795,14 +861,17 @@ export async function resetTenantAccessPassword(
             LogAction.UPDATE,
             target.id,
             'Tenant password reset initiated',
-            { flow: 'one-time-reset-link', expiresAt },
+            { flow: 'one-time-reset-link', expiresAt, requestId: actor.requestId },
         );
     });
-    invalidateUserCache(targetId);
-    disconnectPersonnelSockets(actor.companyId, [targetId], 'password-reset-required');
-    sendPasswordResetEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Failed to send tenant password reset email', { userId: targetId, error });
-    });
+    await propagateAuthorizationChange(db, actor, targetId, 'password-reset-required');
+    await deliverTenantAccessEmail(
+        db,
+        actor,
+        targetId,
+        'password-reset-email',
+        () => sendPasswordResetEmail(targetEmail, token, targetName),
+    );
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -838,14 +907,17 @@ export async function resendTenantAccessConfirmation(
             LogAction.UPDATE,
             target.id,
             'Tenant confirmation email resent',
-            { expiresAt },
+            { expiresAt, requestId: actor.requestId },
         );
     });
-    invalidateUserCache(targetId);
-    disconnectPersonnelSockets(actor.companyId, [targetId], 'verification-restarted');
-    sendVerificationEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Failed to send tenant confirmation email', { userId: targetId, error });
-    });
+    await propagateAuthorizationChange(db, actor, targetId, 'verification-restarted');
+    await deliverTenantAccessEmail(
+        db,
+        actor,
+        targetId,
+        'verification-email',
+        () => sendVerificationEmail(targetEmail, token, targetName),
+    );
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -951,13 +1023,17 @@ export async function createTenantAccess(
             LogAction.CREATE,
             created.id,
             'Tenant access account created',
-            { accessRole, operationalRankId: input.operationalRankId ?? null, facilityIds, partIds },
+            { accessRole, operationalRankId: input.operationalRankId ?? null, facilityIds, partIds, requestId: actor.requestId },
         );
     });
 
-    sendVerificationEmail(email, verificationToken, input.name.trim()).catch((error) => {
-        logger.error('Failed to send tenant access verification email', { userId: targetId, error });
-    });
+    await deliverTenantAccessEmail(
+        db,
+        actor,
+        targetId,
+        'verification-email',
+        () => sendVerificationEmail(email, verificationToken, input.name.trim()),
+    );
     return getTenantAccessUser(db, actor, targetId);
 }
 

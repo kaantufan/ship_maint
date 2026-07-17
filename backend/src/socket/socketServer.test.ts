@@ -71,6 +71,7 @@ import {
     _sweepExpiredSocketsForTesting,
     _trackConnectedSocketForTesting,
     disconnectPersonnelSockets,
+    disconnectPersonnelSocketsAcrossInstances,
     getTotalConnectedSockets,
     initSocketServer,
 } from './socketServer';
@@ -206,6 +207,22 @@ describe('disconnectPersonnelSockets', () => {
             userId: 'user-1',
             reason: 'authorization-changed',
         });
+    });
+
+    it('fails closed when strict cross-instance revocation is false or rejected', async () => {
+        socketMocks.publish.mockResolvedValueOnce(false);
+        await expect(disconnectPersonnelSocketsAcrossInstances(
+            'company-1',
+            ['user-false'],
+            'authorization-changed',
+        )).rejects.toThrow('Cross-instance socket revocation is unavailable');
+
+        socketMocks.publish.mockRejectedValueOnce(new Error('redis rejected'));
+        await expect(disconnectPersonnelSocketsAcrossInstances(
+            'company-1',
+            ['user-reject'],
+            'authorization-changed',
+        )).rejects.toThrow('redis rejected');
     });
 
     it('applies a remote revocation locally without publishing it again', async () => {

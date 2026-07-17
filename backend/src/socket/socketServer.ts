@@ -345,6 +345,27 @@ export function disconnectPersonnelSockets(
     return disconnected;
 }
 
+/** Awaitable fail-closed fanout for authorization-sensitive mutations. */
+export async function disconnectPersonnelSocketsAcrossInstances(
+    companyId: string,
+    userIds: string[],
+    reason = 'authorization-changed',
+): Promise<number> {
+    const uniqueUserIds = [...new Set(userIds)];
+    let disconnected = 0;
+
+    for (const userId of uniqueUserIds) {
+        const event = { companyId, userId, reason };
+        disconnected += disconnectLocalPersonnelSockets(event);
+        const published = await publishUserSocketRevocation(event);
+        if (!published) {
+            throw new Error('Cross-instance socket revocation is unavailable');
+        }
+    }
+
+    return disconnected;
+}
+
 onRemoteSocketRevocation((event) => {
     disconnectLocalPersonnelSockets(event);
 });

@@ -61,6 +61,7 @@ import {
     hasPermission,
     _clearUserCacheForTesting,
     invalidateUserCache,
+    invalidateUserCacheAcrossInstances,
 } from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import {
@@ -638,6 +639,19 @@ describe('invalidateUserCache — Redis pub/sub (R3)', () => {
         // publishUserCacheInvalidation must be called with the userId
         expect(mockPublish).toHaveBeenCalledOnce();
         expect(mockPublish).toHaveBeenCalledWith('user-123');
+    });
+
+    it('makes security-sensitive invalidation awaitable and rejects false/rejected publish outcomes', async () => {
+        mockPublish.mockResolvedValueOnce(false);
+        await expect(invalidateUserCacheAcrossInstances('user-false'))
+            .rejects.toThrow('Cross-instance user cache invalidation is unavailable');
+
+        mockPublish.mockRejectedValueOnce(new Error('redis rejected'));
+        await expect(invalidateUserCacheAcrossInstances('user-reject'))
+            .rejects.toThrow('redis rejected');
+
+        mockPublish.mockResolvedValueOnce(true);
+        await expect(invalidateUserCacheAcrossInstances('user-ok')).resolves.toBeUndefined();
     });
 
     // ─── 2. local Map cleared synchronously even if publish fails ─────────────

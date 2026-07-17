@@ -32,6 +32,13 @@ vi.mock('../middleware/auth', () => ({
 }));
 vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
 vi.mock('../services/tenantAccessService', () => ({
+    TENANT_ASSIGNABLE_ROLES: [
+        UserRole.ADMIN,
+        UserRole.MANAGER,
+        UserRole.TECHNICIAN,
+        UserRole.VIEWER,
+        UserRole.REQUESTER,
+    ],
     createTenantAccess,
     changeTenantAccessRole,
     changeTenantAccessState,
@@ -57,6 +64,35 @@ function handler(method: string, path: string): any {
     throw new Error(`Route ${method} ${path} not found`);
 }
 
+function handlers(method: string, path: string): any[] {
+    for (const layer of (router as any).stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack.map((entry: any) => entry.handle);
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
+async function runRoute(method: string, path: string, req: any, res: any): Promise<void> {
+    const chain = handlers(method, path);
+    const dispatch = async (index: number): Promise<void> => {
+        if (index >= chain.length) return;
+        await new Promise<void>((resolve, reject) => {
+            let nextCalled = false;
+            const next = (error?: unknown) => {
+                if (nextCalled) return;
+                nextCalled = true;
+                if (error) reject(error);
+                else dispatch(index + 1).then(resolve, reject);
+            };
+            Promise.resolve(chain[index](req, res, next)).then(() => {
+                if (!nextCalled) resolve();
+            }, reject);
+        });
+    };
+    await dispatch(0);
+}
+
 function response() {
     return {
         status: vi.fn().mockReturnThis(),
@@ -72,6 +108,10 @@ const reqUser = {
     role: UserRole.ADMIN,
 };
 
+const TARGET_ID = '11111111-1111-4111-8111-111111111111';
+const FACILITY_ID = '22222222-2222-4222-8222-222222222222';
+const VERSION = '2026-07-14T10:00:00.000Z';
+
 beforeEach(() => {
     vi.clearAllMocks();
     getTenantPrisma.mockReturnValue({});
@@ -79,6 +119,60 @@ beforeEach(() => {
     getTenantAccessUser.mockResolvedValue({ id: 'target-1' });
 });
 describe('tenant access route contract', () => {
+    it.each([
+        ['post', '/', { name: 'x', email: 'not-email' }],
+        ['post', '/', { name: 'Valid User', email: 'valid@example.com', facilityIds: [FACILITY_ID, FACILITY_ID] }],
+        ['post', '/', { name: 'Valid User', email: 'valid@example.com', unknown: true }],
+        ['patch', '/:id/role', { expectedVersion: VERSION, accessRole: 'SUPER_ADMIN' }],
+        ['patch', '/:id/state', { expectedVersion: VERSION, action: 'APPROVE', status: UserStatus.APPROVED }],
+        ['patch', '/:id/facilities', { expectedVersion: VERSION, facilityIds: [FACILITY_ID, FACILITY_ID] }],
+        ['patch', '/:id/operational-rank', { expectedVersion: VERSION }],
+        ['post', '/:id/reset-password', { expectedVersion: 'v1' }],
+        ['post', '/:id/resend-confirmation', { expectedVersion: VERSION, extra: true }],
+    ] as const)('rejects hostile %s %s input before any service side effect', async (method, path, body) => {
+        const res = response();
+        await runRoute(method, path, {
+            user: reqUser,
+            params: path.includes(':id') ? { id: TARGET_ID } : {},
+            body,
+        }, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Request validation failed' },
+        });
+        expect(createTenantAccess).not.toHaveBeenCalled();
+        expect(changeTenantAccessRole).not.toHaveBeenCalled();
+        expect(changeTenantAccessState).not.toHaveBeenCalled();
+        expect(changeTenantAccessFacilities).not.toHaveBeenCalled();
+        expect(changeTenantOperationalRank).not.toHaveBeenCalled();
+        expect(resetTenantAccessPassword).not.toHaveBeenCalled();
+        expect(resendTenantAccessConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('accepts an explicit null operational rank clear and consumes the validated version', async () => {
+        changeTenantOperationalRank.mockResolvedValue({ id: TARGET_ID, operationalRankId: null });
+        const res = response();
+        await runRoute('patch', '/:id/operational-rank', {
+            user: reqUser,
+            params: { id: TARGET_ID },
+            body: { expectedVersion: VERSION, operationalRankId: null },
+        }, res);
+
+        expect(changeTenantOperationalRank).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ companyId: 'company-1' }),
+            TARGET_ID,
+            VERSION,
+            null,
+        );
+        expect(res.json).toHaveBeenCalledWith({
+            success: true,
+            data: { id: TARGET_ID, operationalRankId: null },
+        });
+    });
+
     it('rejects a mixed legacy role payload before calling the service', async () => {
         const res = response();
         await handler('post', '/')({
@@ -153,7 +247,7 @@ describe('tenant access route contract', () => {
 
         const stateRes = response();
         await handler('patch', '/:id/state')({ user: reqUser, params: { id: 'target-1' }, body: {
-            expectedVersion: 'v1', action: 'APPROVE', isActive: true, status: UserStatus.PENDING,
+            expectedVersion: 'v1', action: 'APPROVE',
         } } as any, stateRes);
         expect(changeTenantAccessState).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v1', expect.objectContaining({ action: 'APPROVE' }));
 
