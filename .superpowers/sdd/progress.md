@@ -42,7 +42,7 @@ production boundary.
 
 ## Checkpoints
 
-- [ ] Task 1: fleet endpoints selected-facility scope
+- [x] Task 1: fleet endpoints selected-facility scope — commits `87e0f1a` + `f852eb3`; focused 112/112, full backend 3049 passed, lint/typecheck/raw-SQL/upsert green; independent R2 spec/security and quality review APPROVED
 - [ ] Task 2: facility-local Assets UI
 - [ ] Task 3: typed/truthful email transport
 - [ ] Task 4: durable invitation lifecycle
@@ -52,3 +52,9 @@ production boundary.
 
 External DNS, provider, mailbox, seed mail, migration deploy and production
 actions remain unauthorized and are not part of the local implementation phase.
+
+### Task 1 review evidence
+
+- Implementer report: `/tmp/neryth-v8-known-gaps-task-1-report.md`
+- Initial review: `/tmp/neryth-v8-known-gaps-task-1-review.md` (one Important mounted-chain finding)
+- Corrected review: `/tmp/neryth-v8-known-gaps-task-1-review-r2.md` (APPROVED; no remaining findings)

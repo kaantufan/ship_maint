@@ -29,6 +29,8 @@
 
 - `backend/src/routes/fleet.ts`
 - new `backend/src/routes/fleet.test.ts`
+- `backend/src/routes/index.ts` for the reviewed production mount guard
+- the Fleet block of `backend/src/__tests__/routes/advancedRoutes.test.ts`
 
 **Requirements:**
 
@@ -57,6 +59,8 @@ npm --prefix backend run lint -- --no-warn-ignored src/routes/fleet.ts src/route
 - `frontend/src/services/queryKeys.ts`
 - `frontend/src/config/sidebarRegistry.ts`
 - `frontend/src/config/capabilityRegistry.ts`
+- `frontend/src/App.tsx`
+- directly affected navigation/route/sector contract tests
 - `frontend/src/services/api/dashboard.ts` only if the local hierarchy still needs fleet summaries
 - relevant 11 locale JSON files
 
@@ -68,6 +72,10 @@ npm --prefix backend run lint -- --no-warn-ignored src/routes/fleet.ts src/route
 - Render selected facility's systems and parts using sector terminology; do not render another top-level Facility card or a duplicate facility selector.
 - A -> B switch must remove A data immediately and reject late A responses.
 - Keep tenant-wide portfolio management distinct. `/api/facilities` and the header selector remain global.
+- Make the selected-facility Assets hierarchy available in every sector that has `facilities.read`; it is not the sector-gated FLEET analytics feature.
+- Use the existing `/fleet` URL only as a compatibility path: guard it through canonical navigation/facility-read authorization, remove its fleet-sector visibility restriction, and label it with the selected sector's `systems` terminology.
+- Move the tenant-wide Facilities entry out of the Assets group into Management without weakening direct-route authorization.
+- Do not call fleet analytics endpoints unless the page still renders their summaries; the hierarchy source is the selected `/facilities/:id` detail response.
 - Add localized selected-facility empty/loading/error states with complete locale parity.
 
 **Focused verification:**
