@@ -288,7 +288,7 @@ describe('admin domain mutation service', () => {
         expect(Buffer.byteLength(result.instructions.txt.value, 'utf8')).toBeGreaterThanOrEqual(32);
         expect(result.instructions.cname.value).toBe('app.neryth.com');
         expect(harness.events).toEqual([
-            'lock:actor', 'lock:session', 'lock:domain-key', 'lock:company',
+            'lock:session', 'lock:actor', 'lock:domain-key', 'lock:company',
             'scan:tenant', 'scan:company',
             'mutation:create', 'audit:DOMAIN_ADD:committed',
         ]);
@@ -454,7 +454,10 @@ describe('admin domain mutation service', () => {
             'app.neryth.com',
             { ...context, securityVersion: 6 },
         )).rejects.toMatchObject({ statusCode: 403, code: 'ADMIN_MUTATION_ACTOR_FORBIDDEN' });
-        expect(harness.events).toEqual(['lock:actor']);
+        expect(harness.events).toEqual(['lock:session', 'lock:actor']);
+        expect(harness.events).not.toContain('lock:domain-key');
+        expect(harness.events).not.toContain('lock:company');
+        expect(harness.events.some((event) => event.startsWith('mutation:'))).toBe(false);
     });
 
     it('writes requested before DNS and verifies with exact TXT ownership proof', async () => {
