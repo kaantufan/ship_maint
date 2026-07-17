@@ -22,6 +22,10 @@ vi.mock('../middleware/auth', () => ({
 }));
 vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets: vi.fn() }));
 
+vi.mock('../services/authorizationBarrierService', () => ({
+    runUserAuthorizationMutation: vi.fn(),
+}));
+
 vi.mock('../config/cache', () => {
     const store = new Map<string, any>();
     return {
@@ -125,13 +129,17 @@ vi.mock('@prisma/client', () => ({
         CERTIFICATE_EXPIRING: 'CERTIFICATE_EXPIRING',
         CERTIFICATE_EXPIRED: 'CERTIFICATE_EXPIRED',
         SURVEY_DUE: 'SURVEY_DUE',
-        SURVEY_OVERDUE: 'SURVEY_OVERDUE'}}));
+        SURVEY_OVERDUE: 'SURVEY_OVERDUE'},
+    LogAction: {
+        CREATE: 'CREATE',
+    }}));
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
 import cache, { cacheKey } from '../config/cache';
+import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
 
 import facilitiesRouter from './facilities';
 import dashboardRouter from './dashboard';
@@ -176,6 +184,7 @@ function activePartScope(facilityIds: string[]) {
 // ─── Shared setup ───────────────────────────────────────────────────────────
 
 let mockPrisma: MockPrismaClient;
+const beginAuthorizationBarrier = vi.fn().mockResolvedValue(undefined);
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -184,6 +193,7 @@ beforeEach(() => {
         id: 'user-1',
         companyId: 'company-1',
         email: 'admin@example.com',
+        name: 'Admin User',
         passwordHash: 'hashed-password',
         role: 'ADMIN',
         invitedById: null,
@@ -210,6 +220,12 @@ beforeEach(() => {
     } as any);
     mockPrisma.facility.count.mockResolvedValue(0);
     (getTenantPrisma as any).mockReturnValue(mockPrisma);
+    (runUserAuthorizationMutation as any).mockImplementation(
+        async (db: MockPrismaClient, _companyId: string, _userId: string, mutation: any) => {
+            const result = await db.$transaction((tx: any) => mutation(tx, beginAuthorizationBarrier));
+            return result.value;
+        },
+    );
     // Reset the in-memory cache mock store
     (cache.clear as any)();
 });
@@ -589,6 +605,15 @@ describe('Facilities Routes', () => {
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
             expect(mockPrisma.facility.create).toHaveBeenCalled();
+            expect(beginAuthorizationBarrier).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    action: 'CREATE',
+                    entityType: 'Facility',
+                    entityId: newFacility.id,
+                    companyId: 'company-1',
+                }),
+            });
         });
 
         it('re-checks the facility quota under the company lock before creating', async () => {

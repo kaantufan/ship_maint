@@ -34,6 +34,7 @@ import {
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
+import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
 
 const PERSONNEL_RANK_SELECT = {
     id: true,
@@ -640,7 +641,8 @@ router.put('/:id',
                 return;
             }
 
-            await db.$transaction(async (tx: any) => {
+            const authorizationChanged = mutationFields.some((field) => field !== 'name');
+            await runUserAuthorizationMutation(db, actor.companyId, req.params.id, async (tx, beginBarrier) => {
                 const {
                     actor: currentActor,
                     targets: [currentUser],
@@ -682,6 +684,8 @@ router.put('/:id',
                     ...(isActive !== undefined ? { isActive } : {}),
                 });
 
+                if (authorizationChanged) await beginBarrier();
+
                 const updateData: any = {};
                 if (name !== undefined) updateData.name = name;
                 if (requestedRole !== undefined) updateData.role = requestedRole;
@@ -698,7 +702,6 @@ router.put('/:id',
                 }
 
                 if (Object.keys(updateData).length > 0) {
-                    const authorizationChanged = mutationFields.some((field) => field !== 'name');
                     await updateActivePersonnelRow(
                         tx,
                         req.params.id,
@@ -763,6 +766,7 @@ router.put('/:id',
                         },
                     },
                 );
+                return { changed: authorizationChanged, value: true };
             });
 
             // Invalidate the user's cache entry immediately so the role/rank/status
@@ -1356,7 +1360,14 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware, rejectLe
                         passwordResetExpires: null,
                     }
                     : { name: value };
-                await updateActivePersonnelRow(tx, id, updateData, currentUser.updatedAt);
+                await updateActivePersonnelRow(
+                    tx,
+                    id,
+                    updateData,
+                    currentUser.updatedAt,
+                    {},
+                    { preserveAuthorizationRevision: field === 'name' },
+                );
                 const persisted = await tx.user.findFirst({
                     where: { id },
                     select: { id: true, name: true, email: true, updatedAt: true },

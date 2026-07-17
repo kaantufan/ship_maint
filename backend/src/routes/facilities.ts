@@ -2,7 +2,7 @@ import { NextFunction, Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
-import { Prisma, Sector, UserRole } from '@prisma/client';
+import { LogAction, Prisma, Sector, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { getSectorFeatures, sectorPresets, UNIVERSAL_FEATURES } from '../config/sectorPresets';
 import {
@@ -22,6 +22,7 @@ import {
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
+import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
 
 const router = Router();
 
@@ -314,7 +315,11 @@ router.post('/',
                 ? sector as Sector
                 : Sector.DEFAULT;
 
-            const facility = await db.$transaction(async (tx: any) => {
+            const facility = await runUserAuthorizationMutation(
+                db,
+                req.user!.companyId,
+                req.user!.id,
+                async (tx, beginBarrier) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -338,6 +343,7 @@ router.post('/',
                     where: { id: req.user!.id, _includeDeleted: true },
                     select: {
                         ...USER_AUTHORIZATION_STATE_SELECT,
+                        name: true,
                         company: { select: COMPANY_AUTHENTICATION_STATE_SELECT },
                     },
                 });
@@ -356,6 +362,8 @@ router.post('/',
                         { statusCode: 403 },
                     );
                 }
+
+                await beginBarrier();
 
                 const created = await tx.facility.create({
                     data: {
@@ -391,8 +399,24 @@ router.post('/',
                     throw new Error('Facility creator authorization changed');
                 }
 
-                return created;
-            });
+                await tx.activityLog.create({
+                    data: {
+                        action: LogAction.CREATE,
+                        entityType: 'Facility',
+                        entityId: created.id,
+                        description: 'Facility created',
+                        metadata: { sector: sectorValue },
+                        userId: creator.id,
+                        userNameSnapshot: creator.name,
+                        companyId: req.user!.companyId,
+                        facilityId: created.id,
+                        ipAddress: req.ip || null,
+                    },
+                });
+
+                return { changed: true, value: created };
+                },
+            );
             invalidateUserCache(req.user!.id);
             disconnectPersonnelSockets(
                 req.user!.companyId,

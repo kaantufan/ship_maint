@@ -58,10 +58,14 @@ vi.mock('../services/emailService', () => ({
 vi.mock('../socket/socketServer', () => ({
     disconnectPersonnelSockets: vi.fn().mockReturnValue(0),
 }));
+vi.mock('../services/authorizationBarrierService', () => ({
+    runUserAuthorizationMutation: vi.fn(),
+}));
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildUser, buildPersonnel } from '../__tests__/helpers/factories';
@@ -81,6 +85,7 @@ function getRouteHandler(r: any, method: string, path: string) {
 
 // ─── Shared state ─────────────────────────────────────────────────────
 let mockPrisma: ReturnType<typeof createMockPrisma>;
+const beginAuthorizationBarrier = vi.fn().mockResolvedValue(undefined);
 
 function validRequest() {
     (validationResult as any).mockReturnValue({ isEmpty: () => true, array: () => [] });
@@ -169,6 +174,12 @@ beforeEach(() => {
     (mockPrisma as any).activityLog = { create: vi.fn().mockResolvedValue({}) };
     (mockPrisma as any).deviceSession = { updateMany: vi.fn().mockResolvedValue({ count: 0 }) };
     (getTenantPrisma as any).mockReturnValue(mockPrisma);
+    (runUserAuthorizationMutation as any).mockImplementation(
+        async (db: ReturnType<typeof createMockPrisma>, _companyId: string, _userId: string, mutation: any) => {
+            const result = await db.$transaction((tx: any) => mutation(tx, beginAuthorizationBarrier));
+            return result.value;
+        },
+    );
     validRequest();
 });
 
@@ -895,6 +906,7 @@ describe('PUT /:id - update personnel', () => {
 
         expect(res.statusCode).toBe(200);
         expect(res.body.success).toBe(true);
+        expect(beginAuthorizationBarrier).not.toHaveBeenCalled();
     });
 
     it('should return 404 when personnel not found', async () => {
@@ -1058,6 +1070,7 @@ describe('PUT /:id - update personnel', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(200);
+        expect(beginAuthorizationBarrier).toHaveBeenCalledTimes(1);
         expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
             where: expect.objectContaining({ id: 'p1', deletedAt: null, updatedAt: expect.any(Date) }),
             data: expect.objectContaining({ role: 'MANAGER' }),
@@ -1831,6 +1844,10 @@ describe('personnel security mutation routes', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(200);
+        expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: target.id, updatedAt: target.updatedAt }),
+            data: expect.objectContaining({ name: 'Updated', updatedAt: target.updatedAt }),
+        }));
         expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
     });
 
