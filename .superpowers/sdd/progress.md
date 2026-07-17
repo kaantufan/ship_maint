@@ -48,7 +48,7 @@ production boundary.
 - [x] Task 4: durable invitation lifecycle — commits `1349afb` + `d790e0e` + `96d9b6d`; focused 238/238 active tests and full backend 3164 active tests passed, lint/typecheck/build/raw-SQL/upsert/diff green; 6 PostgreSQL rollback tests are opt-in and honestly skipped because no integration DB URL was provided; independent R3 spec/security and quality review APPROVED
 - [x] Task 5: secure provider-event ingestion — commits `2d81ddf` + `781db7d` + `56aa65b`; focused 122/122 active tests and full backend 3228 active tests passed, 6 opt-in PostgreSQL tests honestly skipped without an integration URL; db:generate/validate/build/lint/raw-SQL/upsert/diff green; independent R3 spec/security and quality review APPROVED
 - [x] Task 6: Access Management invitation truth UX — commits `8db682e` + `1c94da0` + `86a8ac5` + `4c93272`; focused frontend 81/81, focused backend 78/78, full frontend 2288/2288, lint/build/i18n parity (11 x 2705)/leak/diff green; independent R3 spec/security/UX review APPROVED with zero Critical/Important findings
-- [ ] Task 7: integration and whole-branch proof
+- [x] Task 7: integration and whole-branch proof — commits `49e3890` + `476aef7` + `5b1fea7` + `40cb0e9`; full backend 3257 passed/49 environment-gated skipped, full frontend 2291/2291 passed, both lint/build gates and Prisma validation/generation, raw-SQL/upsert, i18n parity (11 x 2705)/leak, ops-security, diff/baseline/original-worktree checks green; independent whole-branch R3 APPROVED with zero Critical/Important/Minor findings
 
 External DNS, provider, mailbox, seed mail, migration deploy and production
 actions remain unauthorized and are not part of the local implementation phase.
@@ -103,3 +103,18 @@ actions remain unauthorized and are not part of the local implementation phase.
 - R2 review: `/tmp/neryth-v8-known-gaps-task-6-review-r2.md` (one Important and one Minor finding)
 - Final fix report: `/tmp/neryth-v8-known-gaps-task-6-fix-r3-report.md`
 - Final review: `/tmp/neryth-v8-known-gaps-task-6-review-r3.md` (APPROVED; zero Critical/Important and one non-blocking Minor presentation note carried into Task 7)
+
+### Task 7 review evidence
+
+- Initial whole-branch review: `/tmp/neryth-v8-known-gaps-task-7-whole-branch-review.md` (two Important and two Minor findings)
+- Backend action-bypass fix: `/tmp/neryth-v8-known-gaps-task-7-backend-fix-report.md`
+- Frontend truth cleanup: `/tmp/neryth-v8-known-gaps-task-7-frontend-fix-report.md`
+- R2 whole-branch review: `/tmp/neryth-v8-known-gaps-task-7-whole-branch-review-r2.md` (one compound lifecycle Important finding)
+- Backend complaint-history fix: `/tmp/neryth-v8-known-gaps-task-7-backend-fix-r2-report.md`
+- Final whole-branch review: `/tmp/neryth-v8-known-gaps-task-7-whole-branch-review-r3.md` (APPROVED; zero Critical/Important/Minor findings)
+- External validation packet: `docs/reports/2026-07-17-email-deliverability-external-validation-packet.md`
+
+Targeted Playwright was not run: no disposable local app fixture was active,
+the root Playwright configuration has no `webServer`, and starting the full app
+would require the separately authorized integration database/runtime boundary.
+No production credentials or live endpoints were used as a fallback.
