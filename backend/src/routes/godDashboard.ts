@@ -74,9 +74,13 @@ async function readPlatformAuthorizationVersion(db: any, companyId: string, user
     return buildUserAuthorizationVersion(state);
 }
 
-async function lockAndRevalidatePlatformActor(tx: any, req: Request): Promise<void> {
+async function lockAndRevalidatePlatformActor(
+    tx: any,
+    req: Request,
+): Promise<void> {
     const actorId = req.adminUser!.id;
     const sessionId = req.adminSessionId;
+    const securityVersion = req.adminSecurityVersion;
     await tx.$queryRaw(Prisma.sql`
         SELECT "id" FROM "admin_users" WHERE "id" = ${actorId} FOR UPDATE
     `);
@@ -84,7 +88,13 @@ async function lockAndRevalidatePlatformActor(tx: any, req: Request): Promise<vo
         where: { id: actorId },
         select: PLATFORM_ACTOR_SELECT,
     });
-    if (!actor || !actor.isActive || actor.role !== 'PLATFORM_ADMIN') {
+    if (
+        !actor
+        || !actor.isActive
+        || actor.role !== 'PLATFORM_ADMIN'
+        || typeof securityVersion !== 'number'
+        || actor.securityVersion !== securityVersion
+    ) {
         throw new HttpError(403, 'PLATFORM_ACTOR_FORBIDDEN', 'Platform administrator authorization changed');
     }
     if (!sessionId) {
@@ -120,6 +130,14 @@ async function lockAndRevalidatePlatformActor(tx: any, req: Request): Promise<vo
     }
 }
 
+async function lockPlatformTenant(tx: any, companyId: string): Promise<void> {
+    // Personnel mutations lock user targets before the tenant row. Keep that
+    // direction here to avoid a target->tenant / tenant->target deadlock.
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "companies" WHERE "id" = ${companyId} FOR UPDATE
+    `);
+}
+
 async function lockPlatformTarget(tx: any, companyId: string, userId: string): Promise<any> {
     await tx.$queryRaw(Prisma.sql`
         SELECT "id" FROM "users"
@@ -142,13 +160,13 @@ async function lockPlatformTarget(tx: any, companyId: string, userId: string): P
 }
 
 async function preserveTenantAdministrator(tx: any, target: any, nextRole: string, nextActive: boolean): Promise<void> {
-    if (!['ADMIN', 'SUPER_ADMIN'].includes(target.role)) return;
-    if (['ADMIN', 'SUPER_ADMIN'].includes(nextRole) && nextActive) return;
+    if (target.role !== 'ADMIN' || target.status !== 'APPROVED' || !target.isActive) return;
+    if (nextRole === 'ADMIN' && nextActive) return;
     const remaining = await tx.user.count({
         where: {
             companyId: target.companyId,
             id: { not: target.id },
-            role: { in: ['ADMIN', 'SUPER_ADMIN'] },
+            role: 'ADMIN',
             status: 'APPROVED',
             isActive: true,
             deletedAt: null,
@@ -601,6 +619,7 @@ router.post('/users/:id/approve',
                     if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
                     if (locked.status === 'APPROVED') return { changed: false, value: locked };
 
+                    await lockPlatformTenant(tx, locked.companyId);
                     await beginBarrier();
                     const updatedAt = nextAuthorizationUpdatedAt(locked.updatedAt, now);
                     const changed = await tx.user.updateMany({
@@ -995,75 +1014,62 @@ router.put('/users/:id',
                 return;
             }
 
-            const nextRole = updateData.role ?? user.role;
-            const nextActive = updateData.isActive ?? user.isActive;
-            const nextName = updateData.name ?? user.name;
-            const authorizationChanged = nextRole !== user.role || nextActive !== user.isActive;
-            const nameChanged = nextName !== user.name;
-
-            let updated: any = user;
-            if (authorizationChanged) {
-                const now = new Date();
-                updated = await runUserAuthorizationMutation(
-                    prisma as any,
-                    user.companyId,
-                    user.id,
-                    async (tx, beginBarrier) => {
-                        await lockAndRevalidatePlatformActor(tx, req);
-                        const locked = await lockPlatformTarget(tx, user.companyId, user.id);
-                        if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
-                        const lockedRole = updateData.role ?? locked.role;
-                        const lockedActive = updateData.isActive ?? locked.isActive;
-                        const lockedName = updateData.name ?? locked.name;
-                        const lockedAuthorizationChanged = lockedRole !== locked.role || lockedActive !== locked.isActive;
-                        const lockedNameChanged = lockedName !== locked.name;
-                        if (!lockedAuthorizationChanged && !lockedNameChanged) {
-                            return { changed: false, value: locked };
-                        }
-                        if (!lockedAuthorizationChanged) {
-                            throw new HttpError(409, 'USER_CHANGED', 'Authorization state changed; retry');
-                        }
-                        await preserveTenantAdministrator(tx, locked, lockedRole, lockedActive);
-                        await beginBarrier();
-                        const updatedAt = nextAuthorizationUpdatedAt(locked.updatedAt, now);
-                        const changed = await tx.user.updateMany({
-                            where: { id: locked.id, companyId: locked.companyId, updatedAt: locked.updatedAt },
-                            data: { name: lockedName, role: lockedRole, isActive: lockedActive, updatedAt },
-                        });
-                        if (changed.count !== 1) throw new HttpError(409, 'USER_CHANGED', 'User changed; retry');
-                        await revokePlatformTargetSessions(tx, locked.companyId, locked.id, now);
-                        await writeAdminAudit(platformAdminAuditInput(req, locked), tx);
-                        await writeGodUserAudit(tx, req, 'UPDATE_USER', locked,
-                            { name: lockedName, role: lockedRole, isActive: lockedActive });
-                        const value = await tx.user.findFirst({
-                            where: { id: locked.id, companyId: locked.companyId, deletedAt: null },
-                            select: PLATFORM_USER_RESPONSE_SELECT,
-                        });
-                        if (!value) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
-                        return { changed: true, value };
-                    },
-                    platformMutationOptions(user.companyId),
-                );
-                bestEffortPlatformFanout(user.companyId, user.id, 'god-user-authorization-updated');
-            } else if (nameChanged) {
-                updated = await prisma.$transaction(async (tx) => {
+            const now = new Date();
+            const mutation = await runUserAuthorizationMutation(
+                prisma as any,
+                user.companyId,
+                user.id,
+                async (tx, beginBarrier) => {
                     await lockAndRevalidatePlatformActor(tx, req);
                     const locked = await lockPlatformTarget(tx, user.companyId, user.id);
                     if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
+
+                    const lockedRole = updateData.role ?? locked.role;
+                    const lockedActive = updateData.isActive ?? locked.isActive;
+                    const lockedName = updateData.name ?? locked.name;
+                    const authorizationChanged = lockedRole !== locked.role || lockedActive !== locked.isActive;
+                    const nameChanged = lockedName !== locked.name;
+                    if (!authorizationChanged && !nameChanged) {
+                        return {
+                            changed: false,
+                            value: { user: locked, authorizationChanged: false },
+                        };
+                    }
+
+                    if (authorizationChanged) {
+                        await lockPlatformTenant(tx, locked.companyId);
+                        await preserveTenantAdministrator(tx, locked, lockedRole, lockedActive);
+                        await beginBarrier();
+                    }
+                    const updatedAt = authorizationChanged
+                        ? nextAuthorizationUpdatedAt(locked.updatedAt, now)
+                        : locked.updatedAt;
                     const changed = await tx.user.updateMany({
                         where: { id: locked.id, companyId: locked.companyId, updatedAt: locked.updatedAt },
-                        data: { name: nextName, updatedAt: locked.updatedAt },
+                        data: { name: lockedName, role: lockedRole, isActive: lockedActive, updatedAt },
                     });
                     if (changed.count !== 1) throw new HttpError(409, 'USER_CHANGED', 'User changed; retry');
+                    if (authorizationChanged) {
+                        await revokePlatformTargetSessions(tx, locked.companyId, locked.id, now);
+                    }
                     await writeAdminAudit(platformAdminAuditInput(req, locked), tx);
-                    await writeGodUserAudit(tx, req, 'UPDATE_USER', locked, { name: nextName });
+                    await writeGodUserAudit(tx, req, 'UPDATE_USER', locked,
+                        { name: lockedName, role: lockedRole, isActive: lockedActive });
                     const value = await tx.user.findFirst({
                         where: { id: locked.id, companyId: locked.companyId, deletedAt: null },
                         select: PLATFORM_USER_RESPONSE_SELECT,
                     });
                     if (!value) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
-                    return value;
-                });
+                    return {
+                        changed: authorizationChanged,
+                        value: { user: value, authorizationChanged },
+                    };
+                },
+                platformMutationOptions(user.companyId),
+            );
+            const updated = mutation.user;
+            if (mutation.authorizationChanged) {
+                bestEffortPlatformFanout(user.companyId, user.id, 'god-user-authorization-updated');
             }
 
             logger.info('God updated user', { userId: updated.id, adminId: req.adminUser!.id, changes: updateData });
@@ -1125,6 +1131,7 @@ router.put('/users/:id/deactivate',
                     const locked = await lockPlatformTarget(tx, user.companyId, user.id);
                     if (!locked) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found');
                     if (!locked.isActive) return { changed: false, value: locked };
+                    await lockPlatformTenant(tx, locked.companyId);
                     await preserveTenantAdministrator(tx, locked, locked.role, false);
                     await beginBarrier();
                     const updatedAt = nextAuthorizationUpdatedAt(locked.updatedAt, now);

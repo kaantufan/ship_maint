@@ -720,6 +720,22 @@ test('proves authorization-barrier mutations only from an awaited exact same-tx 
       expected: false,
     },
     {
+      name: 'conditional barrier plus separately audited transaction',
+      source: '../services/authorizationBarrierService',
+      body: `
+        if (authorizationChanged) {
+          await runUserAuthorizationMutation(db, companyId, userId, ${callback(mutation, audit)});
+        } else {
+          await prisma.$transaction(async (tx) => {
+            ${mutation}
+            ${audit}
+          });
+        }
+        res.json({ success: true });
+      `,
+      expected: false,
+    },
+    {
       name: 'short-circuit call',
       source: '../services/authorizationBarrierService',
       body: `featureFlag && await runUserAuthorizationMutation(db, companyId, userId, ${callback(mutation, audit)}); res.json({ success: true });`,
@@ -766,6 +782,7 @@ test('proves authorization-barrier mutations only from an awaited exact same-tx 
     await t.test(fixture.name, (subtest) => {
       const rootDir = writeFixture(bindingFixture(`
         import { body, validationResult } from 'express-validator';
+        import { prisma } from '../config/database';
         import { runUserAuthorizationMutation } from '${fixture.source}';
         import { writeAdminAudit } from '../services/adminAuditService';
         ${fixture.prelude || ''}

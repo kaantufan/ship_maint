@@ -138,6 +138,7 @@ function request(body: Record<string, unknown> = {}) {
         ip: '127.0.0.1',
         adminUser: { id: actorId, role: 'PLATFORM_ADMIN' },
         adminSessionId: '00000000-0000-4000-8000-000000000304',
+        adminSecurityVersion: 1,
         adminAuthLevel: 'PASSWORD_WEBAUTHN',
         adminStepUpAt: new Date(),
     } as any;
@@ -148,6 +149,14 @@ function response() {
     res.status = vi.fn().mockReturnValue(res);
     res.json = vi.fn().mockReturnValue(res);
     return res;
+}
+
+function lockedTableOrder(tx: any): string[] {
+    return tx.$queryRaw.mock.calls.map(([query]: any[]) => {
+        const sql = Array.isArray(query?.strings) ? query.strings.join(' ') : String(query);
+        return ['admin_users', 'admin_sessions', 'users', 'companies']
+            .find((table) => sql.includes(`"${table}"`)) ?? 'unknown';
+    });
 }
 
 beforeEach(() => {
@@ -195,6 +204,9 @@ describe('god dashboard authorization writers', () => {
         await getHandler('post', '/users/:id/approve')(request(), res);
 
         expect(fixture.tx.adminUser.findUnique).toHaveBeenCalled();
+        expect(lockedTableOrder(fixture.tx)).toEqual([
+            'admin_users', 'admin_sessions', 'users', 'companies',
+        ]);
         expect(fixture.tx.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: userId, companyId }),
         }));
@@ -244,17 +256,17 @@ describe('god dashboard authorization writers', () => {
         expect(mocks.prepare).not.toHaveBeenCalled();
         expect(fixture.tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: userId, companyId, updatedAt: oldUpdatedAt }),
-            data: { name: 'Renamed User', updatedAt: oldUpdatedAt },
+            data: expect.objectContaining({ name: 'Renamed User', updatedAt: oldUpdatedAt }),
         }));
         expect(fixture.row.updatedAt).toBe(oldUpdatedAt);
         expect(fixture.tx.refreshToken.updateMany).not.toHaveBeenCalled();
         expect(fixture.tx.adminAuditLog.create).toHaveBeenCalled();
     });
 
-    it('rejects a stale/disabled platform actor before preparing or writing', async () => {
+    it('rejects a security-version bump after middleware verification before preparing or writing', async () => {
         const fixture = makeDb(user({ status: 'APPROVED' }));
         fixture.tx.adminUser.findUnique.mockResolvedValueOnce({
-            id: actorId, role: 'PLATFORM_SUPPORT', isActive: true, securityVersion: 2, updatedAt: new Date(),
+            id: actorId, role: 'PLATFORM_ADMIN', isActive: true, securityVersion: 2, updatedAt: new Date(),
         });
         const res = response();
 
@@ -263,6 +275,128 @@ describe('god dashboard authorization writers', () => {
         expect(res.status).toHaveBeenCalledWith(403);
         expect(mocks.prepare).not.toHaveBeenCalled();
         expect(fixture.tx.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('serializes concurrent attempts to deactivate the final two tenant administrators', async () => {
+        const secondUserId = '00000000-0000-4000-8000-000000000305';
+        const rows = new Map([
+            [userId, user({ id: userId, role: 'ADMIN', status: 'APPROVED', isActive: true })],
+            [secondUserId, user({ id: secondUserId, role: 'ADMIN', status: 'APPROVED', isActive: true })],
+        ]);
+        let tenantLocked = false;
+        const tenantWaiters: Array<() => void> = [];
+        const acquireTenantLock = async () => {
+            if (!tenantLocked) {
+                tenantLocked = true;
+                return;
+            }
+            await new Promise<void>((resolve) => tenantWaiters.push(resolve));
+        };
+        const releaseTenantLock = () => {
+            const next = tenantWaiters.shift();
+            if (next) next();
+            else tenantLocked = false;
+        };
+
+        const db: any = {
+            user: {
+                findFirst: vi.fn(async (args: any) => {
+                    const row = rows.get(args?.where?.id);
+                    return row && (!args.where.companyId || args.where.companyId === row.companyId) ? row : null;
+                }),
+            },
+            $transaction: vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
+                let tenantLockHeld = false;
+                const tx: any = {
+                    $queryRaw: vi.fn(async (query: any) => {
+                        const sql = Array.isArray(query?.strings) ? query.strings.join(' ') : String(query);
+                        if (sql.includes('"companies"') && !tenantLockHeld) {
+                            await acquireTenantLock();
+                            tenantLockHeld = true;
+                        }
+                        return [];
+                    }),
+                    adminUser: {
+                        findUnique: vi.fn().mockResolvedValue({
+                            id: actorId,
+                            role: 'PLATFORM_ADMIN',
+                            isActive: true,
+                            securityVersion: 1,
+                            updatedAt: oldUpdatedAt,
+                        }),
+                    },
+                    adminSession: {
+                        findFirst: vi.fn().mockResolvedValue({
+                            authLevel: 'PASSWORD_WEBAUTHN',
+                            stepUpAt: new Date(),
+                            idleExpiresAt: new Date(Date.now() + 60 * 60_000),
+                            absoluteExpiresAt: new Date(Date.now() + 24 * 60 * 60_000),
+                            revokedAt: null,
+                        }),
+                    },
+                    user: {
+                        findFirst: vi.fn(async (args: any) => {
+                            const row = rows.get(args?.where?.id);
+                            return row && (!args.where.companyId || args.where.companyId === row.companyId) ? row : null;
+                        }),
+                        count: vi.fn(async (args: any) => [...rows.values()].filter((row) => (
+                            row.companyId === args.where.companyId
+                            && row.id !== args.where.id.not
+                            && row.role === 'ADMIN'
+                            && row.status === 'APPROVED'
+                            && row.isActive
+                            && row.deletedAt === null
+                        )).length),
+                        updateMany: vi.fn(async (args: any) => {
+                            const row = rows.get(args.where.id);
+                            if (!row || row.updatedAt !== args.where.updatedAt) return { count: 0 };
+                            rows.set(row.id, { ...row, ...args.data });
+                            return { count: 1 };
+                        }),
+                    },
+                    refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+                    deviceSession: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+                    adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'audit' }) },
+                    godAuditLog: { create: vi.fn().mockResolvedValue({ id: 'god-audit' }) },
+                };
+                try {
+                    return await callback(tx);
+                } finally {
+                    if (tenantLockHeld) releaseTenantLock();
+                }
+            }),
+        };
+        Object.assign(mocks.prisma, db);
+        const firstRes = response();
+        const secondRes = response();
+        const firstReq = request();
+        const secondReq = request();
+        secondReq.params.id = secondUserId;
+
+        await Promise.all([
+            getHandler('put', '/users/:id/deactivate')(firstReq, firstRes),
+            getHandler('put', '/users/:id/deactivate')(secondReq, secondRes),
+        ]);
+
+        expect([...rows.values()].filter((row) => row.role === 'ADMIN' && row.isActive)).toHaveLength(1);
+        expect([firstRes.status.mock.calls[0]?.[0], secondRes.status.mock.calls[0]?.[0]].filter(Boolean)).toEqual([409]);
+        expect(mocks.prepare).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['update', 'put', '/users/:id', { role: 'MANAGER' }],
+        ['deactivate', 'put', '/users/:id/deactivate', {}],
+    ])('locks actor/session then target then tenant for %s', async (_label, method, path, body) => {
+        const fixture = makeDb(user({ role: 'ADMIN', status: 'APPROVED' }));
+        fixture.tx.user.count.mockResolvedValueOnce(1);
+        const res = response();
+
+        await getHandler(method, path)(request(body), res);
+
+        expect(lockedTableOrder(fixture.tx)).toEqual([
+            'admin_users', 'admin_sessions', 'users', 'companies',
+        ]);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
 
     it('revalidates the locked passkey session inside the mutation transaction', async () => {

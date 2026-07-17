@@ -457,17 +457,18 @@ export const authenticateAdmin = async (
             return;
         }
 
-        req.adminUser = {
-            id: adminUser.id,
-            email: adminUser.email,
-            name: adminUser.name,
-                role: adminUser.role
-        };
         if (adminUser.securityVersion !== decoded.securityVersion) {
             res.status(401).json({ success: false, error: 'Admin session has been invalidated' });
             return;
         }
+        req.adminUser = {
+            id: adminUser.id,
+            email: adminUser.email,
+            name: adminUser.name,
+            role: adminUser.role,
+        };
         req.adminSessionId = decoded.sid;
+        req.adminSecurityVersion = decoded.securityVersion;
         req.adminAuthLevel = decoded.authLevel;
         // A normal admin request must never mint fresh step-up trust. Only a
         // passkey login or the dedicated session step-up endpoint persists

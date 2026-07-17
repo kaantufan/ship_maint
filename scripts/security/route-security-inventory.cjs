@@ -1702,6 +1702,19 @@ function handlerHasExplicitAudit(handler, stableImportBindings) {
   if (!parsedHandler.wrapped) return false;
   const tokens = parsedHandler.body;
   const boundaries = transactionBoundaries(tokens, stableImportBindings);
+  const stableBarrier = hasReviewedImportSource(stableImportBindings, 'runUserAuthorizationMutation')
+    && hasStableImportedBinding(tokens, 'runUserAuthorizationMutation', -1);
+  if (stableBarrier) {
+    const unprovedBarrierCall = tokens.some((token, index) => (
+      token.value === 'runUserAuthorizationMutation'
+      && tokens[index - 1]?.value !== '.'
+      && tokens[index + 1]?.value === '('
+      && !boundaries.some((boundary) => (
+        boundary.kind === 'authorizationBarrier' && boundary.ownerIndex === index
+      ))
+    ));
+    if (unprovedBarrierCall) return false;
+  }
   const calls = auditCalls(tokens, stableImportBindings, boundaries);
   const validCalls = calls.filter((call) => {
     if (!auditUsesBoundaryClient(tokens, call, call.boundary)) return false;

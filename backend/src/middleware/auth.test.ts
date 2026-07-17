@@ -462,6 +462,33 @@ describe('authenticateAdmin middleware', () => {
 
         expect(next).toHaveBeenCalled();
         expect(req.adminUser?.id).toBe('a1');
+        expect(req.adminSecurityVersion).toBe(1);
+    });
+
+    it('does not publish admin request context when the JWT security version is stale', async () => {
+        const token = jwt.sign(
+            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin', sid: 's1', authLevel: 'PASSWORD_WEBAUTHN', securityVersion: 1 },
+            'admin-test-secret-key-at-least-32-chars',
+            { issuer: 'neryth-admin', audience: 'neryth-admin-api' },
+        );
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        mockPrisma.adminUser.findUnique.mockResolvedValue({
+            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: true, securityVersion: 2,
+        });
+        mockPrisma.adminSession.findUnique.mockResolvedValue({
+            id: 's1', adminUserId: 'a1', authLevel: 'PASSWORD_WEBAUTHN', revokedAt: null,
+            idleExpiresAt: new Date(Date.now() + 60_000), absoluteExpiresAt: new Date(Date.now() + 60_000),
+        });
+
+        await authenticateAdmin(req, res as any, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(next).not.toHaveBeenCalled();
+        expect(req.adminUser).toBeUndefined();
+        expect(req.adminSecurityVersion).toBeUndefined();
     });
 
     it('returns 401 for inactive admin', async () => {
