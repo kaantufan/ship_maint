@@ -31,6 +31,7 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockCo
         tenantDomain: {
             findUnique: vi.fn().mockResolvedValue(null),
             findFirst: vi.fn().mockResolvedValue(null),
+            findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
             delete: vi.fn().mockResolvedValue({}),
             deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -287,6 +288,7 @@ describe('Admin Routes', () => {
         mockPrisma.$transaction.mockImplementation(async (callback: Function) => callback(mockPrisma));
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
         mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
+        mockPrisma.tenantDomain.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
     });

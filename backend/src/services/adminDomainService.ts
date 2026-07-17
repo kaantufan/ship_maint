@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { domainToASCII, domainToUnicode } from 'node:url';
 import { parse } from 'tldts';
@@ -26,6 +26,11 @@ const DNS_MAX_RECORDS = 8;
 const DNS_MAX_SEGMENTS_PER_RECORD = 16;
 const DNS_MAX_SEGMENT_BYTES = 255;
 const DNS_MAX_TOTAL_BYTES = 1_024;
+// Domain registration is a low-frequency platform-admin path. A complete,
+// cursor-paginated legacy reconciliation is intentionally preferred over a
+// false-negative identity match; memory remains bounded to one page.
+const LEGACY_SCAN_PAGE_SIZE = 250;
+const LEGACY_SCAN_MAX_ROWS_PER_TABLE = 50_000;
 
 export const DOMAIN_VERIFY_FAILURE_REASONS = [
     'DNS_TIMEOUT',
@@ -62,6 +67,7 @@ interface AdminDomainServiceDependencies {
     resolveTxt?: (hostname: string) => Promise<string[][]>;
     randomChallenge?: () => string;
     dnsTimeoutMs?: number;
+    legacyScanMaxRowsPerTable?: number;
 }
 
 interface RequestedVerification {
@@ -185,6 +191,102 @@ function canonicalStoredDomain(value: unknown): string {
     } catch {
         throw new Error('Stored custom domain is invalid');
     }
+}
+
+function lenientLegacyCanonicalDomain(value: unknown): string | null {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 1_024) return null;
+    const trimmed = value.trim().toLowerCase();
+    if (
+        trimmed.length === 0
+        || Buffer.byteLength(trimmed, 'utf8') > 4_096
+        || [...trimmed].some((character) => {
+            const codePoint = character.codePointAt(0) ?? 0;
+            return codePoint < 0x20 || codePoint === 0x7f;
+        })
+    ) return null;
+    const ascii = domainToASCII(trimmed).toLowerCase();
+    return ascii.length > 0 && ascii.length <= 253 ? ascii : null;
+}
+
+function invalidLegacyDeleteAdvisoryKey(value: unknown): string {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 1_024) {
+        throw new HttpError(409, 'CUSTOM_DOMAIN_NOT_VERIFIABLE', 'Custom domain cannot be verified');
+    }
+    const normalized = value.trim().toLowerCase().normalize('NFKC');
+    if (
+        normalized.length === 0
+        || Buffer.byteLength(normalized, 'utf8') > 4_096
+        || [...normalized].some((character) => {
+            const codePoint = character.codePointAt(0) ?? 0;
+            return codePoint < 0x20 || codePoint === 0x7f;
+        })
+    ) {
+        throw new HttpError(409, 'CUSTOM_DOMAIN_NOT_VERIFIABLE', 'Custom domain cannot be verified');
+    }
+    const digest = createHash('sha256')
+        .update(`legacy-domain-delete:${normalized}`, 'utf8')
+        .digest('hex');
+    return `legacy-domain-delete:${digest}`;
+}
+
+async function scanLegacyDomainIdentities(
+    tx: any,
+    canonicalCandidate: string,
+    maxRowsPerTable: number,
+): Promise<boolean> {
+    const scan = async (
+        model: { findMany(args: Record<string, unknown>): Promise<any[]> },
+        valueField: 'domain' | 'customDomain',
+        select: Record<string, boolean>,
+        where?: Record<string, unknown>,
+    ): Promise<boolean> => {
+        let cursor: string | undefined;
+        let scanned = 0;
+        while (true) {
+            const remaining = maxRowsPerTable - scanned;
+            if (remaining <= 0) {
+                throw new HttpError(
+                    503,
+                    'CUSTOM_DOMAIN_LEGACY_SCAN_INCOMPLETE',
+                    'Custom domain identity reconciliation is temporarily unavailable',
+                );
+            }
+            const capacity = Math.min(LEGACY_SCAN_PAGE_SIZE, remaining);
+            const rows = await model.findMany({
+                ...(where ? { where } : {}),
+                select,
+                orderBy: { id: 'asc' },
+                take: capacity + 1,
+                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+            });
+            const page = rows.slice(0, capacity);
+            if (page.some((row) => lenientLegacyCanonicalDomain(row[valueField]) === canonicalCandidate)) {
+                return true;
+            }
+            scanned += page.length;
+            if (rows.length <= capacity) return false;
+            if (scanned >= maxRowsPerTable || page.length === 0) {
+                throw new HttpError(
+                    503,
+                    'CUSTOM_DOMAIN_LEGACY_SCAN_INCOMPLETE',
+                    'Custom domain identity reconciliation is temporarily unavailable',
+                );
+            }
+            cursor = page[page.length - 1].id;
+        }
+    };
+
+    if (await scan(
+        tx.tenantDomain,
+        'domain',
+        { id: true, companyId: true, domain: true },
+    )) return true;
+    return scan(
+        tx.company,
+        'customDomain',
+        { id: true, customDomain: true },
+        { customDomain: { not: null } },
+    );
 }
 
 function requireCanonicalEquivalence(value: unknown, expected: string): void {
@@ -330,6 +432,10 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
     const resolveTxt = dependencies.resolveTxt ?? ((hostname: string) => import('node:dns/promises').then((dns) => dns.resolveTxt(hostname)));
     const randomChallenge = dependencies.randomChallenge ?? generateChallenge;
     const dnsTimeoutMs = dependencies.dnsTimeoutMs ?? DNS_TIMEOUT_MS;
+    const legacyScanMaxRowsPerTable = dependencies.legacyScanMaxRowsPerTable ?? LEGACY_SCAN_MAX_ROWS_PER_TABLE;
+    if (!Number.isSafeInteger(legacyScanMaxRowsPerTable) || legacyScanMaxRowsPerTable < 1) {
+        throw new Error('Legacy domain scan ceiling is invalid');
+    }
 
     async function addDomain(
         companyId: string,
@@ -368,6 +474,9 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
             if (tenantDuplicate || legacyDuplicate) {
                 throw new HttpError(409, 'CUSTOM_DOMAIN_CONFLICT', 'Custom domain is already registered');
             }
+            if (await scanLegacyDomainIdentities(tx, normalizedDomain, legacyScanMaxRowsPerTable)) {
+                throw new HttpError(409, 'CUSTOM_DOMAIN_CONFLICT', 'Custom domain is already registered');
+            }
 
             const domain = await tx.tenantDomain.create({
                 data: {
@@ -402,7 +511,12 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
     ): Promise<RequestedVerification | CompletedVerification> {
         const discovered = await db.tenantDomain.findFirst({ where: { id: domainId, companyId } });
         if (!discovered) throw new HttpError(404, 'CUSTOM_DOMAIN_NOT_FOUND', 'Custom domain not found');
-        const discoveredDomain = canonicalStoredDomain(discovered.domain);
+        let discoveredDomain: string;
+        try {
+            discoveredDomain = canonicalStoredDomain(discovered.domain);
+        } catch {
+            throw new HttpError(409, 'CUSTOM_DOMAIN_NOT_VERIFIABLE', 'Custom domain cannot be verified');
+        }
 
         return db.$transaction(async (tx: any) => {
             const actor = await lockAndRevalidateAdminMutationActor(tx, context, 'tenant.manage');
@@ -541,14 +655,25 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
     ): Promise<void> {
         const discovered = await db.tenantDomain.findFirst({ where: { id: domainId, companyId } });
         if (!discovered) throw new HttpError(404, 'CUSTOM_DOMAIN_NOT_FOUND', 'Custom domain not found');
-        const discoveredDomain = canonicalStoredDomain(discovered.domain);
+        let discoveredDomain: string | null = null;
+        let advisoryKey: string;
+        try {
+            discoveredDomain = canonicalStoredDomain(discovered.domain);
+            advisoryKey = discoveredDomain;
+        } catch {
+            advisoryKey = invalidLegacyDeleteAdvisoryKey(discovered.domain);
+        }
 
         await db.$transaction(async (tx: any) => {
             const actor = await lockAndRevalidateAdminMutationActor(tx, context, 'tenant.manage');
-            await lockDomainKey(tx, discoveredDomain);
+            await lockDomainKey(tx, advisoryKey);
             await lockDomainRow(tx, companyId, domainId);
             const domain = await requireLockedDomain(tx, companyId, domainId);
-            requireCanonicalEquivalence(domain.domain, discoveredDomain);
+            if (discoveredDomain) {
+                requireCanonicalEquivalence(domain.domain, discoveredDomain);
+            } else if (invalidLegacyDeleteAdvisoryKey(domain.domain) !== advisoryKey) {
+                throw new HttpError(409, 'CUSTOM_DOMAIN_STATE_CHANGED', 'Custom domain state changed');
+            }
             await lockCompany(tx, companyId);
             await requireCompany(tx, companyId);
             if (domain.type !== 'custom' || domain.isPrimary) {

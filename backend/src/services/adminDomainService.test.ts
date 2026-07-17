@@ -50,6 +50,12 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
     const events: string[] = [];
     let failAuditAction: string | undefined;
     let forceCasFailure = false;
+    const paginate = (rows: any[], args: any) => {
+        const ordered = [...rows].sort((left, right) => left.id.localeCompare(right.id));
+        const cursorIndex = args.cursor ? ordered.findIndex((row) => row.id === args.cursor.id) : -1;
+        const start = cursorIndex >= 0 ? cursorIndex + (args.skip ?? 0) : 0;
+        return ordered.slice(start, start + args.take);
+    };
 
     const clientFor = (working: typeof state) => ({
         $queryRaw: vi.fn(async (query: any) => {
@@ -86,6 +92,14 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
                     .filter(Boolean);
                 return legacyDomains.some((domain) => expected.includes(domain.toLowerCase())) ? { id: 'legacy' } : null;
             }),
+            findMany: vi.fn(async (args: any) => {
+                events.push('scan:company');
+                const rows = legacyDomains.map((customDomain, index) => ({
+                    id: `legacy-company-${String(index).padStart(6, '0')}`,
+                    customDomain,
+                }));
+                return paginate(rows, args);
+            }),
         },
         tenantDomain: {
             findFirst: vi.fn(async ({ where }: any) => {
@@ -96,6 +110,10 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
                     .map((entry: any) => entry.domain?.equals?.toLowerCase())
                     .filter(Boolean);
                 return working.domains.find((row) => expected.includes(row.domain.toLowerCase())) ?? null;
+            }),
+            findMany: vi.fn(async (args: any) => {
+                events.push('scan:tenant');
+                return paginate(working.domains, args);
             }),
             create: vi.fn(async ({ data }: any) => {
                 events.push('mutation:create');
@@ -247,6 +265,7 @@ describe('admin domain mutation service', () => {
         expect(result.instructions.cname.value).toBe('app.neryth.com');
         expect(harness.events).toEqual([
             'lock:actor', 'lock:session', 'lock:domain-key', 'lock:company',
+            'scan:tenant', 'scan:company',
             'mutation:create', 'audit:DOMAIN_ADD:committed',
         ]);
         const audit = JSON.stringify(harness.state.audits);
@@ -295,6 +314,53 @@ describe('admin domain mutation service', () => {
             .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
         expect(harness.state.domains).toHaveLength((rows as DomainRow[]).length);
         expect(harness.state.audits).toEqual([]);
+    });
+
+    it.each([
+        ['tenant zero-width', 'ff.com', [domain({ domain: '\u200Bff.com' })], []],
+        ['tenant BOM', 'ff.com', [domain({ domain: '\uFEFFff.com' })], []],
+        ['tenant ligature', 'ff.com', [domain({ domain: 'ﬀ.com' })], []],
+        ['tenant circled digit', '1.com', [domain({ domain: '①.com' })], []],
+        ['company zero-width', 'ff.com', [], ['\u200Bff.com']],
+        ['company BOM', 'ff.com', [], ['\uFEFFff.com']],
+        ['company ligature', 'ff.com', [], ['ﬀ.com']],
+        ['company circled digit', '1.com', [], ['①.com']],
+    ])('finds an old validator identity through the complete paginated scan: %s', async (
+        _case,
+        candidate,
+        rows,
+        legacy,
+    ) => {
+        const harness = makeDb(rows as DomainRow[], legacy as string[]);
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+
+        await expect(service.addDomain(IDS.company, candidate, 'app.neryth.com', context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+
+        expect(harness.state.domains).toHaveLength((rows as DomainRow[]).length);
+        expect(harness.state.audits).toEqual([]);
+        expect(harness.events).toContain('scan:tenant');
+        if ((rows as DomainRow[]).length === 0) expect(harness.events).toContain('scan:company');
+    });
+
+    it('fails closed with typed 503 when the bounded legacy scan cannot prove completion', async () => {
+        const harness = makeDb([
+            domain({ id: '00000000-0000-4000-8000-000000000201', domain: 'first.acme.dev' }),
+            domain({ id: '00000000-0000-4000-8000-000000000202', domain: 'second.acme.dev' }),
+        ]);
+        const service = createAdminDomainService({
+            db: harness.db,
+            randomChallenge: () => 'x'.repeat(32),
+            legacyScanMaxRowsPerTable: 1,
+        });
+
+        await expect(service.addDomain(IDS.company, 'new.acme.dev', 'app.neryth.com', context))
+            .rejects.toMatchObject({ statusCode: 503, code: 'CUSTOM_DOMAIN_LEGACY_SCAN_INCOMPLETE' });
+
+        expect(harness.state.domains).toHaveLength(2);
+        expect(harness.state.audits).toEqual([]);
+        expect(harness.events.filter((event) => event === 'scan:tenant')).toHaveLength(1);
+        expect(harness.events).not.toContain('scan:company');
     });
 
     it('rolls back creation when the mandatory final audit fails', async () => {
@@ -389,6 +455,19 @@ describe('admin domain mutation service', () => {
         expect(harness.state.audits).toEqual([]);
     });
 
+    it('fails an invalid legacy verification canonically before DNS or mutation', async () => {
+        const harness = makeDb([domain({ domain: 'company.example' })]);
+        const resolveTxt = vi.fn();
+        const service = createAdminDomainService({ db: harness.db, resolveTxt });
+
+        await expect(service.verifyDomain(IDS.company, IDS.domain, context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_NOT_VERIFIABLE' });
+
+        expect(resolveTxt).not.toHaveBeenCalled();
+        expect(harness.events).not.toContain('mutation:verify');
+        expect(harness.state.audits).toEqual([]);
+    });
+
     it('fails a verification CAS race without a verified audit', async () => {
         const harness = makeDb([domain()]);
         harness.failCas();
@@ -436,6 +515,34 @@ describe('admin domain mutation service', () => {
             action: 'DOMAIN_DELETE',
             targetCompanyId: IDS.company,
         }));
+    });
+
+    it('deletes an invalid legacy suffix through an opaque advisory key and exact binding', async () => {
+        const harness = makeDb([domain({ domain: 'company.example' })]);
+        const service = createAdminDomainService({ db: harness.db });
+
+        await service.deleteDomain(IDS.company, IDS.domain, { ...context, method: 'DELETE' });
+
+        expect(harness.state.domains).toEqual([]);
+        expect(harness.state.audits.at(-1)).toEqual(expect.objectContaining({
+            action: 'DOMAIN_DELETE',
+            targetCompanyId: IDS.company,
+        }));
+        expect(JSON.stringify(harness.state.audits)).not.toContain('company.example');
+    });
+
+    it('keeps invalid legacy delete foreign bindings non-disclosing', async () => {
+        const harness = makeDb([domain({ domain: 'company.example' })]);
+        const service = createAdminDomainService({ db: harness.db });
+
+        await expect(service.deleteDomain(
+            IDS.foreignCompany,
+            IDS.domain,
+            { ...context, method: 'DELETE' },
+        )).rejects.toMatchObject({ statusCode: 404, code: 'CUSTOM_DOMAIN_NOT_FOUND' });
+
+        expect(harness.state.domains).toHaveLength(1);
+        expect(harness.state.audits).toEqual([]);
     });
 
     it('protects primary/platform records and rolls back delete on audit failure', async () => {
