@@ -113,7 +113,11 @@ export interface AdminAuditInput {
     result?: Record<string, unknown> | null;
 }
 
-type AdminAuditClient = Pick<Prisma.TransactionClient, 'adminAuditLog'>;
+type AdminAuditClient = {
+    adminAuditLog: {
+        create(args: Prisma.AdminAuditLogCreateArgs): PromiseLike<AdminAuditLog>;
+    };
+};
 
 export async function writeAdminAudit(
     input: AdminAuditInput,

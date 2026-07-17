@@ -394,22 +394,23 @@ router.post('/users/:id/approve',
                 return;
             }
 
-            const updated = await prisma.user.update({
-                where: { id: req.params.id },
-                data: { status: 'APPROVED' },
-                select: { id: true, name: true, email: true, status: true, companyId: true }
+            const updated = await prisma.$transaction(async (tx) => {
+                const approved = await tx.user.update({
+                    where: { id: req.params.id },
+                    data: { status: 'APPROVED' },
+                    select: { id: true, name: true, email: true, status: true, companyId: true }
+                });
+                await tx.godAuditLog.create({
+                    data: {
+                        adminUserId: req.adminUser!.id,
+                        action: 'APPROVE_USER',
+                        description: `Approved user ${approved.name} (${approved.email})`,
+                        targetCompanyId: approved.companyId,
+                        ipAddress: req.ip || 'unknown'
+                    }
+                });
+                return approved;
             });
-
-            // Audit log
-            prisma.godAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'APPROVE_USER',
-                    description: `Approved user ${updated.name} (${updated.email})`,
-                    targetCompanyId: updated.companyId,
-                    ipAddress: req.ip || 'unknown'
-                }
-            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
 
             logger.info('God approved user', { userId: updated.id, adminId: req.adminUser!.id });
             res.json({ success: true, data: updated });
@@ -858,30 +859,27 @@ router.put('/users/:id/deactivate',
                 return;
             }
 
-            // Deactivate user and revoke all sessions
-            const [updated] = await prisma.$transaction([
-                prisma.user.update({
+            // Deactivation, session revocation and audit evidence commit together.
+            const updated = await prisma.$transaction(async (tx) => {
+                const deactivated = await tx.user.update({
                     where: { id: req.params.id },
                     data: { isActive: false },
                     select: { id: true, name: true, email: true, isActive: true, companyId: true }
-                }),
-                prisma.refreshToken.updateMany({
+                });
+                await tx.refreshToken.updateMany({
                     where: { userId: req.params.id, revokedAt: null },
                     data: { revokedAt: new Date() }
-                })
-            ]);
-
-            // Audit
-            setImmediate(() => {
-                prisma.godAuditLog.create({
+                });
+                await tx.godAuditLog.create({
                     data: {
                         adminUserId: req.adminUser!.id,
                         action: 'DEACTIVATE_USER',
-                        description: `Deactivated user ${updated.name} (${updated.email})`,
-                        targetCompanyId: updated.companyId,
+                        description: `Deactivated user ${deactivated.name} (${deactivated.email})`,
+                        targetCompanyId: deactivated.companyId,
                         ipAddress: req.ip || 'unknown'
                     }
-                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+                });
+                return deactivated;
             });
 
             logger.info('God deactivated user', { userId: updated.id, adminId: req.adminUser!.id });

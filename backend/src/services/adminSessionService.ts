@@ -7,6 +7,7 @@ import { writeAdminAudit } from './adminAuditService';
 
 export const ADMIN_SESSION_IDLE_TIMEOUT_MS = 30 * 60_000;
 export const ADMIN_SESSION_ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60_000;
+export const ADMIN_REFRESH_CONCURRENCY_GRACE_MS = 2_000;
 const ADMIN_REFRESH_TOKEN_BYTES = 32;
 const ADMIN_REFRESH_TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
 
@@ -47,9 +48,16 @@ export type RotateRefreshTokenResult =
     | {
         rotated: false;
         reused: false;
-        reason: 'invalid_token' | 'session_not_found' | 'session_revoked' | 'session_expired';
+        reason: 'invalid_token' | 'session_not_found' | 'session_revoked' | 'session_expired' | 'concurrent_refresh';
         session: AdminSession | null;
     };
+
+type AdminSessionTransactionHost = {
+    $transaction<T>(
+        callback: (tx: Prisma.TransactionClient) => Promise<T>,
+        options: { isolationLevel: Prisma.TransactionIsolationLevel },
+    ): Promise<T>;
+};
 
 export async function createAdminSession(
     input: CreateAdminSessionInput,
@@ -86,7 +94,8 @@ export async function rotateRefreshToken(
         ipAddress?: string | null;
         now?: Date;
         audit?: AdminSessionAuditContext;
-    }
+    },
+    database: AdminSessionTransactionHost = prisma,
 ): Promise<RotateRefreshTokenResult> {
     if (!isValidRawRefreshToken(rawRefreshToken)) {
         return {
@@ -100,7 +109,7 @@ export async function rotateRefreshToken(
     const now = options?.now ?? new Date();
     const incomingTokenHash = hashRefreshToken(rawRefreshToken);
 
-    return prisma.$transaction(async (tx) => {
+    const rotateInTransaction = () => database.$transaction(async (tx) => {
         const session = await tx.adminSession.findUnique({
             where: { id: sessionId },
         });
@@ -114,7 +123,23 @@ export async function rotateRefreshToken(
             } satisfies RotateRefreshTokenResult;
         }
 
-        if (timingSafeHashEquals(session.previousTokenHash, incomingTokenHash) || session.previousTokenHashes.some((hash) => timingSafeHashEquals(hash, incomingTokenHash))) {
+        const matchesImmediatePrevious = timingSafeHashEquals(session.previousTokenHash, incomingTokenHash);
+        const previousTokenAgeMs = now.getTime() - session.lastSeenAt.getTime();
+        if (
+            matchesImmediatePrevious
+            && isSessionRecordActive(session, now)
+            && previousTokenAgeMs >= 0
+            && previousTokenAgeMs <= ADMIN_REFRESH_CONCURRENCY_GRACE_MS
+        ) {
+            return {
+                rotated: false,
+                reused: false,
+                reason: 'concurrent_refresh',
+                session,
+            } satisfies RotateRefreshTokenResult;
+        }
+
+        if (matchesImmediatePrevious || session.previousTokenHashes.some((hash) => timingSafeHashEquals(hash, incomingTokenHash))) {
             const reusedSession = session.revokedAt
                 ? session
                 : await tx.adminSession.update({
@@ -236,6 +261,19 @@ export async function rotateRefreshToken(
     }, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            return await rotateInTransaction();
+        } catch (error) {
+            if (attempt === 0 && isSerializableTransactionConflict(error)) {
+                continue;
+            }
+            throw error;
+        }
+    }
+
+    throw new Error('Admin refresh rotation retry exhausted.');
 }
 
 export async function revokeSession(
@@ -351,10 +389,15 @@ function getAdminSessionHmacKey(): string {
     return hmacKey;
 }
 
+function isSerializableTransactionConflict(error: unknown): boolean {
+    return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2034');
+}
+
 export const __adminSessionInternals = {
     hashRefreshToken,
     hashIpAddress,
     isValidRawRefreshToken,
     timingSafeHashEquals,
     isSessionRecordActive,
+    isSerializableTransactionConflict,
 };

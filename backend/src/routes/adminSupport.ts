@@ -150,7 +150,7 @@ router.post(
                         metadata: { threadId: thread.id },
                     },
                     result: { status: 'committed' },
-                }, tx as any);
+                }, tx);
                 return created;
             });
             res.status(201).json({ data: message });
@@ -245,7 +245,7 @@ router.patch(
                         },
                     },
                     result: { status: 'committed' },
-                }, tx as any);
+                }, tx);
             });
             res.status(204).send();
         } catch {

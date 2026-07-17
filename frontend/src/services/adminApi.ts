@@ -110,7 +110,7 @@ function getCookie(name: string): string | null {
     return null;
 }
 
-const adminApi = axios.create({
+export const adminApi = axios.create({
     baseURL: API_BASE_URL,
     timeout: 30000,
     headers: {
@@ -277,8 +277,22 @@ export const adminAuthAPI = {
         return extractAdminData<AdminSessionBootstrap>(data);
     },
     refreshSession: async (): Promise<AdminSessionBootstrap> => {
-        const { data } = await adminApi.post('/auth/admin/session/refresh');
-        return extractAdminData<AdminSessionBootstrap>(data);
+        const refresh = async () => {
+            const { data } = await adminApi.post('/auth/admin/session/refresh');
+            return extractAdminData<AdminSessionBootstrap>(data);
+        };
+        try {
+            return await refresh();
+        } catch (error) {
+            const code = axios.isAxiosError(error) && typeof error.response?.data?.error === 'object'
+                ? error.response.data.error.code
+                : undefined;
+            if (error instanceof Error && code === 'ADMIN_REFRESH_CONFLICT') {
+                await new Promise((resolve) => window.setTimeout(resolve, 100));
+                return refresh();
+            }
+            throw error;
+        }
     },
     logout: async () => {
         const { data } = await adminApi.post('/auth/admin/session/logout');

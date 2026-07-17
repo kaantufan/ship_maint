@@ -133,7 +133,10 @@ const FIXTURE_FILES = {
   `,
   'backend/src/routes/personnel.ts': `
     import { body, validationResult } from 'express-validator';
+    import { prisma } from '../config/database';
     import { ${FIXTURE_REVIEWED_VALIDATORS.join(', ')} } from '../middleware/validators';
+    import { writeActivityEvent } from '../services/activityEventService';
+    import { writeAdminAudit } from '../services/adminAuditService';
     import { authService } from '../services/authService';
     import { rotateRefreshToken } from '../services/adminSessionService';
     const router = Router();
@@ -534,6 +537,78 @@ test('rejects shadowed reviewed auth-service audit callsites', (t) => {
   const route = routeBy(buildInventory({ rootDir, publicRoutes: [] }), 'POST', '/api/binding/check');
   assert.equal(route.audited, false);
   assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
+});
+
+test('requires exact audit provenance, awaited execution and the mutation durable boundary', (t) => {
+  const rootDir = writeFixture(bindingFixture(`
+    import { body, validationResult } from 'express-validator';
+    import { prisma } from '../config/database';
+    import { writeAdminAudit } from '../services/adminAuditService';
+    import { authService } from '../services/lookalikeAuthService';
+    const router = Router();
+
+    router.post('/audit/same-boundary', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: 'user-id' }, data: { name: req.body.name } });
+        await writeAdminAudit({ action: 'ADMIN_USER_UPDATE' }, tx);
+      });
+      res.json({ success: true });
+    });
+
+    router.post('/audit/wrong-module', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await authService.revokeToken('token');
+      res.json({ success: true });
+    });
+
+    router.post('/audit/ignored-promise', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      writeAdminAudit({ action: 'ADMIN_USER_UPDATE' });
+      res.json({ success: true });
+    });
+
+    router.post('/audit/conditional', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      if (featureFlag) await writeAdminAudit({ action: 'ADMIN_USER_UPDATE' });
+      res.json({ success: true });
+    });
+
+    router.post('/audit/wrong-boundary', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: 'user-id' }, data: { name: req.body.name } });
+      });
+      await writeAdminAudit({ action: 'ADMIN_USER_UPDATE' });
+      res.json({ success: true });
+    });
+
+    export default router;
+  `));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  assert.equal(routeBy(inventory, 'POST', '/api/binding/audit/same-boundary').audited, true);
+
+  const adversarialPaths = [
+    '/api/binding/audit/wrong-module',
+    '/api/binding/audit/ignored-promise',
+    '/api/binding/audit/conditional',
+    '/api/binding/audit/wrong-boundary',
+  ];
+  assert.deepEqual(
+    adversarialPaths.map((routePath) => routeBy(inventory, 'POST', routePath).audited),
+    [false, false, false, false],
+  );
+  for (const routePath of adversarialPaths) {
+    const route = routeBy(inventory, 'POST', routePath);
+    assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
+  }
 });
 
 test('requires fail-closed validationResult consumption after route validators', (t) => {

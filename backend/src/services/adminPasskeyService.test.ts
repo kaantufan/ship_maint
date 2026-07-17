@@ -25,6 +25,7 @@ vi.mock('../config', () => ({
 import {
     ADMIN_PASSKEY_INTERNALS,
     createAdminAuthenticationChallenge,
+    createAdminPasskeyRegistrationOptions,
     resetAdminPasskeyChallengesForTesting,
 } from './adminPasskeyService';
 
@@ -41,8 +42,10 @@ describe('adminPasskeyService', () => {
             { credentialId: Buffer.from('credential-1'), transports: ['internal'] },
         ]);
 
-        const result = await createAdminAuthenticationChallenge('admin-1');
+        const auditGate = vi.fn().mockResolvedValue(undefined);
+        const result = await createAdminAuthenticationChallenge('admin-1', auditGate);
 
+        expect(auditGate).toHaveBeenCalledOnce();
         expect(result.loginId).toMatch(/^[0-9a-f-]{36}$/);
         expect(result.options.userVerification).toBe('required');
         expect(result.options.rpId).toBe('admin.example.test');
@@ -55,6 +58,31 @@ describe('adminPasskeyService', () => {
 
     it('does not issue options when the admin has no enrolled passkey', async () => {
         credentialModel.findMany.mockResolvedValue([]);
-        await expect(createAdminAuthenticationChallenge('admin-1')).rejects.toThrow('ADMIN_PASSKEY_NOT_ENROLLED');
+        await expect(createAdminAuthenticationChallenge('admin-1', vi.fn())).rejects.toThrow('ADMIN_PASSKEY_NOT_ENROLLED');
+    });
+
+    it('never stores a login challenge when its durable audit gate fails', async () => {
+        credentialModel.findMany.mockResolvedValue([
+            { credentialId: Buffer.from('credential-1'), transports: ['internal'] },
+        ]);
+
+        await expect(createAdminAuthenticationChallenge(
+            'admin-1',
+            vi.fn().mockRejectedValue(new Error('audit unavailable')),
+        )).rejects.toThrow('audit unavailable');
+
+        expect(ADMIN_PASSKEY_INTERNALS.authenticationChallengeCount()).toBe(0);
+    });
+
+    it('never stores a registration challenge when its durable audit gate fails', async () => {
+        credentialModel.findMany.mockResolvedValue([]);
+
+        await expect(createAdminPasskeyRegistrationOptions(
+            { id: 'admin-1', email: 'admin@example.test', name: 'Admin' },
+            'session-1',
+            vi.fn().mockRejectedValue(new Error('audit unavailable')),
+        )).rejects.toThrow('audit unavailable');
+
+        expect(ADMIN_PASSKEY_INTERNALS.registrationChallengeCount()).toBe(0);
     });
 });

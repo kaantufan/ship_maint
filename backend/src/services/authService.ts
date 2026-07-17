@@ -69,6 +69,8 @@ interface AccessTokenPayload {
 // may observe the committed DB rotation before the winner's Set-Cookie reaches
 // the browser; it must remain retryable throughout that delivery window.
 export const REFRESH_ROTATION_RETRY_GRACE_MS = 45_000;
+const USER_REFRESH_TOKEN_SECRET_PATTERN = /^[0-9a-f]{128}$/;
+const USER_REFRESH_TOKEN_TENANT_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 export class RefreshAlreadyRotatedError extends Error {
     readonly code = 'REFRESH_ALREADY_ROTATED';
@@ -99,6 +101,33 @@ export class AuthService {
      */
     private revokedAccessTokens = new Map<string, number>();
     private revocationCleanupInterval: NodeJS.Timeout | null = null;
+
+    private createRefreshTokenValue(companyId: string): string {
+        return `${companyId}.${crypto.randomBytes(64).toString('hex')}`;
+    }
+
+    private parseRefreshTokenValue(refreshTokenValue: string): {
+        companyId: string;
+        tokenHash: string;
+    } | null {
+        const separator = refreshTokenValue.indexOf('.');
+        if (
+            separator <= 0
+            || separator !== refreshTokenValue.lastIndexOf('.')
+        ) return null;
+
+        const companyId = refreshTokenValue.slice(0, separator);
+        const secret = refreshTokenValue.slice(separator + 1);
+        if (
+            !USER_REFRESH_TOKEN_TENANT_PATTERN.test(companyId)
+            || !USER_REFRESH_TOKEN_SECRET_PATTERN.test(secret)
+        ) return null;
+
+        return {
+            companyId,
+            tokenHash: this.hashToken(refreshTokenValue),
+        };
+    }
 
     constructor() {
         // Periodic cleanup of expired revocations every 60s — bounds memory growth.
@@ -211,7 +240,7 @@ export class AuthService {
             config.jwtSecret,
             userAccessTokenSignOptions(config.jwtAccessExpiresIn as any),
         );
-        const refreshTokenValue = crypto.randomBytes(64).toString('hex');
+        const refreshTokenValue = this.createRefreshTokenValue(authorizationState.companyId);
         const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);
         const createdRefreshToken = await db.refreshToken.create({
             data: {
@@ -448,15 +477,18 @@ export class AuthService {
         refreshTokenValue: string,
         req?: { ip?: string; headers?: { 'user-agent'?: string } }
     ): Promise<TokenPair | null> {
-        const tokenHash = this.hashToken(refreshTokenValue);
+        const parsedToken = this.parseRefreshTokenValue(refreshTokenValue);
+        if (!parsedToken) return null;
+        const { companyId, tokenHash } = parsedToken;
+        const tenantDb = getTenantPrisma(companyId);
 
-        const discoveredToken = await prisma.refreshToken.findUnique({
-            where: { token: tokenHash },
+        const discoveredToken = await tenantDb.refreshToken.findUnique({
+            where: { token: tokenHash, companyId },
             select: { id: true, userId: true, companyId: true },
         });
-        if (!discoveredToken) return null;
+        if (!discoveredToken || discoveredToken.companyId !== companyId) return null;
 
-        return prisma.$transaction(async (tx) => {
+        return tenantDb.$transaction(async (tx: any) => {
             // Credential changes, logout-all and refresh rotation all lock the
             // same user row first. Whichever wins, the later operation sees
             // the committed token/password state and cannot resurrect a session.
@@ -469,7 +501,7 @@ export class AuthService {
             `);
 
             const storedToken = await tx.refreshToken.findUnique({
-                where: { token: tokenHash },
+                where: { token: tokenHash, companyId },
             });
             if (
                 !storedToken
@@ -571,7 +603,7 @@ export class AuthService {
                 return null;
             }
 
-            const replacementValue = crypto.randomBytes(64).toString('hex');
+            const replacementValue = this.createRefreshTokenValue(discoveredToken.companyId);
             const consumed = await tx.refreshToken.updateMany({
                 where: {
                     id: storedToken.id,
@@ -798,14 +830,17 @@ export class AuthService {
      * Revoke a single refresh token (logout from one device).
      */
     async revokeToken(refreshTokenValue: string): Promise<boolean> {
-        const tokenHash = this.hashToken(refreshTokenValue);
-        const discovered = await prisma.refreshToken.findUnique({
-            where: { token: tokenHash },
+        const parsedToken = this.parseRefreshTokenValue(refreshTokenValue);
+        if (!parsedToken) return false;
+        const { companyId, tokenHash } = parsedToken;
+        const tenantDb = getTenantPrisma(companyId);
+        const discovered = await tenantDb.refreshToken.findUnique({
+            where: { token: tokenHash, companyId },
             select: { id: true, userId: true, companyId: true },
         });
-        if (!discovered) return false;
+        if (!discovered || discovered.companyId !== companyId) return false;
 
-        const revokedCount = await prisma.$transaction(async (tx) => {
+        const revokedCount = await tenantDb.$transaction(async (tx: any) => {
             await tx.$queryRaw(Prisma.sql`
                 SELECT "id"
                 FROM "users"
@@ -815,7 +850,13 @@ export class AuthService {
             `);
 
             const chainIds: string[] = [];
-            let current = await tx.refreshToken.findUnique({ where: { token: tokenHash } });
+            let current = await tx.refreshToken.findUnique({
+                where: {
+                    token: tokenHash,
+                    userId: discovered.userId,
+                    companyId: discovered.companyId,
+                },
+            });
             for (let depth = 0; current && depth < 32; depth += 1) {
                 if (
                     current.userId !== discovered.userId
@@ -824,8 +865,12 @@ export class AuthService {
                 ) break;
                 chainIds.push(current.id);
                 if (!current.replacedBy) break;
-                current = await tx.refreshToken.findUnique({
-                    where: { token: current.replacedBy },
+                current = await tx.refreshToken.findFirst({
+                    where: {
+                        token: current.replacedBy,
+                        userId: discovered.userId,
+                        companyId: discovered.companyId,
+                    },
                 });
             }
             if (chainIds.length === 0) return 0;

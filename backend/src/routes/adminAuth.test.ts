@@ -183,6 +183,21 @@ function buildResponse() {
     return res;
 }
 
+function installStatefulRollback<T extends Record<string, unknown>>(durableState: T): void {
+    mocks.prisma.$transaction.mockImplementation(async (callback: (tx: typeof mocks.prisma) => unknown) => {
+        const snapshot = structuredClone(durableState);
+        try {
+            return await callback(mocks.prisma);
+        } catch (error) {
+            for (const key of Object.keys(durableState)) {
+                delete durableState[key];
+            }
+            Object.assign(durableState, snapshot);
+            throw error;
+        }
+    });
+}
+
 describe('adminAuth route security boundaries', () => {
     const adminId = '11111111-1111-4111-8111-111111111111';
     const sessionId = '33333333-3333-4333-8333-333333333333';
@@ -271,6 +286,16 @@ describe('adminAuth route security boundaries', () => {
     });
 
     it('fails recovery-code regeneration when the atomic audit write fails without leaking codes', async () => {
+        const durableState = { recoveryCodes: ['existing-code'] };
+        installStatefulRollback(durableState);
+        mocks.prisma.adminRecoveryCode.deleteMany.mockImplementation(async () => {
+            durableState.recoveryCodes = [];
+            return { count: 1 };
+        });
+        mocks.prisma.adminRecoveryCode.createMany.mockImplementation(async () => {
+            durableState.recoveryCodes.push('hashed-code');
+            return { count: 10 };
+        });
         mocks.prisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
         const req = buildRequest({
             body: {},
@@ -288,5 +313,164 @@ describe('adminAuth route security boundaries', () => {
         expect(auditPayload).not.toContain('hashed-code');
         expect(auditPayload).not.toContain('codes');
         expect(res.json).not.toHaveBeenCalled();
+        expect(durableState.recoveryCodes).toEqual(['existing-code']);
+    });
+
+    it('rolls back recovery-code consumption and session creation when login audit persistence fails', async () => {
+        const durableState = { recoveryCodeUsed: false, sessions: 0 };
+        installStatefulRollback(durableState);
+        mocks.prisma.adminUser.findUnique.mockResolvedValue({
+            id: adminId,
+            email: 'admin@example.test',
+            name: 'Admin',
+            role: 'PLATFORM_ADMIN',
+            isActive: true,
+            securityVersion: 4,
+            passwordHash: 'hash',
+            recoveryCodes: [{ id: 'recovery-1', codeHash: 'recovery-hash', usedAt: null }],
+        });
+        mocks.prisma.adminRecoveryCode.updateMany.mockImplementation(async () => {
+            durableState.recoveryCodeUsed = true;
+            return { count: 1 };
+        });
+        mocks.createAdminSession.mockImplementation(async () => {
+            durableState.sessions += 1;
+            return {
+                session: { id: sessionId, authLevel: AdminAuthLevel.RECOVERY },
+                refreshToken: 'a'.repeat(64),
+            };
+        });
+        mocks.prisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+        const req = buildRequest({
+            body: {
+                email: 'admin@example.test',
+                password: 'correct-password',
+                recoveryCode: 'RECOVERY-CODE',
+            },
+        });
+        const res = buildResponse();
+
+        await runRoute('post', '/admin/login/recovery', req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(mocks.prisma.adminRecoveryCode.updateMany).toHaveBeenCalledOnce();
+        expect(mocks.createAdminSession).toHaveBeenCalledOnce();
+        expect(durableState).toEqual({ recoveryCodeUsed: false, sessions: 0 });
+        expect(res.cookie).not.toHaveBeenCalled();
+    });
+
+    it('rolls back passkey counter and session creation when login audit persistence fails', async () => {
+        const durableState = { passkeyCounter: 0, sessions: 0 };
+        installStatefulRollback(durableState);
+        mocks.verifyAdminAuthentication.mockImplementation(async () => {
+            durableState.passkeyCounter += 1;
+            return { adminUserId: adminId, credentialId: 'credential-1', newCounter: 1 };
+        });
+        mocks.prisma.adminUser.findUnique.mockResolvedValue({
+            id: adminId,
+            email: 'admin@example.test',
+            name: 'Admin',
+            role: 'PLATFORM_ADMIN',
+            isActive: true,
+            securityVersion: 4,
+        });
+        mocks.createAdminSession.mockImplementation(async () => {
+            durableState.sessions += 1;
+            return {
+                session: { id: sessionId, authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN },
+                refreshToken: 'a'.repeat(64),
+            };
+        });
+        mocks.prisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+        const req = buildRequest({
+            body: {
+                loginId: '44444444-4444-4444-8444-444444444444',
+                response: { id: 'credential-1' },
+            },
+        });
+        const res = buildResponse();
+
+        await runRoute('post', '/admin/login/passkey/verify', req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(durableState).toEqual({ passkeyCounter: 0, sessions: 0 });
+        expect(res.cookie).not.toHaveBeenCalled();
+    });
+
+    it('returns a retryable refresh conflict without clearing server-authoritative cookies', async () => {
+        mocks.rotateRefreshToken.mockResolvedValue({
+            rotated: false,
+            reused: false,
+            reason: 'concurrent_refresh',
+            session: { id: sessionId, revokedAt: null },
+        });
+        const req = buildRequest({
+            body: {},
+            cookies: {
+                admin_session_id: sessionId,
+                admin_refresh_token: 'a'.repeat(64),
+            },
+        });
+        const res = buildResponse();
+
+        await runRoute('post', '/admin/session/refresh', req, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body).toEqual({
+            success: false,
+            error: {
+                code: 'ADMIN_REFRESH_CONFLICT',
+                message: 'Another admin session refresh completed. Retry with the current cookie.',
+            },
+        });
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['login', '/admin/login', 500],
+        ['step-up', '/admin/session/step-up/options', 400],
+        ['registration', '/admin/passkeys/options', 400],
+    ])('does not leave an unaudited %s challenge even when discard compensation is unavailable', async (kind, path, expectedStatus) => {
+        let challengeStored = false;
+        mocks.prisma.adminAuditLog.create.mockRejectedValue(new Error('audit unavailable'));
+        mocks.discardAdminAuthenticationChallenge.mockRejectedValue(new Error('discard unavailable'));
+        mocks.discardAdminRegistrationChallenge.mockRejectedValue(new Error('discard unavailable'));
+        mocks.prisma.adminUser.findUnique.mockResolvedValue({
+            id: adminId,
+            email: 'admin@example.test',
+            name: 'Admin',
+            role: 'PLATFORM_ADMIN',
+            isActive: true,
+            securityVersion: 4,
+            passwordHash: 'hash',
+        });
+        mocks.prisma.adminWebAuthnCredential.count.mockResolvedValue(1);
+        mocks.createAdminAuthenticationChallenge.mockImplementation(async (_adminId: string, auditGate?: () => Promise<void>) => {
+            await auditGate?.();
+            challengeStored = true;
+            return { loginId: '44444444-4444-4444-8444-444444444444', options: {} };
+        });
+        mocks.createAdminPasskeyRegistrationOptions.mockImplementation(async (_admin: unknown, _sessionId: string, auditGate?: () => Promise<void>) => {
+            await auditGate?.();
+            challengeStored = true;
+            return { loginId: '55555555-5555-4555-8555-555555555555', options: {} };
+        });
+        const req = buildRequest({
+            body: kind === 'login'
+                ? { email: 'admin@example.test', password: 'correct-password' }
+                : {},
+            adminUser: { id: adminId, email: 'admin@example.test', role: 'PLATFORM_ADMIN' },
+            adminSessionId: sessionId,
+            adminAuthLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+        });
+        const res = buildResponse();
+
+        await runRoute('post', path, req, res);
+
+        expect(res.statusCode).toBe(expectedStatus);
+        expect(challengeStored).toBe(false);
+        expect(mocks.discardAdminAuthenticationChallenge).not.toHaveBeenCalled();
+        expect(mocks.discardAdminRegistrationChallenge).not.toHaveBeenCalled();
+        expect(res.body?.success).toBe(false);
     });
 });

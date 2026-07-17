@@ -104,11 +104,16 @@ import {
     REFRESH_ROTATION_RETRY_GRACE_MS,
 } from './authService';
 import jwt from 'jsonwebtoken';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function userRefreshToken(companyId = 'company-1', entropy = 'a'): string {
+    return `${companyId}.${entropy.repeat(128)}`;
 }
 
 function resetLoginAttemptMocks() {
@@ -196,7 +201,7 @@ describe('AuthService', () => {
 
             expect(result).toEqual(expect.objectContaining({
                 accessToken: 'mock-jwt-access-token',
-                refreshToken: expect.stringMatching(/^[0-9a-f]{128}$/),
+                refreshToken: expect.stringMatching(/^company-1\.[0-9a-f]{128}$/),
                 isNewDevice: true,
                 user: expect.objectContaining({
                     id: 'user-1',
@@ -304,8 +309,7 @@ describe('AuthService', () => {
             expect(result).toHaveProperty('accessToken');
             expect(result).toHaveProperty('refreshToken');
             expect(result.accessToken).toBe('mock-jwt-access-token');
-            // The refresh token is a hex string from crypto.randomBytes(64)
-            expect(result.refreshToken).toMatch(/^[0-9a-f]{128}$/);
+            expect(result.refreshToken).toMatch(/^company-1\.[0-9a-f]{128}$/);
         });
 
         it('should sign the JWT with correct payload and secret', async () => {
@@ -391,10 +395,49 @@ describe('AuthService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('refreshTokens', () => {
+        it('rejects a cross-tenant global token match before starting a tenant transaction', async () => {
+            const rawToken = userRefreshToken('company-a');
+            const tenantDb = {
+                refreshToken: { findUnique: vi.fn().mockResolvedValue(null) },
+                $transaction: vi.fn(),
+            };
+            vi.mocked(getTenantPrisma).mockReturnValueOnce(tenantDb as any);
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(buildRefreshToken({
+                companyId: 'company-b',
+                userId: 'user-b',
+            }));
+
+            const result = await service.refreshTokens(rawToken);
+
+            expect(result).toBeNull();
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-a');
+            expect(tenantDb.refreshToken.findUnique).toHaveBeenCalledWith({
+                where: { token: hashToken(rawToken), companyId: 'company-a' },
+                select: { id: true, userId: true, companyId: true },
+            });
+            expect(tenantDb.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.findUnique).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['legacy tenantless token', 'a'.repeat(128)],
+            ['empty tenant', `.${'a'.repeat(128)}`],
+            ['invalid tenant characters', `company id.${'a'.repeat(128)}`],
+            ['short secret', 'company-1.abc'],
+            ['multiple separators', `company-1.extra.${'a'.repeat(128)}`],
+            ['oversized tenant', `${'a'.repeat(129)}.${'b'.repeat(128)}`],
+        ])('rejects malformed refresh format (%s) without querying token storage', async (_case, rawToken) => {
+            const result = await service.refreshTokens(rawToken);
+
+            expect(result).toBeNull();
+            expect(getTenantPrisma).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.findUnique).not.toHaveBeenCalled();
+        });
+
         it('should return null when the refresh token does not exist', async () => {
             mockPrisma.refreshToken.findUnique.mockResolvedValue(null);
 
-            const result = await service.refreshTokens('nonexistent-token');
+            const result = await service.refreshTokens(userRefreshToken());
             expect(result).toBeNull();
         });
 
@@ -405,7 +448,7 @@ describe('AuthService', () => {
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
 
-            const result = await service.refreshTokens('stolen-token');
+            const result = await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             expect(result).toBeNull();
             // Should revoke all tokens for this user (replay attack detection)
@@ -425,7 +468,7 @@ describe('AuthService', () => {
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
             mockPrisma.refreshToken.findFirst.mockResolvedValue({ id: 'replacement-id' });
 
-            await expect(service.refreshTokens('concurrent-old-token'))
+            await expect(service.refreshTokens(userRefreshToken(storedToken.companyId)))
                 .rejects.toBeInstanceOf(RefreshAlreadyRotatedError);
 
             expect(mockPrisma.refreshToken.findFirst).toHaveBeenCalledWith({
@@ -450,7 +493,7 @@ describe('AuthService', () => {
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
 
-            const result = await service.refreshTokens('replayed-old-token');
+            const result = await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.findFirst).not.toHaveBeenCalled();
@@ -473,7 +516,7 @@ describe('AuthService', () => {
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
 
-            const result = await service.refreshTokens('expired-token');
+            const result = await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -495,7 +538,7 @@ describe('AuthService', () => {
                 isActive: false,
             }));
 
-            const result = await service.refreshTokens('some-token');
+            const result = await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -517,7 +560,7 @@ describe('AuthService', () => {
                 deletedAt: new Date(),
             }));
 
-            const result = await service.refreshTokens('some-token');
+            const result = await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -552,11 +595,12 @@ describe('AuthService', () => {
             mockPrisma.deviceSession.findFirst.mockResolvedValue({ id: 'device-1' });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
 
-            const result = await service.refreshTokens('valid-refresh-token');
+            const rawToken = userRefreshToken(storedToken.companyId);
+            const result = await service.refreshTokens(rawToken);
 
             expect(result).not.toBeNull();
             expect(result!.accessToken).toBe('mock-jwt-access-token');
-            expect(result!.refreshToken).toMatch(/^[0-9a-f]{128}$/);
+            expect(result!.refreshToken).toMatch(/^company-7\.[0-9a-f]{128}$/);
 
             // The old token should be revoked and linked to replacement
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -583,7 +627,7 @@ describe('AuthService', () => {
                     eventCode: 'USER_SESSION_REFRESHED',
                 }),
             }));
-            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('valid-refresh-token');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain(rawToken);
             expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain(result!.refreshToken);
         });
 
@@ -603,7 +647,8 @@ describe('AuthService', () => {
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
             mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
 
-            await expect(service.refreshTokens('valid-refresh-token')).rejects.toThrow('audit unavailable');
+            await expect(service.refreshTokens(userRefreshToken(storedToken.companyId)))
+                .rejects.toThrow('audit unavailable');
 
             expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
         });
@@ -629,7 +674,7 @@ describe('AuthService', () => {
             mockPrisma.deviceSession.findFirst.mockResolvedValue({ id: 'device-1' });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
 
-            await service.refreshTokens('valid-refresh-token');
+            await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             // generateTokenPair is called internally, which calls create
             expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
@@ -650,7 +695,7 @@ describe('AuthService', () => {
             mockPrisma.deviceSession.findFirst.mockResolvedValue(null);
             mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
-            const result = await service.refreshTokens('orphan-refresh-token');
+            const result = await service.refreshTokens(userRefreshToken(storedToken.companyId));
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -671,10 +716,93 @@ describe('AuthService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('revokeToken', () => {
+        it('does not revoke a global token record from a different tenant envelope', async () => {
+            const rawToken = userRefreshToken('company-a');
+            const tenantDb = {
+                refreshToken: { findUnique: vi.fn().mockResolvedValue(null) },
+                $transaction: vi.fn(),
+            };
+            vi.mocked(getTenantPrisma).mockReturnValueOnce(tenantDb as any);
+            mockPrisma.refreshToken.findUnique.mockResolvedValue({
+                id: 'company-b-token',
+                token: hashToken(rawToken),
+                userId: 'user-b',
+                companyId: 'company-b',
+                revokedAt: null,
+                replacedBy: null,
+            });
+
+            const result = await service.revokeToken(rawToken);
+
+            expect(result).toBe(false);
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-a');
+            expect(tenantDb.refreshToken.findUnique).toHaveBeenCalledWith({
+                where: { token: hashToken(rawToken), companyId: 'company-a' },
+                select: { id: true, userId: true, companyId: true },
+            });
+            expect(tenantDb.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.findUnique).not.toHaveBeenCalled();
+        });
+
+        it('keeps replacement-chain traversal inside the envelope tenant', async () => {
+            const rawToken = userRefreshToken('company-a');
+            const storedToken = {
+                id: 'company-a-token',
+                token: hashToken(rawToken),
+                userId: 'user-a',
+                companyId: 'company-a',
+                revokedAt: new Date(),
+                replacedBy: 'shared-replacement-hash',
+            };
+            const crossTenantReplacement = {
+                id: 'company-b-token',
+                token: 'shared-replacement-hash',
+                userId: 'user-b',
+                companyId: 'company-b',
+                revokedAt: null,
+                replacedBy: null,
+            };
+            mockPrisma.refreshToken.findUnique.mockImplementation(({ where }: any) => {
+                if (where.token === hashToken(rawToken)) return Promise.resolve(storedToken);
+                if (where.token === 'shared-replacement-hash' && !where.companyId) {
+                    return Promise.resolve(crossTenantReplacement);
+                }
+                return Promise.resolve(null);
+            });
+            mockPrisma.refreshToken.findFirst.mockImplementation(({ where }: any) => {
+                if (!where.companyId) return Promise.resolve(crossTenantReplacement);
+                return Promise.resolve(null);
+            });
+            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+
+            const result = await service.revokeToken(rawToken);
+
+            expect(result).toBe(true);
+            expect(mockPrisma.refreshToken.findFirst).toHaveBeenCalledWith({
+                where: {
+                    token: 'shared-replacement-hash',
+                    userId: 'user-a',
+                    companyId: 'company-a',
+                },
+            });
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: { in: ['company-a-token'] },
+                    userId: 'user-a',
+                    companyId: 'company-a',
+                    revokedAt: null,
+                },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(JSON.stringify(mockPrisma.refreshToken.updateMany.mock.calls))
+                .not.toContain('company-b-token');
+        });
+
         it('should return true when a token is successfully revoked', async () => {
+            const rawToken = userRefreshToken();
             const storedToken = {
                 id: 'token-id',
-                token: hashToken('some-refresh-token'),
+                token: hashToken(rawToken),
                 userId: 'user-1',
                 companyId: 'company-1',
                 revokedAt: null,
@@ -683,7 +811,7 @@ describe('AuthService', () => {
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
             mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
-            const result = await service.revokeToken('some-refresh-token');
+            const result = await service.revokeToken(rawToken);
             expect(result).toBe(true);
 
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -711,23 +839,24 @@ describe('AuthService', () => {
                     metadata: { securityEvent: true, revokedSessionCount: 1 },
                 }),
             }));
-            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('some-refresh-token');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain(rawToken);
         });
 
         it('fails the logout transaction when its atomic audit cannot be persisted', async () => {
+            const rawToken = userRefreshToken();
             const storedToken = {
-                id: 'token-id', token: hashToken('some-refresh-token'), userId: 'user-1', companyId: 'company-1', revokedAt: null, replacedBy: null,
+                id: 'token-id', token: hashToken(rawToken), userId: 'user-1', companyId: 'company-1', revokedAt: null, replacedBy: null,
             };
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
             mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
             mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
 
-            await expect(service.revokeToken('some-refresh-token')).rejects.toThrow('audit unavailable');
+            await expect(service.revokeToken(rawToken)).rejects.toThrow('audit unavailable');
 
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledOnce();
             expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
             expect(mockLoggerError).not.toHaveBeenCalled();
-            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('some-refresh-token');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain(rawToken);
         });
 
         it('should return false when token does not exist or is already revoked', async () => {

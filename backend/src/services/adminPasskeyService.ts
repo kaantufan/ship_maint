@@ -19,6 +19,7 @@ const REGISTRATION_CHALLENGE_PREFIX = 'admin:webauthn:registration:';
 const memoryChallenges = new Map<string, { adminUserId: string; challenge: string; expiresAt: number }>();
 const memoryRegistrationChallenges = new Map<string, { adminUserId: string; sessionId: string; challenge: string; expiresAt: number }>();
 type AdminPasskeyClient = Pick<Prisma.TransactionClient, 'adminWebAuthnCredential'>;
+type DurableChallengeAuditGate = () => Promise<unknown>;
 
 export interface AdminLoginChallenge {
     loginId: string;
@@ -87,7 +88,10 @@ async function consumeRegistrationChallenge(loginId: string): Promise<Registrati
     return { adminUserId: entry.adminUserId, sessionId: entry.sessionId, challenge: entry.challenge };
 }
 
-export async function createAdminAuthenticationChallenge(adminUserId: string): Promise<AdminLoginChallenge> {
+export async function createAdminAuthenticationChallenge(
+    adminUserId: string,
+    auditBeforeStore: DurableChallengeAuditGate,
+): Promise<AdminLoginChallenge> {
     const credentials = await prisma.adminWebAuthnCredential.findMany({
         where: { adminUserId },
         select: { credentialId: true, transports: true },
@@ -106,6 +110,7 @@ export async function createAdminAuthenticationChallenge(adminUserId: string): P
         })),
     });
     const loginId = crypto.randomUUID();
+    await auditBeforeStore();
     await storeChallenge(loginId, adminUserId, options.challenge);
     return { loginId, adminUserId, options };
 }
@@ -159,6 +164,7 @@ export async function verifyAdminAuthentication(
 export async function createAdminPasskeyRegistrationOptions(
     admin: { id: string; email: string; name: string },
     sessionId: string,
+    auditBeforeStore: DurableChallengeAuditGate,
 ) {
     const credentials = await prisma.adminWebAuthnCredential.findMany({
         where: { adminUserId: admin.id },
@@ -181,6 +187,7 @@ export async function createAdminPasskeyRegistrationOptions(
         },
     });
     const loginId = crypto.randomUUID();
+    await auditBeforeStore();
     await storeRegistrationChallenge(loginId, {
         adminUserId: admin.id,
         sessionId,
@@ -243,4 +250,6 @@ export const ADMIN_PASSKEY_INTERNALS = {
     consumeChallenge,
     challengeKey,
     CHALLENGE_TTL_SECONDS,
+    authenticationChallengeCount: () => memoryChallenges.size,
+    registrationChallengeCount: () => memoryRegistrationChallenges.size,
 };

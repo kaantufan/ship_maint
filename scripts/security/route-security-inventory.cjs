@@ -157,6 +157,23 @@ const REVIEWED_VALIDATOR_IMPORT_SOURCES = new Set([
   '../middleware/validators',
 ]);
 
+const REVIEWED_AUDIT_IMPORT_SOURCES = Object.freeze({
+  authService: '../services/authService',
+  getTenantPrisma: '../config/tenantPrisma',
+  logActivity: new Set(['../middleware', '../middleware/audit']),
+  prisma: '../config/database',
+  rotateRefreshToken: '../services/adminSessionService',
+  writeActivityEvent: '../services/activityEventService',
+  writeAdminAudit: '../services/adminAuditService',
+});
+
+const REVIEWED_AUDIT_MODELS = new Set([
+  'activityLog',
+  'adminActivityLog',
+  'adminAuditLog',
+  'godAuditLog',
+]);
+
 const EXPRESS_VALIDATOR_MIDDLEWARE_FACTORIES = new Set([
   'body',
   'check',
@@ -596,16 +613,19 @@ function stableNamedImportBindings(tokens) {
         || ![',', '}'].includes(tokens[bindingIndex + 1]?.value)
       ) continue;
       if (!candidates.has(binding.value)) candidates.set(binding.value, []);
-      candidates.get(binding.value).push(bindingIndex);
+      candidates.get(binding.value).push({
+        index: bindingIndex,
+        source: tokens[close + 2].value,
+      });
     }
   }
 
-  return new Set([...candidates]
-    .filter(([name, declarationIndexes]) => (
-      declarationIndexes.length === 1
-      && hasStableImportedBinding(tokens, name, declarationIndexes[0])
+  return new Map([...candidates]
+    .filter(([name, declarations]) => (
+      declarations.length === 1
+      && hasStableImportedBinding(tokens, name, declarations[0].index)
     ))
-    .map(([name]) => name));
+    .map(([name, declarations]) => [name, declarations[0].source]));
 }
 
 function stableReviewedValidatorBindings(tokens, relativePath, reviewedValidators) {
@@ -1343,30 +1363,307 @@ function isExplicitAuditMiddleware(expression) {
     && capabilitiesForExpression(expression)?.audit === true;
 }
 
-function handlerHasExplicitAudit(handler, stableImportBindings) {
-  const reviewedAuditCallsites = [
-    /(?<![\w$.])writeActivityEvent\s*\(/,
-    /(?<![\w$.])logActivity\s*\(/,
-    /(?<![\w$.])(?:prisma|tx)\s*\.\s*activityLog\s*\.\s*create\s*\(/,
-    /(?<![\w$.])prisma\s*\.\s*adminActivityLog\s*\.\s*create\s*\(/,
-    /(?<![\w$.])prisma\s*\.\s*adminAuditLog\s*\.\s*create\s*\(/,
-    /(?<![\w$.])prisma\s*\.\s*godAuditLog\s*\.\s*create\s*\(/,
-    /(?<![\w$.])writeAdminAudit\s*\(/,
-    /(?<![\w$.])authService\s*\.\s*recordLoginAttempt\s*\(/,
-  ];
-  if (reviewedAuditCallsites.some((pattern) => pattern.test(handler))) return true;
+function hasReviewedImportSource(stableImportBindings, name) {
+  const actual = stableImportBindings?.get(name);
+  const expected = REVIEWED_AUDIT_IMPORT_SOURCES[name];
+  return expected instanceof Set ? expected.has(actual) : actual === expected;
+}
 
-  const reviewedAuthServiceMethods = /(?<![\w$.])authService\s*\.\s*(?:refreshTokens|revokeToken)\s*\(/;
+function stableTenantClientBindings(tokens, stableImportBindings) {
   if (
-    reviewedAuthServiceMethods.test(handler)
-    && stableImportBindings?.has('authService')
-    && hasStableImportedBinding(tokenize(handler), 'authService', -1)
-  ) return true;
+    !hasReviewedImportSource(stableImportBindings, 'getTenantPrisma')
+    || !hasStableImportedBinding(tokens, 'getTenantPrisma', -1)
+  ) return new Set();
 
-  const reviewedAdminSessionRotation = /(?<![\w$.])rotateRefreshToken\s*\(/;
-  return reviewedAdminSessionRotation.test(handler)
-    && stableImportBindings?.has('rotateRefreshToken')
-    && hasStableImportedBinding(tokenize(handler), 'rotateRefreshToken', -1);
+  const candidates = new Map();
+  for (let index = 0; index < tokens.length - 4; index += 1) {
+    if (
+      tokens[index]?.value !== 'const'
+      || tokens[index + 1]?.type !== 'identifier'
+      || tokens[index + 2]?.value !== '='
+      || tokens[index + 3]?.value !== 'getTenantPrisma'
+      || tokens[index + 4]?.value !== '('
+    ) continue;
+    const name = tokens[index + 1].value;
+    if (!candidates.has(name)) candidates.set(name, []);
+    candidates.get(name).push(index + 1);
+  }
+
+  return new Set([...candidates]
+    .filter(([name, declarations]) => (
+      declarations.length === 1
+      && hasStableImportedBinding(tokens, name, declarations[0])
+    ))
+    .map(([name]) => name));
+}
+
+function transactionBoundaries(tokens, stableImportBindings) {
+  const tenantClients = stableTenantClientBindings(tokens, stableImportBindings);
+  const stablePrisma = hasReviewedImportSource(stableImportBindings, 'prisma')
+    && hasStableImportedBinding(tokens, 'prisma', -1);
+  const boundaries = [];
+
+  for (let index = 0; index < tokens.length - 4; index += 1) {
+    const owner = tokens[index]?.value;
+    const reviewedOwner = (owner === 'prisma' && stablePrisma) || tenantClients.has(owner);
+    if (
+      !reviewedOwner
+      || tokens[index - 1]?.value !== 'await'
+      || tokens[index + 1]?.value !== '.'
+      || tokens[index + 2]?.value !== '$transaction'
+      || tokens[index + 3]?.value !== '('
+    ) continue;
+
+    const call = splitCallArguments(tokens, index + 3);
+    const callback = call.args[0];
+    if (!callback || call.unclosed) continue;
+    let arrow = -1;
+    for (let cursor = callback[0]; cursor < callback[1]; cursor += 1) {
+      if (tokens[cursor]?.value === '=' && tokens[cursor + 1]?.value === '>') {
+        arrow = cursor;
+        break;
+      }
+    }
+    if (arrow === -1 || tokens[arrow + 2]?.value !== '{') continue;
+
+    let txName = null;
+    if (tokens[arrow - 1]?.type === 'identifier') {
+      txName = tokens[arrow - 1].value;
+    } else if (tokens[arrow - 1]?.value === ')') {
+      const openParen = matchingTokenIndexBackward(tokens, arrow - 1, '(', ')');
+      const names = openParen === -1 ? [] : parameterNames(tokens, openParen);
+      if (names.length === 1) txName = names[0];
+    }
+
+    const closeBrace = matchingTokenIndex(tokens, arrow + 2, '{', '}');
+    if (!txName || closeBrace === -1 || closeBrace > callback[1]) continue;
+    boundaries.push({
+      start: arrow + 3,
+      end: closeBrace,
+      owner,
+      ownerIndex: index,
+      txName,
+    });
+  }
+
+  return boundaries;
+}
+
+function nestedFunctionRanges(tokens) {
+  const ranges = [];
+  for (let index = 0; index < tokens.length - 2; index += 1) {
+    if (tokens[index]?.value === '=' && tokens[index + 1]?.value === '>' && tokens[index + 2]?.value === '{') {
+      const close = matchingTokenIndex(tokens, index + 2, '{', '}');
+      if (close !== -1) ranges.push({ start: index + 3, end: close });
+      continue;
+    }
+    if (tokens[index]?.value !== 'function') continue;
+    let open = index + 1;
+    while (open < tokens.length && tokens[open]?.value !== '{') open += 1;
+    if (tokens[open]?.value !== '{') continue;
+    const close = matchingTokenIndex(tokens, open, '{', '}');
+    if (close !== -1) ranges.push({ start: open + 1, end: close });
+  }
+  return ranges;
+}
+
+function controlledExecutionRanges(tokens, scopeStart, scopeEnd) {
+  const ranges = [];
+  const addConsequent = (start) => {
+    const range = consequentRange(tokens, start);
+    if (range) ranges.push({ start: range.start, end: range.end });
+    return range;
+  };
+
+  for (let index = scopeStart; index < scopeEnd; index += 1) {
+    const keyword = tokens[index]?.value;
+    if (['if', 'for', 'while', 'switch'].includes(keyword) && tokens[index + 1]?.value === '(') {
+      const conditionClose = matchingTokenIndex(tokens, index + 1, '(', ')');
+      if (conditionClose === -1) continue;
+      const consequent = addConsequent(conditionClose + 1);
+      if (keyword === 'if' && consequent && tokens[consequent.next]?.value === 'else') {
+        addConsequent(consequent.next + 1);
+      }
+      continue;
+    }
+    if (keyword === 'do') {
+      addConsequent(index + 1);
+      continue;
+    }
+    if (['catch', 'finally'].includes(keyword)) {
+      let bodyStart = index + 1;
+      if (tokens[bodyStart]?.value === '(') {
+        const close = matchingTokenIndex(tokens, bodyStart, '(', ')');
+        bodyStart = close === -1 ? scopeEnd : close + 1;
+      }
+      addConsequent(bodyStart);
+    }
+  }
+  return ranges;
+}
+
+function nestingDepths(tokens) {
+  const depths = [];
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  for (const token of tokens) {
+    depths.push({ paren, bracket, brace });
+    if (token.value === '(') paren += 1;
+    else if (token.value === ')') paren -= 1;
+    else if (token.value === '[') bracket += 1;
+    else if (token.value === ']') bracket -= 1;
+    else if (token.value === '{') brace += 1;
+    else if (token.value === '}') brace -= 1;
+  }
+  return depths;
+}
+
+function hasConditionalOperatorBeforeCall(tokens, callIndex, scopeStart) {
+  const depths = nestingDepths(tokens);
+  const target = depths[callIndex];
+  for (let index = callIndex - 1; index >= scopeStart; index -= 1) {
+    const depth = depths[index];
+    if (depth.brace < target.brace) break;
+    if (depth.paren !== target.paren || depth.bracket !== target.bracket || depth.brace !== target.brace) continue;
+    if (tokens[index]?.value === ';') break;
+    if (tokens[index]?.value === '?') return true;
+    if (
+      ['&', '|'].includes(tokens[index]?.value)
+      && tokens[index - 1]?.value === tokens[index].value
+    ) return true;
+  }
+  return false;
+}
+
+function isUnconditionalAwaitedCall(tokens, call, boundary, allowConditional = false) {
+  if (tokens[call.start - 1]?.value !== 'await') return false;
+  const scopeStart = boundary?.start ?? 0;
+  const scopeEnd = boundary?.end ?? tokens.length;
+  if (call.start < scopeStart || call.end >= scopeEnd) return false;
+
+  const nestedRanges = nestedFunctionRanges(tokens)
+    .filter((range) => call.start >= range.start && call.start < range.end);
+  if (nestedRanges.some((range) => !boundary || range.start !== boundary.start || range.end !== boundary.end)) {
+    return false;
+  }
+
+  if (!allowConditional) {
+    if (controlledExecutionRanges(tokens, scopeStart, scopeEnd)
+      .some((range) => call.start >= range.start && call.start < range.end)) return false;
+    if (hasConditionalOperatorBeforeCall(tokens, call.start, scopeStart)) return false;
+  }
+  return true;
+}
+
+function auditCalls(tokens, stableImportBindings, boundaries) {
+  const calls = [];
+  const stableHandlerBinding = (name) => (
+    hasReviewedImportSource(stableImportBindings, name)
+    && hasStableImportedBinding(tokens, name, -1)
+  );
+  const boundaryAt = (index) => boundaries
+    .filter((boundary) => index >= boundary.start && index < boundary.end)
+    .sort((left, right) => (left.end - left.start) - (right.end - right.start))[0] || null;
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    let open = -1;
+    let kind = null;
+    let atomic = false;
+    let client = null;
+
+    if (
+      ['writeActivityEvent', 'logActivity', 'writeAdminAudit', 'rotateRefreshToken'].includes(tokens[index]?.value)
+      && tokens[index - 1]?.value !== '.'
+      && tokens[index + 1]?.value === '('
+      && stableHandlerBinding(tokens[index].value)
+    ) {
+      kind = tokens[index].value;
+      atomic = kind === 'rotateRefreshToken';
+      open = index + 1;
+    } else if (
+      tokens[index]?.value === 'authService'
+      && tokens[index + 1]?.value === '.'
+      && ['recordLoginAttempt', 'refreshTokens', 'revokeToken'].includes(tokens[index + 2]?.value)
+      && tokens[index + 3]?.value === '('
+      && stableHandlerBinding('authService')
+    ) {
+      kind = `authService.${tokens[index + 2].value}`;
+      atomic = true;
+      open = index + 3;
+    } else if (
+      tokens[index]?.type === 'identifier'
+      && tokens[index + 1]?.value === '.'
+      && REVIEWED_AUDIT_MODELS.has(tokens[index + 2]?.value)
+      && tokens[index + 3]?.value === '.'
+      && tokens[index + 4]?.value === 'create'
+      && tokens[index + 5]?.value === '('
+    ) {
+      const boundary = boundaryAt(index);
+      const isPrisma = tokens[index].value === 'prisma' && stableHandlerBinding('prisma');
+      const isTransactionClient = boundary?.txName === tokens[index].value;
+      if (!isPrisma && !isTransactionClient) continue;
+      kind = 'auditModel.create';
+      client = tokens[index].value;
+      open = index + 5;
+    }
+
+    if (open === -1) continue;
+    const close = matchingTokenIndex(tokens, open, '(', ')');
+    if (close === -1) continue;
+    calls.push({ start: index, end: close, open, kind, atomic, client, boundary: boundaryAt(index) });
+    index = close;
+  }
+  return calls;
+}
+
+function auditUsesBoundaryClient(tokens, call, boundary) {
+  if (!boundary) return call.client !== 'tx';
+  if (call.kind === 'auditModel.create') return call.client === boundary.txName;
+  if (call.kind !== 'writeAdminAudit') return false;
+  const parsed = splitCallArguments(tokens, call.open);
+  return !parsed.unclosed && singleIdentifier(tokens, parsed.args.at(-1)) === boundary.txName;
+}
+
+function hasDirectPrismaWrite(tokens, stableImportBindings, boundaries, auditCallIndexes) {
+  if (
+    !hasReviewedImportSource(stableImportBindings, 'prisma')
+    || !hasStableImportedBinding(tokens, 'prisma', -1)
+  ) return false;
+  const writeMethods = new Set(['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert']);
+  return tokens.some((token, index) => {
+    if (
+      token.value !== 'prisma'
+      || tokens[index + 1]?.value !== '.'
+      || tokens[index + 3]?.value !== '.'
+      || !writeMethods.has(tokens[index + 4]?.value)
+      || tokens[index + 5]?.value !== '('
+      || auditCallIndexes.has(index)
+    ) return false;
+    return !boundaries.some((boundary) => index >= boundary.start && index < boundary.end);
+  });
+}
+
+function handlerHasExplicitAudit(handler, stableImportBindings) {
+  const parsedHandler = rootFunctionInfo(tokenize(handler));
+  if (!parsedHandler.wrapped) return false;
+  const tokens = parsedHandler.body;
+  const boundaries = transactionBoundaries(tokens, stableImportBindings);
+  const calls = auditCalls(tokens, stableImportBindings, boundaries);
+  const validCalls = calls.filter((call) => {
+    if (!auditUsesBoundaryClient(tokens, call, call.boundary)) return false;
+    return isUnconditionalAwaitedCall(tokens, call, call.boundary, call.atomic);
+  });
+  if (validCalls.length === 0) return false;
+
+  // A transaction is a durable mutation boundary. Every such boundary in the
+  // handler must carry its own awaited audit write; an audit after commit is a
+  // separate auto-commit and cannot prove rollback coupling.
+  if (boundaries.some((boundary) => !validCalls.some((call) => call.boundary === boundary))) return false;
+
+  const auditCallIndexes = new Set(calls.map((call) => call.start));
+  if (hasDirectPrismaWrite(tokens, stableImportBindings, boundaries, auditCallIndexes)) return false;
+  return true;
 }
 
 function middlewareEvidence(expression) {

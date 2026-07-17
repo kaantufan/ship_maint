@@ -345,7 +345,9 @@ router.post('/refresh',
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            res.status(400).json({
+                error: { code: 'VALIDATION_ERROR', message: 'Request body must be empty' },
+            });
             return;
         }
         const refreshToken = req.cookies?.refresh_token;
@@ -394,7 +396,9 @@ router.post('/logout',
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            res.status(400).json({
+                error: { code: 'VALIDATION_ERROR', message: 'Request body must be empty' },
+            });
             return;
         }
         const refreshToken = req.cookies?.refresh_token;
@@ -451,9 +455,11 @@ router.post('/logout',
 
         clearAuthCookies(res, req.hostname);
         res.json({ success: true, message: 'Logged out successfully' });
-    } catch {
-        clearAuthCookies(res, req.hostname);
-        res.json({ success: true, message: 'Logged out' });
+    } catch (error) {
+        logger.error('Logout failed', { error });
+        res.status(500).json({
+            error: { code: 'LOGOUT_FAILED', message: 'Failed to logout' },
+        });
     }
     }
 );
@@ -468,7 +474,9 @@ router.post('/logout-all',
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            res.status(400).json({
+                error: { code: 'VALIDATION_ERROR', message: 'Request body must be empty' },
+            });
             return;
         }
         const db = getTenantPrisma(req.user!.companyId);
@@ -540,7 +548,9 @@ router.post('/admin/2fa/setup',
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            res.status(400).json({
+                error: { code: 'VALIDATION_ERROR', message: 'Request body must be empty' },
+            });
             return;
         }
         const adminId = (req as any).adminUser?.id;
@@ -1369,25 +1379,29 @@ router.post('/forgot-password',
             const RESPONSE_WINDOW_MS = 1_000;
             const WORK_BUDGET_MS = 650;
             let workBudgetClosed = false;
-
-            const queueReset = async (): Promise<void> => {
-                // Find user (in tenant context or dev mode). The public request
-                // does not wait beyond WORK_BUDGET_MS, so a slow lookup cannot
-                // create an account-existence timing tail above the old 800 ms
-                // floor. A lookup that finishes after the budget is discarded.
-                let user;
-                if (req.tenantId) {
-                    user = await prisma.user.findUnique({
-                        where: { email_companyId: { email, companyId: req.tenantId } }
-                    });
-                } else if (config.nodeEnv === 'development') {
-                    user = await prisma.user.findFirst({ where: { email } });
-                }
-
-                if (workBudgetClosed || !user || !user.isActive) return;
-
+            let budgetTimer: ReturnType<typeof setTimeout>;
+            const budget = new Promise<'budget-exhausted'>((resolve) => {
+                budgetTimer = setTimeout(() => {
+                    workBudgetClosed = true;
+                    resolve('budget-exhausted');
+                }, WORK_BUDGET_MS);
+            });
+            const userLookup = req.tenantId
+                ? prisma.user.findUnique({ where: { email_companyId: { email, companyId: req.tenantId } } })
+                : config.nodeEnv === 'development'
+                    ? prisma.user.findFirst({ where: { email } })
+                    : Promise.resolve(null);
+            const lookupOutcome = await Promise.race([
+                userLookup.then((user) => ({ kind: 'lookup-complete' as const, user })),
+                budget,
+            ]);
+            const work: Promise<void> = Promise.resolve();
+            if (lookupOutcome !== 'budget-exhausted' && lookupOutcome.user?.isActive && !workBudgetClosed) {
+                const user = lookupOutcome.user;
                 const db = getTenantPrisma(user.companyId);
-                const resetQueued = await db.$transaction(async (tx: any) => {
+                try {
+                    const remainingWorkBudgetMs = Math.max(1, WORK_BUDGET_MS - (Date.now() - startedAt));
+                    const resetQueued = await db.$transaction(async (tx: any) => {
                     await tx.$queryRaw(Prisma.sql`
                         SELECT "id"
                         FROM "users"
@@ -1478,26 +1492,22 @@ router.post('/forgot-password',
                         },
                     });
                     return true;
-                }, { maxWait: 200, timeout: 600 });
-                if (resetQueued) logger.info('Password reset requested', { userId: user.id });
-            };
+                    }, {
+                        maxWait: Math.min(200, remainingWorkBudgetMs),
+                        timeout: remainingWorkBudgetMs,
+                    });
+                    if (resetQueued) logger.info('Password reset requested', { userId: user.id });
+                } catch (error) {
+                    // Preserve the indistinguishable public response. An audit or
+                    // token-write failure commits neither state nor email side effect.
+                    logger.error('Password reset request state was not committed', { error });
+                }
+            }
 
             // A fixed public response window hides both fast branches and DB
             // latency tails. Work that has not started its transaction by the
             // budget is abandoned; a transaction already in flight has its own
             // bounded Prisma timeout and may commit its durable delivery intent.
-            const work = queueReset().catch((error) => {
-                // Preserve the indistinguishable public response. An audit or
-                // token-write failure commits neither state nor email side effect.
-                logger.error('Password reset request state was not committed', { error });
-            });
-            let budgetTimer: ReturnType<typeof setTimeout>;
-            const budget = new Promise<'budget-exhausted'>((resolve) => {
-                budgetTimer = setTimeout(() => {
-                    workBudgetClosed = true;
-                    resolve('budget-exhausted');
-                }, WORK_BUDGET_MS);
-            });
             const outcome = await Promise.race([work.then(() => 'completed' as const), budget]);
             if (outcome === 'completed') clearTimeout(budgetTimer!);
             const remaining = RESPONSE_WINDOW_MS - (Date.now() - startedAt);

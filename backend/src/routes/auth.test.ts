@@ -438,6 +438,12 @@ describe('Auth Routes', () => {
             await runExpressRoute('post', path, req, res);
 
             expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'VALIDATION_ERROR',
+                    message: 'Request body must be empty',
+                },
+            });
             expect(mockAuthService.refreshTokens).not.toHaveBeenCalled();
             expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
             expect(mockPrisma.$transaction).not.toHaveBeenCalled();
@@ -1410,19 +1416,6 @@ describe('Auth Routes', () => {
             expect((res as any).clearCookie).toHaveBeenCalled();
         });
 
-        it('does not accept a logout refresh token from the JSON body', async () => {
-            const req = createMockReq({
-                method: 'POST',
-                body: { refreshToken: 'body-token' },
-                cookies: {}});
-            const res = buildRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
-        });
-
         it('should logout successfully even without a refresh token', async () => {
             const req = createMockReq({
                 method: 'POST',
@@ -1502,7 +1495,7 @@ describe('Auth Routes', () => {
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
         });
 
-        it('should still return success even if revokeToken throws', async () => {
+        it('fails closed without clearing cookies when refresh-token revocation rolls back', async () => {
             mockAuthService.revokeToken.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
@@ -1513,9 +1506,20 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
-            expect(res.body.success).toBe(true);
-            expect((res as any).clearCookie).toHaveBeenCalled();
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'LOGOUT_FAILED',
+                    message: 'Failed to logout',
+                },
+            });
+            expect((res as any).clearCookie).not.toHaveBeenCalled();
+            expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(mockLogger.error).toHaveBeenCalledWith('Logout failed', {
+                error: expect.any(Error),
+            });
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('some-token');
         });
     });
 

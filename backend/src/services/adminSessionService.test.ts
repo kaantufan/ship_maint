@@ -226,6 +226,41 @@ describe('adminSessionService', () => {
         expect(logPayload).not.toContain(rotated.refreshToken);
     });
 
+    it('returns a retryable conflict without revoking when two independent clients refresh the same cookie concurrently', async () => {
+        const created = await createAdminSession({
+            adminUserId: 'admin-1',
+            authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+            now: new Date('2026-07-15T09:00:00.000Z'),
+        });
+        const now = new Date('2026-07-15T09:01:00.000Z');
+        let transactionQueue = Promise.resolve<unknown>(undefined);
+        const createTransactionHost = () => ({
+            $transaction: vi.fn((callback: (tx: typeof mockPrisma) => Promise<unknown>) => {
+                const run = transactionQueue.then(() => callback(mockPrisma));
+                transactionQueue = run.then(() => undefined, () => undefined);
+                return run;
+            }),
+        });
+        const firstClient = createTransactionHost();
+        const secondClient = createTransactionHost();
+
+        const [first, second] = await Promise.all([
+            rotateRefreshToken(created.session.id, created.refreshToken, { now }, firstClient as never),
+            rotateRefreshToken(created.session.id, created.refreshToken, { now }, secondClient as never),
+        ]);
+
+        expect(first).toMatchObject({ rotated: true, reused: false });
+        expect(second).toMatchObject({
+            rotated: false,
+            reused: false,
+            reason: 'concurrent_refresh',
+        });
+        expect(second.session?.revokedAt).toBeNull();
+        expect(sessionState?.revokedAt).toBeNull();
+        expect(firstClient.$transaction).toHaveBeenCalledOnce();
+        expect(secondClient.$transaction).toHaveBeenCalledOnce();
+    });
+
     it('persists refresh audit in the rotation transaction and fails closed on audit failure', async () => {
         const adminUserId = '11111111-1111-4111-8111-111111111111';
         const requestId = '22222222-2222-4222-8222-222222222222';
