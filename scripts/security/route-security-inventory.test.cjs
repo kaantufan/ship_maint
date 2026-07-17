@@ -674,6 +674,120 @@ test('rejects conditional atomic audit services and tenant-client auto-commit mu
   );
 });
 
+test('proves authorization-barrier mutations only from an awaited exact same-tx boundary', async (t) => {
+  const wrapper = (callback, invocation = null) => invocation || `
+    const result = await runUserAuthorizationMutation(db, companyId, userId, ${callback});
+    res.json({ success: true, result });
+  `;
+  const callback = (mutation, audit) => `async (tx, beginBarrier) => {
+    await beginBarrier();
+    ${mutation}
+    ${audit}
+    return { changed: true, value: true };
+  }`;
+  const mutation = "await tx.user.update({ where: { id: userId }, data: { name: req.body.name } });";
+  const audit = "await tx.activityLog.create({ data: { action: 'USER_UPDATE' } });";
+  const cases = [
+    {
+      name: 'real shape',
+      source: '../services/authorizationBarrierService',
+      body: wrapper(callback(mutation, audit)),
+      expected: true,
+    },
+    {
+      name: 'wrong import lookalike',
+      source: '../services/lookalikeAuthorizationBarrierService',
+      body: wrapper(callback(mutation, audit)),
+      expected: false,
+    },
+    {
+      name: 'shadowed binding',
+      source: '../services/authorizationBarrierService',
+      body: `const runUserAuthorizationMutation = fakeBarrier; ${wrapper(callback(mutation, audit))}`,
+      expected: false,
+    },
+    {
+      name: 'reassigned binding',
+      source: '../services/authorizationBarrierService',
+      prelude: 'runUserAuthorizationMutation = fakeBarrier;',
+      body: wrapper(callback(mutation, audit)),
+      expected: false,
+    },
+    {
+      name: 'conditional call',
+      source: '../services/authorizationBarrierService',
+      body: `if (featureFlag) { ${wrapper(callback(mutation, audit))} } res.json({ success: true });`,
+      expected: false,
+    },
+    {
+      name: 'short-circuit call',
+      source: '../services/authorizationBarrierService',
+      body: `featureFlag && await runUserAuthorizationMutation(db, companyId, userId, ${callback(mutation, audit)}); res.json({ success: true });`,
+      expected: false,
+    },
+    {
+      name: 'ignored promise',
+      source: '../services/authorizationBarrierService',
+      body: `runUserAuthorizationMutation(db, companyId, userId, ${callback(mutation, audit)}); res.json({ success: true });`,
+      expected: false,
+    },
+    {
+      name: 'mutation outside callback',
+      source: '../services/authorizationBarrierService',
+      body: `${wrapper(callback('', audit), `await runUserAuthorizationMutation(db, companyId, userId, ${callback('', audit)});`)} ${mutation} res.json({ success: true });`,
+      expected: false,
+    },
+    {
+      name: 'audit outside callback',
+      source: '../services/authorizationBarrierService',
+      body: `await runUserAuthorizationMutation(db, companyId, userId, ${callback(mutation, '')}); await writeAdminAudit({ action: 'USER_UPDATE' }); res.json({ success: true });`,
+      expected: false,
+    },
+    {
+      name: 'different tx audit client',
+      source: '../services/authorizationBarrierService',
+      body: wrapper(callback(mutation, "await otherTx.activityLog.create({ data: { action: 'USER_UPDATE' } });")),
+      expected: false,
+    },
+    {
+      name: 'callback without durable audit',
+      source: '../services/authorizationBarrierService',
+      body: wrapper(callback(mutation, '')), expected: false,
+    },
+    {
+      name: 'successful response before boundary',
+      source: '../services/authorizationBarrierService',
+      body: `res.json({ success: true }); await runUserAuthorizationMutation(db, companyId, userId, ${callback(mutation, audit)});`,
+      expected: false,
+    },
+  ];
+
+  for (const fixture of cases) {
+    await t.test(fixture.name, (subtest) => {
+      const rootDir = writeFixture(bindingFixture(`
+        import { body, validationResult } from 'express-validator';
+        import { runUserAuthorizationMutation } from '${fixture.source}';
+        import { writeAdminAudit } from '../services/adminAuditService';
+        ${fixture.prelude || ''}
+        const router = Router();
+        router.post('/check', authenticate, body('name').isString(), async (req, res) => {
+          const errors = validationResult(req);
+          if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+          const db = tenantDb;
+          const companyId = req.user.companyId;
+          const userId = req.user.id;
+          ${fixture.body}
+        });
+        export default router;
+      `));
+      subtest.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+      const route = routeBy(buildInventory({ rootDir, publicRoutes: [] }), 'POST', '/api/binding/check');
+      assert.equal(route.audited, fixture.expected, fixture.name);
+      assert.equal(route.securityStatus, fixture.expected ? 'PASS' : 'FAIL', fixture.name);
+    });
+  }
+});
+
 test('requires fail-closed validationResult consumption after route validators', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));

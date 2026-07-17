@@ -163,6 +163,7 @@ const REVIEWED_AUDIT_IMPORT_SOURCES = Object.freeze({
   logActivity: new Set(['../middleware', '../middleware/audit']),
   prisma: '../config/database',
   rotateRefreshToken: '../services/adminSessionService',
+  runUserAuthorizationMutation: '../services/authorizationBarrierService',
   writeActivityEvent: '../services/activityEventService',
   writeAdminAudit: '../services/adminAuditService',
 });
@@ -1403,6 +1404,47 @@ function transactionBoundaries(tokens, stableImportBindings) {
     && hasStableImportedBinding(tokens, 'prisma', -1);
   const boundaries = [];
 
+  const callbackBoundary = (callback, owner, ownerIndex, parameterCount) => {
+    if (!callback) return null;
+    let arrow = -1;
+    for (let cursor = callback[0]; cursor < callback[1]; cursor += 1) {
+      if (tokens[cursor]?.value === '=' && tokens[cursor + 1]?.value === '>') {
+        arrow = cursor;
+        break;
+      }
+    }
+    if (arrow === -1 || tokens[arrow + 2]?.value !== '{') return null;
+
+    let names = [];
+    if (tokens[arrow - 1]?.type === 'identifier') {
+      names = [tokens[arrow - 1].value];
+    } else if (tokens[arrow - 1]?.value === ')') {
+      const openParen = matchingTokenIndexBackward(tokens, arrow - 1, '(', ')');
+      if (owner !== 'runUserAuthorizationMutation') {
+        names = openParen === -1 ? [] : parameterNames(tokens, openParen);
+      } else {
+        const parsedParameters = openParen === -1 ? null : splitCallArguments(tokens, openParen);
+        names = !parsedParameters || parsedParameters.unclosed
+          ? []
+          : parsedParameters.args.map((range) => (
+            range[1] === range[0] && tokens[range[0]]?.type === 'identifier'
+              ? tokens[range[0]].value
+              : null
+          ));
+      }
+    }
+    const closeBrace = matchingTokenIndex(tokens, arrow + 2, '{', '}');
+    if (names.length !== parameterCount || closeBrace === -1 || closeBrace > callback[1]) return null;
+    return {
+      start: arrow + 3,
+      end: closeBrace,
+      owner,
+      ownerIndex,
+      txName: names[0],
+      kind: owner === 'runUserAuthorizationMutation' ? 'authorizationBarrier' : 'prismaTransaction',
+    };
+  };
+
   for (let index = 0; index < tokens.length - 4; index += 1) {
     const owner = tokens[index]?.value;
     const reviewedOwner = (owner === 'prisma' && stablePrisma) || tenantClients.has(owner);
@@ -1415,35 +1457,31 @@ function transactionBoundaries(tokens, stableImportBindings) {
     ) continue;
 
     const call = splitCallArguments(tokens, index + 3);
-    const callback = call.args[0];
-    if (!callback || call.unclosed) continue;
-    let arrow = -1;
-    for (let cursor = callback[0]; cursor < callback[1]; cursor += 1) {
-      if (tokens[cursor]?.value === '=' && tokens[cursor + 1]?.value === '>') {
-        arrow = cursor;
-        break;
-      }
-    }
-    if (arrow === -1 || tokens[arrow + 2]?.value !== '{') continue;
+    if (call.unclosed) continue;
+    const boundary = callbackBoundary(call.args[0], owner, index, 1);
+    if (boundary) boundaries.push(boundary);
+  }
 
-    let txName = null;
-    if (tokens[arrow - 1]?.type === 'identifier') {
-      txName = tokens[arrow - 1].value;
-    } else if (tokens[arrow - 1]?.value === ')') {
-      const openParen = matchingTokenIndexBackward(tokens, arrow - 1, '(', ')');
-      const names = openParen === -1 ? [] : parameterNames(tokens, openParen);
-      if (names.length === 1) txName = names[0];
+  const stableBarrier = hasReviewedImportSource(stableImportBindings, 'runUserAuthorizationMutation')
+    && hasStableImportedBinding(tokens, 'runUserAuthorizationMutation', -1);
+  if (stableBarrier) {
+    const controlled = controlledExecutionRanges(tokens, 0, tokens.length);
+    for (let index = 0; index < tokens.length - 2; index += 1) {
+      if (
+        tokens[index]?.value !== 'runUserAuthorizationMutation'
+        || tokens[index - 1]?.value !== 'await'
+        || tokens[index + 1]?.value !== '('
+        || controlled.some((range) => index >= range.start && index < range.end)
+        || hasConditionalOperatorBeforeCall(tokens, index, 0)
+      ) continue;
+      const call = splitCallArguments(tokens, index + 1);
+      if (call.unclosed || call.args.length < 4) continue;
+      const boundary = callbackBoundary(call.args[3], 'runUserAuthorizationMutation', index, 2);
+      if (
+        boundary
+        && isUnconditionalAwaitedCall(tokens, { start: index, end: call.closeIndex }, null)
+      ) boundaries.push({ ...boundary, callEnd: call.closeIndex });
     }
-
-    const closeBrace = matchingTokenIndex(tokens, arrow + 2, '{', '}');
-    if (!txName || closeBrace === -1 || closeBrace > callback[1]) continue;
-    boundaries.push({
-      start: arrow + 3,
-      end: closeBrace,
-      owner,
-      ownerIndex: index,
-      txName,
-    });
   }
 
   return boundaries;
@@ -1671,10 +1709,74 @@ function handlerHasExplicitAudit(handler, stableImportBindings) {
   });
   if (validCalls.length === 0) return false;
 
+  const writeMethods = new Set([
+    'create', 'createMany', 'createManyAndReturn', 'delete', 'deleteMany',
+    'update', 'updateMany', 'updateManyAndReturn', 'upsert',
+  ]);
+  const boundaryHasMutation = (boundary) => tokens.some((token, index) => {
+    if (
+      index < boundary.start
+      || index >= boundary.end
+      || token.value !== boundary.txName
+      || tokens[index + 1]?.value !== '.'
+    ) return false;
+
+    let open = -1;
+    if (
+      tokens[index + 2]?.type === 'identifier'
+      && !REVIEWED_AUDIT_MODELS.has(tokens[index + 2].value)
+      && tokens[index + 3]?.value === '.'
+      && writeMethods.has(tokens[index + 4]?.value)
+      && tokens[index + 5]?.value === '('
+    ) open = index + 5;
+    else if (
+      ['$executeRaw', '$executeRawUnsafe'].includes(tokens[index + 2]?.value)
+      && tokens[index + 3]?.value === '('
+    ) open = index + 3;
+    if (open === -1) return false;
+
+    const close = matchingTokenIndex(tokens, open, '(', ')');
+    return close !== -1
+      && isUnconditionalAwaitedCall(tokens, { start: index, end: close }, boundary);
+  });
+  const successfulResponseIndexes = [];
+  const controlled = controlledExecutionRanges(tokens, 0, tokens.length);
+  const nested = nestedFunctionRanges(tokens);
+  for (let index = 0; index < tokens.length - 3; index += 1) {
+    if (
+      tokens[index]?.value !== 'res'
+      || tokens[index + 1]?.value !== '.'
+      || controlled.some((range) => index >= range.start && index < range.end)
+      || nested.some((range) => index >= range.start && index < range.end)
+      || hasConditionalOperatorBeforeCall(tokens, index, 0)
+    ) continue;
+
+    if (
+      ['json', 'send', 'end'].includes(tokens[index + 2]?.value)
+      && tokens[index + 3]?.value === '('
+    ) {
+      successfulResponseIndexes.push(index);
+      continue;
+    }
+    if (tokens[index + 2]?.value !== 'status' || tokens[index + 3]?.value !== '(') continue;
+    const statusClose = matchingTokenIndex(tokens, index + 3, '(', ')');
+    if (
+      statusClose !== -1
+      && tokens[statusClose + 1]?.value === '.'
+      && ['json', 'send', 'end'].includes(tokens[statusClose + 2]?.value)
+      && tokens[statusClose + 3]?.value === '('
+    ) successfulResponseIndexes.push(index);
+  }
+
   // A transaction is a durable mutation boundary. Every such boundary in the
   // handler must carry its own awaited audit write; an audit after commit is a
   // separate auto-commit and cannot prove rollback coupling.
   if (boundaries.some((boundary) => !validCalls.some((call) => call.boundary === boundary))) return false;
+  if (boundaries.some((boundary) => boundary.kind === 'authorizationBarrier' && !boundaryHasMutation(boundary))) return false;
+  if (boundaries.some((boundary) => (
+    boundary.kind === 'authorizationBarrier'
+    && !successfulResponseIndexes.some((index) => index > boundary.callEnd)
+  ))) return false;
 
   const auditCallIndexes = new Set(calls.map((call) => call.start));
   if (hasDirectPrismaWrite(tokens, stableImportBindings, boundaries, auditCallIndexes)) return false;
