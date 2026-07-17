@@ -87,35 +87,32 @@ describe('writeAdminAudit', () => {
             action: 'TENANT_SUSPEND',
             targetCompanyId: 'company-1',
             targetUserId: 'user-1',
-            description: 'Suspended tenant company-1',
+            description: 'TENANT_SUSPEND',
             requestId: 'req-1',
-            sessionId: 'session-1',
-            userAgent: 'Mozilla/5.0',
             authLevel: 'PASSWORD_WEBAUTHN',
             ipAddress: '203.0.113.10',
         });
+        expect(data.sessionId).toMatch(/^sha256:[a-f0-9]{64}$/);
+        expect(data).not.toHaveProperty('userAgent');
 
         expect(data.metadata).toMatchObject({
             request: {
-                id: 'req-1',
-                method: 'POST',
-                path: '/api/admin/tenants/company-1/suspend',
-                ipAddress: '203.0.113.10',
-                userAgent: 'Mozilla/5.0',
-                params: { companyId: 'company-1' },
+                id: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                method: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                ipAddress: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
             },
             session: {
-                id: 'session-1',
+                id: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
             },
             auth: {
-                actorId: 'admin-1',
-                actorEmail: 'ad***@neryth.com',
-                actorRole: 'SUPER_ADMIN',
-                authLevel: 'PASSWORD_WEBAUTHN',
+                actorId: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                actorEmail: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                actorRole: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                authLevel: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
             },
             target: {
-                companyId: 'company-1',
-                userId: 'user-1',
+                companyId: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                userId: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
                 metadata: {
                     enforcementAction: true,
                     passwordResetRequested: '[REDACTED]',
@@ -124,29 +121,89 @@ describe('writeAdminAudit', () => {
         });
         expect((data.metadata as any).request).not.toHaveProperty('query');
         expect((data.metadata as any).request).not.toHaveProperty('body');
+        expect((data.metadata as any).request).not.toHaveProperty('path');
+        expect((data.metadata as any).request).not.toHaveProperty('params');
+        expect((data.metadata as any).request).not.toHaveProperty('userAgent');
 
         expect(data.beforeAfter).toEqual({
             before: {
-                status: 'active',
+                status: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
                 security: {
                     secretKey: '[REDACTED]',
                 },
             },
             after: {
-                status: 'suspended',
+                status: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
                 stackTrace: '[REDACTED]',
             },
         });
 
-        expect(data.result).toEqual({
-            outcome: 'success',
+        expect(data.result).toMatchObject({
+            outcome: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
             refreshToken: '[REDACTED]',
-            diagnostic: 'Authorization=Bearer [redacted]',
+            diagnostic: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
             error: {
-                name: 'Error',
-                message: 'boom',
+                name: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+                message: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
                 stack: '[REDACTED]',
             },
+        });
+
+        const persisted = JSON.stringify(data);
+        for (const forbidden of [
+            'session-1',
+            'Mozilla/5.0',
+            '/api/admin/tenants/company-1/suspend',
+            'Authorization=Bearer',
+            'abcdefghijklmnopqrstuvwxyz',
+            'boom',
+            'active',
+            'suspended',
+        ]) {
+            expect(persisted).not.toContain(forbidden);
+        }
+    });
+
+    it('never stores opaque or aliased secrets from caller-controlled audit fields', async () => {
+        const opaque = 'opaque-value-with-no-secret-looking-prefix-1234567890';
+        await writeAdminAudit({
+            actor: { id: 'admin-4', userAgent: `agent ${opaque}` },
+            sessionId: opaque,
+            action: 'SECURITY_MUTATION',
+            request: {
+                path: `/reset/${opaque}`,
+                params: { id: opaque },
+                userAgent: `agent ${opaque}`,
+            },
+            target: {
+                description: `changed ${opaque}`,
+                metadata: {
+                    pwd: 'hunter2',
+                    jwt: opaque,
+                    mfa: opaque,
+                    sessionId: opaque,
+                    harmlessName: opaque,
+                },
+            },
+            before: { apiKey: `colon:${opaque}`, harmlessName: opaque },
+            result: { authorization: `Basic ${opaque}`, harmlessName: opaque },
+        });
+
+        const { data } = mockPrisma.adminAuditLog.create.mock.calls[0][0] as { data: Record<string, unknown> };
+        const persisted = JSON.stringify(data);
+        expect(persisted).not.toContain(opaque);
+        expect(persisted).not.toContain('hunter2');
+        expect(persisted).not.toContain('Basic');
+        expect(persisted).not.toContain('colon:');
+        expect(data.description).toBe('SECURITY_MUTATION');
+        expect(data).not.toHaveProperty('userAgent');
+        expect((data.metadata as any).request).toBeUndefined();
+        expect((data.metadata as any).target.metadata).toMatchObject({
+            pwd: '[REDACTED]',
+            jwt: '[REDACTED]',
+            mfa: '[REDACTED]',
+            sessionId: '[REDACTED]',
+            harmlessName: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
         });
     });
 
@@ -165,9 +222,18 @@ describe('writeAdminAudit', () => {
         expect(data.description).toBe('ADMIN_USER_DEACTIVATE');
         expect(data.metadata).toMatchObject({
             auth: {
-                actorId: 'admin-2',
+                actorId: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
             },
         });
+    });
+
+    it('rejects caller-controlled free-form action text before persistence', async () => {
+        await expect(writeAdminAudit({
+            actor: { id: 'admin-5' },
+            action: 'reset token=opaque-secret-value',
+        })).rejects.toThrow('stable uppercase code');
+
+        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
     });
 
     it('uses the supplied transaction client without escaping to global prisma', async () => {

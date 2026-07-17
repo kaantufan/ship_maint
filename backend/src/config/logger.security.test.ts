@@ -41,4 +41,17 @@ describe('security log redaction', () => {
         expect(redacted).toContain('[redacted-private-key]');
         expect(redacted).not.toContain('not-real-key-material');
     });
+
+    it('redacts Basic auth, colon assignments and opaque credential-shaped values', () => {
+        const opaque = 'AbCdEfGhIjKlMnOpQrStUvWxYz1234567890';
+        const redacted = redactFreeForm(
+            `Authorization=Basic dXNlcjpwYXNzd29yZA== apiKey: ${opaque} sessionId:${opaque} raw=${opaque}`,
+        );
+
+        expect(redacted).toContain('Basic [redacted]');
+        expect(redacted).not.toContain('dXNlcjpwYXNzd29yZA==');
+        expect(redacted).not.toContain(opaque);
+        expect(redacted).toContain('apiKey: [redacted]');
+        expect(redacted).toContain('sessionId:[redacted]');
+    });
 });

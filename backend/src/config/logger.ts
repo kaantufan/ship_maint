@@ -32,9 +32,11 @@ const PII_KEY_PATTERN = /(email|phone|mobile|tel|address|ipaddress|ip[-_]?addres
 // Catches plain emails inside any string field (including templated messages)
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const BEARER_REGEX = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
+const BASIC_AUTH_REGEX = /\b(Basic\s+)[A-Za-z0-9+/=]+/gi;
 const JWT_REGEX = /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g;
 const PROVIDER_CREDENTIAL_REGEX = /\b(?:sk|rk|pk|appl|secret)[_-][A-Za-z0-9_-]{16,}\b/gi;
-const SENSITIVE_ASSIGNMENT_REGEX = /\b((?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|pwd)=)[^&\s]+/gi;
+const SENSITIVE_ASSIGNMENT_REGEX = /\b((?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|pwd|jwt|mfa|session[-_]?id)\s*(?:=|:)\s*)[^&,;\s]+/gi;
+const OPAQUE_CREDENTIAL_REGEX = /\b(?=[A-Za-z0-9+/_=-]{32,}\b)(?=[A-Za-z0-9+/_=-]*[A-Za-z])(?=[A-Za-z0-9+/_=-]*\d)[A-Za-z0-9+/_=-]+\b/g;
 const URL_CREDENTIAL_REGEX = /(\b[a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:)[^@\s/]+(@)/gi;
 const PRIVATE_KEY_BLOCK_REGEX = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g;
 
@@ -49,9 +51,11 @@ export function redactFreeForm(value: string): string {
     return value
         .replace(PRIVATE_KEY_BLOCK_REGEX, '[redacted-private-key]')
         .replace(BEARER_REGEX, '$1[redacted]')
+        .replace(BASIC_AUTH_REGEX, '$1[redacted]')
         .replace(JWT_REGEX, '[redacted-jwt]')
         .replace(PROVIDER_CREDENTIAL_REGEX, '[redacted-credential]')
         .replace(SENSITIVE_ASSIGNMENT_REGEX, '$1[redacted]')
+        .replace(OPAQUE_CREDENTIAL_REGEX, '[redacted-opaque]')
         .replace(URL_CREDENTIAL_REGEX, '$1[redacted]$2')
         .replace(EMAIL_REGEX, email => maskEmail(email));
 }

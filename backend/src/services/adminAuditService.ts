@@ -1,9 +1,12 @@
 import { AdminAuditLog, AdminAuthLevel, AdminRole, Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { prisma } from '../config/database';
 import { redactFreeForm } from '../config/logger';
 
 const REDACTED_VALUE = '[REDACTED]';
-const FORBIDDEN_KEY = /(authorization|cookie|credential|csrf|otp|totp|recovery|secret|token|password|prompt|stack|api[-_]?key|private[-_]?key)/i;
+const FORBIDDEN_KEY = /(authorization|basic|bearer|cookie|credential|csrf|otp|totp|mfa|recovery|secret|token|jwt|password|passwd|pwd|prompt|stack|session|api[-_]?key|private[-_]?key)/i;
+const AUDIT_HASH_PREFIX = 'sha256:';
+const AUDIT_ACTION_PATTERN = /^[A-Z][A-Z0-9_]{1,127}$/;
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {
@@ -50,19 +53,21 @@ export async function writeAdminAudit(
     input: AdminAuditInput,
     db: AdminAuditClient = prisma,
 ): Promise<AdminAuditLog> {
+    if (!AUDIT_ACTION_PATTERN.test(input.action)) {
+        throw new Error('Admin audit action must be a stable uppercase code');
+    }
+
     const metadata = compactObject({
         request: compactObject({
             id: input.requestId ?? null,
             method: input.request?.method ?? null,
-            path: input.request?.path ?? null,
             ipAddress: input.request?.ipAddress ?? input.actor.ipAddress ?? null,
-            userAgent: input.request?.userAgent ?? input.actor.userAgent ?? null,
-            params: input.request?.params ?? undefined,
-            // Query strings and request bodies are intentionally excluded.
-            // Key-name redaction can never prove arbitrary payloads secret-free.
+            // Paths, params, query strings, bodies and user agents are deliberately
+            // excluded. They are attacker-controlled and can carry opaque secrets
+            // under names that no key-pattern scrubber can recognize reliably.
         }),
         session: compactObject({
-            id: input.sessionId ?? null,
+            id: input.sessionId ? hashAuditString(input.sessionId) : null,
         }),
         auth: compactObject({
             actorId: input.actor.id,
@@ -73,7 +78,7 @@ export async function writeAdminAudit(
         target: compactObject({
             companyId: input.target?.companyId ?? null,
             userId: input.target?.userId ?? null,
-            metadata: input.target?.metadata ?? undefined,
+            metadata: input.target?.metadata ? sanitizeObject(input.target.metadata) : undefined,
         }),
     });
 
@@ -81,13 +86,14 @@ export async function writeAdminAudit(
         data: {
             adminUserId: input.actor.id,
             action: input.action,
-            description: normalizeDescription(input.target?.description, input.action),
+            // Caller descriptions are free-form. Keep only the stable action code;
+            // target identifiers remain queryable in their dedicated columns.
+            description: input.action,
             targetCompanyId: input.target?.companyId,
             targetUserId: input.target?.userId,
             metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
             requestId: input.requestId,
-            sessionId: input.sessionId,
-            userAgent: input.request?.userAgent ?? input.actor.userAgent,
+            sessionId: input.sessionId ? hashAuditString(input.sessionId) : undefined,
             authLevel: input.actor.authLevel,
             result: sanitizeTopLevelJsonValue(input.result),
             beforeAfter: sanitizeBeforeAfter(input.before, input.after),
@@ -96,9 +102,8 @@ export async function writeAdminAudit(
     });
 }
 
-function normalizeDescription(description: string | null | undefined, action: string): string {
-    const trimmedDescription = description?.trim();
-    return trimmedDescription && trimmedDescription.length > 0 ? trimmedDescription : action;
+function hashAuditString(value: string): string {
+    return `${AUDIT_HASH_PREFIX}${createHash('sha256').update(value, 'utf8').digest('hex')}`;
 }
 
 function sanitizeBeforeAfter(
@@ -172,7 +177,9 @@ function sanitizeNestedJsonValue(value: unknown): Prisma.InputJsonValue | null {
     }
 
     if (typeof value === 'string') {
-        return redactFreeForm(value);
+        // Arbitrary audit payload strings are irreversibly summarized. Pattern
+        // redaction cannot distinguish an opaque credential from an ordinary ID.
+        return hashAuditString(redactFreeForm(value));
     }
 
     if (typeof value === 'boolean') {
@@ -224,6 +231,9 @@ function compactObject(input: Record<string, unknown>): MutableJsonObject {
 export const __adminAuditInternals = {
     FORBIDDEN_KEY,
     REDACTED_VALUE,
+    AUDIT_HASH_PREFIX,
+    AUDIT_ACTION_PATTERN,
+    hashAuditString,
     sanitizeTopLevelJsonValue,
     sanitizeNestedJsonValue,
 };
