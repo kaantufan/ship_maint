@@ -45,7 +45,7 @@ production boundary.
 - [x] Task 1: fleet endpoints selected-facility scope — commits `87e0f1a` + `f852eb3`; focused 112/112, full backend 3049 passed, lint/typecheck/raw-SQL/upsert green; independent R2 spec/security and quality review APPROVED
 - [x] Task 2: facility-local Assets UI — commits `cf0b874` + `d3a57c5`; focused 22/22 and full frontend 2230/2230 passed, lint/build/i18n parity/leak green; independent R2 spec/security and quality review APPROVED
 - [x] Task 3: typed/truthful email transport — commits `cd8a8a6` + `fdb401e` + `842f24d`; focused 393/393 and full backend 3119 active tests passed, lint/typecheck/raw-SQL/upsert/static production-Compose contract green; independent R3 spec/security and quality review APPROVED
-- [ ] Task 4: durable invitation lifecycle
+- [x] Task 4: durable invitation lifecycle — commits `1349afb` + `d790e0e` + `96d9b6d`; focused 238/238 active tests and full backend 3164 active tests passed, lint/typecheck/build/raw-SQL/upsert/diff green; 6 PostgreSQL rollback tests are opt-in and honestly skipped because no integration DB URL was provided; independent R3 spec/security and quality review APPROVED
 - [ ] Task 5: secure provider-event ingestion
 - [ ] Task 6: Access Management invitation truth UX
 - [ ] Task 7: integration and whole-branch proof
@@ -73,3 +73,12 @@ actions remain unauthorized and are not part of the local implementation phase.
 - R2 review: `/tmp/neryth-v8-known-gaps-task-3-review-r2.md` (one production-wiring Important and one invalid-recipient Minor finding)
 - Final fix report: `/tmp/neryth-v8-known-gaps-task-3-fix-r3-report.md`
 - Final review: `/tmp/neryth-v8-known-gaps-task-3-review-r3.md` (APPROVED; no remaining findings)
+
+### Task 4 review evidence
+
+- Initial implementer report: `/tmp/neryth-v8-known-gaps-task-4-report.md`
+- Initial review: `/tmp/neryth-v8-known-gaps-task-4-review.md` (eight Important and two Minor findings)
+- First fix report: `/tmp/neryth-v8-known-gaps-task-4-fix-report.md`
+- R2 review: `/tmp/neryth-v8-known-gaps-task-4-review-r2.md` (two Important and one Minor finding)
+- Final fix report: `/tmp/neryth-v8-known-gaps-task-4-fix-r3-report.md`
+- Final review: `/tmp/neryth-v8-known-gaps-task-4-review-r3.md` (APPROVED; no remaining findings)
