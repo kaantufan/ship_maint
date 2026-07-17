@@ -663,6 +663,60 @@ describe('Admin Routes', () => {
         });
 
         it.each([
+            ['credentialed URL', 'https://user:secret@cdn.example/logo.png'],
+            ['query-bearing URL', 'https://cdn.example/logo.png?token=secret'],
+            ['fragment-bearing URL', 'https://cdn.example/logo.png#secret'],
+            ['percent-ambiguous local key', 'branding/logos/%2e%2e/secret.png'],
+        ])('rejects unsafe PATCH logoUrl %s before transaction/audit without echo', async (_case, logoUrl) => {
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: VALID_TENANT_ID },
+                body: { logoUrl },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('patch', '/tenants/:id', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({ code: 'VALIDATION_ERROR', message: 'Request validation failed' });
+            expect(JSON.stringify(res.body)).not.toContain(logoUrl);
+            expect(JSON.stringify(res.body)).not.toContain('secret');
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it('accepts a plain HTTPS logo URL through the real PATCH stack', async () => {
+            const logoUrl = 'https://cdn.example/logo.png';
+            const current = {
+                id: VALID_TENANT_ID,
+                name: 'Logo Tenant',
+                plan: 'pro',
+                status: 'active',
+                isActive: true,
+                logoUrl: null,
+                updatedAt: new Date('2026-07-17T00:00:00.000Z'),
+                subscriptionStartDate: null,
+                subscriptionEndDate: null,
+            };
+            mockPrisma.company.findUnique
+                .mockResolvedValueOnce(current)
+                .mockResolvedValueOnce({ ...current, logoUrl });
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: VALID_TENANT_ID },
+                body: { logoUrl },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('patch', '/tenants/:id', req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.data.logoUrl).toBe(logoUrl);
+            expect(mockPrisma.company.updateMany).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledOnce();
+        });
+
+        it.each([
             ['boolean false', false],
             ['numeric zero', 0],
         ])('rejects PATCH billingEmail %s before update/audit', async (_case, billingEmail) => {

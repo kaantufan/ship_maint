@@ -245,14 +245,26 @@ function sendAdminDomainError(res: Response, error: unknown, operation: string):
 
 function isAllowedLogoReference(value: unknown): boolean {
     if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return false;
+    const containsControlCharacter = [...value].some((character) => {
+        const codePoint = character.codePointAt(0) ?? 0;
+        return codePoint <= 0x1f || codePoint === 0x7f;
+    });
+    if (value.trim() !== value || containsControlCharacter) return false;
 
     try {
-        return new URL(value).protocol === 'https:';
+        const url = new URL(value);
+        return url.protocol === 'https:'
+            && url.hostname.length > 0
+            && url.username.length === 0
+            && url.password.length === 0
+            && url.search.length === 0
+            && url.hash.length === 0;
     } catch {
         const segments = value.split('/');
         return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value)
-            && !segments.includes('..')
-            && !value.includes('//');
+            && !value.includes('%')
+            && !value.includes('//')
+            && !segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..');
     }
 }
 
