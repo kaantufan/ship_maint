@@ -401,6 +401,7 @@ model Company {
   procurementCommands  ProcurementCommand[]
   procurementAudits    ProcurementAudit[]
   notificationOutbox   NotificationOutbox[]
+  emailDeliveryEvents  EmailDeliveryEvent[]
   purchaseReceipts     PurchaseReceipt[]
   purchaseReceiptLines PurchaseReceiptLine[]
 
@@ -1942,6 +1943,11 @@ enum NotificationDeliveryStatus {
   EXPIRED
 }
 
+enum EmailDeliveryEventDisposition {
+  APPLIED
+  REJECTED_TRANSITION
+}
+
 model Notification {
   id        String           @id @default(uuid())
   outboxId  String?
@@ -2017,12 +2023,14 @@ model NotificationOutbox {
   acceptedRecipientCount  Int?
   rejectedRecipientCount  Int?
   providerMessageId       String?
+  providerNextRetryAt     DateTime?
   createdAt             DateTime                  @default(now())
   updatedAt             DateTime                  @updatedAt
 
   company   Company   @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   facility  Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   recipient User?     @relation("NotificationOutboxRecipient", fields: [recipientId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  deliveryEvents EmailDeliveryEvent[]
 
   @@unique([domainEventId, recipientId, channel])
   @@index([companyId, availableAt, createdAt])
@@ -2031,7 +2039,30 @@ model NotificationOutbox {
   @@index([companyId, recipientId, eventType, createdAt])
   @@index([companyId, eventType, invitationExpiresAt, id])
   @@index([providerMessageId])
+  @@unique([id, companyId])
   @@map("notification_outbox")
+}
+
+model EmailDeliveryEvent {
+  id               String                     @id @default(uuid())
+  companyId        String
+  outboxId         String
+  provider         String
+  eventIdHash      String
+  payloadHash      String
+  normalizedStatus NotificationDeliveryStatus
+  occurredAt       DateTime
+  receivedAt       DateTime
+  retryAt          DateTime?
+  disposition      EmailDeliveryEventDisposition
+  createdAt        DateTime                   @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  outbox  NotificationOutbox @relation(fields: [outboxId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([eventIdHash])
+  @@index([companyId, outboxId, occurredAt])
+  @@map("email_delivery_events")
 }
 
 // ============================================

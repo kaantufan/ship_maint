@@ -27,6 +27,15 @@ import { checkRedisAvailability, closeQueues, initializeRedisConnection, initial
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
 import { startUsageMeteringFlush } from './services/usageMeteringService';
 import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
+import {
+    EMAIL_DELIVERY_WEBHOOK_PATH,
+    emailDeliveryWebhookHandler,
+    emailDeliveryWebhookErrorHandler,
+    emailDeliveryWebhookLimiter,
+    emailDeliveryWebhookRawBody,
+    prepareEmailDeliveryWebhookRequest,
+    verifyAndParseEmailDeliveryWebhook,
+} from './routes/emailDeliveryWebhook';
 
 // Validate configuration
 validateConfig();
@@ -274,6 +283,20 @@ app.use((_req, res, next) => {
 app.get('/robots.txt', (_req: Request, res: Response) => {
     res.type('text/plain').send('User-agent: *\nDisallow: /\n');
 });
+
+// Provider callbacks must be authenticated against the exact bytes received.
+// Mount this single canonical endpoint before every global body parser, tenant
+// resolver and browser-CSRF middleware. The route owns a small raw-body limit,
+// dedicated abuse ceiling and fail-closed HMAC contract.
+app.post(
+    EMAIL_DELIVERY_WEBHOOK_PATH,
+    emailDeliveryWebhookLimiter,
+    prepareEmailDeliveryWebhookRequest,
+    emailDeliveryWebhookRawBody,
+    verifyAndParseEmailDeliveryWebhook,
+    emailDeliveryWebhookHandler,
+    emailDeliveryWebhookErrorHandler,
+);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));

@@ -56,6 +56,11 @@ export const config = {
     adminWebAuthnRpId: process.env.ADMIN_WEBAUTHN_RP_ID || 'admin.neryth.com',
     adminWebAuthnOrigin: process.env.ADMIN_WEBAUTHN_ORIGIN || 'https://admin.neryth.com',
 
+    emailDeliveryWebhook: {
+        enabled: process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED === 'true',
+        secret: process.env.EMAIL_DELIVERY_WEBHOOK_SECRET || '',
+    },
+
     turnstile: {
         secretKey: process.env.TURNSTILE_SECRET_KEY || '',
         expectedHostname: process.env.TURNSTILE_EXPECTED_HOSTNAME || '',
@@ -118,6 +123,18 @@ export function validateConfig(): void {
     // (e.g. `openssl rand -hex 32` produces 64 hex chars = 256 bits).
     if (config.jwtSecret.length < 32) {
         throw new Error('JWT_SECRET must be at least 32 characters long. Generate with: openssl rand -hex 32');
+    }
+
+    if (config.emailDeliveryWebhook.enabled) {
+        const secret = config.emailDeliveryWebhook.secret;
+        if (
+            Buffer.byteLength(secret, 'utf8') < 32
+            || secret === config.jwtSecret
+            || (config.adminJwtSecret && secret === config.adminJwtSecret)
+            || (config.adminSessionHmacSecret && secret === config.adminSessionHmacSecret)
+        ) {
+            throw new Error('EMAIL_DELIVERY_WEBHOOK_SECRET must be a dedicated 32+ byte secret when the webhook is enabled.');
+        }
     }
 
     if (config.nodeEnv === 'production') {

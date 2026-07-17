@@ -93,6 +93,26 @@ describe('validateConfig', () => {
         expect(() => validateConfig()).not.toThrow();
     });
 
+    it('fails closed when the email delivery webhook is enabled without a dedicated strong secret', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = process.env.JWT_SECRET;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('EMAIL_DELIVERY_WEBHOOK_SECRET');
+    });
+
+    it('accepts an enabled email delivery webhook with a dedicated strong secret', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).not.toThrow();
+    });
+
     it('reads PORT from env', async () => {
         process.env.PORT = '4000';
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
