@@ -279,6 +279,27 @@ function parameterBindingIndexes(tokens) {
   return bindings;
 }
 
+function isIdentifierMutation(tokens, index) {
+  if (tokens[index + 1]?.value === '=') return true;
+  return (
+    ['+', '-', '*', '/', '%', '&', '|', '^'].includes(tokens[index + 1]?.value)
+    && tokens[index + 2]?.value === '='
+  ) || (
+    ['+', '-'].includes(tokens[index + 1]?.value)
+    && tokens[index + 2]?.value === tokens[index + 1]?.value
+  ) || (
+    ['+', '-'].includes(tokens[index - 1]?.value)
+    && tokens[index - 2]?.value === tokens[index - 1]?.value
+  );
+}
+
+function isExactAliasIsEmptyUse(tokens, index) {
+  return tokens[index + 1]?.value === '.'
+    && tokens[index + 2]?.value === 'isEmpty'
+    && tokens[index + 3]?.value === '('
+    && tokens[index + 4]?.value === ')';
+}
+
 function validationResultAliases(tokens) {
   const candidates = new Map();
   for (let index = 0; index < tokens.length; index += 1) {
@@ -302,13 +323,8 @@ function validationResultAliases(tokens) {
       if (token.type !== 'identifier' || token.value !== alias || index === declarationIndex) return false;
       if (parameterBindings.has(index)) return true;
       if (['const', 'let', 'var', 'function', 'class'].includes(tokens[index - 1]?.value)) return true;
-      if (tokens[index + 1]?.value === '=') return true;
-      if (
-        (['+', '-', '*', '/', '%', '&', '|', '^'].includes(tokens[index + 1]?.value) && tokens[index + 2]?.value === '=')
-        || (['+', '-'].includes(tokens[index + 1]?.value) && tokens[index + 2]?.value === tokens[index + 1]?.value)
-        || (['+', '-'].includes(tokens[index - 1]?.value) && tokens[index - 2]?.value === tokens[index - 1]?.value)
-      ) return true;
-      return false;
+      if (isIdentifierMutation(tokens, index)) return true;
+      return !isExactAliasIsEmptyUse(tokens, index);
     });
     if (!isReassignedOrShadowed) aliases.add(alias);
   }
@@ -370,14 +386,45 @@ function topLevelTokenIndexes(tokens) {
   return indexes;
 }
 
-function rootFunctionBodyTokens(tokens) {
+function parameterNames(tokens, openParen) {
+  const split = splitCallArguments(tokens, openParen);
+  if (split.unclosed) return [];
+  return split.args.map((range) => (
+    tokens[range[0]]?.type === 'identifier' ? tokens[range[0]].value : null
+  ));
+}
+
+function hasRequestResponseParameters(names) {
+  return names.length >= 2 && names[0] === 'req' && names[1] === 'res';
+}
+
+function hasStableRequestResponseBindings(tokens) {
+  const parameterBindings = parameterBindingIndexes(tokens);
+  return !tokens.some((token, index) => {
+    if (token.type !== 'identifier' || !['req', 'res'].includes(token.value)) return false;
+    if (parameterBindings.has(index)) return true;
+    if (['const', 'let', 'var', 'function', 'class'].includes(tokens[index - 1]?.value)) return true;
+    return isIdentifierMutation(tokens, index);
+  });
+}
+
+function rootFunctionInfo(tokens) {
   const topLevel = topLevelTokenIndexes(tokens);
   const firstSemicolon = topLevel.find((index) => tokens[index].value === ';') ?? tokens.length;
   let openBrace = -1;
+  let names = [];
+  let wrapped = false;
 
   const functionIndex = topLevel.find((index) => tokens[index].value === 'function');
   if (functionIndex !== undefined && functionIndex <= 1) {
-    openBrace = topLevel.find((index) => index > functionIndex && tokens[index].value === '{') ?? -1;
+    let openParen = functionIndex + 1;
+    while (openParen < tokens.length && tokens[openParen].value !== '(' && tokens[openParen].value !== '{') openParen += 1;
+    if (tokens[openParen]?.value === '(') {
+      const closeParen = matchingTokenIndex(tokens, openParen, '(', ')');
+      names = parameterNames(tokens, openParen);
+      openBrace = topLevel.find((index) => index > closeParen && tokens[index].value === '{') ?? -1;
+      wrapped = closeParen !== -1;
+    }
   } else {
     const arrowEquals = topLevel.find((index, offset) => (
       index < firstSemicolon
@@ -386,19 +433,30 @@ function rootFunctionBodyTokens(tokens) {
       && tokens[index + 1]?.value === '>'
     ));
     if (arrowEquals !== undefined) {
+      if (tokens[arrowEquals - 1]?.value === ')') {
+        const openParen = matchingTokenIndexBackward(tokens, arrowEquals - 1, '(', ')');
+        if (openParen !== -1) names = parameterNames(tokens, openParen);
+      } else if (tokens[arrowEquals - 1]?.type === 'identifier') {
+        names = [tokens[arrowEquals - 1].value];
+      }
       openBrace = topLevel.find((index) => index > arrowEquals + 1 && tokens[index].value === '{') ?? -1;
+      wrapped = true;
     }
   }
 
-  if (openBrace === -1) return tokens;
+  if (openBrace === -1) return { body: tokens, names, wrapped: false };
   const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
-  return closeBrace === -1 ? tokens : tokens.slice(openBrace + 1, closeBrace);
+  return {
+    body: closeBrace === -1 ? tokens : tokens.slice(openBrace + 1, closeBrace),
+    names,
+    wrapped: wrapped && closeBrace !== -1,
+  };
 }
 
 function isClientErrorStatusAt(tokens, index) {
   if (
     tokens[index]?.type !== 'identifier'
-    || !['res', 'response'].includes(tokens[index].value)
+    || tokens[index].value !== 'res'
     || tokens[index - 1]?.value === '.'
     || tokens[index + 1]?.value !== '.'
     || tokens[index + 2]?.value !== 'status'
@@ -409,6 +467,68 @@ function isClientErrorStatusAt(tokens, index) {
   if (closeIndex === -1) return false;
   const statusCode = tokens.slice(index + 4, closeIndex).map((token) => token.value).join('');
   return /^4\d\d$/.test(statusCode);
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function parseSafeLiteral(tokens, startIndex = 0) {
+  const token = tokens[startIndex];
+  if (!token) return -1;
+  if (token.type === 'string') return startIndex + 1;
+  if (token.type === 'identifier' && ['true', 'false', 'null'].includes(token.value)) {
+    return startIndex + 1;
+  }
+
+  let index = startIndex;
+  if (tokens[index]?.value === '-') index += 1;
+  const numberStart = index;
+  while (/^\d$/.test(tokens[index]?.value || '')) index += 1;
+  if (index > numberStart) {
+    if (tokens[index]?.value === '.') {
+      index += 1;
+      const fractionStart = index;
+      while (/^\d$/.test(tokens[index]?.value || '')) index += 1;
+      if (index === fractionStart) return -1;
+    }
+    return index;
+  }
+
+  if (token.value === '[') {
+    index = startIndex + 1;
+    if (tokens[index]?.value === ']') return index + 1;
+    while (index < tokens.length) {
+      index = parseSafeLiteral(tokens, index);
+      if (index === -1) return -1;
+      if (tokens[index]?.value === ']') return index + 1;
+      if (tokens[index]?.value !== ',') return -1;
+      index += 1;
+      if (tokens[index]?.value === ']') return index + 1;
+    }
+    return -1;
+  }
+
+  if (token.value === '{') {
+    index = startIndex + 1;
+    if (tokens[index]?.value === '}') return index + 1;
+    while (index < tokens.length) {
+      const key = tokens[index];
+      if (!key || !['identifier', 'string'].includes(key.type) || UNSAFE_OBJECT_KEYS.has(key.value)) return -1;
+      index += 1;
+      if (tokens[index]?.value !== ':') return -1;
+      index = parseSafeLiteral(tokens, index + 1);
+      if (index === -1) return -1;
+      if (tokens[index]?.value === '}') return index + 1;
+      if (tokens[index]?.value !== ',') return -1;
+      index += 1;
+      if (tokens[index]?.value === '}') return index + 1;
+    }
+  }
+
+  return -1;
+}
+
+function isExactSafeLiteral(tokens) {
+  return tokens.length > 0 && parseSafeLiteral(tokens) === tokens.length;
 }
 
 function topLevelStatements(tokens) {
@@ -455,30 +575,8 @@ function isExactClientErrorResponse(tokens) {
   const argumentClose = matchingTokenIndex(tokens, argumentOpen, '(', ')');
   if (argumentClose !== tokens.length - 1) return false;
   const argumentTokens = tokens.slice(argumentOpen + 1, argumentClose);
-  for (let index = 0; index < argumentTokens.length; index += 1) {
-    const token = argumentTokens[index];
-    const value = token.value;
-    if (token.type === 'template') return false;
-    if (token.type === 'identifier' && ['await', 'new', 'delete', 'yield'].includes(value)) return false;
-    if (token.type === 'punctuation' && value === '=') return false;
-    if (
-      value === '('
-      && (argumentTokens[index - 1]?.type === 'identifier'
-        || [')', ']', '.'].includes(argumentTokens[index - 1]?.value))
-    ) return false;
-    if (
-      token.type === 'punctuation'
-      && ['+', '-'].includes(value)
-      && argumentTokens[index + 1]?.value === value
-    ) return false;
-    if (
-      typeof token.raw === 'string'
-      && token.raw.startsWith('`')
-      && (argumentTokens[index - 1]?.type === 'identifier'
-        || [')', ']'].includes(argumentTokens[index - 1]?.value))
-    ) return false;
-  }
-  return true;
+  if (tokens[methodIndex].value === 'end') return argumentTokens.length === 0;
+  return argumentTokens.length === 0 || isExactSafeLiteral(argumentTokens);
 }
 
 function hasExactClientErrorTermination(tokens, expectedReturnBoolean = null) {
@@ -527,7 +625,10 @@ function consequentRange(tokens, startIndex) {
 
 function hasInlineValidationConsumption(source, unwrapRootFunction = true) {
   const sourceTokens = tokenize(source);
-  const tokens = unwrapRootFunction ? rootFunctionBodyTokens(sourceTokens) : sourceTokens;
+  const root = unwrapRootFunction ? rootFunctionInfo(sourceTokens) : null;
+  if (unwrapRootFunction && (!root?.wrapped || !hasRequestResponseParameters(root.names))) return false;
+  const tokens = root?.body || sourceTokens;
+  if (!hasStableRequestResponseBindings(tokens)) return false;
   const aliases = validationResultAliases(tokens);
   if (aliases.size === 0 && !tokens.some((_token, index) => exactValidationResultCall(tokens, index))) {
     return false;
@@ -559,9 +660,25 @@ function hasInlineValidationConsumption(source, unwrapRootFunction = true) {
   return false;
 }
 
+function stableModuleConsumerBinding(tokens, name, declarationIndex) {
+  const topLevel = new Set(topLevelTokenIndexes(tokens));
+  return !tokens.some((token, index) => {
+    if (!topLevel.has(index) || token.type !== 'identifier' || token.value !== name || index === declarationIndex) {
+      return false;
+    }
+    if (['const', 'let', 'var', 'function', 'class'].includes(tokens[index - 1]?.value)) return true;
+    return isIdentifierMutation(tokens, index);
+  });
+}
+
 function localValidationConsumers(source, tokens) {
-  const consumers = new Set();
+  const candidates = new Map();
   let braceDepth = 0;
+
+  const addCandidate = (name, declarationIndex) => {
+    if (candidates.has(name)) candidates.set(name, -1);
+    else candidates.set(name, declarationIndex);
+  };
 
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
@@ -569,12 +686,18 @@ function localValidationConsumers(source, tokens) {
 
     if (braceDepth === 0 && token.value === 'function' && tokens[index + 1]?.type === 'identifier') {
       const name = tokens[index + 1].value;
-      let openBrace = index + 2;
+      let openParen = index + 2;
+      while (openParen < tokens.length && tokens[openParen].value !== '(' && tokens[openParen].value !== '{') openParen += 1;
+      const names = tokens[openParen]?.value === '(' ? parameterNames(tokens, openParen) : [];
+      const closeParen = tokens[openParen]?.value === '('
+        ? matchingTokenIndex(tokens, openParen, '(', ')')
+        : -1;
+      let openBrace = closeParen + 1;
       while (openBrace < tokens.length && tokens[openBrace].value !== '{') openBrace += 1;
-      if (openBrace < tokens.length) {
+      if (openBrace < tokens.length && hasRequestResponseParameters(names)) {
         const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
         if (closeBrace !== -1 && hasInlineValidationConsumption(source.slice(tokens[openBrace].end, tokens[closeBrace].start), false)) {
-          consumers.add(name);
+          addCandidate(name, index + 1);
         }
       }
     }
@@ -593,12 +716,19 @@ function localValidationConsumers(source, tokens) {
         && !(tokens[arrow].value === '=' && tokens[arrow + 1].value === '>')
       ) arrow += 1;
       if (!(tokens[arrow]?.value === '=' && tokens[arrow + 1]?.value === '>')) continue;
+      let names = [];
+      if (tokens[arrow - 1]?.value === ')') {
+        const openParen = matchingTokenIndexBackward(tokens, arrow - 1, '(', ')');
+        if (openParen !== -1) names = parameterNames(tokens, openParen);
+      } else if (tokens[arrow - 1]?.type === 'identifier') {
+        names = [tokens[arrow - 1].value];
+      }
       let openBrace = arrow + 2;
       while (openBrace < tokens.length && tokens[openBrace].value !== '{' && tokens[openBrace].value !== ';') openBrace += 1;
-      if (tokens[openBrace]?.value === '{') {
+      if (tokens[openBrace]?.value === '{' && hasRequestResponseParameters(names)) {
         const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
         if (closeBrace !== -1 && hasInlineValidationConsumption(source.slice(tokens[openBrace].end, tokens[closeBrace].start), false)) {
-          consumers.add(name);
+          addCandidate(name, index + 1);
         }
       }
     }
@@ -606,13 +736,22 @@ function localValidationConsumers(source, tokens) {
     if (token.value === '{') braceDepth += 1;
   }
 
-  return [...consumers].sort();
+  return [...candidates]
+    .filter(([name, declarationIndex]) => (
+      declarationIndex >= 0 && stableModuleConsumerBinding(tokens, name, declarationIndex)
+    ))
+    .map(([name]) => name)
+    .sort();
 }
 
 function handlerCallsValidationConsumer(handler, consumerNames) {
   if (consumerNames.length === 0) return false;
   const consumers = new Set(consumerNames);
-  const tokens = rootFunctionBodyTokens(tokenize(handler));
+  const root = rootFunctionInfo(tokenize(handler));
+  if (!root.wrapped || !hasRequestResponseParameters(root.names)) return false;
+  const consumersShadowedByParameters = new Set(root.names.filter((name) => consumers.has(name)));
+  const tokens = root.body;
+  if (!hasStableRequestResponseBindings(tokens)) return false;
   const topLevel = new Set(topLevelTokenIndexes(tokens));
 
   for (let index = 0; index < tokens.length; index += 1) {
@@ -630,6 +769,11 @@ function handlerCallsValidationConsumer(handler, consumerNames) {
       || condition[4].value !== 'res'
       || condition[5].value !== ')'
     ) continue;
+    if (consumersShadowedByParameters.has(condition[0].value)) continue;
+    const consumerOccurrences = tokens.filter((token) => (
+      token.type === 'identifier' && token.value === condition[0].value
+    )).length;
+    if (consumerOccurrences !== 1) continue;
 
     const consequent = consequentRange(tokens, conditionClose + 1);
     if (!consequent) continue;
