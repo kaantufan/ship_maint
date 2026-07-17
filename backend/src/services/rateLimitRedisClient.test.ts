@@ -3,6 +3,7 @@ import type { RedisOptions } from 'ioredis';
 import {
     RateLimitRedisClientManager,
     RateLimitRedisInitializationError,
+    sharedRedisUrlsFromEnvironment,
     type ManagedRateLimitRedisClient,
 } from './rateLimitRedisClient';
 
@@ -162,6 +163,38 @@ function createHarness(
 }
 
 describe('RateLimitRedisClientManager', () => {
+    it('keeps the authenticated REDIS_URL and drops its passwordless host alias', async () => {
+        const sharedRedisUrls = sharedRedisUrlsFromEnvironment({
+            REDIS_URL: 'redis://:queue-secret@redis:6379/0',
+            REDIS_HOST: 'redis',
+            REDIS_PORT: '6379',
+            REDIS_PASSWORD: 'queue-secret',
+        });
+        const harness = createHarness({
+            sharedRedisUrl: undefined,
+            sharedRedisUrls,
+        });
+
+        expect(sharedRedisUrls).toEqual(['redis://:queue-secret@redis:6379/0']);
+        await expect(harness.manager.initialize()).resolves.toBe(true);
+        expect(harness.probes()).toHaveLength(1);
+        expect(harness.probes()[0].url).toContain('queue-secret@10.0.0.10:6379/0');
+    });
+
+    it('adds a distinct REDIS_HOST target with a safely encoded REDIS_PASSWORD', () => {
+        const sharedRedisUrls = sharedRedisUrlsFromEnvironment({
+            REDIS_URL: 'redis://:decoy-secret@decoy:6379/0',
+            REDIS_HOST: 'actual-shared',
+            REDIS_PORT: '6381',
+            REDIS_PASSWORD: 'queue:p@ss/word',
+        });
+
+        expect(sharedRedisUrls).toHaveLength(2);
+        const hostTarget = sharedRedisUrls.find((url) => new URL(url).hostname === 'actual-shared');
+        expect(hostTarget).toBeDefined();
+        expect(decodeURIComponent(new URL(hostTarget!).password)).toBe('queue:p@ss/word');
+    });
+
     it('refuses production startup without a dedicated Redis URL', async () => {
         const { manager } = createHarness({ redisUrl: '' });
 

@@ -107,13 +107,28 @@ export function areSameRedisEndpoint(first: string, second: string): boolean {
 }
 
 export function sharedRedisUrlsFromEnvironment(env: NodeJS.ProcessEnv = process.env): string[] {
-    const urls = new Set<string>();
-    if (env.REDIS_URL) urls.add(env.REDIS_URL);
+    const urlsByEndpoint = new Map<string, string>();
+    const addTarget = (url: string): void => {
+        const endpoint = redisEndpoint(url);
+        const key = `${endpoint.hostname}\0${endpoint.port}`;
+        // REDIS_URL is added first because it is the authoritative connection
+        // string and carries the credentials/TLS mode used by the shared client.
+        // A synthetic REDIS_HOST/PORT alias for the same socket must not replace
+        // it with a passwordless probe target.
+        if (!urlsByEndpoint.has(key)) urlsByEndpoint.set(key, url);
+    };
+
+    if (env.REDIS_URL) addTarget(env.REDIS_URL);
     const host = env.REDIS_HOST || 'localhost';
     const port = env.REDIS_PORT || '6379';
     const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-    urls.add(`redis://${urlHost}:${port}`);
-    return [...urls];
+    const hostTarget = new URL(`redis://${urlHost}:${port}`);
+    // When REDIS_HOST/PORT intentionally points somewhere other than REDIS_URL
+    // (for example to defeat a decoy URL), preserve authentication for the live
+    // identity probe. URL.password performs the required percent encoding.
+    if (env.REDIS_PASSWORD) hostTarget.password = env.REDIS_PASSWORD;
+    addTarget(hostTarget.toString());
+    return [...urlsByEndpoint.values()];
 }
 
 export function sharedRedisUrlFromEnvironment(env: NodeJS.ProcessEnv = process.env): string {
