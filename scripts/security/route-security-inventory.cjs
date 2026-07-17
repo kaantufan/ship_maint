@@ -158,6 +158,7 @@ const REVIEWED_VALIDATOR_IMPORT_SOURCES = new Set([
 ]);
 
 const REVIEWED_AUDIT_IMPORT_SOURCES = Object.freeze({
+  adminDomainService: '../services/adminDomainService',
   authService: '../services/authService',
   getTenantPrisma: '../config/tenantPrisma',
   logActivity: new Set(['../middleware', '../middleware/audit']),
@@ -1647,6 +1648,16 @@ function auditCalls(tokens, stableImportBindings, boundaries) {
       kind = tokens[index].value;
       atomic = kind === 'rotateRefreshToken';
       open = index + 1;
+    } else if (
+      tokens[index]?.value === 'adminDomainService'
+      && tokens[index + 1]?.value === '.'
+      && ['addDomain', 'deleteDomain', 'verifyDomain'].includes(tokens[index + 2]?.value)
+      && tokens[index + 3]?.value === '('
+      && stableHandlerBinding('adminDomainService')
+    ) {
+      kind = `adminDomainService.${tokens[index + 2].value}`;
+      atomic = true;
+      open = index + 3;
     } else if (
       tokens[index]?.value === 'authService'
       && tokens[index + 1]?.value === '.'

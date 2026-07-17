@@ -547,6 +547,52 @@ test('rejects shadowed reviewed auth-service audit callsites', (t) => {
   assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
 });
 
+test('recognizes only exact awaited unconditional admin-domain service boundaries', (t) => {
+  const rootDir = writeFixture(bindingFixture(`
+    import { body, validationResult } from 'express-validator';
+    import { adminDomainService } from '../services/adminDomainService';
+    const router = Router();
+    router.post('/domain-add', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await adminDomainService.addDomain('company', 'domain', 'app', {}); res.json({ success: true }); });
+    router.post('/domain-verify', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await adminDomainService.verifyDomain('company', 'domain', {}); res.json({ success: true }); });
+    router.delete('/domain-delete', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await adminDomainService.deleteDomain('company', 'domain', {}); res.json({ success: true }); });
+    router.post('/ignored', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } adminDomainService.addDomain('company', 'domain', 'app', {}); res.json({ success: true }); });
+    router.post('/conditional', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } if (featureFlag) await adminDomainService.addDomain('company', 'domain', 'app', {}); res.json({ success: true }); });
+    router.post('/similar', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await adminDomainService.addDomainNow('company', 'domain', 'app', {}); res.json({ success: true }); });
+    router.post('/namespaced', authenticateAdmin, body('domain').isString(), async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await fake.adminDomainService.addDomain('company', 'domain', 'app', {}); res.json({ success: true }); });
+    export default router;
+  `));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildFixtureInventory({ rootDir, publicRoutes: [] });
+  for (const [method, routePath] of [
+    ['POST', '/api/binding/domain-add'],
+    ['POST', '/api/binding/domain-verify'],
+    ['DELETE', '/api/binding/domain-delete'],
+  ]) {
+    const route = routeBy(inventory, method, routePath);
+    assert.equal(route.audited, true, `${routePath} has an exact atomic service boundary: ${JSON.stringify(route)}`);
+  }
+  for (const routePath of ['/api/binding/ignored', '/api/binding/conditional', '/api/binding/similar', '/api/binding/namespaced']) {
+    assert.equal(routeBy(inventory, 'POST', routePath).audited, false, `${routePath} must not prove the atomic boundary`);
+  }
+
+  const shadowRoot = writeFixture(bindingFixture(`
+    import { body, validationResult } from 'express-validator';
+    import { adminDomainService } from '../services/adminDomainService';
+    const router = Router();
+    router.post('/shadowed', authenticateAdmin, body('domain').isString(), async (req, res) => {
+      if (!validationResult(req).isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      const adminDomainService = fake;
+      await adminDomainService.addDomain('company', 'domain', 'app', {});
+      res.json({ success: true });
+    });
+    export default router;
+  `));
+  t.after(() => fs.rmSync(shadowRoot, { recursive: true, force: true }));
+  const shadowInventory = buildFixtureInventory({ rootDir: shadowRoot, publicRoutes: [] });
+  assert.equal(routeBy(shadowInventory, 'POST', '/api/binding/shadowed').audited, false);
+});
+
 test('requires exact audit provenance, awaited execution and the mutation durable boundary', (t) => {
   const rootDir = writeFixture(bindingFixture(`
     import { body, validationResult } from 'express-validator';

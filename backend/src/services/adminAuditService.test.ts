@@ -244,6 +244,46 @@ describe('writeAdminAudit', () => {
         expect(JSON.stringify(data)).not.toContain('passwordHash');
     });
 
+    it.each([
+        ['requested', undefined],
+        ['verified', undefined],
+        ['failed', 'DNS_TIMEOUT'],
+        ['failed', 'CHALLENGE_MISMATCH'],
+    ] as const)('stores only reviewed domain verification evidence: %s %s', async (status, failureReason) => {
+        await writeAdminAudit({
+            actor: { id: IDS.actor },
+            action: 'DOMAIN_VERIFY',
+            target: {
+                companyId: IDS.company,
+                metadata: {
+                    domainId: IDS.threshold,
+                    domain: 'secret-customer.example',
+                    challenge: 'secret-challenge',
+                    resolverAnswer: 'secret-answer',
+                },
+            },
+            result: {
+                status,
+                failureReason,
+                rawError: 'resolver secret',
+            },
+        });
+        const { data } = mockPrisma.adminAuditLog.create.mock.calls[0][0] as { data: Record<string, any> };
+        expect(data.metadata.target).toEqual({ domainId: IDS.threshold });
+        expect(data.result).toEqual(failureReason ? { status, failureReason } : { status });
+        expect(JSON.stringify(data)).not.toContain('secret');
+    });
+
+    it('fails closed on an unreviewed domain verification result', async () => {
+        await expect(writeAdminAudit({
+            actor: { id: IDS.actor },
+            action: 'DOMAIN_VERIFY',
+            target: { metadata: { domainId: IDS.threshold } },
+            result: { status: 'failed', failureReason: 'RAW_RESOLVER_ERROR' },
+        })).rejects.toThrow('DOMAIN_VERIFY result is invalid');
+        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+    });
+
     it.each(['reset token=opaque-secret-value', 'UNREVIEWED_ACTION'])('rejects unreviewed action %s', async (action) => {
         await expect(writeAdminAudit({
             actor: { id: IDS.actor },

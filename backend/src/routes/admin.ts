@@ -4,8 +4,6 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import { body, param, validationResult } from 'express-validator';
-import dns from 'dns';
-import { promisify } from 'util';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { config } from '../config';
@@ -21,6 +19,12 @@ import { HttpError } from '../utils/errors';
 import { runUsersAuthorizationMutation } from '../services/authorizationBarrierService';
 import { lockAndRevalidateAdminMutationActor } from '../services/adminMutationAuthorizationService';
 import {
+    adminDomainService,
+    assertCustomerDomainAllowed,
+    normalizeDomainHostname,
+    validatePlatformAppDomain,
+} from '../services/adminDomainService';
+import {
     bumpTenantUserAuthorizationRevisions,
     DEFAULT_FACILITY_TYPES,
     DEFAULT_MAINTENANCE_TYPES,
@@ -35,7 +39,6 @@ import {
     TenantMembershipChangedError,
 } from '../services/adminTenantLifecycleService';
 
-const resolveCname = promisify(dns.resolveCname);
 const router = Router();
 
 function persistAdminAudit(args: { data: {
@@ -94,6 +97,16 @@ function exactBodyKeys(allowedKeys: readonly string[], requireNonEmpty = false) 
     });
 }
 
+function emptyOrUndefinedBody() {
+    return body().custom((value) => {
+        if (value === undefined) return true;
+        if (!isPlainRequestBody(value) || Object.keys(value).length !== 0) {
+            throw new Error('Request body must be empty');
+        }
+        return true;
+    });
+}
+
 function hasBoundedUtf8(
     value: unknown,
     minCharacters: number,
@@ -111,6 +124,15 @@ function lifecycleContext(req: Request) {
         actorId: req.adminUser!.id,
         sessionId: req.adminSessionId,
         securityVersion: req.adminSecurityVersion,
+    };
+}
+
+function domainMutationContext(req: Request, method: 'POST' | 'DELETE') {
+    return {
+        ...lifecycleContext(req),
+        requestId: req.requestId,
+        method,
+        ipAddress: req.ip,
     };
 }
 
@@ -160,6 +182,33 @@ function sendTenantLifecycleError(res: Response, error: unknown, operation: stri
     res.status(500).json({
         success: false,
         error: { code: 'TENANT_LIFECYCLE_FAILED', message: 'The tenant operation could not be completed' },
+    });
+}
+
+function sendAdminDomainError(res: Response, error: unknown, operation: string): void {
+    if (
+        error instanceof HttpError
+        && Number.isInteger(error.statusCode)
+        && error.statusCode >= 400
+        && error.statusCode <= 599
+    ) {
+        res.status(error.statusCode).json({
+            success: false,
+            error: { code: error.code, message: error.message },
+        });
+        return;
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        res.status(409).json({
+            success: false,
+            error: { code: 'CUSTOM_DOMAIN_CONFLICT', message: 'Custom domain is already registered' },
+        });
+        return;
+    }
+    logger.error('Custom domain operation failed', { operation });
+    res.status(500).json({
+        success: false,
+        error: { code: 'CUSTOM_DOMAIN_OPERATION_FAILED', message: 'The custom domain operation could not be completed' },
     });
 }
 
@@ -902,75 +951,38 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
 // Add custom domain to tenant
 router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
-    body('domain').isString().bail().trim().toLowerCase().isLength({ min: 4, max: 253 }).isFQDN({
-        require_tld: true,
-        allow_underscores: false,
-        allow_trailing_dot: false,
-    }),
+    exactBodyKeys(['domain'], true),
+    body('domain').isString().bail().custom((value) => {
+        normalizeDomainHostname(value);
+        return true;
+    }).bail().customSanitizer((value) => normalizeDomainHostname(value)),
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
-            res.status(404).json({ success: false, error: 'Not found' });
+            res.status(404).json({
+                success: false,
+                error: { code: 'NOT_FOUND', message: 'Not found' },
+            });
             return;
         }
         if (!requireTenantManager(req, res)) return;
         try {
-            const { domain } = req.body;
-            const companyId = req.params.id;
-
-            // Check company exists
-            const company = await prisma.company.findUnique({ where: { id: companyId } });
-            if (!company) {
-                res.status(404).json({ success: false, error: 'Tenant not found' });
-                return;
-            }
-
-            // Check domain not already used
-            const existing = await prisma.tenantDomain.findUnique({ where: { domain } });
-            if (existing) {
-                res.status(409).json({ success: false, error: 'Domain already registered' });
-                return;
-            }
-
-            // Generate DNS challenge code
-            const dnsChallenge = `verify-${Buffer.from(companyId).toString('base64').substring(0, 16)}`;
-
-            const tenantDomain = await prisma.tenantDomain.create({
-                data: {
-                    domain,
-                    type: 'custom',
-                    isPrimary: false,
-                    verified: false,
-                    dnsChallenge,
-                    companyId
-                }
-            });
-
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'DOMAIN_ADD',
-                    targetCompanyId: companyId,
-                    description: `Added domain: ${domain}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
+            const appDomain = validatePlatformAppDomain(config.appDomain);
+            assertCustomerDomainAllowed(req.body.domain, appDomain);
+            const result = await adminDomainService.addDomain(
+                req.params.id,
+                req.body.domain,
+                appDomain,
+                domainMutationContext(req, 'POST'),
+            );
 
             res.status(201).json({
                 success: true,
-                data: tenantDomain,
-                instructions: {
-                    message: 'Add a CNAME record pointing to your platform domain',
-                    record: {
-                        type: 'CNAME',
-                        name: domain,
-                        value: config.appDomain || 'your-platform.com'
-                    }
-                }
+                data: result.domain,
+                instructions: result.instructions,
             });
         } catch (error) {
-            logger.error('Add domain error', { error });
-            res.status(500).json({ success: false, error: 'Failed to add domain' });
+            sendAdminDomainError(res, error, 'add');
         }
     }
 );
@@ -979,83 +991,27 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
 router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
     param('domainId').isUUID(),
+    emptyOrUndefinedBody(),
     async (req: Request, res: Response) => {
     if (rejectInvalidRequest(req, res)) return;
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
-        res.status(404).json({ success: false, error: 'Not found' });
+        res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Not found' },
+        });
         return;
     }
     if (!requireTenantManager(req, res)) return;
     try {
-        const tenantDomain = await prisma.tenantDomain.findUnique({
-            where: { id: req.params.domainId },
-            include: { company: true }
-        });
-
-        if (!tenantDomain || tenantDomain.companyId !== req.params.id) {
-            res.status(404).json({ success: false, error: 'Domain not found' });
-            return;
-        }
-
-        if (tenantDomain.verified) {
-            res.json({ success: true, message: 'Domain already verified', data: tenantDomain });
-            return;
-        }
-
-        // DNS lookup — check CNAME
-        try {
-            const records = await resolveCname(tenantDomain.domain);
-            const appDomain = config.appDomain || '';
-
-            const isValid = records.some(record => 
-                record === appDomain || 
-                record.endsWith(`.${appDomain}`) ||
-                record === `edge.${appDomain}`
-            );
-
-            if (!isValid) {
-                res.status(400).json({
-                    success: false,
-                    error: 'DNS verification failed',
-                    details: {
-                        found: records,
-                        expected: `CNAME → ${appDomain}`
-                    }
-                });
-                return;
-            }
-        } catch {
-            res.status(400).json({
-                success: false,
-                error: 'DNS lookup failed. Make sure the CNAME record is properly configured.',
-                details: { domain: tenantDomain.domain }
-            });
-            return;
-        }
-
-        // Mark as verified
-        const updated = await prisma.tenantDomain.update({
-            where: { id: tenantDomain.id },
-            data: {
-                verified: true,
-                verifiedAt: new Date()
-            }
-        });
-
-        await persistAdminAudit({
-            data: {
-                adminUserId: req.adminUser!.id,
-                action: 'DOMAIN_VERIFY',
-                targetCompanyId: tenantDomain.companyId,
-                description: `Verified domain: ${tenantDomain.domain}`,
-                ipAddress: req.ip || 'unknown'
-            }
-        });
-
-        res.json({ success: true, data: updated });
+        validatePlatformAppDomain(config.appDomain);
+        const domain = await adminDomainService.verifyDomain(
+            req.params.id,
+            req.params.domainId,
+            domainMutationContext(req, 'POST'),
+        );
+        res.json({ success: true, data: domain });
     } catch (error) {
-        logger.error('Verify domain error', { error });
-        res.status(500).json({ success: false, error: 'Domain verification failed' });
+        sendAdminDomainError(res, error, 'verify');
     }
 });
 
@@ -1063,38 +1019,27 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
 router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
     param('domainId').isUUID(),
+    emptyOrUndefinedBody(),
     async (req: Request, res: Response) => {
     if (rejectInvalidRequest(req, res)) return;
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
-        res.status(404).json({ success: false, error: 'Not found' });
+        res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Not found' },
+        });
         return;
     }
     if (!requireTenantManager(req, res)) return;
     try {
-        const tenantDomain = await prisma.tenantDomain.findUnique({
-            where: { id: req.params.domainId }
-        });
-
-        if (!tenantDomain || tenantDomain.companyId !== req.params.id) {
-            res.status(404).json({ success: false, error: 'Domain not found' });
-            return;
-        }
-
-        await prisma.tenantDomain.delete({ where: { id: tenantDomain.id } });
-
-        await persistAdminAudit({
-            data: {
-                adminUserId: req.adminUser!.id,
-                action: 'DOMAIN_DELETE',
-                targetCompanyId: tenantDomain.companyId,
-                description: `Deleted domain: ${tenantDomain.domain}`,
-                ipAddress: req.ip || 'unknown'
-            }
-        });
-
-        res.json({ success: true, message: 'Domain deleted' });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to delete domain' });
+        validatePlatformAppDomain(config.appDomain);
+        await adminDomainService.deleteDomain(
+            req.params.id,
+            req.params.domainId,
+            domainMutationContext(req, 'DELETE'),
+        );
+        res.json({ success: true });
+    } catch (error) {
+        sendAdminDomainError(res, error, 'delete');
     }
 });
 

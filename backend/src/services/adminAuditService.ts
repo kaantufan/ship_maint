@@ -85,6 +85,13 @@ const TENANT_CHANGED_FIELDS = new Set([
     'trialEndsAt',
 ]);
 const TENANT_PLANS = new Set(['basic', 'pro', 'enterprise']);
+const DOMAIN_VERIFY_FAILURE_REASONS = new Set([
+    'DNS_TIMEOUT',
+    'DNS_LOOKUP_FAILED',
+    'DNS_RESPONSE_LIMIT_EXCEEDED',
+    'DNS_RECORD_COUNT_INVALID',
+    'CHALLENGE_MISMATCH',
+]);
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {
@@ -341,6 +348,11 @@ function sanitizeActionMetadata(
                 output.reasonProvided = value.reasonProvided;
             }
             break;
+        case 'DOMAIN_ADD':
+        case 'DOMAIN_DELETE':
+        case 'DOMAIN_VERIFY':
+            output = uuidMetadata(value, ['domainId']);
+            break;
         default:
             break;
     }
@@ -367,6 +379,16 @@ function sanitizeActionResult(
             && value.notificationCount <= 100_000
             ? { notificationCount: value.notificationCount }
             : undefined;
+    }
+    if (action === 'DOMAIN_VERIFY') {
+        if (value.status === 'requested' || value.status === 'verified') {
+            return { status: value.status };
+        }
+        if (value.status === 'failed' && typeof value.failureReason === 'string'
+            && DOMAIN_VERIFY_FAILURE_REASONS.has(value.failureReason)) {
+            return { status: 'failed', failureReason: value.failureReason };
+        }
+        throw new Error('Admin audit DOMAIN_VERIFY result is invalid');
     }
     return value.status === 'committed' ? { status: 'committed' } : undefined;
 }

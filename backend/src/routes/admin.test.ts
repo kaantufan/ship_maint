@@ -10,6 +10,7 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockCo
         company: {
             count: vi.fn().mockResolvedValue(0),
             findUnique: vi.fn().mockResolvedValue(null),
+            findFirst: vi.fn().mockResolvedValue(null),
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({}),
@@ -29,9 +30,12 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockCo
             updateMany: vi.fn().mockResolvedValue({ count: 0 })},
         tenantDomain: {
             findUnique: vi.fn().mockResolvedValue(null),
+            findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({}),
             delete: vi.fn().mockResolvedValue({}),
-            update: vi.fn().mockResolvedValue({})},
+            deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+            update: vi.fn().mockResolvedValue({}),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 })},
         adminAuditLog: {
             create: vi.fn().mockResolvedValue({}),
             findMany: vi.fn().mockResolvedValue([]),
@@ -130,6 +134,7 @@ vi.mock('../middleware', () => ({
 // Import the router under test
 // ============================================
 import router, { checkDomainHandler } from './admin';
+import { adminDomainService } from '../services/adminDomainService';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -248,12 +253,14 @@ describe('Admin Routes', () => {
         Object.assign(mockConfig, {
             nodeEnv: 'development',
             appUrl: 'http://localhost:5173',
+            appDomain: 'test-platform.com',
             cookieSecure: false,
             cookieDomain: '',
         });
         // Restore default mock return values
         mockPrisma.company.count.mockResolvedValue(0);
         mockPrisma.company.findUnique.mockResolvedValue(null);
+        mockPrisma.company.findFirst.mockResolvedValue(null);
         mockPrisma.company.findMany.mockResolvedValue([]);
         mockPrisma.company.groupBy.mockResolvedValue([]);
         mockPrisma.company.create.mockResolvedValue({});
@@ -279,6 +286,7 @@ describe('Admin Routes', () => {
         });
         mockPrisma.$transaction.mockImplementation(async (callback: Function) => callback(mockPrisma));
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+        mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
     });
@@ -295,7 +303,7 @@ describe('Admin Routes', () => {
                 ['post', '/tenants/:id/suspend', { reason: 'Security review' }],
                 ['post', '/tenants/:id/activate', {}],
                 ['post', '/tenants/:id/impersonate', { confirmPassword: 'ValidAdminPassword123' }],
-                ['post', '/tenants/:id/domains', { domain: 'portal.example.com' }],
+                ['post', '/tenants/:id/domains', { domain: 'portal.acme.dev' }],
             ] as const;
 
             process.env.ENABLE_CUSTOM_DOMAINS = 'true';
@@ -548,14 +556,17 @@ describe('Admin Routes', () => {
             mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
             mockPrisma.tenantDomain.create.mockResolvedValue({
                 id: VALID_DOMAIN_ID,
-                domain: 'portal.example.com',
+                domain: 'portal.acme.dev',
                 companyId: VALID_TENANT_ID,
+                type: 'custom',
+                isPrimary: false,
                 verified: false,
+                verifiedAt: null,
             });
             const req = buildAdminReq({
                 method: 'POST',
                 params: { id: VALID_TENANT_ID },
-                body: { domain: '  PoRtAl.Example.COM  ' },
+                body: { domain: '  PoRtAl.Acme.DEV  ' },
             });
             const res = createMockRes();
 
@@ -563,8 +574,178 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(201);
             expect(mockPrisma.tenantDomain.create).toHaveBeenCalledWith(expect.objectContaining({
-                data: expect.objectContaining({ domain: 'portal.example.com' }),
+                data: expect.objectContaining({ domain: 'portal.acme.dev' }),
             }));
+        });
+
+        it.each([
+            ['ASCII', '  Portal.Acme.DEV  ', 'portal.acme.dev'],
+            ['IDN', 'BÜCHER.DE', 'xn--bcher-kva.de'],
+        ])('normalizes accepted %s input once before calling the domain service', async (_case, input, normalized) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const add = vi.spyOn(adminDomainService, 'addDomain').mockResolvedValue({
+                domain: {
+                    id: VALID_DOMAIN_ID,
+                    domain: normalized,
+                    type: 'custom',
+                    isPrimary: false,
+                    verified: false,
+                    verifiedAt: null,
+                },
+                instructions: {
+                    txt: { type: 'TXT', name: `_neryth-challenge.${normalized}`, value: 'x'.repeat(43) },
+                    cname: { type: 'CNAME', name: normalized, value: 'test-platform.com' },
+                },
+            });
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { domain: input },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(add).toHaveBeenCalledWith(
+                VALID_TENANT_ID,
+                normalized,
+                'test-platform.com',
+                expect.objectContaining({ actorId: MOCK_ADMIN_USER.id, securityVersion: 7 }),
+            );
+            add.mockRestore();
+        });
+
+        it.each([
+            ['scheme', { domain: 'https://acme.dev' }],
+            ['port', { domain: 'acme.dev:443' }],
+            ['path', { domain: 'acme.dev/path' }],
+            ['wildcard', { domain: '*.acme.dev' }],
+            ['IP', { domain: '192.0.2.1' }],
+            ['trailing dot', { domain: 'acme.dev.' }],
+            ['null', { domain: null }],
+            ['unknown field', { domain: 'portal.acme.dev', extra: true }],
+            ['public suffix', { domain: 'github.io' }],
+            ['reserved example domain', { domain: 'portal.example.com' }],
+        ])('rejects hostile add body %s in the real validator stack', async (_case, requestBody) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const add = vi.spyOn(adminDomainService, 'addDomain');
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: requestBody,
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({ code: 'VALIDATION_ERROR', message: 'Request validation failed' });
+            expect(add).not.toHaveBeenCalled();
+            add.mockRestore();
+        });
+
+        it.each([
+            ['platform domain', 'test-platform.com'],
+            ['platform subdomain', 'tenant.test-platform.com'],
+        ])('rejects %s before persistence', async (_case, requestedDomain) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const add = vi.spyOn(adminDomainService, 'addDomain');
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { domain: requestedDomain },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual(expect.objectContaining({ code: 'CUSTOM_DOMAIN_INVALID' }));
+            expect(add).not.toHaveBeenCalled();
+            add.mockRestore();
+        });
+
+        it.each(['', 'App.Neryth.com', 'https://app.neryth.com'])('fails closed with 503 for invalid appDomain config %s', async (appDomain) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            mockConfig.appDomain = appDomain;
+            const add = vi.spyOn(adminDomainService, 'addDomain');
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { domain: 'portal.acme.dev' },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body.error).toEqual(expect.objectContaining({ code: 'CUSTOM_DOMAIN_CONFIGURATION_INVALID' }));
+            expect(add).not.toHaveBeenCalled();
+            add.mockRestore();
+        });
+
+        it('maps only a genuine Prisma domain uniqueness race to a secret-free 409', async () => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const race = new Prisma.PrismaClientKnownRequestError('raw duplicate domain=customer-secret.dev', {
+                code: 'P2002',
+                clientVersion: '5.22.0',
+                meta: { target: ['domain'] },
+            });
+            const add = vi.spyOn(adminDomainService, 'addDomain').mockRejectedValue(race);
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: VALID_TENANT_ID },
+                body: { domain: 'portal.acme.dev' },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants/:id/domains', req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'CUSTOM_DOMAIN_CONFLICT',
+                message: 'Custom domain is already registered',
+            });
+            expect(JSON.stringify(res.body)).not.toContain('customer-secret');
+            add.mockRestore();
+        });
+
+        it.each([
+            ['verify', 'post', '/tenants/:id/domains/:domainId/verify', 'verifyDomain'],
+            ['delete', 'delete', '/tenants/:id/domains/:domainId', 'deleteDomain'],
+        ] as const)('accepts only undefined or empty body for %s', async (_case, method, path, serviceMethod) => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+            const serviceSpy = vi.spyOn(adminDomainService, serviceMethod).mockResolvedValue(
+                serviceMethod === 'verifyDomain'
+                    ? { id: VALID_DOMAIN_ID, domain: 'portal.acme.dev', type: 'custom', isPrimary: false, verified: true, verifiedAt: new Date() }
+                    : undefined as never,
+            );
+            for (const requestBody of [undefined, {}]) {
+                serviceSpy.mockClear();
+                const req = buildAdminReq({
+                    method: method.toUpperCase(),
+                    params: { id: VALID_TENANT_ID, domainId: VALID_DOMAIN_ID },
+                    body: requestBody,
+                });
+                const res = createMockRes();
+                await runExpressRoute(method, path, req, res);
+                expect(res.statusCode).toBe(200);
+                expect(serviceSpy).toHaveBeenCalledOnce();
+            }
+            for (const requestBody of [null, { force: true }]) {
+                serviceSpy.mockClear();
+                const req = buildAdminReq({
+                    method: method.toUpperCase(),
+                    params: { id: VALID_TENANT_ID, domainId: VALID_DOMAIN_ID },
+                    body: requestBody,
+                });
+                const res = createMockRes();
+                await runExpressRoute(method, path, req, res);
+                expect(res.statusCode).toBe(400);
+                expect(serviceSpy).not.toHaveBeenCalled();
+            }
+            serviceSpy.mockRestore();
         });
 
         it('rejects legacy status/features and string limits instead of silently coercing them', async () => {
@@ -1609,15 +1790,16 @@ describe('Admin Routes', () => {
         it('should add a custom domain to a tenant', async () => {
             const company = { id: '00000000-0000-4000-8000-000000000203', name: 'Acme Corp' };
             mockPrisma.company.findUnique.mockResolvedValue(company);
-            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null); // domain not taken
+            mockPrisma.company.findFirst.mockResolvedValue(null);
+            mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
 
             const createdDomain = {
-                id: 'dom-1',
+                id: VALID_DOMAIN_ID,
                 domain: 'maintenance.acme.com',
                 type: 'custom',
                 isPrimary: false,
                 verified: false,
-                dnsChallenge: 'verify-abc123',
+                verifiedAt: null,
                 companyId: '00000000-0000-4000-8000-000000000203'};
             mockPrisma.tenantDomain.create.mockResolvedValue(createdDomain);
 
@@ -1634,7 +1816,13 @@ describe('Admin Routes', () => {
             expect(res.body.data.domain).toBe('maintenance.acme.com');
             expect(res.body.data.verified).toBe(false);
             expect(res.body.instructions).toBeDefined();
-            expect(res.body.instructions.record.type).toBe('CNAME');
+            expect(res.body.instructions.txt.type).toBe('TXT');
+            expect(res.body.instructions.txt.value).toHaveLength(43);
+            expect(res.body.instructions.cname).toEqual({
+                type: 'CNAME',
+                name: 'maintenance.acme.com',
+                value: 'test-platform.com',
+            });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -1654,12 +1842,15 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Tenant not found');
+            expect(res.body.error).toEqual({
+                code: 'CUSTOM_DOMAIN_NOT_FOUND',
+                message: 'Custom domain not found',
+            });
         });
 
         it('should return 409 when domain is already registered', async () => {
             mockPrisma.company.findUnique.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203' });
-            mockPrisma.tenantDomain.findUnique.mockResolvedValue({ id: 'existing-dom', domain: 'taken.com' });
+            mockPrisma.tenantDomain.findFirst.mockResolvedValue({ id: VALID_DOMAIN_ID, domain: 'taken.com' });
 
             const req = buildAdminReq({
                 method: 'POST',
@@ -1670,7 +1861,10 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toBe('Domain already registered');
+            expect(res.body.error).toEqual({
+                code: 'CUSTOM_DOMAIN_CONFLICT',
+                message: 'Custom domain is already registered',
+            });
         });
 
         it('should return 500 on database error during domain creation', async () => {
@@ -1687,7 +1881,10 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to add domain');
+            expect(res.body.error).toEqual({
+                code: 'CUSTOM_DOMAIN_OPERATION_FAILED',
+                message: 'The custom domain operation could not be completed',
+            });
         });
     });
 

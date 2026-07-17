@@ -1,0 +1,377 @@
+import { AdminAuthLevel, AdminRole } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { HttpError } from '../utils/errors';
+import {
+    createAdminDomainService,
+    normalizeDomainHostname,
+    validatePlatformAppDomain,
+} from './adminDomainService';
+
+const IDS = {
+    actor: '00000000-0000-4000-8000-000000000101',
+    session: '00000000-0000-4000-8000-000000000102',
+    request: '00000000-0000-4000-8000-000000000103',
+    company: '00000000-0000-4000-8000-000000000104',
+    foreignCompany: '00000000-0000-4000-8000-000000000105',
+    domain: '00000000-0000-4000-8000-000000000106',
+} as const;
+
+const context = {
+    actorId: IDS.actor,
+    sessionId: IDS.session,
+    securityVersion: 7,
+    requestId: IDS.request,
+    method: 'POST' as const,
+    ipAddress: '203.0.113.10',
+};
+
+interface DomainRow {
+    id: string;
+    companyId: string;
+    domain: string;
+    type: string;
+    isPrimary: boolean;
+    verified: boolean;
+    verifiedAt: Date | null;
+    dnsChallenge: string | null;
+    updatedAt: Date;
+}
+
+function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) {
+    const state = {
+        domains: structuredClone(initialDomains),
+        audits: [] as any[],
+        companies: new Map([
+            [IDS.company, { id: IDS.company, customDomain: null }],
+            [IDS.foreignCompany, { id: IDS.foreignCompany, customDomain: null }],
+        ]),
+    };
+    const events: string[] = [];
+    let failAuditAction: string | undefined;
+    let forceCasFailure = false;
+
+    const clientFor = (working: typeof state) => ({
+        $queryRaw: vi.fn(async (query: any) => {
+            const sql = Array.isArray(query?.strings) ? query.strings.join('?') : String(query);
+            if (sql.includes('admin_users')) events.push('lock:actor');
+            else if (sql.includes('admin_sessions')) events.push('lock:session');
+            else if (sql.includes('pg_advisory_xact_lock')) events.push('lock:domain-key');
+            else if (sql.includes('tenant_domains')) events.push('lock:domain-row');
+            else if (sql.includes('companies')) events.push('lock:company');
+            return [];
+        }),
+        adminUser: {
+            findUnique: vi.fn(async () => ({
+                id: IDS.actor,
+                role: AdminRole.SUPER_ADMIN,
+                isActive: true,
+                securityVersion: 7,
+            })),
+        },
+        adminSession: {
+            findFirst: vi.fn(async () => ({
+                authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+                stepUpAt: new Date(),
+                idleExpiresAt: new Date(Date.now() + 60_000),
+                absoluteExpiresAt: new Date(Date.now() + 120_000),
+                revokedAt: null,
+            })),
+        },
+        company: {
+            findUnique: vi.fn(async ({ where }: any) => working.companies.get(where.id) ?? null),
+            findFirst: vi.fn(async ({ where }: any) => {
+                const expected = where.customDomain?.equals?.toLowerCase();
+                if (!expected) return null;
+                return legacyDomains.some((domain) => domain.toLowerCase() === expected) ? { id: 'legacy' } : null;
+            }),
+        },
+        tenantDomain: {
+            findFirst: vi.fn(async ({ where }: any) => {
+                if (where.id) {
+                    return working.domains.find((row) => row.id === where.id && row.companyId === where.companyId) ?? null;
+                }
+                const expected = where.domain?.equals?.toLowerCase();
+                return working.domains.find((row) => row.domain.toLowerCase() === expected) ?? null;
+            }),
+            create: vi.fn(async ({ data }: any) => {
+                events.push('mutation:create');
+                const row: DomainRow = {
+                    id: IDS.domain,
+                    companyId: data.companyId,
+                    domain: data.domain,
+                    type: data.type,
+                    isPrimary: data.isPrimary,
+                    verified: data.verified,
+                    verifiedAt: null,
+                    dnsChallenge: data.dnsChallenge,
+                    updatedAt: new Date('2026-07-17T12:00:00.000Z'),
+                };
+                working.domains.push(row);
+                return row;
+            }),
+            updateMany: vi.fn(async ({ where, data }: any) => {
+                events.push('mutation:verify');
+                if (forceCasFailure) return { count: 0 };
+                const row = working.domains.find((candidate) => (
+                    candidate.id === where.id
+                    && candidate.companyId === where.companyId
+                    && candidate.verified === where.verified
+                    && candidate.dnsChallenge === where.dnsChallenge
+                    && candidate.updatedAt.getTime() === where.updatedAt.getTime()
+                ));
+                if (!row) return { count: 0 };
+                Object.assign(row, data, { updatedAt: new Date(row.updatedAt.getTime() + 1) });
+                return { count: 1 };
+            }),
+            deleteMany: vi.fn(async ({ where }: any) => {
+                events.push('mutation:delete');
+                const index = working.domains.findIndex((row) => (
+                    row.id === where.id
+                    && row.companyId === where.companyId
+                    && row.type === where.type
+                    && row.isPrimary === where.isPrimary
+                ));
+                if (index < 0) return { count: 0 };
+                working.domains.splice(index, 1);
+                return { count: 1 };
+            }),
+        },
+        adminAuditLog: {
+            create: vi.fn(async ({ data }: any) => {
+                events.push(`audit:${data.action}:${data.result?.status ?? 'none'}`);
+                if (failAuditAction === data.action) throw new Error('audit unavailable secret=never-return');
+                working.audits.push(data);
+                return { id: 'audit', ...data };
+            }),
+        },
+    });
+
+    const db: any = clientFor(state);
+    db.$transaction = vi.fn(async (callback: Function) => {
+        const working = {
+            domains: structuredClone(state.domains),
+            audits: structuredClone(state.audits),
+            companies: new Map(state.companies),
+        };
+        const tx = clientFor(working);
+        const result = await callback(tx);
+        state.domains = working.domains;
+        state.audits = working.audits;
+        return result;
+    });
+    return {
+        db,
+        state,
+        events,
+        failAudit(action?: string) { failAuditAction = action; },
+        failCas() { forceCasFailure = true; },
+    };
+}
+
+function domain(overrides: Partial<DomainRow> = {}): DomainRow {
+    return {
+        id: IDS.domain,
+        companyId: IDS.company,
+        domain: 'portal.acme.dev',
+        type: 'custom',
+        isPrimary: false,
+        verified: false,
+        verifiedAt: null,
+        dnsChallenge: 'challenge-with-at-least-thirty-two-bytes-1234',
+        updatedAt: new Date('2026-07-17T12:00:00.000Z'),
+        ...overrides,
+    };
+}
+
+describe('custom domain normalization', () => {
+    it('normalizes a Unicode hostname to lowercase ASCII using the private PSL', () => {
+        expect(normalizeDomainHostname('  BÜCHER.DE  ')).toBe('xn--bcher-kva.de');
+        expect(normalizeDomainHostname('Customer.GitHub.IO')).toBe('customer.github.io');
+    });
+
+    it.each([
+        'https://acme.dev', 'user@acme.dev', 'acme.dev:443', 'acme.dev/path', 'acme.dev?q=1',
+        '*.acme.dev', '127.0.0.1', 'acme.dev.', 'acme%2edev', 'github.io', 'co.uk',
+        'example.com', 'a.example.net', 'localhost', 'company.local', 'company.internal',
+        'company.test', 'company.invalid', 'company.home.arpa', 'company.onion', 'a\u0000.acme.dev',
+    ])('rejects reserved or non-host input %s', (value) => {
+        expect(() => normalizeDomainHostname(value)).toThrow(HttpError);
+    });
+
+    it('fails closed unless the platform app domain is present and canonical', () => {
+        expect(validatePlatformAppDomain('app.neryth.com')).toBe('app.neryth.com');
+        for (const value of ['', ' App.Neryth.com ', 'https://app.neryth.com', '127.0.0.1']) {
+            expect(() => validatePlatformAppDomain(value)).toThrowError(expect.objectContaining({
+                statusCode: 503,
+                code: 'CUSTOM_DOMAIN_CONFIGURATION_INVALID',
+            }));
+        }
+    });
+});
+
+describe('admin domain mutation service', () => {
+    it('adds under the canonical lock order with a random challenge and secret-free final audit', async () => {
+        const harness = makeDb();
+        const service = createAdminDomainService({ db: harness.db });
+
+        const result = await service.addDomain(IDS.company, 'portal.acme.dev', 'app.neryth.com', context);
+
+        expect(result.domain).toEqual(expect.objectContaining({ id: IDS.domain, domain: 'portal.acme.dev', verified: false }));
+        expect(result.domain).not.toHaveProperty('dnsChallenge');
+        expect(result.instructions.txt).toEqual(expect.objectContaining({
+            type: 'TXT',
+            name: '_neryth-challenge.portal.acme.dev',
+        }));
+        expect(Buffer.byteLength(result.instructions.txt.value, 'utf8')).toBeGreaterThanOrEqual(32);
+        expect(result.instructions.cname.value).toBe('app.neryth.com');
+        expect(harness.events).toEqual([
+            'lock:actor', 'lock:session', 'lock:domain-key', 'lock:domain-row', 'lock:company',
+            'mutation:create', 'audit:DOMAIN_ADD:committed',
+        ]);
+        const audit = JSON.stringify(harness.state.audits);
+        expect(audit).toContain(IDS.domain);
+        expect(audit).not.toContain('portal.acme.dev');
+        expect(audit).not.toContain(result.instructions.txt.value);
+    });
+
+    it.each([
+        ['tenant table', [domain({ domain: 'Portal.Acme.Dev' })], []],
+        ['legacy company table', [], ['PORTAL.ACME.DEV']],
+    ])('rejects a case-insensitive %s duplicate under the advisory lock', async (_case, rows, legacy) => {
+        const harness = makeDb(rows as DomainRow[], legacy as string[]);
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+        await expect(service.addDomain(IDS.company, 'portal.acme.dev', 'app.neryth.com', context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+        expect(harness.state.audits).toEqual([]);
+    });
+
+    it('rolls back creation when the mandatory final audit fails', async () => {
+        const harness = makeDb();
+        harness.failAudit('DOMAIN_ADD');
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+        await expect(service.addDomain(IDS.company, 'portal.acme.dev', 'app.neryth.com', context)).rejects.toThrow('audit unavailable');
+        expect(harness.state.domains).toEqual([]);
+    });
+
+    it('revalidates stale actor securityVersion before mutation', async () => {
+        const harness = makeDb();
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+        await expect(service.addDomain(
+            IDS.company,
+            'portal.acme.dev',
+            'app.neryth.com',
+            { ...context, securityVersion: 6 },
+        )).rejects.toMatchObject({ statusCode: 403, code: 'ADMIN_MUTATION_ACTOR_FORBIDDEN' });
+        expect(harness.events).toEqual(['lock:actor']);
+    });
+
+    it('writes requested before DNS and verifies with exact TXT ownership proof', async () => {
+        const harness = makeDb([domain()]);
+        const resolveTxt = vi.fn(async () => {
+            harness.events.push('dns');
+            return [['challenge-with-at-least-thirty-', 'two-bytes-1234']];
+        });
+        const service = createAdminDomainService({ db: harness.db, resolveTxt });
+
+        const result = await service.verifyDomain(IDS.company, IDS.domain, context);
+
+        expect(resolveTxt).toHaveBeenCalledWith('_neryth-challenge.portal.acme.dev');
+        expect(result.verified).toBe(true);
+        expect(harness.state.domains[0].dnsChallenge).toBeNull();
+        expect(harness.events.indexOf('audit:DOMAIN_VERIFY:requested')).toBeLessThan(harness.events.indexOf('dns'));
+        expect(harness.events.filter((event) => event === 'audit:DOMAIN_VERIFY:verified')).toHaveLength(1);
+        expect(JSON.stringify(harness.state.audits)).not.toContain('challenge-with');
+        expect(JSON.stringify(harness.state.audits)).not.toContain('portal.acme.dev');
+    });
+
+    it.each([
+        ['mismatch', async () => [['wrong']], 400, 'CHALLENGE_MISMATCH'],
+        ['multiple records', async () => [['a'], ['b']], 400, 'DNS_RECORD_COUNT_INVALID'],
+        ['oversized segment', async () => [['x'.repeat(256)]], 400, 'DNS_RESPONSE_LIMIT_EXCEEDED'],
+        ['resolver failure', async () => { throw new Error('resolver raw secret'); }, 503, 'DNS_LOOKUP_FAILED'],
+    ] as const)('fails %s without raw DNS leakage and persists reviewed failure evidence', async (_case, resolver, status, reason) => {
+        const harness = makeDb([domain()]);
+        const service = createAdminDomainService({ db: harness.db, resolveTxt: resolver });
+        let failure: any;
+        try {
+            await service.verifyDomain(IDS.company, IDS.domain, context);
+        } catch (error) {
+            failure = error;
+        }
+        expect(failure).toMatchObject({ statusCode: status });
+        expect(JSON.stringify(failure)).not.toContain('resolver raw secret');
+        expect(harness.state.domains[0].verified).toBe(false);
+        expect(harness.state.audits.at(-1)?.result).toEqual({ status: 'failed', failureReason: reason });
+    });
+
+    it('bounds DNS time and ignores a late successful resolver result', async () => {
+        vi.useFakeTimers();
+        try {
+            const harness = makeDb([domain()]);
+            let release!: (records: string[][]) => void;
+            const resolver = vi.fn(() => new Promise<string[][]>((resolve) => { release = resolve; }));
+            const service = createAdminDomainService({ db: harness.db, resolveTxt: resolver, dnsTimeoutMs: 5_000 });
+            const outcome = service.verifyDomain(IDS.company, IDS.domain, context);
+            const rejection = expect(outcome).rejects.toMatchObject({
+                statusCode: 503,
+                code: 'CUSTOM_DOMAIN_DNS_UNAVAILABLE',
+            });
+            await vi.advanceTimersByTimeAsync(5_001);
+            await rejection;
+            release([['challenge-with-at-least-thirty-two-bytes-1234']]);
+            await Promise.resolve();
+            expect(harness.state.domains[0].verified).toBe(false);
+            expect(harness.state.audits.at(-1)?.result).toEqual({ status: 'failed', failureReason: 'DNS_TIMEOUT' });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not call DNS or leak existence for a foreign company/domain binding', async () => {
+        const harness = makeDb([domain()]);
+        const resolveTxt = vi.fn();
+        const service = createAdminDomainService({ db: harness.db, resolveTxt });
+        await expect(service.verifyDomain(IDS.foreignCompany, IDS.domain, context))
+            .rejects.toMatchObject({ statusCode: 404, code: 'CUSTOM_DOMAIN_NOT_FOUND' });
+        expect(resolveTxt).not.toHaveBeenCalled();
+        expect(harness.state.audits).toEqual([]);
+    });
+
+    it('fails a verification CAS race without a verified audit', async () => {
+        const harness = makeDb([domain()]);
+        harness.failCas();
+        const service = createAdminDomainService({
+            db: harness.db,
+            resolveTxt: async () => [['challenge-with-at-least-thirty-two-bytes-1234']],
+        });
+        await expect(service.verifyDomain(IDS.company, IDS.domain, context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_STATE_CHANGED' });
+        expect(harness.state.audits.filter((audit) => audit.result?.status === 'verified')).toEqual([]);
+    });
+
+    it('keeps an already verified record idempotent without DNS or mutation', async () => {
+        const harness = makeDb([domain({ verified: true, verifiedAt: new Date(), dnsChallenge: null })]);
+        const resolveTxt = vi.fn();
+        const service = createAdminDomainService({ db: harness.db, resolveTxt });
+        const result = await service.verifyDomain(IDS.company, IDS.domain, context);
+        expect(result.verified).toBe(true);
+        expect(resolveTxt).not.toHaveBeenCalled();
+        expect(harness.events).not.toContain('mutation:verify');
+        expect(harness.state.audits).toEqual([]);
+    });
+
+    it('protects primary/platform records and rolls back delete on audit failure', async () => {
+        const primaryHarness = makeDb([domain({ isPrimary: true })]);
+        const primaryService = createAdminDomainService({ db: primaryHarness.db });
+        await expect(primaryService.deleteDomain(IDS.company, IDS.domain, { ...context, method: 'DELETE' }))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_PROTECTED' });
+        expect(primaryHarness.state.domains).toHaveLength(1);
+
+        const auditHarness = makeDb([domain()]);
+        auditHarness.failAudit('DOMAIN_DELETE');
+        const deleteService = createAdminDomainService({ db: auditHarness.db });
+        await expect(deleteService.deleteDomain(IDS.company, IDS.domain, { ...context, method: 'DELETE' }))
+            .rejects.toThrow('audit unavailable');
+        expect(auditHarness.state.domains).toHaveLength(1);
+    });
+});
