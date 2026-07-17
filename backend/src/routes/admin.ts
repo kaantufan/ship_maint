@@ -469,8 +469,9 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
     body('adminEmail').optional().isString().bail().trim().toLowerCase().isLength({ max: 254 }).isEmail(),
     body('adminName').optional().isString().bail().trim().custom((value) => hasBoundedUtf8(value, 2, 200, 512)),
     body('adminPassword').optional().isString().bail().custom((value) => (
-        Buffer.byteLength(value, 'utf8') <= 256
+        Buffer.byteLength(value, 'utf8') <= 72
         && value.length >= 12
+        && value.length <= 128
         && /[a-z]/.test(value)
         && /[A-Z]/.test(value)
         && /\d/.test(value)
@@ -664,6 +665,8 @@ router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), req
                         const stableIds = await findTenantUserIds(tx, req.params.id);
                         if (!sameIds(candidates, stableIds)) throw new TenantMembershipChangedError();
                         await lockTenantCompany(tx, req.params.id);
+                        const companyLockedIds = await findTenantUserIds(tx, req.params.id);
+                        if (!sameIds(candidates, companyLockedIds)) throw new TenantMembershipChangedError();
                         const company = await tx.company.findUnique({ where: { id: req.params.id } });
                         if (!company) throw new HttpError(404, 'TENANT_NOT_FOUND', 'Tenant not found');
                         if (company.status === 'suspended' && !company.isActive) {
@@ -717,7 +720,10 @@ router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), req
                     }, { transactionOptions: { maxWait: 4000, timeout: 30000 } });
                     break;
                 } catch (error) {
-                    if (error instanceof TenantMembershipChangedError && attempt < 2) continue;
+                    if (error instanceof TenantMembershipChangedError) {
+                        if (attempt < 2) continue;
+                        throw new HttpError(409, 'TENANT_MEMBERSHIP_CONFLICT', 'Tenant membership changed concurrently');
+                    }
                     throw error;
                 }
             }
@@ -748,6 +754,8 @@ router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), re
                         const stableIds = await findTenantUserIds(tx, req.params.id);
                         if (!sameIds(candidates, stableIds)) throw new TenantMembershipChangedError();
                         await lockTenantCompany(tx, req.params.id);
+                        const companyLockedIds = await findTenantUserIds(tx, req.params.id);
+                        if (!sameIds(candidates, companyLockedIds)) throw new TenantMembershipChangedError();
                         const company = await tx.company.findUnique({ where: { id: req.params.id } });
                         if (!company) throw new HttpError(404, 'TENANT_NOT_FOUND', 'Tenant not found');
                         if (company.status === 'active' && company.isActive) {
@@ -804,7 +812,10 @@ router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), re
                     }, { transactionOptions: { maxWait: 4000, timeout: 30000 } });
                     break;
                 } catch (error) {
-                    if (error instanceof TenantMembershipChangedError && attempt < 2) continue;
+                    if (error instanceof TenantMembershipChangedError) {
+                        if (attempt < 2) continue;
+                        throw new HttpError(409, 'TENANT_MEMBERSHIP_CONFLICT', 'Tenant membership changed concurrently');
+                    }
                     throw error;
                 }
             }

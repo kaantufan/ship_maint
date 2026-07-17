@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AdminRole, Prisma } from '@prisma/client';
+import { validationResult } from 'express-validator';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 import { HttpError } from '../utils/errors';
 
@@ -98,6 +99,10 @@ const { mockAdminUserManagementService } = vi.hoisted(() => ({
     },
 }));
 
+const { mockBeginAuthorizationBarriers } = vi.hoisted(() => ({
+    mockBeginAuthorizationBarriers: vi.fn().mockResolvedValue(undefined),
+}));
+
 // ============================================
 // Module mocks
 // ============================================
@@ -136,7 +141,7 @@ vi.mock('../socket/socketServer', () => ({
 
 vi.mock('../services/authorizationBarrierService', () => ({
     runUsersAuthorizationMutation: async (db: any, _companyId: string, mutation: Function) => {
-        const result = await db.$transaction((tx: any) => mutation(tx, async () => undefined));
+        const result = await db.$transaction((tx: any) => mutation(tx, mockBeginAuthorizationBarriers));
         return result.value;
     },
 }));
@@ -322,6 +327,7 @@ describe('Admin Routes', () => {
             role: AdminRole.PLATFORM_ADMIN,
             isActive: false,
         });
+        mockBeginAuthorizationBarriers.mockResolvedValue(undefined);
         mockAdminUserManagementService.preflight.mockResolvedValue(undefined);
         mockPrisma.$transaction.mockImplementation(async (callback: Function) => callback(mockPrisma));
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
@@ -769,6 +775,59 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(400);
             expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['ASCII', `Aa1${'x'.repeat(69)}`],
+            ['multibyte', `Aa1${'😀'.repeat(17)}x`],
+        ])('accepts an exactly 72-byte %s tenant-admin password in the real validator stack', async (_case, adminPassword) => {
+            expect(Buffer.byteLength(adminPassword, 'utf8')).toBe(72);
+            const req = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'Password Boundary Tenant',
+                    subdomain: 'password-boundary',
+                    adminEmail: 'tenant-admin@example.test',
+                    adminName: 'Tenant Administrator',
+                    adminPassword,
+                },
+            });
+
+            await runMiddlewareChain(getHandlers('post', '/tenants').slice(0, -1), req, createMockRes());
+
+            expect(validationResult(req).isEmpty()).toBe(true);
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['ASCII 73 bytes', `Aa1${'x'.repeat(70)}`],
+            ['multibyte 73 bytes', `Aa1${'😀'.repeat(17)}xy`],
+            ['shared 72-byte prefix variant A', `Aa1${'x'.repeat(69)}A`],
+            ['shared 72-byte prefix variant B', `Aa1${'x'.repeat(69)}B`],
+        ])('rejects tenant-admin password boundary: %s before hash/DB/audit', async (_case, adminPassword) => {
+            expect(Buffer.byteLength(adminPassword, 'utf8')).toBe(73);
+            const req = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'Password Boundary Tenant',
+                    subdomain: 'password-boundary',
+                    adminEmail: 'tenant-admin@example.test',
+                    adminName: 'Tenant Administrator',
+                    adminPassword,
+                },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/tenants', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({ code: 'VALIDATION_ERROR', message: 'Request validation failed' });
+            expect(JSON.stringify(res.body)).not.toContain(adminPassword);
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
             expect(mockPrisma.$transaction).not.toHaveBeenCalled();
             expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
         });
@@ -1698,7 +1757,7 @@ describe('Admin Routes', () => {
             });
         });
 
-        it('retries a membership race only before barriers and then revokes all stable sessions', async () => {
+        it('retries a post-company-lock membership race before barriers and covers the new user', async () => {
             const user1 = '00000000-0000-4000-8000-000000000301';
             const user2 = '00000000-0000-4000-8000-000000000302';
             const current = {
@@ -1708,6 +1767,8 @@ describe('Admin Routes', () => {
             const next = { ...current, status: 'suspended', isActive: false };
             mockPrisma.user.findMany
                 .mockResolvedValueOnce([{ id: user1 }])
+                .mockResolvedValueOnce([{ id: user1 }])
+                .mockResolvedValueOnce([{ id: user1 }, { id: user2 }])
                 .mockResolvedValueOnce([{ id: user1 }, { id: user2 }])
                 .mockResolvedValueOnce([{ id: user1 }, { id: user2 }])
                 .mockResolvedValueOnce([{ id: user1 }, { id: user2 }])
@@ -1723,7 +1784,10 @@ describe('Admin Routes', () => {
             await getHandler('post', '/tenants/:id/suspend')(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(mockPrisma.user.findMany).toHaveBeenCalledTimes(5);
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+            expect(mockPrisma.user.findMany).toHaveBeenCalledTimes(7);
+            expect(mockBeginAuthorizationBarriers).toHaveBeenCalledOnce();
+            expect(mockBeginAuthorizationBarriers).toHaveBeenCalledWith([user1, user2]);
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({
                 where: { companyId: VALID_TENANT_ID, userId: { in: [user1, user2] }, revokedAt: null },
             }));
@@ -1732,6 +1796,40 @@ describe('Admin Routes', () => {
             }));
             expect(mockPrisma.company.updateMany.mock.invocationCallOrder.at(-1))
                 .toBeLessThan(mockPrisma.adminAuditLog.create.mock.invocationCallOrder.at(-1)!);
+        });
+
+        it('stops after three post-lock membership races without barrier, audit or mutation', async () => {
+            const ids = [
+                '00000000-0000-4000-8000-000000000301',
+                '00000000-0000-4000-8000-000000000302',
+                '00000000-0000-4000-8000-000000000303',
+                '00000000-0000-4000-8000-000000000304',
+            ];
+            mockPrisma.user.findMany
+                .mockResolvedValueOnce(ids.slice(0, 1).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 1).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 2).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 2).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 2).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 3).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 3).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.slice(0, 3).map((id) => ({ id })))
+                .mockResolvedValueOnce(ids.map((id) => ({ id })));
+            const req = buildAdminReq({ method: 'POST', params: { id: VALID_TENANT_ID }, body: {} });
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/suspend')(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'TENANT_MEMBERSHIP_CONFLICT',
+                message: 'Tenant membership changed concurrently',
+            });
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(3);
+            expect(mockBeginAuthorizationBarriers).not.toHaveBeenCalled();
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.company.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
         });
 
         it('keeps an already-suspended tenant idempotent without revision, session or audit writes', async () => {
@@ -1760,8 +1858,9 @@ describe('Admin Routes', () => {
     describe('POST /tenants/:id/activate', () => {
         const handler = getHandler('post', '/tenants/:id/activate');
 
-        it('should activate a suspended tenant', async () => {
+        it('retries a post-company-lock activation race and covers the new user', async () => {
             const userId = '00000000-0000-4000-8000-000000000301';
+            const newUserId = '00000000-0000-4000-8000-000000000302';
             const suspendedTenant = {
                 id: VALID_TENANT_ID,
                 name: 'Reactivated Corp',
@@ -1781,8 +1880,15 @@ describe('Admin Routes', () => {
             mockPrisma.user.findMany
                 .mockResolvedValueOnce([{ id: userId }])
                 .mockResolvedValueOnce([{ id: userId }])
-                .mockResolvedValueOnce([{ id: userId, updatedAt: new Date('2026-07-17T00:00:00.000Z') }]);
-            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+                .mockResolvedValueOnce([{ id: userId }, { id: newUserId }])
+                .mockResolvedValueOnce([{ id: userId }, { id: newUserId }])
+                .mockResolvedValueOnce([{ id: userId }, { id: newUserId }])
+                .mockResolvedValueOnce([{ id: userId }, { id: newUserId }])
+                .mockResolvedValueOnce([
+                    { id: userId, updatedAt: new Date('2026-07-17T00:00:00.000Z') },
+                    { id: newUserId, updatedAt: new Date('2026-07-17T00:00:00.000Z') },
+                ]);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 2 });
 
             const req = buildAdminReq({
                 method: 'POST',
@@ -1810,11 +1916,14 @@ describe('Admin Routes', () => {
                     data: expect.objectContaining({
                         action: 'TENANT_ACTIVATE'})})
             );
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+            expect(mockBeginAuthorizationBarriers).toHaveBeenCalledOnce();
+            expect(mockBeginAuthorizationBarriers).toHaveBeenCalledWith([userId, newUserId]);
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-                where: { companyId: VALID_TENANT_ID, userId: { in: [userId] }, revokedAt: null },
+                where: { companyId: VALID_TENANT_ID, userId: { in: [userId, newUserId] }, revokedAt: null },
             }));
             expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-                where: { companyId: VALID_TENANT_ID, userId: { in: [userId] }, isActive: true },
+                where: { companyId: VALID_TENANT_ID, userId: { in: [userId, newUserId] }, isActive: true },
             }));
         });
 
