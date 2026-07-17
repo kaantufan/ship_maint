@@ -44,7 +44,7 @@ production boundary.
 
 - [x] Task 1: fleet endpoints selected-facility scope — commits `87e0f1a` + `f852eb3`; focused 112/112, full backend 3049 passed, lint/typecheck/raw-SQL/upsert green; independent R2 spec/security and quality review APPROVED
 - [x] Task 2: facility-local Assets UI — commits `cf0b874` + `d3a57c5`; focused 22/22 and full frontend 2230/2230 passed, lint/build/i18n parity/leak green; independent R2 spec/security and quality review APPROVED
-- [ ] Task 3: typed/truthful email transport
+- [x] Task 3: typed/truthful email transport — commits `cd8a8a6` + `fdb401e` + `842f24d`; focused 393/393 and full backend 3119 active tests passed, lint/typecheck/raw-SQL/upsert/static production-Compose contract green; independent R3 spec/security and quality review APPROVED
 - [ ] Task 4: durable invitation lifecycle
 - [ ] Task 5: secure provider-event ingestion
 - [ ] Task 6: Access Management invitation truth UX
@@ -64,3 +64,12 @@ actions remain unauthorized and are not part of the local implementation phase.
 - Implementer report: `/tmp/neryth-v8-known-gaps-task-2-report.md`
 - Initial review: `/tmp/neryth-v8-known-gaps-task-2-review.md` (one Important shared-cache finding and two Minor test gaps)
 - Corrected review: `/tmp/neryth-v8-known-gaps-task-2-review-r2.md` (APPROVED; no remaining findings)
+
+### Task 3 review evidence
+
+- Initial implementer report: `/tmp/neryth-v8-known-gaps-task-3-report.md`
+- Initial review: `/tmp/neryth-v8-known-gaps-task-3-review.md` (four Important and two Minor findings)
+- First fix report: `/tmp/neryth-v8-known-gaps-task-3-fix-report.md`
+- R2 review: `/tmp/neryth-v8-known-gaps-task-3-review-r2.md` (one production-wiring Important and one invalid-recipient Minor finding)
+- Final fix report: `/tmp/neryth-v8-known-gaps-task-3-fix-r3-report.md`
+- Final review: `/tmp/neryth-v8-known-gaps-task-3-review-r3.md` (APPROVED; no remaining findings)
