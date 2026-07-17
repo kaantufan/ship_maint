@@ -405,6 +405,92 @@ test('ciphertext-looking objects outside exact target paths are rejected', () =>
   assertFailed(run({ scenario }), /unexpected ciphertext target/i);
 });
 
+test('an explicit legacy root set is retained without weakening other path checks', () => {
+  const scenario = baseScenario();
+  const legacySetId = '20260717_101949';
+  scenario.pagesBefore[0].files.push(
+    file(`db_${legacySetId}.dump.gpg`, '4_zbucket_legacy_root_db_001'),
+    file(`uploads_${legacySetId}.tar.gz.gpg`, '4_zbucket_legacy_root_uploads_001'),
+  );
+  const outcome = run({
+    scenario,
+    args: ['--expected-count', '4', '--legacy-root-set', legacySetId],
+  });
+  assert.equal(outcome.result.status, 0, outcome.result.stderr);
+  const evidence = JSON.parse(outcome.result.stdout);
+  assert.deepEqual(evidence.legacyRootSetIds, [legacySetId]);
+  assert.deepEqual(evidence.targetPaths, [
+    'db/db_20260716_030000.dump.gpg',
+    'uploads/uploads_20260716_030000.tar.gz.gpg',
+    `db_${legacySetId}.dump.gpg`,
+    `uploads_${legacySetId}.tar.gz.gpg`,
+  ]);
+});
+
+test('apply verifies an already default-retained legacy root pair with the strict-path updates', () => {
+  const scenario = baseScenario();
+  const legacySetId = '20260717_101949';
+  const retainedUntil = Date.now() + (91 * 24 * 60 * 60 * 1000);
+  const retained = {
+    fileRetention: {
+      isClientAuthorizedToRead: true,
+      value: { mode: 'governance', retainUntilTimestamp: retainedUntil },
+    },
+  };
+  scenario.pagesBefore[0].files.push(
+    file(`db_${legacySetId}.dump.gpg`, '4_zbucket_legacy_root_db_005', retained),
+    file(`uploads_${legacySetId}.tar.gz.gpg`, '4_zbucket_legacy_root_uploads_005', retained),
+  );
+  const outcome = run({
+    scenario,
+    args: ['--expected-count', '4', '--legacy-root-set', legacySetId, '--apply'],
+    env: { B2_RETENTION_CUTOVER_APPROVED: 'true' },
+  });
+  assert.equal(outcome.result.status, 0, outcome.result.stderr);
+  const evidence = JSON.parse(outcome.result.stdout);
+  assert.equal(evidence.verifiedCount, 4);
+  assert.equal(evidence.skippedCount, 2);
+  assert.equal(outcome.state.updateCalls, 2);
+});
+
+test('legacy root ciphertext still fails closed without the exact set allow-list', () => {
+  const scenario = baseScenario();
+  scenario.pagesBefore[0].files.push(
+    file('db_20260717_101949.dump.gpg', '4_zbucket_legacy_root_db_002'),
+    file('uploads_20260717_101949.tar.gz.gpg', '4_zbucket_legacy_root_uploads_002'),
+  );
+  assertFailed(run({ scenario, args: ['--expected-count', '4'] }), /unexpected ciphertext target/i);
+});
+
+test('legacy root allow-list rejects malformed and duplicate set IDs before provider access', () => {
+  for (const args of [
+    ['--legacy-root-set', '../20260717_101949'],
+    ['--legacy-root-set', '20260717_101949', '--legacy-root-set', '20260717_101949'],
+  ]) {
+    const outcome = run({ args });
+    assertFailed(outcome, /legacy-root-set/i);
+    assert.equal(outcome.calls.length, 0);
+  }
+});
+
+test('an allow-listed legacy root set must still be a complete DB and uploads pair', () => {
+  const scenario = baseScenario();
+  const firstLegacySetId = '20260717_101949';
+  const secondLegacySetId = '20260717_102000';
+  scenario.pagesBefore[0].files.push(
+    file(`db_${firstLegacySetId}.dump.gpg`, '4_zbucket_legacy_root_db_003'),
+    file(`db_${secondLegacySetId}.dump.gpg`, '4_zbucket_legacy_root_db_004'),
+  );
+  assertFailed(run({
+    scenario,
+    args: [
+      '--expected-count', '4',
+      '--legacy-root-set', firstLegacySetId,
+      '--legacy-root-set', secondLegacySetId,
+    ],
+  }), /incomplete DB\/uploads pairs/i);
+});
+
 test('--apply without the separate approval environment gate is rejected before API calls', () => {
   const outcome = run({ args: ['--apply'] });
   assertFailed(outcome, /approval is missing/i);

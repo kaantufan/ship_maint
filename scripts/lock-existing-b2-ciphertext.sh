@@ -17,6 +17,7 @@ REQUIRED_CAPABILITIES_JSON='["listBuckets","listFiles","readBucketRetentions","r
 APPLY=false
 BUCKET_NAME="${B2_BUCKET:-}"
 EXPECTED_COUNT="${B2_RETENTION_EXPECTED_COUNT:-}"
+LEGACY_ROOT_SET_IDS_DELIMITED=""
 EVIDENCE_PATH=""
 EVIDENCE_PARENT=""
 EVIDENCE_STAGING_PATH=""
@@ -31,10 +32,14 @@ FAILURE_EVIDENCE_EMITTED=false
 
 usage() {
     cat <<'USAGE'
-Usage: lock-existing-b2-ciphertext.sh [--apply] --expected-count COUNT [--bucket NAME] [--evidence PATH]
+Usage: lock-existing-b2-ciphertext.sh [--apply] --expected-count COUNT [--legacy-root-set SET_ID] [--bucket NAME] [--evidence PATH]
 
 Default behavior is a read-only inventory. Applying governance retention also
 requires B2_RETENTION_CUTOVER_APPROVED=true.
+
+--legacy-root-set may be repeated to include one exact historical DB/uploads
+pair that was uploaded at the bucket root. Every other root ciphertext path is
+still rejected.
 
 Credentials (choose exactly one source):
   B2_RETENTION_APPLICATION_KEY_ID + B2_RETENTION_APPLICATION_KEY
@@ -178,6 +183,15 @@ while [ "$#" -gt 0 ]; do
             BUCKET_NAME="$2"
             shift 2
             ;;
+        --legacy-root-set)
+            [ "$#" -ge 2 ] || fail '--legacy-root-set requires a value.'
+            [[ "$2" =~ ^(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}$ ]] ||
+                fail '--legacy-root-set requires one exact backup set ID.'
+            [[ "$LEGACY_ROOT_SET_IDS_DELIMITED" != *"|${2}|"* ]] ||
+                fail '--legacy-root-set may not repeat the same set ID.'
+            LEGACY_ROOT_SET_IDS_DELIMITED="${LEGACY_ROOT_SET_IDS_DELIMITED}|${2}|"
+            shift 2
+            ;;
         --evidence)
             [ "$#" -ge 2 ] || fail '--evidence requires a value.'
             EVIDENCE_PATH="$2"
@@ -228,10 +242,17 @@ TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/neryth-b2-retention.XXXXXX")"
 chmod 700 "$TEMP_DIR"
 for temp_file in \
     netrc auth.json authorization.headers request.json response.json \
-    bucket.json inventory-before.jsonl inventory-after.jsonl targets.json evidence.json; do
+    bucket.json inventory-before.jsonl inventory-after.jsonl targets.json evidence.json legacy-root-sets.json; do
     : > "${TEMP_DIR}/${temp_file}"
     chmod 600 "${TEMP_DIR}/${temp_file}"
 done
+
+if [ -n "$LEGACY_ROOT_SET_IDS_DELIMITED" ]; then
+    printf '%s' "$LEGACY_ROOT_SET_IDS_DELIMITED" |
+        jq -Rsc 'split("|") | map(select(length > 0))' > "${TEMP_DIR}/legacy-root-sets.json"
+else
+    printf '[]\n' > "${TEMP_DIR}/legacy-root-sets.json"
+fi
 
 printf 'machine api.backblazeb2.com\nlogin %s\npassword %s\n' \
     "$B2_RETENTION_APPLICATION_KEY_ID" "$B2_RETENTION_APPLICATION_KEY" > "${TEMP_DIR}/netrc"
@@ -387,10 +408,15 @@ validate_and_select_targets() {
       )
     ' "$inventory" >/dev/null || fail 'Inventory contains a malformed, unauthorized, or unsupported file version.'
 
-    jq -s -e '
+    jq -s -e --slurpfile legacyRootSets "${TEMP_DIR}/legacy-root-sets.json" '
+      def is_legacy_root_target($name; $sets):
+        any($sets[]; . as $set
+          | $name == ("db_" + $set + ".dump.gpg")
+            or $name == ("uploads_" + $set + ".tar.gz.gpg"));
       all(.[];
         (.fileName | endswith(".gpg") | not)
-        or (.fileName | test("^(db/db_(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}\\.dump\\.gpg|uploads/uploads_(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}\\.tar\\.gz\\.gpg)$")))
+        or (.fileName | test("^(db/db_(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}\\.dump\\.gpg|uploads/uploads_(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}\\.tar\\.gz\\.gpg)$"))
+        or is_legacy_root_target(.fileName; $legacyRootSets[0]))
     ' "$inventory" >/dev/null || fail 'Inventory contains an unexpected ciphertext target path.'
 
     jq -s --argjson requested "$RETAIN_UNTIL_MS" '
@@ -399,10 +425,16 @@ validate_and_select_targets() {
         | . as $file
         | if (.fileName | startswith("db/")) then
             (.fileName | capture("^db/db_(?<setId>(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6})\\.dump\\.gpg$")
-              | {setId, kind: "db"})
-          else
+              | {setId, kind: "db", legacyRoot: false})
+          elif (.fileName | startswith("uploads/")) then
             (.fileName | capture("^uploads/uploads_(?<setId>(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6})\\.tar\\.gz\\.gpg$")
-              | {setId, kind: "uploads"})
+              | {setId, kind: "uploads", legacyRoot: false})
+          elif (.fileName | startswith("db_")) then
+            (.fileName | capture("^db_(?<setId>(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6})\\.dump\\.gpg$")
+              | {setId, kind: "db", legacyRoot: true})
+          else
+            (.fileName | capture("^uploads_(?<setId>(scheduled_|predeploy_)?[0-9]{8}_[0-9]{6})\\.tar\\.gz\\.gpg$")
+              | {setId, kind: "uploads", legacyRoot: true})
           end
         | . + {
             fileName: $file.fileName,
@@ -467,7 +499,8 @@ emit_failure_evidence() {
         --argjson skippedCount "$SKIPPED_COUNT" \
         --argjson mutationApplied "$mutation_applied" \
         --argjson mutationMayHaveOccurred "$mutation_may_have_occurred" \
-        --slurpfile targets "${TEMP_DIR}/targets.json" '
+        --slurpfile targets "${TEMP_DIR}/targets.json" \
+        --slurpfile legacyRootSetIds "${TEMP_DIR}/legacy-root-sets.json" '
       {
         version: 1,
         operation: "existing_b2_ciphertext_retention_cutover",
@@ -486,6 +519,7 @@ emit_failure_evidence() {
         mutationSucceededCount: $mutationSucceededCount,
         skippedCount: $skippedCount,
         applyRequested: true,
+        legacyRootSetIds: $legacyRootSetIds[0],
         mutationApplied: $mutationApplied,
         mutationMayHaveOccurred: $mutationMayHaveOccurred,
         targetPaths: ($targets[0] | map(.fileName))
@@ -577,7 +611,8 @@ jq -n \
     --argjson skippedCount "$SKIPPED_COUNT" \
     --argjson applyRequested "$APPLY_REQUESTED_JSON" \
     --argjson mutationApplied "$MUTATION_JSON" \
-    --slurpfile targets "${TEMP_DIR}/targets.json" '
+    --slurpfile targets "${TEMP_DIR}/targets.json" \
+    --slurpfile legacyRootSetIds "${TEMP_DIR}/legacy-root-sets.json" '
   {
     version: 1,
     operation: "existing_b2_ciphertext_retention_cutover",
@@ -595,6 +630,7 @@ jq -n \
     mutationSucceededCount: $mutationSucceededCount,
     skippedCount: $skippedCount,
     applyRequested: $applyRequested,
+    legacyRootSetIds: $legacyRootSetIds[0],
     mutationApplied: $mutationApplied,
     targetPaths: ($targets[0] | map(.fileName))
   }

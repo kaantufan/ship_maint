@@ -1,6 +1,7 @@
 # Backblaze Immutable Cutover Approval Packet
 
-Status: prepared from read-only evidence; no provider mutation has occurred.
+Status: Stage A bucket policy is active; credential rotation and per-version
+retention cutover remain pending.
 
 Provider contract references:
 
@@ -14,13 +15,19 @@ Provider contract references:
 - Bucket: `neryth-prod-backups` (`f052f4bffd95b6b991de0116`).
 - Access: `allPrivate`; CORS rule count `0`.
 - Default encryption: SSE-B2 / AES256.
-- Object Lock: disabled in the authenticated Backblaze console.
-- Lifecycle: no rules; console reports `Keep all versions`.
+- Object Lock: enabled with default Governance retention of 90 days.
+- Lifecycle: exact `db/`, `uploads/`, and `manifests/` rules hide current
+  versions after 90 days and delete hidden versions after 30 more days.
 - Production rclone remote: `type=s3`, provider `Other`; immutable-policy verifier rejects it.
 - Current credential is bucket-restricted but overprivileged. It includes file deletion, sharing, bucket writes, encryption writes, lifecycle writes, logging/notification/replication writes, and other capabilities outside backup runtime needs.
-- A one-byte object read probe currently returns HTTP 403 through the S3-compatible endpoint; the provider cap/alert state must be cleared before migration or restore can begin.
-- Native API version inventory: 124 upload versions, zero hide markers/unfinished versions, zero duplicate object names, and no next page. All 124 objects report SSE-B2.
-- Current remote classes: 38 complete encrypted DB/uploads pairs, 24 additional plaintext DB/uploads pairs, zero signed manifests, zero manifest signatures.
+- Provider download cap remains 1 GB/day. A new encrypted pre-deploy pair was
+  uploaded successfully, but restore verification is still pending.
+- Native API version inventory after that pre-deploy backup: 126 upload
+  versions, zero hide markers, and no next page.
+- Current remote classes: 38 complete encrypted DB/uploads pairs in the strict
+  namespaces, one exact encrypted legacy-root pair (`20260717_101949`), 24
+  additional plaintext DB/uploads pairs, zero signed manifests, and zero
+  manifest signatures.
 - Current server-local inventory: 5 plaintext pairs, 2 encrypted pairs, 1 signed manifest/signature pair.
 - Scheduled execution uses the reconciled user crontab (`0 3 * * * /home/kaan/neryth/scripts/backup.sh`), not a systemd timer.
 
@@ -37,9 +44,12 @@ Approval authorizes these exact external changes:
    `listBuckets,listFiles,readFiles,writeFiles,readBucketRetentions,readBucketEncryption`.
 5. Create a temporary bucket-scoped retention-migration key with only:
    `listBuckets,listFiles,readFileRetentions,writeFileRetentions,readBucketRetentions`.
-6. Apply 90-day Governance retention to every exact current version ID for the
-   76 pre-existing `.gpg` objects and read every setting back. Plaintext versions
-   are deliberately excluded so the later approved cleanup remains possible.
+6. Apply 90-day Governance retention to every exact current version ID for all
+   78 `.gpg` objects and read every setting back: 76 pre-existing strict-path
+   objects plus the exact legacy-root pair `20260717_101949`. The cutover must
+   invoke the explicit `--legacy-root-set 20260717_101949` gate; all other
+   ciphertext outside strict paths remains fail-closed. Plaintext versions are
+   deliberately excluded so the later approved cleanup remains possible.
 7. Revoke the temporary retention-migration key immediately after complete
    per-version evidence is recorded.
 8. Configure production rclone as native `type=b2` with explicit `hard_delete=false`.
@@ -49,7 +59,13 @@ Stage A does **not** authorize plaintext deletion or old-key revocation. The new
 
 ## Stage B — destructive cleanup
 
-Stage B may run only after all 38 retained set IDs have complete encrypted pairs and exact signed manifests, every one of the 24 plaintext set IDs is byte/hash-equivalent to its controlled-host-decrypted ciphertext pair after `pg_restore --list` and uploads-archive validation, at least one GPG-only historical set also passes a controlled-host restore check, and new-key backup/restore is green.
+Stage B may run only after all 38 strict-path retained set IDs have complete
+encrypted pairs and exact signed manifests, the legacy-root set is separately
+bound to signed provenance, every one of the 24 plaintext set IDs is
+byte/hash-equivalent to its controlled-host-decrypted ciphertext pair after
+`pg_restore --list` and uploads-archive validation, at least one GPG-only
+historical set also passes a controlled-host restore check, and new-key
+backup/restore is green.
 
 Approval authorizes:
 
@@ -63,7 +79,8 @@ The destructive command must stop on any inventory mismatch, unsigned set, resto
 
 - Native rclone configuration and the new runtime credential can be rolled back before old-key revocation.
 - Lifecycle rules can be changed prospectively, but versions already expired/deleted by lifecycle cannot be recovered.
-- Object Lock cannot be disabled once enabled on this bucket.
-- Default bucket retention protects only later uploads/copies; the 76 existing
-  ciphertext versions are immutable only after the explicit per-version update succeeds.
+- Object Lock cannot be disabled on this bucket.
+- Default bucket retention protected the later legacy-root pre-deploy pair;
+  the 76 earlier ciphertext versions are immutable only after the explicit
+  per-version update succeeds.
 - Governance-retained objects cannot be deleted before expiry without a separately privileged bypass capability; the runtime key intentionally does not have it.
