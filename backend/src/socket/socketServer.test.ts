@@ -74,6 +74,7 @@ import {
     getTotalConnectedSockets,
     initSocketServer,
 } from './socketServer';
+import { Server as MockSocketIOServer } from 'socket.io';
 
 const remoteRevocationHandler = socketMocks.registerRemoteRevocation.mock.calls[0][0];
 
@@ -338,6 +339,40 @@ describe('disconnectPersonnelSockets', () => {
         }));
         expect(socketMocks.preverifySocketToken).not.toHaveBeenCalled();
         expect(socketMocks.verifySocketToken).not.toHaveBeenCalled();
+    });
+
+    it('binds Socket.IO to the canonical /ws transport path', () => {
+        expect(MockSocketIOServer).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ path: '/ws' }),
+        );
+    });
+
+    it('rejects inaccessible and missing work-order rooms without joining or distinguishing them', async () => {
+        const user = authData('room-user');
+        const socket = createSocket('room-socket');
+        await authenticateAndConnect(socket, user);
+        socketMocks.canAccessWorkOrderRoom.mockResolvedValue(false);
+        socket.emit.mockClear();
+
+        const joinRoom = socket.handlers.get('join:workorder')!;
+        const inaccessibleId = '11111111-1111-4111-8111-111111111111';
+        const missingId = '22222222-2222-4222-8222-222222222222';
+
+        await joinRoom(inaccessibleId);
+        const inaccessibleError = socket.emit.mock.calls.at(-1);
+        socket.emit.mockClear();
+        await joinRoom(missingId);
+        const missingError = socket.emit.mock.calls.at(-1);
+
+        expect(socketMocks.canAccessWorkOrderRoom).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            companyId: 'company-1',
+            userId: 'room-user',
+        }), inaccessibleId);
+        expect(socketMocks.canAccessWorkOrderRoom).toHaveBeenNthCalledWith(2, expect.any(Object), missingId);
+        expect(socket.join).not.toHaveBeenCalled();
+        expect(inaccessibleError).toEqual(['error', { code: 'FORBIDDEN', message: 'Cannot access this work order' }]);
+        expect(missingError).toEqual(inaccessibleError);
     });
 
     it('authenticates a browser handshake from the access_token cookie', async () => {
