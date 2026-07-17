@@ -236,7 +236,6 @@ const USER_ACCESS_SELECT = {
         orderBy: { createdAt: 'desc' },
         take: 1,
         select: {
-            invitationId: true,
             status: true,
             deliveryStatus: true,
             invitationExpiresAt: true,
@@ -318,10 +317,6 @@ function buildCapabilities(
         : null;
     const hasCurrentInvitation = typeof user.emailVerificationInvitationId === 'string'
         && user.emailVerificationInvitationId.length > 0;
-    const currentInvitation = hasCurrentInvitation
-        && latestInvitation?.invitationId === user.emailVerificationInvitationId
-        ? latestInvitation
-        : null;
 
     if (isSelf) {
         deny('CHANGE_ROLE', 'SELF_ACCOUNT_CHANGE_FORBIDDEN');
@@ -385,7 +380,7 @@ function buildCapabilities(
         deny('CHANGE_ROLE', 'LAST_ACTIVE_ADMIN_REQUIRED');
     }
 
-    if (currentInvitation?.deliveryStatus === NotificationDeliveryStatus.COMPLAINED) {
+    if (latestInvitation?.deliveryStatus === NotificationDeliveryStatus.COMPLAINED) {
         suppress('APPROVE');
         suppress('RESEND_CONFIRMATION');
         deny('APPROVE', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');

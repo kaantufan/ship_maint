@@ -202,7 +202,6 @@ describe('tenant access invitation lifecycle', () => {
           companyId: 'company-1',
           recipientId: 'user-1',
           eventType: 'TENANT_ACCESS_INVITATION',
-          invitationId: 'invitation-complained',
           channel: 'EMAIL',
           deliveryStatus: 'COMPLAINED',
         },
@@ -213,6 +212,81 @@ describe('tenant access invitation lifecycle', () => {
       expect(complainedDb.notificationOutbox.updateMany).not.toHaveBeenCalled();
     },
   );
+
+  it('rejects prior complaint history even after the current invitation id was cleared', async () => {
+    const complainedDb = tx({
+      notificationOutbox: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'outbox-prior-complaint' }),
+        create: vi.fn(),
+        updateMany: vi.fn(),
+      },
+    });
+
+    await expect(queueInvitationIntent(complainedDb, {
+      companyId: 'company-1',
+      user: user({ emailVerificationInvitationId: null }),
+      now: NOW,
+      mutation: {},
+      enforceCooldown: false,
+      reason: 'APPROVE',
+    })).rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+    expect(complainedDb.notificationOutbox.findFirst).toHaveBeenCalledWith({
+      where: {
+        companyId: 'company-1',
+        recipientId: 'user-1',
+        eventType: 'TENANT_ACCESS_INVITATION',
+        channel: 'EMAIL',
+        deliveryStatus: 'COMPLAINED',
+      },
+      select: { id: true },
+    });
+    expect(complainedDb.user.updateMany).not.toHaveBeenCalled();
+    expect(complainedDb.notificationOutbox.create).not.toHaveBeenCalled();
+    expect(complainedDb.notificationOutbox.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another tenant', 'company-2', 'user-1'],
+    ['another recipient', 'company-1', 'user-2'],
+  ])('does not apply complaint history from %s to a clean CREATE recipient', async (_label, complaintCompanyId, complaintRecipientId) => {
+    const findFirst = vi.fn().mockImplementation(async ({ where }) => {
+      if (where.deliveryStatus === 'COMPLAINED') {
+        return where.companyId === complaintCompanyId && where.recipientId === complaintRecipientId
+          ? { id: 'foreign-complaint' }
+          : null;
+      }
+      return null;
+    });
+    const cleanDb = tx({
+      notificationOutbox: {
+        findFirst,
+        create: vi.fn().mockImplementation(async ({ data }) => ({ id: 'outbox-clean', ...data })),
+        updateMany: vi.fn(),
+      },
+    });
+
+    await expect(queueInvitationIntent(cleanDb, {
+      companyId: 'company-1',
+      user: user({ emailVerificationInvitationId: null }),
+      now: NOW,
+      mutation: {},
+      enforceCooldown: false,
+      reason: 'CREATE',
+    })).resolves.toMatchObject({ outboxId: expect.any(String) });
+    expect(cleanDb.notificationOutbox.create).toHaveBeenCalledOnce();
+
+    expect(findFirst).toHaveBeenNthCalledWith(1, {
+      where: {
+        companyId: 'company-1',
+        recipientId: 'user-1',
+        eventType: 'TENANT_ACCESS_INVITATION',
+        channel: 'EMAIL',
+        deliveryStatus: 'COMPLAINED',
+      },
+      select: { id: true },
+    });
+  });
 
   it('processes from current tenant user state once and finalizes SMTP acceptance with its lease', async () => {
     const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
