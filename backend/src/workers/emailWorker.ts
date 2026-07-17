@@ -12,6 +12,7 @@ import {
 } from '../templates/emailTemplates';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
+import { safeEmailDomain, safeEmailErrorMetadata } from '../utils/emailSafety';
 
 const WORKER_CONFIG = {
     concurrency: getWorkerConcurrency('email'),
@@ -58,8 +59,7 @@ interface EmailWorkerResult extends EmailSubmissionResult {
 }
 
 function recipientDomain(email: string): string | undefined {
-    const separator = email.lastIndexOf('@');
-    return separator >= 0 ? email.slice(separator + 1).toLowerCase() : undefined;
+    return safeEmailDomain(email);
 }
 
 function checkDomainRateLimit(email: string): boolean {
@@ -86,8 +86,12 @@ function renderEmailTemplate(
     const normalizedData: Record<string, unknown> = { ...templateData };
     if (templateName === 'verification') {
         normalizedData.userName = templateData.userName ?? templateData.name;
-        normalizedData.code = templateData.code ?? templateData.token;
         normalizedData.expiresIn = templateData.expiresIn ?? '24 hours';
+        if (typeof templateData.token === 'string' && templateData.token.length > 0) {
+            normalizedData.verificationUrl = `${APP_URL}/verify-email?token=${encodeURIComponent(templateData.token)}`;
+            delete normalizedData.token;
+            delete normalizedData.code;
+        }
     } else if (templateName === 'welcome') {
         normalizedData.userName = templateData.userName ?? templateData.name;
         normalizedData.companyName = templateData.companyName ?? APP_NAME;
@@ -183,19 +187,19 @@ async function processEmailJob(job: Job<EmailJobData>): Promise<EmailWorkerResul
         };
     } catch (error) {
         if (isSubmissionError(error)) {
+            const safeError = safeEmailErrorMetadata(error);
             logger.error('Email transport submission failed', {
                 jobId: job.id,
                 templateName,
                 notificationId: metadata?.notificationId,
                 companyId: metadata?.companyId,
                 recipientDomain: domain,
-                code: error.code,
+                ...safeError,
                 state: error.state,
                 retryable: error.retryable,
                 attemptCount: error.attemptCount,
                 acceptedRecipientCount: error.acceptedRecipientCount,
                 rejectedRecipientCount: error.rejectedRecipientCount,
-                providerCode: error.providerCode,
                 providerResponseCode: error.providerResponseCode,
             });
             if (!error.retryable) {
@@ -208,7 +212,7 @@ async function processEmailJob(job: Job<EmailJobData>): Promise<EmailWorkerResul
                 notificationId: metadata?.notificationId,
                 companyId: metadata?.companyId,
                 recipientDomain: domain,
-                errorType: error instanceof Error ? error.name : typeof error,
+                ...safeEmailErrorMetadata(error),
             });
         }
         throw error;
@@ -243,11 +247,11 @@ export function createEmailWorker(): Worker<EmailJobData> {
             templateName: job?.data.templateName,
             notificationId: job?.data.metadata?.notificationId,
             attemptsMade: job?.attemptsMade,
-            errorType: error.name,
+            ...safeEmailErrorMetadata(error),
         });
     });
     worker.on('error', (error) => {
-        logger.error('Email worker runtime error', { errorType: error.name });
+        logger.error('Email worker runtime error', safeEmailErrorMetadata(error));
     });
     worker.on('stalled', (jobId) => {
         logger.warn('Email worker job stalled', { jobId });

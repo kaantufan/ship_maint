@@ -1636,7 +1636,7 @@ describe('POST /:id/reset-password - reset password', () => {
         expect(res.statusCode).toBe(200);
         expect(res.body.success).toBe(true);
         expect(res.body.data).toBeUndefined();
-        expect(res.body.message).toContain('one-time password reset link');
+        expect(res.body.message).toBe('Password reset email submission initiated. Delivery is not guaranteed.');
     });
 
     it('returns the standard not-found contract', async () => {

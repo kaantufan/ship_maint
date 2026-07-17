@@ -132,22 +132,34 @@ function renderWelcome(data: Record<string, any>): EmailTemplateResult {
 }
 
 function renderEmailVerification(data: Record<string, any>): EmailTemplateResult {
-  const { userName, code, expiresIn } = data;
+  const { userName, code, expiresIn, verificationUrl } = data;
   const subject = 'Verify your email address';
-  const body = `
-    ${heading('Email Verification')}
-    ${paragraph(`Hi ${escapeHtml(userName)},`)}
-    ${paragraph('Use the verification code below to confirm your email address:')}
-    <div style="text-align:center;margin:24px 0;">
-      <span style="display:inline-block;background-color:#f3f4f6;border:2px dashed #d1d5db;border-radius:8px;padding:16px 32px;font-size:32px;font-weight:bold;letter-spacing:6px;color:#111827;">${escapeHtml(String(code))}</span>
-    </div>
-    ${paragraph(`This code expires in <strong>${escapeHtml(String(expiresIn))}</strong>.`)}
-    ${paragraph('If you did not request this, you can safely ignore this email.')}
-  `;
+  const usesLink = typeof verificationUrl === 'string' && verificationUrl.length > 0;
+  const body = usesLink
+    ? `
+      ${heading('Email Verification')}
+      ${paragraph(`Hi ${escapeHtml(userName)},`)}
+      ${paragraph('Use the secure link below to confirm your email address:')}
+      ${actionButton(verificationUrl, 'Verify Email Address')}
+      ${paragraph(`This link expires in <strong>${escapeHtml(String(expiresIn))}</strong>.`)}
+      ${paragraph('If you did not request this, you can safely ignore this email.')}
+    `
+    : `
+      ${heading('Email Verification')}
+      ${paragraph(`Hi ${escapeHtml(userName)},`)}
+      ${paragraph('Use the verification code below to confirm your email address:')}
+      <div style="text-align:center;margin:24px 0;">
+        <span style="display:inline-block;background-color:#f3f4f6;border:2px dashed #d1d5db;border-radius:8px;padding:16px 32px;font-size:32px;font-weight:bold;letter-spacing:6px;color:#111827;">${escapeHtml(String(code))}</span>
+      </div>
+      ${paragraph(`This code expires in <strong>${escapeHtml(String(expiresIn))}</strong>.`)}
+      ${paragraph('If you did not request this, you can safely ignore this email.')}
+    `;
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Hi ${userName}, your verification code is: ${code}. It expires in ${expiresIn}.`,
+    text: usesLink
+      ? `Hi ${userName}, verify your email address: ${verificationUrl}. This link expires in ${expiresIn}.`
+      : `Hi ${userName}, your verification code is: ${code}. It expires in ${expiresIn}.`,
   };
 }
 

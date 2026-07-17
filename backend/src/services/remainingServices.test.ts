@@ -71,7 +71,6 @@ vi.mock('../config/email', () => ({
     sendMail: mockSendMail,
     emailFrom: 'Test <noreply@test.io>',
     isDevMode: true,
-    transporter: {},
 }));
 
 vi.mock('fs', async (importOriginal) => {

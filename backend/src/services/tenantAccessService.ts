@@ -25,6 +25,7 @@ import { generateUsername } from '../utils/usernameGenerator';
 import { sendPasswordResetEmail, sendVerificationEmail } from './emailService';
 import logger from '../config/logger';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
+import { safeEmailErrorMetadata } from '../utils/emailSafety';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
 export const TENANT_ASSIGNABLE_ROLES = [
@@ -680,7 +681,11 @@ export async function changeTenantAccessState(
     disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
     if (approvalToken && approvalEmail) {
         sendVerificationEmail(approvalEmail, approvalToken, approvalName).catch((error) => {
-            logger.error('Failed to send tenant access activation email', { userId: targetId, error });
+            logger.error('Tenant access activation email submission failed', {
+                userId: targetId,
+                companyId: actor.companyId,
+                ...safeEmailErrorMetadata(error),
+            });
         });
     }
     return getTenantAccessUser(db, actor, targetId);
@@ -801,7 +806,11 @@ export async function resetTenantAccessPassword(
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'password-reset-required');
     sendPasswordResetEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Failed to send tenant password reset email', { userId: targetId, error });
+        logger.error('Tenant password reset email submission failed', {
+            userId: targetId,
+            companyId: actor.companyId,
+            ...safeEmailErrorMetadata(error),
+        });
     });
     return getTenantAccessUser(db, actor, targetId);
 }
@@ -837,14 +846,18 @@ export async function resendTenantAccessConfirmation(
             currentActor,
             LogAction.UPDATE,
             target.id,
-            'Tenant confirmation email resent',
+            'Tenant confirmation email submission initiated',
             { expiresAt },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'verification-restarted');
     sendVerificationEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Failed to send tenant confirmation email', { userId: targetId, error });
+        logger.error('Tenant confirmation email submission failed', {
+            userId: targetId,
+            companyId: actor.companyId,
+            ...safeEmailErrorMetadata(error),
+        });
     });
     return getTenantAccessUser(db, actor, targetId);
 }
@@ -956,7 +969,11 @@ export async function createTenantAccess(
     });
 
     sendVerificationEmail(email, verificationToken, input.name.trim()).catch((error) => {
-        logger.error('Failed to send tenant access verification email', { userId: targetId, error });
+        logger.error('Tenant access verification email submission failed', {
+            userId: targetId,
+            companyId: actor.companyId,
+            ...safeEmailErrorMetadata(error),
+        });
     });
     return getTenantAccessUser(db, actor, targetId);
 }

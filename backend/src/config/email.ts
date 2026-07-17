@@ -1,15 +1,40 @@
 import nodemailer from 'nodemailer';
 import logger from './logger';
+import {
+    parseSingleMailbox,
+    safeEmailDomain,
+    validateEmailDisplayName,
+    type ParsedMailbox,
+} from '../utils/emailSafety';
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
-const DEFAULT_FROM = 'Neryth <noreply@neryth.io>';
+const DEFAULT_FROM = 'Neryth <noreply@neryth.com>';
+const SAFE_PROVIDER_CODES = new Set([
+    'EAUTH',
+    'ECERT',
+    'ECONNECTION',
+    'ECONNREFUSED',
+    'ECONNRESET',
+    'EDNS',
+    'EENVELOPE',
+    'EHOSTUNREACH',
+    'EMESSAGE',
+    'ENETUNREACH',
+    'EPIPE',
+    'EPROTOCOL',
+    'ESOCKET',
+    'ESTREAM',
+    'ETIMEDOUT',
+    'ETLS',
+]);
 
 export type EmailRecipient = string | string[];
 export type EmailSubmissionState = 'accepted' | 'partially_accepted';
 export type EmailSubmissionFailureState = 'rejected' | 'exhausted';
 export type EmailSubmissionErrorCode =
     | 'EMAIL_RECIPIENTS_REJECTED'
+    | 'EMAIL_PROVIDER_RESPONSE_INVALID'
     | 'EMAIL_SUBMISSION_REJECTED'
     | 'EMAIL_SUBMISSION_EXHAUSTED';
 
@@ -71,44 +96,68 @@ export class EmailSubmissionError extends Error {
     }
 }
 
-interface SenderAddress {
-    name: string;
-    address: string;
-}
-
 export interface EmailSenderPolicy {
-    from: SenderAddress;
-    replyTo?: string;
-    envelopeFrom: string;
+    readonly from: ParsedMailbox;
+    readonly replyTo?: ParsedMailbox;
+    readonly envelopeFrom: string;
 }
 
-function parseSender(rawValue: string, configuredName?: string): SenderAddress {
-    const value = rawValue.trim();
-    const formatted = value.match(/^\s*"?([^"<>]*)"?\s*<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$/);
-    const embeddedName = formatted?.[1]?.trim();
-    const address = (formatted?.[2] || value).trim();
-    return {
-        name: configuredName?.trim() || embeddedName || 'Neryth',
-        address,
-    };
+export class EmailConfigurationError extends Error {
+    readonly code: string;
+
+    constructor(code: string) {
+        super(code);
+        this.name = 'EmailConfigurationError';
+        this.code = code;
+    }
 }
 
-const configuredFrom = process.env.EMAIL_FROM || process.env.SMTP_FROM || DEFAULT_FROM;
-const from = parseSender(configuredFrom, process.env.EMAIL_FROM_NAME);
-const configuredReplyTo = process.env.EMAIL_REPLY_TO?.trim();
-const configuredEnvelopeFrom = process.env.EMAIL_ENVELOPE_FROM?.trim();
+function buildSenderPolicy(): Readonly<EmailSenderPolicy> {
+    try {
+        const explicitFrom = process.env.EMAIL_FROM || process.env.SMTP_FROM;
+        if (!explicitFrom && (process.env.SMTP_HOST || process.env.NODE_ENV === 'production')) {
+            throw new EmailConfigurationError('EMAIL_FROM_REQUIRED');
+        }
+        const configuredFrom = explicitFrom || DEFAULT_FROM;
+        const parsedFrom = parseSingleMailbox(configuredFrom, { errorCode: 'EMAIL_FROM_INVALID' });
+        const from = Object.freeze({
+            name: process.env.EMAIL_FROM_NAME
+                ? validateEmailDisplayName(process.env.EMAIL_FROM_NAME, 'EMAIL_FROM_NAME_INVALID')
+                : parsedFrom.name || 'Neryth',
+            address: parsedFrom.address,
+        });
+        const configuredReplyTo = process.env.EMAIL_REPLY_TO?.trim();
+        const replyTo = configuredReplyTo
+            ? parseSingleMailbox(configuredReplyTo, { errorCode: 'EMAIL_REPLY_TO_INVALID' })
+            : undefined;
+        const configuredEnvelopeFrom = process.env.EMAIL_ENVELOPE_FROM?.trim();
+        const envelopeFrom = configuredEnvelopeFrom
+            ? parseSingleMailbox(configuredEnvelopeFrom, {
+                errorCode: 'EMAIL_ENVELOPE_FROM_INVALID',
+                requireBare: true,
+            }).address
+            : from.address;
+        return Object.freeze({ from, ...(replyTo ? { replyTo } : {}), envelopeFrom });
+    } catch (error) {
+        const code = error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+            ? (error as { code: string }).code
+            : 'EMAIL_SENDER_POLICY_INVALID';
+        throw new EmailConfigurationError(code);
+    }
+}
 
-export const emailSenderPolicy: EmailSenderPolicy = {
-    from,
-    ...(configuredReplyTo ? { replyTo: configuredReplyTo } : {}),
-    envelopeFrom: configuredEnvelopeFrom || from.address,
-};
+const senderPolicy = buildSenderPolicy();
+export const emailSenderPolicy: Readonly<EmailSenderPolicy> = Object.freeze({
+    from: Object.freeze({ ...senderPolicy.from }),
+    ...(senderPolicy.replyTo ? { replyTo: Object.freeze({ ...senderPolicy.replyTo }) } : {}),
+    envelopeFrom: senderPolicy.envelopeFrom,
+});
 
-// Backward-compatible read-only display value. Submission always uses emailSenderPolicy.
+// Backward-compatible read-only display value. Submission always uses the private senderPolicy.
 export const emailFrom = `${emailSenderPolicy.from.name} <${emailSenderPolicy.from.address}>`;
 export const isDevMode = !process.env.SMTP_HOST;
 
-export const transporter: nodemailer.Transporter = isDevMode
+const transporter: nodemailer.Transporter = isDevMode
     ? nodemailer.createTransport({ jsonTransport: true })
     : nodemailer.createTransport({
         host: process.env.SMTP_HOST,
@@ -125,7 +174,6 @@ if (isDevMode) {
 } else {
     logger.info('Email transport configured', {
         transport: 'smtp',
-        smtpHost: process.env.SMTP_HOST,
         smtpPort: Number.parseInt(process.env.SMTP_PORT || '587', 10),
         submissionOnly: true,
     });
@@ -147,24 +195,20 @@ function recipientsOf(to: EmailRecipient): string[] {
 }
 
 function recipientDomains(recipients: string[]): string[] {
-    return [...new Set(recipients
-        .map((recipient) => {
-            const separator = recipient.lastIndexOf('@');
-            return separator >= 0 ? recipient.slice(separator + 1).toLowerCase() : '';
-        })
-        .filter(Boolean))];
+    return [...new Set(recipients.map(safeEmailDomain).filter((domain): domain is string => Boolean(domain)))];
 }
 
 function normalizedProviderId(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined;
-    const normalized = value.replace(/[\r\n\t]/g, '').slice(0, 255);
-    return normalized || undefined;
+    return /^[A-Za-z0-9@._<>:+/=-]{1,255}$/.test(value) ? value : undefined;
 }
 
 function normalizedProviderCode(error: unknown): string | undefined {
     if (!error || typeof error !== 'object') return undefined;
     const code = (error as { code?: unknown }).code;
-    return typeof code === 'string' ? code.slice(0, 64) : undefined;
+    return typeof code === 'string' && SAFE_PROVIDER_CODES.has(code)
+        ? code
+        : undefined;
 }
 
 function normalizedResponseCode(error: unknown): number | undefined {
@@ -178,12 +222,12 @@ function normalizedResponseCode(error: unknown): number | undefined {
 function isRetryableTransportError(error: unknown): boolean {
     const providerCode = normalizedProviderCode(error)?.toUpperCase();
     const responseCode = normalizedResponseCode(error);
+    if (responseCode !== undefined) {
+        if (responseCode >= 400 && responseCode < 500) return true;
+        if (responseCode >= 500 && responseCode < 600) return false;
+    }
     if (providerCode === 'EAUTH' || providerCode === 'EENVELOPE' || providerCode === 'EMESSAGE') {
         return false;
-    }
-    if (responseCode !== undefined) {
-        if (responseCode >= 500) return false;
-        if (responseCode >= 400) return true;
     }
     return true;
 }
@@ -196,13 +240,50 @@ function normalizeSubmissionResult(
     info: unknown,
     recipientCount: number,
     attemptCount: number,
+    allowImplicitAcceptance: boolean,
 ): EmailSubmissionResult {
     const providerInfo = info && typeof info === 'object' ? info as Record<string, unknown> : {};
+    const acceptedProvided = Object.prototype.hasOwnProperty.call(providerInfo, 'accepted');
+    const rejectedProvided = Object.prototype.hasOwnProperty.call(providerInfo, 'rejected');
+    if (
+        (acceptedProvided && !Array.isArray(providerInfo.accepted))
+        || (rejectedProvided && !Array.isArray(providerInfo.rejected))
+    ) {
+        throw new EmailSubmissionError({
+            code: 'EMAIL_PROVIDER_RESPONSE_INVALID',
+            state: 'rejected',
+            retryable: false,
+            attemptCount,
+        });
+    }
     const acceptedFromProvider = countProviderRecipients(providerInfo.accepted);
     const rejectedFromProvider = countProviderRecipients(providerInfo.rejected);
-    const rejectedRecipientCount = rejectedFromProvider ?? 0;
+    if (acceptedFromProvider === undefined && rejectedFromProvider === undefined && !allowImplicitAcceptance) {
+        throw new EmailSubmissionError({
+            code: 'EMAIL_PROVIDER_RESPONSE_INVALID',
+            state: 'rejected',
+            retryable: false,
+            attemptCount,
+        });
+    }
     const acceptedRecipientCount = acceptedFromProvider
-        ?? Math.max(0, recipientCount - rejectedRecipientCount);
+        ?? (rejectedFromProvider === undefined ? recipientCount : recipientCount - rejectedFromProvider);
+    const rejectedRecipientCount = rejectedFromProvider
+        ?? (acceptedFromProvider === undefined ? 0 : recipientCount - acceptedFromProvider);
+    if (
+        acceptedRecipientCount < 0
+        || rejectedRecipientCount < 0
+        || acceptedRecipientCount > recipientCount
+        || rejectedRecipientCount > recipientCount
+        || acceptedRecipientCount + rejectedRecipientCount !== recipientCount
+    ) {
+        throw new EmailSubmissionError({
+            code: 'EMAIL_PROVIDER_RESPONSE_INVALID',
+            state: 'rejected',
+            retryable: false,
+            attemptCount,
+        });
+    }
     const messageId = normalizedProviderId(providerInfo.messageId);
 
     if (acceptedRecipientCount === 0) {
@@ -226,9 +307,14 @@ function normalizeSubmissionResult(
     };
 }
 
-function boundedPositiveInteger(value: number | undefined, fallback: number): number {
+function boundedAttempts(value: number | undefined, fallback: number): number {
     if (value === undefined || !Number.isFinite(value)) return fallback;
     return Math.max(1, Math.min(Math.trunc(value), 10));
+}
+
+function boundedRetryDelayMs(value: number | undefined, fallback: number): number {
+    if (value === undefined || !Number.isFinite(value)) return fallback;
+    return Math.max(10, Math.min(Math.trunc(value), 60_000));
 }
 
 export async function sendMail(
@@ -237,8 +323,8 @@ export async function sendMail(
 ): Promise<EmailSubmissionResult> {
     const recipients = recipientsOf(options.to);
     const domains = recipientDomains(recipients);
-    const maxAttempts = boundedPositiveInteger(submissionOptions.maxAttempts, DEFAULT_MAX_ATTEMPTS);
-    const retryBaseDelayMs = boundedPositiveInteger(
+    const maxAttempts = boundedAttempts(submissionOptions.maxAttempts, DEFAULT_MAX_ATTEMPTS);
+    const retryBaseDelayMs = boundedRetryDelayMs(
         submissionOptions.retryBaseDelayMs,
         DEFAULT_RETRY_BASE_DELAY_MS,
     );
@@ -250,14 +336,14 @@ export async function sendMail(
                 subject: options.subject,
                 html: options.html,
                 ...(options.text !== undefined ? { text: options.text } : {}),
-                from: emailSenderPolicy.from,
-                ...(emailSenderPolicy.replyTo ? { replyTo: emailSenderPolicy.replyTo } : {}),
+                from: senderPolicy.from,
+                ...(senderPolicy.replyTo ? { replyTo: senderPolicy.replyTo } : {}),
                 envelope: {
-                    from: emailSenderPolicy.envelopeFrom,
+                    from: senderPolicy.envelopeFrom,
                     to: recipients,
                 },
             });
-            const result = normalizeSubmissionResult(info, recipients.length, attempt);
+            const result = normalizeSubmissionResult(info, recipients.length, attempt, isDevMode);
             logger.info('Email submission accepted by transport', {
                 state: result.state,
                 attemptCount: result.attemptCount,

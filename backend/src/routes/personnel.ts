@@ -33,6 +33,7 @@ import {
 } from '../services/tenantAccessService';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import { safeEmailErrorMetadata } from '../utils/emailSafety';
 import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
 const PERSONNEL_RANK_SELECT = {
@@ -555,7 +556,11 @@ router.post('/',
             }
 
             sendVerificationEmail(email, verificationToken, name).catch((error) => {
-                logger.error('Failed to send verification email', { email, error });
+                logger.error('Personnel verification email submission failed', {
+                    userId: user.id,
+                    companyId: actor.companyId,
+                    ...safeEmailErrorMetadata(error),
+                });
             });
 
             res.status(201).json({
@@ -569,7 +574,7 @@ router.post('/',
                     rankId: user.rankId,
                     status: UserStatus.PENDING,
                     emailVerified: false,
-                    message: 'Verification email sent. The user must choose their own password.',
+                    message: 'Verification email submission initiated. The user must choose their own password.',
                 },
             });
         } catch (error) {
@@ -887,12 +892,16 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectM
         invalidateUserCache(activationTarget.id);
         disconnectPersonnelSockets(actor.companyId, [activationTarget.id], 'activation-restarted');
         sendVerificationEmail(activationTarget.email, verificationToken, activationTarget.name).catch((error) => {
-            logger.error('Failed to send personnel activation email', { userId: activationTarget.id, error });
+            logger.error('Personnel activation email submission failed', {
+                userId: activationTarget.id,
+                companyId: actor.companyId,
+                ...safeEmailErrorMetadata(error),
+            });
         });
 
         res.json({
             success: true,
-            message: 'Activation email sent. The user must verify their email and choose a password.',
+            message: 'Activation email submission initiated. The user must verify their email and choose a password.',
         });
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_APPROVAL_FAILED', 'Failed to initiate personnel activation');
@@ -1009,16 +1018,17 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware, rejectM
                     invitation.token,
                     invitation.user.name,
                 ).catch((error) => {
-                    logger.error('Failed to send bulk personnel activation email', {
+                    logger.error('Bulk personnel activation email submission failed', {
                         userId: invitation.user.id,
-                        error,
+                        companyId: actor.companyId,
+                        ...safeEmailErrorMetadata(error),
                     });
                 });
             }
 
             res.json({
                 success: true,
-                message: `${invitations.length} activation emails sent`,
+                message: `${invitations.length} activation email submissions initiated`,
                 data: invitations.map(({ user }) => ({ id: user.id, name: user.name })),
             });
         } catch (error) {
@@ -1171,15 +1181,16 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, r
         invalidateUserCache(resetTarget.id);
         disconnectPersonnelSockets(actor.companyId, [resetTarget.id], 'password-reset-required');
         sendPasswordResetEmail(resetTarget.email, resetToken, resetTarget.name).catch((error) => {
-            logger.error('Failed to send personnel password reset email', {
+            logger.error('Personnel password reset email submission failed', {
                 userId: resetTarget.id,
-                error,
+                companyId: actor.companyId,
+                ...safeEmailErrorMetadata(error),
             });
         });
 
         res.json({
             success: true,
-            message: 'A one-time password reset link has been sent.',
+            message: 'Password reset email submission initiated. Delivery is not guaranteed.',
         });
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_PASSWORD_RESET_FAILED', 'Failed to initiate password reset');
@@ -1245,7 +1256,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
                 currentActor,
                 LogAction.UPDATE,
                 currentUser.id,
-                'Personnel confirmation email resent',
+                'Personnel confirmation email submission initiated',
                 { expiresAt: verificationExpires },
             );
             return currentUser;
@@ -1258,12 +1269,16 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
             'verification-restarted',
         );
         sendVerificationEmail(confirmationTarget.email, verificationToken, confirmationTarget.name).catch((error) => {
-            logger.error('Failed to send verification email', { userId: confirmationTarget.id, error });
+            logger.error('Personnel verification email submission failed', {
+                userId: confirmationTarget.id,
+                companyId: actor.companyId,
+                ...safeEmailErrorMetadata(error),
+            });
         });
 
         res.json({
             success: true,
-            message: 'Verification email resent successfully'
+            message: 'Verification email submission initiated'
         });
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_CONFIRMATION_FAILED', 'Failed to resend confirmation email');
@@ -1387,9 +1402,10 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware, rejectLe
                     emailVerificationToken,
                     mutationResult.currentUser.name,
                 ).catch((error) => {
-                    logger.error('Failed to send personnel email-change verification', {
+                    logger.error('Personnel email-change verification submission failed', {
                         userId: id,
-                        error,
+                        companyId: actor.companyId,
+                        ...safeEmailErrorMetadata(error),
                     });
                 });
             }

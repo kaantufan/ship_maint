@@ -5,6 +5,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { FeedbackType, FeedbackStatus, UserRole } from '@prisma/client';
 import {authenticate, requireRole} from '../middleware';
 import { sendMail } from '../config/email';
+import { safeEmailErrorMetadata } from '../utils/emailSafety';
 import logger from '../config/logger';
 
 const router = Router();
@@ -46,7 +47,7 @@ router.post('/',
             notifyAdminOfFeedback(req.user!.companyId, feedback, req.user!.name).catch((error) => {
                 logger.warn('Admin feedback notification failed', {
                     feedbackId: feedback.id,
-                    errorType: error instanceof Error ? error.name : typeof error,
+                    ...safeEmailErrorMetadata(error),
                 });
             });
 
@@ -275,7 +276,7 @@ async function notifyAdminOfFeedback(companyId: string, feedback: any, userName:
         logger.error('Failed to submit admin feedback notification', {
             companyId,
             feedbackId: feedback.id,
-            errorType: error instanceof Error ? error.name : typeof error,
+            ...safeEmailErrorMetadata(error),
         });
     }
 }

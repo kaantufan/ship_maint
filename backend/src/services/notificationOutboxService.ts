@@ -7,6 +7,7 @@ import { sendMail } from '../config/email';
 import { renderEmailTemplate } from '../templates/emailTemplates';
 import { sendSSEToUser } from '../routes/notificationStream';
 import logger from '../config/logger';
+import { safeEmailErrorMetadata } from '../utils/emailSafety';
 import {
   defaultProcurementChannelEnabled,
   getProcurementNotificationPolicy,
@@ -62,8 +63,10 @@ function emailSubmissionFailure(error: unknown): { code: string; retryable: bool
   ) {
     return undefined;
   }
+  const safeError = safeEmailErrorMetadata(error);
+  if (!safeError.errorCode) return undefined;
   return {
-    code: (error as { code: string }).code.slice(0, 2000),
+    code: safeError.errorCode,
     retryable: (error as { retryable: boolean }).retryable,
   };
 }
@@ -193,14 +196,14 @@ async function markSent(db: TenantPrismaClient, row: ClaimedOutboxRow): Promise<
 }
 
 async function markFailure(db: TenantPrismaClient, row: ClaimedOutboxRow, error: unknown): Promise<void> {
-  const message = error
-    && typeof error === 'object'
-    && (error as { name?: unknown }).name === 'EmailSubmissionError'
-    && typeof (error as { code?: unknown }).code === 'string'
-    ? (error as { code: string }).code.slice(0, 2000)
-    : error instanceof Error && /^[A-Z0-9_:.-]+$/.test(error.message)
-      ? error.message.slice(0, 2000)
-      : 'NOTIFICATION_OUTBOX_INTERNAL_FAILURE';
+  const safeError = safeEmailErrorMetadata(error);
+  const internalErrorCodes = new Set([
+    'NOTIFICATION_RECIPIENT_MISSING',
+    'NOTIFICATION_EMAIL_MISSING',
+  ]);
+  const message = safeError.errorCode
+    || (error instanceof Error && internalErrorCodes.has(error.message) ? error.message : undefined)
+    || 'NOTIFICATION_OUTBOX_INTERNAL_FAILURE';
   const dead = row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS;
   const data: any = {
       status: dead ? NotificationOutboxStatus.DEAD_LETTER : NotificationOutboxStatus.PENDING,

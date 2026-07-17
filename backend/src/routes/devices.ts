@@ -7,6 +7,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authService } from '../services/authService';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { safeEmailErrorMetadata } from '../utils/emailSafety';
 
 const router = Router();
 
@@ -131,12 +132,16 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
                 { browser: session.browser || undefined, os: session.os || undefined, deviceType: session.deviceType },
                 confirmToken,
                 user.name
-            ).catch((err) => logger.warn('Device deletion email failed', { error: err?.message }));
+            ).catch((error) => logger.warn('Device deletion email submission failed', {
+                userId: req.user!.id,
+                companyId: req.user!.companyId,
+                ...safeEmailErrorMetadata(error),
+            }));
         }
 
         res.json({
             success: true,
-            message: 'Confirmation email sent. Check your inbox to confirm device removal.'
+            message: 'Confirmation email submission initiated. Delivery is not guaranteed.'
         });
     } catch (error) {
         logger.error('Error requesting device deletion', { error });

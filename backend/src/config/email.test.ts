@@ -18,6 +18,7 @@ describe('email transport submission contract', () => {
     beforeEach(() => {
         vi.resetModules();
         vi.clearAllMocks();
+        mocks.transportSendMail.mockReset();
         process.env = {
             ...originalEnv,
             SMTP_HOST: 'smtp.example.test',
@@ -64,7 +65,7 @@ describe('email transport submission contract', () => {
         });
         expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
             from: { name: 'Neryth Operations', address: 'sender@example.test' },
-            replyTo: 'support@example.test',
+            replyTo: { name: '', address: 'support@example.test' },
             envelope: { from: 'bounces@example.test', to: ['recipient@example.test'] },
         }));
         expect(JSON.stringify(result)).not.toContain('recipient@example.test');
@@ -168,6 +169,44 @@ describe('email transport submission contract', () => {
         expect(logs).not.toContain('temporary SMTP failure');
     });
 
+    it('omits adversarial provider codes from typed errors and logs', async () => {
+        mocks.transportSendMail.mockRejectedValue(
+            Object.assign(new Error('provider failure'), {
+                code: 'SECRET_TOKEN_VALUE',
+                responseCode: 550,
+            }),
+        );
+        const { sendMail } = await import('./email');
+
+        const error = await sendMail({
+            to: 'recipient@example.test',
+            subject: 'Subject',
+            html: 'Body',
+        }).catch((caught) => caught);
+
+        expect(error).toMatchObject({ code: 'EMAIL_SUBMISSION_REJECTED' });
+        expect(error.providerCode).toBeUndefined();
+        expect(JSON.stringify(mocks.logger.error.mock.calls)).not.toContain('SECRET_TOKEN_VALUE');
+    });
+
+    it('omits unsafe provider message identifiers from typed results and logs', async () => {
+        mocks.transportSendMail.mockResolvedValue({
+            accepted: ['recipient@example.test'],
+            rejected: [],
+            messageId: 'secret token value',
+        });
+        const { sendMail } = await import('./email');
+
+        const result = await sendMail({
+            to: 'recipient@example.test',
+            subject: 'Subject',
+            html: 'Body',
+        });
+
+        expect(result.messageId).toBeUndefined();
+        expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('secret token value');
+    });
+
     it('does not retry a permanent SMTP/configuration failure', async () => {
         mocks.transportSendMail.mockRejectedValue(
             Object.assign(new Error('authentication failed'), { responseCode: 535, code: 'EAUTH' }),
@@ -182,6 +221,113 @@ describe('email transport submission contract', () => {
                 attemptCount: 1,
             });
         expect(mocks.transportSendMail).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['EENVELOPE', 450],
+        ['EMESSAGE', 451],
+        ['EAUTH', 454],
+    ])('treats SMTP 4xx as retryable even when Nodemailer code is %s', async (code, responseCode) => {
+        vi.useFakeTimers();
+        mocks.transportSendMail
+            .mockRejectedValueOnce(Object.assign(new Error('temporary provider response'), { code, responseCode }))
+            .mockResolvedValueOnce({ accepted: ['recipient@example.test'], rejected: [] });
+        const { sendMail } = await import('./email');
+
+        const promise = sendMail(
+            { to: 'recipient@example.test', subject: 'Subject', html: 'Body' },
+            { maxAttempts: 2, retryBaseDelayMs: 100 },
+        );
+        await vi.runAllTimersAsync();
+
+        await expect(promise).resolves.toMatchObject({ state: 'accepted', attemptCount: 2 });
+        expect(mocks.transportSendMail).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        ['EENVELOPE', 550],
+        ['EMESSAGE', 551],
+        ['EAUTH', 554],
+    ])('treats SMTP 5xx as permanent when Nodemailer code is %s', async (code, responseCode) => {
+        mocks.transportSendMail.mockRejectedValue(
+            Object.assign(new Error('permanent provider response'), { code, responseCode }),
+        );
+        const { sendMail } = await import('./email');
+
+        await expect(sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' }))
+            .rejects.toMatchObject({
+                code: 'EMAIL_SUBMISSION_REJECTED',
+                retryable: false,
+                providerCode: code,
+                providerResponseCode: responseCode,
+            });
+        expect(mocks.transportSendMail).toHaveBeenCalledTimes(1);
+    });
+
+    it('honours an explicit nontrivial retry delay instead of applying the attempts cap', async () => {
+        vi.useFakeTimers();
+        mocks.transportSendMail
+            .mockRejectedValueOnce(Object.assign(new Error('temporary'), { code: 'ETIMEDOUT' }))
+            .mockResolvedValueOnce({ accepted: ['recipient@example.test'], rejected: [] });
+        const { sendMail } = await import('./email');
+
+        const promise = sendMail(
+            { to: 'recipient@example.test', subject: 'Subject', html: 'Body' },
+            { maxAttempts: 2, retryBaseDelayMs: 1250 },
+        );
+        await vi.advanceTimersByTimeAsync(1249);
+        expect(mocks.transportSendMail).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+
+        await expect(promise).resolves.toMatchObject({ attemptCount: 2 });
+    });
+
+    it('infers rejected count when only accepted metadata is present', async () => {
+        mocks.transportSendMail.mockResolvedValue({ accepted: ['accepted@example.test'] });
+        const { sendMail } = await import('./email');
+
+        await expect(sendMail({
+            to: ['accepted@example.test', 'rejected@example.test'],
+            subject: 'Subject',
+            html: 'Body',
+        })).resolves.toMatchObject({
+            state: 'partially_accepted',
+            acceptedRecipientCount: 1,
+            rejectedRecipientCount: 1,
+        });
+    });
+
+    it('infers accepted count when only rejected metadata is present', async () => {
+        mocks.transportSendMail.mockResolvedValue({ rejected: ['rejected@example.test'] });
+        const { sendMail } = await import('./email');
+
+        await expect(sendMail({
+            to: ['accepted@example.test', 'rejected@example.test'],
+            subject: 'Subject',
+            html: 'Body',
+        })).resolves.toMatchObject({
+            state: 'partially_accepted',
+            acceptedRecipientCount: 1,
+            rejectedRecipientCount: 1,
+        });
+    });
+
+    it('fails closed when SMTP provider count metadata is missing or inconsistent', async () => {
+        const { sendMail } = await import('./email');
+
+        mocks.transportSendMail.mockResolvedValueOnce({ messageId: 'provider-id' });
+        await expect(sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' }))
+            .rejects.toMatchObject({ code: 'EMAIL_PROVIDER_RESPONSE_INVALID', retryable: false });
+
+        mocks.transportSendMail.mockResolvedValueOnce({
+            accepted: ['one@example.test', 'two@example.test'],
+            rejected: ['three@example.test'],
+        });
+        await expect(sendMail({
+            to: ['one@example.test', 'two@example.test'],
+            subject: 'Subject',
+            html: 'Body',
+        })).rejects.toMatchObject({ code: 'EMAIL_PROVIDER_RESPONSE_INVALID', retryable: false });
     });
 
     it('defaults envelope sender to From and keeps legacy SMTP_FROM compatibility', async () => {
@@ -201,6 +347,102 @@ describe('email transport submission contract', () => {
         expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
             envelope: { from: 'legacy@example.test', to: ['recipient@example.test'] },
         }));
+    });
+
+    it.each([
+        ['SMTP configured', { SMTP_HOST: 'smtp.example.test', NODE_ENV: 'development' }],
+        ['production', { SMTP_HOST: undefined, NODE_ENV: 'production' }],
+    ])('fails closed when EMAIL_FROM is missing in %s mode', async (_label, environment) => {
+        delete process.env.EMAIL_FROM;
+        delete process.env.SMTP_FROM;
+        if (environment.SMTP_HOST === undefined) delete process.env.SMTP_HOST;
+        else process.env.SMTP_HOST = environment.SMTP_HOST;
+        process.env.NODE_ENV = environment.NODE_ENV;
+
+        await expect(import('./email')).rejects.toMatchObject({
+            name: 'EmailConfigurationError',
+            code: 'EMAIL_FROM_REQUIRED',
+        });
+        expect(mocks.createTransport).not.toHaveBeenCalled();
+    });
+
+    it('uses the aligned neryth.com sender default only for local JSON transport', async () => {
+        delete process.env.EMAIL_FROM;
+        delete process.env.SMTP_FROM;
+        delete process.env.SMTP_HOST;
+        delete process.env.EMAIL_REPLY_TO;
+        delete process.env.EMAIL_ENVELOPE_FROM;
+        process.env.NODE_ENV = 'development';
+
+        const { emailSenderPolicy } = await import('./email');
+
+        expect(emailSenderPolicy.from).toEqual({ name: 'Neryth Operations', address: 'noreply@neryth.com' });
+        expect(emailSenderPolicy.envelopeFrom).toBe('noreply@neryth.com');
+    });
+
+    it('keeps the actual sender policy immutable when the exported diagnostic copy is mutated', async () => {
+        mocks.transportSendMail.mockResolvedValue({ accepted: ['recipient@example.test'], rejected: [] });
+        const { emailSenderPolicy, sendMail } = await import('./email');
+
+        try {
+            (emailSenderPolicy as any).from.address = 'attacker@example.test';
+            (emailSenderPolicy as any).replyTo = 'attacker@example.test';
+            (emailSenderPolicy as any).envelopeFrom = 'attacker@example.test';
+        } catch {
+            // A frozen diagnostic copy may throw in strict mode.
+        }
+        await sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' });
+
+        expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
+            from: { name: 'Neryth Operations', address: 'sender@example.test' },
+            replyTo: { name: '', address: 'support@example.test' },
+            envelope: { from: 'bounces@example.test', to: ['recipient@example.test'] },
+        }));
+    });
+
+    it.each([
+        ['EMAIL_FROM', 'first@example.test, second@example.test'],
+        ['EMAIL_FROM', 'sender@example.test\r\nBcc: victim@example.test'],
+        ['EMAIL_FROM', 'not-an-email'],
+        ['EMAIL_FROM_NAME', 'Neryth\r\nBcc: victim@example.test'],
+        ['EMAIL_REPLY_TO', 'first@example.test, second@example.test'],
+        ['EMAIL_REPLY_TO', 'reply@example.test\nBcc: victim@example.test'],
+        ['EMAIL_REPLY_TO', 'not-an-email'],
+        ['EMAIL_ENVELOPE_FROM', 'Envelope <bounce@example.test>'],
+        ['EMAIL_ENVELOPE_FROM', 'first@example.test,second@example.test'],
+        ['EMAIL_ENVELOPE_FROM', 'bounce@example.test\r\nBcc: victim@example.test'],
+    ])('fails closed for invalid sender configuration %s', async (key, value) => {
+        process.env[key] = value;
+
+        await expect(import('./email')).rejects.toMatchObject({
+            name: 'EmailConfigurationError',
+        });
+        expect(mocks.createTransport).not.toHaveBeenCalled();
+    });
+
+    it('parses exactly one formatted From and Reply-To mailbox canonically', async () => {
+        process.env.EMAIL_FROM = '"Neryth Ops" <Sender@Example.Test>';
+        delete process.env.EMAIL_FROM_NAME;
+        process.env.EMAIL_REPLY_TO = 'Support Team <support@example.test>';
+        delete process.env.EMAIL_ENVELOPE_FROM;
+        mocks.transportSendMail.mockResolvedValue({ accepted: ['recipient@example.test'], rejected: [] });
+        const { emailSenderPolicy, sendMail } = await import('./email');
+
+        expect(emailSenderPolicy).toEqual({
+            from: { name: 'Neryth Ops', address: 'Sender@example.test' },
+            replyTo: { name: 'Support Team', address: 'support@example.test' },
+            envelopeFrom: 'Sender@example.test',
+        });
+        await sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' });
+        expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
+            replyTo: { name: 'Support Team', address: 'support@example.test' },
+        }));
+    });
+
+    it('does not expose the raw transport as a sender-policy bypass', async () => {
+        const emailModule = await import('./email');
+
+        expect(emailModule).not.toHaveProperty('transporter');
     });
 
     it('keeps development transport logs free of message content and recipient addresses', async () => {
@@ -229,5 +471,28 @@ describe('email transport submission contract', () => {
         expect(logs).not.toContain('recipient@example.test');
         expect(logs).not.toContain('Sensitive subject');
         expect(logs).not.toContain('Secret body');
+    });
+
+    it.each([true, false])('omits adversarial malformed recipient metadata in %s transport logs', async (smtpEnabled) => {
+        if (!smtpEnabled) delete process.env.SMTP_HOST;
+        mocks.transportSendMail.mockResolvedValue(
+            smtpEnabled
+                ? { accepted: ['user@example.test\nsecret-value'], rejected: [] }
+                : { message: '{}', messageId: 'dev-provider-id' },
+        );
+        const { sendMail } = await import('./email');
+
+        if (smtpEnabled) {
+            await sendMail({ to: 'user@example.test\nsecret-value', subject: 'Subject', html: 'Body' });
+        } else {
+            await sendMail({ to: 'user@example.test\nsecret-value', subject: 'Subject', html: 'Body' });
+        }
+        const logs = JSON.stringify([
+            ...mocks.logger.info.mock.calls,
+            ...mocks.logger.warn.mock.calls,
+            ...mocks.logger.error.mock.calls,
+        ]);
+        expect(logs).not.toContain('secret-value');
+        expect(logs).not.toContain('user@example.test');
     });
 });

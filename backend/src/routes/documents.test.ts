@@ -1423,7 +1423,8 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
-            expect(res.body.message).toContain('Confirmation email sent');
+            expect(res.body.message).toContain('Confirmation email submission initiated');
+            expect(res.body.message).toContain('Delivery is not guaranteed');
             expect(mockDb.deviceSession.updateMany).toHaveBeenCalled();
             expect(sendDeviceDeletionConfirmation).toHaveBeenCalled();
         });

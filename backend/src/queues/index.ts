@@ -1,6 +1,7 @@
 import { Queue, QueueOptions, Job } from 'bullmq';
 import Redis from 'ioredis';
 import logger from '../config/logger';
+import { safeEmailDomain, safeEmailErrorMetadata } from '../utils/emailSafety';
 
 // Redis connection configuration
 const redisConfig = {
@@ -136,6 +137,13 @@ export interface EmailJobData {
         userId?: string;
         notificationId?: string;
     };
+}
+
+interface EmailQueueSubmissionResult {
+    state?: 'accepted' | 'partially_accepted';
+    acceptedRecipientCount?: number;
+    rejectedRecipientCount?: number;
+    messageId?: string;
 }
 
 export interface PDFJobData {
@@ -468,6 +476,38 @@ export async function closeQueues(): Promise<void> {
 // Event Listeners for Monitoring (set up after queues are created)
 // ============================================
 
+export function logEmailQueueCompleted(
+    job: Pick<Job<EmailJobData>, 'id' | 'data'>,
+    result?: EmailQueueSubmissionResult,
+): void {
+    logger.info('Email submission job completed', {
+        jobId: job.id,
+        templateName: job.data.templateName,
+        notificationId: job.data.metadata?.notificationId,
+        companyId: job.data.metadata?.companyId,
+        recipientDomain: safeEmailDomain(job.data.to),
+        state: result?.state,
+        acceptedRecipientCount: result?.acceptedRecipientCount,
+        rejectedRecipientCount: result?.rejectedRecipientCount,
+        messageId: result?.messageId,
+    });
+}
+
+export function logEmailQueueFailed(
+    job: Pick<Job<EmailJobData>, 'id' | 'data' | 'attemptsMade'> | undefined,
+    error: unknown,
+): void {
+    logger.error('Email submission job failed', {
+        jobId: job?.id,
+        templateName: job?.data.templateName,
+        notificationId: job?.data.metadata?.notificationId,
+        companyId: job?.data.metadata?.companyId,
+        recipientDomain: job ? safeEmailDomain(job.data.to) : undefined,
+        attemptsMade: job?.attemptsMade,
+        ...safeEmailErrorMetadata(error),
+    });
+}
+
 function setupQueueEvents(): void {
     if (!documentQueue || !predictionQueue || !emailQueue || !pdfQueue) return;
 
@@ -507,21 +547,9 @@ function setupQueueEvents(): void {
     });
 
     // Email queue events
-    emailQueue.on('completed' as any, (job: Job<EmailJobData>) => {
-        logger.info('Email sent successfully', {
-            jobId: job.id,
-            to: job.data.to,
-            template: job.data.templateName,
-        });
-    });
+    emailQueue.on('completed' as any, logEmailQueueCompleted);
 
-    emailQueue.on('failed' as any, (job: Job<EmailJobData> | undefined, err: Error) => {
-        logger.error('Email sending failed', {
-            jobId: job?.id,
-            to: job?.data.to,
-            error: err.message,
-        });
-    });
+    emailQueue.on('failed' as any, logEmailQueueFailed);
 
     // PDF queue events
     pdfQueue.on('completed' as any, (job: Job<PDFJobData>) => {

@@ -36,6 +36,7 @@ import {
     PASSWORD_POLICY_PATTERN,
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
+import { safeEmailErrorMetadata } from '../utils/emailSafety';
 
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
@@ -323,7 +324,11 @@ router.post('/login',
             const { isNewDevice, deviceInfo, user: currentUser } = tokens;
             if (isNewDevice) {
                 sendNewDeviceAlert(currentUser.email, deviceInfo, ipAddress, currentUser.name)
-                    .catch((err) => logger.warn('Failed to send device alert', { error: err }));
+                    .catch((error) => logger.warn('Device alert email submission failed', {
+                        userId: currentUser.id,
+                        companyId: currentUser.companyId,
+                        ...safeEmailErrorMetadata(error),
+                    }));
             }
 
             // Record successful login
@@ -1178,7 +1183,7 @@ router.post('/forgot-password',
             const { email } = req.body;
 
             // Always respond success to prevent user enumeration
-            const successMsg = 'If an account exists with this email, a password reset link has been sent.';
+            const successMsg = 'If an account exists with this email, password reset email submission has been initiated.';
 
             // Mark the start of the request so we can pad the response to a constant
             // wall-clock duration regardless of which branch we take. Without this,
@@ -1265,7 +1270,13 @@ router.post('/forgot-password',
             }
 
             // Send reset email (non-blocking)
-            sendPasswordResetEmail(user.email, resetState.token, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
+            sendPasswordResetEmail(user.email, resetState.token, user.name).catch((error) => {
+                logger.warn('Password reset email submission failed', {
+                    userId: user.id,
+                    companyId: user.companyId,
+                    ...safeEmailErrorMetadata(error),
+                });
+            });
 
             logger.info('Password reset requested', { userId: user.id });
             await finalize();

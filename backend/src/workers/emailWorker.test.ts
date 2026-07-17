@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     sendMail: vi.fn(),
-    renderEmailTemplate: vi.fn(),
     getTenantPrisma: vi.fn(),
     logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -24,11 +23,11 @@ vi.mock('../config/email', () => ({
     sendMail: mocks.sendMail,
     EmailSubmissionError: class EmailSubmissionError extends Error {},
 }));
-vi.mock('../templates/emailTemplates', () => ({ renderEmailTemplate: mocks.renderEmailTemplate }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mocks.getTenantPrisma }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./workerConfig', () => ({ getWorkerConcurrency: () => 1 }));
 
+import * as emailTemplates from '../templates/emailTemplates';
 import { processEmailJob } from './emailWorker';
 
 const accepted = {
@@ -57,24 +56,27 @@ function job(overrides: Record<string, unknown> = {}) {
 describe('email worker submission boundary', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mocks.renderEmailTemplate.mockReturnValue({ subject: 'Verify', html: '<p>verify</p>', text: 'verify' });
         mocks.sendMail.mockResolvedValue(accepted);
         mocks.getTenantPrisma.mockReturnValue({ notification: { update: vi.fn().mockResolvedValue({}) } });
     });
 
     it('renders a built-in template once and submits exactly once with one transport attempt', async () => {
+        const renderSpy = vi.spyOn(emailTemplates, 'renderEmailTemplate');
         const result = await processEmailJob(job());
 
-        expect(mocks.renderEmailTemplate).toHaveBeenCalledTimes(1);
-        expect(mocks.renderEmailTemplate).toHaveBeenCalledWith('EMAIL_VERIFICATION', expect.objectContaining({
+        expect(renderSpy).toHaveBeenCalledTimes(1);
+        expect(renderSpy).toHaveBeenCalledWith('EMAIL_VERIFICATION', expect.objectContaining({
             userName: 'Ada',
-            code: 'secret-token',
-            expiresIn: '24 hours',
+            verificationUrl: 'http://localhost:5173/verify-email?token=secret-token',
         }));
+        expect(renderSpy.mock.calls[0][1]).not.toHaveProperty('token');
+        expect(renderSpy.mock.calls[0][1]).not.toHaveProperty('code');
         expect(mocks.sendMail).toHaveBeenCalledTimes(1);
         expect(mocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({
             to: 'recipient@example.test',
-            subject: 'Verify',
+            subject: 'Verify your email address',
+            html: expect.stringContaining('http://localhost:5173/verify-email?token=secret-token'),
+            text: expect.stringContaining('http://localhost:5173/verify-email?token=secret-token'),
         }), { maxAttempts: 1 });
         expect(mocks.sendMail.mock.calls[0][0]).not.toHaveProperty('from');
         expect(result).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1, templateName: 'verification' });
@@ -88,7 +90,6 @@ describe('email worker submission boundary', () => {
             templateData: { subject: 'Embedded subject', html: '<p>custom</p>', text: 'custom' },
         }));
 
-        expect(mocks.renderEmailTemplate).not.toHaveBeenCalled();
         expect(mocks.sendMail).toHaveBeenCalledTimes(1);
         expect(mocks.sendMail).toHaveBeenCalledWith({
             to: 'recipient@example.test',
@@ -127,6 +128,49 @@ describe('email worker submission boundary', () => {
         mocks.sendMail.mockRejectedValue(retryable);
 
         await expect(processEmailJob(job())).rejects.toBe(retryable);
+        expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['EENVELOPE', 450],
+        ['EMESSAGE', 451],
+        ['EAUTH', 454],
+    ])('keeps %s SMTP %i failure retryable for BullMQ ownership', async (providerCode, providerResponseCode) => {
+        const retryable = Object.assign(new Error('safe failure'), {
+            name: 'EmailSubmissionError',
+            code: 'EMAIL_SUBMISSION_EXHAUSTED',
+            retryable: true,
+            state: 'exhausted',
+            attemptCount: 1,
+            acceptedRecipientCount: 0,
+            rejectedRecipientCount: 0,
+            providerCode,
+            providerResponseCode,
+        });
+        mocks.sendMail.mockRejectedValue(retryable);
+
+        await expect(processEmailJob(job())).rejects.toBe(retryable);
+        expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['EENVELOPE', 550],
+        ['EMESSAGE', 551],
+        ['EAUTH', 554],
+    ])('makes %s SMTP %i failure unrecoverable for BullMQ ownership', async (providerCode, providerResponseCode) => {
+        mocks.sendMail.mockRejectedValue(Object.assign(new Error('safe failure'), {
+            name: 'EmailSubmissionError',
+            code: 'EMAIL_SUBMISSION_REJECTED',
+            retryable: false,
+            state: 'rejected',
+            attemptCount: 1,
+            acceptedRecipientCount: 0,
+            rejectedRecipientCount: 0,
+            providerCode,
+            providerResponseCode,
+        }));
+
+        await expect(processEmailJob(job())).rejects.toMatchObject({ name: 'UnrecoverableError' });
         expect(mocks.sendMail).toHaveBeenCalledTimes(1);
     });
 

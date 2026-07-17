@@ -10,6 +10,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { sendSSEToUser } from '../routes/notificationStream';
 import logger from '../config/logger';
 import { isProcurementNotificationEvent } from './procurementNotificationPolicy';
+import { safeEmailDomain, safeEmailErrorMetadata } from '../utils/emailSafety';
 
 // Channel types that can be toggled per user
 type NotificationChannel = 'EMAIL' | 'IN_APP';
@@ -51,20 +52,12 @@ const CRITICAL_NOTIFICATION_TYPES = new Set<string>([
 ]);
 
 function safeErrorCode(error: unknown): string {
-  if (
-    error
-    && typeof error === 'object'
-    && (error as { name?: unknown }).name === 'EmailSubmissionError'
-    && typeof (error as { code?: unknown }).code === 'string'
-  ) {
-    return (error as { code: string }).code.slice(0, 128);
-  }
-  return error instanceof Error ? error.name : 'UNKNOWN_ERROR';
+  const metadata = safeEmailErrorMetadata(error);
+  return metadata.errorCode || metadata.errorType;
 }
 
 function emailDomain(email: string): string | undefined {
-  const separator = email.lastIndexOf('@');
-  return separator >= 0 ? email.slice(separator + 1).toLowerCase() : undefined;
+  return safeEmailDomain(email);
 }
 
 export interface NotificationPayload {

@@ -104,6 +104,58 @@ describe('notification outbox processor', () => {
     });
   });
 
+  it.each([
+    ['EENVELOPE', 450],
+    ['EMESSAGE', 451],
+    ['EAUTH', 454],
+  ])('keeps %s SMTP %i failure retryable for outbox ownership', async (providerCode, providerResponseCode) => {
+    sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_EXHAUSTED'), {
+      name: 'EmailSubmissionError',
+      code: 'EMAIL_SUBMISSION_EXHAUSTED',
+      retryable: true,
+      providerCode,
+      providerResponseCode,
+    }));
+    const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+    const result = await processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL, attemptCount: 1 }),
+    );
+
+    expect(result).toBe('retry');
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-2)?.[0].data).toMatchObject({
+      status: NotificationOutboxStatus.PENDING,
+      lastError: 'EMAIL_SUBMISSION_EXHAUSTED',
+    });
+  });
+
+  it.each([
+    ['EENVELOPE', 550],
+    ['EMESSAGE', 551],
+    ['EAUTH', 554],
+  ])('dead-letters %s SMTP %i failure for outbox ownership', async (providerCode, providerResponseCode) => {
+    sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_REJECTED'), {
+      name: 'EmailSubmissionError',
+      code: 'EMAIL_SUBMISSION_REJECTED',
+      retryable: false,
+      providerCode,
+      providerResponseCode,
+    }));
+    const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+    const result = await processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL, attemptCount: 1 }),
+    );
+
+    expect(result).toBe('dead');
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      lastError: 'EMAIL_SUBMISSION_REJECTED',
+    });
+  });
+
   it('does not process a row after losing its lease', async () => {
     const tenant = db({ notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) } });
     const result = await processNotificationOutboxRow(tenant, row());
