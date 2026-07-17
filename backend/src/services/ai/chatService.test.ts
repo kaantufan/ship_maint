@@ -31,6 +31,7 @@ const {
         createChatModel: vi.fn(),
         getSystemPrompt: vi.fn().mockReturnValue('System prompt here'),
         withRateLimit: vi.fn((fn: () => any) => fn()),
+        acquireProviderLease: vi.fn().mockResolvedValue({ release: vi.fn() }),
         checkProviderHealth: vi.fn().mockResolvedValue({
             healthy: true,
             provider: 'openai',
@@ -193,6 +194,7 @@ describe('Chat Service', () => {
         });
         mockAIProviderService.getSystemPrompt.mockReturnValue('System prompt here');
         mockAIProviderService.withRateLimit.mockImplementation((fn: () => any) => fn());
+        mockAIProviderService.acquireProviderLease.mockResolvedValue({ release: vi.fn() });
     });
 
     afterEach(() => {
@@ -400,6 +402,8 @@ describe('Chat Service', () => {
     // ==========================================
     describe('streamChat', () => {
         it('should stream chat responses', async () => {
+            const release = vi.fn();
+            mockAIProviderService.acquireProviderLease.mockResolvedValueOnce({ release });
             const mockModel = {
                 stream: vi.fn().mockResolvedValue(
                     (async function* () {
@@ -438,6 +442,36 @@ describe('Chat Service', () => {
             const finalChunk = chunks[chunks.length - 1];
             expect(finalChunk.done).toBe(true);
             expect(finalChunk.sources).toBeDefined();
+            expect(mockAIProviderService.acquireProviderLease).toHaveBeenCalledOnce();
+            expect(release).toHaveBeenCalledWith(expect.any(Number));
+            expect(mockModel.stream).toHaveBeenCalledWith(expect.any(Array), { signal: undefined });
+        });
+
+        it('releases provider admission when streaming fails mid-response', async () => {
+            const release = vi.fn();
+            mockAIProviderService.acquireProviderLease.mockResolvedValueOnce({ release });
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'partial' };
+                    throw new Error('provider disconnected');
+                })()),
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            const consume = async () => {
+                for await (const _chunk of streamChat('Question?', 'HELP', 'company-1', 'user-1', { enableRAG: false })) {
+                    // Consume until the provider throws.
+                }
+            };
+
+            await expect(consume()).rejects.toThrow(ChatServiceError);
+            expect(release).toHaveBeenCalledOnce();
         });
     });
 

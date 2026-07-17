@@ -42,6 +42,8 @@ export interface AIConfig {
         maxConcurrent: number;
         maxRequestsPerMinute: number;
         tokenBudgetPerDay: number;
+        maxQueueDepth: number;
+        queueTimeoutMs: number;
     };
 }
 
@@ -61,6 +63,8 @@ const DEFAULTS = {
     MAX_CONCURRENT: 5,
     MAX_REQUESTS_PER_MINUTE: 60,
     TOKEN_BUDGET_PER_DAY: 1000000,
+    MAX_QUEUE_DEPTH: 100,
+    QUEUE_TIMEOUT_MS: 15000,
 };
 
 /**
@@ -106,6 +110,8 @@ export function loadAIConfig(): AIConfig {
             maxConcurrent: parseInt(process.env.AI_MAX_CONCURRENT || String(DEFAULTS.MAX_CONCURRENT), 10),
             maxRequestsPerMinute: parseInt(process.env.AI_MAX_REQUESTS_PER_MINUTE || String(DEFAULTS.MAX_REQUESTS_PER_MINUTE), 10),
             tokenBudgetPerDay: parseInt(process.env.AI_TOKEN_BUDGET_PER_DAY || String(DEFAULTS.TOKEN_BUDGET_PER_DAY), 10),
+            maxQueueDepth: parseInt(process.env.AI_MAX_QUEUE_DEPTH || String(DEFAULTS.MAX_QUEUE_DEPTH), 10),
+            queueTimeoutMs: parseInt(process.env.AI_QUEUE_TIMEOUT_MS || String(DEFAULTS.QUEUE_TIMEOUT_MS), 10),
         },
     };
 

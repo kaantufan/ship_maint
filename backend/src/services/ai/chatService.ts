@@ -15,7 +15,7 @@
 
 import { HumanMessage, SystemMessage, AIMessage, BaseMessage } from '@langchain/core/messages';
 import { getTenantPrisma } from '../../config/tenantPrisma';
-import { createChatModel, getSystemPrompt, withRateLimit, AIProviderError, checkProviderHealth } from './aiProviderService';
+import { acquireProviderLease, createChatModel, getSystemPrompt, withRateLimit, AIProviderError, checkProviderHealth } from './aiProviderService';
 import { retrieveContext, RAGContext } from './ragPipeline';
 import { ChatbotType, getModelInfo } from '../../config/aiConfig';
 import { estimateCost, logAiCost } from './costTracker';
@@ -74,6 +74,8 @@ export interface ChatOptions {
     metadata?: Record<string, unknown>;
     /** Internal route-level reservation used to validate SSE before headers flush. */
     quotaReservation?: AiQuotaReservation;
+    /** Propagates client disconnect/cancellation through admission and provider calls. */
+    signal?: AbortSignal;
 }
 
 /** Conversation summary */
@@ -417,8 +419,9 @@ export async function chat(
 
         // Execute chat completion with rate limiting
         const response = await withRateLimit(
-            () => model.invoke(messages),
-            message.length / 4 + (context.content?.length || 0) / 4
+            (signal) => model.invoke(messages, { signal }),
+            message.length / 4 + (context.content?.length || 0) / 4,
+            { signal: options.signal },
         ) as { content: string | unknown };
 
         const content = typeof response.content === 'string'
@@ -598,21 +601,29 @@ export async function* streamChat(
         // Get streaming chat model
         const model = createChatModel(true, options.temperature ?? 0.3);
 
-        // Stream response
+        // Hold provider admission for the entire async iteration. Releasing
+        // after model.stream() returns would allow unbounded concurrent sockets.
+        const providerEstimate = message.length / 4 + (context.content?.length || 0) / 4;
+        const providerLease = await acquireProviderLease(providerEstimate, { signal: options.signal });
         let fullContent = '';
-        const stream = await model.stream(messages);
+        try {
+            const stream = await model.stream(messages, { signal: options.signal });
 
-        for await (const chunk of stream) {
-            const content = typeof chunk.content === 'string'
-                ? chunk.content
-                : JSON.stringify(chunk.content);
+            for await (const chunk of stream) {
+                const content = typeof chunk.content === 'string'
+                    ? chunk.content
+                    : JSON.stringify(chunk.content);
 
-            fullContent += content;
+                fullContent += content;
 
-            yield {
-                content,
-                done: false,
-            };
+                yield {
+                    content,
+                    done: false,
+                };
+            }
+            providerLease.release(providerEstimate);
+        } finally {
+            providerLease.release();
         }
 
         // Calculate confidence

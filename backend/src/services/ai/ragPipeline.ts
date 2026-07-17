@@ -25,6 +25,11 @@ import {
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
 import {
+    createDocumentProvenance,
+    DocumentProvenance,
+    hasMatchingContentDigest,
+} from './documentProvenance';
+import {
     DOCUMENT_FACILITY_INCLUDE,
     resolveDocumentFacilityScope,
 } from '../facilityScopeService';
@@ -37,6 +42,8 @@ export interface ProcessedDocument {
     chunksProcessed: number;
     storedChunks: number;
     processingTimeMs: number;
+    contentDigest: string;
+    unchanged: boolean;
 }
 
 /** Vector search result with metadata */
@@ -148,37 +155,72 @@ async function assertCanonicalDocumentFacility(
  * @param documentId - Parent document ID
  * @param facilityId - Required facility scope
  */
-async function storeEmbeddings(
+async function replaceEmbeddings(
     chunks: EmbeddedChunk[],
     companyId: string,
     documentId: string | null,
     facilityId: string,
     sourceKey: string,
+    provenance: DocumentProvenance,
+    expectedStoredDigest: string | null,
 ): Promise<number> {
-    if (chunks.length === 0) {
-        return 0;
-    }
-
     const db = getTenantPrisma(companyId);
     let stored = 0;
 
     try {
-        // Use transaction for atomic insertion
+        // The old generation remains queryable while provider work runs. Delete
+        // and insert happen together only after the new vectors are complete.
         await db.$transaction(async (tx) => {
+            // Serialize replacements per tenant/source and compare the generation
+            // observed before provider work. A slower stale job must not overwrite
+            // a newer ingestion that completed while it was embedding.
+            await tx.$executeRaw`
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(${`${companyId}:${sourceKey}`}, 0)
+                )
+            `;
+            const currentRows = await tx.$queryRaw<Array<{ contentDigest: string | null }>>`
+                SELECT MIN(metadata->>'contentDigest') AS "contentDigest"
+                FROM document_embeddings
+                WHERE "sourceKey" = ${sourceKey}
+                AND "companyId" = ${companyId}
+                AND "facilityId" = ${facilityId}
+                HAVING COUNT(*) > 0
+                AND COUNT(DISTINCT metadata->>'contentDigest') = 1
+            `;
+            const currentDigest = currentRows[0]?.contentDigest ?? null;
+            if (currentDigest !== expectedStoredDigest) {
+                throw new RAGPipelineError(
+                    'Document changed during ingestion; retry with the latest generation',
+                    ErrorCode.OPTIMISTIC_LOCK,
+                );
+            }
+
+            await tx.$executeRaw`
+                DELETE FROM document_embeddings
+                WHERE "sourceKey" = ${sourceKey}
+                AND "companyId" = ${companyId}
+                AND "facilityId" = ${facilityId}
+            `;
+
             for (const chunk of chunks) {
                 const vectorString = `[${chunk.embedding.join(',')}]`;
 
                 await tx.$executeRaw`
                     INSERT INTO document_embeddings (
-                        id, content, embedding, metadata, "documentId", "sourceKey", "companyId", "facilityId", "createdAt"
+                        id, "chunkIndex", content, embedding, metadata, "documentId", "sourceKey", "companyId", "facilityId", "createdAt"
                     ) VALUES (
                         gen_random_uuid(),
+                        ${chunk.metadata.chunkIndex},
                         ${chunk.content},
                         ${vectorString}::vector,
                         ${JSON.stringify({
                             ...chunk.metadata,
                             sourceDocument: chunk.metadata.sourceDocument,
                             chunkIndex: chunk.metadata.chunkIndex,
+                            provenanceSchemaVersion: provenance.schemaVersion,
+                            contentDigest: provenance.contentDigest,
+                            sourceKey: provenance.sourceKey,
                         })},
                         ${documentId},
                         ${sourceKey},
@@ -200,6 +242,7 @@ async function storeEmbeddings(
 
         return stored;
     } catch (error) {
+        if (error instanceof RAGPipelineError) throw error;
         logger.error('Failed to store embeddings', {
             companyId,
             documentId,
@@ -210,6 +253,26 @@ async function storeEmbeddings(
             ErrorCode.DATABASE_ERROR
         );
     }
+}
+
+async function getStoredProvenance(
+    companyId: string,
+    facilityId: string,
+    sourceKey: string,
+): Promise<{ contentDigest: string | null; chunkCount: number } | null> {
+    const db = getTenantPrisma(companyId);
+    const rows = await db.$queryRaw<Array<{ contentDigest: string | null; chunkCount: number }>>`
+        SELECT
+            MIN(metadata->>'contentDigest') AS "contentDigest",
+            COUNT(*)::int AS "chunkCount"
+        FROM document_embeddings
+        WHERE "sourceKey" = ${sourceKey}
+        AND "companyId" = ${companyId}
+        AND "facilityId" = ${facilityId}
+        HAVING COUNT(*) > 0
+        AND COUNT(DISTINCT metadata->>'contentDigest') = 1
+    `;
+    return rows[0] ?? null;
 }
 
 /**
@@ -289,11 +352,24 @@ export async function ingestDocument(
         });
 
         const loadedDoc = await loadDocument(filePath);
+        const sourceKey = `doc:${documentId}`;
+        const provenance = createDocumentProvenance(loadedDoc.content, sourceKey);
+        const existing = await getStoredProvenance(companyId, options.facilityId, sourceKey);
 
-        // Step 2: Clear existing embeddings (re-ingestion case)
-        await clearDocumentEmbeddings(companyId, documentId);
+        if (existing && hasMatchingContentDigest(existing.contentDigest, provenance)) {
+            return {
+                documentId,
+                sourceKey,
+                filename: loadedDoc.metadata.filename,
+                chunksProcessed: existing.chunkCount,
+                storedChunks: existing.chunkCount,
+                processingTimeMs: Date.now() - startTime,
+                contentDigest: provenance.contentDigest,
+                unchanged: true,
+            };
+        }
 
-        // Step 3: Process (chunk + embed)
+        // Step 2: Process (chunk + embed) while the previous generation remains.
         const embeddedChunks = await processDocuments(
             [{
                 content: loadedDoc.content,
@@ -301,26 +377,31 @@ export async function ingestDocument(
                 metadata: {
                     ...loadedDoc.metadata,
                     ...options.metadata,
+                    contentDigest: provenance.contentDigest,
+                    provenanceSchemaVersion: provenance.schemaVersion,
+                    sourceKey,
                 },
             }],
             options.chunking,
             options.onProgress
         );
 
-        // Step 4: Store embeddings
-        const stored = await storeEmbeddings(
+        // Step 3: Atomically replace the old generation.
+        const stored = await replaceEmbeddings(
             embeddedChunks,
             companyId,
             documentId,
             options.facilityId,
-            `doc:${documentId}`,
+            sourceKey,
+            provenance,
+            existing?.contentDigest ?? null,
         );
 
         const processingTime = Date.now() - startTime;
 
         logger.info('Document ingestion completed', {
             documentId,
-            sourceKey: `doc:${documentId}`,
+            sourceKey,
             companyId,
             chunksProcessed: embeddedChunks.length,
             stored,
@@ -329,11 +410,13 @@ export async function ingestDocument(
 
         return {
             documentId,
-            sourceKey: `doc:${documentId}`,
+            sourceKey,
             filename: loadedDoc.metadata.filename,
             chunksProcessed: embeddedChunks.length,
             storedChunks: stored,
             processingTimeMs: processingTime,
+            contentDigest: provenance.contentDigest,
+            unchanged: false,
         };
     } catch (error) {
         if (error instanceof DocumentLoaderError || error instanceof RAGPipelineError) {
@@ -404,27 +487,46 @@ export async function ingestTextContent(
             contentLength: content.length,
         });
 
-        // Clear existing embeddings
-        if (documentId) await clearDocumentEmbeddings(companyId, documentId);
+        const provenance = createDocumentProvenance(content, sourceKey);
+        const existing = await getStoredProvenance(companyId, options.facilityId, sourceKey);
+        if (existing && hasMatchingContentDigest(existing.contentDigest, provenance)) {
+            return {
+                documentId,
+                sourceKey,
+                filename: sourceName,
+                chunksProcessed: existing.chunkCount,
+                storedChunks: existing.chunkCount,
+                processingTimeMs: Date.now() - startTime,
+                contentDigest: provenance.contentDigest,
+                unchanged: true,
+            };
+        }
 
         // Process content
         const embeddedChunks = await processDocuments(
             [{
                 content,
                 sourceDocument: sourceName,
-                metadata: options.metadata,
+                metadata: {
+                    ...options.metadata,
+                    contentDigest: provenance.contentDigest,
+                    provenanceSchemaVersion: provenance.schemaVersion,
+                    sourceKey,
+                },
             }],
             options.chunking,
             options.onProgress
         );
 
         // Store embeddings
-        const stored = await storeEmbeddings(
+        const stored = await replaceEmbeddings(
             embeddedChunks,
             companyId,
             documentId,
             options.facilityId,
             sourceKey,
+            provenance,
+            existing?.contentDigest ?? null,
         );
 
         const processingTime = Date.now() - startTime;
@@ -445,8 +547,11 @@ export async function ingestTextContent(
             chunksProcessed: embeddedChunks.length,
             storedChunks: stored,
             processingTimeMs: processingTime,
+            contentDigest: provenance.contentDigest,
+            unchanged: false,
         };
     } catch (error) {
+        if (error instanceof RAGPipelineError) throw error;
         logger.error('Text content ingestion failed', {
             documentId,
             companyId,

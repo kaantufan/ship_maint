@@ -32,6 +32,8 @@ const { mockConfig, mockLogger, mockChatOpenAI, mockOpenAIEmbeddings, mockChatAn
             maxConcurrent: 3,
             maxRequestsPerMinute: 60,
             tokenBudgetPerDay: 1000000,
+            maxQueueDepth: 100,
+            queueTimeoutMs: 15000,
         },
     };
 
@@ -131,11 +133,18 @@ import {
     AIProviderError,
     getSystemPrompt,
     supportsStreaming,
+    __resetProviderAdmissionForTests,
 } from './aiProviderService';
 
 describe('AI Provider Service', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        __resetProviderAdmissionForTests();
+        mockConfig.rateLimit.maxConcurrent = 3;
+        mockConfig.rateLimit.maxRequestsPerMinute = 60;
+        mockConfig.rateLimit.maxQueueDepth = 100;
+        mockConfig.rateLimit.queueTimeoutMs = 15000;
+        mockConfig.rateLimit.tokenBudgetPerDay = 1000000;
     });
 
     afterEach(() => {
@@ -257,6 +266,75 @@ describe('AI Provider Service', () => {
             await expect(
                 withRateLimit(fn, 2000000)
             ).rejects.toThrow(AIProviderError);
+        });
+
+        it('reserves daily budget across concurrent provider admissions', async () => {
+            mockConfig.rateLimit.tokenBudgetPerDay = 100;
+            let releaseFirst!: () => void;
+            const first = withRateLimit(
+                () => new Promise<void>((resolve) => { releaseFirst = resolve; }),
+                80,
+            );
+            await vi.waitFor(() => expect(getRateLimitStatus().activeRequests).toBe(1));
+
+            await expect(withRateLimit(async () => 'over budget', 30)).rejects.toMatchObject({
+                code: 'RATE_LIMITED',
+            });
+
+            releaseFirst();
+            await first;
+            mockConfig.rateLimit.tokenBudgetPerDay = 1000000;
+        });
+
+        it('rejects admission when the bounded queue is full', async () => {
+            mockConfig.rateLimit.maxConcurrent = 1;
+            mockConfig.rateLimit.maxQueueDepth = 1;
+            let releaseFirst!: () => void;
+            const first = withRateLimit(() => new Promise<void>((resolve) => { releaseFirst = resolve; }));
+            await vi.waitFor(() => expect(getRateLimitStatus().activeRequests).toBe(1));
+            const queued = withRateLimit(async () => 'queued');
+
+            await expect(withRateLimit(async () => 'overflow')).rejects.toMatchObject({
+                code: 'RATE_LIMITED',
+            });
+
+            releaseFirst();
+            await first;
+            await expect(queued).resolves.toBe('queued');
+        });
+
+        it('times out a queued request and removes its waiter', async () => {
+            vi.useFakeTimers();
+            mockConfig.rateLimit.maxConcurrent = 1;
+            let releaseFirst!: () => void;
+            const first = withRateLimit(() => new Promise<void>((resolve) => { releaseFirst = resolve; }));
+            await Promise.resolve();
+            const queued = withRateLimit(async () => 'never', undefined, { queueTimeoutMs: 50 });
+            const rejection = expect(queued).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+
+            await vi.advanceTimersByTimeAsync(51);
+            await rejection;
+            expect(getRateLimitStatus().queuedRequests).toBe(0);
+            releaseFirst();
+            await first;
+            vi.useRealTimers();
+        });
+
+        it('removes an aborted queued request without invoking it', async () => {
+            mockConfig.rateLimit.maxConcurrent = 1;
+            let releaseFirst!: () => void;
+            const first = withRateLimit(() => new Promise<void>((resolve) => { releaseFirst = resolve; }));
+            await vi.waitFor(() => expect(getRateLimitStatus().activeRequests).toBe(1));
+            const controller = new AbortController();
+            const fn = vi.fn().mockResolvedValue('never');
+            const queued = withRateLimit(fn, undefined, { signal: controller.signal });
+            controller.abort();
+
+            await expect(queued).rejects.toBeInstanceOf(AIProviderError);
+            expect(fn).not.toHaveBeenCalled();
+            expect(getRateLimitStatus().queuedRequests).toBe(0);
+            releaseFirst();
+            await first;
         });
     });
 

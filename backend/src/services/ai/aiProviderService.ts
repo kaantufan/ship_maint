@@ -33,18 +33,39 @@ interface RateLimitState {
     activeRequests: number;
     requestsThisMinute: number;
     tokensToday: number;
+    reservedTokens: number;
     lastMinuteReset: Date;
     lastDayReset: Date;
-    queue: Array<() => void>;
+    queue: ProviderWaiter[];
+    drainTimer: ReturnType<typeof setTimeout> | null;
+}
+
+interface ProviderWaiter {
+    resolve: () => void;
+    reject: (error: Error) => void;
+    timeout: ReturnType<typeof setTimeout>;
+    signal?: AbortSignal;
+    abortHandler?: () => void;
+}
+
+export interface ProviderAdmissionOptions {
+    signal?: AbortSignal;
+    queueTimeoutMs?: number;
+}
+
+export interface ProviderLease {
+    release: (consumedTokens?: number) => void;
 }
 
 const rateLimitState: RateLimitState = {
     activeRequests: 0,
     requestsThisMinute: 0,
     tokensToday: 0,
+    reservedTokens: 0,
     lastMinuteReset: new Date(),
     lastDayReset: new Date(),
     queue: [],
+    drainTimer: null,
 };
 
 /**
@@ -70,65 +91,186 @@ function resetRateLimitsIfNeeded(): void {
 /**
  * Acquire rate limit slot with queuing.
  */
-async function acquireRateLimitSlot(): Promise<void> {
+function canAcquireSlot(): boolean {
     const config = getAIConfig();
-
     resetRateLimitsIfNeeded();
+    return rateLimitState.activeRequests < config.rateLimit.maxConcurrent
+        && rateLimitState.requestsThisMinute < config.rateLimit.maxRequestsPerMinute;
+}
 
-    // Check if we're at capacity
-    if (rateLimitState.activeRequests >= config.rateLimit.maxConcurrent ||
-        rateLimitState.requestsThisMinute >= config.rateLimit.maxRequestsPerMinute) {
-        // Queue this request
-        await new Promise<void>(resolve => {
-            rateLimitState.queue.push(resolve);
-        });
-        // Recursively check again after being dequeued
-        return acquireRateLimitSlot();
+function removeWaiter(waiter: ProviderWaiter): void {
+    const index = rateLimitState.queue.indexOf(waiter);
+    if (index >= 0) rateLimitState.queue.splice(index, 1);
+    clearTimeout(waiter.timeout);
+    if (waiter.signal && waiter.abortHandler) {
+        waiter.signal.removeEventListener('abort', waiter.abortHandler);
+    }
+}
+
+function scheduleMinuteDrain(): void {
+    if (rateLimitState.drainTimer || rateLimitState.queue.length === 0) return;
+    const elapsed = Date.now() - rateLimitState.lastMinuteReset.getTime();
+    const delay = Math.max(1, 60000 - elapsed);
+    rateLimitState.drainTimer = setTimeout(() => {
+        rateLimitState.drainTimer = null;
+        drainProviderQueue();
+    }, delay);
+    rateLimitState.drainTimer.unref?.();
+}
+
+function drainProviderQueue(): void {
+    while (rateLimitState.queue.length > 0 && canAcquireSlot()) {
+        const waiter = rateLimitState.queue.shift();
+        if (!waiter) break;
+        clearTimeout(waiter.timeout);
+        if (waiter.signal && waiter.abortHandler) {
+            waiter.signal.removeEventListener('abort', waiter.abortHandler);
+        }
+        rateLimitState.activeRequests++;
+        rateLimitState.requestsThisMinute++;
+        waiter.resolve();
     }
 
-    rateLimitState.activeRequests++;
-    rateLimitState.requestsThisMinute++;
+    if (rateLimitState.queue.length > 0) {
+        const config = getAIConfig();
+        if (rateLimitState.requestsThisMinute >= config.rateLimit.maxRequestsPerMinute) {
+            scheduleMinuteDrain();
+        }
+    } else if (rateLimitState.drainTimer) {
+        clearTimeout(rateLimitState.drainTimer);
+        rateLimitState.drainTimer = null;
+    }
+}
+
+/** Acquire a bounded provider slot without recursive/unbounded waiters. */
+async function acquireRateLimitSlot(options: ProviderAdmissionOptions = {}): Promise<void> {
+    const config = getAIConfig();
+
+    if (options.signal?.aborted) {
+        throw new AIProviderError('AI provider request was cancelled', config.provider);
+    }
+
+    if (rateLimitState.queue.length === 0 && canAcquireSlot()) {
+        rateLimitState.activeRequests++;
+        rateLimitState.requestsThisMinute++;
+        return;
+    }
+
+    const maxQueueDepth = Math.max(0, config.rateLimit.maxQueueDepth ?? 100);
+    if (rateLimitState.queue.length >= maxQueueDepth) {
+        throw new AIProviderError('AI provider queue is full', config.provider, ErrorCode.RATE_LIMITED);
+    }
+
+    const queueTimeoutMs = Math.max(1, options.queueTimeoutMs ?? config.rateLimit.queueTimeoutMs ?? 15000);
+    await new Promise<void>((resolve, reject) => {
+        const waiter = {} as ProviderWaiter;
+        waiter.resolve = resolve;
+        waiter.reject = reject;
+        waiter.signal = options.signal;
+        waiter.timeout = setTimeout(() => {
+            removeWaiter(waiter);
+            reject(new AIProviderError('AI provider queue timed out', config.provider, ErrorCode.RATE_LIMITED));
+        }, queueTimeoutMs);
+        waiter.timeout.unref?.();
+        if (options.signal) {
+            waiter.abortHandler = () => {
+                removeWaiter(waiter);
+                reject(new AIProviderError('AI provider request was cancelled', config.provider));
+            };
+            options.signal.addEventListener('abort', waiter.abortHandler, { once: true });
+        }
+        rateLimitState.queue.push(waiter);
+        drainProviderQueue();
+    });
 }
 
 /**
  * Release rate limit slot and process queue.
  */
 function releaseRateLimitSlot(): void {
-    rateLimitState.activeRequests--;
-
-    // Process queued requests
-    if (rateLimitState.queue.length > 0) {
-        const next = rateLimitState.queue.shift();
-        if (next) next();
-    }
+    rateLimitState.activeRequests = Math.max(0, rateLimitState.activeRequests - 1);
+    drainProviderQueue();
 }
 
 /**
  * Execute a function with rate limiting.
  */
-export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: number): Promise<T> {
-    const config = getAIConfig();
+export async function withRateLimit<T>(
+    fn: (signal?: AbortSignal) => Promise<T>,
+    estimatedTokens?: number,
+    options: ProviderAdmissionOptions = {},
+): Promise<T> {
+    const lease = await acquireProviderLease(estimatedTokens, options);
 
-    // Check daily token budget
-    if (estimatedTokens && rateLimitState.tokensToday + estimatedTokens > config.rateLimit.tokenBudgetPerDay) {
+    try {
+        if (options.signal?.aborted) {
+            throw new AIProviderError('AI provider request was cancelled', getAIConfig().provider);
+        }
+        const result = await fn(options.signal);
+        lease.release(estimatedTokens);
+        return result;
+    } finally {
+        lease.release();
+    }
+}
+
+/**
+ * Acquire an idempotent lease for streaming provider calls. Callers must hold
+ * the lease until iteration completes; obtaining only the AsyncIterable is not
+ * enough because the network request continues while chunks are consumed.
+ */
+export async function acquireProviderLease(
+    estimatedTokens?: number,
+    options: ProviderAdmissionOptions = {},
+): Promise<ProviderLease> {
+    const config = getAIConfig();
+    const reservation = Math.max(0, estimatedTokens ?? 0);
+    if (rateLimitState.tokensToday + rateLimitState.reservedTokens + reservation > config.rateLimit.tokenBudgetPerDay) {
         throw new AIProviderError(
             'Daily token budget exceeded',
             config.provider,
-            ErrorCode.RATE_LIMITED
+            ErrorCode.RATE_LIMITED,
         );
     }
 
-    await acquireRateLimitSlot();
-
+    // Reserve synchronously before the first await so concurrent admissions
+    // cannot each observe the same remaining daily budget.
+    rateLimitState.reservedTokens += reservation;
     try {
-        const result = await fn();
-        if (estimatedTokens) {
-            rateLimitState.tokensToday += estimatedTokens;
-        }
-        return result;
-    } finally {
-        releaseRateLimitSlot();
+        await acquireRateLimitSlot(options);
+    } catch (error) {
+        rateLimitState.reservedTokens = Math.max(0, rateLimitState.reservedTokens - reservation);
+        throw error;
     }
+    let released = false;
+    return {
+        release(consumedTokens?: number) {
+            if (released) return;
+            released = true;
+            rateLimitState.reservedTokens = Math.max(0, rateLimitState.reservedTokens - reservation);
+            if (consumedTokens && consumedTokens > 0) {
+                rateLimitState.tokensToday += consumedTokens;
+            }
+            releaseRateLimitSlot();
+        },
+    };
+}
+
+/** Test-only deterministic reset for module-level admission state. */
+export function __resetProviderAdmissionForTests(): void {
+    for (const waiter of [...rateLimitState.queue]) {
+        removeWaiter(waiter);
+        waiter.reject(new AIProviderError('AI provider admission reset', getAIConfig().provider));
+    }
+    if (rateLimitState.drainTimer) clearTimeout(rateLimitState.drainTimer);
+    rateLimitState.activeRequests = 0;
+    rateLimitState.requestsThisMinute = 0;
+    rateLimitState.tokensToday = 0;
+    rateLimitState.reservedTokens = 0;
+    rateLimitState.lastMinuteReset = new Date();
+    rateLimitState.lastDayReset = new Date();
+    rateLimitState.queue = [];
+    rateLimitState.drainTimer = null;
 }
 
 /**

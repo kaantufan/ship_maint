@@ -11,6 +11,7 @@ const {
     mockLogger,
 } = vi.hoisted(() => {
     const mockPrisma = {
+        $queryRaw: vi.fn(),
         $queryRawUnsafe: vi.fn(),
         $executeRaw: vi.fn(),
         $transaction: vi.fn((fn) => fn(mockPrisma)),
@@ -111,6 +112,7 @@ describe('RAG Pipeline Service', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockPrisma.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        mockPrisma.$queryRaw.mockResolvedValue([]);
         mockPrisma.document.findFirst.mockResolvedValue({
             id: 'doc-1',
             companyId: 'company-1',
@@ -171,7 +173,7 @@ describe('RAG Pipeline Service', () => {
             expect(result.processingTimeMs).toBeGreaterThanOrEqual(0);
         });
 
-        it('should clear existing embeddings before re-ingestion', async () => {
+        it('atomically replaces existing embeddings after processing', async () => {
             const loadedDoc = {
                 content: 'New content',
                 metadata: { filename: 'test.pdf' },
@@ -185,8 +187,30 @@ describe('RAG Pipeline Service', () => {
                 facilityId: 'facility-1',
             });
 
-            // Should clear existing embeddings first - verify the mock was called
+            // One scoped delete executes inside the same transaction used by inserts.
             expect(mockPrisma.$executeRaw).toHaveBeenCalled();
+        });
+
+        it('skips provider work when the exact stored digest is unchanged', async () => {
+            const loadedDoc = {
+                content: 'Unchanged content',
+                metadata: { filename: 'test.pdf' },
+            };
+            mockDocumentLoader.loadDocument.mockResolvedValue(loadedDoc);
+            const { digestDocumentContent } = await import('./documentProvenance');
+            mockPrisma.$queryRaw.mockResolvedValue([{
+                contentDigest: digestDocumentContent(loadedDoc.content),
+                chunkCount: 3,
+            }]);
+
+            const result = await ingestDocument('/path/to/test.pdf', 'doc-1', 'company-1', {
+                facilityId: 'facility-1',
+            });
+
+            expect(result.unchanged).toBe(true);
+            expect(result.storedChunks).toBe(3);
+            expect(mockEmbeddingService.processDocuments).not.toHaveBeenCalled();
+            expect(mockPrisma.$executeRaw).not.toHaveBeenCalled();
         });
 
         it('should throw RAGPipelineError on document load failure', async () => {
@@ -272,6 +296,55 @@ describe('RAG Pipeline Service', () => {
 
             expect(result.documentId).toBeNull();
             expect(result.sourceKey).toMatch(/^manual:[0-9a-f-]{36}$/);
+            expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(3);
+        });
+
+        it('persists digest provenance without placing source content in log metadata', async () => {
+            mockEmbeddingService.processDocuments.mockResolvedValue([{
+                content: 'manual chunk',
+                metadata: { chunkIndex: 0 },
+                embedding: Array(1536).fill(0.1),
+            }]);
+            mockPrisma.$executeRaw.mockResolvedValue(1);
+            const sourceKey = 'manual:123e4567-e89b-42d3-a456-426614174000';
+
+            const result = await ingestTextContent('Sensitive manual content', null, 'company-1', {
+                facilityId: 'facility-1',
+                sourceKey,
+            });
+
+            expect(result.contentDigest).toMatch(/^[a-f0-9]{64}$/);
+            expect(result.unchanged).toBe(false);
+            expect(mockEmbeddingService.processDocuments).toHaveBeenCalledWith([
+                expect.objectContaining({
+                    metadata: expect.objectContaining({
+                        contentDigest: result.contentDigest,
+                        provenanceSchemaVersion: 1,
+                        sourceKey,
+                    }),
+                }),
+            ], undefined, undefined);
+            expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('Sensitive manual content');
+        });
+
+        it('rejects a stale concurrent replacement instead of overwriting newer vectors', async () => {
+            const { digestDocumentContent } = await import('./documentProvenance');
+            const observedDigest = digestDocumentContent('old content');
+            mockPrisma.$queryRaw
+                .mockResolvedValueOnce([{ contentDigest: observedDigest, chunkCount: 1 }])
+                .mockResolvedValueOnce([{ contentDigest: digestDocumentContent('newer concurrent content') }]);
+            mockEmbeddingService.processDocuments.mockResolvedValue([{
+                content: 'candidate chunk',
+                metadata: { chunkIndex: 0 },
+                embedding: Array(1536).fill(0.1),
+            }]);
+
+            await expect(ingestTextContent('our stale candidate', null, 'company-1', {
+                facilityId: 'facility-1',
+                sourceKey: 'manual:123e4567-e89b-42d3-a456-426614174000',
+            })).rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK' });
+
+            // Only the advisory lock query ran; delete/insert never executed.
             expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
         });
 
