@@ -496,7 +496,7 @@ router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (re
         const adminId = (req as any).adminUser?.id;
         if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
         const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-        if (!adminUser) { res.status(404).json({ success: false, error: 'Admin not found' }); return; }
+        if (!adminUser || !adminUser.isActive) { res.status(404).json({ success: false, error: 'Admin not found' }); return; }
         if (adminUser.totpEnabled) { res.status(409).json({ success: false, error: '2FA already enabled' }); return; }
 
         const secret = generateSecret();
@@ -510,6 +510,8 @@ router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (re
             const update = await tx.adminUser.updateMany({
                 where: {
                     id: adminId,
+                    isActive: true,
+                    securityVersion: adminUser.securityVersion,
                     totpEnabled: false,
                     totpSecret: adminUser.totpSecret,
                 },
@@ -1305,6 +1307,8 @@ router.post('/forgot-password',
                     const current = await tx.user.findFirst({
                         where: { id: user.id, _includeDeleted: true },
                         select: {
+                            email: true,
+                            name: true,
                             isActive: true,
                             deletedAt: true,
                             passwordResetToken: true,
@@ -1312,7 +1316,14 @@ router.post('/forgot-password',
                             updatedAt: true,
                         },
                     });
-                    if (!current || !current.isActive || current.deletedAt) return false;
+                    if (
+                        !current
+                        || !current.isActive
+                        || current.deletedAt
+                        || current.email !== email
+                        || current.email !== user.email
+                        || current.updatedAt.getTime() !== user.updatedAt.getTime()
+                    ) return false;
 
                     // Every request gets a fresh credential. Reusing an existing
                     // token lets an older failed delivery revoke a credential that
@@ -1345,8 +1356,8 @@ router.post('/forgot-password',
                             domainEventId: crypto.randomUUID(),
                             eventType: 'PASSWORD_RESET',
                             recipientId: user.id,
-                            recipientNameSnapshot: user.name,
-                            recipientEmailSnapshot: user.email,
+                            recipientNameSnapshot: current.name,
+                            recipientEmailSnapshot: current.email,
                             channel: NotificationOutboxChannel.EMAIL,
                             actionUrl: '/reset-password',
                             title: 'Password reset requested',

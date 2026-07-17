@@ -293,21 +293,33 @@ async function currentPasswordResetCredential(
   row: ClaimedOutboxRow,
   payload: { tokenDigest: string; expiresAt: Date },
 ): Promise<string | null> {
-  if (payload.expiresAt <= new Date()) return null;
   const current = await db.user.findFirst({
     where: {
       id: row.recipientId!,
       companyId: row.companyId,
       isActive: true,
     },
-    select: { passwordResetToken: true, passwordResetExpires: true },
+    select: { email: true, passwordResetToken: true, passwordResetExpires: true },
   });
   if (
     !current?.passwordResetToken
     || !current.passwordResetExpires
+    || current.email !== row.recipientEmailSnapshot
     || current.passwordResetExpires.getTime() !== payload.expiresAt.getTime()
     || passwordResetTokenDigest(current.passwordResetToken) !== payload.tokenDigest
   ) return null;
+  if (payload.expiresAt <= new Date()) {
+    await db.user.updateMany({
+      where: {
+        id: row.recipientId!,
+        companyId: row.companyId,
+        passwordResetToken: current.passwordResetToken,
+        passwordResetExpires: current.passwordResetExpires,
+      },
+      data: { passwordResetToken: null, passwordResetExpires: null },
+    });
+    return null;
+  }
   return current.passwordResetToken;
 }
 

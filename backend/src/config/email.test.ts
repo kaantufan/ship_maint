@@ -73,6 +73,7 @@ describe('email sender environment contract', () => {
             connectionTimeout: SMTP_OPERATION_TIMEOUT_MS,
             greetingTimeout: SMTP_OPERATION_TIMEOUT_MS,
             socketTimeout: SMTP_OPERATION_TIMEOUT_MS,
+            dnsTimeout: SMTP_OPERATION_TIMEOUT_MS,
         }));
     });
 

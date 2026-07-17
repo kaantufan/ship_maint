@@ -44,6 +44,7 @@ if (isDevMode) {
         connectionTimeout: SMTP_OPERATION_TIMEOUT_MS,
         greetingTimeout: SMTP_OPERATION_TIMEOUT_MS,
         socketTimeout: SMTP_OPERATION_TIMEOUT_MS,
+        dnsTimeout: SMTP_OPERATION_TIMEOUT_MS,
         auth: {
             user: process.env.SMTP_USER,
             pass: process.env.SMTP_PASS,

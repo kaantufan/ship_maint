@@ -453,7 +453,7 @@ describe('Auth Routes', () => {
 
         it('commits the TOTP secret with a sanitized admin audit record', async () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: adminId, email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN', totpEnabled: false, totpSecret: null,
+                id: adminId, email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN', isActive: true, securityVersion: 7, totpEnabled: false, totpSecret: null,
             });
             const req = createMockReq({
                 method: 'POST',
@@ -468,7 +468,7 @@ describe('Auth Routes', () => {
 
             const secret = mockPrisma.adminUser.updateMany.mock.calls[0][0].data.totpSecret;
             expect(mockPrisma.adminUser.updateMany).toHaveBeenCalledWith({
-                where: { id: adminId, totpEnabled: false, totpSecret: null },
+                where: { id: adminId, isActive: true, securityVersion: 7, totpEnabled: false, totpSecret: null },
                 data: { totpSecret: secret, totpEnabled: false },
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledOnce();
@@ -486,7 +486,7 @@ describe('Auth Routes', () => {
 
         it('fails closed when TOTP setup audit persistence fails', async () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: adminId, email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN', totpEnabled: false, totpSecret: null,
+                id: adminId, email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN', isActive: true, securityVersion: 7, totpEnabled: false, totpSecret: null,
             });
             mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
             const req = createMockReq({
@@ -505,7 +505,7 @@ describe('Auth Routes', () => {
 
         it('returns no secret and no audit when a parallel setup wins the CAS', async () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({
-                id: adminId, email: 'admin@example.com', role: 'PLATFORM_ADMIN', totpEnabled: false, totpSecret: null,
+                id: adminId, email: 'admin@example.com', role: 'PLATFORM_ADMIN', isActive: true, securityVersion: 7, totpEnabled: false, totpSecret: null,
             });
             mockPrisma.adminUser.updateMany.mockResolvedValueOnce({ count: 0 });
             const res = buildRes();
@@ -2670,6 +2670,34 @@ describe('Auth Routes', () => {
             expect(JSON.stringify(mockPrisma.notificationOutbox.create.mock.calls)).not.toContain(firstToken);
             expect(JSON.stringify(mockPrisma.notificationOutbox.create.mock.calls)).not.toContain(secondToken);
             expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
+        });
+
+        it('abandons a reset when the locked account email/version changed after lookup', async () => {
+            const original = {
+                id: 'user-email-race', email: 'old@example.com', name: 'Original', isActive: true,
+                companyId: 'company-1', updatedAt: new Date('2026-07-17T10:00:00.000Z'),
+            };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(original)
+                .mockResolvedValueOnce({
+                    ...original,
+                    email: 'new@example.com',
+                    name: 'Updated',
+                    updatedAt: new Date('2026-07-17T10:01:00.000Z'),
+                    deletedAt: null,
+                    passwordResetToken: null,
+                    passwordResetExpires: null,
+                });
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { email: original.email },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
         });
 
         it('keeps the enumeration-safe response and sends no email when reset-request audit fails', async () => {
