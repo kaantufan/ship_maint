@@ -298,7 +298,13 @@ async function currentPasswordResetCredential(
       id: row.recipientId!,
       companyId: row.companyId,
     },
-    select: { email: true, isActive: true, passwordResetToken: true, passwordResetExpires: true },
+    select: {
+      email: true,
+      isActive: true,
+      passwordResetToken: true,
+      passwordResetExpires: true,
+      updatedAt: true,
+    },
   });
   if (
     !current?.passwordResetToken
@@ -322,8 +328,14 @@ async function currentPasswordResetCredential(
         isActive: current.isActive,
         passwordResetToken: current.passwordResetToken,
         passwordResetExpires: current.passwordResetExpires,
+        updatedAt: current.updatedAt,
       },
-      data: { passwordResetToken: null, passwordResetExpires: null },
+      // Reset-delivery metadata is outside the authorization fingerprint.
+      data: {
+        passwordResetToken: null,
+        passwordResetExpires: null,
+        updatedAt: current.updatedAt,
+      },
     });
     return null;
   }

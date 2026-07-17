@@ -7,7 +7,7 @@ import { generateSecret, generateSync } from 'otplib';
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
+const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, mockRunAuthorizationMutation, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -119,6 +119,7 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
         mockPasswordUtil,
         mockDisconnectPersonnelSockets: vi.fn(),
         mockInvalidateUserCache: vi.fn(),
+        mockRunAuthorizationMutation: vi.fn(),
         MockDeviceLimitReachedError,
         MockRefreshAlreadyRotatedError,
     };
@@ -156,6 +157,10 @@ vi.mock('../services/authService', () => ({
     authService: mockAuthService,
     DeviceLimitReachedError: MockDeviceLimitReachedError,
     RefreshAlreadyRotatedError: MockRefreshAlreadyRotatedError,
+}));
+
+vi.mock('../services/authorizationBarrierService', () => ({
+    runUserAuthorizationMutation: mockRunAuthorizationMutation,
 }));
 
 vi.mock('../socket/socketServer', () => ({
@@ -416,6 +421,11 @@ describe('Auth Routes', () => {
         mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
         mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
         mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+        mockRunAuthorizationMutation.mockImplementation(
+            async (db: any, _companyId: string, _userId: string, mutation: any) => db.$transaction(
+                async (tx: any) => (await mutation(tx, vi.fn().mockResolvedValue(undefined))).value,
+            ),
+        );
     });
 
     describe('empty-body route validation boundaries', () => {
@@ -1660,6 +1670,12 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('all devices');
+            expect(mockRunAuthorizationMutation).toHaveBeenCalledWith(
+                mockPrisma,
+                'company-1',
+                'user-1',
+                expect.any(Function),
+            );
             expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
                 where: { id: 'user-1', updatedAt: previousUpdatedAt },
                 data: { updatedAt: expect.any(Date) },
@@ -2243,6 +2259,12 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('Password changed');
+            expect(mockRunAuthorizationMutation).toHaveBeenCalledWith(
+                mockPrisma,
+                'company-1',
+                'user-1',
+                expect.any(Function),
+            );
             expect(mockBcrypt.hash).toHaveBeenCalledWith('newpass123', 12);
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -2357,6 +2379,12 @@ describe('Auth Routes', () => {
             // P0-3: short-lived setup token returned; user sets own password via /set-password
             expect(res.body.setupToken).toBeTruthy();
             expect(res.body.expiresIn).toBe(1800);
+            expect(mockRunAuthorizationMutation).toHaveBeenCalledWith(
+                mockPrisma,
+                'company-1',
+                'user-new',
+                expect.any(Function),
+            );
             // No password generated and no credential email sent anymore
             expect(mockPasswordUtil.generateSecurePassword).not.toHaveBeenCalled();
             expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
@@ -2571,6 +2599,12 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
+            expect(mockRunAuthorizationMutation).toHaveBeenCalledWith(
+                mockPrisma,
+                current.companyId,
+                current.id,
+                expect.any(Function),
+            );
             expect(mockPrisma.user.update).toHaveBeenCalledWith({
                 where: { id: current.id },
                 data: { status: 'APPROVED', passwordHash: 'hashed-password' },
@@ -2984,6 +3018,12 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('Password reset successfully');
+            expect(mockRunAuthorizationMutation).toHaveBeenCalledWith(
+                mockPrisma,
+                'company-1',
+                'user-1',
+                expect.any(Function),
+            );
             // Password updated
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({

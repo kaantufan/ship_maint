@@ -795,7 +795,7 @@ describe('tenant access distributed authorization propagation', () => {
             UserRole.MANAGER,
         )).rejects.toMatchObject({
             statusCode: 503,
-            code: 'AUTHORIZATION_BARRIER_COMPENSATION_FAILED',
+            code: 'AUTHORIZATION_BARRIER_RECONCILIATION_FAILED',
         });
         expect(invalidateUserCacheAcrossInstances).not.toHaveBeenCalled();
     });

@@ -46,6 +46,7 @@ import {
 import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
 import { writeAdminAudit } from '../services/adminAuditService';
 import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
+import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
 import {
     clearUserAuthCookies as clearAuthCookies,
     setUserAuthCookies as setAuthCookies,
@@ -583,7 +584,13 @@ router.post('/logout-all',
             return;
         }
         const db = getTenantPrisma(req.user!.companyId);
-        await db.$transaction(async (tx: any) => {
+        await runUserAuthorizationMutation(db, req.user!.companyId, req.user!.id, async (tx, beginBarrier) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id" FROM "users"
+                WHERE "companyId" = ${req.user!.companyId} AND "id" = ${req.user!.id}
+                FOR UPDATE
+            `);
+            await beginBarrier();
             await bumpUserAuthorizationUpdatedAt(
                 tx,
                 req.user!.companyId,
@@ -621,6 +628,7 @@ router.post('/logout-all',
                     metadata: { securityEvent: true },
                 },
             });
+            return { changed: true, value: true };
         });
         // Clear cache on all instances (R3 hardening, V7.2)
         invalidateUserCache(req.user!.id);
@@ -1107,7 +1115,7 @@ router.post('/change-password',
 
             const newPasswordHash = await bcrypt.hash(newPassword, 12);
 
-            await db.$transaction(async (tx: any) => {
+            await runUserAuthorizationMutation(db, user.companyId, user.id, async (tx, beginBarrier) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1128,6 +1136,7 @@ router.post('/change-password',
                     code: 'CURRENT_PASSWORD_INVALID',
                 });
 
+                await beginBarrier();
                 await tx.user.update({
                     where: { id: user.id },
                     data: { passwordHash: newPasswordHash },
@@ -1156,6 +1165,7 @@ router.post('/change-password',
                         metadata: { securityEvent: true, sessionsRevoked: true },
                     },
                 });
+                return { changed: true, value: true };
             });
             invalidateUserCache(user.id);
             disconnectPersonnelSockets(
@@ -1221,7 +1231,7 @@ router.post('/verify-email',
             }
 
             const db = getTenantPrisma(user.companyId);
-            const verifiedState = await db.$transaction(async (tx: any) => {
+            const verifiedState = await runUserAuthorizationMutation(db, user.companyId, user.id, async (tx, beginBarrier) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1248,8 +1258,9 @@ router.post('/verify-email',
                     || current.emailVerificationToken !== token
                     || !current.emailVerificationExpires
                     || current.emailVerificationExpires <= now
-                ) return null;
+                ) return { changed: false, value: null };
 
+                await beginBarrier();
                 const consumed = await tx.user.updateMany({
                     where: {
                         id: current.id,
@@ -1265,13 +1276,13 @@ router.post('/verify-email',
                         emailVerificationExpires: null,
                     },
                 });
-                if (consumed.count !== 1) return null;
+                if (consumed.count !== 1) throw new Error('Email verification state changed');
 
                 const verified = await tx.user.findFirst({
                     where: { id: current.id, _includeDeleted: true },
                     select: USER_AUTHORIZATION_STATE_SELECT,
                 });
-                if (!verified) return null;
+                if (!verified) throw new Error('Verified authorization state unavailable');
 
                 const setupToken = jwt.sign(
                     {
@@ -1299,7 +1310,7 @@ router.post('/verify-email',
                         metadata: { securityEvent: true },
                     },
                 });
-                return { user: verified, setupToken };
+                return { changed: true, value: { user: verified, setupToken } };
             });
             if (!verifiedState) {
                 res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
@@ -1375,7 +1386,7 @@ router.post('/set-password',
                 return;
             }
             const db = getTenantPrisma(payload.companyId);
-            const passwordSetupResult = await db.$transaction(async (tx: any) => {
+            const passwordSetupResult = await runUserAuthorizationMutation(db, user.companyId, user.id, async (tx, beginBarrier) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1394,14 +1405,15 @@ router.post('/set-password',
                     || !current.isActive
                     || current.deletedAt
                 ) {
-                    return 'INELIGIBLE' as const;
+                    return { changed: false, value: 'INELIGIBLE' as const };
                 }
                 if (buildUserAuthorizationVersion(current as any) !== payload.authzVersion) {
-                    return 'STALE' as const;
+                    return { changed: false, value: 'STALE' as const };
                 }
                 if (current.status === UserStatus.APPROVED && current.passwordHash) {
-                    return 'ALREADY_SET' as const;
+                    return { changed: false, value: 'ALREADY_SET' as const };
                 }
+                await beginBarrier();
                 await tx.user.update({
                     where: { id: user.id },
                     data: { status: UserStatus.APPROVED, passwordHash },
@@ -1430,7 +1442,7 @@ router.post('/set-password',
                         metadata: { securityEvent: true, sessionsRevoked: true },
                     },
                 });
-                return 'SET' as const;
+                return { changed: true, value: 'SET' as const };
             });
             if (passwordSetupResult === 'STALE') {
                 res.status(409).json({
@@ -1672,7 +1684,7 @@ router.post('/reset-password',
             const passwordHash = await bcrypt.hash(newPassword, 12);
 
             const db = getTenantPrisma(user.companyId);
-            const passwordWasReset = await db.$transaction(async (tx: any) => {
+            const passwordWasReset = await runUserAuthorizationMutation(db, user.companyId, user.id, async (tx, beginBarrier) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1696,8 +1708,9 @@ router.post('/reset-password',
                     || current.passwordResetToken !== token
                     || !current.passwordResetExpires
                     || current.passwordResetExpires <= new Date()
-                ) return false;
+                ) return { changed: false, value: false };
 
+                await beginBarrier();
                 await tx.user.update({
                     where: { id: user.id },
                     data: {
@@ -1730,7 +1743,7 @@ router.post('/reset-password',
                         metadata: { securityEvent: true, sessionsRevoked: true },
                     },
                 });
-                return true;
+                return { changed: true, value: true };
             });
             if (!passwordWasReset) {
                 res.status(400).json({ success: false, error: 'Invalid or expired reset token' });

@@ -96,3 +96,37 @@ Review commit scope replaces Pub/Sub acknowledgement as the security boundary wi
 - `npm run check:raw-sql` — PASS; 344 files, 14 callsites, 7 reviewed exemptions.
 - `npm run check:upsert` — PASS; 6/6 scoped.
 - Route inventory remains exactly 385 total / 199 PASS / 110 FAIL / 76 UNKNOWN; all 7 owned mutations and all 9 tenant-access routes are PASS. The global check remains expected non-zero only for later-wave rows.
+
+## Re-review 2: ambiguous commit and auth-writer slice
+
+This follow-up does **not** claim that every repository authorization writer is migrated. It closes the ambiguous-commit bug, centralizes the protocol and migrates the high-priority authentication writer group.
+
+- Extracted `authorizationBarrierService.ts` as the reusable single-user mutation boundary. Callers validate and lock first, then invoke `beginBarrier()` immediately before their first write; mutation and its durable audit stay in the same database transaction.
+- Removed the unsafe assumption that a rejected `$transaction` promise proves rollback. When a barrier exists and the client observes rejection, the helper performs a fresh tenant-primary authorization-state read and nonce-CAS reconciles the gate to the **observed** revision. It never restores a cached pre-transaction revision. If the fresh read is missing/unavailable, authorization remains `blocked` and the helper returns typed 503 `AUTHORIZATION_MUTATION_OUTCOME_UNRESOLVED`; failed CAS returns typed 503 `AUTHORIZATION_BARRIER_RECONCILIATION_FAILED`.
+- Migrated logout-all, authenticated password change, email verification, onboarding password set and reset-password completion to the shared barrier. Their refresh-token/device-session revocations and security activity audits remain inside the mutation transaction.
+- Migrated forced and confirmation-token device-session removal in `authService` to the same barrier.
+- Password-reset outbox cleanup is metadata-only, so it now explicitly preserves `User.updatedAt` with an exact CAS instead of spuriously invalidating authorization.
+- Route tests assert each migrated auth writer enters the shared barrier. The helper regression simulates “callback committed state, transaction promise rejected” and proves the gate finalizes to the new fingerprint, never the old one.
+
+### Re-review 2 gates
+
+- Focused GREEN: 10 files, 305/305 tests passed (shared barrier, cache, HTTP auth, auth routes/service, tenant access route/service, outbox, socket auth/server).
+- `npx tsc --noEmit --pretty false` — PASS.
+- focused production-source ESLint — PASS.
+- parser adversarial suite — 13/13 PASS.
+- raw-SQL scope — PASS; 346 files / 14 callsites / 7 reviewed exemptions.
+- upsert scope — PASS; 6/6 scoped.
+- Current route inventory: 385 total / 196 PASS / 113 FAIL / 76 UNKNOWN; tenant-access remains 9/9 PASS. The three additional FAIL rows are the migrated public auth writers (`verify-email`, `set-password`, `reset-password`): the conservative inventory parser does not yet recognize the new reviewed transaction wrapper as an atomic audit boundary. No parser allowlist was weakened in this slice.
+
+### Known authorization-writer B-gap (not review-clean)
+
+The next barrier batch must still migrate:
+
+- `tenantAdminRecoveryService` break-glass tenant-admin promotion.
+- `godDashboard` tenant user approve/update/deactivate writers.
+- facility creation's creator facility-assignment revision.
+- reachable personnel `PUT` rank/facility/part assignment mutation; inline name-only update should preserve `updatedAt`.
+- rank-policy update, which needs a deterministic multi-user barrier for every assigned user.
+- demo-clear scope deletion, which also needs a deterministic multi-user barrier.
+
+Legacy personnel handlers that are permanently stopped by moved-endpoint middleware are cleanup candidates rather than active barrier migrations. Until the B-gap above is closed, the global gate must not be described as writer-complete.

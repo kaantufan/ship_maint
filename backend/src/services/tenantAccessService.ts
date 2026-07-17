@@ -18,21 +18,14 @@ import {
     validatePersonnelAssignments,
     writePersonnelAudit,
 } from './personnelAuthorizationService';
-import {
-    buildUserAuthorizationVersion,
-    nextAuthorizationUpdatedAt,
-    USER_AUTHORIZATION_STATE_SELECT,
-} from '../utils/userAuthorizationVersion';
+import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { invalidateUserCacheAcrossInstances } from '../middleware/auth';
 import { disconnectPersonnelSocketsAcrossInstances } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { sendPasswordResetEmail, sendVerificationEmail } from './emailService';
 import logger from '../config/logger';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
-import {
-    prepareUserAuthorizationBarrierStrict,
-    setUserAuthorizationVersionFromBarrierStrict,
-} from './cacheInvalidator';
+import { runUserAuthorizationMutation } from './authorizationBarrierService';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
 export const TENANT_ASSIGNABLE_ROLES = [
@@ -324,20 +317,6 @@ async function deliverTenantAccessEmail(
     }
 }
 
-interface AuthorizationBarrierHandle {
-    nonce: string;
-    previousVersion: string;
-}
-
-async function readAuthorizationVersion(tx: any, targetId: string): Promise<string> {
-    const state = await tx.user.findFirst({
-        where: { id: targetId, _includeDeleted: true },
-        select: USER_AUTHORIZATION_STATE_SELECT,
-    });
-    if (!state) throw new Error('Authorization state no longer exists');
-    return buildUserAuthorizationVersion(state);
-}
-
 async function runAuthorizationMutation(
     db: TenantAccessDb,
     actor: TenantAccessActor,
@@ -347,63 +326,24 @@ async function runAuthorizationMutation(
         beginBarrier: () => Promise<void>,
     ) => Promise<boolean>,
 ): Promise<boolean> {
-    const barrier: { current: AuthorizationBarrierHandle | null } = { current: null };
-    let nextVersion = '';
-    let changed: boolean;
-    try {
-        changed = await db.$transaction(async (tx: any) => {
-            const beginBarrier = async () => {
-                if (barrier.current) throw new Error('Authorization barrier already prepared');
-                const previousVersion = await readAuthorizationVersion(tx, targetId);
-                const nonce = crypto.randomBytes(16).toString('hex');
-                await prepareUserAuthorizationBarrierStrict(actor.companyId, targetId, nonce);
-                barrier.current = { nonce, previousVersion };
-            };
-            const applied = await mutation(tx, beginBarrier);
-            if (applied) {
-                if (!barrier.current) throw new Error('Authorization mutation omitted its barrier');
-                nextVersion = await readAuthorizationVersion(tx, targetId);
-            }
-            return applied;
-        });
-    } catch (error) {
-        if (barrier.current) {
-            try {
-                await setUserAuthorizationVersionFromBarrierStrict(
-                    actor.companyId,
-                    targetId,
-                    barrier.current.nonce,
-                    barrier.current.previousVersion,
-                );
-            } catch {
-                throw new HttpError(
-                    503,
-                    'AUTHORIZATION_BARRIER_COMPENSATION_FAILED',
-                    'The access change was rolled back but authorization remains blocked',
-                );
-            }
-        }
-        throw error;
-    }
-
-    if (!changed || !barrier.current) return false;
-    try {
-        await setUserAuthorizationVersionFromBarrierStrict(
-            actor.companyId,
-            targetId,
-            barrier.current.nonce,
-            nextVersion,
-        );
-    } catch {
-        await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'failed');
-        throw new HttpError(
-            503,
-            'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
-            'The access change committed but authorization remains blocked',
-        );
-    }
-    await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'accepted');
-    return true;
+    return runUserAuthorizationMutation(
+        db,
+        actor.companyId,
+        targetId,
+        async (tx, beginBarrier) => {
+            const changed = await mutation(tx, beginBarrier);
+            return { changed, value: changed };
+        },
+        {
+            onFinalizationOutcome: (outcome) => recordExternalEffectOutcome(
+                db,
+                actor,
+                targetId,
+                'authorization-propagation',
+                outcome,
+            ),
+        },
+    );
 }
 
 function toLastActiveAt(user: any): string | null {

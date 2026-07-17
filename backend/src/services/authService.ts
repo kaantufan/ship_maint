@@ -25,6 +25,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
+import { runUserAuthorizationMutation } from './authorizationBarrierService';
 
 /**
  * Token pair returned after login or refresh.
@@ -713,7 +714,7 @@ export class AuthService {
         sessionId: string,
     ): Promise<boolean> {
         const tenantDb = getTenantPrisma(companyId);
-        return tenantDb.$transaction(async (tx: any) => {
+        return runUserAuthorizationMutation(tenantDb, companyId, userId, async (tx, beginBarrier) => {
             await tx.$queryRaw(Prisma.sql`
                 SELECT "id"
                 FROM "users"
@@ -725,13 +726,14 @@ export class AuthService {
                 where: { id: sessionId, userId, companyId, isActive: true },
                 select: { id: true, refreshTokenId: true },
             });
-            if (!session) return false;
+            if (!session) return { changed: false, value: false };
             const owner = await tx.user.findFirst({
                 where: { id: userId, _includeDeleted: true },
                 select: { updatedAt: true },
             });
-            if (!owner) return false;
+            if (!owner) return { changed: false, value: false };
 
+            await beginBarrier();
             if (session.refreshTokenId) {
                 await tx.refreshToken.updateMany({
                     where: {
@@ -759,7 +761,7 @@ export class AuthService {
             if (authorizationInvalidated.count !== 1) {
                 throw new Error('User authorization changed during device removal');
             }
-            return true;
+            return { changed: true, value: true };
         });
     }
 
@@ -798,7 +800,7 @@ export class AuthService {
         token: string,
     ): Promise<boolean> {
         const tenantDb = getTenantPrisma(companyId);
-        return tenantDb.$transaction(async (tx: any) => {
+        return runUserAuthorizationMutation(tenantDb, companyId, userId, async (tx, beginBarrier) => {
             await tx.$queryRaw(Prisma.sql`
                 SELECT "id"
                 FROM "users"
@@ -817,12 +819,13 @@ export class AuthService {
                 },
                 select: { id: true, refreshTokenId: true },
             });
-            if (!session) return false;
+            if (!session) return { changed: false, value: false };
             const owner = await tx.user.findFirst({
                 where: { id: userId, _includeDeleted: true },
                 select: { updatedAt: true },
             });
-            if (!owner) return false;
+            if (!owner) return { changed: false, value: false };
+            await beginBarrier();
             if (session.refreshTokenId) {
                 await tx.refreshToken.updateMany({
                     where: {
@@ -856,7 +859,7 @@ export class AuthService {
             if (authorizationInvalidated.count !== 1) {
                 throw new Error('User authorization changed during device removal');
             }
-            return true;
+            return { changed: true, value: true };
         });
     }
 

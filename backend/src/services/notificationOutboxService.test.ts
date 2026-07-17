@@ -102,7 +102,13 @@ describe('notification outbox processor', () => {
         id: 'user-1',
         companyId: 'company-1',
       }),
-      select: { email: true, isActive: true, passwordResetToken: true, passwordResetExpires: true },
+      select: {
+        email: true,
+        isActive: true,
+        passwordResetToken: true,
+        passwordResetExpires: true,
+        updatedAt: true,
+      },
     }));
     expect(sendPasswordResetEmailMock).toHaveBeenCalledWith(
       'requester@example.test',
@@ -135,10 +141,11 @@ describe('notification outbox processor', () => {
   it('dead-letters a reset when the current account email no longer matches the recipient snapshot', async () => {
     const token = '7'.repeat(64);
     const expiresAt = new Date(Date.now() + 60_000);
+    const updatedAt = new Date('2026-07-17T00:00:00.000Z');
     const tenant = db({
       user: {
         findFirst: vi.fn().mockResolvedValue({
-          email: 'new@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt,
+          email: 'new@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt, updatedAt,
         }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -156,20 +163,21 @@ describe('notification outbox processor', () => {
     expect(tenant.user.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'user-1', companyId: 'company-1', email: 'new@example.test', isActive: true,
-        passwordResetToken: token, passwordResetExpires: expiresAt,
+        passwordResetToken: token, passwordResetExpires: expiresAt, updatedAt,
       },
-      data: { passwordResetToken: null, passwordResetExpires: null },
+      data: { passwordResetToken: null, passwordResetExpires: null, updatedAt },
     });
   });
 
   it('CAS-clears the matching reset generation when the account is inactive', async () => {
     const token = '6'.repeat(64);
     const expiresAt = new Date(Date.now() + 60_000);
+    const updatedAt = new Date('2026-07-17T00:00:00.000Z');
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const tenant = db({
       user: {
         findFirst: vi.fn().mockResolvedValue({
-          email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt,
+          email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt, updatedAt,
         }),
         updateMany,
       },
@@ -183,19 +191,20 @@ describe('notification outbox processor', () => {
     expect(result).toBe('dead');
     expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 'user-1', companyId: 'company-1', email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt },
-      data: { passwordResetToken: null, passwordResetExpires: null },
+      where: { id: 'user-1', companyId: 'company-1', email: 'requester@example.test', isActive: false, passwordResetToken: token, passwordResetExpires: expiresAt, updatedAt },
+      data: { passwordResetToken: null, passwordResetExpires: null, updatedAt },
     });
   });
 
   it('CAS-clears the matching reset generation after it expires', async () => {
     const token = '5'.repeat(64);
     const expiresAt = new Date(Date.now() - 1_000);
+    const updatedAt = new Date('2026-07-17T00:00:00.000Z');
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const tenant = db({
       user: {
         findFirst: vi.fn().mockResolvedValue({
-          email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt,
+          email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt, updatedAt,
         }),
         updateMany,
       },
@@ -208,8 +217,8 @@ describe('notification outbox processor', () => {
 
     expect(result).toBe('dead');
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 'user-1', companyId: 'company-1', email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt },
-      data: { passwordResetToken: null, passwordResetExpires: null },
+      where: { id: 'user-1', companyId: 'company-1', email: 'requester@example.test', isActive: true, passwordResetToken: token, passwordResetExpires: expiresAt, updatedAt },
+      data: { passwordResetToken: null, passwordResetExpires: null, updatedAt },
     });
   });
 

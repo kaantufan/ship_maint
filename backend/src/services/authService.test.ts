@@ -888,6 +888,13 @@ describe('AuthService', () => {
     });
 
     describe('device session removal', () => {
+        beforeEach(() => {
+            _setCacheInvalidatorClientsForTesting({
+                status: 'ready',
+                eval: vi.fn().mockResolvedValue(1),
+            } as any, null);
+        });
+
         it('locks the owner and revokes the current linked token before force removal', async () => {
             mockPrisma.deviceSession.findFirst.mockResolvedValue({
                 id: 'device-1',
@@ -895,7 +902,7 @@ describe('AuthService', () => {
             });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
             const ownerUpdatedAt = new Date('2026-07-14T00:00:00.123Z');
-            mockPrisma.user.findFirst.mockResolvedValue({ updatedAt: ownerUpdatedAt });
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ updatedAt: ownerUpdatedAt }));
             mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
 
             const result = await service.removeDeviceSession(
@@ -950,9 +957,9 @@ describe('AuthService', () => {
                     refreshTokenId: 'refresh-current',
                 });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
-            mockPrisma.user.findFirst.mockResolvedValue({
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
                 updatedAt: new Date('2026-07-14T00:00:00.123Z'),
-            });
+            }));
             mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
 
             const result = await service.confirmDeviceSessionRemoval('confirm-token');
