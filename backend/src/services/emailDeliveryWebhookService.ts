@@ -206,6 +206,24 @@ export async function ingestEmailDeliveryEvent(
     const db = dependencies.getTenantDb(correlation.companyId);
     try {
         const transactionResult = await db.$transaction(async (tx: any) => {
+            // Serialize every provider event for this exact tenant/outbox before
+            // reading delivery state. This makes a concurrent second event
+            // re-evaluate the transition matrix against the committed winner,
+            // instead of misclassifying a valid follow-up as a CAS conflict.
+            if (typeof tx.$queryRaw === 'function') {
+                const locked = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                      FROM "notification_outbox"
+                     WHERE "id" = ${correlation.outboxId}
+                       AND "companyId" = ${correlation.companyId}
+                       AND "eventType" = ${TENANT_ACCESS_INVITATION_EVENT}
+                       AND "channel" = 'EMAIL'
+                     FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (locked.length !== 1) {
+                    throw new NotFoundError('Email delivery not found', 'EMAIL_DELIVERY_NOT_FOUND');
+                }
+            }
             const existing = await findStoredEvent(tx, event, correlation.companyId);
             if (existing) {
                 if (!sameEvent(existing, event)) throw eventConflict();
@@ -218,8 +236,6 @@ export async function ingestEmailDeliveryEvent(
                     companyId: correlation.companyId,
                     eventType: TENANT_ACCESS_INVITATION_EVENT,
                     channel: NotificationOutboxChannel.EMAIL,
-                    status: NotificationOutboxStatus.SENT,
-                    submittedAt: { not: null },
                 },
                 select: {
                     id: true,

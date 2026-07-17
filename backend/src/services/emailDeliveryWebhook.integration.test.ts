@@ -14,6 +14,9 @@ integrationDescribe('email delivery webhook PostgreSQL transaction contract (opt
     const outboxB = `task5-outbox-b-${suffix}`;
     const outboxInvalid = `task5-outbox-invalid-${suffix}`;
     const outboxRollback = `task5-outbox-rollback-${suffix}`;
+    const outboxNotReady = `task5-outbox-not-ready-${suffix}`;
+    const outboxConcurrentSame = `task5-outbox-concurrent-same-${suffix}`;
+    const outboxConcurrentDifferent = `task5-outbox-concurrent-different-${suffix}`;
     const now = new Date();
 
     function payload(deliveryId: string, eventId: string, status = 'delivered') {
@@ -58,6 +61,16 @@ integrationDescribe('email delivery webhook PostgreSQL transaction contract (opt
         await insertOutbox(outboxB, companyB);
         await insertOutbox(outboxInvalid, companyA, 'PROVIDER_DELIVERED');
         await insertOutbox(outboxRollback, companyA);
+        await insertOutbox(outboxNotReady, companyA, 'QUEUED');
+        await insertOutbox(outboxConcurrentSame, companyA);
+        await insertOutbox(outboxConcurrentDifferent, companyA);
+        await client.$executeRawUnsafe(
+            `UPDATE "notification_outbox"
+                SET "status" = 'PROCESSING', "submittedAt" = NULL, "updatedAt" = CURRENT_TIMESTAMP
+              WHERE "id" = $1 AND "companyId" = $2`,
+            outboxNotReady,
+            companyA,
+        );
     });
 
     afterAll(async () => {
@@ -98,6 +111,7 @@ integrationDescribe('email delivery webhook PostgreSQL transaction contract (opt
         const transactionalDb = {
             emailDeliveryEvent: client.emailDeliveryEvent,
             $transaction: (run: any) => client.$transaction((tx: any) => run({
+                $queryRaw: tx.$queryRaw.bind(tx),
                 emailDeliveryEvent: tx.emailDeliveryEvent,
                 notificationOutbox: {
                     findFirst: tx.notificationOutbox.findFirst.bind(tx.notificationOutbox),
@@ -114,5 +128,92 @@ integrationDescribe('email delivery webhook PostgreSQL transaction contract (opt
         })).toBe(0);
         expect((await client.notificationOutbox.findFirst({ where: { id: outboxRollback } }))?.deliveryStatus)
             .toBe('SMTP_ACCEPTED');
+    });
+
+    it('returns retryable not-ready for a real PROCESSING/unsubmitted row and persists no ledger', async () => {
+        await expect(ingestEmailDeliveryEvent(
+            payload(outboxNotReady, `not-ready-${suffix}`),
+            dependencies(companyA, outboxNotReady),
+        )).rejects.toMatchObject({ statusCode: 503, code: 'EMAIL_DELIVERY_NOT_READY' });
+        expect(await client.emailDeliveryEvent.count({
+            where: { companyId: companyA, outboxId: outboxNotReady },
+        })).toBe(0);
+    });
+
+    function concurrentDb(afterLock?: () => Promise<void>) {
+        return {
+            emailDeliveryEvent: client.emailDeliveryEvent,
+            $transaction: (run: any) => client.$transaction((tx: any) => run({
+                $queryRaw: async (query: any) => {
+                    const rows = await tx.$queryRaw(query);
+                    if (afterLock) await afterLock();
+                    return rows;
+                },
+                emailDeliveryEvent: tx.emailDeliveryEvent,
+                notificationOutbox: {
+                    findFirst: tx.notificationOutbox.findFirst.bind(tx.notificationOutbox),
+                    updateMany: tx.notificationOutbox.updateMany.bind(tx.notificationOutbox),
+                },
+            })),
+        };
+    }
+
+    it('serializes concurrent identical events to one APPLIED mutation plus one duplicate', async () => {
+        const db = concurrentDb();
+        const input = payload(outboxConcurrentSame, `concurrent-same-${suffix}`);
+        const results = await Promise.all([
+            ingestEmailDeliveryEvent(input, dependencies(companyA, outboxConcurrentSame, db)),
+            ingestEmailDeliveryEvent(input, dependencies(companyA, outboxConcurrentSame, db)),
+        ]);
+        expect(results.filter((result) => result.duplicate === false)).toHaveLength(1);
+        expect(results.filter((result) => result.duplicate === true)).toHaveLength(1);
+        const rows = await client.emailDeliveryEvent.findMany({
+            where: { companyId: companyA, outboxId: outboxConcurrentSame },
+        });
+        expect(rows).toHaveLength(1);
+        expect(rows[0].disposition).toBe('APPLIED');
+        expect((await client.notificationOutbox.findFirst({ where: { id: outboxConcurrentSame } }))?.deliveryStatus)
+            .toBe('PROVIDER_DELIVERED');
+    });
+
+    it('row-serializes delivered then complained so both valid events apply without partial state', async () => {
+        let notifyLocked!: () => void;
+        let releaseFirst!: () => void;
+        const firstLocked = new Promise<void>((resolve) => { notifyLocked = resolve; });
+        const holdFirst = new Promise<void>((resolve) => { releaseFirst = resolve; });
+        const firstDb = concurrentDb(async () => {
+            notifyLocked();
+            await holdFirst;
+        });
+        const secondDb = concurrentDb();
+        const older = payload(outboxConcurrentDifferent, `concurrent-different-a-${suffix}`, 'delivered');
+        const newer = {
+            ...payload(outboxConcurrentDifferent, `concurrent-different-b-${suffix}`, 'complained'),
+            occurredAt: new Date(now.getTime() - 500).toISOString(),
+        };
+        const delivered = ingestEmailDeliveryEvent(
+            older,
+            dependencies(companyA, outboxConcurrentDifferent, firstDb),
+        );
+        await firstLocked;
+        const complained = ingestEmailDeliveryEvent(
+            newer,
+            dependencies(companyA, outboxConcurrentDifferent, secondDb),
+        );
+        releaseFirst();
+        await expect(Promise.all([delivered, complained])).resolves.toEqual([
+            { duplicate: false },
+            { duplicate: false },
+        ]);
+        const rows = await client.emailDeliveryEvent.findMany({
+            where: { companyId: companyA, outboxId: outboxConcurrentDifferent },
+            orderBy: { occurredAt: 'asc' },
+        });
+        expect(rows).toHaveLength(2);
+        expect(rows.every((row: any) => row.disposition === 'APPLIED')).toBe(true);
+        expect(rows.map((row: any) => row.normalizedStatus)).toEqual(['PROVIDER_DELIVERED', 'COMPLAINED']);
+        const state = await client.notificationOutbox.findFirst({ where: { id: outboxConcurrentDifferent } });
+        expect(state?.deliveryStatusAt?.toISOString()).toBe(rows[1].occurredAt.toISOString());
+        expect(state?.deliveryStatus).toBe('COMPLAINED');
     });
 });

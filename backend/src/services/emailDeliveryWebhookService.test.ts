@@ -46,6 +46,7 @@ function harness(options: {
     });
     const outboxUpdate = vi.fn().mockResolvedValue({ count: options.updateCount ?? 1 });
     const tx = {
+        $queryRaw: vi.fn().mockResolvedValue([{ id: 'delivery_1' }]),
         emailDeliveryEvent: { findFirst: eventFind, create: eventCreate },
         notificationOutbox: { findFirst: outboxFind, updateMany: outboxUpdate },
     };
@@ -86,13 +87,13 @@ describe('email delivery webhook service', () => {
         expect(result).toEqual({ duplicate: false });
         expect(h.deps.resolveCorrelation).toHaveBeenCalledWith('delivery_1');
         expect(h.deps.getTenantDb).toHaveBeenCalledWith('company_1');
+        expect(h.tx.$queryRaw).toHaveBeenCalledOnce();
         expect(h.outboxFind).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({
+            where: {
                 id: 'delivery_1', companyId: 'company_1',
                 channel: NotificationOutboxChannel.EMAIL,
-                status: NotificationOutboxStatus.SENT,
-                submittedAt: { not: null },
-            }),
+                eventType: 'TENANT_ACCESS_INVITATION',
+            },
         }));
         expect(h.outboxUpdate).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
