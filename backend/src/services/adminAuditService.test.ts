@@ -245,6 +245,26 @@ describe('writeAdminAudit', () => {
     });
 
     it.each([
+        ['ADMIN_USER_CREATE', { role: 'PLATFORM_SUPPORT', status: 'active', email: 'secret@example.com' }, { role: 'PLATFORM_SUPPORT', status: 'active' }],
+        ['ADMIN_USER_UPDATE', { changedFields: ['role', 'name', 'email', 'isActive', 'passwordHash', 'role'] }, { changedFields: ['isActive', 'name', 'role'] }],
+        ['ADMIN_USER_PASSWORD_RESET', { status: 'password-replaced', passwordHash: 'secret-hash' }, { status: 'password-replaced' }],
+        ['ADMIN_USER_DELETE', { status: 'inactive', email: 'secret@example.com' }, { status: 'inactive' }],
+    ] as const)('persists only bounded platform administrator metadata for %s', async (action, metadata, expected) => {
+        await writeAdminAudit({
+            actor: { id: IDS.actor },
+            action,
+            target: { userId: IDS.user, metadata },
+            result: { status: 'committed' },
+        });
+        const { data } = mockPrisma.adminAuditLog.create.mock.calls[0][0] as { data: Record<string, any> };
+        expect(data.targetUserId).toBe(IDS.user);
+        expect(data.metadata.target).toEqual(expected);
+        expect(JSON.stringify(data)).not.toContain('secret@example.com');
+        expect(JSON.stringify(data)).not.toContain('secret-hash');
+        expect(JSON.stringify(data)).not.toContain('passwordHash');
+    });
+
+    it.each([
         ['requested', undefined],
         ['verified', undefined],
         ['failed', 'DNS_TIMEOUT'],

@@ -62,6 +62,7 @@ describe('lockAndRevalidateAdminMutationActor', () => {
         ['missing session', null],
         ['revoked session', { revokedAt: new Date() }],
         ['wrong auth level', { authLevel: AdminAuthLevel.PASSWORD_TOTP }],
+        ['recovery auth level', { authLevel: AdminAuthLevel.RECOVERY }],
         ['stale step-up', { stepUpAt: new Date(Date.now() - 11 * 60_000) }],
         ['expired idle deadline', { idleExpiresAt: new Date(Date.now() - 1) }],
         ['expired absolute deadline', { absoluteExpiresAt: new Date(Date.now() - 1) }],

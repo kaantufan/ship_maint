@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AdminRole, Prisma } from '@prisma/client';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
+import { HttpError } from '../utils/errors';
 
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
@@ -87,6 +88,15 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockCo
     };
 });
 
+const { mockAdminUserManagementService } = vi.hoisted(() => ({
+    mockAdminUserManagementService: {
+        create: vi.fn(),
+        update: vi.fn(),
+        resetPassword: vi.fn(),
+        deactivate: vi.fn(),
+    },
+}));
+
 // ============================================
 // Module mocks
 // ============================================
@@ -98,6 +108,10 @@ vi.mock('../config', () => ({
 
 vi.mock('../config/logger', () => ({
     default: mockLogger}));
+
+vi.mock('../services/adminUserManagementService', () => ({
+    adminUserManagementService: mockAdminUserManagementService,
+}));
 
 vi.mock('bcryptjs', () => ({
     default: mockBcrypt}));
@@ -285,12 +299,224 @@ describe('Admin Routes', () => {
             absoluteExpiresAt: new Date(Date.now() + 60_000),
             revokedAt: null,
         });
+        mockAdminUserManagementService.create.mockResolvedValue({
+            id: '00000000-0000-4000-8000-000000000201',
+            name: 'Created Admin',
+            role: AdminRole.PLATFORM_SUPPORT,
+            isActive: true,
+        });
+        mockAdminUserManagementService.update.mockResolvedValue({
+            id: '00000000-0000-4000-8000-000000000201',
+            name: 'Updated Admin',
+            role: AdminRole.PLATFORM_ADMIN,
+            isActive: true,
+        });
+        mockAdminUserManagementService.resetPassword.mockResolvedValue(undefined);
+        mockAdminUserManagementService.deactivate.mockResolvedValue({
+            id: '00000000-0000-4000-8000-000000000201',
+            name: 'Inactive Admin',
+            role: AdminRole.PLATFORM_ADMIN,
+            isActive: false,
+        });
         mockPrisma.$transaction.mockImplementation(async (callback: Function) => callback(mockPrisma));
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
         mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
         mockPrisma.tenantDomain.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+    });
+
+    describe('platform administrator mutation boundaries', () => {
+        const TARGET_ID = '00000000-0000-4000-8000-000000000201';
+        const validCreate = {
+            email: 'new.admin@example.test',
+            name: 'New Admin',
+            password: 'StrongPassword123',
+            role: AdminRole.PLATFORM_SUPPORT,
+        };
+
+        it('normalizes create input once, hashes only after validation and delegates to the atomic service', async () => {
+            const req = buildAdminReq({
+                method: 'POST',
+                body: { ...validCreate, email: '  NEW.ADMIN@EXAMPLE.TEST ', name: '  New Admin  ' },
+            });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/users', req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(mockBcrypt.hash).toHaveBeenCalledWith('StrongPassword123', 12);
+            expect(mockAdminUserManagementService.create).toHaveBeenCalledWith({
+                email: 'new.admin@example.test',
+                name: 'New Admin',
+                passwordHash: 'hashed-password',
+                role: AdminRole.PLATFORM_SUPPORT,
+            }, expect.objectContaining({
+                actorId: MOCK_ADMIN_USER.id,
+                sessionId: '00000000-0000-4000-8000-000000000102',
+                securityVersion: 7,
+                method: 'POST',
+            }));
+            expect(JSON.stringify(res.body)).not.toContain('StrongPassword123');
+            expect(JSON.stringify(res.body)).not.toContain('hashed-password');
+        });
+
+        it.each([
+            ['unknown create field', { ...validCreate, companyId: TARGET_ID }],
+            ['missing email', { name: validCreate.name, password: validCreate.password, role: validCreate.role }],
+            ['invalid email', { ...validCreate, email: 'not-an-email' }],
+            ['short name after trim', { ...validCreate, name: ' x ' }],
+            ['oversized multibyte name', { ...validCreate, name: '界'.repeat(86) }],
+            ['weak password', { ...validCreate, password: 'alllowercase123' }],
+            ['bcrypt multibyte overflow', { ...validCreate, password: `Aa1${'😀'.repeat(18)}` }],
+            ['invalid role', { ...validCreate, role: 'ROOT' }],
+        ])('rejects %s before hashing or service execution', async (_case, body) => {
+            const req = buildAdminReq({ method: 'POST', body });
+            const res = createMockRes();
+
+            await runExpressRoute('post', '/users', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'Request validation failed' },
+            });
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+            expect(mockAdminUserManagementService.create).not.toHaveBeenCalled();
+            expect(res.body.error).not.toHaveProperty('details');
+        });
+
+        it.each([
+            ['empty patch', {}],
+            ['unknown patch field', { email: 'other@example.test' }],
+            ['string boolean', { isActive: 'false' }],
+            ['whitespace name', { name: '   ' }],
+            ['invalid role', { role: 'OWNER' }],
+        ])('rejects %s before the update service', async (_case, body) => {
+            const req = buildAdminReq({ method: 'PATCH', params: { id: TARGET_ID }, body });
+            const res = createMockRes();
+            await runExpressRoute('patch', '/users/:id', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(mockAdminUserManagementService.update).not.toHaveBeenCalled();
+        });
+
+        it('passes only normalized optional PATCH fields to the service', async () => {
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: TARGET_ID },
+                body: { name: '  Renamed Admin  ', isActive: true },
+            });
+            const res = createMockRes();
+            await runExpressRoute('patch', '/users/:id', req, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAdminUserManagementService.update).toHaveBeenCalledWith(
+                TARGET_ID,
+                { name: 'Renamed Admin', isActive: true },
+                expect.objectContaining({ method: 'PATCH' }),
+            );
+        });
+
+        it.each([
+            ['malformed id', 'not-a-uuid', { newPassword: 'AnotherStrong123' }],
+            ['missing password', TARGET_ID, {}],
+            ['unknown reset field', TARGET_ID, { newPassword: 'AnotherStrong123', token: 'secret' }],
+            ['oversized password', TARGET_ID, { newPassword: `Aa1${'x'.repeat(70)}` }],
+            ['multibyte bcrypt overflow', TARGET_ID, { newPassword: `Aa1${'😀'.repeat(18)}` }],
+        ])('rejects reset %s before hashing or service execution', async (_case, id, body) => {
+            const req = buildAdminReq({ method: 'POST', params: { id }, body });
+            const res = createMockRes();
+            await runExpressRoute('post', '/users/:id/reset-password', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+            expect(mockAdminUserManagementService.resetPassword).not.toHaveBeenCalled();
+        });
+
+        it('preserves the frontend direct newPassword contract without returning the secret', async () => {
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: TARGET_ID },
+                body: { newPassword: 'AnotherStrong123' },
+            });
+            const res = createMockRes();
+            await runExpressRoute('post', '/users/:id/reset-password', req, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAdminUserManagementService.resetPassword).toHaveBeenCalledWith(
+                TARGET_ID,
+                'hashed-password',
+                expect.objectContaining({ method: 'POST' }),
+            );
+            expect(JSON.stringify(res.body)).not.toContain('AnotherStrong123');
+            expect(JSON.stringify(res.body)).not.toContain('hashed-password');
+        });
+
+        it.each([
+            ['malformed id', 'bad-id', {}],
+            ['nonempty body', TARGET_ID, { force: true }],
+            ['array body', TARGET_ID, []],
+        ])('rejects DELETE %s before service execution', async (_case, id, body) => {
+            const req = buildAdminReq({ method: 'DELETE', params: { id }, body });
+            const res = createMockRes();
+            await runExpressRoute('delete', '/users/:id', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(mockAdminUserManagementService.deactivate).not.toHaveBeenCalled();
+        });
+
+        it('accepts an undefined DELETE body and delegates soft deactivation', async () => {
+            const req = buildAdminReq({ method: 'DELETE', params: { id: TARGET_ID }, body: undefined });
+            const res = createMockRes();
+            await runExpressRoute('delete', '/users/:id', req, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAdminUserManagementService.deactivate).toHaveBeenCalledWith(
+                TARGET_ID,
+                expect.objectContaining({ method: 'DELETE' }),
+            );
+        });
+
+        it('trusts a genuine bounded HttpError but ignores a duck-typed secret-bearing error', async () => {
+            mockAdminUserManagementService.update.mockRejectedValueOnce(
+                new HttpError(409, 'LAST_ACTIVE_SUPER_ADMIN', 'At least one active SUPER_ADMIN must remain'),
+            );
+            const genuineReq = buildAdminReq({
+                method: 'PATCH', params: { id: TARGET_ID }, body: { role: AdminRole.PLATFORM_ADMIN },
+            });
+            const genuineRes = createMockRes();
+            await runExpressRoute('patch', '/users/:id', genuineReq, genuineRes);
+            expect(genuineRes.statusCode).toBe(409);
+            expect(genuineRes.body.error.code).toBe('LAST_ACTIVE_SUPER_ADMIN');
+
+            const secret = 'client_secret=must-not-leak';
+            mockAdminUserManagementService.update.mockRejectedValueOnce({
+                statusCode: 418,
+                code: secret,
+                message: secret,
+            });
+            const duckReq = buildAdminReq({
+                method: 'PATCH', params: { id: TARGET_ID }, body: { name: 'Valid Name' },
+            });
+            const duckRes = createMockRes();
+            await runExpressRoute('patch', '/users/:id', duckReq, duckRes);
+            expect(duckRes.statusCode).toBe(500);
+            expect(JSON.stringify(duckRes.body)).not.toContain(secret);
+            expect(JSON.stringify(mockLogger.error.mock.calls.at(-1))).not.toContain(secret);
+        });
+
+        it('maps only a genuine Prisma P2002 to the fixed email conflict', async () => {
+            mockAdminUserManagementService.create.mockRejectedValueOnce(
+                new Prisma.PrismaClientKnownRequestError('unique conflict with secret input', {
+                    code: 'P2002',
+                    clientVersion: '5.22.0',
+                }),
+            );
+            const req = buildAdminReq({ method: 'POST', body: validCreate });
+            const res = createMockRes();
+            await runExpressRoute('post', '/users', req, res);
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'ADMIN_EMAIL_EXISTS',
+                message: 'A platform administrator already uses this email address',
+            });
+            expect(JSON.stringify(res.body)).not.toContain(validCreate.email);
+        });
     });
 
     describe('tenant management validation boundaries', () => {

@@ -665,6 +665,83 @@ test('requires exact audit provenance, awaited execution and the mutation durabl
   }
 });
 
+test('recognizes only exact awaited platform administrator management service calls', (t) => {
+  const rootDir = writeFixture(bindingFixture(`
+    import { body, validationResult } from 'express-validator';
+    import { prisma } from '../config/database';
+    import { adminUserManagementService } from '../services/adminUserManagementService';
+    import { adminUserManagementService as wrongService } from '../services/lookalikeAdminUserManagementService';
+    import * as services from '../services/adminUserManagementService';
+    const router = Router();
+    router.post('/exact', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await adminUserManagementService.create({}, {});
+      res.json({ success: true });
+    });
+    router.post('/wrong-import', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await wrongService.create({}, {}); res.json({ success: true });
+    });
+    router.post('/namespaced', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await services.adminUserManagementService.create({}, {}); res.json({ success: true });
+    });
+    router.post('/similar', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await adminUserManagementService.createUnsafe({}, {}); res.json({ success: true });
+    });
+    router.post('/ignored', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      adminUserManagementService.create({}, {}); res.json({ success: true });
+    });
+    router.post('/conditional', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      if (featureFlag) await adminUserManagementService.create({}, {}); res.json({ success: true });
+    });
+    router.post('/mutation-outside-wrapper', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await adminUserManagementService.update('id', {}, {});
+      await prisma.adminUser.update({ where: { id: 'id' }, data: { name: 'unsafe' } });
+      res.json({ success: true });
+    });
+    export default router;
+  `));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  assert.equal(routeBy(inventory, 'POST', '/api/binding/exact').audited, true);
+  for (const routePath of [
+    '/api/binding/wrong-import',
+    '/api/binding/namespaced',
+    '/api/binding/similar',
+    '/api/binding/ignored',
+    '/api/binding/conditional',
+    '/api/binding/mutation-outside-wrapper',
+  ]) {
+    const route = routeBy(inventory, 'POST', routePath);
+    assert.equal(route.audited, false, `${routePath} must fail closed`);
+    assert.equal(route.securityStatus, 'FAIL');
+  }
+
+  const shadowRoot = writeFixture(bindingFixture(`
+    import { body, validationResult } from 'express-validator';
+    import { adminUserManagementService } from '../services/adminUserManagementService';
+    const router = Router();
+    router.post('/shadowed', authenticateAdmin, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      const adminUserManagementService = fake;
+      await adminUserManagementService.create({}, {});
+      res.json({ success: true });
+    });
+    export default router;
+  `));
+  t.after(() => fs.rmSync(shadowRoot, { recursive: true, force: true }));
+  const shadow = routeBy(buildInventory({ rootDir: shadowRoot, publicRoutes: [] }), 'POST', '/api/binding/shadowed');
+  assert.equal(shadow.audited, false);
+  assert.equal(shadow.securityStatus, 'FAIL');
+});
+
 test('rejects conditional atomic audit services and tenant-client auto-commit mutations', (t) => {
   const directMutationMethods = [
     'create',

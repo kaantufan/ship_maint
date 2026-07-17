@@ -73,6 +73,7 @@ const THRESHOLD_CHANGED_FIELDS = new Set([
     'window',
 ]);
 const SUPPORT_CHANGED_FIELDS = new Set(['assignedAdminId', 'status']);
+const ADMIN_USER_CHANGED_FIELDS = new Set(['isActive', 'name', 'role']);
 const TENANT_CHANGED_FIELDS = new Set([
     'billingEmail',
     'logoUrl',
@@ -264,6 +265,27 @@ function sanitizeActionMetadata(
     let output: MutableJsonObject = {};
 
     switch (action) {
+        case 'ADMIN_USER_CREATE': {
+            const role = optionalReviewedValue(value.role, ADMIN_ROLES);
+            if (role) output.role = role;
+            if (value.status === 'active') output.status = 'active';
+            break;
+        }
+        case 'ADMIN_USER_UPDATE':
+            if (Array.isArray(value.changedFields)) {
+                const changedFields = [...new Set(value.changedFields
+                    .filter((entry): entry is string => typeof entry === 'string' && ADMIN_USER_CHANGED_FIELDS.has(entry)))]
+                    .sort();
+                if (changedFields.length > 0) output.changedFields = changedFields;
+            }
+            break;
+        case 'ADMIN_USER_PASSWORD_RESET':
+            if (value.status === 'password-replaced') output.status = 'password-replaced';
+            break;
+        case 'ADMIN_USER_DELETE': {
+            if (value.status === 'inactive') output.status = 'inactive';
+            break;
+        }
         case 'ADMIN_SUPPORT_REPLY':
             output = uuidMetadata(value, ['threadId']);
             break;

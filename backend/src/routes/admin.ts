@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import { body, param, validationResult } from 'express-validator';
-import { Prisma } from '@prisma/client';
+import { AdminRole, Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
@@ -14,10 +14,11 @@ import {
     setImpersonationAuthCookie,
     userAuthCookieCanReachHost,
 } from '../utils/userAuthCookies';
-import { writeAdminAudit, type AdminAuditAction } from '../services/adminAuditService';
+import { writeAdminAudit } from '../services/adminAuditService';
 import { HttpError } from '../utils/errors';
 import { runUsersAuthorizationMutation } from '../services/authorizationBarrierService';
 import { lockAndRevalidateAdminMutationActor } from '../services/adminMutationAuthorizationService';
+import { adminUserManagementService } from '../services/adminUserManagementService';
 import {
     adminDomainService,
     assertCustomerDomainAllowed,
@@ -40,27 +41,6 @@ import {
 } from '../services/adminTenantLifecycleService';
 
 const router = Router();
-
-function persistAdminAudit(args: { data: {
-    adminUserId: string;
-    action: AdminAuditAction;
-    targetCompanyId?: string | null;
-    targetUserId?: string | null;
-    description?: string;
-    ipAddress?: string | null;
-    metadata?: Record<string, unknown>;
-} }): Promise<unknown> {
-    return writeAdminAudit({
-        actor: { id: args.data.adminUserId, ipAddress: args.data.ipAddress },
-        action: args.data.action,
-        target: {
-            companyId: args.data.targetCompanyId,
-            userId: args.data.targetUserId,
-            metadata: args.data.metadata,
-        },
-        result: { status: 'committed' },
-    });
-}
 
 function rejectInvalidRequest(req: Request, res: Response): boolean {
     const errors = validationResult(req);
@@ -125,6 +105,57 @@ function lifecycleContext(req: Request) {
         sessionId: req.adminSessionId,
         securityVersion: req.adminSecurityVersion,
     };
+}
+
+function adminUserMutationContext(req: Request, method: 'DELETE' | 'PATCH' | 'POST') {
+    return {
+        ...lifecycleContext(req),
+        requestId: req.requestId,
+        ipAddress: req.ip,
+        method,
+    };
+}
+
+function normalizeEmailAddress(value: unknown): unknown {
+    return typeof value === 'string' ? value.trim().toLowerCase() : value;
+}
+
+function normalizePersonName(value: unknown): unknown {
+    return typeof value === 'string' ? value.trim() : value;
+}
+
+function isValidAdminPassword(value: unknown): value is string {
+    return hasBoundedUtf8(value, 12, 72, 72)
+        && /[a-z]/.test(value)
+        && /[A-Z]/.test(value)
+        && /\d/.test(value);
+}
+
+function sendAdminUserMutationError(res: Response, error: unknown, operation: string): void {
+    if (
+        error instanceof HttpError
+        && Number.isInteger(error.statusCode)
+        && error.statusCode >= 400
+        && error.statusCode <= 599
+    ) {
+        res.status(error.statusCode).json({
+            success: false,
+            error: { code: error.code, message: error.message },
+        });
+        return;
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        res.status(409).json({
+            success: false,
+            error: { code: 'ADMIN_EMAIL_EXISTS', message: 'A platform administrator already uses this email address' },
+        });
+        return;
+    }
+    logger.error('Platform administrator mutation failed', { operation });
+    res.status(500).json({
+        success: false,
+        error: { code: 'ADMIN_USER_MUTATION_FAILED', message: 'The platform administrator operation could not be completed' },
+    });
 }
 
 function domainMutationContext(req: Request, method: 'POST' | 'DELETE') {
@@ -1132,21 +1163,6 @@ export const checkDomainHandler = async (req: Request, res: Response) => {
 // SUPER_ADMIN only — except GET /users (any admin can list)
 // ============================================
 
-/**
- * Helper: enforce SUPER_ADMIN-only access on a route.
- */
-function requireSuperAdmin(req: Request, res: Response): boolean {
-    if (!req.adminUser) {
-        res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Not authenticated' } });
-        return false;
-    }
-    if (req.adminUser.role !== 'SUPER_ADMIN') {
-        res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'SUPER_ADMIN role required' } });
-        return false;
-    }
-    return true;
-}
-
 /** Tenant lifecycle mutations are unavailable to the read-only support tier. */
 function requireTenantManager(req: Request, res: Response): boolean {
     if (!req.adminUser) {
@@ -1227,176 +1243,102 @@ router.get('/users', requireAdminPermission('adminUser.read'), async (req: Reque
     }
 });
 
-// POST /admin/users — create new god user (SUPER_ADMIN only)
-router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAdminStepUp(),
-    body('email').isEmail().normalizeEmail(),
-    body('name').trim().isLength({ min: 2, max: 100 }),
-    body('password').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must be 12+ chars with uppercase, lowercase, and a number'),
-    body('role').isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
+const ADMIN_USER_ROLES = Object.values(AdminRole);
+
+// POST /admin/users — create a platform administrator (SUPER_ADMIN only).
+router.post('/users',
+    requireAdminPermission('adminUser.manage'),
+    requireFreshAdminStepUp(),
+    exactBodyKeys(['email', 'name', 'password', 'role']),
+    body('email').customSanitizer(normalizeEmailAddress).isEmail().isLength({ max: 254 })
+        .custom((value) => Buffer.byteLength(value, 'utf8') <= 254),
+    body('name').customSanitizer(normalizePersonName)
+        .custom((value) => hasBoundedUtf8(value, 2, 100, 256)),
+    body('password').custom(isValidAdminPassword),
+    body('role').isIn(ADMIN_USER_ROLES),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
+        if (rejectInvalidRequest(req, res)) return;
         try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input', details: errors.array() } });
-                return;
-            }
-            const { email, name, password, role } = req.body;
-            const existing = await prisma.adminUser.findUnique({ where: { email } });
-            if (existing) {
-                res.status(409).json({ success: false, error: { code: 'EMAIL_EXISTS', message: 'An admin user with this email already exists' } });
-                return;
-            }
-            const passwordHash = await bcrypt.hash(password, 12);
-            const created = await prisma.adminUser.create({
-                data: { email, name, passwordHash, role },
-                select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true }});
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'ADMIN_USER_CREATE',
-                    description: `Created admin user ${created.email} with role ${role}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
-            logger.info('Admin user created', { creatorId: req.adminUser!.id, newUserId: created.id, role });
+            const passwordHash = await bcrypt.hash(req.body.password, 12);
+            const created = await adminUserManagementService.create({
+                email: req.body.email,
+                name: req.body.name,
+                passwordHash,
+                role: req.body.role as AdminRole,
+            }, adminUserMutationContext(req, 'POST'));
             res.status(201).json({ success: true, data: created });
         } catch (error) {
-            logger.error('Failed to create admin user', { error });
-            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to create admin user' } });
+            sendAdminUserMutationError(res, error, 'create');
         }
-    }
+    },
 );
 
-// PATCH /admin/users/:id — update role / isActive / name (SUPER_ADMIN only)
+// PATCH /admin/users/:id — update platform role, status or display name.
 router.patch('/users/:id',
     requireAdminPermission('adminUser.manage'),
     requireFreshAdminStepUp(),
     param('id').isUUID(),
-    body('role').optional().isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
-    body('isActive').optional().isBoolean(),
-    body('name').optional().trim().isLength({ min: 2, max: 100 }),
+    exactBodyKeys(['role', 'isActive', 'name'], true),
+    body('role').optional().isIn(ADMIN_USER_ROLES),
+    body('isActive').optional().isBoolean({ strict: true }),
+    body('name').optional().customSanitizer(normalizePersonName)
+        .custom((value) => hasBoundedUtf8(value, 2, 100, 256)),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
+        if (rejectInvalidRequest(req, res)) return;
         try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input', details: errors.array() } });
-                return;
-            }
-            const { id } = req.params;
-            const { role, isActive, name } = req.body;
-
-            // Self-modification guard: cannot change own role / cannot deactivate self
-            if (id === req.adminUser!.id) {
-                if (role !== undefined && role !== req.adminUser!.role) {
-                    res.status(400).json({ success: false, error: { code: 'CANNOT_MODIFY_SELF', message: 'Cannot change your own role' } });
-                    return;
-                }
-                if (isActive === false) {
-                    res.status(400).json({ success: false, error: { code: 'CANNOT_MODIFY_SELF', message: 'Cannot deactivate yourself' } });
-                    return;
-                }
-            }
-
-            const target = await prisma.adminUser.findUnique({ where: { id } });
-            if (!target) {
-                res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
-                return;
-            }
-
-            const updated = await prisma.adminUser.update({
-                where: { id },
-                data: {
-                    ...(role !== undefined && { role }),
-                    ...(isActive !== undefined && { isActive }),
-                    ...(name !== undefined && { name })},
-                select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true }});
-
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'ADMIN_USER_UPDATE',
-                    description: `Updated admin user ${updated.email}: ${JSON.stringify({ role, isActive, name })}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+            const updated = await adminUserManagementService.update(req.params.id, {
+                ...(req.body.role !== undefined ? { role: req.body.role as AdminRole } : {}),
+                ...(req.body.isActive !== undefined ? { isActive: req.body.isActive } : {}),
+                ...(req.body.name !== undefined ? { name: req.body.name } : {}),
+            }, adminUserMutationContext(req, 'PATCH'));
             res.json({ success: true, data: updated });
         } catch (error) {
-            logger.error('Failed to update admin user', { error });
-            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to update admin user' } });
+            sendAdminUserMutationError(res, error, 'update');
         }
-    }
+    },
 );
 
-// POST /admin/users/:id/reset-password — generate new password (SUPER_ADMIN only)
+// POST /admin/users/:id/reset-password — direct privileged password replacement.
 router.post('/users/:id/reset-password',
     requireAdminPermission('adminUser.manage'),
     requireFreshAdminStepUp(),
     param('id').isUUID(),
-    body('newPassword').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/),
+    exactBodyKeys(['newPassword']),
+    body('newPassword').custom(isValidAdminPassword),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
+        if (rejectInvalidRequest(req, res)) return;
         try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input' } });
-                return;
-            }
-            const { id } = req.params;
-            const { newPassword } = req.body;
-            const target = await prisma.adminUser.findUnique({ where: { id } });
-            if (!target) {
-                res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
-                return;
-            }
-            const passwordHash = await bcrypt.hash(newPassword, 12);
-            await prisma.adminUser.update({ where: { id }, data: { passwordHash } });
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'ADMIN_USER_PASSWORD_RESET',
-                    description: `Reset password for admin user ${target.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+            const passwordHash = await bcrypt.hash(req.body.newPassword, 12);
+            await adminUserManagementService.resetPassword(
+                req.params.id,
+                passwordHash,
+                adminUserMutationContext(req, 'POST'),
+            );
             res.json({ success: true, message: 'Password reset successfully' });
         } catch (error) {
-            logger.error('Failed to reset admin password', { error });
-            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to reset password' } });
+            sendAdminUserMutationError(res, error, 'reset-password');
         }
-    }
+    },
 );
 
-// DELETE /admin/users/:id — hard delete (SUPER_ADMIN only, cannot delete self)
+// DELETE /admin/users/:id — serialized soft deactivation.
 router.delete('/users/:id',
     requireAdminPermission('adminUser.manage'),
     requireFreshAdminStepUp(),
     param('id').isUUID(),
+    emptyOrUndefinedBody(),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
+        if (rejectInvalidRequest(req, res)) return;
         try {
-            const { id } = req.params;
-            if (id === req.adminUser!.id) {
-                res.status(400).json({ success: false, error: { code: 'CANNOT_DELETE_SELF', message: 'Cannot delete yourself' } });
-                return;
-            }
-            const target = await prisma.adminUser.findUnique({ where: { id } });
-            if (!target) {
-                res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
-                return;
-            }
-            // Audit logs reference admin_users with ON DELETE RESTRICT — soft delete via isActive=false instead
-            const updated = await prisma.adminUser.update({
-                where: { id },
-                data: { isActive: false },
-                select: { id: true, email: true, isActive: true }});
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'ADMIN_USER_DELETE',
-                    description: `Deactivated admin user ${target.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+            const updated = await adminUserManagementService.deactivate(
+                req.params.id,
+                adminUserMutationContext(req, 'DELETE'),
+            );
             res.json({ success: true, data: updated });
         } catch (error) {
-            logger.error('Failed to delete admin user', { error });
-            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to delete admin user' } });
+            sendAdminUserMutationError(res, error, 'deactivate');
         }
-    }
+    },
 );
 
 
