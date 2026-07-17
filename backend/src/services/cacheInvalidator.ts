@@ -145,6 +145,21 @@ export async function redisSetRevokedToken(tokenHash: string, ttlMs: number): Pr
     }
 }
 
+/**
+ * Fail-closed access-token revocation write used by security-sensitive logout.
+ * Unlike the legacy best-effort writer, callers can await global propagation
+ * and must handle an unavailable Redis store explicitly.
+ */
+export async function redisSetRevokedTokenStrict(tokenHash: string, ttlMs: number): Promise<void> {
+    if (ttlMs <= 0) return;
+    if (!isRedisRevocationStoreAvailable()) throw new RevocationStoreUnavailableError();
+    try {
+        await pubClient!.set(`${REVOKED_TOKEN_PREFIX}${tokenHash}`, '1', 'PX', ttlMs);
+    } catch (error: any) {
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
+
 export async function redisIsRevokedToken(tokenHash: string): Promise<boolean> {
     if (!pubClient) return false;
     try {

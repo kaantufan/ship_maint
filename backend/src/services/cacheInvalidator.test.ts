@@ -6,6 +6,7 @@ import {
     isRedisRevocationStoreAvailable,
     redisIsRevokedTokenStrict,
     redisFindRevokedTokens,
+    redisSetRevokedTokenStrict,
     SOCKET_REVOKE_CHANNEL,
 } from './cacheInvalidator';
 
@@ -42,6 +43,16 @@ describe('socket revocation pub/sub', () => {
 
         expect(isRedisRevocationStoreAvailable()).toBe(true);
         await expect(redisIsRevokedTokenStrict('hash')).resolves.toBe(false);
+    });
+
+    it('fails strict revocation writes closed when Redis rejects the SET', async () => {
+        const set = vi.fn().mockRejectedValue(new Error('redis unavailable'));
+        _setCacheInvalidatorClientsForTesting({ status: 'ready', set } as any, null);
+
+        await expect(redisSetRevokedTokenStrict('hash', 60_000)).rejects.toMatchObject({
+            code: 'REVOCATION_STORE_UNAVAILABLE',
+        });
+        expect(set).toHaveBeenCalledWith('revoked:at:hash', '1', 'PX', 60_000);
     });
 
     it('chunks bulk revoked-token lookups at 500 keys', async () => {

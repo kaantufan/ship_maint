@@ -76,6 +76,7 @@ vi.mock('jsonwebtoken', () => ({
     default: {
         sign: vi.fn().mockReturnValue('mock-jwt-access-token'),
         verify: vi.fn(),
+        decode: vi.fn(),
     },
 }));
 
@@ -105,6 +106,10 @@ import {
 } from './authService';
 import jwt from 'jsonwebtoken';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    _resetCacheInvalidatorForTesting,
+    _setCacheInvalidatorClientsForTesting,
+} from './cacheInvalidator';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -166,6 +171,7 @@ describe('AuthService', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        _resetCacheInvalidatorForTesting();
         resetFactoryCounters();
         resetLoginAttemptMocks();
 
@@ -183,6 +189,20 @@ describe('AuthService', () => {
         mockBcryptCompare.mockResolvedValue(true);
 
         service = new AuthService();
+    });
+
+    describe('strict access-token revocation', () => {
+        it('keeps the local denylist but rejects when the real Redis SET fails', async () => {
+            const expiresAt = Math.floor(Date.now() / 1000) + 900;
+            vi.mocked(jwt.decode).mockReturnValue({ exp: expiresAt });
+            const set = vi.fn().mockRejectedValue(new Error('redis unavailable'));
+            _setCacheInvalidatorClientsForTesting({ status: 'ready', set } as any, null);
+
+            await expect(service.revokeAccessTokenStrict('access-token'))
+                .rejects.toMatchObject({ code: 'REVOCATION_STORE_UNAVAILABLE' });
+            await expect(service.isAccessTokenRevoked('access-token')).resolves.toBe(true);
+            expect(set).toHaveBeenCalledOnce();
+        });
     });
 
     describe('generateLoginSession', () => {

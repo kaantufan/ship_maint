@@ -45,6 +45,7 @@ import {
 } from '../utils/passwordPolicy';
 import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
 import { writeAdminAudit } from '../services/adminAuditService';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import {
     clearUserAuthCookies as clearAuthCookies,
     setUserAuthCookies as setAuthCookies,
@@ -481,7 +482,47 @@ router.post('/logout',
         // External denylist/cache/socket effects run only after every durable
         // boundary above succeeds. Failures therefore leave cookies untouched.
         if (accessToken && accessPrincipal) {
-            authService.revokeAccessToken(accessToken);
+            try {
+                const globallyRevoked = await authService.revokeAccessTokenStrict(accessToken);
+                if (!globallyRevoked) {
+                    throw new RevocationStoreUnavailableError(
+                        'Access-token revocation could not be confirmed',
+                    );
+                }
+            } catch (error) {
+                if (!(error instanceof RevocationStoreUnavailableError)) throw error;
+                const principal = accessPrincipal;
+                const tenantDb = getTenantPrisma(principal.companyId);
+                await tenantDb.$transaction(async (tx) => {
+                    await tx.activityLog.create({
+                        data: {
+                            userId: principal.userId,
+                            action: LogAction.LOGOUT,
+                            entityType: 'User',
+                            entityId: principal.userId,
+                            description: 'USER_ACCESS_LOGOUT_DEGRADED',
+                            companyId: principal.companyId,
+                            ipAddress: req.ip,
+                            eventCode: 'USER_ACCESS_LOGOUT_DEGRADED',
+                            category: 'USER_SESSION',
+                            requestId: req.requestId,
+                            outcome: 'FAILED',
+                            metadata: {
+                                securityEvent: true,
+                                credentialType: principal.type,
+                                failureCode: error.code,
+                            },
+                        },
+                    });
+                });
+                res.status(503).json({
+                    error: {
+                        code: 'ACCESS_TOKEN_REVOCATION_UNAVAILABLE',
+                        message: 'Logout could not be confirmed across all instances. Retry shortly.',
+                    },
+                });
+                return;
+            }
             if (accessPrincipal.type === 'user') {
                 invalidateUserCache(accessPrincipal.userId);
                 disconnectPersonnelSockets(

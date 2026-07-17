@@ -79,6 +79,7 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
         }),
         refreshTokens: vi.fn().mockResolvedValue(null),
         revokeAccessToken: vi.fn(),
+        revokeAccessTokenStrict: vi.fn().mockResolvedValue(true),
         revokeToken: vi.fn().mockResolvedValue(true),
     };
 
@@ -236,6 +237,7 @@ vi.mock('../middleware', () => ({
 import router from './auth';
 import { correlateAdminAuditSessionId } from '../services/adminAuditService';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -395,6 +397,7 @@ describe('Auth Routes', () => {
         mockAuthService.generateTokenPair.mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' });
         mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession());
         mockAuthService.refreshTokens.mockResolvedValue(null);
+        mockAuthService.revokeAccessTokenStrict.mockResolvedValue(true);
         mockAuthService.revokeToken.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(false);
         mockBcrypt.hash.mockResolvedValue('hashed-password');
@@ -1485,7 +1488,8 @@ describe('Auth Routes', () => {
                 }),
             }));
             expect(mockAuthService.revokeToken).toHaveBeenCalledWith('');
-            expect(mockAuthService.revokeAccessToken).toHaveBeenCalledWith('valid-access-token');
+            expect(mockAuthService.revokeAccessTokenStrict).toHaveBeenCalledWith('valid-access-token');
+            expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
             expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
                 'company-1',
                 ['user-1'],
@@ -1520,15 +1524,15 @@ describe('Auth Routes', () => {
             expect((res as any).clearCookie).not.toHaveBeenCalled();
         });
 
-        it('keeps the attempted audit and cookies when access denylisting fails', async () => {
+        it('fails closed with a degraded audit when strict Redis revocation fails', async () => {
             mockJwt.verify.mockReturnValue({
                 userId: 'user-1',
                 companyId: 'company-1',
                 type: 'user',
             });
-            mockAuthService.revokeAccessToken.mockImplementationOnce(() => {
-                throw new Error('denylist unavailable');
-            });
+            mockAuthService.revokeAccessTokenStrict.mockRejectedValueOnce(
+                new RevocationStoreUnavailableError('redis unavailable'),
+            );
             const req = createMockReq({
                 method: 'POST',
                 body: {},
@@ -1538,16 +1542,53 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(500);
-            expect(mockPrisma.activityLog.create).toHaveBeenCalledTimes(1);
-            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'ACCESS_TOKEN_REVOCATION_UNAVAILABLE',
+                    message: 'Logout could not be confirmed across all instances. Retry shortly.',
+                },
+            });
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledTimes(2);
+            expect(mockPrisma.activityLog.create).toHaveBeenNthCalledWith(1, expect.objectContaining({
                 data: expect.objectContaining({
                     eventCode: 'USER_ACCESS_LOGOUT_REQUESTED',
                     outcome: 'ATTEMPTED',
                 }),
             }));
+            expect(mockPrisma.activityLog.create).toHaveBeenNthCalledWith(2, expect.objectContaining({
+                data: expect.objectContaining({
+                    eventCode: 'USER_ACCESS_LOGOUT_DEGRADED',
+                    outcome: 'FAILED',
+                }),
+            }));
+            expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
             expect(mockInvalidateUserCache).not.toHaveBeenCalled();
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect((res as any).clearCookie).not.toHaveBeenCalled();
+        });
+
+        it('does not claim completion when strict revocation is unconfirmed', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockAuthService.revokeAccessTokenStrict.mockResolvedValueOnce(false);
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledTimes(2);
+            expect(mockPrisma.activityLog.create.mock.calls
+                .map((call) => (call[0] as { data: { eventCode: string } }).data.eventCode))
+                .not.toContain('USER_ACCESS_LOGOUT_COMPLETED');
             expect((res as any).clearCookie).not.toHaveBeenCalled();
         });
 
@@ -1566,7 +1607,8 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(mockAuthService.revokeAccessToken).toHaveBeenCalledWith('shadow-access-token');
+            expect(mockAuthService.revokeAccessTokenStrict).toHaveBeenCalledWith('shadow-access-token');
+            expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
         });
 

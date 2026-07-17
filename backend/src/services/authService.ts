@@ -7,6 +7,7 @@ import { LogAction, Prisma, UserRole } from '@prisma/client';
 import {
     redisFindRevokedTokens,
     redisSetRevokedToken,
+    redisSetRevokedTokenStrict,
     redisIsRevokedToken,
     redisIsRevokedTokenStrict,
 } from './cacheInvalidator';
@@ -162,6 +163,23 @@ export class AuthService {
         } catch {
             // ignore malformed tokens — they will fail jwt.verify anyway
         }
+    }
+
+    /**
+     * Logout-only revocation path. The local denylist is updated immediately,
+     * but success is reported only after Redis confirms the cross-instance key.
+     * Existing best-effort callers keep using revokeAccessToken().
+     */
+    async revokeAccessTokenStrict(token: string): Promise<boolean> {
+        const decoded = jwt.decode(token) as { exp?: number } | null;
+        if (!decoded?.exp) return false;
+        const expiresAtMs = decoded.exp * 1000;
+        const ttlMs = expiresAtMs - Date.now();
+        if (ttlMs <= 0) return false;
+        const key = this.hashToken(token);
+        this.revokedAccessTokens.set(key, expiresAtMs);
+        await redisSetRevokedTokenStrict(key, ttlMs);
+        return true;
     }
 
     /**
