@@ -8,7 +8,7 @@ import { config } from '../config';
 import {authenticate, requireRole} from '../middleware';
 import { invalidateUserCache } from '../middleware/auth';
 import { trackError } from '../middleware/errorTracker';
-import { MaintenanceStatus, Prisma, UserStatus } from '@prisma/client';
+import { LogAction, MaintenanceStatus, Prisma, UserStatus } from '@prisma/client';
 import { getRoleCapabilities } from '../config/rbac';
 import { getActorCapabilities } from '../services/capabilityService';
 import {
@@ -37,6 +37,7 @@ import {
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
 import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContract';
+import { writeAdminAudit } from '../services/adminAuditService';
 import {
     clearUserAuthCookies as clearAuthCookies,
     setUserAuthCookies as setAuthCookies,
@@ -492,9 +493,29 @@ router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (re
         if (adminUser.totpEnabled) { res.status(409).json({ success: false, error: '2FA already enabled' }); return; }
 
         const secret = generateSecret();
-        await prisma.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
         const otpauthUrl = generateURI({ label: adminUser.email, issuer: 'Neryth Admin', secret });
         const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
+        await prisma.$transaction(async (tx) => {
+            await tx.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
+            await writeAdminAudit({
+                actor: {
+                    id: req.adminUser!.id,
+                    email: req.adminUser!.email,
+                    role: req.adminUser!.role,
+                    authLevel: req.adminAuthLevel,
+                    ipAddress: req.ip,
+                },
+                sessionId: req.adminSessionId,
+                requestId: req.requestId,
+                action: 'ADMIN_2FA_SETUP_STARTED',
+                target: {
+                    userId: adminId,
+                    description: 'Platform admin started TOTP enrollment',
+                    metadata: { factorType: 'TOTP' },
+                },
+                result: { status: 'committed' },
+            }, tx);
+        });
 
         res.json({ success: true, data: { secret, otpauthUrl, qrDataUrl } });
     } catch (error) {
@@ -966,34 +987,52 @@ router.post('/verify-email',
                 });
                 if (consumed.count !== 1) return null;
 
-                return tx.user.findFirst({
+                const verified = await tx.user.findFirst({
                     where: { id: current.id, _includeDeleted: true },
                     select: USER_AUTHORIZATION_STATE_SELECT,
                 });
+                if (!verified) return null;
+
+                const setupToken = jwt.sign(
+                    {
+                        userId: verified.id,
+                        companyId: verified.companyId,
+                        scope: 'set-password',
+                        authzVersion: buildUserAuthorizationVersion(verified as any),
+                    },
+                    config.jwtSecret,
+                    { expiresIn: '30m' },
+                );
+                await tx.activityLog.create({
+                    data: {
+                        userId: verified.id,
+                        action: LogAction.UPDATE,
+                        entityType: 'User',
+                        entityId: verified.id,
+                        description: 'USER_EMAIL_VERIFIED',
+                        companyId: verified.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'USER_EMAIL_VERIFIED',
+                        category: 'USER_SESSION',
+                        requestId: req.requestId,
+                        outcome: 'SUCCESS',
+                        metadata: { securityEvent: true },
+                    },
+                });
+                return { user: verified, setupToken };
             });
             if (!verifiedState) {
                 res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
                 return;
             }
-            invalidateUserCache(verifiedState.id);
+            invalidateUserCache(verifiedState.user.id);
 
-            const setupToken = jwt.sign(
-                {
-                    userId: verifiedState.id,
-                    companyId: verifiedState.companyId,
-                    scope: 'set-password',
-                    authzVersion: buildUserAuthorizationVersion(verifiedState as any),
-                },
-                config.jwtSecret,
-                { expiresIn: '30m' }
-            );
-
-            logger.info('Email verified, setup token issued', { userId: verifiedState.id });
+            logger.info('Email verified, setup token issued', { userId: verifiedState.user.id });
 
             res.json({
                 success: true,
                 message: 'Email verified. Please set your password to complete registration.',
-                setupToken,
+                setupToken: verifiedState.setupToken,
                 expiresIn: 1800
             });
         } catch (error) {
@@ -1095,6 +1134,22 @@ router.post('/set-password',
                     where: { userId: user.id, companyId: user.companyId, isActive: true },
                     data: { isActive: false },
                 });
+                await tx.activityLog.create({
+                    data: {
+                        userId: current.id,
+                        action: LogAction.UPDATE,
+                        entityType: 'User',
+                        entityId: current.id,
+                        description: 'USER_PASSWORD_SET',
+                        companyId: current.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'USER_PASSWORD_SET',
+                        category: 'USER_SESSION',
+                        requestId: req.requestId,
+                        outcome: 'SUCCESS',
+                        metadata: { securityEvent: true, sessionsRevoked: true },
+                    },
+                });
                 return 'SET' as const;
             });
             if (passwordSetupResult === 'STALE') {
@@ -1172,61 +1227,112 @@ router.post('/forgot-password',
             }
 
             const db = getTenantPrisma(user.companyId);
-            const resetState = await db.$transaction(async (tx: any) => {
-                await tx.$queryRaw(Prisma.sql`
-                    SELECT "id"
-                    FROM "users"
-                    WHERE "companyId" = ${user.companyId}
-                      AND "id" = ${user.id}
-                    FOR UPDATE
-                `);
-                const current = await tx.user.findFirst({
-                    where: { id: user.id, _includeDeleted: true },
-                    select: {
-                        isActive: true,
-                        deletedAt: true,
-                        passwordResetToken: true,
-                        passwordResetExpires: true,
-                        updatedAt: true,
-                    },
-                });
-                if (!current || !current.isActive || current.deletedAt) return null;
+            let resetState: { token: string; expiresAt: Date; issued: boolean } | null;
+            try {
+                resetState = await db.$transaction(async (tx: any) => {
+                    await tx.$queryRaw(Prisma.sql`
+                        SELECT "id"
+                        FROM "users"
+                        WHERE "companyId" = ${user.companyId}
+                          AND "id" = ${user.id}
+                        FOR UPDATE
+                    `);
+                    const current = await tx.user.findFirst({
+                        where: { id: user.id, _includeDeleted: true },
+                        select: {
+                            isActive: true,
+                            deletedAt: true,
+                            passwordResetToken: true,
+                            passwordResetExpires: true,
+                            updatedAt: true,
+                        },
+                    });
+                    if (!current || !current.isActive || current.deletedAt) return null;
 
-                if (
-                    current.passwordResetToken
-                    && current.passwordResetExpires
-                    && current.passwordResetExpires > new Date()
-                ) {
-                    return {
-                        token: current.passwordResetToken,
-                        expiresAt: current.passwordResetExpires,
-                    };
-                }
+                    let state: { token: string; expiresAt: Date; issued: boolean } | null = null;
+                    if (
+                        current.passwordResetToken
+                        && current.passwordResetExpires
+                        && current.passwordResetExpires > new Date()
+                    ) {
+                        state = {
+                            token: current.passwordResetToken,
+                            expiresAt: current.passwordResetExpires,
+                            issued: false,
+                        };
+                    } else {
+                        const token = crypto.randomBytes(32).toString('hex');
+                        const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+                        const resetWrite = await tx.user.updateMany({
+                            where: {
+                                id: user.id,
+                                updatedAt: current.updatedAt,
+                                passwordResetToken: current.passwordResetToken,
+                            },
+                            data: {
+                                passwordResetToken: token,
+                                passwordResetExpires: expiresAt,
+                                // Reset-request metadata is not authorization state.
+                                updatedAt: current.updatedAt,
+                            },
+                        });
+                        if (resetWrite.count === 1) state = { token, expiresAt, issued: true };
+                    }
+                    if (!state) return null;
 
-                const token = crypto.randomBytes(32).toString('hex');
-                const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-                const resetWrite = await tx.user.updateMany({
-                    where: {
-                        id: user.id,
-                        updatedAt: current.updatedAt,
-                        passwordResetToken: current.passwordResetToken,
-                    },
-                    data: {
-                        passwordResetToken: token,
-                        passwordResetExpires: expiresAt,
-                        // Reset-request metadata is not authorization state.
-                        updatedAt: current.updatedAt,
-                    },
+                    await tx.activityLog.create({
+                        data: {
+                            userId: user.id,
+                            action: LogAction.UPDATE,
+                            entityType: 'User',
+                            entityId: user.id,
+                            description: 'USER_PASSWORD_RESET_REQUESTED',
+                            companyId: user.companyId,
+                            ipAddress: req.ip,
+                            eventCode: 'USER_PASSWORD_RESET_REQUESTED',
+                            category: 'USER_SESSION',
+                            requestId: req.requestId,
+                            outcome: 'SUCCESS',
+                            metadata: { securityEvent: true, credentialReused: !state.issued },
+                        },
+                    });
+                    return state;
                 });
-                return resetWrite.count === 1 ? { token, expiresAt } : null;
-            });
+            } catch (error) {
+                // Preserve the indistinguishable public response. An audit or
+                // token-write failure commits neither state nor email side effect.
+                logger.error('Password reset request state was not committed', { error, userId: user.id });
+                await finalize();
+                return;
+            }
             if (!resetState) {
                 await finalize();
                 return;
             }
 
-            // Send reset email (non-blocking)
-            sendPasswordResetEmail(user.email, resetState.token, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
+            // Ordering is explicit: token + audit commit first, then the email.
+            // If delivery fails for a newly issued token, revoke that exact
+            // undelivered token with a conditional compensating write.
+            let delivered = false;
+            try {
+                delivered = await sendPasswordResetEmail(user.email, resetState.token, user.name);
+            } catch (error) {
+                logger.warn('Failed to send password reset email', { error });
+            }
+            if (!delivered && resetState.issued) {
+                try {
+                    await db.user.updateMany({
+                        where: {
+                            id: user.id,
+                            passwordResetToken: resetState.token,
+                            passwordResetExpires: resetState.expiresAt,
+                        },
+                        data: { passwordResetToken: null, passwordResetExpires: null },
+                    });
+                } catch (error) {
+                    logger.error('Failed to revoke an undelivered password reset token', { error, userId: user.id });
+                }
+            }
 
             logger.info('Password reset requested', { userId: user.id });
             await finalize();
@@ -1321,6 +1427,22 @@ router.post('/reset-password',
                 await tx.deviceSession.updateMany({
                     where: { userId: user.id, companyId: user.companyId, isActive: true },
                     data: { isActive: false },
+                });
+                await tx.activityLog.create({
+                    data: {
+                        userId: user.id,
+                        action: LogAction.UPDATE,
+                        entityType: 'User',
+                        entityId: user.id,
+                        description: 'USER_PASSWORD_RESET_COMPLETED',
+                        companyId: user.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'USER_PASSWORD_RESET_COMPLETED',
+                        category: 'USER_SESSION',
+                        requestId: req.requestId,
+                        outcome: 'SUCCESS',
+                        metadata: { securityEvent: true, sessionsRevoked: true },
+                    },
                 });
                 return true;
             });

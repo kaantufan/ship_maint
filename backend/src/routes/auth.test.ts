@@ -38,6 +38,8 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
             update: vi.fn().mockResolvedValue({})},
         adminAuditLog: {
             create: vi.fn().mockResolvedValue({})},
+        activityLog: {
+            create: vi.fn().mockResolvedValue({})},
         refreshToken: {
             findUnique: vi.fn().mockResolvedValue(null),
             updateMany: vi.fn().mockResolvedValue({ count: 0 })},
@@ -388,6 +390,8 @@ describe('Auth Routes', () => {
         mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
         mockPrisma.company.findUnique.mockResolvedValue(null);
         mockPrisma.adminUser.findUnique.mockResolvedValue(null);
+        mockPrisma.adminAuditLog.create.mockResolvedValue({});
+        mockPrisma.activityLog.create.mockResolvedValue({});
         mockPrisma.refreshToken.findUnique.mockResolvedValue(null);
         mockPrisma.deviceSession.findMany.mockResolvedValue([]);
         mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
@@ -421,6 +425,50 @@ describe('Auth Routes', () => {
             expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
             expect(mockPrisma.adminUser.update).not.toHaveBeenCalled();
             expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('POST /admin/2fa/setup audit boundary', () => {
+        const handler = getHandler('post', '/admin/2fa/setup');
+
+        it('commits the TOTP secret with a sanitized admin audit record', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: 'admin-1', email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN', totpEnabled: false,
+            });
+            const req = createMockReq({
+                method: 'POST',
+                adminUser: { id: 'admin-1', email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN' } as any,
+                adminSessionId: 'session-1',
+                adminAuthLevel: 'PASSWORD_WEBAUTHN',
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            const secret = mockPrisma.adminUser.update.mock.calls[0][0].data.totpSecret;
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ adminUserId: 'admin-1', action: 'ADMIN_2FA_SETUP_STARTED' }),
+            }));
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain(secret);
+            expect(res.statusCode).toBe(200);
+        });
+
+        it('fails closed when TOTP setup audit persistence fails', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: 'admin-1', email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN', totpEnabled: false,
+            });
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const req = createMockReq({
+                method: 'POST',
+                adminUser: { id: 'admin-1', email: 'admin@example.com', name: 'Admin', role: 'PLATFORM_ADMIN' } as any,
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.data).toBeUndefined();
         });
     });
 
@@ -1923,6 +1971,37 @@ describe('Auth Routes', () => {
                 expect.any(String),
                 { expiresIn: '30m' },
             );
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: 'user-new',
+                    companyId: 'company-1',
+                    eventCode: 'USER_EMAIL_VERIFIED',
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('valid-verification-token-1234567890');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('setup-token-xyz');
+        });
+
+        it('fails closed when the email-verification audit cannot persist', async () => {
+            const current = buildMockDbUser({
+                id: 'user-audit-fail', companyId: 'company-1', status: 'PENDING', emailVerified: false,
+                emailVerificationToken: 'verification-token-audit-failure',
+                emailVerificationExpires: new Date(Date.now() + 60_000),
+            });
+            const verified = { ...current, emailVerified: true, emailVerificationToken: null, emailVerificationExpires: null };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce({ id: current.id, companyId: current.companyId })
+                .mockResolvedValueOnce(current)
+                .mockResolvedValueOnce(verified);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const req = createMockReq({ method: 'POST', body: { token: 'verification-token-audit-failure' } });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.setupToken).toBeUndefined();
         });
 
         it('should handle internal error in verify-email', async () => {
@@ -2083,6 +2162,37 @@ describe('Auth Routes', () => {
             });
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
             expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalled();
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: current.id,
+                    companyId: current.companyId,
+                    eventCode: 'USER_PASSWORD_SET',
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('StrongPassword1');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('current-setup-token-generation-value');
+        });
+
+        it('fails closed when password-setup audit persistence fails', async () => {
+            const current = buildMockDbUser({
+                id: 'user-password-audit', companyId: 'company-1', status: 'PENDING', passwordHash: '', emailVerified: true,
+            });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const req = createMockReq({ method: 'POST', body: { setupToken: 'setup-token-audit-failure-value', password: 'StrongPassword1' } });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.success).toBe(false);
         });
     });
 
@@ -2185,6 +2295,32 @@ describe('Auth Routes', () => {
                 expect.any(String), // the token
                 'Existing User'
             );
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    eventCode: 'USER_PASSWORD_RESET_REQUESTED',
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('passwordResetToken');
+        });
+
+        it('keeps the enumeration-safe response and sends no email when reset-request audit fails', async () => {
+            const existingUser = {
+                id: 'user-1', email: 'existing@example.com', name: 'Existing User', isActive: true,
+                companyId: 'company-1', updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+            };
+            mockPrisma.user.findFirst.mockResolvedValue(existingUser);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const req = createMockReq({ method: 'POST', body: { email: 'existing@example.com' } });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.message).toContain('If an account exists');
+            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('should use tenant-scoped lookup when tenantId present', async () => {
@@ -2302,6 +2438,34 @@ describe('Auth Routes', () => {
                     where: { userId: 'user-1', companyId: 'company-1', isActive: true },
                     data: { isActive: false }})
             );
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    eventCode: 'USER_PASSWORD_RESET_COMPLETED',
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('valid-reset-token-that-is-long-enough');
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('NewPassword123');
+        });
+
+        it('fails closed when reset-completion audit persistence fails', async () => {
+            const userWithResetToken = {
+                id: 'user-1', companyId: 'company-1', email: 'test@example.com', name: 'Test User',
+                isActive: true, deletedAt: null, passwordResetToken: 'reset-token-audit-failure-value',
+                passwordResetExpires: new Date(Date.now() + 3600000),
+            };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(userWithResetToken)
+                .mockResolvedValueOnce(userWithResetToken);
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const req = createMockReq({ method: 'POST', body: { token: 'reset-token-audit-failure-value', newPassword: 'NewPassword123' } });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.success).toBe(false);
         });
 
         it('should handle internal error in reset-password', async () => {
