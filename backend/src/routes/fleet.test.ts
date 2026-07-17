@@ -1,3 +1,5 @@
+import express from 'express';
+import type { AddressInfo } from 'node:net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const COMPANY_ID = 'company-a';
@@ -6,6 +8,23 @@ const FACILITY_B = 'facility-b';
 
 const mocks = vi.hoisted(() => {
     const cacheStore = new Map<string, unknown>();
+    const featureGate = vi.fn((
+        _feature: string,
+        req: any,
+        res: any,
+        next: () => void,
+    ) => {
+        if (!req.facility) {
+            res.status(400).json({
+                error: {
+                    code: 'NO_FACILITY_CONTEXT',
+                    message: 'Facility context is required for this endpoint.',
+                },
+            });
+            return;
+        }
+        next();
+    });
     const db = {
         facility: {
             count: vi.fn(),
@@ -40,7 +59,30 @@ const mocks = vi.hoisted(() => {
         db,
         getTenantPrisma: vi.fn(() => db),
         globalFacilityAssignments: vi.fn(),
-        authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+        authenticate: vi.fn((req: any, _res: unknown, next: () => void) => {
+            req.user ??= { id: 'http-user', companyId: 'company-a', role: 'ADMIN' };
+            next();
+        }),
+        facilityResolver: vi.fn((req: any, _res: unknown, next: () => void) => {
+            const facilityId = req.headers?.['x-facility-id'];
+            if (typeof facilityId === 'string') {
+                req.facility = {
+                    id: facilityId,
+                    name: 'Facility A',
+                    sector: 'MARITIME',
+                    companyId: 'company-a',
+                    isActive: true,
+                    slaEnabled: false,
+                };
+            }
+            next();
+        }),
+        checkFacilityFeature: vi.fn((feature: string) => (
+            req: any,
+            res: any,
+            next: () => void,
+        ) => featureGate(feature, req, res, next)),
+        featureGate,
         cacheGet: vi.fn((key: string) => cacheStore.get(key)),
         cacheSet: vi.fn((key: string, data: unknown) => cacheStore.set(key, data)),
         cacheKey: vi.fn((companyId: string, ...parts: string[]) =>
@@ -56,24 +98,47 @@ vi.mock('../config/tenantPrisma', () => ({
 vi.mock('../config/database', () => ({
     prisma: {
         facilityAssignment: { findMany: mocks.globalFacilityAssignments },
+        errorTrackingLog: { create: vi.fn() },
+        $queryRaw: vi.fn(),
     },
 }));
 
-vi.mock('../middleware', () => ({
+vi.mock('../middleware', async (importOriginal) => ({
+    ...await importOriginal<typeof import('../middleware')>(),
     authenticate: mocks.authenticate,
+    facilityResolver: mocks.facilityResolver,
+    checkFacilityFeature: mocks.checkFacilityFeature,
 }));
 
 vi.mock('../config/cache', () => ({
     default: {
         get: mocks.cacheGet,
         set: mocks.cacheSet,
+        clear: vi.fn(),
+        invalidate: vi.fn(),
+        invalidateTenant: vi.fn(),
+    },
+    cache: {
+        get: mocks.cacheGet,
+        set: mocks.cacheSet,
+        clear: vi.fn(),
+        invalidate: vi.fn(),
+        invalidateTenant: vi.fn(),
     },
     cacheKey: mocks.cacheKey,
 }));
 
-vi.mock('../config/logger', () => ({ default: mocks.logger }));
+vi.mock('../config/logger', () => ({
+    default: {
+        ...mocks.logger,
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+    },
+}));
 
 import fleetRouter from './fleet';
+import apiRouter from './index';
 
 function getHandler(path: string): Function {
     const layer = (fleetRouter as any).stack.find((candidate: any) =>
@@ -110,6 +175,33 @@ function response(): any {
             return this;
         },
     };
+}
+
+async function fetchMountedFleetOverview(facilityId?: string) {
+    const app = express();
+    app.use(apiRouter);
+    const server = app.listen(0);
+    await new Promise<void>((resolve, reject) => {
+        server.once('listening', resolve);
+        server.once('error', reject);
+    });
+
+    try {
+        const { port } = server.address() as AddressInfo;
+        const headers = facilityId ? { 'X-Facility-ID': facilityId } : undefined;
+        const mountedResponse = await fetch(
+            `http://127.0.0.1:${port}/v1/fleet/overview`,
+            { headers },
+        );
+        return {
+            status: mountedResponse.status,
+            body: await mountedResponse.json() as any,
+        };
+    } finally {
+        await new Promise<void>((resolve, reject) => {
+            server.close((error) => error ? reject(error) : resolve());
+        });
+    }
 }
 
 function selectedFacilityFromWhere(where: any): string | undefined {
@@ -168,6 +260,42 @@ beforeEach(() => {
 });
 
 describe('fleet selected-facility isolation', () => {
+    it('rejects missing facility context in the real mounted chain before feature, handler or cache', async () => {
+        const mountedResponse = await fetchMountedFleetOverview();
+
+        expect(mountedResponse.status).toBe(400);
+        expect(mountedResponse.body).toEqual({
+            error: {
+                code: 'FACILITY_CONTEXT_REQUIRED',
+                message: expect.any(String),
+            },
+        });
+        expect(mocks.authenticate).toHaveBeenCalledOnce();
+        expect(mocks.facilityResolver).toHaveBeenCalledOnce();
+        expect(mocks.featureGate).not.toHaveBeenCalled();
+        expect(mocks.cacheGet).not.toHaveBeenCalled();
+        expect(mocks.getTenantPrisma).not.toHaveBeenCalled();
+    });
+
+    it('runs the FLEET feature gate before handler/cache for a selected facility in the mounted chain', async () => {
+        const mountedResponse = await fetchMountedFleetOverview(FACILITY_A);
+
+        expect(mountedResponse.status).toBe(200);
+        expect(mountedResponse.body.data.totalFacilities).toBe(101);
+        expect(mocks.authenticate).toHaveBeenCalledTimes(2);
+        expect(mocks.featureGate).toHaveBeenCalledWith(
+            'FLEET',
+            expect.objectContaining({ facility: expect.objectContaining({ id: FACILITY_A }) }),
+            expect.anything(),
+            expect.any(Function),
+        );
+        expect(mocks.facilityResolver.mock.invocationCallOrder[0])
+            .toBeLessThan(mocks.featureGate.mock.invocationCallOrder[0]);
+        expect(mocks.featureGate.mock.invocationCallOrder[0])
+            .toBeLessThan(mocks.cacheGet.mock.invocationCallOrder[0]);
+        expect(mocks.getTenantPrisma).toHaveBeenCalledWith(COMPANY_ID);
+    });
+
     it('scopes every overview, health, alerts and comparison read to resolved X-Facility-ID=A', async () => {
         for (const path of ['/overview', '/health-scores', '/alerts', '/comparison']) {
             const res = response();

@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import logger from '../config/logger';
@@ -30,6 +30,15 @@ function getRequiredFacilityId(req: Request, res: Response): string | null {
     }
 
     return req.facility.id;
+}
+
+export function requireFleetFacility(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+): void {
+    if (!getRequiredFacilityId(req, res)) return;
+    next();
 }
 
 function getFleetCacheKey(companyId: string, facilityId: string, endpoint: string): string {

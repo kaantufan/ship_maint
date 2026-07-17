@@ -24,7 +24,7 @@ import workOrderRoutes from './workOrders';
 import workOrderMaterialRoutes from './workOrderMaterials';
 import runningHoursRoutes from './runningHours';
 import bomRoutes from './bom';
-import fleetRoutes from './fleet';
+import fleetRoutes, { requireFleetFacility } from './fleet';
 import qrCodeRoutes from './qrCodes';
 import scanRoutes from './scan';
 import registrationRoutes from './registration';
@@ -198,7 +198,14 @@ v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/time-entries', timeEntryRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
-v1.use('/fleet', authenticate, facilityResolver, checkFacilityFeature('FLEET'), fleetRoutes);
+v1.use(
+    '/fleet',
+    authenticate,
+    facilityResolver,
+    requireFleetFacility,
+    checkFacilityFeature('FLEET'),
+    fleetRoutes,
+);
 v1.use('/qr', qrCodeRoutes);
 v1.use('/branding', brandingRoutes);
 v1.use('/api-keys', apiKeyRoutes);
