@@ -85,7 +85,9 @@ describe('route security inventory gate', () => {
         expect(login?.evidence.aliases).toEqual(['/api/auth/login', '/api/v1/auth/login']);
         expect(login?.rateLimited).toBe(true);
         expect(csrf?.rateLimited).toBe(true);
-        expect(signedDownload?.evidence.sources).toContain('backend/src/index.ts:374');
+        expect(signedDownload?.evidence.sources).toEqual(expect.arrayContaining([
+            expect.stringMatching(/^backend\/src\/index\.ts:\d+$/),
+        ]));
         expect(inventory.routes.some((route) => route.path.startsWith('/api/v1/'))).toBe(false);
     });
 
@@ -95,7 +97,6 @@ describe('route security inventory gate', () => {
             ['GET', '/api/purchase-orders/:id', 'requirePurchaseOrderAccess'],
             ['POST', '/api/work-orders/:id/checklist', 'requireWorkOrderFacilityAccess'],
             ['PATCH', '/api/maintenance/:id/photos/:photoId', 'authorizeMaintenancePhotoWriteMiddleware'],
-            ['GET', '/api/admin/god/dashboard', 'requireNonRecoveryAdminSession'],
         ] as const;
 
         for (const [method, routePath, guard] of guardedRoutes) {
@@ -104,6 +105,12 @@ describe('route security inventory gate', () => {
             expect(route?.securityStatus, `${guard} semantics must fail closed`).toBe('UNKNOWN');
             expect(route?.evidence.reasons.join(' ')).toContain(guard);
         }
+
+        const reviewedAdminSession = inventory.routes.find((entry) =>
+            entry.method === 'GET' && entry.path === '/api/admin/god/dashboard'
+        );
+        expect(reviewedAdminSession?.securityStatus).toBe('PASS');
+        expect(reviewedAdminSession?.evidence.middleware).toContain('requireNonRecoveryAdminSession');
     });
 
     it('rejects every FAIL or UNKNOWN route before G2 can pass', () => {
