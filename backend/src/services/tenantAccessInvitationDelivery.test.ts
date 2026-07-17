@@ -163,7 +163,11 @@ describe('tenant access invitation lifecycle', () => {
     })).rejects.toMatchObject({ statusCode: 409, code: 'INVITATION_RESEND_COOLDOWN', details: { retryAt: '2026-07-17T10:00:30.000Z' } });
 
     const activeDb = tx({ notificationOutbox: {
-      findFirst: vi.fn().mockResolvedValue({ status: 'PROCESSING', availableAt: NOW, lockExpiresAt: new Date(NOW.getTime() + 45_000) }),
+      findFirst: vi.fn().mockImplementation(async ({ where }) => (
+        where.deliveryStatus === 'COMPLAINED'
+          ? null
+          : { status: 'PROCESSING', availableAt: NOW, lockExpiresAt: new Date(NOW.getTime() + 45_000) }
+      )),
       create: vi.fn(), updateMany: vi.fn(),
     } });
     await expect(queueInvitationIntent(activeDb, {
@@ -172,6 +176,43 @@ describe('tenant access invitation lifecycle', () => {
     })).rejects.toMatchObject({ code: 'INVITATION_ALREADY_QUEUED' });
     expect(activeDb.notificationOutbox.create).not.toHaveBeenCalled();
   });
+
+  it.each(['CREATE', 'APPROVE', 'RESTORE', 'RESEND'] as const)(
+    'fails closed for the current complained invitation regardless of %s caller intent',
+    async (reason) => {
+      const complainedDb = tx({
+        notificationOutbox: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'outbox-complained' }),
+          create: vi.fn(),
+          updateMany: vi.fn(),
+        },
+      });
+
+      await expect(queueInvitationIntent(complainedDb, {
+        companyId: 'company-1',
+        user: user({ emailVerificationInvitationId: 'invitation-complained' }),
+        now: NOW,
+        mutation: {},
+        enforceCooldown: false,
+        reason,
+      })).rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+      expect(complainedDb.notificationOutbox.findFirst).toHaveBeenCalledWith({
+        where: {
+          companyId: 'company-1',
+          recipientId: 'user-1',
+          eventType: 'TENANT_ACCESS_INVITATION',
+          invitationId: 'invitation-complained',
+          channel: 'EMAIL',
+          deliveryStatus: 'COMPLAINED',
+        },
+        select: { id: true },
+      });
+      expect(complainedDb.user.updateMany).not.toHaveBeenCalled();
+      expect(complainedDb.notificationOutbox.create).not.toHaveBeenCalled();
+      expect(complainedDb.notificationOutbox.updateMany).not.toHaveBeenCalled();
+    },
+  );
 
   it('processes from current tenant user state once and finalizes SMTP acceptance with its lease', async () => {
     const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({

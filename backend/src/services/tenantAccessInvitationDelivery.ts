@@ -180,6 +180,25 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
       'INVITATION_TARGET_INELIGIBLE',
     );
   }
+  if (input.user.emailVerificationInvitationId) {
+    const complainedInvitation = await tx.notificationOutbox.findFirst({
+      where: {
+        companyId: input.companyId,
+        recipientId: input.user.id,
+        eventType: TENANT_ACCESS_INVITATION_EVENT,
+        invitationId: input.user.emailVerificationInvitationId,
+        channel: NotificationOutboxChannel.EMAIL,
+        deliveryStatus: NotificationDeliveryStatus.COMPLAINED,
+      },
+      select: { id: true },
+    });
+    if (complainedInvitation) {
+      throw new ConflictError(
+        'Invitation delivery requires recipient re-consent after a complaint',
+        'INVITATION_COMPLAINT_RECONSENT_REQUIRED',
+      );
+    }
+  }
   if (
     input.enforceCooldown
     && input.user.emailVerificationResendAvailableAt

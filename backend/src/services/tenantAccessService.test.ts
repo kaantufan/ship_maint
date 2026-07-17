@@ -209,7 +209,9 @@ describe('tenant access contract', () => {
         const db = dbWith(target({
             status: UserStatus.PENDING,
             emailVerified: false,
+            emailVerificationInvitationId: 'invitation-complained',
             notificationOutbox: [{
+                invitationId: 'invitation-complained',
                 status: 'SENT',
                 deliveryStatus: 'COMPLAINED',
                 invitationExpiresAt: new Date('2099-07-18T10:00:00.000Z'),
@@ -224,8 +226,42 @@ describe('tenant access contract', () => {
 
         expect(row.invitation).toMatchObject({ status: 'COMPLAINED', resendAllowed: false });
         expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        expect(row.allowedActions).not.toContain('APPROVE');
         expect(row.denialReasons.RESEND_CONFIRMATION).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+        expect(row.denialReasons.APPROVE).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
     });
+
+    it.each([
+        ['eligible terminal', 'SENT', 'SMTP_ACCEPTED', null, true],
+        ['active intent', 'PENDING', 'QUEUED', null, false],
+        ['cooldown', 'SENT', 'SMTP_ACCEPTED', new Date('2099-07-18T10:00:00.000Z'), false],
+    ] as const)(
+        'suppresses approve while exposing separate resend capability and availability for a %s current invitation',
+        async (_label, executionStatus, deliveryStatus, resendAvailableAt, resendAllowed) => {
+            const db = dbWith(target({
+                status: UserStatus.PENDING,
+                emailVerified: false,
+                emailVerificationInvitationId: 'invitation-current',
+                emailVerificationResendAvailableAt: resendAvailableAt,
+                notificationOutbox: [{
+                    invitationId: 'invitation-current',
+                    status: executionStatus,
+                    deliveryStatus,
+                    invitationExpiresAt: new Date('2099-07-18T10:00:00.000Z'),
+                    lastAttemptAt: updatedAt,
+                    submittedAt: updatedAt,
+                    availableAt: updatedAt,
+                    providerNextRetryAt: null,
+                }],
+            }));
+
+            const [row] = await listTenantAccess(db, actor);
+
+            expect(row.allowedActions).not.toContain('APPROVE');
+            expect(row.allowedActions).toContain('RESEND_CONFIRMATION');
+            expect(row.invitation?.resendAllowed).toBe(resendAllowed);
+        },
+    );
 
     it('exposes only server-computed actions and never offers SUPER_ADMIN assignment', async () => {
         const db = dbWith(target({ id: actor.id, role: UserRole.ADMIN }));
@@ -425,7 +461,7 @@ describe('tenant access helper and DTO edge cases', () => {
         expect(inactive.denialReasons.DEACTIVATE).toBe('PERSONNEL_ALREADY_INACTIVE');
         const pending = mapped.find((row) => row.id === 'pending')!;
         expect(pending.allowedActions).toContain('APPROVE');
-        expect(pending.allowedActions).toContain('RESEND_CONFIRMATION');
+        expect(pending.allowedActions).not.toContain('RESEND_CONFIRMATION');
         const verifiedPending = mapped.find((row) => row.id === 'verified-pending')!;
         expect(verifiedPending.allowedActions).not.toContain('APPROVE');
         expect(verifiedPending.allowedActions).not.toContain('RESEND_CONFIRMATION');
@@ -549,6 +585,108 @@ describe('tenant access state, scope, and rank mutations', () => {
         )).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
         expect(verifiedPendingDb.user.updateMany).not.toHaveBeenCalled();
         expect(verifiedPendingDb.notificationOutbox.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['APPROVE', null],
+        ['RESTORE', new Date('2026-07-13T00:00:00.000Z')],
+    ] as const)('enforces invitation cooldown for direct %s without side effects', async (action, deletedAt) => {
+        const cooling = target({
+            status: UserStatus.PENDING,
+            isActive: deletedAt === null,
+            deletedAt,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-current',
+            emailVerificationResendAvailableAt: new Date('2099-07-18T10:00:00.000Z'),
+        });
+        const db = dbWith(cooling);
+        lockFor(cooling);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            cooling.id,
+            updatedAt.toISOString(),
+            { action },
+        )).rejects.toMatchObject({ code: 'INVITATION_RESEND_COOLDOWN' });
+
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(revokePersonnelSessions).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('rejects direct approve for a complained invitation without user, outbox, or audit mutations', async () => {
+        const complained = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-complained',
+        });
+        const db = dbWith(complained);
+        db.notificationOutbox.findFirst.mockResolvedValueOnce({ id: 'outbox-complained' });
+        lockFor(complained);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            complained.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+        expect(revokePersonnelSessions).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('keeps legacy pending personnel with no current invitation approvable', async () => {
+        const legacyPending = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: null,
+            emailVerificationResendAvailableAt: null,
+        });
+        const db = dbWith(legacyPending);
+        lockFor(legacyPending);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            legacyPending.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).resolves.toMatchObject({ invitationQueued: true });
+
+        expect(db.user.updateMany).toHaveBeenCalledOnce();
+        expect(db.notificationOutbox.create).toHaveBeenCalledOnce();
+        expect(writePersonnelAudit).toHaveBeenCalledOnce();
+    });
+
+    it('queues direct approve for a current lifecycle only after its cooldown has elapsed', async () => {
+        const elapsed = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationToken: 'valid-current-token',
+            emailVerificationExpires: new Date('2099-07-18T10:00:00.000Z'),
+            emailVerificationInvitationId: 'invitation-current',
+            emailVerificationResendAvailableAt: new Date('2020-07-18T10:00:00.000Z'),
+        });
+        const db = dbWith(elapsed);
+        lockFor(elapsed);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            elapsed.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).resolves.toMatchObject({ invitationQueued: true });
+
+        expect(db.user.updateMany).toHaveBeenCalledOnce();
+        expect(db.notificationOutbox.create).toHaveBeenCalledOnce();
+        expect(writePersonnelAudit).toHaveBeenCalledOnce();
     });
 
     it('invalidates pending and processing invitation rows without stealing a processing lease', async () => {
@@ -682,6 +820,7 @@ describe('tenant access email and account lifecycle mutations', () => {
                 recipientId: complained.id,
                 eventType: 'TENANT_ACCESS_INVITATION',
                 invitationId: 'invitation-complained',
+                channel: 'EMAIL',
                 deliveryStatus: 'COMPLAINED',
             },
             select: { id: true },

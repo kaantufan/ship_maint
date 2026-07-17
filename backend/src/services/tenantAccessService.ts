@@ -229,12 +229,14 @@ const USER_ACCESS_SELECT = {
         take: 1,
         select: { lastActiveAt: true },
     },
+    emailVerificationInvitationId: true,
     emailVerificationResendAvailableAt: true,
     notificationOutbox: {
         where: { eventType: TENANT_ACCESS_INVITATION_EVENT },
         orderBy: { createdAt: 'desc' },
         take: 1,
         select: {
+            invitationId: true,
             status: true,
             deliveryStatus: true,
             invitationExpiresAt: true,
@@ -307,6 +309,19 @@ function buildCapabilities(
         denialReasons[action] = reason;
     };
     const allow = (action: TenantAccessAction) => allowedActions.push(action);
+    const suppress = (action: TenantAccessAction) => {
+        const index = allowedActions.indexOf(action);
+        if (index !== -1) allowedActions.splice(index, 1);
+    };
+    const latestInvitation = Array.isArray(user.notificationOutbox)
+        ? user.notificationOutbox[0] ?? null
+        : null;
+    const hasCurrentInvitation = typeof user.emailVerificationInvitationId === 'string'
+        && user.emailVerificationInvitationId.length > 0;
+    const currentInvitation = hasCurrentInvitation
+        && latestInvitation?.invitationId === user.emailVerificationInvitationId
+        ? latestInvitation
+        : null;
 
     if (isSelf) {
         deny('CHANGE_ROLE', 'SELF_ACCOUNT_CHANGE_FORBIDDEN');
@@ -333,11 +348,17 @@ function buildCapabilities(
         }
 
         if (user.status === UserStatus.PENDING && user.deletedAt === null && !user.emailVerified) {
-            allow('APPROVE');
-            if (user.isActive) {
-                allow('RESEND_CONFIRMATION');
+            if (hasCurrentInvitation) {
+                deny('APPROVE', 'INVITATION_ALREADY_EXISTS');
             } else {
+                allow('APPROVE');
+            }
+            if (user.isActive && hasCurrentInvitation) {
+                allow('RESEND_CONFIRMATION');
+            } else if (!user.isActive) {
                 deny('RESEND_CONFIRMATION', 'PERSONNEL_INACTIVE');
+            } else {
+                deny('RESEND_CONFIRMATION', 'INVITATION_RESEND_UNAVAILABLE');
             }
         } else if (user.status === UserStatus.PENDING && user.emailVerified) {
             deny('APPROVE', 'INVITATION_ALREADY_VERIFIED');
@@ -364,12 +385,10 @@ function buildCapabilities(
         deny('CHANGE_ROLE', 'LAST_ACTIVE_ADMIN_REQUIRED');
     }
 
-    const latestInvitation = Array.isArray(user.notificationOutbox)
-        ? user.notificationOutbox[0] ?? null
-        : null;
-    if (latestInvitation?.deliveryStatus === NotificationDeliveryStatus.COMPLAINED) {
-        const resendIndex = allowedActions.indexOf('RESEND_CONFIRMATION');
-        if (resendIndex !== -1) allowedActions.splice(resendIndex, 1);
+    if (currentInvitation?.deliveryStatus === NotificationDeliveryStatus.COMPLAINED) {
+        suppress('APPROVE');
+        suppress('RESEND_CONFIRMATION');
+        deny('APPROVE', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
         deny('RESEND_CONFIRMATION', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
     }
 
@@ -703,7 +722,7 @@ export async function changeTenantAccessState(
                 companyId: currentActor.companyId,
                 user: target,
                 mutation: updateData,
-                enforceCooldown: false,
+                enforceCooldown: true,
                 reason: input.action === 'APPROVE' ? 'APPROVE' : 'RESTORE',
             });
             invitationQueued = true;
@@ -907,24 +926,6 @@ export async function resendTenantAccessConfirmation(
                 'Confirmation can only be resent to an active unverified pending account',
                 'INVITATION_TARGET_INELIGIBLE',
             );
-        }
-        if (target.emailVerificationInvitationId) {
-            const complainedInvitation = await tx.notificationOutbox.findFirst({
-                where: {
-                    companyId: currentActor.companyId,
-                    recipientId: target.id,
-                    eventType: TENANT_ACCESS_INVITATION_EVENT,
-                    invitationId: target.emailVerificationInvitationId,
-                    deliveryStatus: NotificationDeliveryStatus.COMPLAINED,
-                },
-                select: { id: true },
-            });
-            if (complainedInvitation) {
-                throw new ConflictError(
-                    'Invitation resend requires recipient re-consent after a complaint',
-                    'INVITATION_COMPLAINT_RECONSENT_REQUIRED',
-                );
-            }
         }
         const invitation = await queueInvitationIntent(tx, {
             companyId: currentActor.companyId,
