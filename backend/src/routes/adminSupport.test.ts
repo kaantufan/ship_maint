@@ -151,7 +151,7 @@ describe('admin support authorization and tenant writes', () => {
             }),
         });
         expect(mockTenantDb.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { id: '00000000-0000-4000-8000-000000000105' },
+            where: expect.objectContaining({ id: '00000000-0000-4000-8000-000000000105' }),
         }));
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(201);
@@ -190,6 +190,8 @@ describe('admin support authorization and tenant writes', () => {
             id: '00000000-0000-4000-8000-000000000105',
             companyId: '00000000-0000-4000-8000-000000000102',
             createdByUserId: '00000000-0000-4000-8000-000000000103',
+            status: 'OPEN',
+            assignedAdminId: null,
         });
         const handler = getHandler('patch', '/threads/:id');
         const req = createMockReq({
@@ -218,7 +220,11 @@ describe('admin support authorization and tenant writes', () => {
             }),
         });
         expect(mockTenantDb.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { id: '00000000-0000-4000-8000-000000000105' },
+            where: {
+                id: '00000000-0000-4000-8000-000000000105',
+                status: 'OPEN',
+                assignedAdminId: null,
+            },
         }));
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(204);
@@ -229,6 +235,8 @@ describe('admin support authorization and tenant writes', () => {
             id: '00000000-0000-4000-8000-000000000105',
             companyId: '00000000-0000-4000-8000-000000000102',
             createdByUserId: '00000000-0000-4000-8000-000000000103',
+            status: 'OPEN',
+            assignedAdminId: null,
         });
         mockTenantDb.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
         const handler = getHandler('patch', '/threads/:id');
@@ -245,6 +253,55 @@ describe('admin support authorization and tenant writes', () => {
         expect(res.body.error.code).toBe('SUPPORT_AUDIT_UNAVAILABLE');
         expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledOnce();
         expect(res.body).not.toEqual(expect.objectContaining({ data: expect.anything() }));
+    });
+
+    it('does not write false change evidence for a no-op patch', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
+            status: 'CLOSED',
+            assignedAdminId: null,
+        });
+        const handler = getHandler('patch', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin('PLATFORM_ADMIN'),
+            params: { id: '00000000-0000-4000-8000-000000000105' },
+            body: { status: 'CLOSED' },
+        });
+        const res = createMockRes();
+        (res as any).send = vi.fn(() => res);
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(204);
+        expect(mockTenantDb.$transaction).not.toHaveBeenCalled();
+        expect(mockTenantDb.supportThread.updateMany).not.toHaveBeenCalled();
+        expect(mockTenantDb.adminAuditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed without an audit record when the optimistic update matches no thread', async () => {
+        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
+            status: 'OPEN',
+            assignedAdminId: null,
+        });
+        mockTenantDb.supportThread.updateMany.mockResolvedValueOnce({ count: 0 });
+        const handler = getHandler('patch', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin('PLATFORM_ADMIN'),
+            params: { id: '00000000-0000-4000-8000-000000000105' },
+            body: { status: 'CLOSED' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error.code).toBe('SUPPORT_AUDIT_UNAVAILABLE');
+        expect(mockTenantDb.adminAuditLog.create).not.toHaveBeenCalled();
     });
 
     it('does not let PLATFORM_SUPPORT change thread assignment', async () => {

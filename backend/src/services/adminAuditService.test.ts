@@ -182,6 +182,17 @@ describe('writeAdminAudit', () => {
         expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['role', { role: 'ROOT' }],
+        ['authLevel', { authLevel: 'PASSWORD_MAGIC' }],
+    ])('fails closed on an invalid actor %s', async (_field, actorEvidence) => {
+        await expect(writeAdminAudit({
+            actor: { id: IDS.actor, ...actorEvidence } as any,
+            action: 'TENANT_UPDATE',
+        })).rejects.toThrow('is invalid');
+        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+    });
+
     it('retains bounded notification counts and reviewed target identifiers', async () => {
         await writeAdminAudit({
             actor: { id: IDS.actor },
@@ -255,10 +266,28 @@ describe('writeAdminAudit', () => {
             }
         };
         visit(root);
-        const bypasses = files.filter((file) => (
-            !file.endsWith(path.join('services', 'adminAuditService.ts'))
-            && readFileSync(file, 'utf8').includes('adminAuditLog.create')
-        ));
+        const directModelWritePatterns = [
+            /\badminAuditLog\s*\.\s*(?:create|createMany|upsert)\s*\(/,
+            /\badminAuditLog\s*\[\s*['"](?:create|createMany|upsert)['"]\s*\]\s*\(/,
+            /\[\s*['"]adminAuditLog['"]\s*\]\s*(?:\.\s*(?:create|createMany|upsert)|\[\s*['"](?:create|createMany|upsert)['"]\s*\])\s*\(/,
+        ];
+        const isDirectAdminAuditWrite = (source: string) => {
+            const rawAdminAuditWrite = /\.\$(?:executeRaw|queryRaw)(?:Unsafe)?\b[\s\S]{0,1000}?(?:AdminAuditLog|admin_audit)/i.test(source);
+            return rawAdminAuditWrite || directModelWritePatterns.some((pattern) => pattern.test(source));
+        };
+        for (const bypass of [
+            'db.adminAuditLog.createMany({ data: [] })',
+            "db.adminAuditLog['upsert']({})",
+            "db['adminAuditLog']['create']({ data: {} })",
+            'db.$executeRaw(`INSERT INTO "AdminAuditLog" DEFAULT VALUES`)',
+        ]) {
+            expect(isDirectAdminAuditWrite(bypass)).toBe(true);
+        }
+        const bypasses = files.filter((file) => {
+            if (file.endsWith(path.join('services', 'adminAuditService.ts'))) return false;
+            const source = readFileSync(file, 'utf8');
+            return isDirectAdminAuditWrite(source);
+        });
         expect(bypasses).toEqual([]);
     });
 });

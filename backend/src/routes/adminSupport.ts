@@ -123,10 +123,11 @@ router.post(
                 // updateMany stays on the outer tenant transaction. The tenant
                 // extension's id-based update() wrapper opens its own batch and
                 // would break atomicity with the platform audit write.
-                await tx.supportThread.updateMany({
-                    where: { id: thread.id },
+                const threadUpdate = await tx.supportThread.updateMany({
+                    where: { id: thread.id, status: thread.status },
                     data: { status: SupportThreadStatus.WAITING_FOR_USER, lastMessageAt: new Date() },
                 });
+                if (threadUpdate.count !== 1) throw new Error('Support thread changed before reply commit');
                 await tx.notification.create({
                     data: {
                         userId: thread.createdByUserId,
@@ -184,10 +185,17 @@ router.patch(
 
         const thread = await prisma.supportThread.findFirst({
             where: visibleThreadWhere(req, { id: req.params.id }),
-            select: { id: true, companyId: true, createdByUserId: true },
+            select: { id: true, companyId: true, createdByUserId: true, status: true, assignedAdminId: true },
         });
         if (!thread) {
             res.status(404).json({ error: { code: 'SUPPORT_THREAD_NOT_FOUND', message: 'Support thread not found.' } });
+            return;
+        }
+
+        const statusChanged = hasStatusChange && req.body.status !== thread.status;
+        const assignmentChanged = hasAssignmentChange && req.body.assignedAdminId !== thread.assignedAdminId;
+        if (!statusChanged && !assignmentChanged) {
+            res.status(204).send();
             return;
         }
 
@@ -207,13 +215,18 @@ router.patch(
             await db.$transaction(async (tx) => {
                 // See reply route: updateMany avoids the tenant extension's
                 // nested id-update transaction and remains in this outer batch.
-                await tx.supportThread.updateMany({
-                    where: { id: thread.id },
+                const threadUpdate = await tx.supportThread.updateMany({
+                    where: {
+                        id: thread.id,
+                        status: thread.status,
+                        assignedAdminId: thread.assignedAdminId,
+                    },
                     data: {
-                        ...(hasStatusChange ? { status: req.body.status as SupportThreadStatus } : {}),
-                        ...(hasAssignmentChange ? { assignedAdminId: req.body.assignedAdminId } : {}),
+                        ...(statusChanged ? { status: req.body.status as SupportThreadStatus } : {}),
+                        ...(assignmentChanged ? { assignedAdminId: req.body.assignedAdminId } : {}),
                     },
                 });
+                if (threadUpdate.count !== 1) throw new Error('Support thread changed before update commit');
                 await writeAdminAudit({
                     actor: { id: req.adminUser!.id, role: req.adminUser!.role, authLevel: req.adminAuthLevel, ipAddress: req.ip },
                     action: 'ADMIN_SUPPORT_THREAD_UPDATE',
@@ -226,8 +239,8 @@ router.patch(
                         metadata: {
                             threadId: thread.id,
                             changedFields: [
-                                ...(hasStatusChange ? ['status'] : []),
-                                ...(hasAssignmentChange ? ['assignedAdminId'] : []),
+                                ...(statusChanged ? ['status'] : []),
+                                ...(assignmentChanged ? ['assignedAdminId'] : []),
                             ],
                         },
                     },

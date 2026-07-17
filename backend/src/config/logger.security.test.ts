@@ -90,6 +90,25 @@ describe('security log redaction', () => {
         expect(redacted).toContain('"correlationId":"corr-123"');
     });
 
+    it('redacts secrets inside escaped, double-serialized JSON diagnostics', () => {
+        const nested = JSON.stringify({
+            client_secret: 'escaped-secret',
+            nested: { token: 'nested-secret' },
+            correlationId: 'corr-escaped-123',
+        });
+        const redacted = redactFreeForm(`provider payload=${JSON.stringify(nested)}`);
+
+        expect(redacted).not.toContain('escaped-secret');
+        expect(redacted).not.toContain('nested-secret');
+        expect(redacted).toContain('corr-escaped-123');
+        const serializedPayload = redacted.slice(redacted.indexOf('=') + 1);
+        expect(JSON.parse(JSON.parse(serializedPayload))).toEqual({
+            client_secret: '[redacted]',
+            nested: { token: '[redacted]' },
+            correlationId: 'corr-escaped-123',
+        });
+    });
+
     it('redacts sensitive JSON array values without corrupting safe correlation fields', () => {
         const checksum = 'c'.repeat(64);
         const redacted = redactFreeForm(JSON.stringify({

@@ -112,8 +112,50 @@ function redactEmbeddedJson(value: string): string {
     return output;
 }
 
+function redactSerializedJsonStrings(value: string): string {
+    let output = '';
+    for (let index = 0; index < value.length;) {
+        if (value[index] !== '"') {
+            output += value[index];
+            index += 1;
+            continue;
+        }
+
+        let end = index + 1;
+        let escaped = false;
+        for (; end < value.length; end += 1) {
+            const character = value[end];
+            if (escaped) escaped = false;
+            else if (character === '\\') escaped = true;
+            else if (character === '"') break;
+        }
+        if (end >= value.length) {
+            output += value.slice(index);
+            break;
+        }
+
+        const quoted = value.slice(index, end + 1);
+        try {
+            const decoded = JSON.parse(quoted) as unknown;
+            if (typeof decoded === 'string' && (decoded.trimStart().startsWith('{') || decoded.trimStart().startsWith('['))) {
+                const parsed = JSON.parse(decoded) as unknown;
+                if (parsed !== null && typeof parsed === 'object') {
+                    output += JSON.stringify(JSON.stringify(redactValue('', parsed)));
+                    index = end + 1;
+                    continue;
+                }
+            }
+        } catch {
+            // Ordinary quoted diagnostic text is handled by the free-form rules.
+        }
+        output += quoted;
+        index = end + 1;
+    }
+    return output;
+}
+
 export function redactFreeForm(value: string): string {
-    return redactEmbeddedJson(value)
+    return redactEmbeddedJson(redactSerializedJsonStrings(value))
         .replace(PRIVATE_KEY_BLOCK_REGEX, '[redacted-private-key]')
         .replace(BEARER_REGEX, '$1[redacted]')
         .replace(BASIC_AUTH_REGEX, '$1[redacted]')

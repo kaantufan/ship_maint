@@ -119,8 +119,8 @@ export async function writeAdminAudit(
     const sessionId = rawSessionId ? correlateAdminAuditSessionId(rawSessionId) : undefined;
     const ipAddress = optionalIpAddress(input.request?.ipAddress ?? input.actor.ipAddress, 'ipAddress');
     const requestMethod = optionalHttpMethod(input.request?.method, 'request.method');
-    const actorRole = optionalReviewedValue(input.actor.role, ADMIN_ROLES);
-    const authLevel = optionalReviewedValue(input.actor.authLevel, ADMIN_AUTH_LEVELS);
+    const actorRole = optionalReviewedValue(input.actor.role, ADMIN_ROLES, 'actor.role');
+    const authLevel = optionalReviewedValue(input.actor.authLevel, ADMIN_AUTH_LEVELS, 'actor.authLevel');
     const actionMetadata = sanitizeActionMetadata(input.action, input.target?.metadata);
     const result = sanitizeActionResult(input.action, input.result);
     // Free-form descriptions, request payloads and before/after objects are
@@ -184,8 +184,11 @@ function optionalHttpMethod(value: unknown, field: string): string | undefined {
     return normalized;
 }
 
-function optionalReviewedValue(value: unknown, reviewed: Set<string>): string | undefined {
-    return typeof value === 'string' && reviewed.has(value) ? value : undefined;
+function optionalReviewedValue(value: unknown, reviewed: Set<string>, field?: string): string | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value === 'string' && reviewed.has(value)) return value;
+    if (field) throw new Error(`Admin audit ${field} is invalid`);
+    return undefined;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
