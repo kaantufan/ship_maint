@@ -148,7 +148,7 @@ for (const landingPath of [
   '/en/resources.html', '/en/about.html', '/en/contact.html', '/tr/gizlilik/', '/tr/kullanim-kosullari/',
   '/tr/cerez-politikasi/', '/tr/guvenlik/', '/tr/dpa/', '/en/privacy/', '/en/terms/', '/en/cookies/',
   '/en/security/', '/en/dpa/', '/favicon.ico', '/favicon-192.png', '/favicon-512.png', '/site.webmanifest',
-  '/robots.txt', '/sitemap.xml',
+  '/robots.txt', '/sitemap.xml', '/.well-known/security.txt',
 ]) {
   requireMatch(purgeFunction.includes(`$landing + "${landingPath}"`), `Cloudflare purge must evict apex landing URL ${landingPath}`);
 }
@@ -503,6 +503,8 @@ requireMatch(
   landingHtmlHandler.includes('header Cache-Control "no-store, no-cache, must-revalidate, no-transform, max-age=0"'),
   'Landing HTML must prevent Cloudflare email and JavaScript-detection rewriting with no-transform',
 );
+const landingMetaMatcher = caddy.slice(caddy.indexOf('@landing_meta path'), caddy.indexOf('handle @landing_meta {'));
+requireMatch(landingMetaMatcher.includes('/.well-known/security.txt'), 'Landing metadata handler must serve the standard security contact file');
 const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
 requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
 requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');

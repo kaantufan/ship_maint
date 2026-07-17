@@ -135,6 +135,11 @@ check_landing() {
     local method_headers
     local method_status
     local required_header
+    local security_response
+    local security_body
+    local security_metadata
+    local security_status
+    local security_content_type
 
     for locale in tr en; do
         url="${base}/${locale}/"
@@ -173,6 +178,20 @@ check_landing() {
 
     if [ -z "$asset_path" ]; then
         log "❌ Landing asset: FAILED (hashed asset reference missing)"
+        return 1
+    fi
+
+    security_response=$(curl --silent --show-error --max-time 10 \
+        --write-out $'\n%{http_code}|%{content_type}' "${base}/.well-known/security.txt" 2>/dev/null || true)
+    security_metadata="${security_response##*$'\n'}"
+    security_body="${security_response%$'\n'*}"
+    security_status="${security_metadata%%|*}"
+    security_content_type="${security_metadata#*|}"
+    if [ "$security_status" != "200" ] \
+        || [[ ! "$security_content_type" =~ text/plain ]] \
+        || ! grep -Fxq 'Contact: mailto:sales@neryth.com' <<<"$security_body" \
+        || ! grep -Fxq 'Canonical: https://neryth.com/.well-known/security.txt' <<<"$security_body"; then
+        log "❌ Landing security contact: FAILED (HTTP ${security_status:-000}, type=${security_content_type:-missing})"
         return 1
     fi
 
@@ -242,7 +261,7 @@ check_landing() {
         fi
     done
 
-    log "✅ Landing TR/EN, cache policy, HOLD routes, and 404/405 security headers: OK"
+    log "✅ Landing TR/EN, security contact, cache policy, HOLD routes, and 404/405 security headers: OK"
     return 0
 }
 

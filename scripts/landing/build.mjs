@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { checkRelease } from './release-check.mjs';
-import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
 import { renderV61Layout } from './templates/v61-layout.mjs';
@@ -28,6 +28,13 @@ const legalReleaseGate = Object.freeze({
   status: 'HOLD',
   missingDocuments: Object.freeze(['privacy', 'terms', 'cookies', 'security', 'dpa']),
 });
+const securityTxt = [
+  `Contact: mailto:${SALES_EMAIL}`,
+  `Canonical: ${SITE_ORIGIN}/.well-known/security.txt`,
+  'Expires: 2027-07-01T00:00:00Z',
+  'Preferred-Languages: tr, en',
+  '',
+].join('\n');
 
 let crcTable;
 
@@ -153,8 +160,13 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap) {
     ['site.webmanifest', `${JSON.stringify(manifest, null, 2)}\n`],
     ['robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`],
     ['sitemap.xml', renderSitemap(routes)],
+    ['.well-known/security.txt', securityTxt],
   ];
-  for (const [file, body] of files) await fsOps.writeFile(path.join(outDir, file), body);
+  for (const [file, body] of files) {
+    const target = path.join(outDir, file);
+    await fsOps.mkdir(path.dirname(target), { recursive: true });
+    await fsOps.writeFile(target, body);
+  }
   return [...iconFiles, ...files.map(([file]) => file)];
 }
 

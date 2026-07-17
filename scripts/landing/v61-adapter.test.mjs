@@ -200,6 +200,7 @@ test('tracked landing source and generated output contain no fixed-duration, pre
     }
   }
   const publicFiles = (await walk(outDir)).join('\n');
-  assert.doesNotMatch(publicFiles, /(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)/i);
+  assert.doesNotMatch(publicFiles, /(?:^|\/)(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)(?:\/index\.html|\.html)$/im);
+  assert.match(publicFiles, /^\.well-known\/security\.txt$/m);
   assert.doesNotMatch(publicFiles, /(?:^|\/)v6\.[a-f0-9]{10}\.(?:css|js)$/im);
 });

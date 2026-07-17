@@ -259,7 +259,8 @@ purge_cloudflare_service_worker_cache() {
             ($landing + "/favicon-512.png"),
             ($landing + "/site.webmanifest"),
             ($landing + "/robots.txt"),
-            ($landing + "/sitemap.xml")
+            ($landing + "/sitemap.xml"),
+            ($landing + "/.well-known/security.txt")
         ] }')
     purge_response=$(printf '%s' "$purge_payload" | curl --silent --show-error --max-time 15 \
         --request POST --header "@${CLOUDFLARE_AUTH_FILE}" --data-binary @- \

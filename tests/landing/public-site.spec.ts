@@ -59,6 +59,12 @@ test('strict CSP, methods, traversal, and cache policy match production boundari
   const assetResponse = await request.get(asset!);
   expect(assetResponse.status()).toBe(200);
   expect(assetResponse.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
+
+  const security = await request.get('/.well-known/security.txt');
+  expect(security.status()).toBe(200);
+  expect(security.headers()['content-type']).toContain('text/plain');
+  expect(security.headers()['cache-control']).toBe('no-store');
+  expect(await security.text()).toBe('Contact: mailto:sales@neryth.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n');
 });
 
 test('canonical HTML is compatible with the self-hosted CSP and contains no PII controls', async ({ request }) => {

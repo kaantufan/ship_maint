@@ -171,7 +171,7 @@
         file_server
     }
 
-    @landing_meta path /favicon.ico /favicon-192.png /favicon-512.png /site.webmanifest /robots.txt /sitemap.xml
+    @landing_meta path /favicon.ico /favicon-192.png /favicon-512.png /site.webmanifest /robots.txt /sitemap.xml /.well-known/security.txt
     handle @landing_meta {
         header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         header CDN-Cache-Control "no-store"

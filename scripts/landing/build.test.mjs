@@ -47,10 +47,15 @@ test('build emits noindex gateways, compatibility redirects, and no legal routes
   }
   assert.ok(result.files.includes('urun.html'));
   assert.ok(result.files.includes('en/product.html'));
-  assert.doesNotMatch(result.files.join('\n'), /(?:privacy|terms|cookies|security|dpa|kvkk|guvenlik)/i);
+  assert.ok(result.files.includes('.well-known/security.txt'));
+  assert.doesNotMatch(result.files.join('\n'), /(?:^|\/)(?:privacy|terms|cookies|dpa|kvkk|guvenlik)(?:\/|\.html|$)/im);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
   assert.equal((sitemap.match(/<url>/g) ?? []).length, 14);
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
+  assert.equal(
+    await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
+    'Contact: mailto:sales@neryth.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n',
+  );
 });
 
 test('build does not publish an ownership marker inside the public document root', async () => {
