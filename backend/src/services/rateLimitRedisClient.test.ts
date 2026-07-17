@@ -6,6 +6,15 @@ import {
     type ManagedRateLimitRedisClient,
 } from './rateLimitRedisClient';
 
+const DEDICATED_RUN_ID = 'a'.repeat(40);
+const SHARED_RUN_ID = 'b'.repeat(40);
+const DEDICATED_REPLICATION_ID = 'c'.repeat(40);
+const SHARED_REPLICATION_ID = 'd'.repeat(40);
+
+function infoSection(values: Record<string, string>): string {
+    return Object.entries(values).map(([key, value]) => `${key}:${value}`).join('\r\n');
+}
+
 class FakeManagedClient implements ManagedRateLimitRedisClient {
     status = 'wait';
     readonly listeners = new Map<string, Array<(...args: any[]) => void>>();
@@ -13,6 +22,15 @@ class FakeManagedClient implements ManagedRateLimitRedisClient {
     executedIncrements = 0;
     policy = 'noeviction';
     connectError: Error | null = null;
+    infoError: Error | null = null;
+    serverInfo = infoSection({ redis_mode: 'standalone', run_id: DEDICATED_RUN_ID });
+    clusterInfo = infoSection({ cluster_enabled: '0' });
+    replicationInfo = infoSection({
+        role: 'master',
+        master_replid: DEDICATED_REPLICATION_ID,
+        master_replid2: '0'.repeat(40),
+    });
+    readonly infoCalls: string[] = [];
     disconnected = false;
 
     constructor(readonly options: RedisOptions) {}
@@ -31,6 +49,14 @@ class FakeManagedClient implements ManagedRateLimitRedisClient {
 
     async ping(): Promise<string> {
         return 'PONG';
+    }
+
+    async info(section: 'server' | 'cluster' | 'replication'): Promise<string> {
+        this.infoCalls.push(section);
+        if (this.infoError) throw this.infoError;
+        if (section === 'server') return this.serverInfo;
+        if (section === 'cluster') return this.clusterInfo;
+        return this.replicationInfo;
     }
 
     async config(_operation: 'GET', _key: 'maxmemory-policy'): Promise<string[]> {
@@ -74,14 +100,26 @@ class FakeManagedClient implements ManagedRateLimitRedisClient {
 }
 
 function createHarness(
-    overrides: Partial<ConstructorParameters<typeof RateLimitRedisClientManager>[0]> & { policy?: string } = {}
+    overrides: Partial<ConstructorParameters<typeof RateLimitRedisClientManager>[0]> & {
+        policy?: string;
+        dedicatedIdentity?: Partial<Pick<FakeManagedClient,
+            'serverInfo' | 'clusterInfo' | 'replicationInfo' | 'infoError'>>;
+        sharedIdentity?: Partial<Pick<FakeManagedClient,
+            'serverInfo' | 'clusterInfo' | 'replicationInfo' | 'infoError'>>;
+    } = {}
 ) {
-    const { policy = 'noeviction', ...managerOverrides } = overrides;
+    const {
+        policy = 'noeviction',
+        dedicatedIdentity = {},
+        sharedIdentity = {},
+        ...managerOverrides
+    } = overrides;
     const warn = vi.fn();
     const info = vi.fn();
     let client: FakeManagedClient | undefined;
     let observedUrl = '';
     let observedOptions: RedisOptions | undefined;
+    const probes: Array<{ url: string; options: RedisOptions; client: FakeManagedClient }> = [];
     const manager = new RateLimitRedisClientManager({
         nodeEnv: 'production',
         redisUrl: 'rediss://:dedicated-secret@rate-limit.internal:6380/0',
@@ -94,7 +132,20 @@ function createHarness(
             observedOptions = options;
             client = new FakeManagedClient(options);
             client.policy = policy;
+            Object.assign(client, dedicatedIdentity);
             return client;
+        },
+        probeClientFactory: (url, options) => {
+            const probeClient = new FakeManagedClient(options);
+            probeClient.serverInfo = infoSection({ redis_mode: 'standalone', run_id: SHARED_RUN_ID });
+            probeClient.replicationInfo = infoSection({
+                role: 'master',
+                master_replid: SHARED_REPLICATION_ID,
+                master_replid2: '0'.repeat(40),
+            });
+            Object.assign(probeClient, sharedIdentity);
+            probes.push({ url, options, client: probeClient });
+            return probeClient;
         },
         logger: { warn, info },
         ...managerOverrides,
@@ -106,6 +157,7 @@ function createHarness(
         client: () => client!,
         observedUrl: () => observedUrl,
         observedOptions: () => observedOptions!,
+        probes: () => probes,
     };
 }
 
@@ -130,12 +182,18 @@ describe('RateLimitRedisClientManager', () => {
             enableOfflineQueue: false,
             enableReadyCheck: true,
             maxRetriesPerRequest: 0,
+            autoResendUnfulfilledCommands: false,
             connectTimeout: 500,
             commandTimeout: 500,
-            tls: { servername: 'rate-limit.internal' },
+            tls: { servername: 'rate-limit.internal', rejectUnauthorized: true },
         });
         expect(harness.observedOptions().retryStrategy?.(1)).toBeNull();
+        expect(harness.observedOptions().reconnectOnError?.(new Error('MOVED 1 internal'))).toBe(false);
         expect(harness.manager.getClient()).toBe(harness.client());
+        expect(harness.client().infoCalls).toEqual(['server', 'cluster', 'replication']);
+        expect(harness.probes()).toHaveLength(1);
+        expect(harness.probes()[0].client.infoCalls).toEqual(['server', 'cluster', 'replication']);
+        expect(harness.probes()[0].client.disconnected).toBe(true);
     });
 
     it('verifies the real maxmemory policy and rejects an evicting production store', async () => {
@@ -181,6 +239,7 @@ describe('RateLimitRedisClientManager', () => {
     it.each([
         'redis://rate-limit.internal:6380/0?path=%2Frun%2Fredis.sock',
         'redis://rate-limit.internal:6380/0?tls=false',
+        'rediss://rate-limit.internal:6380/0?rejectUnauthorized=false',
         'redis://rate-limit.internal:6380/0#path=/run/redis.sock',
     ])('rejects URL option overrides and fragments before creating IORedis: %s', async (redisUrl) => {
         const harness = createHarness({ redisUrl });
@@ -244,7 +303,7 @@ describe('RateLimitRedisClientManager', () => {
         expect(harness.observedUrl()).toBe('');
     });
 
-    it('rejects an overlapping deployment even when effective ports are different', async () => {
+    it('probes the same address on another port and accepts a distinct Redis identity', async () => {
         const resolver = vi.fn(async () => ['10.0.0.50']);
         const harness = createHarness({
             redisUrl: 'redis://rate-limit.internal:6380/0',
@@ -252,10 +311,126 @@ describe('RateLimitRedisClientManager', () => {
             hostnameResolver: resolver,
         });
 
-        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        await expect(harness.manager.initialize()).resolves.toBe(true);
         expect(resolver).toHaveBeenCalledWith('rate-limit.internal');
         expect(resolver).toHaveBeenCalledWith('redis');
-        expect(harness.observedUrl()).toBe('');
+        expect(harness.observedUrl()).toContain('://10.0.0.50:6380/0');
+        expect(harness.probes()[0].url).toContain('://10.0.0.50:6379/0');
+    });
+
+    it('rejects a proxy alias on another port when the logical Redis identity matches', async () => {
+        const harness = createHarness({
+            redisUrl: 'redis://rate-limit.internal:6380/0',
+            sharedRedisUrl: 'redis://redis:6379/0',
+            hostnameResolver: async () => ['10.0.0.50'],
+            sharedIdentity: {
+                serverInfo: infoSection({ redis_mode: 'standalone', run_id: DEDICATED_RUN_ID }),
+            },
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.probes()[0].url).toContain('://10.0.0.50:6379/0');
+        expect(harness.manager.getClient()).toBeNull();
+    });
+
+    it.each([
+        {
+            name: 'cluster mode',
+            dedicatedIdentity: {
+                serverInfo: infoSection({ redis_mode: 'cluster', run_id: DEDICATED_RUN_ID }),
+                clusterInfo: infoSection({ cluster_enabled: '1' }),
+            },
+        },
+        {
+            name: 'sentinel mode',
+            dedicatedIdentity: {
+                serverInfo: infoSection({ redis_mode: 'sentinel', run_id: DEDICATED_RUN_ID }),
+            },
+        },
+    ])('rejects $name before declaring the dedicated store ready', async ({ dedicatedIdentity }) => {
+        const harness = createHarness({ dedicatedIdentity });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+
+        expect(harness.manager.getClient()).toBeNull();
+        expect(harness.client().disconnected).toBe(true);
+        expect(harness.warn).toHaveBeenCalledWith(
+            'SECURITY_RATE_REDIS_INITIALIZATION_FAILED',
+            { reason: 'deployment-proof-failed' }
+        );
+    });
+
+    it('rejects the same Redis run_id behind different addresses and ports', async () => {
+        const harness = createHarness({
+            sharedIdentity: {
+                serverInfo: infoSection({ redis_mode: 'standalone', run_id: DEDICATED_RUN_ID }),
+            },
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+
+        expect(harness.observedUrl()).toContain('@10.0.0.20:6380/0');
+        expect(harness.probes()[0].url).toContain('@10.0.0.10:6379/0');
+        expect(harness.manager.getClient()).toBeNull();
+    });
+
+    it('rejects shared replication topology even when Redis run_id values differ', async () => {
+        const harness = createHarness({
+            sharedIdentity: {
+                replicationInfo: infoSection({
+                    role: 'master',
+                    master_replid: DEDICATED_REPLICATION_ID,
+                    master_replid2: '0'.repeat(40),
+                }),
+            },
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+        expect(harness.manager.getClient()).toBeNull();
+    });
+
+    it('rejects Redis redirect responses without logging endpoint or credential details', async () => {
+        const secret = 'redirect-secret';
+        const harness = createHarness({
+            sharedIdentity: {
+                infoError: new Error(`MOVED 1234 10.0.0.99:6379 redis://:${secret}@shared`),
+            },
+        });
+
+        await expect(harness.manager.initialize()).rejects.toBeInstanceOf(RateLimitRedisInitializationError);
+
+        const serializedLogs = JSON.stringify([harness.warn.mock.calls, harness.info.mock.calls]);
+        expect(serializedLogs).not.toContain(secret);
+        expect(serializedLogs).not.toContain('MOVED');
+        expect(serializedLogs).not.toContain('redis://');
+        expect(harness.warn).toHaveBeenCalledWith(
+            'SECURITY_RATE_REDIS_INITIALIZATION_FAILED',
+            { reason: 'deployment-proof-failed' }
+        );
+    });
+
+    it('pins IPv6 endpoints while retaining strict TLS peer verification and DNS SNI', async () => {
+        const harness = createHarness({
+            sharedRedisUrl: 'rediss://:queue-secret@shared.internal:6379/0',
+            hostnameResolver: async (hostname) => (
+                hostname === 'rate-limit.internal' ? ['2001:db8::20'] : ['2001:db8::10']
+            ),
+        });
+
+        await expect(harness.manager.initialize()).resolves.toBe(true);
+
+        expect(harness.observedUrl()).toContain('@[2001:db8::20]:6380/0');
+        expect(harness.observedUrl()).not.toContain('rate-limit.internal');
+        expect(harness.observedOptions().tls).toMatchObject({
+            servername: 'rate-limit.internal',
+            rejectUnauthorized: true,
+        });
+        expect(harness.probes()[0].url).toContain('@[2001:db8::10]:6379/0');
+        expect(harness.probes()[0].url).not.toContain('shared.internal');
+        expect(harness.probes()[0].options.tls).toMatchObject({
+            servername: 'shared.internal',
+            rejectUnauthorized: true,
+        });
     });
 
     it('does not enqueue or replay increments issued while the client is offline', async () => {

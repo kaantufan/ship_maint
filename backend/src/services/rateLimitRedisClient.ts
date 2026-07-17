@@ -10,6 +10,7 @@ export interface ManagedRateLimitRedisClient {
     on(event: string, listener: (...args: any[]) => void): this;
     connect(): Promise<void>;
     ping(): Promise<string>;
+    info(section: 'server' | 'cluster' | 'replication'): Promise<string>;
     config(operation: 'GET', key: 'maxmemory-policy'): Promise<string[]>;
     eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
     get(key: string): Promise<string | null>;
@@ -30,6 +31,7 @@ export interface RateLimitRedisClientManagerOptions {
     sharedRedisUrls?: string[];
     hostnameResolver?: (hostname: string) => Promise<string[]>;
     clientFactory?: (url: string, options: RedisOptions) => ManagedRateLimitRedisClient;
+    probeClientFactory?: (url: string, options: RedisOptions) => ManagedRateLimitRedisClient;
     logger?: RateLimitRedisLogger;
 }
 
@@ -60,6 +62,16 @@ function normalizedRedisUrl(value: string): string {
 interface RedisEndpoint {
     hostname: string;
     port: string;
+}
+
+interface RedisProbeTarget {
+    url: string;
+    address: string;
+}
+
+interface RedisDeploymentIdentity {
+    runId: string;
+    replicationIds: Set<string>;
 }
 
 function normalizeRedisHostname(value: string): string {
@@ -135,6 +147,82 @@ function defaultClientFactory(url: string, options: RedisOptions): ManagedRateLi
     return new Redis(url, options) as unknown as ManagedRateLimitRedisClient;
 }
 
+function redisConnectionOptions(url: string): RedisOptions {
+    const endpoint = redisEndpoint(url);
+    const options: RedisOptions = {
+        lazyConnect: true,
+        enableOfflineQueue: false,
+        enableReadyCheck: true,
+        maxRetriesPerRequest: 0,
+        retryStrategy: () => null,
+        reconnectOnError: () => false,
+        autoResendUnfulfilledCommands: false,
+        connectTimeout: RATE_LIMIT_REDIS_TIMEOUT_MS,
+        commandTimeout: RATE_LIMIT_REDIS_TIMEOUT_MS,
+    };
+    if (new URL(normalizedRedisUrl(url)).protocol === 'rediss:') {
+        options.tls = {
+            rejectUnauthorized: true,
+            ...(isIP(endpoint.hostname) === 0 ? { servername: endpoint.hostname } : {}),
+        };
+    }
+    return options;
+}
+
+function parseInfoSection(value: string): Map<string, string> {
+    const fields = new Map<string, string>();
+    for (const rawLine of value.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        const separator = line.indexOf(':');
+        if (separator <= 0) continue;
+        fields.set(line.slice(0, separator).toLowerCase(), line.slice(separator + 1));
+    }
+    return fields;
+}
+
+function deploymentIdentity(
+    serverInfo: string,
+    clusterInfo: string,
+    replicationInfo: string,
+): RedisDeploymentIdentity {
+    const server = parseInfoSection(serverInfo);
+    const cluster = parseInfoSection(clusterInfo);
+    const replication = parseInfoSection(replicationInfo);
+    const runId = server.get('run_id') || '';
+    const redisMode = server.get('redis_mode') || '';
+    const clusterEnabled = cluster.get('cluster_enabled') || '';
+    const role = replication.get('role') || '';
+    if (
+        !/^[a-f0-9]{40}$/i.test(runId)
+        || redisMode !== 'standalone'
+        || clusterEnabled !== '0'
+        || role !== 'master'
+    ) {
+        throw new RateLimitRedisInitializationError();
+    }
+
+    const zeroReplicationId = '0'.repeat(40);
+    const replicationIds = new Set(
+        ['master_replid', 'master_replid2']
+            .map((key) => replication.get(key) || '')
+            .filter((value) => /^[a-f0-9]{40}$/i.test(value) && value !== zeroReplicationId)
+            .map((value) => value.toLowerCase())
+    );
+    if (replicationIds.size === 0) throw new RateLimitRedisInitializationError();
+    return { runId: runId.toLowerCase(), replicationIds };
+}
+
+function deploymentsOverlap(
+    dedicated: RedisDeploymentIdentity,
+    shared: RedisDeploymentIdentity,
+): boolean {
+    return dedicated.runId === shared.runId
+        || [...dedicated.replicationIds].some((replicationId) => (
+            shared.replicationIds.has(replicationId)
+        ));
+}
+
 function maxmemoryPolicy(result: string[]): string {
     if (!Array.isArray(result)) return '';
     const policyIndex = result.findIndex((entry) => String(entry).toLowerCase() === 'maxmemory-policy');
@@ -147,6 +235,7 @@ export class RateLimitRedisClientManager {
     private readonly sharedRedisUrls: string[];
     private readonly hostnameResolver: (hostname: string) => Promise<string[]>;
     private readonly clientFactory: (url: string, options: RedisOptions) => ManagedRateLimitRedisClient;
+    private readonly probeClientFactory: (url: string, options: RedisOptions) => ManagedRateLimitRedisClient;
     private readonly log: RateLimitRedisLogger;
     private client: ManagedRateLimitRedisClient | null = null;
     private ready = false;
@@ -161,6 +250,7 @@ export class RateLimitRedisClientManager {
         ];
         this.hostnameResolver = options.hostnameResolver || defaultHostnameResolver;
         this.clientFactory = options.clientFactory || defaultClientFactory;
+        this.probeClientFactory = options.probeClientFactory || defaultClientFactory;
         this.log = options.logger || logger;
     }
 
@@ -182,35 +272,22 @@ export class RateLimitRedisClientManager {
         if (matchesConfiguredSharedEndpoint) return this.initializationFailure('shared-url');
 
         let resolvedDedicatedAddress: string;
+        let sharedProbeTargets: RedisProbeTarget[];
         let overlapsResolvedSharedEndpoint: boolean;
         try {
             const resolvedEndpoints = await this.resolveAndCompareEndpoints(dedicatedUrl);
             resolvedDedicatedAddress = resolvedEndpoints.dedicatedAddress;
+            sharedProbeTargets = resolvedEndpoints.sharedProbeTargets;
             overlapsResolvedSharedEndpoint = resolvedEndpoints.overlapsSharedDeployment;
         } catch {
             return this.initializationFailure('endpoint-resolution-failed');
         }
         if (overlapsResolvedSharedEndpoint) return this.initializationFailure('shared-address');
 
-        const dedicatedEndpoint = redisEndpoint(dedicatedUrl);
-        const options: RedisOptions = {
-            lazyConnect: true,
-            enableOfflineQueue: false,
-            enableReadyCheck: true,
-            maxRetriesPerRequest: 0,
-            retryStrategy: () => null,
-            connectTimeout: RATE_LIMIT_REDIS_TIMEOUT_MS,
-            commandTimeout: RATE_LIMIT_REDIS_TIMEOUT_MS,
-        };
-        if (
-            new URL(dedicatedUrl).protocol === 'rediss:'
-            && isIP(dedicatedEndpoint.hostname) === 0
-        ) {
-            // The TCP destination is pinned to the address that passed the
-            // separation check. Preserve the original DNS name only for TLS
-            // SNI/certificate verification.
-            options.tls = { servername: dedicatedEndpoint.hostname };
-        }
+        // The TCP destination is pinned to the address that passed the
+        // separation check. For TLS, preserve the original DNS name for SNI
+        // while forcing platform certificate verification on every connection.
+        const options = redisConnectionOptions(dedicatedUrl);
 
         const client = this.clientFactory(
             pinnedRedisUrl(dedicatedUrl, resolvedDedicatedAddress),
@@ -238,6 +315,20 @@ export class RateLimitRedisClientManager {
                 failureReason = 'not-ready';
                 throw new RateLimitRedisInitializationError();
             }
+            if (this.nodeEnv === 'production') {
+                failureReason = 'deployment-proof-failed';
+                if (sharedProbeTargets.length === 0) {
+                    throw new RateLimitRedisInitializationError();
+                }
+                const dedicatedIdentity = await this.readDeploymentIdentity(client);
+                const sharedIdentities = await Promise.all(
+                    sharedProbeTargets.map((target) => this.probeDeployment(target))
+                );
+                if (sharedIdentities.some((identity) => deploymentsOverlap(dedicatedIdentity, identity))) {
+                    throw new RateLimitRedisInitializationError();
+                }
+            }
+            failureReason = 'configuration-proof-failed';
             const policy = maxmemoryPolicy(
                 await this.withTimeout(client.config('GET', 'maxmemory-policy'))
             );
@@ -288,6 +379,7 @@ export class RateLimitRedisClientManager {
     private async resolveAndCompareEndpoints(dedicatedUrl: string): Promise<{
         dedicatedAddress: string;
         overlapsSharedDeployment: boolean;
+        sharedProbeTargets: RedisProbeTarget[];
     }> {
         const dedicated = redisEndpoint(dedicatedUrl);
         const sharedEndpoints = this.sharedRedisUrls.map(redisEndpoint);
@@ -312,12 +404,46 @@ export class RateLimitRedisClientManager {
         const dedicatedAddress = dedicatedAddresses.values().next().value;
         if (!dedicatedAddress) throw new RateLimitRedisInitializationError();
 
-        // A different port is not proof of a different Redis deployment. The
-        // same process is commonly exposed through plaintext/TLS proxy ports.
-        const overlapsSharedDeployment = sharedEndpoints.some((_shared, index) => (
-            [...dedicatedAddresses].some((address) => sharedAddresses[index].has(address))
+        // An identical socket is already definitive overlap. A shared address
+        // on another port can be either an independent Redis process or a proxy
+        // to the same process, so it must proceed to the logical identity probe.
+        const overlapsSharedDeployment = sharedEndpoints.some((shared, index) => (
+            shared.port === dedicated.port
+            && [...dedicatedAddresses].some((address) => sharedAddresses[index].has(address))
         ));
-        return { dedicatedAddress, overlapsSharedDeployment };
+        const sharedProbeTargets = this.sharedRedisUrls.flatMap((url, index) => (
+            [...sharedAddresses[index]].map((address) => ({ url, address }))
+        ));
+        return { dedicatedAddress, overlapsSharedDeployment, sharedProbeTargets };
+    }
+
+    private async readDeploymentIdentity(
+        client: ManagedRateLimitRedisClient,
+    ): Promise<RedisDeploymentIdentity> {
+        const serverInfo = await this.withTimeout(client.info('server'));
+        const clusterInfo = await this.withTimeout(client.info('cluster'));
+        const replicationInfo = await this.withTimeout(client.info('replication'));
+        return deploymentIdentity(serverInfo, clusterInfo, replicationInfo);
+    }
+
+    private async probeDeployment(target: RedisProbeTarget): Promise<RedisDeploymentIdentity> {
+        const probe = this.probeClientFactory(
+            pinnedRedisUrl(target.url, target.address),
+            redisConnectionOptions(target.url)
+        );
+        // A transient probe must never create an EventEmitter error escape. The
+        // startup gate reports only a fixed reason and never raw endpoint data.
+        probe.on('error', () => undefined);
+        try {
+            await this.withTimeout(probe.connect());
+            const pong = await this.withTimeout(probe.ping());
+            if (pong !== 'PONG' || probe.status !== 'ready') {
+                throw new RateLimitRedisInitializationError();
+            }
+            return await this.readDeploymentIdentity(probe);
+        } finally {
+            probe.disconnect(false);
+        }
     }
 
     private initializationFailure(reason: string): false {

@@ -382,6 +382,7 @@ describe('validateConfig', () => {
     it.each([
         'redis://dedicated:6380/0?path=%2Frun%2Fredis.sock',
         'redis://dedicated:6380/0?tls=false',
+        'rediss://dedicated:6380/0?rejectUnauthorized=false',
         'redis://dedicated:6380/0#socket-override',
     ])('rejects dedicated Redis URL option overrides in production: %s', async (redisUrl) => {
         process.env.NODE_ENV = 'production';
