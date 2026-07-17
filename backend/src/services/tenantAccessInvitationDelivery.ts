@@ -18,6 +18,7 @@ export const INVITATION_TOKEN_PURPOSE = 'tenant-access-invitation';
 export const INVITATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const INVITATION_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_OUTBOX_ATTEMPTS = 5;
+const INVITATION_SUBMISSION_LEASE_MS = 60_000;
 
 export interface InvitationLifecycleUser {
   id: string;
@@ -159,6 +160,25 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
   const now = input.now ?? new Date();
   if (input.user.companyId !== input.companyId) {
     throw new ConflictError('Invitation target changed', 'INVITATION_TARGET_CHANGED');
+  }
+  const effectiveIsActive = typeof input.mutation.isActive === 'boolean'
+    ? input.mutation.isActive
+    : input.user.isActive;
+  const effectiveDeletedAt = Object.prototype.hasOwnProperty.call(input.mutation, 'deletedAt')
+    ? input.mutation.deletedAt
+    : input.user.deletedAt;
+  const effectiveStatus = input.mutation.status ?? input.user.status;
+  if (
+    effectiveDeletedAt !== null
+    || !effectiveIsActive
+    || effectiveStatus !== UserStatus.PENDING
+    // Never permit a mutation to roll a verified snapshot back to unverified.
+    || input.user.emailVerified
+  ) {
+    throw new ConflictError(
+      'Invitation target is not eligible for delivery',
+      'INVITATION_TARGET_INELIGIBLE',
+    );
   }
   if (
     input.enforceCooldown
@@ -380,7 +400,20 @@ export async function processInvitationOutboxRow(
   db: any,
   row: ClaimedInvitationRow,
   now = new Date(),
+  clock: () => Date = () => new Date(),
 ): Promise<'sent' | 'retry' | 'dead' | 'lost_lease'> {
+  if (
+    row.deliveryStatus === NotificationDeliveryStatus.CONFIRMED
+    || row.deliveryStatus === NotificationDeliveryStatus.EXPIRED
+  ) {
+    return terminalizeInvalidRecipient(
+      db,
+      row,
+      row.deliveryStatus,
+      'INVITATION_TERMINAL_BEFORE_SUBMISSION',
+      now,
+    );
+  }
   if (
     row.eventType !== TENANT_ACCESS_INVITATION_EVENT
     || row.channel !== NotificationOutboxChannel.EMAIL
@@ -429,6 +462,47 @@ export async function processInvitationOutboxRow(
     verificationUrl,
     expiresIn: '24 hours',
   });
+  const preSubmitAt = clock();
+  if (current.emailVerificationExpires <= preSubmitAt || row.invitationExpiresAt <= preSubmitAt) {
+    return terminalizeInvalidRecipient(
+      db,
+      row,
+      NotificationDeliveryStatus.EXPIRED,
+      'INVITATION_EXPIRED_BEFORE_SUBMISSION',
+      preSubmitAt,
+    );
+  }
+  // Rendering can be non-trivial and the account lifecycle may be invalidated
+  // while this worker still holds a stale in-memory recipient snapshot. Renew
+  // the exact lease immediately before the irreversible SMTP submission.
+  const renewed = typeof db.$executeRaw === 'function'
+    ? Number(await db.$executeRaw(Prisma.sql`
+        UPDATE "notification_outbox"
+           SET "lockExpiresAt" = CURRENT_TIMESTAMP + (${INVITATION_SUBMISSION_LEASE_MS} * INTERVAL '1 millisecond'),
+               "updatedAt" = CURRENT_TIMESTAMP
+         WHERE "id" = ${row.id}
+           AND "companyId" = ${row.companyId}
+           AND "status" = 'PROCESSING'
+           AND "lockToken" = ${row.lockToken}
+           AND "invitationId" = ${row.invitationId}
+           AND "deliveryStatus" NOT IN ('CONFIRMED', 'EXPIRED')
+      `))
+    : (await db.notificationOutbox.updateMany({
+        where: {
+          id: row.id,
+          companyId: row.companyId,
+          status: NotificationOutboxStatus.PROCESSING,
+          lockToken: row.lockToken,
+          invitationId: row.invitationId,
+          deliveryStatus: {
+            notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED],
+          },
+        },
+        data: {
+          lockExpiresAt: new Date(preSubmitAt.getTime() + INVITATION_SUBMISSION_LEASE_MS),
+        },
+      })).count;
+  if (renewed !== 1) return 'lost_lease';
   try {
     const result = await sendMail({
       to: current.email,
@@ -437,30 +511,32 @@ export async function processInvitationOutboxRow(
       text: rendered.text,
       correlationId: row.id,
     }, { maxAttempts: 1 });
+    const completedAt = clock();
     const finalized = await guardedFinalize(db, row, {
       status: NotificationOutboxStatus.SENT,
       deliveryStatus: NotificationDeliveryStatus.SMTP_ACCEPTED,
-      deliveryStatusAt: now,
-      submittedAt: now,
+      deliveryStatusAt: completedAt,
+      submittedAt: completedAt,
       acceptedRecipientCount: result.acceptedRecipientCount,
       rejectedRecipientCount: result.rejectedRecipientCount,
       providerMessageId: result.messageId ?? null,
-      processedAt: now,
+      processedAt: completedAt,
       lockExpiresAt: null,
       lockToken: null,
       lastError: null,
     });
     return finalized ? 'sent' : 'lost_lease';
   } catch (error) {
+    const completedAt = clock();
     const retryable = !isTypedSubmissionError(error) || error.retryable;
     const exhausted = row.attemptCount >= MAX_OUTBOX_ATTEMPTS;
     const shouldRetry = retryable && !exhausted;
     const finalized = await guardedFinalize(db, row, {
       status: shouldRetry ? NotificationOutboxStatus.PENDING : NotificationOutboxStatus.DEAD_LETTER,
       deliveryStatus: shouldRetry ? NotificationDeliveryStatus.DEFERRED : NotificationDeliveryStatus.DROPPED,
-      deliveryStatusAt: now,
-      availableAt: shouldRetry ? retryAvailableAt(row.attemptCount, now) : row.invitationExpiresAt,
-      processedAt: shouldRetry ? null : now,
+      deliveryStatusAt: completedAt,
+      availableAt: shouldRetry ? retryAvailableAt(row.attemptCount, completedAt) : row.invitationExpiresAt,
+      processedAt: shouldRetry ? null : completedAt,
       lockExpiresAt: null,
       lockToken: null,
       lastError: safeSubmissionCode(error),

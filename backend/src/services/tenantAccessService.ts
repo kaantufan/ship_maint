@@ -91,9 +91,12 @@ export interface TenantAccessCreateInput {
 }
 
 export interface TenantAccessStateInput {
-    action?: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
-    isActive?: boolean;
-    status?: UserStatus;
+    action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
+}
+
+export interface TenantAccessStateResult {
+    data: TenantAccessUser;
+    invitationQueued: boolean;
 }
 
 export interface TenantAccessDb {
@@ -328,9 +331,16 @@ function buildCapabilities(
             deny('DEACTIVATE', 'PERSONNEL_ALREADY_INACTIVE');
         }
 
-        if (user.status === UserStatus.PENDING && user.deletedAt === null) {
+        if (user.status === UserStatus.PENDING && user.deletedAt === null && !user.emailVerified) {
             allow('APPROVE');
-            allow('RESEND_CONFIRMATION');
+            if (user.isActive) {
+                allow('RESEND_CONFIRMATION');
+            } else {
+                deny('RESEND_CONFIRMATION', 'PERSONNEL_INACTIVE');
+            }
+        } else if (user.status === UserStatus.PENDING && user.emailVerified) {
+            deny('APPROVE', 'INVITATION_ALREADY_VERIFIED');
+            deny('RESEND_CONFIRMATION', 'INVITATION_ALREADY_VERIFIED');
         } else {
             deny('APPROVE', 'PERSONNEL_NOT_PENDING');
             deny('RESEND_CONFIRMATION', 'PERSONNEL_NOT_PENDING');
@@ -589,10 +599,16 @@ export async function changeTenantAccessRole(
     return getTenantAccessUser(db, actor, targetId);
 }
 
-function resolveStateChange(target: any, input: TenantAccessStateInput): Record<string, unknown> {
+function resolveStateChange(input: TenantAccessStateInput): Record<string, unknown> {
     const changes: Record<string, unknown> = {};
-    if (input.action) {
-        switch (input.action) {
+    const keys = Object.keys(input as unknown as Record<string, unknown>);
+    if (keys.length !== 1 || keys[0] !== 'action') {
+        throw new BadRequestError(
+            'Tenant access state changes accept exactly one named action',
+            'INVALID_ACCESS_STATE_PAYLOAD',
+        );
+    }
+    switch (input.action) {
             case 'ACTIVATE':
                 changes.isActive = true;
                 break;
@@ -612,24 +628,8 @@ function resolveStateChange(target: any, input: TenantAccessStateInput): Record<
                 changes.isActive = true;
                 changes.deletedAt = null;
                 break;
-            default:
-                throw new BadRequestError('Invalid tenant access state action', 'INVALID_ACCESS_ACTION');
-        }
-    }
-    if (input.isActive !== undefined) {
-        if (typeof input.isActive !== 'boolean') {
-            throw new BadRequestError('isActive must be boolean', 'INVALID_ACCESS_STATE');
-        }
-        changes.isActive = input.isActive;
-    }
-    if (input.status !== undefined) {
-        if (!Object.values(UserStatus).includes(input.status)) {
-            throw new BadRequestError('Invalid user status', 'INVALID_ACCESS_STATE');
-        }
-        changes.status = input.status;
-    }
-    if (Object.keys(changes).length === 0) {
-        throw new BadRequestError('A state change is required', 'NO_ACCESS_CHANGES');
+        default:
+            throw new BadRequestError('Invalid tenant access state action', 'INVALID_ACCESS_ACTION');
     }
     return changes;
 }
@@ -640,13 +640,14 @@ export async function changeTenantAccessState(
     targetId: string,
     expectedVersion: unknown,
     input: TenantAccessStateInput,
-): Promise<TenantAccessUser> {
+): Promise<TenantAccessStateResult> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
+    let invitationQueued = false;
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
-        const changes = resolveStateChange(target, input);
+        const changes = resolveStateChange(input);
 
         if (input.action === 'RESTORE' && target.deletedAt === null) {
             throw new ConflictError('Personnel account is not deleted', 'INVALID_ACCESS_STATE');
@@ -661,6 +662,12 @@ export async function changeTenantAccessState(
             throw new ConflictError(
                 'Only pending personnel can start activation',
                 'INVALID_PERSONNEL_STATUS',
+            );
+        }
+        if (input.action === 'APPROVE' && target.emailVerified) {
+            throw new ConflictError(
+                'A verified pending account cannot be invited again',
+                'INVITATION_TARGET_INELIGIBLE',
             );
         }
 
@@ -689,10 +696,12 @@ export async function changeTenantAccessState(
                 enforceCooldown: false,
                 reason: input.action === 'APPROVE' ? 'APPROVE' : 'RESTORE',
             });
+            invitationQueued = true;
         } else {
             await updateUserCas(tx, target, updateData);
         }
         if (updateData.isActive === false && target.emailVerificationInvitationId) {
+            const invalidatedAt = new Date();
             await tx.notificationOutbox.updateMany({
                 where: {
                     companyId: currentActor.companyId,
@@ -704,8 +713,23 @@ export async function changeTenantAccessState(
                 data: {
                     status: 'DEAD_LETTER',
                     deliveryStatus: 'EXPIRED',
-                    deliveryStatusAt: new Date(),
-                    processedAt: new Date(),
+                    deliveryStatusAt: invalidatedAt,
+                    processedAt: invalidatedAt,
+                    lastError: 'INVITATION_LIFECYCLE_INVALIDATED',
+                },
+            });
+            await tx.notificationOutbox.updateMany({
+                where: {
+                    companyId: currentActor.companyId,
+                    recipientId: target.id,
+                    eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    invitationId: target.emailVerificationInvitationId,
+                    status: 'PROCESSING',
+                    deliveryStatus: { notIn: ['CONFIRMED', 'EXPIRED'] },
+                },
+                data: {
+                    deliveryStatus: 'EXPIRED',
+                    deliveryStatusAt: invalidatedAt,
                     lastError: 'INVITATION_LIFECYCLE_INVALIDATED',
                 },
             });
@@ -720,12 +744,12 @@ export async function changeTenantAccessState(
             action,
             target.id,
             'Tenant access state changed',
-            { action: input.action ?? 'PATCH', before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes },
+            { action: input.action, before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
-    return getTenantAccessUser(db, actor, targetId);
+    return { data: await getTenantAccessUser(db, actor, targetId), invitationQueued };
 }
 
 export async function changeTenantAccessFacilities(
@@ -868,6 +892,12 @@ export async function resendTenantAccessConfirmation(
                 'INVALID_PERSONNEL_STATUS',
             );
         }
+        if (!target.isActive || target.emailVerified) {
+            throw new ConflictError(
+                'Confirmation can only be resent to an active unverified pending account',
+                'INVITATION_TARGET_INELIGIBLE',
+            );
+        }
         const invitation = await queueInvitationIntent(tx, {
             companyId: currentActor.companyId,
             user: target,
@@ -881,7 +911,7 @@ export async function resendTenantAccessConfirmation(
             LogAction.UPDATE,
             target.id,
             'Tenant confirmation invitation queued',
-            { invitationId: invitation.invitationId, expiresAt: invitation.expiresAt },
+            { expiresAt: invitation.expiresAt },
         );
     });
     invalidateUserCache(targetId);

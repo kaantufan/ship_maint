@@ -295,7 +295,7 @@ describe('notification outbox processor', () => {
       actionUrl: '/verify-email', invitationId: 'invitation-1',
       invitationExpiresAt: new Date(Date.now() + 60_000), deliveryStatus: 'QUEUED',
     }))).resolves.toBe('retry');
-    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(sendMailMock).not.toHaveBeenCalled();
     expect(updateMany).toHaveBeenCalledTimes(2);
   });
 
@@ -315,11 +315,46 @@ describe('notification outbox processor', () => {
     const expiryUpdate = vi.fn()
       .mockResolvedValueOnce({ count: 2 })
       .mockResolvedValueOnce({ count: 1 });
+    const expiryFind = vi.fn().mockResolvedValue([
+      { id: 'sent-1', status: NotificationOutboxStatus.SENT },
+      { id: 'sent-2', status: NotificationOutboxStatus.DEAD_LETTER },
+      { id: 'pending-1', status: NotificationOutboxStatus.PENDING },
+    ]);
     await expect(reconcileExpiredInvitationDeliveries(
-      db({ notificationOutbox: { updateMany: expiryUpdate } }),
+      db({ notificationOutbox: { findMany: expiryFind, updateMany: expiryUpdate } }),
       'company-1',
       new Date('2026-07-17T10:00:00.000Z'),
     )).resolves.toBe(3);
     expect(expiryUpdate.mock.calls.every((call: any[]) => call[0].where.status !== NotificationOutboxStatus.PROCESSING)).toBe(true);
+    expect(expiryFind).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ invitationExpiresAt: 'asc' }, { id: 'asc' }],
+      take: 100,
+    }));
+  });
+
+  it('reconciles expiry in deterministic bounded pages and preserves concurrent terminal changes', async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({
+      id: `pending-${String(index).padStart(3, '0')}`,
+      status: NotificationOutboxStatus.PENDING,
+    }));
+    const findMany = vi.fn()
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce([{ id: 'pending-100', status: NotificationOutboxStatus.PENDING }]);
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 99 })
+      .mockResolvedValueOnce({ count: 1 });
+    const tenant = db({ notificationOutbox: { findMany, updateMany } });
+    const now = new Date('2026-07-17T10:00:00.000Z');
+
+    await expect(reconcileExpiredInvitationDeliveries(tenant, 'company-1', now)).resolves.toBe(99);
+    await expect(reconcileExpiredInvitationDeliveries(tenant, 'company-1', now)).resolves.toBe(1);
+
+    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(findMany.mock.calls[0][0].take).toBe(100);
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({
+      companyId: 'company-1',
+      status: NotificationOutboxStatus.PENDING,
+      deliveryStatus: { notIn: ['CONFIRMED', 'EXPIRED'] },
+    });
   });
 });

@@ -985,6 +985,20 @@ router.post('/verify-email',
                       AND "id" = ${user.id}
                     FOR UPDATE
                 `);
+                const lockedAt = new Date();
+                const lockedSignedRouting = signedRouting
+                    ? verifyInvitationRoutingToken(token, lockedAt)
+                    : null;
+                if (
+                    signedRouting
+                    && (
+                        !lockedSignedRouting
+                        || lockedSignedRouting.companyId !== signedRouting.companyId
+                        || lockedSignedRouting.userId !== signedRouting.userId
+                        || lockedSignedRouting.invitationId !== signedRouting.invitationId
+                        || lockedSignedRouting.purpose !== signedRouting.purpose
+                    )
+                ) return null;
                 const current = await tx.user.findFirst({
                     where: { id: user.id, _includeDeleted: true },
                     select: {
@@ -1004,11 +1018,11 @@ router.post('/verify-email',
                     || current.emailVerified
                     || current.emailVerificationToken !== token
                     || !current.emailVerificationExpires
-                    || current.emailVerificationExpires <= now
-                    || (signedRouting && current.emailVerificationInvitationId !== signedRouting.invitationId)
+                    || current.emailVerificationExpires <= lockedAt
+                    || (lockedSignedRouting && current.emailVerificationInvitationId !== lockedSignedRouting.invitationId)
                 ) return null;
 
-                if (!(await confirmInvitationInTransaction(tx, current as any, token, now))) return null;
+                if (!(await confirmInvitationInTransaction(tx, current as any, token, lockedAt))) return null;
 
                 return tx.user.findFirst({
                     where: { id: current.id, _includeDeleted: true },

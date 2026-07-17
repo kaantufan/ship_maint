@@ -547,330 +547,6 @@ describe('GET /:id - get personnel detail', () => {
 // =====================================================================
 // POST / - Create personnel
 // =====================================================================
-describe('POST / - create personnel', () => {
-    const handler = getRouteHandler(router, 'post', '/');
-
-    it('should create personnel successfully with minimal fields', async () => {
-        const newUser = buildPersonnel({ id: 'new-1', name: 'Jane Doe', email: 'jane@test.com', username: 'john.doe', rankId: null });
-        mockPrisma.user.findFirst.mockResolvedValue(null); // no existing email
-        mockPrisma.$transaction.mockImplementation(async (fn: any) => {
-            const txMock = { ...mockPrisma };
-            txMock.user = { ...mockPrisma.user, create: vi.fn().mockResolvedValue(newUser) };
-            return fn(txMock);
-        });
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane Doe', email: 'jane@test.com' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(201);
-        expect(res.body.success).toBe(true);
-        expect(res.body.data.name).toBe('Jane Doe');
-    });
-
-    it('re-checks the user quota under the company lock before a fresh create', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-        mockPrisma.user.count.mockResolvedValue(30);
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane Doe', email: 'jane@test.com' },
-        });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(403);
-        expect(res.body.error).toEqual({
-            code: 'USER_LIMIT_REACHED',
-            message: 'User limit reached (30). Please upgrade your plan.',
-        });
-        expect(mockPrisma.user.count).toHaveBeenCalledWith({
-            where: {
-                companyId: 'company-1',
-                isActive: true,
-                deletedAt: null,
-            },
-        });
-        expect(mockPrisma.user.create).not.toHaveBeenCalled();
-    });
-
-    it('should return 400 when validation fails', async () => {
-        invalidRequest([{ msg: 'name too short', path: 'name' }]);
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'J', email: 'bad' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.success).toBe(false);
-        expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    });
-
-    it('returns the standard 400 contract for invalid facility/part UUID elements', async () => {
-        invalidRequest([
-            { msg: 'Invalid value', path: 'facilityIds[0]', value: 'not-a-uuid' },
-            { msg: 'Invalid value', path: 'partIds[0]', value: 'still-not-a-uuid' },
-        ]);
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: {
-                name: 'Jane',
-                email: 'jane@test.com',
-                facilityIds: ['not-a-uuid'],
-                partIds: ['still-not-a-uuid'],
-            },
-        });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error).toEqual({
-            code: 'VALIDATION_ERROR',
-            message: 'Validation failed',
-        });
-        expect(res.body.details).toEqual(expect.arrayContaining([
-            expect.objectContaining({ path: 'facilityIds[0]' }),
-            expect.objectContaining({ path: 'partIds[0]' }),
-        ]));
-        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
-    });
-
-    it('should return 400 (generic, anti-enumeration) when email already in use', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(buildUser({ email: 'existing@test.com' }));
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane', email: 'existing@test.com' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        // V7.2: duplicate email returns the SAME generic 400 'Validation failed'
-        // as a syntactically-invalid email, so a tenant member cannot enumerate
-        // which emails already belong to the company.
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    });
-
-    it('should return 400 when invalid rank is provided', async () => {
-        // First call: check email uniqueness -> null (no dup)
-        // Second call: check rank -> null (not found)
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-        mockPrisma.rank.findFirst.mockResolvedValue(null);
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', rankId: 'bad-rank' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('INVALID_RANK');
-    });
-
-    it('should return 400 when invalid facility assignments provided', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-        mockPrisma.facility.count.mockResolvedValue(1); // only 1 found but 2 requested
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', facilityIds: ['f1', 'f2'] }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('INVALID_FACILITY_ASSIGNMENT');
-    });
-
-    it('should return 400 when invalid part assignments provided', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-        mockPrisma.part.count.mockResolvedValue(0); // none found
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', partIds: ['p1'] }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('INVALID_PART_ASSIGNMENT');
-    });
-
-    it('should create facility and part assignments in transaction', async () => {
-        const newUser = buildPersonnel({ id: 'new-1', name: 'Jane', email: 'jane@test.com', username: 'jane.doe', rankId: null });
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-        mockPrisma.facility.findMany.mockResolvedValue([{ id: 'f1' }, { id: 'f2' }]);
-        mockPrisma.part.findMany.mockResolvedValue([
-            {
-                id: 'p1',
-                systemId: 'system-1',
-                system: {
-                    id: 'system-1',
-                    companyId: 'company-1',
-                    facilityId: 'f1',
-                    deletedAt: null,
-                },
-            },
-        ]);
-
-        const txCreateMany = vi.fn().mockResolvedValue({ count: 2 });
-        const txPartCreateMany = vi.fn().mockResolvedValue({ count: 1 });
-
-        mockPrisma.$transaction.mockImplementation(async (fn: any) => {
-            const txMock: any = {
-                $queryRaw: vi.fn().mockResolvedValue([]),
-                user: {
-                    findMany: vi.fn().mockResolvedValue([lockedActorRecord()]),
-                    count: vi.fn().mockResolvedValue(0),
-                    create: vi.fn().mockResolvedValue(newUser),
-                },
-                company: {
-                    findUnique: vi.fn().mockResolvedValue({
-                        plan: 'basic',
-                        maxUsers: 30,
-                        maxFacilities: 10,
-                    }),
-                },
-                facility: { findMany: mockPrisma.facility.findMany },
-                part: { findMany: mockPrisma.part.findMany },
-                facilityAssignment: { createMany: txCreateMany },
-                partAssignment: { createMany: txPartCreateMany },
-                activityLog: { create: vi.fn().mockResolvedValue({}) }};
-            return fn(txMock);
-        });
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', facilityIds: ['f1', 'f2'], partIds: ['p1'] }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(201);
-        expect(txCreateMany).toHaveBeenCalledTimes(1);
-        expect(txPartCreateMany).toHaveBeenCalledTimes(1);
-    });
-
-    it('should return 500 when transaction fails', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-        mockPrisma.$transaction.mockRejectedValue(new Error('Transaction error'));
-
-        const req = createMockReq({
-            user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body.error.code).toBe('PERSONNEL_CREATE_FAILED');
-    });
-
-    it('rejects an explicit invalid role instead of silently creating a technician', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-
-        const req = createMockReq({
-            user: createMockUser({ role: 'ADMIN' as any }),
-            body: { name: 'Jane', email: 'jane@test.com', role: 'OWNER' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error).toEqual({
-            code: 'INVALID_ROLE',
-            message: 'Invalid tenant role',
-        });
-        expect(mockPrisma.user.create).not.toHaveBeenCalled();
-    });
-
-    it('rejects SUPER_ADMIN as an explicit tenant role', async () => {
-        const req = createMockReq({
-            user: createMockUser({ role: 'ADMIN' as any }),
-            body: { name: 'Jane', email: 'jane@test.com', role: 'SUPER_ADMIN' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(403);
-        expect(res.body.error.code).toBe('TENANT_SUPER_ADMIN_FORBIDDEN');
-        expect(mockPrisma.user.create).not.toHaveBeenCalled();
-    });
-
-    it('restores a soft-deleted account through the tenant client and audits it', async () => {
-        const deletedUser = buildPersonnel({
-            id: 'deleted-1',
-            email: 'jane@test.com',
-            deletedAt: new Date('2026-01-01T00:00:00.000Z'),
-            isActive: false,
-            status: 'APPROVED',
-        });
-        mockPrisma.user.findFirst.mockResolvedValue(deletedUser);
-        mockLockedTargets(deletedUser);
-        mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
-
-        const req = createMockReq({
-            user: createMockUser({ role: 'ADMIN' as any }),
-            body: { name: 'Jane', email: 'jane@test.com', role: 'TECHNICIAN' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(201);
-        expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
-            where: expect.objectContaining({
-                id: 'deleted-1',
-                updatedAt: expect.any(Date),
-                deletedAt: expect.any(Date),
-            }),
-            data: expect.objectContaining({ deletedAt: null, isActive: true }),
-        });
-        expect(mockPrisma.facilityAssignment.deleteMany).toHaveBeenCalledWith({
-            where: { userId: 'deleted-1' },
-        });
-        expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not restore and reinvite a deleted account when the active-user quota is full', async () => {
-        const deletedUser = buildPersonnel({
-            id: 'deleted-at-limit',
-            email: 'restore@test.com',
-            deletedAt: new Date('2026-01-01T00:00:00.000Z'),
-            isActive: false,
-            status: 'APPROVED',
-        });
-        mockPrisma.user.findFirst.mockResolvedValue(deletedUser);
-        mockLockedTargets(deletedUser);
-        mockPrisma.user.count.mockResolvedValue(30);
-        const req = createMockReq({
-            user: createMockUser({ role: 'ADMIN' as any }),
-            body: { name: 'Restored User', email: 'restore@test.com', role: 'TECHNICIAN' },
-        });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(403);
-        expect(res.body.error.code).toBe('USER_LIMIT_REACHED');
-        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-        expect(mockPrisma.facilityAssignment.deleteMany).not.toHaveBeenCalled();
-        expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
-    });
-});
-
 // =====================================================================
 // PUT /:id - Update personnel
 // =====================================================================
@@ -1723,6 +1399,29 @@ describe('POST /:id/reset-password - reset password', () => {
 });
 
 describe('personnel security mutation routes', () => {
+    it('POST / stays fail-closed even when its terminal handler is invoked directly', async () => {
+        const handler = getRouteHandler(router, 'post', '/');
+        const { sendVerificationEmail, sendPasswordEmail } = await import('../services/emailService');
+        const outboxCreate = vi.fn();
+        (mockPrisma as any).notificationOutbox = { create: outboxCreate };
+        validRequest();
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { name: 'User', email: 'user@test.com', role: 'TECHNICIAN' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
+        expect(mockPrisma.user.create).not.toHaveBeenCalled();
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect(outboxCreate).not.toHaveBeenCalled();
+        expect(sendVerificationEmail).not.toHaveBeenCalled();
+        expect(sendPasswordEmail).not.toHaveBeenCalled();
+    });
+
     it('PATCH /:id/approve stays retired even if its terminal handler is invoked directly', async () => {
         const handler = getRouteHandler(router, 'patch', '/:id/approve');
         const { sendVerificationEmail, sendPasswordEmail } = await import('../services/emailService');

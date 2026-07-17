@@ -324,34 +324,64 @@ export async function reconcileExpiredInvitationDeliveries(
   db: TenantPrismaClient,
   companyId: string,
   now = new Date(),
+  limit = NOTIFICATION_OUTBOX_BATCH_SIZE,
 ): Promise<number> {
-  const terminalHistory = await db.notificationOutbox.updateMany({
+  const candidates = await db.notificationOutbox.findMany({
     where: {
       companyId,
       eventType: TENANT_ACCESS_INVITATION_EVENT,
       invitationExpiresAt: { lte: now },
-      status: { in: [NotificationOutboxStatus.SENT, NotificationOutboxStatus.DEAD_LETTER] },
+      status: { in: [
+        NotificationOutboxStatus.PENDING,
+        NotificationOutboxStatus.SENT,
+        NotificationOutboxStatus.DEAD_LETTER,
+      ] },
       deliveryStatus: { notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED] },
     },
-    data: { deliveryStatus: NotificationDeliveryStatus.EXPIRED, deliveryStatusAt: now },
+    select: { id: true, status: true },
+    orderBy: [{ invitationExpiresAt: 'asc' }, { id: 'asc' }],
+    take: Math.max(1, Math.min(limit, NOTIFICATION_OUTBOX_BATCH_SIZE)),
   });
-  const pending = await db.notificationOutbox.updateMany({
-    where: {
-      companyId,
-      eventType: TENANT_ACCESS_INVITATION_EVENT,
-      invitationExpiresAt: { lte: now },
-      status: NotificationOutboxStatus.PENDING,
-      deliveryStatus: { notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED] },
-    },
-    data: {
-      status: NotificationOutboxStatus.DEAD_LETTER,
-      deliveryStatus: NotificationDeliveryStatus.EXPIRED,
-      deliveryStatusAt: now,
-      processedAt: now,
-      lastError: 'INVITATION_EXPIRED',
-    },
-  });
-  return terminalHistory.count + pending.count;
+  if (candidates.length === 0) return 0;
+
+  const pendingIds = candidates
+    .filter((row: { status: NotificationOutboxStatus }) => row.status === NotificationOutboxStatus.PENDING)
+    .map((row: { id: string }) => row.id);
+  const historyIds = candidates
+    .filter((row: { status: NotificationOutboxStatus }) => row.status !== NotificationOutboxStatus.PENDING)
+    .map((row: { id: string }) => row.id);
+  let changed = 0;
+  if (historyIds.length > 0) {
+    const terminalHistory = await db.notificationOutbox.updateMany({
+      where: {
+        companyId,
+        id: { in: historyIds },
+        status: { in: [NotificationOutboxStatus.SENT, NotificationOutboxStatus.DEAD_LETTER] },
+        deliveryStatus: { notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED] },
+      },
+      data: { deliveryStatus: NotificationDeliveryStatus.EXPIRED, deliveryStatusAt: now },
+    });
+    changed += terminalHistory.count;
+  }
+  if (pendingIds.length > 0) {
+    const pending = await db.notificationOutbox.updateMany({
+      where: {
+        companyId,
+        id: { in: pendingIds },
+        status: NotificationOutboxStatus.PENDING,
+        deliveryStatus: { notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED] },
+      },
+      data: {
+        status: NotificationOutboxStatus.DEAD_LETTER,
+        deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+        deliveryStatusAt: now,
+        processedAt: now,
+        lastError: 'INVITATION_EXPIRED',
+      },
+    });
+    changed += pending.count;
+  }
+  return changed;
 }
 
 export async function drainNotificationOutbox(

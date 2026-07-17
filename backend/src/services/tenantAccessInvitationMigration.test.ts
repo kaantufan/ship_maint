@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { queueInvitationIntent } from './tenantAccessInvitationDelivery';
 
 const root = path.resolve(__dirname, '../..');
 const migrationDir = path.join(root, 'prisma/migrations/20260717120000_tenant_access_invitation_delivery');
+const migrationRoot = path.join(root, 'prisma/migrations');
+const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 describe('tenant access invitation migration contract', () => {
   it('is one additive forward migration with nullable lifecycle columns and active-intent uniqueness', () => {
@@ -16,13 +19,26 @@ describe('tenant access invitation migration contract', () => {
     expect(sql).toContain("WHERE \"eventType\" = 'TENANT_ACCESS_INVITATION'");
     expect(sql).toContain("\"status\" IN ('PENDING', 'PROCESSING')");
     expect(sql).toContain('notification_outbox_invitation_contract_check');
+    expect(sql).toContain('notification_outbox_company_event_invitation_expiry_idx');
+    expect(sql).not.toContain('AND "recipientId" IS NOT NULL');
+    expect(sql).toContain('historical delivery evidence survives recipient deletion');
+    const schema = fs.readFileSync(path.join(root, 'prisma/schema.prisma'), 'utf8');
+    expect(schema).toMatch(/recipient\s+User\?.+onDelete:\s*SetNull/);
     expect(sql).not.toMatch(/\b(?:DROP\s+TABLE|TRUNCATE|DELETE\s+FROM)\b/i);
     expect(sql).not.toMatch(/ALTER\s+COLUMN[^;]+SET\s+NOT\s+NULL/i);
   });
 
   it('does not modify the squashed baseline or migration lock', () => {
-    expect(fs.existsSync(path.join(root, 'prisma/migrations/20260710120000_v76_baseline/migration.sql'))).toBe(true);
-    expect(fs.readFileSync(path.join(root, 'prisma/migrations/migration_lock.toml'), 'utf8')).toContain('provider = "postgresql"');
+    const baseline = path.join(migrationRoot, '20260710120000_v76_baseline/migration.sql');
+    const lock = path.join(migrationRoot, 'migration_lock.toml');
+    expect(sha256(baseline)).toBe('f191f0257b3dae587e7fc0d5653e992e886d54440b8e63ae16c97ff337f9abd6');
+    expect(sha256(lock)).toBe('99836963713b4f5b269ad49af0ed3d7b0b2e336115c2f92dc9ac683d139d0900');
+  });
+
+  it('keeps exactly one Task 4 invitation lifecycle migration', () => {
+    const task4 = fs.readdirSync(migrationRoot)
+      .filter((name) => name.endsWith('_tenant_access_invitation_delivery'));
+    expect(task4).toEqual(['20260717120000_tenant_access_invitation_delivery']);
   });
 });
 
@@ -83,9 +99,47 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
       first, companyId,
     );
     await expect(insertIntent(second)).resolves.toBeUndefined();
+    await client.$executeRawUnsafe(
+      'UPDATE "notification_outbox" SET "status" = \'SENT\', "processedAt" = CURRENT_TIMESTAMP, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = $1 AND "companyId" = $2',
+      second, companyId,
+    );
+  });
+
+  it('serializes concurrent service-level invitation producers to one active intent', async () => {
+    const runProducer = () => client.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe(
+        'SELECT "id" FROM "users" WHERE "id" = $1 AND "companyId" = $2 FOR UPDATE',
+        userId,
+        companyId,
+      );
+      const current = await tx.user.findFirst({ where: { id: userId, companyId } });
+      return queueInvitationIntent(tx, {
+        companyId,
+        user: current,
+        mutation: {},
+        enforceCooldown: false,
+        reason: 'RESEND',
+      });
+    });
+
+    const results = await Promise.allSettled([runProducer(), runProducer()]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    const active = await client.notificationOutbox.count({
+      where: {
+        companyId,
+        recipientId: userId,
+        eventType: 'TENANT_ACCESS_INVITATION',
+        status: { in: ['PENDING', 'PROCESSING'] },
+      },
+    });
+    expect(active).toBe(1);
   });
 
   it('rolls back lifecycle state when the outbox transaction fails', async () => {
+    const before = await client.$queryRawUnsafe(
+      'SELECT "emailVerificationInvitationId" AS value FROM "users" WHERE "id" = $1', userId,
+    );
     await expect(client.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe(
         'UPDATE "users" SET "emailVerificationInvitationId" = $1, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = $2 AND "companyId" = $3',
@@ -96,7 +150,7 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
     const rows = await client.$queryRawUnsafe(
       'SELECT "emailVerificationInvitationId" AS value FROM "users" WHERE "id" = $1', userId,
     );
-    expect(rows[0]?.value).toBeNull();
+    expect(rows[0]?.value).toBe(before[0]?.value);
   });
 
   it('retains the cross-tenant recipient trigger', async () => {

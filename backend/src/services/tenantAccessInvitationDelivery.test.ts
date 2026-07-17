@@ -99,6 +99,20 @@ describe('tenant access invitation lifecycle', () => {
     expect(result.resendAvailableAt.getTime()).toBe(NOW.getTime() + INVITATION_RESEND_COOLDOWN_MS);
   });
 
+  it.each([
+    [{ emailVerified: true }, 'verified'],
+    [{ status: 'APPROVED' }, 'approved'],
+    [{ isActive: false }, 'inactive'],
+    [{ deletedAt: NOW }, 'deleted'],
+  ])('rejects an ineligible %s invitation target before any write', async (overrides, _label) => {
+    const db = tx();
+    await expect(queueInvitationIntent(db, {
+      companyId: 'company-1', user: user(overrides), now: NOW, mutation: {}, enforceCooldown: false,
+    })).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
+    expect(db.user.updateMany).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
   it('propagates outbox failure so the enclosing transaction can roll back and never transports', async () => {
     const db = tx({
       user: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
@@ -165,14 +179,14 @@ describe('tenant access invitation lifecycle', () => {
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
-    const outcome = await processInvitationOutboxRow(db, claimedRow(), NOW);
+    const outcome = await processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW);
     expect(outcome).toBe('sent');
     expect(sendMailMock).toHaveBeenCalledTimes(1);
     expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
       to: 'invitee@example.test', html: expect.any(String),
     }), { maxAttempts: 1 });
-    expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(1);
-    expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith({
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(2);
+    expect(db.notificationOutbox.updateMany).toHaveBeenLastCalledWith({
       where: expect.objectContaining({ id: 'outbox-1', companyId: 'company-1', status: 'PROCESSING', lockToken: 'lock-1' }),
       data: expect.objectContaining({ status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED', providerMessageId: 'provider-1' }),
     });
@@ -181,16 +195,16 @@ describe('tenant access invitation lifecycle', () => {
   it.each([
     [true, 'retry', 'PENDING', 'DEFERRED', 'EMAIL_SUBMISSION_EXHAUSTED'],
     [false, 'dead', 'DEAD_LETTER', 'DROPPED', 'EMAIL_SUBMISSION_REJECTED'],
-  ])('maps typed submission retryable=%s with one guarded finalizer', async (retryable, outcome, execution, delivery, code) => {
+  ])('maps typed submission retryable=%s after lease renewal with one guarded finalizer', async (retryable, outcome, execution, delivery, code) => {
     sendMailMock.mockRejectedValue(Object.assign(new Error(code), { name: 'EmailSubmissionError', code, retryable }));
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
       emailVerificationToken: 'signed-token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     })) }, notificationOutbox: { updateMany } });
-    await expect(processInvitationOutboxRow(db, claimedRow(), NOW)).resolves.toBe(outcome);
-    expect(updateMany).toHaveBeenCalledTimes(1);
-    expect(updateMany.mock.calls[0][0].data).toMatchObject({ status: execution, deliveryStatus: delivery, lastError: code });
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe(outcome);
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany.mock.calls[1][0].data).toMatchObject({ status: execution, deliveryStatus: delivery, lastError: code });
   });
 
   it('reports lost lease when guarded finalization matches zero rows', async () => {
@@ -198,8 +212,64 @@ describe('tenant access invitation lifecycle', () => {
       emailVerificationToken: 'signed-token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) } });
-    await expect(processInvitationOutboxRow(db, claimedRow(), NOW)).resolves.toBe('lost_lease');
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('lost_lease');
     expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('renews the same eligible lease immediately before submission and never transports after lease loss', async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany } });
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('lost_lease');
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'outbox-1', companyId: 'company-1', status: 'PROCESSING', lockToken: 'lock-1',
+      }),
+      data: expect.objectContaining({ lockExpiresAt: expect.any(Date) }),
+    }));
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it('uses a fresh post-render clock for expiry and lease renewal', async () => {
+    let clock = NOW;
+    renderMock.mockImplementationOnce(() => {
+      clock = new Date(NOW.getTime() + 30_000);
+      return { subject: 'Verify', html: '<p>verify</p>', text: 'verify' };
+    });
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 10 * 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany } });
+    const row = claimedRow({ invitationExpiresAt: new Date(NOW.getTime() + 10 * 60_000) });
+
+    await expect(processInvitationOutboxRow(db, row, NOW, () => clock)).resolves.toBe('sent');
+
+    expect(updateMany.mock.calls[0][0].data.lockExpiresAt)
+      .toEqual(new Date(NOW.getTime() + 90_000));
+    expect(updateMany.mock.calls[1][0].data.submittedAt).toEqual(clock);
+  });
+
+  it('settles a reclaimed terminal processing row without transport', async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const db = tx({ notificationOutbox: { updateMany } });
+
+    await expect(processInvitationOutboxRow(
+      db,
+      claimedRow({ deliveryStatus: 'EXPIRED' }),
+      NOW,
+      () => NOW,
+    )).resolves.toBe('dead');
+
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(db.user.findFirst).not.toHaveBeenCalled();
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: 'PROCESSING', lockToken: 'lock-1' }),
+      data: expect.objectContaining({ status: 'DEAD_LETTER', deliveryStatus: 'EXPIRED' }),
+    }));
   });
 
   it('consumes the exact token and confirms only its lifecycle in one transaction', async () => {
@@ -232,6 +302,41 @@ describe('tenant access invitation lifecycle', () => {
     expect(db.user.updateMany).not.toHaveBeenCalled();
   });
 
+  it('uses one tenant-predicated conditional SQL statement for production confirmation', async () => {
+    const current = user({
+      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const executeRaw = vi.fn().mockResolvedValue(2);
+    const db = tx({
+      $executeRaw: executeRaw,
+      notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+    });
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW)).resolves.toBe(true);
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    const sql = String(executeRaw.mock.calls[0][0]?.strings?.join(''));
+    expect(sql).toContain('"companyId"');
+    expect(sql).toContain('"recipientId"');
+    expect(sql).toContain('"invitationId"');
+    expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('propagates production confirmation correlation failure for transaction rollback', async () => {
+    const current = user({
+      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const db = tx({
+      $executeRaw: vi.fn().mockRejectedValue(new Error('correlation write failed')),
+      notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW))
+      .rejects.toThrow('correlation write failed');
+    expect(db.user.updateMany).toHaveBeenCalledOnce();
+    expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+  });
+
   it('whitelists truthful API summary fields and computes expiration defensively', () => {
     const summary = getInvitationSummary(user({ emailVerificationResendAvailableAt: new Date(NOW.getTime() - 1) }), {
       status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED', invitationExpiresAt: new Date(NOW.getTime() - 1),
@@ -244,10 +349,25 @@ describe('tenant access invitation lifecycle', () => {
     expect(JSON.stringify(summary)).not.toMatch(/provider|token|payload|error/i);
   });
 
-  it('enforces the frozen transition table and terminal/event-time guards', () => {
-    expect(isAllowedInvitationDeliveryTransition('SMTP_ACCEPTED', 'PROVIDER_DELIVERED', NOW, new Date(NOW.getTime() + 1))).toBe(true);
-    expect(isAllowedInvitationDeliveryTransition('CONFIRMED', 'BOUNCED', NOW, new Date(NOW.getTime() + 1))).toBe(false);
-    expect(isAllowedInvitationDeliveryTransition('EXPIRED', 'EXPIRED', NOW, NOW)).toBe(true);
+  it('enforces the complete frozen transition matrix and event-time guard', () => {
+    const matrix: Record<string, string[]> = {
+      QUEUED: ['SMTP_ACCEPTED', 'DEFERRED', 'DROPPED', 'CONFIRMED', 'EXPIRED'],
+      DEFERRED: ['SMTP_ACCEPTED', 'DEFERRED', 'PROVIDER_DELIVERED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
+      SMTP_ACCEPTED: ['PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
+      PROVIDER_DELIVERED: ['BOUNCED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
+      BOUNCED: ['CONFIRMED', 'EXPIRED'],
+      DROPPED: ['CONFIRMED', 'EXPIRED'],
+      COMPLAINED: ['CONFIRMED', 'EXPIRED'],
+      CONFIRMED: ['CONFIRMED'],
+      EXPIRED: ['EXPIRED'],
+    };
+    const states = Object.keys(matrix);
+    for (const from of states) {
+      for (const to of states) {
+        expect(isAllowedInvitationDeliveryTransition(from, to, NOW, new Date(NOW.getTime() + 1)))
+          .toBe(matrix[from].includes(to));
+      }
+    }
     expect(isAllowedInvitationDeliveryTransition('CONFIRMED', 'CONFIRMED', NOW, new Date(NOW.getTime() - 1))).toBe(true);
     expect(isAllowedInvitationDeliveryTransition('SMTP_ACCEPTED', 'DEFERRED', NOW, new Date(NOW.getTime() - 1))).toBe(false);
   });

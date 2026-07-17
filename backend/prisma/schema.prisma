@@ -2029,6 +2029,7 @@ model NotificationOutbox {
   @@index([companyId, lockExpiresAt, createdAt])
   @@index([companyId, recipientId, status, createdAt])
   @@index([companyId, recipientId, eventType, createdAt])
+  @@index([companyId, eventType, invitationExpiresAt, id])
   @@index([providerMessageId])
   @@map("notification_outbox")
 }

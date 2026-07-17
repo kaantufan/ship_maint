@@ -344,8 +344,9 @@ describe('tenant access helper and DTO edge cases', () => {
     it('maps deleted, inactive, pending, and active-admin users to safe capabilities', async () => {
         const rows = [
             target({ id: 'deleted', deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }),
-            target({ id: 'inactive', isActive: false, status: UserStatus.PENDING }),
-            target({ id: 'pending', status: UserStatus.PENDING }),
+            target({ id: 'inactive', isActive: false, status: UserStatus.PENDING, emailVerified: false }),
+            target({ id: 'pending', status: UserStatus.PENDING, emailVerified: false }),
+            target({ id: 'verified-pending', status: UserStatus.PENDING, emailVerified: true }),
             target({ id: 'active-admin', role: UserRole.ADMIN }),
             target({ id: 'no-session', deviceSessions: [], rank: null, updatedAt: 'legacy-version' }),
         ];
@@ -366,6 +367,10 @@ describe('tenant access helper and DTO edge cases', () => {
         const pending = mapped.find((row) => row.id === 'pending')!;
         expect(pending.allowedActions).toContain('APPROVE');
         expect(pending.allowedActions).toContain('RESEND_CONFIRMATION');
+        const verifiedPending = mapped.find((row) => row.id === 'verified-pending')!;
+        expect(verifiedPending.allowedActions).not.toContain('APPROVE');
+        expect(verifiedPending.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        expect(verifiedPending.denialReasons.APPROVE).toBe('INVITATION_ALREADY_VERIFIED');
         const activeAdmin = mapped.find((row) => row.id === 'active-admin')!;
         expect(activeAdmin.denialReasons.DEACTIVATE).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
         expect(activeAdmin.denialReasons.CHANGE_ROLE).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
@@ -425,41 +430,45 @@ describe('tenant access role mutations', () => {
 });
 
 describe('tenant access state, scope, and rank mutations', () => {
-    it('supports activate, deactivate, approve, restore, and explicit patch state changes', async () => {
-        const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any }> = [
-            { action: 'ACTIVATE', row: target({ isActive: false }) },
-            { action: 'DEACTIVATE', row: target() },
-            { action: 'APPROVE', row: target({ status: UserStatus.PENDING }) },
-            { action: 'RESTORE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }) },
+    it('supports only named activate, deactivate, approve, and restore actions', async () => {
+        const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; queued: boolean }> = [
+            { action: 'ACTIVATE', row: target({ isActive: false }), queued: false },
+            { action: 'DEACTIVATE', row: target(), queued: false },
+            { action: 'APPROVE', row: target({ status: UserStatus.PENDING, emailVerified: false }), queued: true },
+            { action: 'RESTORE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }), queued: false },
+            { action: 'RESTORE', row: target({
+                deletedAt: new Date('2026-07-13T00:00:00.000Z'),
+                isActive: false,
+                status: UserStatus.PENDING,
+                emailVerified: false,
+            }), queued: true },
         ];
         for (const entry of cases) {
             const db = dbWith();
             lockFor(entry.row);
-            await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { action: entry.action }))
-                .resolves.toMatchObject({ id: 'user-2' });
+            const result = await changeTenantAccessState(
+                db, actor, 'user-2', updatedAt.toISOString(), { action: entry.action },
+            );
+            expect(result).toMatchObject({ data: { id: 'user-2' } });
+            expect(result.invitationQueued).toBe(entry.queued);
             expect(db.user.updateMany).toHaveBeenCalledOnce();
             expect(revokePersonnelSessions).toHaveBeenCalledWith(db, ['user-2']);
         }
-
-        const db = dbWith();
-        lockFor(target());
-        await changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {
-            isActive: true,
-            status: UserStatus.APPROVED,
-        });
-        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ isActive: true, status: UserStatus.APPROVED }),
-        }));
     });
 
     it('rejects invalid state payloads and state transitions before writes', async () => {
         const db = dbWith();
-        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {}))
-            .rejects.toMatchObject({ code: 'NO_ACCESS_CHANGES' });
-        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { isActive: 'yes' as any }))
-            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
-        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { status: 'NOT_A_STATUS' as any }))
-            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
+        lockFor(target());
+        for (const payload of [
+            {},
+            { isActive: true },
+            { status: UserStatus.APPROVED },
+            { action: 'ACTIVATE', isActive: true },
+        ]) {
+            await expect(changeTenantAccessState(
+                db, actor, 'user-2', updatedAt.toISOString(), payload as any,
+            )).rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE_PAYLOAD' });
+        }
 
         const transitions: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; code: string }> = [
             { action: 'RESTORE', row: target(), code: 'INVALID_ACCESS_STATE' },
@@ -474,6 +483,37 @@ describe('tenant access state, scope, and rank mutations', () => {
                 .rejects.toMatchObject({ code: entry.code });
             expect(stateDb.user.updateMany).not.toHaveBeenCalled();
         }
+        const verifiedPendingDb = dbWith();
+        lockFor(target({ status: UserStatus.PENDING, emailVerified: true }));
+        await expect(changeTenantAccessState(
+            verifiedPendingDb, actor, 'user-2', updatedAt.toISOString(), { action: 'APPROVE' },
+        )).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
+        expect(verifiedPendingDb.user.updateMany).not.toHaveBeenCalled();
+        expect(verifiedPendingDb.notificationOutbox.create).not.toHaveBeenCalled();
+    });
+
+    it('invalidates pending and processing invitation rows without stealing a processing lease', async () => {
+        const row = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-1',
+        });
+        const db = dbWith(row);
+        lockFor(row);
+
+        await changeTenantAccessState(db, actor, row.id, updatedAt.toISOString(), { action: 'DEACTIVATE' });
+
+        expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(2);
+        expect(db.notificationOutbox.updateMany.mock.calls[0][0]).toMatchObject({
+            where: { status: 'PENDING', invitationId: 'invitation-1' },
+            data: { status: 'DEAD_LETTER', deliveryStatus: 'EXPIRED' },
+        });
+        const processing = db.notificationOutbox.updateMany.mock.calls[1][0];
+        expect(processing.where).toMatchObject({ status: 'PROCESSING', invitationId: 'invitation-1' });
+        expect(processing.data).toMatchObject({ deliveryStatus: 'EXPIRED' });
+        expect(processing.data).not.toHaveProperty('status');
+        expect(processing.data).not.toHaveProperty('lockToken');
+        expect(processing.data).not.toHaveProperty('lockExpiresAt');
     });
 
     it('replaces facility scope with tenant-scoped assignments and validates inputs', async () => {
@@ -534,13 +574,17 @@ describe('tenant access email and account lifecycle mutations', () => {
             data: expect.objectContaining({ passwordResetToken: expect.any(String), passwordResetExpires: expect.any(Date) }),
         }));
 
-        const pendingDb = dbWith(target({ status: UserStatus.PENDING }));
-        lockFor(target({ status: UserStatus.PENDING }));
+        const pendingDb = dbWith(target({ status: UserStatus.PENDING, emailVerified: false }));
+        lockFor(target({ status: UserStatus.PENDING, emailVerified: false }));
         await expect(resendTenantAccessConfirmation(pendingDb, actor, 'user-2', updatedAt.toISOString()))
             .resolves.toMatchObject({ id: 'user-2' });
         expect(pendingDb.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ emailVerificationToken: expect.any(String), emailVerificationExpires: expect.any(Date) }),
         }));
+        expect(writePersonnelAudit.mock.calls.at(-1)?.[5]).toEqual(expect.objectContaining({
+            expiresAt: expect.any(Date),
+        }));
+        expect(writePersonnelAudit.mock.calls.at(-1)?.[5]).not.toHaveProperty('invitationId');
 
         const inactiveDb = dbWith(target({ isActive: false }));
         lockFor(target({ isActive: false }));
@@ -550,11 +594,19 @@ describe('tenant access email and account lifecycle mutations', () => {
         lockFor(target({ status: UserStatus.APPROVED }));
         await expect(resendTenantAccessConfirmation(nonPendingDb, actor, 'user-2', updatedAt.toISOString()))
             .rejects.toMatchObject({ code: 'INVALID_PERSONNEL_STATUS' });
+
+        const verifiedPendingDb = dbWith(target({ status: UserStatus.PENDING, emailVerified: true }));
+        lockFor(target({ status: UserStatus.PENDING, emailVerified: true }));
+        await expect(resendTenantAccessConfirmation(
+            verifiedPendingDb, actor, 'user-2', updatedAt.toISOString(),
+        )).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
+        expect(verifiedPendingDb.user.updateMany).not.toHaveBeenCalled();
+        expect(verifiedPendingDb.notificationOutbox.create).not.toHaveBeenCalled();
     });
 
     it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {
         const db = dbWith();
-        const newUser = target({ id: 'new-user', status: UserStatus.PENDING });
+        const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
         db.user.findFirst.mockReset();
         db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
         db.user.create.mockResolvedValue(newUser);
@@ -609,7 +661,7 @@ describe('tenant access email and account lifecycle mutations', () => {
 
     it('fails the account transaction when durable invitation intent cannot be persisted', async () => {
         const db = dbWith();
-        const newUser = target({ id: 'new-user', status: UserStatus.PENDING });
+        const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
         db.user.findFirst.mockReset();
         db.user.findFirst.mockResolvedValueOnce(null);
         db.user.create.mockResolvedValue(newUser);

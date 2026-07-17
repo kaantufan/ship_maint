@@ -226,6 +226,7 @@ vi.mock('../middleware', () => ({
 // ============================================
 import router from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -344,6 +345,8 @@ describe('Auth Routes', () => {
         mockBcrypt.compare.mockResolvedValue(false);
         mockBcrypt.hash.mockResolvedValue('hashed-password');
         mockJwt.sign.mockReturnValue('mock-admin-jwt-token');
+        mockJwt.verify.mockReset();
+        vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as any);
         mockPrisma.user.findUnique.mockResolvedValue(null);
         mockPrisma.user.findFirst.mockResolvedValue(null);
         mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
@@ -1853,34 +1856,99 @@ describe('Auth Routes', () => {
                 emailVerificationResendAvailableAt: new Date(Date.now() + 30_000),
             });
             const verified = { ...current, emailVerified: true, emailVerificationToken: null };
-            mockJwt.verify.mockReturnValueOnce({
+            mockJwt.verify.mockReturnValue({
                 companyId: 'company-1',
                 userId: 'user-signed',
                 invitationId: 'invitation-1',
                 purpose: 'tenant-access-invitation',
             });
-            mockPrisma.user.findFirst
+            const tenantDb: any = {
+                ...mockPrisma,
+                user: {
+                    ...mockPrisma.user,
+                    findFirst: vi.fn(),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                notificationOutbox: {
+                    findFirst: vi.fn().mockResolvedValue(null),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                $queryRaw: vi.fn().mockResolvedValue([]),
+            };
+            tenantDb.$transaction = vi.fn((callback: (tx: any) => unknown) => callback(tenantDb));
+            vi.mocked(getTenantPrisma).mockReturnValueOnce(tenantDb);
+            tenantDb.user.findFirst
                 .mockResolvedValueOnce(current)
                 .mockResolvedValueOnce(verified);
-            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
 
             const res = buildRes();
             await handler(createMockReq({ method: 'POST', body: { token } }), res);
 
             expect(res.statusCode).toBe(200);
-            expect(mockPrisma.user.findFirst.mock.calls[0][0]).toMatchObject({ where: { id: 'user-signed', _includeDeleted: true } });
-            expect(mockPrisma.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
+            expect(tenantDb.user.findFirst.mock.calls[0][0]).toMatchObject({ where: { id: 'user-signed', _includeDeleted: true } });
+            expect(tenantDb.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
                 where: expect.objectContaining({
                     companyId: 'company-1', recipientId: 'user-signed', invitationId: 'invitation-1',
                 }),
                 data: expect.objectContaining({ deliveryStatus: 'CONFIRMED' }),
             }));
-            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            expect(tenantDb.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
                 data: expect.objectContaining({
                     emailVerificationInvitationId: null,
                     emailVerificationResendAvailableAt: null,
                 }),
             }));
+        });
+
+        it('rechecks signed and durable expiry against a fresh clock after the row lock', async () => {
+            vi.useFakeTimers();
+            try {
+                const startedAt = new Date('2026-07-17T10:00:00.000Z');
+                vi.setSystemTime(startedAt);
+                const token = 'signed.header.signature';
+                const claims = {
+                    companyId: 'company-1',
+                    userId: 'user-delayed',
+                    invitationId: 'invitation-delayed',
+                    purpose: 'tenant-access-invitation',
+                };
+                mockJwt.verify.mockImplementation((_token: string, _secret: string, options: any) => {
+                    if (options.clockTimestamp > Math.floor(startedAt.getTime() / 1000)) {
+                        throw new Error('jwt expired');
+                    }
+                    return claims;
+                });
+                const tenantDb: any = {
+                    ...mockPrisma,
+                    user: {
+                        ...mockPrisma.user,
+                        findFirst: vi.fn(),
+                        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                    },
+                    notificationOutbox: {
+                        findFirst: vi.fn().mockResolvedValue(null),
+                        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                    },
+                    $queryRaw: vi.fn().mockImplementation(async () => {
+                        vi.setSystemTime(new Date(startedAt.getTime() + 2_000));
+                        return [];
+                    }),
+                };
+                tenantDb.$transaction = vi.fn((callback: (tx: any) => unknown) => callback(tenantDb));
+                vi.mocked(getTenantPrisma).mockReturnValueOnce(tenantDb);
+
+                const res = buildRes();
+                await handler(createMockReq({ method: 'POST', body: { token } }), res);
+
+                expect(res.statusCode).toBe(400);
+                expect(tenantDb.$queryRaw).toHaveBeenCalledOnce();
+                expect(tenantDb.user.findFirst).not.toHaveBeenCalled();
+                expect(tenantDb.user.updateMany).not.toHaveBeenCalled();
+            } finally {
+                vi.useRealTimers();
+            }
         });
 
         it('rejects a malformed signed token without using the legacy global bootstrap', async () => {

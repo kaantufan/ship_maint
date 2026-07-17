@@ -2,16 +2,15 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { validationResult, body } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, canManagePersonnelMiddleware, checkUserLimit } from '../middleware';
+import { authenticate, canManagePersonnelMiddleware } from '../middleware';
 import { LogAction, UserRole, UserStatus } from '@prisma/client';
-import { generateUsername } from '../utils/usernameGenerator';
 import { validateEmailComplete } from '../utils/emailValidation';
 import { sendPasswordResetEmail } from '../services/emailService';
 import { canManageTargetUser } from '../utils/permissionCascade';
 import { invalidateUserCache } from '../middleware/auth';
 import logger from '../config/logger';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
-import { BadRequestError, buildErrorResponse, ConflictError, ForbiddenError, HttpError } from '../utils/errors';
+import { BadRequestError, buildErrorResponse, ConflictError, HttpError } from '../utils/errors';
 import {
     authorizePersonnelMutation,
     buildPersonnelVisibilityWhere,
@@ -34,7 +33,6 @@ import {
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
-import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
 const PERSONNEL_RANK_SELECT = {
     id: true,
@@ -327,255 +325,10 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
     }
 });
 
-// Create or securely restore personnel. Account creation is canonical tenant
-// security, so rank managers cannot use this endpoint even when middleware
-// grants them operational personnel-management permissions.
-router.post('/',
-    authenticate,
-    canManagePersonnelMiddleware,
-    rejectMovedTenantAccessEndpoint,
-    checkUserLimit,
-    body('name').trim().isLength({ min: 2, max: 100 }),
-    body('email').isEmail().normalizeEmail(),
-    body('role').optional().isString(),
-    body('rankId').optional().isUUID(),
-    body('facilityIds').optional().isArray({ max: 100 })
-        .custom((ids: string[]) => new Set(ids).size === ids.length),
-    body('facilityIds.*').optional().isUUID(),
-    body('partIds').optional().isArray({ max: 500 })
-        .custom((ids: string[]) => new Set(ids).size === ids.length),
-    body('partIds.*').optional().isUUID(),
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
-                return;
-            }
-
-            const db = getTenantPrisma(req.user!.companyId);
-            const actor = toPersonnelActor(req);
-            const { name, email, rankId, facilityIds = [], partIds = [] } = req.body;
-            const requestedRole = resolveTenantRole(req.body.role);
-
-            authorizePersonnelMutation(actor, null, {
-                operation: 'CREATE',
-                fields: ['name', 'email', 'role', 'rankId', 'facilityIds', 'partIds'],
-                requestedRole,
-            });
-
-            const emailValidation = await validateEmailComplete(email);
-            if (!emailValidation.valid) {
-                logger.info('Personnel create — email validation failed', {
-                    companyId: actor.companyId,
-                    reason: emailValidation.reason,
-                });
-                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed'));
-                return;
-            }
-
-            const existing = await db.user.findFirst({
-                where: { email, _includeDeleted: true } as any,
-                include: { rank: { select: { level: true } } },
-            });
-            if (existing && !existing.deletedAt && existing.isActive !== false) {
-                logger.info('Personnel create — duplicate email blocked', { companyId: actor.companyId });
-                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed'));
-                return;
-            }
-            const restorableUser = existing ?? null;
-
-            let requestedRank: PersonnelRankContext | null = null;
-            if (rankId) {
-                requestedRank = await findPersonnelRank(db, rankId) ?? null;
-                if (!requestedRank) {
-                    res.status(400).json(buildErrorResponse('INVALID_RANK', 'Invalid personnel rank'));
-                    return;
-                }
-            }
-
-            if (restorableUser) {
-                authorizePersonnelMutation(actor, toPersonnelTarget(restorableUser), {
-                    operation: 'CREATE',
-                    fields: ['name', 'email', 'role', 'rankId', 'facilityIds', 'partIds'],
-                    requestedRole,
-                    requestedRank,
-                });
-            }
-
-            const username = await generateUsername(name, actor.companyId, db);
-            const verificationToken = crypto.randomBytes(32).toString('hex');
-            const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-            const user = await db.$transaction(async (tx: any) => {
-                const {
-                    actor: currentActor,
-                    targets: [currentRestorableUser],
-                } = await lockAndReloadPersonnelMutationContext(
-                    tx,
-                    actor,
-                    restorableUser ? [restorableUser.id] : [],
-                    rankId ? [rankId] : [],
-                );
-                const quota = await lockAndCheckTenantQuota(
-                    tx,
-                    currentActor.companyId,
-                    'user',
-                );
-                if (!quota.allowed) {
-                    throw new ForbiddenError(
-                        `User limit reached (${quota.max}). Please upgrade your plan.`,
-                        'USER_LIMIT_REACHED',
-                    );
-                }
-                const currentRequestedRank = await findPersonnelRank(tx, rankId);
-                if (rankId && !currentRequestedRank) {
-                    throw new BadRequestError('Invalid personnel rank', 'INVALID_RANK');
-                }
-
-                authorizePersonnelMutation(
-                    currentActor,
-                    currentRestorableUser ? toPersonnelTarget(currentRestorableUser) : null,
-                    {
-                        operation: 'CREATE',
-                        fields: ['name', 'email', 'role', 'rankId', 'facilityIds', 'partIds'],
-                        requestedRole,
-                        requestedRank: currentRequestedRank ?? null,
-                    },
-                );
-
-                await validatePersonnelAssignments(tx, currentActor, {
-                    facilityIds,
-                    partIds,
-                    effectiveFacilityIds: facilityIds,
-                });
-
-                let persistedUser;
-
-                if (currentRestorableUser) {
-                    await tx.facilityAssignment.deleteMany({ where: { userId: currentRestorableUser.id } });
-                    await tx.partAssignment.deleteMany({ where: { userId: currentRestorableUser.id } });
-                    await revokePersonnelSessions(tx, [currentRestorableUser.id]);
-
-                    const restored = await tx.user.updateMany({
-                        where: {
-                            id: currentRestorableUser.id,
-                            updatedAt: currentRestorableUser.updatedAt,
-                            deletedAt: currentRestorableUser.deletedAt,
-                        },
-                        data: {
-                            name,
-                            email,
-                            username,
-                            passwordHash: '',
-                            role: requestedRole,
-                            status: UserStatus.PENDING,
-                            rankId: rankId || null,
-                            invitedById: currentActor.id,
-                            emailVerified: false,
-                            emailVerificationToken: verificationToken,
-                            emailVerificationExpires: verificationExpires,
-                            passwordResetToken: null,
-                            passwordResetExpires: null,
-                            isActive: true,
-                            deletedAt: null,
-                            updatedAt: nextAuthorizationUpdatedAt(currentRestorableUser.updatedAt),
-                        },
-                    });
-                    if (restored.count !== 1) {
-                        throw new ConflictError(
-                            'Personnel state changed; reload and retry',
-                            'PERSONNEL_STATE_CHANGED',
-                        );
-                    }
-
-                    persistedUser = await tx.user.findFirst({ where: { id: currentRestorableUser.id } });
-                    if (!persistedUser) throw new Error('Restored personnel could not be read');
-                } else {
-                    persistedUser = await tx.user.create({
-                        data: {
-                            name,
-                            email,
-                            username,
-                            passwordHash: '',
-                            role: requestedRole,
-                            status: UserStatus.PENDING,
-                            rankId: rankId || null,
-                            companyId: currentActor.companyId,
-                            invitedById: currentActor.id,
-                            emailVerified: false,
-                            emailVerificationToken: verificationToken,
-                            emailVerificationExpires: verificationExpires,
-                        },
-                    });
-                }
-
-                if (facilityIds.length > 0) {
-                    await tx.facilityAssignment.createMany({
-                        data: facilityIds.map((facilityId: string) => ({
-                            userId: persistedUser.id,
-                            facilityId,
-                            companyId: currentActor.companyId,
-                        })),
-                    });
-                }
-                if (partIds.length > 0) {
-                    await tx.partAssignment.createMany({
-                        data: partIds.map((partId: string) => ({
-                            userId: persistedUser.id,
-                            partId,
-                            companyId: currentActor.companyId,
-                        })),
-                    });
-                }
-
-                await writePersonnelAudit(
-                    tx,
-                    currentActor,
-                    currentRestorableUser ? LogAction.UPDATE : LogAction.CREATE,
-                    persistedUser.id,
-                    currentRestorableUser ? 'Personnel account restored and reinvited' : 'Personnel account created',
-                    {
-                        operation: currentRestorableUser ? 'restore-and-reinvite' : 'create',
-                        role: requestedRole,
-                        rankId: rankId ?? null,
-                        facilityIds,
-                        partIds,
-                    },
-                );
-                return persistedUser;
-            });
-
-            if (restorableUser) {
-                invalidateUserCache(restorableUser.id);
-                disconnectPersonnelSockets(
-                    actor.companyId,
-                    [restorableUser.id],
-                    'account-restored',
-                );
-            }
-
-            res.status(201).json({
-                success: true,
-                data: {
-                    id: user.id,
-                    name: user.name,
-                    email: user.email,
-                    username,
-                    role: user.role,
-                    rankId: user.rankId,
-                    status: UserStatus.PENDING,
-                    emailVerified: false,
-                    message: 'This endpoint is retired; use tenant access management.',
-                },
-            });
-        } catch (error) {
-            personnelError(res, error, 'PERSONNEL_CREATE_FAILED', 'Failed to create personnel');
-        }
-    },
-);
-
-// Update personnel
+// Personnel creation moved to POST /api/tenant-access. Keep this route as an
+// explicit compatibility boundary; no validator or terminal business handler
+// may run after the retirement response.
+router.post('/', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint);
 router.put('/:id',
     authenticate,
     canManagePersonnelMiddleware,

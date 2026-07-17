@@ -52,7 +52,8 @@ BEGIN
         "eventType" <> 'TENANT_ACCESS_INVITATION'
         OR (
           "channel" = 'EMAIL'
-          AND "recipientId" IS NOT NULL
+          -- recipientId is nullable by design: the User FK uses ON DELETE SET
+          -- NULL so historical delivery evidence survives recipient deletion.
           AND "facilityId" IS NULL
           AND "invitationId" IS NOT NULL
           AND "invitationExpiresAt" IS NOT NULL
@@ -72,6 +73,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "notification_outbox_active_invitation_key"
 
 CREATE INDEX IF NOT EXISTS "notification_outbox_company_recipient_event_created_idx"
   ON "notification_outbox" ("companyId", "recipientId", "eventType", "createdAt");
+CREATE INDEX IF NOT EXISTS "notification_outbox_company_event_invitation_expiry_idx"
+  ON "notification_outbox" ("companyId", "eventType", "invitationExpiresAt", "id");
 CREATE INDEX IF NOT EXISTS "notification_outbox_provider_message_idx"
   ON "notification_outbox" ("providerMessageId");
 
