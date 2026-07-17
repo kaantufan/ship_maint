@@ -1,12 +1,56 @@
 import { AdminAuditLog, AdminAuthLevel, AdminRole, Prisma } from '@prisma/client';
-import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import { prisma } from '../config/database';
-import { redactFreeForm } from '../config/logger';
 
-const REDACTED_VALUE = '[REDACTED]';
-const FORBIDDEN_KEY = /(authorization|basic|bearer|cookie|credential|csrf|otp|totp|mfa|recovery|secret|token|jwt|password|passwd|pwd|prompt|stack|session|api[-_]?key|private[-_]?key)/i;
-const AUDIT_HASH_PREFIX = 'sha256:';
-const AUDIT_ACTION_PATTERN = /^[A-Z][A-Z0-9_]{1,127}$/;
+const REVIEWED_ADMIN_AUDIT_ACTIONS = [
+    'ADMIN_2FA_DISABLED',
+    'ADMIN_2FA_ENABLED',
+    'ADMIN_2FA_SETUP_STARTED',
+    'ADMIN_AI_QUOTA_DELETE',
+    'ADMIN_AI_QUOTA_SAVE',
+    'ADMIN_SUPPORT_REPLY',
+    'ADMIN_SUPPORT_THREAD_UPDATE',
+    'ADMIN_USAGE_ALERT_ACKNOWLEDGE',
+    'ADMIN_USAGE_ALERT_NOTIFY',
+    'ADMIN_USAGE_THRESHOLD_CREATE',
+    'ADMIN_USAGE_THRESHOLD_DELETE',
+    'ADMIN_USAGE_THRESHOLD_UPDATE',
+    'ADMIN_USER_CREATE',
+    'ADMIN_USER_DELETE',
+    'ADMIN_USER_PASSWORD_RESET',
+    'ADMIN_USER_UPDATE',
+    'DOMAIN_ADD',
+    'DOMAIN_DELETE',
+    'DOMAIN_VERIFY',
+    'IMPERSONATE',
+    'IMPERSONATE_FAILED',
+    'TENANT_ACTIVATE',
+    'TENANT_CREATE',
+    'TENANT_SUSPEND',
+    'TENANT_UPDATE',
+] as const;
+
+export type AdminAuditAction = typeof REVIEWED_ADMIN_AUDIT_ACTIONS[number];
+
+const REVIEWED_ACTION_SET = new Set<string>(REVIEWED_ADMIN_AUDIT_ACTIONS);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HTTP_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT']);
+const ADMIN_ROLES = new Set<string>(Object.values(AdminRole));
+const ADMIN_AUTH_LEVELS = new Set<string>(Object.values(AdminAuthLevel));
+const AUDIT_SCOPES = new Set(['company', 'user', 'COMPANY', 'FACILITY', 'GLOBAL', 'ROUTE', 'USER']);
+const THRESHOLD_CHANGED_FIELDS = new Set([
+    'cooldownSeconds',
+    'enabled',
+    'facilityId',
+    'limit',
+    'metric',
+    'name',
+    'routeTemplate',
+    'scope',
+    'severity',
+    'userId',
+    'window',
+]);
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {
@@ -39,7 +83,7 @@ export interface AdminAuditInput {
     actor: AdminAuditActor;
     sessionId?: string | null;
     requestId?: string | null;
-    action: string;
+    action: AdminAuditAction;
     request?: AdminAuditRequestContext;
     target?: AdminAuditTarget;
     before?: Record<string, unknown> | null;
@@ -53,187 +97,181 @@ export async function writeAdminAudit(
     input: AdminAuditInput,
     db: AdminAuditClient = prisma,
 ): Promise<AdminAuditLog> {
-    if (!AUDIT_ACTION_PATTERN.test(input.action)) {
-        throw new Error('Admin audit action must be a stable uppercase code');
+    if (!REVIEWED_ACTION_SET.has(input.action)) {
+        throw new Error('Admin audit action is not in the reviewed registry');
     }
 
-    const metadata = compactObject({
-        request: compactObject({
-            id: input.requestId ?? null,
-            method: input.request?.method ?? null,
-            ipAddress: input.request?.ipAddress ?? input.actor.ipAddress ?? null,
-            // Paths, params, query strings, bodies and user agents are deliberately
-            // excluded. They are attacker-controlled and can carry opaque secrets
-            // under names that no key-pattern scrubber can recognize reliably.
+    const adminUserId = requiredUuid(input.actor.id, 'actor.id');
+    const targetCompanyId = optionalUuid(input.target?.companyId);
+    const targetUserId = optionalUuid(input.target?.userId);
+    const requestId = optionalUuid(input.requestId);
+    const sessionId = optionalUuid(input.sessionId);
+    const ipAddress = optionalIpAddress(input.request?.ipAddress ?? input.actor.ipAddress);
+    const requestMethod = optionalHttpMethod(input.request?.method);
+    const actorRole = optionalReviewedValue(input.actor.role, ADMIN_ROLES);
+    const authLevel = optionalReviewedValue(input.actor.authLevel, ADMIN_AUTH_LEVELS);
+    const actionMetadata = sanitizeActionMetadata(input.action, input.target?.metadata);
+    const result = sanitizeActionResult(input.action, input.result);
+    // Free-form descriptions, request payloads and before/after objects are
+    // omitted. They become persistent only after an action-specific schema
+    // defines a bounded field and runtime validator below.
+
+    const metadata = compactJsonObject({
+        request: compactJsonObject({
+            id: requestId,
+            method: requestMethod,
         }),
-        session: compactObject({
-            id: input.sessionId ? hashAuditString(input.sessionId) : null,
+        auth: compactJsonObject({
+            actorRole,
+            authLevel,
         }),
-        auth: compactObject({
-            actorId: input.actor.id,
-            actorEmail: input.actor.email ?? null,
-            actorRole: input.actor.role ?? null,
-            authLevel: input.actor.authLevel ?? null,
-        }),
-        target: compactObject({
-            companyId: input.target?.companyId ?? null,
-            userId: input.target?.userId ?? null,
-            metadata: input.target?.metadata ? sanitizeObject(input.target.metadata) : undefined,
-        }),
+        target: actionMetadata,
     });
 
     return db.adminAuditLog.create({
         data: {
-            adminUserId: input.actor.id,
+            adminUserId,
             action: input.action,
-            // Caller descriptions are free-form. Keep only the stable action code;
-            // target identifiers remain queryable in their dedicated columns.
             description: input.action,
-            targetCompanyId: input.target?.companyId,
-            targetUserId: input.target?.userId,
+            targetCompanyId,
+            targetUserId,
             metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-            requestId: input.requestId,
-            sessionId: input.sessionId ? hashAuditString(input.sessionId) : undefined,
-            authLevel: input.actor.authLevel,
-            result: sanitizeTopLevelJsonValue(input.result),
-            beforeAfter: sanitizeBeforeAfter(input.before, input.after),
-            ipAddress: input.request?.ipAddress ?? input.actor.ipAddress,
+            requestId,
+            sessionId,
+            authLevel: authLevel as AdminAuthLevel | undefined,
+            result,
+            ipAddress,
         },
     });
 }
 
-function hashAuditString(value: string): string {
-    return `${AUDIT_HASH_PREFIX}${createHash('sha256').update(value, 'utf8').digest('hex')}`;
-}
-
-function sanitizeBeforeAfter(
-    before: Record<string, unknown> | null | undefined,
-    after: Record<string, unknown> | null | undefined,
-): Prisma.InputJsonValue | undefined {
-    if (!before && !after) {
-        return undefined;
+function requiredUuid(value: unknown, field: string): string {
+    if (typeof value !== 'string' || !UUID_PATTERN.test(value)) {
+        throw new Error(`Admin audit ${field} must be a UUID`);
     }
-
-    const payload = compactObject({
-        before: before ? sanitizeObject(before) : undefined,
-        after: after ? sanitizeObject(after) : undefined,
-    });
-
-    return Object.keys(payload).length > 0 ? (payload as Prisma.InputJsonObject) : undefined;
+    return value.toLowerCase();
 }
 
-function sanitizeObject(value: Record<string, unknown>): MutableJsonObject {
+function optionalUuid(value: unknown): string | undefined {
+    return typeof value === 'string' && UUID_PATTERN.test(value)
+        ? value.toLowerCase()
+        : undefined;
+}
+
+function optionalIpAddress(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const normalized = value.trim().toLowerCase();
+    return isIP(normalized) > 0 ? normalized : undefined;
+}
+
+function optionalHttpMethod(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const normalized = value.toUpperCase();
+    return HTTP_METHODS.has(normalized) ? normalized : undefined;
+}
+
+function optionalReviewedValue(value: unknown, reviewed: Set<string>): string | undefined {
+    return typeof value === 'string' && reviewed.has(value) ? value : undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    if (value === null || typeof value !== 'object') return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+}
+
+function uuidMetadata(
+    metadata: Record<string, unknown>,
+    fields: string[],
+): MutableJsonObject {
     const output: MutableJsonObject = {};
-
-    for (const [key, rawValue] of Object.entries(value)) {
-        if (rawValue === undefined) {
-            continue;
-        }
-
-        if (FORBIDDEN_KEY.test(key)) {
-            output[key] = REDACTED_VALUE;
-            continue;
-        }
-
-        output[key] = sanitizeNestedJsonValue(rawValue);
+    for (const field of fields) {
+        const value = optionalUuid(metadata[field]);
+        if (value) output[field] = value;
     }
-
     return output;
 }
 
-function sanitizeTopLevelJsonValue(
+function sanitizeActionMetadata(
+    action: AdminAuditAction,
     value: unknown,
-): Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined {
-    if (value === undefined) {
-        return undefined;
-    }
+): Prisma.InputJsonObject | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    let output: MutableJsonObject = {};
 
-    if (value === null) {
-        return Prisma.JsonNull;
-    }
-
-    return sanitizeNestedJsonValue(value) as Prisma.InputJsonValue;
-}
-
-function sanitizeNestedJsonValue(value: unknown): Prisma.InputJsonValue | null {
-    if (value === null) {
-        return null;
-    }
-
-    if (value instanceof Date) {
-        return value.toISOString();
-    }
-
-    if (value instanceof Error) {
-        return sanitizeObject({
-            name: value.name,
-            message: value.message,
-            stack: value.stack,
-        });
-    }
-
-    if (Array.isArray(value)) {
-        return value.map((entry) => sanitizeNestedJsonValue(entry));
-    }
-
-    if (typeof value === 'string') {
-        // Arbitrary audit payload strings are irreversibly summarized. Pattern
-        // redaction cannot distinguish an opaque credential from an ordinary ID.
-        return hashAuditString(redactFreeForm(value));
-    }
-
-    if (typeof value === 'boolean') {
-        return value;
-    }
-
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : String(value);
-    }
-
-    if (typeof value === 'bigint') {
-        return value.toString();
-    }
-
-    if (typeof value === 'object') {
-        return sanitizeObject(value as Record<string, unknown>);
-    }
-
-    return String(value);
-}
-
-function compactObject(input: Record<string, unknown>): MutableJsonObject {
-    const output: MutableJsonObject = {};
-
-    for (const [key, value] of Object.entries(input)) {
-        if (value === undefined || value === null) {
-            continue;
+    switch (action) {
+        case 'ADMIN_2FA_DISABLED':
+        case 'ADMIN_2FA_ENABLED':
+        case 'ADMIN_2FA_SETUP_STARTED':
+            if (value.factorType === 'TOTP') output.factorType = 'TOTP';
+            break;
+        case 'ADMIN_AI_QUOTA_DELETE':
+        case 'ADMIN_AI_QUOTA_SAVE': {
+            output = uuidMetadata(value, ['quotaId']);
+            const scope = optionalReviewedValue(value.scope, AUDIT_SCOPES);
+            if (scope) output.scope = scope;
+            break;
         }
-
-        if (typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)) {
-            const sanitized = sanitizeObject(value as Record<string, unknown>);
-            if (Object.keys(sanitized).length === 0) {
-                continue;
+        case 'ADMIN_USAGE_THRESHOLD_CREATE': {
+            output = uuidMetadata(value, ['thresholdId', 'facilityId']);
+            const scope = optionalReviewedValue(value.scope, AUDIT_SCOPES);
+            if (scope) output.scope = scope;
+            break;
+        }
+        case 'ADMIN_USAGE_THRESHOLD_DELETE':
+            output = uuidMetadata(value, ['thresholdId', 'facilityId']);
+            break;
+        case 'ADMIN_USAGE_THRESHOLD_UPDATE': {
+            output = uuidMetadata(value, ['thresholdId']);
+            if (Array.isArray(value.changedFields)) {
+                const changedFields = [...new Set(value.changedFields
+                    .filter((entry): entry is string => typeof entry === 'string' && THRESHOLD_CHANGED_FIELDS.has(entry)))]
+                    .sort();
+                if (changedFields.length > 0) output.changedFields = changedFields;
             }
-
-            output[key] = sanitized as Prisma.InputJsonObject;
-            continue;
+            break;
         }
-
-        const sanitizedValue = sanitizeNestedJsonValue(value);
-        if (sanitizedValue !== undefined) {
-            output[key] = sanitizedValue;
+        case 'ADMIN_USAGE_ALERT_ACKNOWLEDGE':
+            output = uuidMetadata(value, ['alertId', 'thresholdId']);
+            break;
+        case 'ADMIN_USAGE_ALERT_NOTIFY': {
+            output = uuidMetadata(value, ['alertId', 'thresholdId']);
+            if (value.targetMode === 'user' || value.targetMode === 'company') {
+                output.targetMode = value.targetMode;
+            }
+            break;
         }
+        default:
+            break;
     }
 
-    return output;
+    return Object.keys(output).length > 0 ? output as Prisma.InputJsonObject : undefined;
 }
 
-export const __adminAuditInternals = {
-    FORBIDDEN_KEY,
-    REDACTED_VALUE,
-    AUDIT_HASH_PREFIX,
-    AUDIT_ACTION_PATTERN,
-    hashAuditString,
-    sanitizeTopLevelJsonValue,
-    sanitizeNestedJsonValue,
-};
+function sanitizeActionResult(
+    action: AdminAuditAction,
+    value: unknown,
+): Prisma.InputJsonObject | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    if (action === 'ADMIN_USAGE_ALERT_NOTIFY') {
+        return typeof value.notificationCount === 'number'
+            && Number.isSafeInteger(value.notificationCount)
+            && value.notificationCount >= 0
+            && value.notificationCount <= 100_000
+            ? { notificationCount: value.notificationCount }
+            : undefined;
+    }
+    return value.status === 'committed' ? { status: 'committed' } : undefined;
+}
+
+function compactJsonObject(
+    input: Record<string, Prisma.InputJsonValue | undefined>,
+): Prisma.InputJsonObject {
+    const output: MutableJsonObject = {};
+    for (const [key, value] of Object.entries(input)) {
+        if (value === undefined) continue;
+        if (isPlainRecord(value) && Object.keys(value).length === 0) continue;
+        output[key] = value;
+    }
+    return output as Prisma.InputJsonObject;
+}

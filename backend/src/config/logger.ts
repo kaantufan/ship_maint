@@ -28,15 +28,23 @@ const { combine, timestamp, printf, colorize, json, errors } = winston.format;
  */
 const SENSITIVE_KEY_PATTERN =
     /(password|passwd|pwd|secret|token|jwt|apikey|api[-_]?key|authorization|cookie|csrf|otp|mfa|totp|refresh|access[-_]?token|session[-_]?id|credit[-_]?card|cvv|ssn)/i;
+const SENSITIVE_EXACT_KEYS = new Set([
+    'credential',
+    'credentials',
+    'passcode',
+    'pin',
+    'privatekey',
+    'recoverycode',
+]);
 const PII_KEY_PATTERN = /(email|phone|mobile|tel|address|ipaddress|ip[-_]?address)/i;
 // Catches plain emails inside any string field (including templated messages)
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const BEARER_REGEX = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
 const BASIC_AUTH_REGEX = /\b(Basic\s+)[A-Za-z0-9+/=]+/gi;
+const DIGEST_AUTH_REGEX = /\b(Digest\s+)(?:[A-Za-z][A-Za-z0-9_*-]*\s*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,\s]+)\s*,?\s*)+/gi;
 const JWT_REGEX = /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g;
 const PROVIDER_CREDENTIAL_REGEX = /\b(?:sk|rk|pk|appl|secret)[_-][A-Za-z0-9_-]{16,}\b/gi;
-const SENSITIVE_ASSIGNMENT_REGEX = /\b((?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|pwd|jwt|mfa|session[-_]?id)\s*(?:=|:)\s*)[^&,;\s]+/gi;
-const OPAQUE_CREDENTIAL_REGEX = /\b(?=[A-Za-z0-9+/_=-]{32,}\b)(?=[A-Za-z0-9+/_=-]*[A-Za-z])(?=[A-Za-z0-9+/_=-]*\d)[A-Za-z0-9+/_=-]+\b/g;
+const SENSITIVE_ASSIGNMENT_REGEX = /(["']?)((?:proxy[-_]?authorization|authorization|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|password|passwd|pwd|jwt|mfa|totp|otp|pin|passcode|session[-_]?id|set[-_]?cookie|cookie|credential))\1(\s*)(=|:)(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&,;\s}]+)/gi;
 const URL_CREDENTIAL_REGEX = /(\b[a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:)[^@\s/]+(@)/gi;
 const PRIVATE_KEY_BLOCK_REGEX = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g;
 
@@ -48,21 +56,49 @@ function maskEmail(email: string): string {
 }
 
 export function redactFreeForm(value: string): string {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+        try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            if (parsed !== null && typeof parsed === 'object') {
+                return JSON.stringify(redactValue('', parsed));
+            }
+        } catch {
+            // Malformed or embedded JSON continues through pattern redaction.
+        }
+    }
     return value
         .replace(PRIVATE_KEY_BLOCK_REGEX, '[redacted-private-key]')
         .replace(BEARER_REGEX, '$1[redacted]')
         .replace(BASIC_AUTH_REGEX, '$1[redacted]')
+        .replace(DIGEST_AUTH_REGEX, '$1[redacted]')
         .replace(JWT_REGEX, '[redacted-jwt]')
         .replace(PROVIDER_CREDENTIAL_REGEX, '[redacted-credential]')
-        .replace(SENSITIVE_ASSIGNMENT_REGEX, '$1[redacted]')
-        .replace(OPAQUE_CREDENTIAL_REGEX, '[redacted-opaque]')
+        .replace(
+            SENSITIVE_ASSIGNMENT_REGEX,
+            (_match, quote: string, key: string, whitespaceBefore: string, separator: string, whitespaceAfter: string, rawValue: string) => {
+                const unquotedValue = rawValue.replace(/^(["'])(.*)\1$/, '$2');
+                if (
+                    /authorization/i.test(key)
+                    && /^(?:Basic|Bearer|Digest)(?:\s+\[redacted\])?$/i.test(unquotedValue)
+                ) {
+                    return `${quote}${key}${quote}${whitespaceBefore}${separator}${whitespaceAfter}${rawValue}`;
+                }
+                const valueQuote = rawValue.startsWith('"') || rawValue.startsWith("'")
+                    ? rawValue[0]
+                    : '';
+                const replacement = valueQuote ? `${valueQuote}[redacted]${valueQuote}` : '[redacted]';
+                return `${quote}${key}${quote}${whitespaceBefore}${separator}${whitespaceAfter}${replacement}`;
+            },
+        )
         .replace(URL_CREDENTIAL_REGEX, '$1[redacted]$2')
         .replace(EMAIL_REGEX, email => maskEmail(email));
 }
 
-function redactValue(key: string, value: unknown): unknown {
+function redactValue(key: string, value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
     if (value == null) return value;
-    if (SENSITIVE_KEY_PATTERN.test(key)) return '[redacted]';
+    const normalizedKey = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (SENSITIVE_KEY_PATTERN.test(key) || SENSITIVE_EXACT_KEYS.has(normalizedKey)) return '[redacted]';
     if (PII_KEY_PATTERN.test(key)) {
         if (typeof value === 'string') {
             // For email-shaped values, keep first 2 chars + domain.
@@ -75,23 +111,46 @@ function redactValue(key: string, value: unknown): unknown {
     if (typeof value === 'string') {
         return redactFreeForm(value);
     }
-    if (Array.isArray(value)) return value.map((v, i) => redactValue(String(i), v));
-    if (typeof value === 'object') return redactObject(value as Record<string, unknown>);
+    if (value instanceof Date) return value.toISOString();
+    if (value instanceof Error) {
+        return {
+            name: redactFreeForm(value.name),
+            message: redactFreeForm(value.message),
+            ...(value.stack ? { stack: redactFreeForm(value.stack) } : {}),
+        };
+    }
+    if (Buffer.isBuffer(value)) return `[binary:${value.byteLength}]`;
+    if (ArrayBuffer.isView(value)) return `[binary:${value.byteLength}]`;
+    if (value instanceof ArrayBuffer) return `[binary:${value.byteLength}]`;
+    if (value instanceof Map || value instanceof Set) return `[${value.constructor.name.toLowerCase()}:${value.size}]`;
+    if (Array.isArray(value)) {
+        if (seen.has(value)) return '[circular]';
+        seen.add(value);
+        const output = value.map((v, i) => redactValue(String(i), v, seen));
+        seen.delete(value);
+        return output;
+    }
+    if (typeof value === 'object') return redactObject(value as Record<string, unknown>, seen);
     return value;
 }
 
-function redactObject(obj: Record<string, unknown>): Record<string, unknown> {
+function redactObject(obj: Record<string, unknown>, seen: WeakSet<object> = new WeakSet()): Record<string, unknown> | string {
+    if (seen.has(obj)) return '[circular]';
+    seen.add(obj);
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
-        out[k] = redactValue(k, v);
+        out[k] = redactValue(k, v, seen);
     }
+    seen.delete(obj);
     return out;
 }
 
-const redactSensitive = winston.format((info: Logform.TransformableInfo) => {
+export const securityRedactionFormat = winston.format((info: Logform.TransformableInfo) => {
     // The `message` field can be a string or an object — handle both.
     if (typeof info.message === 'string') {
         info.message = redactFreeForm(info.message);
+    } else {
+        info.message = redactValue('message', info.message);
     }
     // Walk meta — preserve well-known structural keys (level/timestamp/...).
     const reserved = new Set(['level', 'message', 'timestamp', 'service']);
@@ -105,7 +164,7 @@ const redactSensitive = winston.format((info: Logform.TransformableInfo) => {
 const devFormat = combine(
     timestamp({ format: 'HH:mm:ss' }),
     errors({ stack: true }),
-    redactSensitive,
+    securityRedactionFormat,
     colorize(),
     printf(({ level, message, timestamp, tenantId, userId, requestId, ...meta }) => {
         const ctx = [
@@ -122,7 +181,7 @@ const devFormat = combine(
 const prodFormat = combine(
     timestamp(),
     errors({ stack: true }),
-    redactSensitive,
+    securityRedactionFormat,
     json()
 );
 
