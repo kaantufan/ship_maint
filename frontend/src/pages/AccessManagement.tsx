@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import toast from 'react-hot-toast';
 import {
     Check,
@@ -16,11 +17,15 @@ import {
 import {
     tenantAccessAPI,
     type TenantAccessAction,
+    type TenantAccessMutationResponse,
     type TenantAccessUser,
     type TenantAssignableRole,
+    type TenantInvitationDeliveryStatus,
+    type TenantInvitationSummary,
 } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { isTenantAdmin, useAuthStore } from '../store/authStore';
+import { formatDateTime } from '../lib/format';
 
 const TENANT_ASSIGNABLE_ROLES: TenantAssignableRole[] = [
     'ADMIN',
@@ -49,18 +54,98 @@ interface ErrorEnvelope {
         status?: number;
         data?: {
             error?: { code?: string; message?: string } | string;
+            details?: { retryAt?: string };
         };
     };
 }
+
+type Translate = TFunction;
+
+interface InvitationPresentation {
+    labelKey: string;
+    label: string;
+    explanationKey: string;
+    explanation: string;
+}
+
+const INVITATION_PRESENTATIONS: Record<TenantInvitationDeliveryStatus, InvitationPresentation> = {
+    QUEUED: {
+        labelKey: 'accessManagement.invitation.status.queued',
+        label: 'Queued',
+        explanationKey: 'accessManagement.invitation.explanation.queued',
+        explanation: 'The invitation is queued for processing.',
+    },
+    SMTP_ACCEPTED: {
+        labelKey: 'accessManagement.invitation.status.smtpAccepted',
+        label: 'Accepted by sending mail server',
+        explanationKey: 'accessManagement.invitation.explanation.smtpAccepted',
+        explanation: 'The sending mail server accepted the message. Inbox or Spam/Junk placement is not confirmed.',
+    },
+    PROVIDER_DELIVERED: {
+        labelKey: 'accessManagement.invitation.status.providerDelivered',
+        label: 'Provider reported delivery',
+        explanationKey: 'accessManagement.invitation.explanation.providerDelivered',
+        explanation: 'The provider reported delivery to the recipient mail system. This does not prove inbox placement or that the message was read.',
+    },
+    DEFERRED: {
+        labelKey: 'accessManagement.invitation.status.deferred',
+        label: 'Delivery deferred',
+        explanationKey: 'accessManagement.invitation.explanation.deferred',
+        explanation: 'The provider temporarily deferred delivery and may retry it.',
+    },
+    BOUNCED: {
+        labelKey: 'accessManagement.invitation.status.bounced',
+        label: 'Bounced',
+        explanationKey: 'accessManagement.invitation.explanation.bounced',
+        explanation: 'The provider could not deliver the invitation to this address.',
+    },
+    DROPPED: {
+        labelKey: 'accessManagement.invitation.status.dropped',
+        label: 'Dropped',
+        explanationKey: 'accessManagement.invitation.explanation.dropped',
+        explanation: 'The provider stopped the delivery attempt before inbox delivery.',
+    },
+    COMPLAINED: {
+        labelKey: 'accessManagement.invitation.status.complained',
+        label: 'Recipient reported spam',
+        explanationKey: 'accessManagement.invitation.explanation.complained',
+        explanation: 'The provider reported a spam complaint. Sending again without the recipient consent can harm deliverability.',
+    },
+    CONFIRMED: {
+        labelKey: 'accessManagement.invitation.status.confirmed',
+        label: 'Confirmed',
+        explanationKey: 'accessManagement.invitation.explanation.confirmed',
+        explanation: 'The user confirmed their email address.',
+    },
+    EXPIRED: {
+        labelKey: 'accessManagement.invitation.status.expired',
+        label: 'Expired',
+        explanationKey: 'accessManagement.invitation.explanation.expired',
+        explanation: 'The confirmation link expired before it was used.',
+    },
+};
+
+const RECOVERY_STATUSES = new Set<TenantInvitationDeliveryStatus>([
+    'SMTP_ACCEPTED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED',
+]);
 
 export function isAccessConflict(error: unknown): boolean {
     const candidate = error as ErrorEnvelope;
     const code = typeof candidate.response?.data?.error === 'object'
         ? candidate.response.data.error?.code
         : undefined;
-    return candidate.response?.status === 409
-        || code === 'STALE_VERSION'
+    return code === 'STALE_VERSION'
         || code === 'AUTHORIZATION_CHANGED';
+}
+
+function errorCode(error: unknown): string | undefined {
+    const payload = (error as ErrorEnvelope).response?.data?.error;
+    return typeof payload === 'object' ? payload.code : undefined;
+}
+
+function retryAt(error: unknown): string | null {
+    const value = (error as ErrorEnvelope).response?.data?.details?.retryAt;
+    return typeof value === 'string' && Number.isFinite(new Date(value).getTime()) ? value : null;
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -79,6 +164,145 @@ function statusLabel(status: TenantAccessUser['status'], translate: (key: string
     return translate(`accessManagement.status.${status.toLowerCase()}`, status);
 }
 
+function invitationPresentation(invitation: TenantInvitationSummary): InvitationPresentation {
+    if (invitation.status === 'CONFIRMED' || invitation.status === 'EXPIRED') {
+        return INVITATION_PRESENTATIONS[invitation.status];
+    }
+    if (invitation.executionStatus === 'DEAD_LETTER') {
+        return {
+            labelKey: 'accessManagement.invitation.status.deadLetter',
+            label: 'Delivery needs attention',
+            explanationKey: 'accessManagement.invitation.explanation.deadLetter',
+            explanation: 'Delivery processing stopped after repeated attempts. Review the address and contact an administrator before retrying.',
+        };
+    }
+    const presentation = INVITATION_PRESENTATIONS[invitation.status];
+    return presentation ?? {
+        labelKey: 'accessManagement.invitation.status.unavailable',
+        label: 'Status unavailable',
+        explanationKey: 'accessManagement.invitation.explanation.unavailable',
+        explanation: 'No safe invitation delivery status is available.',
+    };
+}
+
+function invitationTone(invitation: TenantInvitationSummary): string {
+    if (!INVITATION_PRESENTATIONS[invitation.status]) return 'badge-neutral';
+    if (invitation.status === 'CONFIRMED') return 'badge-success';
+    if (invitation.status === 'DEFERRED' || invitation.status === 'EXPIRED') return 'badge-warning';
+    if (invitation.executionStatus === 'DEAD_LETTER'
+        || ['BOUNCED', 'DROPPED', 'COMPLAINED'].includes(invitation.status)) return 'badge-danger';
+    return 'badge-info';
+}
+
+function translatedInvitationLabel(invitation: TenantInvitationSummary, t: Translate): string {
+    const presentation = invitationPresentation(invitation);
+    return t(presentation.labelKey, { defaultValue: presentation.label });
+}
+
+function invitationQueuedMessage(response: TenantAccessMutationResponse, t: Translate): string {
+    const invitation = response?.data?.invitation;
+    if (!invitation) {
+        return t('accessManagement.invitation.queuedForProcessing', {
+            defaultValue: 'Invitation queued for processing. Inbox placement is not confirmed.',
+        });
+    }
+    return t('accessManagement.invitation.queuedWithStatus', {
+        defaultValue: 'Invitation request queued. Current status: {{status}}. Inbox placement is not confirmed.',
+        status: translatedInvitationLabel(invitation, t),
+    });
+}
+
+function InvitationDetails({
+    id,
+    invitation,
+    nowMs,
+    t,
+}: {
+    id: string;
+    invitation: TenantInvitationSummary;
+    nowMs: number;
+    t: Translate;
+}) {
+    const presentation = invitationPresentation(invitation);
+    const isDeadLetter = invitation.executionStatus === 'DEAD_LETTER'
+        && invitation.status !== 'CONFIRMED'
+        && invitation.status !== 'EXPIRED';
+    const shouldShowRecovery = isDeadLetter || RECOVERY_STATUSES.has(invitation.status);
+    const resendAtMs = invitation.resendAvailableAt ? new Date(invitation.resendAvailableAt).getTime() : Number.NaN;
+    const cooldownSeconds = Number.isFinite(resendAtMs) && resendAtMs > nowMs
+        ? Math.ceil((resendAtMs - nowMs) / 1000)
+        : 0;
+    const dates = [
+        ['accessManagement.invitation.lastAttempt', 'Last attempt', invitation.lastAttemptAt],
+        ['accessManagement.invitation.submittedAt', 'Submitted at', invitation.submittedAt],
+        [invitation.status === 'DEFERRED' && invitation.executionStatus === 'SENT'
+            ? 'accessManagement.invitation.providerRetry'
+            : 'accessManagement.invitation.nextRetry', invitation.status === 'DEFERRED' && invitation.executionStatus === 'SENT'
+            ? 'Provider retry reported'
+            : 'Next Neryth retry', invitation.nextRetryAt],
+        ['accessManagement.invitation.resendAvailable', 'Resend available', invitation.resendAvailableAt],
+    ] as const;
+
+    return (
+        <section id={id} className="mt-3 max-w-80 border-t border-n-border pt-3" aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}>
+            <p className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
+            <div className="mt-1 flex items-center gap-2" role="status" aria-live="polite">
+                <span className={`badge ${invitationTone(invitation)}`}>
+                    {t(presentation.labelKey, { defaultValue: presentation.label })}
+                </span>
+            </div>
+            <p className="mt-2 leading-relaxed text-n-muted">
+                {invitation.status === 'DEFERRED' && invitation.executionStatus === 'PENDING'
+                    ? t('accessManagement.invitation.explanation.deferredNeryth', {
+                        defaultValue: 'The delivery attempt was temporarily delayed. Neryth will retry automatically.',
+                    })
+                    : t(presentation.explanationKey, { defaultValue: presentation.explanation })}
+            </p>
+            {dates.some(([, , value]) => Boolean(value && Number.isFinite(new Date(value).getTime()))) && (
+                <dl className="mt-2 space-y-1">
+                    {dates.map(([key, fallback, value]) => value && Number.isFinite(new Date(value).getTime()) ? (
+                        <div key={key} className="flex flex-wrap justify-between gap-x-3">
+                            <dt>{t(key, { defaultValue: fallback })}</dt>
+                            <dd className="text-n-text"><time dateTime={value}>{formatDateTime(value)}</time></dd>
+                        </div>
+                    ) : null)}
+                </dl>
+            )}
+            {cooldownSeconds > 0 && (
+                <p className="mt-2 text-n-muted" aria-live="polite">
+                    {t('accessManagement.invitation.cooldownRemaining', {
+                        defaultValue: 'Resend available in {{seconds}} seconds.',
+                        seconds: cooldownSeconds,
+                    })}
+                </p>
+            )}
+            {shouldShowRecovery && (
+                <div className="mt-2 space-y-1 rounded-md border border-n-border bg-n-panel-alt/40 p-2 text-n-muted">
+                    {invitation.status === 'COMPLAINED' ? (
+                        <p>{t('accessManagement.invitation.complaintRecovery', {
+                            defaultValue: 'Contact the recipient through another channel. If they still want the invitation, ask them to mark it as Not spam, allowlist the sender, and provide consent before another attempt.',
+                        })}</p>
+                    ) : invitation.status === 'BOUNCED' || invitation.status === 'DROPPED' || isDeadLetter ? (
+                        <p>{t('accessManagement.invitation.addressRecovery', {
+                            defaultValue: 'Check the address, then ask the recipient or their mail administrator for help if needed.',
+                        })}</p>
+                    ) : invitation.status === 'DEFERRED' ? (
+                        <p>{t('accessManagement.invitation.deferRecovery', {
+                            defaultValue: 'Wait for the next retry before asking an administrator to resend.',
+                        })}</p>
+                    ) : null}
+                    <p>{t('accessManagement.invitation.spamGuidance', {
+                        defaultValue: 'If no message arrives, ask the recipient to check Spam or Junk and allowlist the sender.',
+                    })}</p>
+                    <p>{t('accessManagement.invitation.noGuarantee', {
+                        defaultValue: 'Resending does not guarantee inbox delivery.',
+                    })}</p>
+                </div>
+            )}
+        </section>
+    );
+}
+
 function AccessManagementContent() {
     const { t } = useTranslation();
     const translate = (key: string, fallback?: string) => t(key, { defaultValue: fallback });
@@ -89,6 +313,7 @@ function AccessManagementContent() {
         email: '',
         accessRole: 'TECHNICIAN',
     });
+    const [nowMs, setNowMs] = useState(() => Date.now());
 
     const usersQuery = useQuery({
         queryKey: queryKeys.tenantAccess.all(),
@@ -127,21 +352,59 @@ function AccessManagementContent() {
                     });
             }
         },
-        onSuccess: (_response, mutation) => {
+        onSuccess: (response, mutation) => {
             void refreshUsers();
             const message = mutation.kind === 'role'
                 ? t('accessManagement.roleUpdated', 'Access role updated')
                 : mutation.kind === 'state' || mutation.kind === 'approve' || mutation.kind === 'restore'
-                    ? t('accessManagement.stateUpdated', 'Account state updated')
+                    ? response?.message && response.data?.invitation
+                        ? invitationQueuedMessage(response, t)
+                        : t('accessManagement.stateUpdated', 'Account state updated')
                     : mutation.kind === 'reset'
-                        ? t('accessManagement.passwordReset', 'Password reset request sent')
-                        : t('accessManagement.confirmationSent', 'Confirmation email sent');
+                        ? t('accessManagement.passwordReset', 'Password reset requested')
+                        : invitationQueuedMessage(response, t);
             toast.success(message);
         },
-        onError: (error: unknown) => {
+        onError: (error: unknown, mutation) => {
+            if (mutation.kind === 'resend') {
+                const code = errorCode(error);
+                if (code === 'INVITATION_RESEND_COOLDOWN') {
+                    void refreshUsers();
+                    const availableAt = retryAt(error);
+                    toast.error(availableAt
+                        ? t('accessManagement.invitation.cooldownErrorWithDate', {
+                            defaultValue: 'Invitation cannot be queued yet. Try again after {{date}}.',
+                            date: formatDateTime(availableAt),
+                        })
+                        : t('accessManagement.invitation.cooldownError', {
+                            defaultValue: 'Invitation cannot be queued yet. Refresh the status and try again later.',
+                        }));
+                    return;
+                }
+                if (code === 'INVITATION_ALREADY_QUEUED') {
+                    void refreshUsers();
+                    toast.error(t('accessManagement.invitation.alreadyQueued', {
+                        defaultValue: 'An invitation is already queued for processing.',
+                    }));
+                    return;
+                }
+                if (code === 'INVITATION_COMPLAINT_RECONSENT_REQUIRED') {
+                    void refreshUsers();
+                    toast.error(t('accessManagement.invitation.complaintConsentRequired', {
+                        defaultValue: 'Do not resend yet. Contact the recipient through another channel and obtain consent first.',
+                    }));
+                    return;
+                }
+            }
             if (isAccessConflict(error)) {
                 void refreshUsers();
                 toast.error(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
+                return;
+            }
+            if (mutation.kind === 'resend') {
+                toast.error(t('accessManagement.invitation.queueFailed', {
+                    defaultValue: 'The invitation could not be queued. Refresh the status and try again.',
+                }));
                 return;
             }
             toast.error(getErrorMessage(error, t('accessManagement.mutationFailed', 'Access update failed')));
@@ -150,11 +413,11 @@ function AccessManagementContent() {
 
     const createMutation = useMutation({
         mutationFn: tenantAccessAPI.create,
-        onSuccess: () => {
+        onSuccess: (response) => {
             void refreshUsers();
             setCreateOpen(false);
             setDraft({ name: '', email: '', accessRole: 'TECHNICIAN' });
-            toast.success(t('accessManagement.created', 'Tenant user created'));
+            toast.success(invitationQueuedMessage(response, t));
         },
         onError: (error: unknown) => {
             if (isAccessConflict(error)) {
@@ -162,11 +425,36 @@ function AccessManagementContent() {
                 toast.error(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
                 return;
             }
-            toast.error(getErrorMessage(error, t('accessManagement.mutationFailed', 'Access update failed')));
+            toast.error(t('accessManagement.mutationFailed', 'Access update failed'));
         },
     });
 
     const users = useMemo(() => usersQuery.data?.data ?? [], [usersQuery.data]);
+    const nearestCooldown = useMemo(() => users.reduce<number | null>((nearest, user) => {
+        const value = user.invitation?.resendAvailableAt;
+        if (!value || user.invitation?.resendAllowed) return nearest;
+        const timestamp = new Date(value).getTime();
+        if (!Number.isFinite(timestamp)) return nearest;
+        return nearest === null || timestamp < nearest ? timestamp : nearest;
+    }, null), [users]);
+
+    useEffect(() => {
+        setNowMs(Date.now());
+        if (nearestCooldown === null || nearestCooldown <= Date.now()) return undefined;
+        const refreshTimeoutId = window.setTimeout(() => {
+            setNowMs(Date.now());
+            void queryClient.invalidateQueries({ queryKey: queryKeys.tenantAccess.all() });
+        }, Math.min(2_147_000_000, Math.max(0, nearestCooldown - Date.now()) + 25));
+        const intervalId = window.setInterval(() => {
+            const current = Date.now();
+            setNowMs(current);
+            if (current >= nearestCooldown) window.clearInterval(intervalId);
+        }, 1_000);
+        return () => {
+            window.clearInterval(intervalId);
+            window.clearTimeout(refreshTimeoutId);
+        };
+    }, [nearestCooldown, queryClient]);
     const isRowPending = (userId: string) => rowMutation.isPending && rowMutation.variables?.userId === userId;
     const allows = (user: TenantAccessUser, action: TenantAccessAction) => user.allowedActions.includes(action);
 
@@ -216,17 +504,28 @@ function AccessManagementContent() {
                 </div>
             </div>
 
+            <div className="rounded-card border border-n-border bg-n-panel-alt/40 p-4 text-sm text-n-muted">
+                <p>{t('accessManagement.invitation.truthGuidance', {
+                    defaultValue: 'Invitation status shows what Neryth and the mail provider have confirmed. Accepted or provider-reported delivery does not prove inbox placement or that the message was read.',
+                })}</p>
+                <p className="mt-1">{t('accessManagement.invitation.spamGuidance', {
+                    defaultValue: 'If no message arrives, ask the recipient to check Spam or Junk and allowlist the sender.',
+                })} {t('accessManagement.invitation.noGuarantee', {
+                    defaultValue: 'Resending does not guarantee inbox delivery.',
+                })}</p>
+            </div>
+
             {users.length === 0 ? (
                 <div className="card flex flex-col items-center gap-2 py-16 text-center">
                     <UserCircle className="h-10 w-10 text-n-muted" aria-hidden="true" />
                     <p className="font-medium text-n-text">{t('accessManagement.noUsers', 'No tenant users')}</p>
                 </div>
             ) : (
-                <div className="card overflow-hidden p-0">
-                    <div className="overflow-x-auto">
-                        <table className="min-w-[960px] w-full text-left">
+                <div className="card overflow-hidden p-0 md:overflow-x-auto">
+                    <div className="p-3 md:p-0">
+                        <table className="block w-full text-left md:table md:min-w-[960px]">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
-                            <thead className="border-b border-n-border bg-n-panel-alt/50 text-xs uppercase tracking-wide text-n-muted">
+                            <thead className="hidden border-b border-n-border bg-n-panel-alt/50 text-xs uppercase tracking-wide text-n-muted md:table-header-group">
                                 <tr>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.user', 'User')}</th>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.accessRole', 'Access role')}</th>
@@ -236,19 +535,20 @@ function AccessManagementContent() {
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.actions', 'Actions')}</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-n-border">
+                            <tbody className="block space-y-3 md:table-row-group md:divide-y md:divide-n-border md:space-y-0">
                                 {users.map((user) => {
                                     const pending = isRowPending(user.id);
                                     const roleOptions = user.assignableRoles.length > 0
                                         ? user.assignableRoles
                                         : [user.accessRole];
                                     return (
-                                        <tr key={user.id}>
-                                            <td className="px-4 py-4 align-top">
+                                        <tr key={user.id} className="block rounded-card border border-n-border p-4 md:table-row md:rounded-none md:border-0 md:p-0" aria-busy={pending}>
+                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
                                                 <p className="font-medium text-n-text">{user.name}</p>
                                                 <p className="mt-1 text-xs text-n-muted">{user.email}</p>
                                             </td>
-                                            <td className="px-4 py-4 align-top">
+                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.accessRole', 'Access role')}</p>
                                                 <label className="sr-only" htmlFor={`access-role-${user.id}`}>
                                                     {t('accessManagement.accessRole', 'Access role')} {user.name}
                                                 </label>
@@ -278,12 +578,14 @@ function AccessManagementContent() {
                                                     </p>
                                                 )}
                                             </td>
-                                            <td className="px-4 py-4 align-top">
+                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.operationalRank', 'Operational rank')}</p>
                                                 <span>{user.operationalRank?.name ?? t('accessManagement.noRank', 'No operational rank')}</span>
                                             </td>
-                                            <td className="px-4 py-4 align-top">
+                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.statusLabel', 'Status')}</p>
                                                 <div className="flex flex-wrap items-center gap-2">
-                                                    <span className={`badge ${user.isActive ? 'badge-success' : 'badge-muted'}`}>
+                                                    <span className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}>
                                                         {user.isActive
                                                             ? t('accessManagement.active', 'Active')
                                                             : t('accessManagement.inactive', 'Inactive')}
@@ -291,7 +593,8 @@ function AccessManagementContent() {
                                                     <span className="badge badge-info">{statusLabel(user.status, translate)}</span>
                                                 </div>
                                             </td>
-                                            <td className="px-4 py-4 align-top text-xs text-n-muted">
+                                            <td className="block py-2 align-top text-xs text-n-muted md:table-cell md:px-4 md:py-4">
+                                                <p className="mb-1 font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.security', 'Security')}</p>
                                                 <p>{user.emailVerified
                                                     ? t('accessManagement.emailVerified', 'Email verified')
                                                     : t('accessManagement.emailUnverified', 'Email not verified')}</p>
@@ -299,11 +602,23 @@ function AccessManagementContent() {
                                                     ? t('accessManagement.twoFactorOn', '2FA enabled')
                                                     : t('accessManagement.twoFactorOff', '2FA not enabled')}</p>
                                                 <p className="mt-1">{user.lastActiveAt
-                                                    ? new Date(user.lastActiveAt).toLocaleString()
+                                                    ? formatDateTime(user.lastActiveAt)
                                                     : t('accessManagement.neverActive', 'No recorded activity')}</p>
+                                                {user.invitation && (
+                                                    <InvitationDetails id={`invitation-${user.id}`} invitation={user.invitation} nowMs={nowMs} t={t} />
+                                                )}
+                                                {!user.emailVerified && !user.invitation && (
+                                                    <section id={`invitation-${user.id}`} className="mt-3 max-w-80 border-t border-n-border pt-3" aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}>
+                                                        <p className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
+                                                        <p className="mt-1 text-n-muted">{t('accessManagement.invitation.noStatus', {
+                                                            defaultValue: 'No invitation delivery status is available. This may be a legacy account; no delivery outcome is inferred.',
+                                                        })}</p>
+                                                    </section>
+                                                )}
                                             </td>
-                                            <td className="px-4 py-4 align-top">
-                                                <div className="flex min-w-56 flex-wrap gap-2">
+                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.actions', 'Actions')}</p>
+                                                <div className="flex flex-wrap gap-2 md:min-w-56">
                                                     {allows(user, 'ACTIVATE') || allows(user, 'DEACTIVATE') ? (
                                                         <button
                                                             type="button"
@@ -359,14 +674,34 @@ function AccessManagementContent() {
                                                             {t('accessManagement.resetPassword', 'Reset password')}
                                                         </button>
                                                     )}
-                                                    {allows(user, 'RESEND_CONFIRMATION') && (
+                                                    {allows(user, 'RESEND_CONFIRMATION')
+                                                        && user.invitation?.status !== 'COMPLAINED'
+                                                        && (user.invitation?.resendAllowed || (!user.invitation && !user.emailVerified)) && (
                                                         <button
                                                             type="button"
                                                             className="btn-secondary min-h-10 text-xs"
                                                             disabled={pending}
                                                             title={user.denialReasons.RESEND_CONFIRMATION}
                                                             aria-label={`${t('accessManagement.resendConfirmation', 'Resend confirmation')} ${user.name}`}
+                                                            aria-describedby={`invitation-${user.id}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'resend', userId: user.id, expectedVersion: user.version })}
+                                                        >
+                                                            <Mail className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                                                            {user.invitation
+                                                                ? t('accessManagement.resendConfirmation', 'Resend confirmation')
+                                                                : t('accessManagement.invitation.queueInvitation', { defaultValue: 'Queue invitation' })}
+                                                        </button>
+                                                    )}
+                                                    {allows(user, 'RESEND_CONFIRMATION')
+                                                        && user.invitation
+                                                        && user.invitation.status !== 'COMPLAINED'
+                                                        && !user.invitation.resendAllowed && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn-secondary min-h-10 text-xs"
+                                                            disabled
+                                                            aria-label={`${t('accessManagement.resendConfirmation', 'Resend confirmation')} ${user.name}`}
+                                                            aria-describedby={`invitation-${user.id}`}
                                                         >
                                                             <Mail className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                                                             {t('accessManagement.resendConfirmation', 'Resend confirmation')}

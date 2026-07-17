@@ -16,6 +16,34 @@ export interface TenantOperationalRank {
     name: string;
 }
 
+export type TenantInvitationDeliveryStatus =
+    | 'QUEUED'
+    | 'SMTP_ACCEPTED'
+    | 'PROVIDER_DELIVERED'
+    | 'DEFERRED'
+    | 'BOUNCED'
+    | 'DROPPED'
+    | 'COMPLAINED'
+    | 'CONFIRMED'
+    | 'EXPIRED';
+
+export type TenantInvitationExecutionStatus =
+    | 'PENDING'
+    | 'PROCESSING'
+    | 'SENT'
+    | 'FAILED'
+    | 'DEAD_LETTER';
+
+export interface TenantInvitationSummary {
+    status: TenantInvitationDeliveryStatus;
+    executionStatus: TenantInvitationExecutionStatus;
+    lastAttemptAt: string | null;
+    submittedAt: string | null;
+    nextRetryAt: string | null;
+    resendAvailableAt: string | null;
+    resendAllowed: boolean;
+}
+
 export interface TenantAccessUser {
     id: string;
     name: string;
@@ -31,6 +59,7 @@ export interface TenantAccessUser {
     allowedActions: TenantAccessAction[];
     assignableRoles: TenantAssignableRole[];
     denialReasons: Partial<Record<TenantAccessAction, string>>;
+    invitation: TenantInvitationSummary | null;
 }
 
 export interface TenantAccessListResponse {
@@ -55,35 +84,41 @@ export interface ChangeTenantAccessStateInput {
     expectedVersion: string;
 }
 
+export interface TenantAccessMutationResponse {
+    success: boolean;
+    message?: string;
+    data: TenantAccessUser;
+}
+
 export const tenantAccessAPI = {
     getAll: async (): Promise<TenantAccessListResponse> => {
         const { data } = await api.get('/tenant-access');
         return data;
     },
 
-    create: async (input: CreateTenantAccessInput) => {
+    create: async (input: CreateTenantAccessInput): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.post('/tenant-access', input);
         return data;
     },
 
-    changeRole: async (id: string, input: ChangeTenantAccessRoleInput) => {
+    changeRole: async (id: string, input: ChangeTenantAccessRoleInput): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.patch(`/tenant-access/${id}/role`, input);
         return data;
     },
 
-    changeState: async (id: string, input: ChangeTenantAccessStateInput) => {
+    changeState: async (id: string, input: ChangeTenantAccessStateInput): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.patch(`/tenant-access/${id}/state`, input);
         return data;
     },
 
-    resetPassword: async (id: string, expectedVersion: string) => {
+    resetPassword: async (id: string, expectedVersion: string): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.post(`/tenant-access/${id}/reset-password`, {
             expectedVersion,
         });
         return data;
     },
 
-    resendConfirmation: async (id: string, expectedVersion: string) => {
+    resendConfirmation: async (id: string, expectedVersion: string): Promise<TenantAccessMutationResponse> => {
         const { data } = await api.post(`/tenant-access/${id}/resend-confirmation`, {
             expectedVersion,
         });

@@ -770,7 +770,7 @@
     "operationalLink": "管理运营职责",
     "roleUpdated": "访问角色已更新",
     "stateUpdated": "账户状态已更新",
-    "passwordReset": "密码重置请求已发送",
+    "passwordReset": "已请求重置密码",
     "confirmationSent": "确认邮件已发送",
     "created": "租户用户已创建",
     "staleVersion": "此账户已发生变化。已加载最新数据。",
@@ -782,6 +782,15 @@
     "activate": "启用",
     "deactivate": "停用",
     "saving": "保存中",
+    "invitation": {
+      "title": "邀请邮件投递", "queuedForProcessing": "邀请已进入处理队列。无法确认其进入收件箱。", "queuedWithStatus": "邀请请求已进入队列。当前状态：{{status}}。无法确认其进入收件箱。",
+      "lastAttempt": "上次尝试", "submittedAt": "提交时间", "nextRetry": "下次重试", "providerRetry": "服务商报告的重试", "resendAvailable": "可重新发送时间", "cooldownRemaining": "{{seconds}} 秒后可重新发送。",
+      "complaintRecovery": "请通过其他渠道联系收件人。如仍希望收到邀请，请其标记为非垃圾邮件、允许发件人，并在再次尝试前明确同意。", "addressRecovery": "请检查地址，必要时请收件人或其邮件管理员协助。", "deferRecovery": "请等待下一次投递尝试，再请求管理员重新发送。",
+      "spamGuidance": "如果未收到邮件，请让收件人检查垃圾邮件文件夹并将发件人加入允许列表。", "noGuarantee": "重新发送不能保证邮件进入收件箱。",
+      "cooldownErrorWithDate": "邀请暂时无法进入队列。请在 {{date}} 后重试。", "cooldownError": "邀请暂时无法进入队列。请刷新状态并稍后重试。", "alreadyQueued": "已有邀请正在处理队列中。", "queueFailed": "邀请无法进入队列。请刷新状态并重试。", "complaintConsentRequired": "请勿立即重发。先通过其他渠道联系收件人并获得同意。", "truthGuidance": "状态仅显示 Neryth 和服务商确认的阶段。接受或投递报告不能证明邮件进入收件箱或已被阅读。", "noStatus": "暂无投递状态。这可能是旧账户；不会推断任何结果。", "queueInvitation": "将邀请加入队列",
+      "status": { "queued": "已排队", "smtpAccepted": "发件邮件服务器已接受", "providerDelivered": "服务商报告已投递", "deferred": "投递已延迟", "bounced": "已退信", "dropped": "已停止投递", "complained": "收件人报告为垃圾邮件", "confirmed": "已确认", "expired": "已过期", "deadLetter": "投递需要处理", "unavailable": "状态不可用" },
+      "explanation": { "queued": "邀请正在等待处理。", "smtpAccepted": "发件邮件服务器已接受该邮件，但无法确认其位于收件箱还是垃圾邮件文件夹。", "providerDelivered": "服务商报告已投递到收件人的邮件系统，但这不能证明邮件进入收件箱或已被阅读。", "deferred": "服务商暂时延迟了投递，之后可能重试。", "bounced": "服务商无法将邀请投递到此地址。", "dropped": "服务商在邮件进入收件箱前停止了投递尝试。", "complained": "服务商报告了垃圾邮件投诉。未经收件人同意重发可能损害邮件可投递性。", "confirmed": "用户已确认其电子邮件地址。", "expired": "确认链接在使用前已过期。", "deadLetter": "多次尝试后投递处理已停止。重试前请检查地址并联系管理员。", "deferredNeryth": "投递尝试暂时延迟。Neryth 将自动重试。", "unavailable": "没有可安全显示的邀请投递状态。" }
+    },
     "status": {
       "pending": "待处理",
       "approved": "已批准",

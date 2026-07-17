@@ -17,12 +17,17 @@ const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({ tenantAccessAPI: mockTenantAccessAPI }));
 vi.mock('react-hot-toast', () => ({ default: mockToast }));
+vi.mock('../lib/format', () => ({
+    formatDateTime: (value: string) => `formatted:${value}`,
+}));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities' }),
 }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, fallback?: string | { defaultValue?: string }) => ({
+        t: (key: string, fallback?: string | { defaultValue?: string; [key: string]: unknown }) => {
+            const options = typeof fallback === 'object' ? fallback : undefined;
+            const value = ({
             'accessManagement.title': 'Access Management',
             'accessManagement.subtitle': 'Manage tenant account access',
             'accessManagement.create': 'Create user',
@@ -39,9 +44,14 @@ vi.mock('react-i18next', () => ({
             'roles.TECHNICIAN': 'Technician',
             'roles.VIEWER': 'Viewer',
             'common.retry': 'Retry',
-        } as Record<string, string>)[key]
+            } as Record<string, string>)[key]
             ?? (typeof fallback === 'string' ? fallback : fallback?.defaultValue)
-            ?? key,
+            ?? key;
+            return Object.entries(options ?? {}).reduce(
+                (result, [name, replacement]) => result.split(`{{${name}}}`).join(String(replacement)),
+                value,
+            );
+        },
     }),
 }));
 
@@ -66,6 +76,15 @@ const accessUser = {
     allowedActions: ['CHANGE_ROLE', 'APPROVE', 'RESEND_CONFIRMATION'] as const,
     assignableRoles: ['TECHNICIAN', 'VIEWER'] as const,
     denialReasons: {},
+    invitation: {
+        status: 'QUEUED' as const,
+        executionStatus: 'PENDING' as const,
+        lastAttemptAt: null,
+        submittedAt: null,
+        nextRetryAt: '2026-07-18T10:05:00.000Z',
+        resendAvailableAt: null,
+        resendAllowed: true,
+    },
 };
 
 function makeUser(role: User['role']): User {
@@ -142,8 +161,8 @@ describe('Access Management', () => {
 
         expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument();
         expect(screen.getByText('ada@example.com')).toBeInTheDocument();
-        expect(screen.getByText('Access role')).toBeInTheDocument();
-        expect(screen.getByText('Operational rank')).toBeInTheDocument();
+        expect(screen.getAllByText('Access role').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Operational rank').length).toBeGreaterThan(0);
         expect(screen.getByText('Maintenance Lead')).toBeInTheDocument();
         expect(screen.getByRole('combobox', { name: /access role/i })).toHaveValue('TECHNICIAN');
         expect(screen.getByRole('option', { name: 'Viewer' })).toBeInTheDocument();
@@ -239,10 +258,225 @@ describe('Access Management', () => {
             email: 'grace@example.com',
             accessRole: 'TECHNICIAN',
         }));
+        expect(mockToast.success).toHaveBeenCalledWith('Invitation request queued. Current status: Queued. Inbox placement is not confirmed.');
+    });
+
+    it.each([
+        ['QUEUED', 'PENDING', 'Queued', 'queued for processing'],
+        ['SMTP_ACCEPTED', 'SENT', 'Accepted by sending mail server', 'Inbox or Spam/Junk placement is not confirmed'],
+        ['PROVIDER_DELIVERED', 'SENT', 'Provider reported delivery', 'does not prove inbox placement'],
+        ['DEFERRED', 'PENDING', 'Delivery deferred', 'temporarily delayed'],
+        ['BOUNCED', 'FAILED', 'Bounced', 'could not deliver'],
+        ['DROPPED', 'FAILED', 'Dropped', 'stopped the delivery attempt'],
+        ['COMPLAINED', 'FAILED', 'Recipient reported spam', 'reported a spam complaint'],
+        ['CONFIRMED', 'SENT', 'Confirmed', 'confirmed their email address'],
+        ['EXPIRED', 'SENT', 'Expired', 'confirmation link expired'],
+    ] as const)('renders truthful %s invitation state', async (status, executionStatus, label, explanation) => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: { ...accessUser.invitation, status, executionStatus, resendAllowed: false },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText(label)).toBeInTheDocument();
+        expect(screen.getAllByText(new RegExp(explanation, 'i')).length).toBeGreaterThan(0);
+    });
+
+    it('shows dead-letter recovery without leaking diagnostics', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    status: 'BOUNCED',
+                    executionStatus: 'DEAD_LETTER',
+                    resendAllowed: false,
+                    providerPayload: 'secret-provider-payload',
+                    rawHeaders: 'secret-raw-headers',
+                    token: 'secret-token',
+                    diagnostic: 'internal-smtp-diagnostic',
+                },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Delivery needs attention')).toBeInTheDocument();
+        expect(screen.getByText(/processing stopped after repeated attempts/i)).toBeInTheDocument();
+        expect(screen.getAllByText(/Spam or Junk/i).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(/Resending does not guarantee inbox delivery/i).length).toBeGreaterThan(0);
+        expect(screen.queryByText(/secret-provider-payload|secret-raw-headers|secret-token|internal-smtp-diagnostic/i)).not.toBeInTheDocument();
+    });
+
+    it('shows safe lifecycle timestamps and gates resend on both server signals', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    status: 'DEFERRED',
+                    executionStatus: 'PENDING',
+                    lastAttemptAt: '2026-07-18T09:00:00.000Z',
+                    submittedAt: '2026-07-18T09:00:01.000Z',
+                    nextRetryAt: '2026-07-18T09:05:00.000Z',
+                    resendAvailableAt: '2099-07-18T09:10:00.000Z',
+                    resendAllowed: false,
+                },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Last attempt')).toBeInTheDocument();
+        expect(screen.getByText('Submitted at')).toBeInTheDocument();
+        expect(screen.getByText('Next Neryth retry')).toBeInTheDocument();
+        expect(screen.getByText('Resend available')).toBeInTheDocument();
+        expect(screen.getByText(/Resend available in .* seconds/i)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeDisabled();
+    });
+
+    it('refetches server authority when the nearest cooldown boundary passes', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    resendAvailableAt: new Date(Date.now() + 40).toISOString(),
+                    resendAllowed: false,
+                },
+            }],
+        });
+        renderPage('ADMIN');
+
+        expect(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeDisabled();
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2), { timeout: 1_000 });
+        expect(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toBeDisabled();
+    });
+
+    it('does not render invitation controls for verified or legacy users without a summary', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{ ...accessUser, emailVerified: true, invitation: null }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Email verified')).toBeInTheDocument();
+        expect(screen.queryByText('Invitation delivery')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
+    });
+
+    it('renders an unverified legacy user without inventing delivery history', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [{ ...accessUser, invitation: null }] });
+        renderPage('ADMIN');
+
+        expect(await screen.findByText(/No invitation delivery status is available/i)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Resend confirmation Ada Lovelace' })).toHaveTextContent('Queue invitation');
+        expect(screen.queryByText('Failed')).not.toBeInTheDocument();
+    });
+
+    it('uses a neutral fallback for an unknown runtime status and preserves terminal truth over dead letter', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: {
+                    ...accessUser.invitation,
+                    status: 'FUTURE_PRIVATE_DIAGNOSTIC',
+                    executionStatus: 'SENT',
+                    resendAllowed: false,
+                },
+            }],
+        });
+        const unknown = renderPage('ADMIN');
+        expect(await screen.findByText('Status unavailable')).toBeInTheDocument();
+        expect(screen.queryByText('FUTURE_PRIVATE_DIAGNOSTIC')).not.toBeInTheDocument();
+        unknown.unmount();
+
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: { ...accessUser.invitation, status: 'CONFIRMED', executionStatus: 'DEAD_LETTER', resendAllowed: false },
+            }],
+        });
+        renderPage('ADMIN');
+        expect(await screen.findByText('Confirmed')).toBeInTheDocument();
+        expect(screen.queryByText('Delivery needs attention')).not.toBeInTheDocument();
+        expect(screen.queryByText(/processing stopped after repeated attempts/i)).not.toBeInTheDocument();
+    });
+
+    it('uses one responsive row presenter instead of an always-wide mobile table', async () => {
+        renderPage('ADMIN');
+        const table = await screen.findByRole('table');
+        expect(table).toHaveClass('block', 'md:table', 'md:min-w-[960px]');
+        expect(table).not.toHaveClass('min-w-[960px]');
+        expect(screen.getByText('Actions', { selector: 'p' })).toHaveClass('md:hidden');
+    });
+
+    it('reports resend as queued/current state without claiming inbox delivery', async () => {
+        mockTenantAccessAPI.resendConfirmation.mockResolvedValue({
+            data: { ...accessUser, invitation: { ...accessUser.invitation, status: 'SMTP_ACCEPTED', executionStatus: 'SENT' } },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+
+        await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(
+            'Invitation request queued. Current status: Accepted by sending mail server. Inbox placement is not confirmed.',
+        ));
+        expect(mockToast.success.mock.calls.flat().join(' ')).not.toMatch(/delivered to|sent to|inbox confirmed/i);
+    });
+
+    it.each([
+        ['INVITATION_RESEND_COOLDOWN', 'Invitation cannot be queued yet. Try again after'],
+        ['INVITATION_ALREADY_QUEUED', 'An invitation is already queued for processing.'],
+    ] as const)('handles %s without misclassifying it as stale data', async (code, message) => {
+        mockTenantAccessAPI.resendConfirmation.mockRejectedValue({
+            response: {
+                status: 409,
+                data: {
+                    error: { code, message: 'unsafe backend diagnostic' },
+                    details: { retryAt: '2099-07-18T09:10:00.000Z' },
+                },
+            },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+
+        await waitFor(() => expect(mockToast.error.mock.calls[mockToast.error.mock.calls.length - 1]?.[0]).toContain(message));
+        expect(mockToast.error.mock.calls.flat()).not.toContain('unsafe backend diagnostic');
+        expect(mockToast.error).not.toHaveBeenCalledWith('This account changed. The latest data has been loaded.');
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it('suppresses resend after a complaint and handles the re-consent policy error safely', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                invitation: { ...accessUser.invitation, status: 'COMPLAINED', executionStatus: 'FAILED', resendAllowed: true },
+            }],
+        });
+        const view = renderPage('ADMIN');
+        expect(await screen.findByText('Recipient reported spam')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
+        view.unmount();
+
+        mockTenantAccessAPI.resendConfirmation.mockRejectedValue({
+            response: { status: 409, data: { error: { code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED', message: 'unsafe diagnostic' } } },
+        });
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [accessUser] });
+        renderPage('ADMIN');
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Do not resend yet. Contact the recipient through another channel and obtain consent first.',
+        ));
+        expect(mockToast.error.mock.calls.flat()).not.toContain('unsafe diagnostic');
     });
 
     it('classifies stale-version and authorization-epoch conflicts without treating arbitrary errors as conflicts', () => {
-        expect(isAccessConflict({ response: { status: 409 } })).toBe(true);
+        expect(isAccessConflict({ response: { status: 409 } })).toBe(false);
         expect(isAccessConflict({ response: { data: { error: { code: 'STALE_VERSION' } } } })).toBe(true);
         expect(isAccessConflict({ response: { data: { error: { code: 'AUTHORIZATION_CHANGED' } } } })).toBe(true);
         expect(isAccessConflict({ response: { data: { error: 'stale' } } })).toBe(false);

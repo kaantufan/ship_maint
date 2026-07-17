@@ -770,7 +770,7 @@
     "operationalLink": "運用担当を管理",
     "roleUpdated": "アクセスロールを更新しました",
     "stateUpdated": "アカウント状態を更新しました",
-    "passwordReset": "パスワードリセット要求を送信しました",
+    "passwordReset": "パスワードのリセットを要求しました",
     "confirmationSent": "確認メールを送信しました",
     "created": "テナントユーザーを作成しました",
     "staleVersion": "このアカウントは変更されています。最新データを読み込みました。",
@@ -782,6 +782,15 @@
     "activate": "有効化",
     "deactivate": "無効化",
     "saving": "保存中",
+    "invitation": {
+      "title": "招待メールの配信", "queuedForProcessing": "招待を処理キューに追加しました。受信トレイへの到達は確認されていません。", "queuedWithStatus": "招待リクエストをキューに追加しました。現在の状態: {{status}}。受信トレイへの到達は確認されていません。",
+      "lastAttempt": "前回の試行", "submittedAt": "送信日時", "nextRetry": "次回の再試行", "providerRetry": "プロバイダーが報告した再試行", "resendAvailable": "再送可能日時", "cooldownRemaining": "{{seconds}}秒後に再送できます。",
+      "complaintRecovery": "別の手段で受信者に連絡してください。招待を希望する場合は、迷惑メールではないと指定し、送信者を許可して、再試行前に同意するよう依頼してください。", "addressRecovery": "アドレスを確認し、必要に応じて受信者またはメール管理者に支援を依頼してください。", "deferRecovery": "管理者に再送を依頼する前に、次回の配信試行を待ってください。",
+      "spamGuidance": "メールが届かない場合は、受信者に迷惑メールフォルダーの確認と送信者の許可を依頼してください。", "noGuarantee": "再送しても受信トレイへの配信は保証されません。",
+      "cooldownErrorWithDate": "招待はまだキューに追加できません。{{date}}以降に再試行してください。", "cooldownError": "招待はまだキューに追加できません。状態を更新して後でもう一度お試しください。", "alreadyQueued": "招待はすでに処理キューにあります。", "queueFailed": "招待をキューに追加できませんでした。状態を更新して再試行してください。", "complaintConsentRequired": "まだ再送しないでください。別の手段で受信者に連絡し、先に同意を得てください。", "truthGuidance": "状態はNerythとプロバイダーが確認した範囲を示します。受付や配信報告は受信トレイへの到達や閲覧を証明しません。", "noStatus": "配信状態はありません。旧アカウントの可能性があり、結果は推測されません。", "queueInvitation": "招待をキューに追加",
+      "status": { "queued": "キュー待ち", "smtpAccepted": "送信メールサーバーが受付", "providerDelivered": "プロバイダーが配信を報告", "deferred": "配信保留", "bounced": "バウンス", "dropped": "配信中止", "complained": "受信者が迷惑メールとして報告", "confirmed": "確認済み", "expired": "期限切れ", "deadLetter": "配信の確認が必要", "unavailable": "状態を利用できません" },
+      "explanation": { "queued": "招待は処理キューにあります。", "smtpAccepted": "送信メールサーバーがメッセージを受け付けました。受信トレイまたは迷惑メールへの振り分けは確認されていません。", "providerDelivered": "プロバイダーが受信者のメールシステムへの配信を報告しました。受信トレイへの到達や閲覧を証明するものではありません。", "deferred": "プロバイダーが一時的に配信を保留しており、再試行する場合があります。", "bounced": "プロバイダーはこのアドレスに招待を配信できませんでした。", "dropped": "プロバイダーは受信トレイに届く前に配信試行を中止しました。", "complained": "プロバイダーが迷惑メールの苦情を報告しました。受信者の同意なく再送すると配信到達性を損なう可能性があります。", "confirmed": "ユーザーがメールアドレスを確認しました。", "expired": "確認リンクは使用前に期限切れになりました。", "deadLetter": "繰り返し試行した後に配信処理が停止しました。再試行前にアドレスを確認し、管理者に連絡してください。", "deferredNeryth": "配信試行が一時的に遅延しました。Nerythが自動で再試行します。", "unavailable": "安全に表示できる招待配信状態はありません。" }
+    },
     "status": {
       "pending": "保留中",
       "approved": "承認済み",

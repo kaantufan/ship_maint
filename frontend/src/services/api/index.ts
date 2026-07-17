@@ -21,8 +21,12 @@ export type {
     ChangeTenantAccessStateInput,
     CreateTenantAccessInput,
     TenantAccessAction,
+    TenantAccessMutationResponse,
     TenantAccessUser,
     TenantAssignableRole,
+    TenantInvitationDeliveryStatus,
+    TenantInvitationExecutionStatus,
+    TenantInvitationSummary,
 } from './tenantAccess';
 export { dashboardAPI, fleetAPI } from './dashboard';
 export { notificationsAPI } from './notifications';
