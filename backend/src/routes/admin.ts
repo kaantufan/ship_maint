@@ -94,11 +94,16 @@ function exactBodyKeys(allowedKeys: readonly string[], requireNonEmpty = false) 
     });
 }
 
-function hasBoundedUtf8(value: unknown, min: number, max: number): value is string {
+function hasBoundedUtf8(
+    value: unknown,
+    minCharacters: number,
+    maxCharacters: number,
+    maxBytes: number,
+): value is string {
     return typeof value === 'string'
-        && value.length >= min
-        && value.length <= max
-        && Buffer.byteLength(value, 'utf8') <= max * 4;
+        && value.length >= minCharacters
+        && value.length <= maxCharacters
+        && Buffer.byteLength(value, 'utf8') <= maxBytes;
 }
 
 function lifecycleContext(req: Request) {
@@ -376,13 +381,13 @@ const UPDATE_TENANT_KEYS = [
 // Create new tenant (Company provisioning)
 router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     exactBodyKeys(CREATE_TENANT_KEYS),
-    body('name').custom((value) => hasBoundedUtf8(value, 2, 200)).trim(),
+    body('name').isString().bail().trim().custom((value) => hasBoundedUtf8(value, 2, 200, 512)),
     body('subdomain').optional().isString().bail().trim().toLowerCase().custom((value) => (
         value.length >= 2 && value.length <= 50 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value)
     )),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('adminEmail').optional().isString().bail().trim().toLowerCase().isLength({ max: 254 }).isEmail(),
-    body('adminName').optional().custom((value) => hasBoundedUtf8(value, 2, 200)).trim(),
+    body('adminName').optional().isString().bail().trim().custom((value) => hasBoundedUtf8(value, 2, 200, 512)),
     body('adminPassword').optional().isString().bail().custom((value) => (
         Buffer.byteLength(value, 'utf8') <= 256
         && value.length >= 12
@@ -489,7 +494,7 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
 router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
     exactBodyKeys(UPDATE_TENANT_KEYS, true),
-    body('name').optional().custom((value) => hasBoundedUtf8(value, 2, 200)).trim(),
+    body('name').optional().isString().bail().trim().custom((value) => hasBoundedUtf8(value, 2, 200, 512)),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('maxUsers').optional().custom((value) => Number.isSafeInteger(value) && value >= 1 && value <= 100000),
     body('maxFacilities').optional().custom((value) => Number.isSafeInteger(value) && value >= 1 && value <= 10000),
@@ -564,7 +569,7 @@ router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFre
 router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
     exactBodyKeys(['reason']),
-    body('reason').optional().custom((value) => hasBoundedUtf8(value, 1, 1000)).trim(),
+    body('reason').optional().isString().bail().trim().custom((value) => hasBoundedUtf8(value, 1, 1000, 2048)),
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;

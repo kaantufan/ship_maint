@@ -466,6 +466,44 @@ describe('Admin Routes', () => {
         });
 
         it.each([
+            ['create whitespace-only name', 'post', '/tenants', {}, { name: '   ' }],
+            ['create post-trim short name', 'post', '/tenants', {}, { name: ' x ' }],
+            ['create multibyte name over byte cap', 'post', '/tenants', {}, { name: '😀'.repeat(129) }],
+            ['create whitespace-only admin name', 'post', '/tenants', {}, {
+                name: 'Valid Tenant',
+                adminEmail: 'admin@example.test',
+                adminName: '   ',
+                adminPassword: 'SecureAdmin123',
+            }],
+            ['create multibyte admin name over byte cap', 'post', '/tenants', {}, {
+                name: 'Valid Tenant',
+                adminEmail: 'admin@example.test',
+                adminName: '😀'.repeat(129),
+                adminPassword: 'SecureAdmin123',
+            }],
+            ['patch whitespace-only name', 'patch', '/tenants/:id', { id: VALID_TENANT_ID }, { name: '   ' }],
+            ['patch post-trim short name', 'patch', '/tenants/:id', { id: VALID_TENANT_ID }, { name: ' x ' }],
+            ['patch multibyte name over byte cap', 'patch', '/tenants/:id', { id: VALID_TENANT_ID }, { name: '😀'.repeat(129) }],
+            ['suspend whitespace-only reason', 'post', '/tenants/:id/suspend', { id: VALID_TENANT_ID }, { reason: '   ' }],
+            ['suspend multibyte reason over byte cap', 'post', '/tenants/:id/suspend', { id: VALID_TENANT_ID }, { reason: '😀'.repeat(513) }],
+        ] as const)('rejects normalized input boundary: %s', async (_name, method, path, params, requestBody) => {
+            vi.clearAllMocks();
+            const req = buildAdminReq({ method: method.toUpperCase(), params, body: requestBody });
+            const res = createMockRes();
+
+            await runExpressRoute(method, path, req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'VALIDATION_ERROR',
+                message: 'Request validation failed',
+            });
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([
             ['invalid tenant id on verify', 'post', '/tenants/:id/domains/:domainId/verify', { id: 'bad', domainId: VALID_DOMAIN_ID }],
             ['invalid domain id on verify', 'post', '/tenants/:id/domains/:domainId/verify', { id: VALID_TENANT_ID, domainId: 'bad' }],
             ['invalid tenant id on delete', 'delete', '/tenants/:id/domains/:domainId', { id: 'bad', domainId: VALID_DOMAIN_ID }],
