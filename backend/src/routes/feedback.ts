@@ -43,7 +43,12 @@ router.post('/',
                     user: { select: { id: true, name: true, email: true } }}});
 
             // Notify admin via email (non-blocking)
-            notifyAdminOfFeedback(req.user!.companyId, feedback, req.user!.name).catch((err) => logger.warn('Admin feedback notification failed', { error: err?.message }));
+            notifyAdminOfFeedback(req.user!.companyId, feedback, req.user!.name).catch((error) => {
+                logger.warn('Admin feedback notification failed', {
+                    feedbackId: feedback.id,
+                    errorType: error instanceof Error ? error.name : typeof error,
+                });
+            });
 
             logger.info('Feedback created', { feedbackId: feedback.id, type, userId: req.user!.id });
 
@@ -267,7 +272,11 @@ async function notifyAdminOfFeedback(companyId: string, feedback: any, userName:
                 `});
         }
     } catch (error) {
-        logger.error('Failed to notify admin of feedback', { error });
+        logger.error('Failed to submit admin feedback notification', {
+            companyId,
+            feedbackId: feedback.id,
+            errorType: error instanceof Error ? error.name : typeof error,
+        });
     }
 }
 

@@ -18,7 +18,12 @@ const {
     mockBossWork,
     mockFetch,
 } = vi.hoisted(() => {
-    const mockSendMail = vi.fn().mockResolvedValue(true);
+    const mockSendMail = vi.fn().mockResolvedValue({
+        state: 'accepted',
+        acceptedRecipientCount: 1,
+        rejectedRecipientCount: 0,
+        attemptCount: 1,
+    });
     const mockExistsSync = vi.fn().mockReturnValue(true);
     const mockMkdirSync = vi.fn();
     const mockWriteFileSync = vi.fn();
@@ -175,7 +180,12 @@ import {
 describe('emailService', () => {
     beforeEach(() => {
         mockSendMail.mockReset();
-        mockSendMail.mockResolvedValue(true);
+        mockSendMail.mockResolvedValue({
+            state: 'accepted',
+            acceptedRecipientCount: 1,
+            rejectedRecipientCount: 0,
+            attemptCount: 1,
+        });
     });
 
     // ── sendVerificationEmail ───────────────────────────────────
@@ -184,7 +194,7 @@ describe('emailService', () => {
         it('sends an email with the correct subject', async () => {
             const result = await sendVerificationEmail('user@test.com', 'abc123', 'John');
 
-            expect(result).toBe(true);
+            expect(result).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1 });
             expect(mockSendMail).toHaveBeenCalledTimes(1);
             expect(mockSendMail).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -218,11 +228,17 @@ describe('emailService', () => {
             expect(callArgs.text).toContain('verify');
         });
 
-        it('returns false when sendMail fails', async () => {
-            mockSendMail.mockResolvedValue(false);
+        it('propagates a typed submission failure', async () => {
+            mockSendMail.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_REJECTED'), {
+                name: 'EmailSubmissionError',
+                code: 'EMAIL_SUBMISSION_REJECTED',
+                retryable: false,
+            }));
 
-            const result = await sendVerificationEmail('user@test.com', 'tok', 'John');
-            expect(result).toBe(false);
+            await expect(sendVerificationEmail('user@test.com', 'tok', 'John')).rejects.toMatchObject({
+                name: 'EmailSubmissionError',
+                code: 'EMAIL_SUBMISSION_REJECTED',
+            });
         });
     });
 
@@ -232,7 +248,7 @@ describe('emailService', () => {
         it('sends credentials with correct subject', async () => {
             const result = await sendPasswordEmail('user@test.com', 'jdoe', 'P@ss123', 'Jane');
 
-            expect(result).toBe(true);
+            expect(result).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1 });
             expect(mockSendMail).toHaveBeenCalledWith(
                 expect.objectContaining({
                     to: 'user@test.com',
@@ -276,7 +292,7 @@ describe('emailService', () => {
                 'Alice'
             );
 
-            expect(result).toBe(true);
+            expect(result).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1 });
             expect(mockSendMail).toHaveBeenCalledWith(
                 expect.objectContaining({
                     to: 'user@test.com',
@@ -343,7 +359,7 @@ describe('emailService', () => {
                 'Eve'
             );
 
-            expect(result).toBe(true);
+            expect(result).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1 });
             expect(mockSendMail).toHaveBeenCalledWith(
                 expect.objectContaining({
                     subject: expect.stringContaining('Confirm Device Removal'),
@@ -385,7 +401,7 @@ describe('emailService', () => {
         it('sends reset email with correct subject', async () => {
             const result = await sendPasswordResetEmail('user@test.com', 'reset-tok', 'Grace');
 
-            expect(result).toBe(true);
+            expect(result).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1 });
             expect(mockSendMail).toHaveBeenCalledWith(
                 expect.objectContaining({
                     subject: expect.stringContaining('Password Reset'),

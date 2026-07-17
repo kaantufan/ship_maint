@@ -52,6 +52,22 @@ function backoff(attempt: number): Date {
   return new Date(Date.now() + seconds * 1000);
 }
 
+function emailSubmissionFailure(error: unknown): { code: string; retryable: boolean } | undefined {
+  if (
+    !error
+    || typeof error !== 'object'
+    || (error as { name?: unknown }).name !== 'EmailSubmissionError'
+    || typeof (error as { code?: unknown }).code !== 'string'
+    || typeof (error as { retryable?: unknown }).retryable !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return {
+    code: (error as { code: string }).code.slice(0, 2000),
+    retryable: (error as { retryable: boolean }).retryable,
+  };
+}
+
 async function claimRows(
   db: TenantPrismaClient,
   companyId: string,
@@ -177,7 +193,14 @@ async function markSent(db: TenantPrismaClient, row: ClaimedOutboxRow): Promise<
 }
 
 async function markFailure(db: TenantPrismaClient, row: ClaimedOutboxRow, error: unknown): Promise<void> {
-  const message = String(error instanceof Error ? error.message : error).slice(0, 2000);
+  const message = error
+    && typeof error === 'object'
+    && (error as { name?: unknown }).name === 'EmailSubmissionError'
+    && typeof (error as { code?: unknown }).code === 'string'
+    ? (error as { code: string }).code.slice(0, 2000)
+    : error instanceof Error && /^[A-Z0-9_:.-]+$/.test(error.message)
+      ? error.message.slice(0, 2000)
+      : 'NOTIFICATION_OUTBOX_INTERNAL_FAILURE';
   const dead = row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS;
   const data: any = {
       status: dead ? NotificationOutboxStatus.DEAD_LETTER : NotificationOutboxStatus.PENDING,
@@ -232,7 +255,10 @@ async function deliverInApp(db: TenantPrismaClient, row: ClaimedOutboxRow, notif
   try {
     sendSSEToUser(row.recipientId, { type: 'notification', data: { id: notification.id, title: row.title, message: row.message, notificationType: row.eventType, actionUrl: row.actionUrl, createdAt: notification.createdAt } });
   } catch (error) {
-    logger.debug('Notification SSE delivery skipped', { outboxId: row.id, error });
+    logger.debug('Notification SSE delivery skipped', {
+      outboxId: row.id,
+      errorType: error instanceof Error ? error.name : typeof error,
+    });
   }
 }
 
@@ -245,8 +271,10 @@ async function deliverEmail(row: ClaimedOutboxRow, policyType: string): Promise<
     eventType: policyType,
     payload: row.payload,
   });
-  const sent = await sendMail({ to: row.recipientEmailSnapshot, subject: rendered.subject, html: rendered.html, text: rendered.text });
-  if (!sent) throw new Error('NOTIFICATION_EMAIL_PROVIDER_FAILED');
+  await sendMail(
+    { to: row.recipientEmailSnapshot, subject: rendered.subject, html: rendered.html, text: rendered.text },
+    { maxAttempts: 1 },
+  );
 }
 
 export async function processNotificationOutboxRow(
@@ -276,6 +304,11 @@ export async function processNotificationOutboxRow(
     await markSent(db, row);
     return 'sent';
   } catch (error) {
+    const submissionFailure = emailSubmissionFailure(error);
+    if (submissionFailure && !submissionFailure.retryable) {
+      await markDead(db, row, submissionFailure.code);
+      return 'dead';
+    }
     await markFailure(db, row, error);
     return row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS ? 'dead' : 'retry';
   }

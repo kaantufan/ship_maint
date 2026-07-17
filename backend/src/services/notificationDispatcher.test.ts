@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-    sendMail: vi.fn().mockResolvedValue(true),
+    sendMail: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
     renderEmailTemplate: vi.fn().mockReturnValue({ subject: 'Procurement event', html: '<p>event</p>', text: 'event' }),
     getTenantPrisma: vi.fn(),
     sendSSEToUser: vi.fn(),
@@ -41,7 +41,7 @@ describe('procurement notification dispatcher integration', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.getTenantPrisma.mockReturnValue(makeDb());
-        mocks.sendMail.mockResolvedValue(true);
+        mocks.sendMail.mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 });
         mocks.renderEmailTemplate.mockReturnValue({ subject: 'Procurement event', html: '<p>event</p>', text: 'event' });
     });
 

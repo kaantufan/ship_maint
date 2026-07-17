@@ -124,7 +124,6 @@ export interface EmailJobData {
     templateName: string;
     templateData: Record<string, any>;
     subject?: string;
-    from?: string;
     priority?: 'high' | 'normal' | 'low';
     attachments?: Array<{
         filename: string;

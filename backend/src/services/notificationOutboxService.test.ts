@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
 
 const { sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock } = vi.hoisted(() => ({
-  sendMailMock: vi.fn().mockResolvedValue(true),
+  sendMailMock: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
   sseMock: vi.fn(),
   companyFindManyMock: vi.fn().mockResolvedValue([]),
   getTenantPrismaMock: vi.fn(),
@@ -47,7 +47,7 @@ function db(overrides: Record<string, any> = {}) {
 
 describe('notification outbox processor', () => {
   beforeEach(() => {
-    sendMailMock.mockReset().mockResolvedValue(true);
+    sendMailMock.mockReset().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 });
     sseMock.mockReset();
     companyFindManyMock.mockReset().mockResolvedValue([]);
     getTenantPrismaMock.mockReset();
@@ -74,13 +74,34 @@ describe('notification outbox processor', () => {
   });
 
   it('retries provider failure with bounded backoff and dead-letters at the limit', async () => {
-    sendMailMock.mockResolvedValue(false);
+    sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_EXHAUSTED'), {
+      name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_EXHAUSTED', retryable: true,
+    }));
     const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
     const result = await processNotificationOutboxRow(tenant, row({ channel: NotificationOutboxChannel.EMAIL, attemptCount: NOTIFICATION_OUTBOX_MAX_ATTEMPTS }));
     expect(result).toBe('dead');
     const update = tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0];
     expect(update.data.status).toBe(NotificationOutboxStatus.DEAD_LETTER);
-    expect(update.data.lastError).toContain('NOTIFICATION_EMAIL_PROVIDER_FAILED');
+    expect(update.data.lastError).toContain('EMAIL_SUBMISSION_EXHAUSTED');
+  });
+
+  it('dead-letters a permanent email submission failure without scheduling another attempt', async () => {
+    sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_REJECTED'), {
+      name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_REJECTED', retryable: false,
+    }));
+    const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+    const result = await processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL, attemptCount: 1 }),
+    );
+
+    expect(result).toBe('dead');
+    const update = tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0];
+    expect(update.data).toMatchObject({
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      lastError: 'EMAIL_SUBMISSION_REJECTED',
+    });
   });
 
   it('does not process a row after losing its lease', async () => {
@@ -114,7 +135,10 @@ describe('notification outbox processor', () => {
 
     const email = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
     expect(await processNotificationOutboxRow(email, row({ channel: NotificationOutboxChannel.EMAIL }))).toBe('sent');
-    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'requester@example.test' }));
+    expect(sendMailMock).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'requester@example.test' }),
+      { maxAttempts: 1 },
+    );
 
     sseMock.mockImplementationOnce(() => { throw new Error('client disconnected'); });
     const inApp = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
@@ -131,10 +155,12 @@ describe('notification outbox processor', () => {
     expect(await processNotificationOutboxRow(missingEmail, row({ channel: NotificationOutboxChannel.EMAIL, recipientEmailSnapshot: null }))).toBe('retry');
     expect(missingEmail.notificationOutbox.updateMany.mock.calls.some((call: any[]) => String(call[0]?.data?.lastError).includes('NOTIFICATION_EMAIL_MISSING'))).toBe(true);
 
-    sendMailMock.mockResolvedValue(false);
+    sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_EXHAUSTED'), {
+      name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_EXHAUSTED', retryable: true,
+    }));
     const provider = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
     expect(await processNotificationOutboxRow(provider, row({ channel: NotificationOutboxChannel.EMAIL, attemptCount: 2 }))).toBe('retry');
-    expect(provider.notificationOutbox.updateMany.mock.calls.some((call: any[]) => String(call[0]?.data?.lastError).includes('NOTIFICATION_EMAIL_PROVIDER_FAILED'))).toBe(true);
+    expect(provider.notificationOutbox.updateMany.mock.calls.some((call: any[]) => String(call[0]?.data?.lastError).includes('EMAIL_SUBMISSION_EXHAUSTED'))).toBe(true);
   });
 
   it('supports fallback row claiming, lease renewal, drain orchestration, and replay', async () => {
