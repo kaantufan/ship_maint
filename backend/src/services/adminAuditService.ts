@@ -73,6 +73,18 @@ const THRESHOLD_CHANGED_FIELDS = new Set([
     'window',
 ]);
 const SUPPORT_CHANGED_FIELDS = new Set(['assignedAdminId', 'status']);
+const TENANT_CHANGED_FIELDS = new Set([
+    'billingEmail',
+    'logoUrl',
+    'maxFacilities',
+    'maxUsers',
+    'name',
+    'plan',
+    'subscriptionEndDate',
+    'subscriptionStartDate',
+    'trialEndsAt',
+]);
+const TENANT_PLANS = new Set(['basic', 'pro', 'enterprise']);
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {
@@ -299,6 +311,36 @@ function sanitizeActionMetadata(
             }
             break;
         }
+        case 'TENANT_CREATE': {
+            const plan = optionalReviewedValue(value.plan, TENANT_PLANS);
+            if (plan) output.plan = plan;
+            if (typeof value.tenantAdminCreated === 'boolean') {
+                output.tenantAdminCreated = value.tenantAdminCreated;
+            }
+            break;
+        }
+        case 'TENANT_UPDATE':
+            if (Array.isArray(value.changedFields)) {
+                const changedFields = [...new Set(value.changedFields
+                    .filter((entry): entry is string => typeof entry === 'string' && TENANT_CHANGED_FIELDS.has(entry)))]
+                    .sort();
+                if (changedFields.length > 0) output.changedFields = changedFields;
+            }
+            break;
+        case 'TENANT_SUSPEND':
+        case 'TENANT_ACTIVATE':
+            if (
+                typeof value.affectedUserCount === 'number'
+                && Number.isSafeInteger(value.affectedUserCount)
+                && value.affectedUserCount >= 0
+                && value.affectedUserCount <= 100_000
+            ) {
+                output.affectedUserCount = value.affectedUserCount;
+            }
+            if (action === 'TENANT_SUSPEND' && typeof value.reasonProvided === 'boolean') {
+                output.reasonProvided = value.reasonProvided;
+            }
+            break;
         default:
             break;
     }

@@ -1,0 +1,76 @@
+import { AdminAuthLevel, AdminRole } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { lockAndRevalidateAdminMutationActor } from './adminMutationAuthorizationService';
+
+const IDS = {
+    actor: '00000000-0000-4000-8000-000000000101',
+    session: '00000000-0000-4000-8000-000000000102',
+};
+
+function harness(overrides: { actor?: Record<string, unknown> | null; session?: Record<string, unknown> | null } = {}) {
+    const actor = overrides.actor === null ? null : {
+        id: IDS.actor,
+        role: AdminRole.SUPER_ADMIN,
+        isActive: true,
+        securityVersion: 7,
+        ...overrides.actor,
+    };
+    const session = overrides.session === null ? null : {
+        authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+        stepUpAt: new Date(),
+        idleExpiresAt: new Date(Date.now() + 60_000),
+        absoluteExpiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+        ...overrides.session,
+    };
+    return {
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        adminUser: { findUnique: vi.fn().mockResolvedValue(actor) },
+        adminSession: { findFirst: vi.fn().mockResolvedValue(session) },
+    };
+}
+
+describe('lockAndRevalidateAdminMutationActor', () => {
+    it.each([AdminRole.SUPER_ADMIN, AdminRole.PLATFORM_ADMIN])('accepts an active %s with exact fresh passkey session', async (role) => {
+        const tx = harness({ actor: { role } });
+        await expect(lockAndRevalidateAdminMutationActor(tx, {
+            actorId: IDS.actor,
+            sessionId: IDS.session,
+            securityVersion: 7,
+        }, 'tenant.manage')).resolves.toMatchObject({ id: IDS.actor, role, authLevel: 'PASSWORD_WEBAUTHN' });
+        expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+        expect(tx.adminUser.findUnique.mock.invocationCallOrder[0])
+            .toBeLessThan(tx.adminSession.findFirst.mock.invocationCallOrder[0]);
+    });
+
+    it.each([
+        ['missing actor', { actor: null }],
+        ['inactive actor', { actor: { isActive: false } }],
+        ['support actor', { actor: { role: AdminRole.PLATFORM_SUPPORT } }],
+        ['stale actor version', { actor: { securityVersion: 8 } }],
+    ])('rejects %s before session authority can be trusted', async (_name, overrides) => {
+        const tx = harness(overrides as any);
+        await expect(lockAndRevalidateAdminMutationActor(tx, {
+            actorId: IDS.actor,
+            sessionId: IDS.session,
+            securityVersion: 7,
+        }, 'tenant.manage')).rejects.toMatchObject({ statusCode: 403, code: 'ADMIN_MUTATION_ACTOR_FORBIDDEN' });
+        expect(tx.adminSession.findFirst).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['missing session', null],
+        ['revoked session', { revokedAt: new Date() }],
+        ['wrong auth level', { authLevel: AdminAuthLevel.PASSWORD_TOTP }],
+        ['stale step-up', { stepUpAt: new Date(Date.now() - 11 * 60_000) }],
+        ['expired idle deadline', { idleExpiresAt: new Date(Date.now() - 1) }],
+        ['expired absolute deadline', { absoluteExpiresAt: new Date(Date.now() - 1) }],
+    ])('rejects %s after locked session revalidation', async (_name, session) => {
+        const tx = harness({ session });
+        await expect(lockAndRevalidateAdminMutationActor(tx, {
+            actorId: IDS.actor,
+            sessionId: IDS.session,
+            securityVersion: 7,
+        }, 'tenant.manage')).rejects.toMatchObject({ statusCode: 403, code: 'ADMIN_MUTATION_SESSION_INVALID' });
+    });
+});

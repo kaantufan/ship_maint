@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import { body, param, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
@@ -16,6 +17,23 @@ import {
     userAuthCookieCanReachHost,
 } from '../utils/userAuthCookies';
 import { writeAdminAudit, type AdminAuditAction } from '../services/adminAuditService';
+import { HttpError } from '../utils/errors';
+import { runUsersAuthorizationMutation } from '../services/authorizationBarrierService';
+import { lockAndRevalidateAdminMutationActor } from '../services/adminMutationAuthorizationService';
+import {
+    bumpTenantUserAuthorizationRevisions,
+    DEFAULT_FACILITY_TYPES,
+    DEFAULT_MAINTENANCE_TYPES,
+    DEFAULT_RANKS,
+    DEFAULT_TENANT_LIMITS,
+    findTenantUserIds,
+    lockTenantCompany,
+    lockTenantUsers,
+    propagateTenantAuthorizationChange,
+    RESERVED_TENANT_SUBDOMAINS,
+    sameIds,
+    TenantMembershipChangedError,
+} from '../services/adminTenantLifecycleService';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -57,6 +75,87 @@ function rejectInvalidRequest(req: Request, res: Response): boolean {
 
 function enforceValidRequest(req: Request, res: Response, next: NextFunction): void {
     if (!rejectInvalidRequest(req, res)) next();
+}
+
+function isPlainRequestBody(value: unknown): value is Record<string, unknown> {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+}
+
+function exactBodyKeys(allowedKeys: readonly string[], requireNonEmpty = false) {
+    const allowed = new Set(allowedKeys);
+    return body().custom((value) => {
+        if (!isPlainRequestBody(value)) throw new Error('Request body must be an object');
+        const keys = Object.keys(value);
+        if (requireNonEmpty && keys.length === 0) throw new Error('Request body must not be empty');
+        if (keys.some((key) => !allowed.has(key))) throw new Error('Request body contains an unknown field');
+        return true;
+    });
+}
+
+function hasBoundedUtf8(value: unknown, min: number, max: number): value is string {
+    return typeof value === 'string'
+        && value.length >= min
+        && value.length <= max
+        && Buffer.byteLength(value, 'utf8') <= max * 4;
+}
+
+function lifecycleContext(req: Request) {
+    return {
+        actorId: req.adminUser!.id,
+        sessionId: req.adminSessionId,
+        securityVersion: req.adminSecurityVersion,
+    };
+}
+
+function tenantLifecycleResponse(company: any): Record<string, unknown> {
+    return {
+        id: company.id,
+        name: company.name,
+        subdomain: company.subdomain,
+        plan: company.plan,
+        status: company.status,
+        isActive: company.isActive,
+        logoUrl: company.logoUrl ?? null,
+        maxUsers: company.maxUsers,
+        maxFacilities: company.maxFacilities,
+        subscriptionStartDate: company.subscriptionStartDate ?? null,
+        subscriptionEndDate: company.subscriptionEndDate ?? null,
+        trialEndsAt: company.trialEndsAt ?? null,
+        suspendedAt: company.suspendedAt ?? null,
+        createdAt: company.createdAt,
+        updatedAt: company.updatedAt,
+    };
+}
+
+function sendTenantLifecycleError(res: Response, error: unknown, operation: string): void {
+    if (error instanceof HttpError) {
+        res.status(error.statusCode).json({
+            success: false,
+            error: { code: error.code, message: error.message },
+        });
+        return;
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        res.status(409).json({
+            success: false,
+            error: { code: 'TENANT_IDENTIFIER_CONFLICT', message: 'The tenant identifier is already in use' },
+        });
+        return;
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        res.status(404).json({
+            success: false,
+            error: { code: 'TENANT_NOT_FOUND', message: 'Tenant not found' },
+        });
+        return;
+    }
+    logger.error('Tenant lifecycle operation failed', { operation });
+    res.status(500).json({
+        success: false,
+        error: { code: 'TENANT_LIFECYCLE_FAILED', message: 'The tenant operation could not be completed' },
+    });
 }
 
 function isAllowedLogoReference(value: unknown): boolean {
@@ -265,302 +364,373 @@ router.get('/tenants/:id', requireAdminPermission('tenant.read'),
     }
 });
 
+const CREATE_TENANT_KEYS = [
+    'name', 'subdomain', 'plan', 'adminEmail', 'adminName', 'adminPassword',
+    'billingEmail', 'trialDays', 'maxUsers', 'maxFacilities',
+] as const;
+const UPDATE_TENANT_KEYS = [
+    'name', 'plan', 'maxUsers', 'maxFacilities', 'logoUrl', 'billingEmail',
+    'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt',
+] as const;
+
 // Create new tenant (Company provisioning)
 router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
-    body('name').isString().isLength({ min: 2 }),
-    body('subdomain').optional().isString().bail().custom((value) =>
-        value === '' || (value.length >= 2 && value.length <= 50 && /^[a-z0-9-]+$/.test(value))
-    ),
+    exactBodyKeys(CREATE_TENANT_KEYS),
+    body('name').custom((value) => hasBoundedUtf8(value, 2, 200)).trim(),
+    body('subdomain').optional().isString().bail().trim().toLowerCase().custom((value) => (
+        value.length >= 2 && value.length <= 50 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value)
+    )),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
-    body('adminEmail').optional().isEmail(),
-    body('adminName').optional().isString(),
-    body('adminPassword').custom((value, { req }) => {
-        const adminEmailSupplied = req.body.adminEmail !== undefined && req.body.adminEmail !== '';
-        const passwordAbsent = value === undefined || value === '';
-        if (!adminEmailSupplied && passwordAbsent) return true;
-        if (typeof value !== 'string' || value.length < 12 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(value)) {
-            throw new Error('Admin password must be 12+ chars with uppercase, lowercase, and a number');
-        }
+    body('adminEmail').optional().isString().bail().trim().toLowerCase().isLength({ max: 254 }).isEmail(),
+    body('adminName').optional().custom((value) => hasBoundedUtf8(value, 2, 200)).trim(),
+    body('adminPassword').optional().isString().bail().custom((value) => (
+        Buffer.byteLength(value, 'utf8') <= 256
+        && value.length >= 12
+        && /[a-z]/.test(value)
+        && /[A-Z]/.test(value)
+        && /\d/.test(value)
+    )),
+    body('billingEmail').optional({ nullable: true }).isString().bail().trim().toLowerCase().isLength({ max: 254 }).isEmail(),
+    body('trialDays').optional().custom((value) => Number.isSafeInteger(value) && value >= 0 && value <= 3650),
+    body('maxUsers').optional().custom((value) => Number.isSafeInteger(value) && value >= 1 && value <= 100000),
+    body('maxFacilities').optional().custom((value) => Number.isSafeInteger(value) && value >= 1 && value <= 10000),
+    body().custom((_value, { req }) => {
+        const tuple = ['adminEmail', 'adminName', 'adminPassword'] as const;
+        const supplied = tuple.map((key) => req.body[key] !== undefined);
+        if (supplied.some(Boolean) && !supplied.every(Boolean)) throw new Error('Tenant administrator fields must be complete');
         return true;
     }),
-    body('billingEmail').optional().isString().bail().trim().if((value) => value !== '').isEmail(),
-    body('trialDays').optional().isInt({ min: 0, max: 3650 }),
-    body('maxUsers').optional().isInt({ min: 1 }),
-    body('maxFacilities').optional().isInt({ min: 1 }),
     async (req: Request, res: Response) => {
+        if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;
+        const plan = (req.body.plan ?? 'basic') as keyof typeof DEFAULT_TENANT_LIMITS;
+        const normalizedSubdomain = req.body.subdomain ?? (() => {
+            const slug = req.body.name.toLowerCase().normalize('NFKD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 30) || 'tenant';
+            return `${slug}-${crypto.randomBytes(3).toString('hex')}`;
+        })();
+        if (RESERVED_TENANT_SUBDOMAINS.has(normalizedSubdomain)) {
+            res.status(400).json({
+                success: false,
+                error: { code: 'TENANT_SUBDOMAIN_RESERVED', message: 'The tenant subdomain is reserved' },
+            });
+            return;
+        }
+        const trialEndsAt = req.body.trialDays > 0
+            ? new Date(Date.now() + req.body.trialDays * 24 * 60 * 60 * 1000)
+            : null;
         try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid input', details: errors.array() });
-                return;
-            }
-
-            const { name, plan, adminEmail, adminName, adminPassword, billingEmail, trialDays, maxUsers, maxFacilities } = req.body;
-            let { subdomain } = req.body;
-            const requestedTrialDays = trialDays === undefined ? 0 : Number(trialDays);
-            const trialEndsAt = requestedTrialDays > 0
-                ? new Date(Date.now() + requestedTrialDays * 24 * 60 * 60 * 1000)
+            // Hash only a fully bounded credential before opening the database
+            // transaction, while keeping hash failures inside the canonical
+            // lifecycle error boundary.
+            const passwordHash = req.body.adminPassword
+                ? await bcrypt.hash(req.body.adminPassword, 12)
                 : null;
-
-            const RESERVED_SUBDOMAINS = ['admin', 'api', 'www', 'app', 'mail', 'smtp', 'ftp', 'ns1', 'ns2', 'cdn', 'static', 'assets'];
-
-            // Auto-generate subdomain from name if missing — avoids needing a Cloudflare DNS
-            // record per-test-tenant. Slug + 4-hex suffix until unique & non-reserved.
-            if (!subdomain || typeof subdomain !== 'string' || subdomain.trim() === '') {
-                const baseSlug = String(name)
-                    .toLowerCase()
-                    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '') // strip diacritics
-                    .replace(/[^a-z0-9]+/g, '-')
-                    .replace(/^-+|-+$/g, '')
-                    .slice(0, 30) || 'tenant';
-                let candidate = '';
-                for (let attempt = 0; attempt < 8; attempt++) {
-                    // SECURITY: use crypto.randomBytes instead of Math.random().
-                    // Math.random is predictable (Mersenne Twister, not seeded
-                    // securely) which lets an attacker pre-compute the next
-                    // generated suffix and race the create call to claim it
-                    // for a different tenant. randomBytes(3) → 6 hex chars.
-                    const suffix = crypto.randomBytes(3).toString('hex');
-                    candidate = `${baseSlug}-${suffix}`;
-                    if (RESERVED_SUBDOMAINS.includes(candidate)) continue;
-                    const taken = await prisma.company.findUnique({ where: { subdomain: candidate } });
-                    if (!taken) break;
-                    candidate = '';
-                }
-                if (!candidate) {
-                    res.status(500).json({ success: false, error: 'Failed to auto-generate unique subdomain' });
-                    return;
-                }
-                subdomain = candidate;
-                logger.info('Tenant subdomain auto-generated', { name, subdomain });
-            } else {
-                // Explicit subdomain — validate availability and reserved list
-                const existing = await prisma.company.findUnique({ where: { subdomain } });
-                if (existing) {
-                    res.status(409).json({ success: false, error: 'Subdomain already taken' });
-                    return;
-                }
-                if (RESERVED_SUBDOMAINS.includes(subdomain)) {
-                    res.status(400).json({ success: false, error: 'Subdomain is reserved' });
-                    return;
-                }
-            }
-
-            // Provision tenant in a transaction
             const result = await prisma.$transaction(async (tx) => {
-                // 1. Create company
+                const actor = await lockAndRevalidateAdminMutationActor(tx, lifecycleContext(req), 'tenant.manage');
+                const duplicate = await tx.company.findUnique({ where: { subdomain: normalizedSubdomain }, select: { id: true } });
+                if (duplicate) {
+                    throw new HttpError(409, 'TENANT_IDENTIFIER_CONFLICT', 'The tenant identifier is already in use');
+                }
                 const company = await tx.company.create({
                     data: {
-                        name,
-                        subdomain,
-                        plan: plan || 'basic',
+                        name: req.body.name,
+                        subdomain: normalizedSubdomain,
+                        plan,
                         status: trialEndsAt ? 'trial' : 'active',
                         isActive: true,
-                        billingEmail: billingEmail || null,
+                        billingEmail: req.body.billingEmail ?? null,
                         subscriptionStartDate: new Date(),
                         trialEndsAt,
-                        maxUsers: maxUsers || (plan === 'enterprise' ? 999 : plan === 'pro' ? 50 : 10),
-                        maxFacilities: maxFacilities || (plan === 'enterprise' ? 999 : plan === 'pro' ? 20 : 5)
-                    }
+                        maxUsers: req.body.maxUsers ?? DEFAULT_TENANT_LIMITS[plan].maxUsers,
+                        maxFacilities: req.body.maxFacilities ?? DEFAULT_TENANT_LIMITS[plan].maxFacilities,
+                    },
                 });
-
-                // 2. Create default ranks
-                await tx.rank.createMany({
-                    data: [
-                        { name: 'Chief Engineer', level: 1, canApprove: true, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'MAINTENANCE_APPROVE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE', 'INVENTORY_VIEW', 'INVENTORY_MANAGE', 'DOCUMENT_MANAGE'], companyId: company.id },
-                        { name: '2nd Engineer', level: 2, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'INVENTORY_VIEW'], companyId: company.id },
-                        { name: 'Technician', level: 3, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'INVENTORY_VIEW'], companyId: company.id }
-                    ]
-                });
-
-                // 3. Create default facility types
-                await tx.facilityType.createMany({
-                    data: [
-                        { name: 'Vessel', description: 'Maritime vessels', companyId: company.id },
-                        { name: 'Workshop', description: 'Maintenance workshop', companyId: company.id },
-                        { name: 'Facility', description: 'Shore facility / factory', companyId: company.id }
-                    ]
-                });
-
-                // 4. Create default maintenance types
-                await tx.maintenanceType.createMany({
-                    data: [
-                        { name: 'Periodic Maintenance', description: 'Scheduled periodic maintenance', color: '#3B82F6', companyId: company.id },
-                        { name: 'Corrective Maintenance', description: 'Maintenance due to failure', color: '#EF4444', companyId: company.id },
-                        { name: 'Overhaul', description: 'Comprehensive overhaul', color: '#F59E0B', companyId: company.id },
-                        { name: 'Emergency Repair', description: 'Emergency repair', color: '#DC2626', companyId: company.id }
-                    ]
-                });
-
-                // 5. Create tenant admin user if email provided
-                let tenantAdmin = null;
-                if (adminEmail) {
-                    const passwordHash = await bcrypt.hash(adminPassword, 12);
-                    tenantAdmin = await tx.user.create({
-                        data: {
-                            email: adminEmail,
-                            passwordHash,
-                            name: adminName || 'Company Administrator',
-                            role: 'ADMIN',
-                            // god dashboard tarafından oluşturulan admin user — email verify
-                            // flow'una sokmaya gerek yok, direkt aktif/onaylı.
-                            status: 'APPROVED',
-                            emailVerified: true,
-                            companyId: company.id
-                        }
-                    });
-                }
-
-                return { company, tenantAdmin };
-            });
-
-            // Audit log
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
+                await tx.rank.createMany({ data: DEFAULT_RANKS.map((rank) => ({ ...rank, permissions: [...rank.permissions], companyId: company.id })) });
+                await tx.facilityType.createMany({ data: DEFAULT_FACILITY_TYPES.map((type) => ({ ...type, companyId: company.id })) });
+                await tx.maintenanceType.createMany({ data: DEFAULT_MAINTENANCE_TYPES.map((type) => ({ ...type, companyId: company.id })) });
+                const tenantAdmin = passwordHash ? await tx.user.create({
+                    data: {
+                        email: req.body.adminEmail,
+                        passwordHash,
+                        name: req.body.adminName,
+                        role: 'ADMIN',
+                        status: 'APPROVED',
+                        emailVerified: true,
+                        companyId: company.id,
+                    },
+                    select: { id: true, name: true },
+                }) : null;
+                await writeAdminAudit({
+                    actor: { id: actor.id, role: actor.role, authLevel: actor.authLevel, ipAddress: req.ip },
+                    sessionId: req.adminSessionId,
+                    requestId: req.requestId,
                     action: 'TENANT_CREATE',
-                    targetCompanyId: result.company.id,
-                    description: `Created tenant: ${name} (${subdomain})`,
-                    metadata: { plan, adminEmail },
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-
+                    request: { method: req.method },
+                    target: { companyId: company.id, metadata: { plan, tenantAdminCreated: Boolean(tenantAdmin) } },
+                    result: { status: 'committed' },
+                }, tx);
+                return { company, tenantAdmin };
+            }, { maxWait: 4000, timeout: 30000 });
             res.status(201).json({
                 success: true,
-                data: {
-                    company: result.company,
-                    tenantAdmin: result.tenantAdmin ? {
-                        id: result.tenantAdmin.id,
-                        email: result.tenantAdmin.email,
-                        name: result.tenantAdmin.name
-                    } : null
-                }
+                data: { company: tenantLifecycleResponse(result.company), tenantAdmin: result.tenantAdmin },
             });
         } catch (error) {
-            logger.error('Create tenant error', { error });
-            res.status(500).json({ success: false, error: 'Failed to create tenant' });
+            sendTenantLifecycleError(res, error, 'create');
         }
-    }
+    },
 );
 
 // Update tenant
 router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
-    body('name').optional().isString().trim().isLength({ min: 2, max: 200 }),
+    exactBodyKeys(UPDATE_TENANT_KEYS, true),
+    body('name').optional().custom((value) => hasBoundedUtf8(value, 2, 200)).trim(),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
-    body('maxUsers').optional().isInt({ min: 1, max: 100000 }).toInt(),
-    body('maxFacilities').optional().isInt({ min: 1, max: 10000 }).toInt(),
-    body('status').optional().isIn(['active', 'suspended', 'trial', 'cancelled']),
-    body('logoUrl').optional({ nullable: true }).custom(isAllowedLogoReference),
-    body('billingEmail').optional({ nullable: true }).isString().bail().trim().if((value) => value !== '').isEmail(),
+    body('maxUsers').optional().custom((value) => Number.isSafeInteger(value) && value >= 1 && value <= 100000),
+    body('maxFacilities').optional().custom((value) => Number.isSafeInteger(value) && value >= 1 && value <= 10000),
+    body('logoUrl').optional({ nullable: true }).custom((value) => value === null || isAllowedLogoReference(value)),
+    body('billingEmail').optional({ nullable: true }).custom((value) => value === null || (
+        typeof value === 'string' && value.length <= 254
+    )).bail().if((value) => value !== null).trim().toLowerCase().isEmail(),
     body('subscriptionStartDate').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
     body('subscriptionEndDate').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
     body('trialEndsAt').optional({ nullable: true }).isISO8601({ strict: true, strictSeparator: true }).toDate(),
-    body('features').optional().isObject({ strict: true }).custom((value) => JSON.stringify(value).length <= 65536),
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;
         try {
-            const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
-            const data: any = {};
-            for (const key of allowed) {
-                if (req.body[key] !== undefined) data[key] = req.body[key];
-            }
-
-            const tenant = await prisma.company.update({
-                where: { id: req.params.id },
-                data
-            });
-
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'TENANT_UPDATE',
-                    targetCompanyId: tenant.id,
-                    description: `Updated tenant: ${tenant.name}`,
-                    metadata: data,
-                    ipAddress: req.ip || 'unknown'
+            const tenant = await prisma.$transaction(async (tx) => {
+                const actor = await lockAndRevalidateAdminMutationActor(tx, lifecycleContext(req), 'tenant.manage');
+                await lockTenantCompany(tx, req.params.id);
+                const current = await tx.company.findUnique({ where: { id: req.params.id } });
+                if (!current) throw new HttpError(404, 'TENANT_NOT_FOUND', 'Tenant not found');
+                const [activeUsers, facilities] = await Promise.all([
+                    tx.user.count({ where: { companyId: current.id, isActive: true, deletedAt: null } }),
+                    tx.facility.count({ where: { companyId: current.id } }),
+                ]);
+                if (req.body.maxUsers !== undefined && req.body.maxUsers < activeUsers) {
+                    throw new HttpError(409, 'TENANT_USER_LIMIT_CONFLICT', 'The user limit is below current usage');
                 }
-            });
-
-            res.json({ success: true, data: tenant });
+                if (req.body.maxFacilities !== undefined && req.body.maxFacilities < facilities) {
+                    throw new HttpError(409, 'TENANT_FACILITY_LIMIT_CONFLICT', 'The facility limit is below current usage');
+                }
+                const subscriptionStartDate = req.body.subscriptionStartDate === undefined
+                    ? current.subscriptionStartDate : req.body.subscriptionStartDate;
+                const subscriptionEndDate = req.body.subscriptionEndDate === undefined
+                    ? current.subscriptionEndDate : req.body.subscriptionEndDate;
+                if (subscriptionStartDate && subscriptionEndDate && subscriptionEndDate < subscriptionStartDate) {
+                    throw new HttpError(400, 'TENANT_SUBSCRIPTION_DATES_INVALID', 'The subscription end must not precede its start');
+                }
+                if (req.body.trialEndsAt !== undefined && current.status !== 'trial') {
+                    throw new HttpError(409, 'TENANT_TRIAL_STATE_CONFLICT', 'Trial expiration may only change for a trial tenant');
+                }
+                const data = Object.fromEntries(UPDATE_TENANT_KEYS
+                    .filter((key) => req.body[key] !== undefined)
+                    .map((key) => [key, req.body[key]]));
+                const nextUpdatedAt = new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1));
+                const updated = await tx.company.updateMany({
+                    where: { id: current.id, updatedAt: current.updatedAt },
+                    data: { ...data, updatedAt: nextUpdatedAt },
+                });
+                if (updated.count !== 1) {
+                    throw new HttpError(409, 'TENANT_UPDATE_CONFLICT', 'The tenant changed concurrently');
+                }
+                const result = await tx.company.findUnique({ where: { id: current.id } });
+                if (!result) throw new HttpError(409, 'TENANT_UPDATE_CONFLICT', 'The tenant changed concurrently');
+                await writeAdminAudit({
+                    actor: { id: actor.id, role: actor.role, authLevel: actor.authLevel, ipAddress: req.ip },
+                    sessionId: req.adminSessionId,
+                    requestId: req.requestId,
+                    action: 'TENANT_UPDATE',
+                    request: { method: req.method },
+                    target: { companyId: current.id, metadata: { changedFields: Object.keys(data).sort() } },
+                    result: { status: 'committed' },
+                }, tx);
+                return result;
+            }, { maxWait: 4000, timeout: 15000 });
+            res.json({ success: true, data: tenantLifecycleResponse(tenant) });
         } catch (error) {
-            logger.error('Update tenant error', { error });
-            res.status(500).json({ success: false, error: 'Failed to update tenant' });
+            sendTenantLifecycleError(res, error, 'update');
         }
-    }
+    },
 );
 
-// Suspend tenant
+// Suspend tenant and invalidate every tenant access token/session revision.
 router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
-    body('reason').optional().isString().trim().isLength({ max: 1000 }),
+    exactBodyKeys(['reason']),
+    body('reason').optional().custom((value) => hasBoundedUtf8(value, 1, 1000)).trim(),
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         if (!requireTenantManager(req, res)) return;
         try {
-            const tenant = await prisma.company.update({
-                where: { id: req.params.id },
-                data: {
-                    status: 'suspended',
-                    isActive: false,
-                    suspendedAt: new Date(),
-                    suspendedReason: req.body.reason || 'Suspended by platform admin'
+            let result: { company: any; affectedUserIds: string[] } | undefined;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                const candidates = await findTenantUserIds(prisma, req.params.id);
+                try {
+                    result = await runUsersAuthorizationMutation(prisma, req.params.id, async (tx, beginBarriers) => {
+                        const actor = await lockAndRevalidateAdminMutationActor(tx, lifecycleContext(req), 'tenant.manage');
+                        await lockTenantUsers(tx, req.params.id, candidates);
+                        const stableIds = await findTenantUserIds(tx, req.params.id);
+                        if (!sameIds(candidates, stableIds)) throw new TenantMembershipChangedError();
+                        await lockTenantCompany(tx, req.params.id);
+                        const company = await tx.company.findUnique({ where: { id: req.params.id } });
+                        if (!company) throw new HttpError(404, 'TENANT_NOT_FOUND', 'Tenant not found');
+                        if (company.status === 'suspended' && !company.isActive) {
+                            return { changedUserIds: [], value: { company, affectedUserIds: [] } };
+                        }
+                        if (!['active', 'trial'].includes(company.status)) {
+                            throw new HttpError(409, 'TENANT_STATUS_TRANSITION_INVALID', 'The tenant cannot be suspended from its current state');
+                        }
+                        await beginBarriers(stableIds);
+                        const users = await tx.user.findMany({
+                            where: { companyId: company.id, id: { in: stableIds } },
+                            select: { id: true, updatedAt: true },
+                            orderBy: { id: 'asc' },
+                        });
+                        if (!sameIds(stableIds, users.map((user: { id: string }) => user.id))) {
+                            throw new HttpError(409, 'TENANT_MEMBERSHIP_CONFLICT', 'Tenant membership changed concurrently');
+                        }
+                        await bumpTenantUserAuthorizationRevisions(tx, company.id, users);
+                        const now = new Date();
+                        await tx.refreshToken.updateMany({
+                            where: { companyId: company.id, userId: { in: stableIds }, revokedAt: null },
+                            data: { revokedAt: now },
+                        });
+                        await tx.deviceSession.updateMany({
+                            where: { companyId: company.id, userId: { in: stableIds }, isActive: true },
+                            data: { isActive: false },
+                        });
+                        const updated = await tx.company.updateMany({
+                            where: { id: company.id, updatedAt: company.updatedAt },
+                            data: {
+                                status: 'suspended',
+                                isActive: false,
+                                suspendedAt: now,
+                                suspendedReason: req.body.reason ?? 'Suspended by platform administrator',
+                                updatedAt: new Date(Math.max(now.getTime(), company.updatedAt.getTime() + 1)),
+                            },
+                        });
+                        if (updated.count !== 1) throw new HttpError(409, 'TENANT_UPDATE_CONFLICT', 'The tenant changed concurrently');
+                        const nextCompany = await tx.company.findUnique({ where: { id: company.id } });
+                        if (!nextCompany) throw new HttpError(409, 'TENANT_UPDATE_CONFLICT', 'The tenant changed concurrently');
+                        await writeAdminAudit({
+                            actor: { id: actor.id, role: actor.role, authLevel: actor.authLevel, ipAddress: req.ip },
+                            sessionId: req.adminSessionId,
+                            requestId: req.requestId,
+                            action: 'TENANT_SUSPEND',
+                            request: { method: req.method },
+                            target: { companyId: company.id, metadata: { affectedUserCount: stableIds.length, reasonProvided: req.body.reason !== undefined } },
+                            result: { status: 'committed' },
+                        }, tx);
+                        return { changedUserIds: stableIds, value: { company: nextCompany, affectedUserIds: stableIds } };
+                    }, { transactionOptions: { maxWait: 4000, timeout: 30000 } });
+                    break;
+                } catch (error) {
+                    if (error instanceof TenantMembershipChangedError && attempt < 2) continue;
+                    throw error;
                 }
-            });
-
-            await persistAdminAudit({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'TENANT_SUSPEND',
-                    targetCompanyId: tenant.id,
-                    description: `Suspended tenant: ${tenant.name}`,
-                    metadata: { reason: req.body.reason },
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-
-            res.json({ success: true, data: tenant });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to suspend tenant' });
+            }
+            if (!result) throw new HttpError(409, 'TENANT_MEMBERSHIP_CONFLICT', 'Tenant membership changed concurrently');
+            await propagateTenantAuthorizationChange(req.params.id, result.affectedUserIds, 'tenant-suspended');
+            res.json({ success: true, data: tenantLifecycleResponse(result.company) });
+        } catch (error) {
+            sendTenantLifecycleError(res, error, 'suspend');
         }
-    }
+    },
 );
 
-// Activate tenant
+// Activate tenant without resurrecting any previously revoked session.
 router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
     param('id').isUUID(),
+    exactBodyKeys([]),
     async (req: Request, res: Response) => {
-    if (rejectInvalidRequest(req, res)) return;
-    if (!requireTenantManager(req, res)) return;
-    try {
-        const tenant = await prisma.company.update({
-            where: { id: req.params.id },
-            data: {
-                status: 'active',
-                isActive: true,
-                suspendedAt: null,
-                suspendedReason: null
+        if (rejectInvalidRequest(req, res)) return;
+        if (!requireTenantManager(req, res)) return;
+        try {
+            let result: { company: any; affectedUserIds: string[] } | undefined;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                const candidates = await findTenantUserIds(prisma, req.params.id);
+                try {
+                    result = await runUsersAuthorizationMutation(prisma, req.params.id, async (tx, beginBarriers) => {
+                        const actor = await lockAndRevalidateAdminMutationActor(tx, lifecycleContext(req), 'tenant.manage');
+                        await lockTenantUsers(tx, req.params.id, candidates);
+                        const stableIds = await findTenantUserIds(tx, req.params.id);
+                        if (!sameIds(candidates, stableIds)) throw new TenantMembershipChangedError();
+                        await lockTenantCompany(tx, req.params.id);
+                        const company = await tx.company.findUnique({ where: { id: req.params.id } });
+                        if (!company) throw new HttpError(404, 'TENANT_NOT_FOUND', 'Tenant not found');
+                        if (company.status === 'active' && company.isActive) {
+                            return { changedUserIds: [], value: { company, affectedUserIds: [] } };
+                        }
+                        if (company.status !== 'suspended') {
+                            throw new HttpError(409, 'TENANT_STATUS_TRANSITION_INVALID', 'Only a suspended tenant may be activated');
+                        }
+                        await beginBarriers(stableIds);
+                        const users = await tx.user.findMany({
+                            where: { companyId: company.id, id: { in: stableIds } },
+                            select: { id: true, updatedAt: true },
+                            orderBy: { id: 'asc' },
+                        });
+                        if (!sameIds(stableIds, users.map((user: { id: string }) => user.id))) {
+                            throw new HttpError(409, 'TENANT_MEMBERSHIP_CONFLICT', 'Tenant membership changed concurrently');
+                        }
+                        await bumpTenantUserAuthorizationRevisions(tx, company.id, users);
+                        const now = new Date();
+                        // Activation always requires a fresh login. This also
+                        // closes any orphan session left by a historical or
+                        // manually repaired suspension.
+                        await tx.refreshToken.updateMany({
+                            where: { companyId: company.id, userId: { in: stableIds }, revokedAt: null },
+                            data: { revokedAt: now },
+                        });
+                        await tx.deviceSession.updateMany({
+                            where: { companyId: company.id, userId: { in: stableIds }, isActive: true },
+                            data: { isActive: false },
+                        });
+                        const updated = await tx.company.updateMany({
+                            where: { id: company.id, updatedAt: company.updatedAt },
+                            data: {
+                                status: 'active',
+                                isActive: true,
+                                suspendedAt: null,
+                                suspendedReason: null,
+                                updatedAt: new Date(Math.max(now.getTime(), company.updatedAt.getTime() + 1)),
+                            },
+                        });
+                        if (updated.count !== 1) throw new HttpError(409, 'TENANT_UPDATE_CONFLICT', 'The tenant changed concurrently');
+                        const nextCompany = await tx.company.findUnique({ where: { id: company.id } });
+                        if (!nextCompany) throw new HttpError(409, 'TENANT_UPDATE_CONFLICT', 'The tenant changed concurrently');
+                        await writeAdminAudit({
+                            actor: { id: actor.id, role: actor.role, authLevel: actor.authLevel, ipAddress: req.ip },
+                            sessionId: req.adminSessionId,
+                            requestId: req.requestId,
+                            action: 'TENANT_ACTIVATE',
+                            request: { method: req.method },
+                            target: { companyId: company.id, metadata: { affectedUserCount: stableIds.length } },
+                            result: { status: 'committed' },
+                        }, tx);
+                        return { changedUserIds: stableIds, value: { company: nextCompany, affectedUserIds: stableIds } };
+                    }, { transactionOptions: { maxWait: 4000, timeout: 30000 } });
+                    break;
+                } catch (error) {
+                    if (error instanceof TenantMembershipChangedError && attempt < 2) continue;
+                    throw error;
+                }
             }
-        });
-
-        await persistAdminAudit({
-            data: {
-                adminUserId: req.adminUser!.id,
-                action: 'TENANT_ACTIVATE',
-                targetCompanyId: tenant.id,
-                description: `Activated tenant: ${tenant.name}`,
-                ipAddress: req.ip || 'unknown'
-            }
-        });
-
-        res.json({ success: true, data: tenant });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to activate tenant' });
-    }
-});
+            if (!result) throw new HttpError(409, 'TENANT_MEMBERSHIP_CONFLICT', 'Tenant membership changed concurrently');
+            await propagateTenantAuthorizationChange(req.params.id, result.affectedUserIds, 'tenant-activated');
+            res.json({ success: true, data: tenantLifecycleResponse(result.company) });
+        } catch (error) {
+            sendTenantLifecycleError(res, error, 'activate');
+        }
+    },
+);
 
 // Strict rate limiter for impersonation — 5 requests per 15 minutes
 const impersonateLimiter = rateLimit({

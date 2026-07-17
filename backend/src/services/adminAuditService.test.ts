@@ -226,6 +226,24 @@ describe('writeAdminAudit', () => {
         expect(JSON.stringify(data)).not.toContain('481516');
     });
 
+    it.each([
+        ['TENANT_CREATE', { plan: 'pro', tenantAdminCreated: true, adminEmail: 'secret@example.com' }, { plan: 'pro', tenantAdminCreated: true }],
+        ['TENANT_UPDATE', { changedFields: ['name', 'status', 'billingEmail', 'passwordHash'] }, { changedFields: ['billingEmail', 'name'] }],
+        ['TENANT_SUSPEND', { affectedUserCount: 42, reasonProvided: true, reason: 'secret reason' }, { affectedUserCount: 42, reasonProvided: true }],
+        ['TENANT_ACTIVATE', { affectedUserCount: 42, reason: 'secret reason' }, { affectedUserCount: 42 }],
+    ] as const)('persists only the reviewed tenant lifecycle metadata for %s', async (action, metadata, expected) => {
+        await writeAdminAudit({
+            actor: { id: IDS.actor },
+            action,
+            target: { companyId: IDS.company, metadata },
+            result: { status: 'committed' },
+        });
+        const { data } = mockPrisma.adminAuditLog.create.mock.calls[0][0] as { data: Record<string, any> };
+        expect(data.metadata.target).toEqual(expected);
+        expect(JSON.stringify(data)).not.toContain('secret');
+        expect(JSON.stringify(data)).not.toContain('passwordHash');
+    });
+
     it.each(['reset token=opaque-secret-value', 'UNREVIEWED_ACTION'])('rejects unreviewed action %s', async (action) => {
         await expect(writeAdminAudit({
             actor: { id: IDS.actor },

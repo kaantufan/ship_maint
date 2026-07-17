@@ -813,6 +813,59 @@ test('proves authorization-barrier mutations only from an awaited exact same-tx 
   }
 });
 
+test('proves batch authorization barriers only through the exact awaited three-attempt boundary', async (t) => {
+  const callback = (audit = "await writeAdminAudit({ action: 'TENANT_SUSPEND' }, tx);") => `async (tx, beginBarriers) => {
+    await beginBarriers(userIds);
+    await tx.user.updateMany({ where: { id: { in: userIds } }, data: { updatedAt: new Date() } });
+    ${audit}
+    return { changedUserIds: userIds, value: true };
+  }`;
+  const exactLoop = (invocation) => `
+    let result;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      result = ${invocation};
+      break;
+    }
+    res.json({ success: true, result });
+  `;
+  const call = (sourceCallback = callback()) => (
+    `await runUsersAuthorizationMutation(db, companyId, ${sourceCallback})`
+  );
+  const cases = [
+    ['exact batch boundary', '../services/authorizationBarrierService', exactLoop(call()), true],
+    ['wrong import', '../services/lookalikeAuthorizationBarrierService', exactLoop(call()), false],
+    ['ignored promise', '../services/authorizationBarrierService', exactLoop(call().replace(/^await /, '')), false],
+    ['four-attempt loop', '../services/authorizationBarrierService', exactLoop(call()).replace('attempt < 3', 'attempt < 4'), false],
+    ['conditional inside retry', '../services/authorizationBarrierService', exactLoop(`featureFlag ? ${call()} : false`), false],
+    ['audit outside boundary', '../services/authorizationBarrierService', `${exactLoop(call(callback('')))} await writeAdminAudit({ action: 'TENANT_SUSPEND' });`, false],
+    ['wrong transaction client', '../services/authorizationBarrierService', exactLoop(call(callback("await writeAdminAudit({ action: 'TENANT_SUSPEND' }, otherTx);"))), false],
+  ];
+
+  for (const [name, source, bodySource, expected] of cases) {
+    await t.test(name, (subtest) => {
+      const rootDir = writeFixture(bindingFixture(`
+        import { body, validationResult } from 'express-validator';
+        import { writeAdminAudit } from '../services/adminAuditService';
+        import { runUsersAuthorizationMutation } from '${source}';
+        const router = Router();
+        router.post('/batch', authenticate, body('name').isString(), async (req, res) => {
+          const errors = validationResult(req);
+          if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+          const db = tenantDb;
+          const companyId = req.user.companyId;
+          const userIds = [req.user.id];
+          ${bodySource}
+        });
+        export default router;
+      `));
+      subtest.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+      const route = routeBy(buildInventory({ rootDir, publicRoutes: [] }), 'POST', '/api/binding/batch');
+      assert.equal(route.audited, expected, name);
+      assert.equal(route.securityStatus, expected ? 'PASS' : 'FAIL', name);
+    });
+  }
+});
+
 test('requires fail-closed validationResult consumption after route validators', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));

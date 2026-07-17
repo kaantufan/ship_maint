@@ -164,6 +164,7 @@ const REVIEWED_AUDIT_IMPORT_SOURCES = Object.freeze({
   prisma: '../config/database',
   rotateRefreshToken: '../services/adminSessionService',
   runUserAuthorizationMutation: '../services/authorizationBarrierService',
+  runUsersAuthorizationMutation: '../services/authorizationBarrierService',
   writeActivityEvent: '../services/activityEventService',
   writeAdminAudit: '../services/adminAuditService',
 });
@@ -1420,7 +1421,7 @@ function transactionBoundaries(tokens, stableImportBindings) {
       names = [tokens[arrow - 1].value];
     } else if (tokens[arrow - 1]?.value === ')') {
       const openParen = matchingTokenIndexBackward(tokens, arrow - 1, '(', ')');
-      if (owner !== 'runUserAuthorizationMutation') {
+      if (!['runUserAuthorizationMutation', 'runUsersAuthorizationMutation'].includes(owner)) {
         names = openParen === -1 ? [] : parameterNames(tokens, openParen);
       } else {
         const parsedParameters = openParen === -1 ? null : splitCallArguments(tokens, openParen);
@@ -1441,7 +1442,9 @@ function transactionBoundaries(tokens, stableImportBindings) {
       owner,
       ownerIndex,
       txName: names[0],
-      kind: owner === 'runUserAuthorizationMutation' ? 'authorizationBarrier' : 'prismaTransaction',
+      kind: ['runUserAuthorizationMutation', 'runUsersAuthorizationMutation'].includes(owner)
+        ? 'authorizationBarrier'
+        : 'prismaTransaction',
     };
   };
 
@@ -1462,29 +1465,54 @@ function transactionBoundaries(tokens, stableImportBindings) {
     if (boundary) boundaries.push(boundary);
   }
 
-  const stableBarrier = hasReviewedImportSource(stableImportBindings, 'runUserAuthorizationMutation')
-    && hasStableImportedBinding(tokens, 'runUserAuthorizationMutation', -1);
-  if (stableBarrier) {
+  const stableBarriers = ['runUserAuthorizationMutation', 'runUsersAuthorizationMutation']
+    .filter((name) => hasReviewedImportSource(stableImportBindings, name)
+      && hasStableImportedBinding(tokens, name, -1));
+  for (const barrierName of stableBarriers) {
     const controlled = controlledExecutionRanges(tokens, 0, tokens.length);
     for (let index = 0; index < tokens.length - 2; index += 1) {
+      const containingControlRanges = controlled.filter((range) => index >= range.start && index < range.end);
+      const exactRetryCall = isExactThreeAttemptRetryLoop(tokens, index)
+        && containingControlRanges.length === 1;
       if (
-        tokens[index]?.value !== 'runUserAuthorizationMutation'
+        tokens[index]?.value !== barrierName
         || tokens[index - 1]?.value !== 'await'
         || tokens[index + 1]?.value !== '('
-        || controlled.some((range) => index >= range.start && index < range.end)
+        || (containingControlRanges.length > 0 && !exactRetryCall)
         || hasConditionalOperatorBeforeCall(tokens, index, 0)
       ) continue;
       const call = splitCallArguments(tokens, index + 1);
-      if (call.unclosed || call.args.length < 4) continue;
-      const boundary = callbackBoundary(call.args[3], 'runUserAuthorizationMutation', index, 2);
+      const callbackIndex = barrierName === 'runUsersAuthorizationMutation' ? 2 : 3;
+      if (call.unclosed || call.args.length <= callbackIndex) continue;
+      const boundary = callbackBoundary(call.args[callbackIndex], barrierName, index, 2);
       if (
         boundary
-        && isUnconditionalAwaitedCall(tokens, { start: index, end: call.closeIndex }, null)
+        && isUnconditionalAwaitedCall(
+          tokens,
+          { start: index, end: call.closeIndex },
+          null,
+          exactRetryCall,
+        )
       ) boundaries.push({ ...boundary, callEnd: call.closeIndex });
     }
   }
 
   return boundaries;
+}
+
+function isExactThreeAttemptRetryLoop(tokens, callIndex) {
+  const expectedHeader = ['let', 'attempt', '=', '0', ';', 'attempt', '<', '3', ';', 'attempt', '+', '=', '1'];
+  for (let index = callIndex - 1; index >= 0; index -= 1) {
+    if (tokens[index]?.value !== 'for' || tokens[index + 1]?.value !== '(') continue;
+    const headerClose = matchingTokenIndex(tokens, index + 1, '(', ')');
+    if (headerClose === -1 || tokens[headerClose + 1]?.value !== '{') continue;
+    const bodyClose = matchingTokenIndex(tokens, headerClose + 1, '{', '}');
+    if (bodyClose === -1 || callIndex <= headerClose + 1 || callIndex >= bodyClose) continue;
+    const header = tokens.slice(index + 2, headerClose).map((token) => token.value);
+    return header.length === expectedHeader.length
+      && header.every((value, position) => value === expectedHeader[position]);
+  }
+  return false;
 }
 
 function nestedFunctionRanges(tokens) {
@@ -1708,11 +1736,12 @@ function handlerHasExplicitAudit(handler, stableImportBindings) {
   if (!parsedHandler.wrapped) return false;
   const tokens = parsedHandler.body;
   const boundaries = transactionBoundaries(tokens, stableImportBindings);
-  const stableBarrier = hasReviewedImportSource(stableImportBindings, 'runUserAuthorizationMutation')
-    && hasStableImportedBinding(tokens, 'runUserAuthorizationMutation', -1);
-  if (stableBarrier) {
+  const stableBarriers = ['runUserAuthorizationMutation', 'runUsersAuthorizationMutation']
+    .filter((name) => hasReviewedImportSource(stableImportBindings, name)
+      && hasStableImportedBinding(tokens, name, -1));
+  for (const barrierName of stableBarriers) {
     const unprovedBarrierCall = tokens.some((token, index) => (
-      token.value === 'runUserAuthorizationMutation'
+      token.value === barrierName
       && tokens[index - 1]?.value !== '.'
       && tokens[index + 1]?.value === '('
       && !boundaries.some((boundary) => (
