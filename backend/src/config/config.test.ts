@@ -55,7 +55,8 @@ describe('validateConfig', () => {
         vi.resetModules();
         // Create a copy of the env to avoid leaking state
         process.env = { ...originalEnv };
-        process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY = 'noeviction';
+        process.env.REDIS_URL = 'redis://shared-queues:6379/0';
+        process.env.REDIS_RATE_LIMIT_URL = 'redis://dedicated-rate-limit:6379/0';
     });
 
     afterEach(() => {
@@ -326,24 +327,48 @@ describe('validateConfig', () => {
         expect(() => validateConfig()).toThrow('ADMIN_JWT_SECRET must be set');
     });
 
-    it('fails closed in production when the Redis rate-limit eviction contract is missing', async () => {
+    it('fails closed in production when the dedicated rate-limit Redis URL is missing', async () => {
         process.env.NODE_ENV = 'production';
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
         process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
-        delete process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY;
+        delete process.env.REDIS_RATE_LIMIT_URL;
 
         const { validateConfig } = await import('./index');
-        expect(() => validateConfig()).toThrow('REDIS_RATE_LIMIT_MAXMEMORY_POLICY=noeviction');
+        expect(() => validateConfig()).toThrow('REDIS_RATE_LIMIT_URL must reference a dedicated Redis');
     });
 
-    it('rejects an evicting Redis policy for production rate limits', async () => {
+    it('rejects reusing the BullMQ Redis URL for production rate limits', async () => {
         process.env.NODE_ENV = 'production';
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
         process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
-        process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY = 'allkeys-lru';
+        process.env.REDIS_RATE_LIMIT_URL = process.env.REDIS_URL;
 
         const { validateConfig } = await import('./index');
-        expect(() => validateConfig()).toThrow('REDIS_RATE_LIMIT_MAXMEMORY_POLICY=noeviction');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
+    });
+
+    it('compares effective Redis endpoints rather than credentials, DB or omitted default port', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.REDIS_URL = 'redis://shared-redis';
+        process.env.REDIS_RATE_LIMIT_URL = 'redis://:other-password@shared-redis:6379/12';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
+    });
+
+    it('compares the dedicated URL to REDIS_HOST and REDIS_PORT when REDIS_URL is absent', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        delete process.env.REDIS_URL;
+        process.env.REDIS_HOST = 'shared-redis';
+        process.env.REDIS_PORT = '6381';
+        process.env.REDIS_RATE_LIMIT_URL = 'redis://shared-redis:6381/4';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('valid dedicated redis://');
     });
 
     it('accepts production admin security configuration when secrets are dedicated', async () => {

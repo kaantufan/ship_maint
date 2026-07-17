@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
-import { validateProductionRateLimitRedisContract } from './cache';
+import { areSameRedisEndpoint, sharedRedisUrlFromEnvironment } from '../services/rateLimitRedisClient';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -43,6 +43,8 @@ export const config = {
 
     // Database
     databaseUrl: process.env.DATABASE_URL || '',
+    redisUrl: process.env.REDIS_URL || '',
+    rateLimitRedisUrl: process.env.REDIS_RATE_LIMIT_URL || '',
 
     // JWT — No default fallback, must be set explicitly
     jwtSecret: process.env.JWT_SECRET || '',
@@ -122,7 +124,18 @@ export function validateConfig(): void {
     }
 
     if (config.nodeEnv === 'production') {
-        validateProductionRateLimitRedisContract(config.nodeEnv);
+        if (!config.rateLimitRedisUrl) {
+            throw new Error('REDIS_RATE_LIMIT_URL must reference a dedicated Redis deployment in production.');
+        }
+        try {
+            const dedicatedUrl = new URL(config.rateLimitRedisUrl);
+            if (!['redis:', 'rediss:'].includes(dedicatedUrl.protocol)) throw new Error('invalid protocol');
+            if (areSameRedisEndpoint(dedicatedUrl.toString(), sharedRedisUrlFromEnvironment())) {
+                throw new Error('shared Redis URL');
+            }
+        } catch {
+            throw new Error('REDIS_RATE_LIMIT_URL must be a valid dedicated redis:// or rediss:// URL in production.');
+        }
         if (config.adminJwtSecret.length < 32) {
             throw new Error('ADMIN_JWT_SECRET must be set to a dedicated 32+ character secret in production.');
         }

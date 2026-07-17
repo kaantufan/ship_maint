@@ -1,18 +1,5 @@
 import logger from './logger';
 
-export function validateProductionRateLimitRedisContract(
-    nodeEnv = process.env.NODE_ENV,
-    declaredPolicy = process.env.REDIS_RATE_LIMIT_MAXMEMORY_POLICY
-): void {
-    if (nodeEnv !== 'production') return;
-    if (declaredPolicy?.trim().toLowerCase() !== 'noeviction') {
-        throw new Error(
-            'Production shared rate limits require REDIS_RATE_LIMIT_MAXMEMORY_POLICY=noeviction ' +
-            'for the dedicated Redis deployment.'
-        );
-    }
-}
-
 interface CacheEntry<T> {
     data: T;
     expiresAt: number;

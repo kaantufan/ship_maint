@@ -179,4 +179,18 @@ describe('RedisRateLimitStore', () => {
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith('SECURITY_RATE_STORE_DEGRADED', expect.objectContaining({ limiter: 'auth' }));
     });
+
+    it('uses one process-wide emergency counter that key rotation cannot reset', async () => {
+        const store = createStore({
+            clientProvider: () => null,
+            failureMode: 'emergency-local',
+            emergencyScope: 'global',
+            logger: { warn: vi.fn() },
+        });
+
+        expect((await store.increment('client-a')).totalHits).toBe(1);
+        expect((await store.increment('client-b')).totalHits).toBe(2);
+        expect((await store.increment('client-c')).totalHits).toBe(3);
+        expect(store.emergencySize()).toBe(1);
+    });
 });

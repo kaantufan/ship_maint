@@ -28,6 +28,7 @@ import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInv
 import { startUsageMeteringFlush } from './services/usageMeteringService';
 import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
 import { RedisRateLimitStore, criticalRateLimitFailureMode } from './middleware/redisRateLimitStore';
+import { closeRateLimitRedisClient, initializeRateLimitRedisClient } from './services/rateLimitRedisClient';
 
 // Validate configuration
 validateConfig();
@@ -155,6 +156,7 @@ const generalRateStore = new RedisRateLimitStore({
     windowMs: GENERAL_RATE_WINDOW_MS,
     environment: config.nodeEnv,
     failureMode: 'emergency-local',
+    emergencyScope: 'global',
 });
 const authRateStore = new RedisRateLimitStore({
     limiterName: 'auth',
@@ -550,6 +552,11 @@ const startServer = async () => {
         await prisma.$connect();
         logger.info('Database connected');
 
+        // Critical rate limits must be backed by their dedicated, no-eviction
+        // Redis before production starts accepting traffic. Development may
+        // continue on the explicitly bounded emergency counters.
+        await initializeRateLimitRedisClient();
+
         httpServer.listen(config.port, () => {
             logger.info(`Server running on port ${config.port}`, { env: config.nodeEnv });
             if (config.appDomain) {
@@ -637,6 +644,7 @@ const shutdownServer = async (signal: 'SIGTERM' | 'SIGINT'): Promise<void> => {
 
     try {
         await shutdownWorkers();
+        await closeRateLimitRedisClient();
         await closeQueues();
         await stopJobQueue();
         await closeCacheInvalidator();

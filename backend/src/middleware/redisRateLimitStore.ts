@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { ClientRateLimitInfo, Store } from 'express-rate-limit';
-import { getRedisConnection, isRedisAvailable } from '../queues';
+import { getRateLimitRedisClient } from '../services/rateLimitRedisClient';
 import logger from '../config/logger';
 import { ErrorCode, HttpError } from '../utils/errors';
 
@@ -30,6 +30,7 @@ export interface RedisRateLimitClient {
 }
 
 type FailureMode = 'closed' | 'emergency-local';
+type EmergencyScope = 'per-key' | 'global';
 
 interface RateLimitLogger {
     warn(message: string, metadata?: Record<string, unknown>): unknown;
@@ -43,6 +44,7 @@ export interface RedisRateLimitStoreOptions {
     clientProvider?: () => RedisRateLimitClient | null;
     failureMode: FailureMode;
     emergencyEntryLimit?: number;
+    emergencyScope?: EmergencyScope;
     commandTimeoutMs?: number;
     logger?: RateLimitLogger;
 }
@@ -66,8 +68,7 @@ function normalizeSegment(value: string): string {
 }
 
 function defaultClientProvider(): RedisRateLimitClient | null {
-    if (!isRedisAvailable()) return null;
-    return getRedisConnection() as RedisRateLimitClient | null;
+    return getRateLimitRedisClient() as RedisRateLimitClient | null;
 }
 
 /**
@@ -85,6 +86,7 @@ export class RedisRateLimitStore implements Store {
     private readonly clientProvider: () => RedisRateLimitClient | null;
     private readonly failureMode: FailureMode;
     private readonly emergencyEntryLimit: number;
+    private readonly emergencyScope: EmergencyScope;
     private readonly commandTimeoutMs: number;
     private readonly log: RateLimitLogger;
     private readonly emergency = new Map<string, EmergencyEntry>();
@@ -114,6 +116,7 @@ export class RedisRateLimitStore implements Store {
         this.clientProvider = options.clientProvider || defaultClientProvider;
         this.failureMode = options.failureMode;
         this.emergencyEntryLimit = options.emergencyEntryLimit ?? 10_000;
+        this.emergencyScope = options.emergencyScope ?? 'per-key';
         this.commandTimeoutMs = options.commandTimeoutMs ?? 500;
         this.log = options.logger || logger;
     }
@@ -161,7 +164,7 @@ export class RedisRateLimitStore implements Store {
         } catch (error) {
             if (this.failureMode === 'closed') throw this.unavailable(error);
             this.markDegraded(error);
-            return this.getEmergency(redisKey);
+            return this.getEmergency(this.emergencyKey(redisKey));
         }
     }
 
@@ -174,7 +177,7 @@ export class RedisRateLimitStore implements Store {
         } catch (error) {
             if (this.failureMode === 'closed') throw this.unavailable(error);
             this.markDegraded(error);
-            const entry = this.getLiveEmergencyEntry(redisKey);
+            const entry = this.getLiveEmergencyEntry(this.emergencyKey(redisKey));
             if (entry) entry.totalHits = Math.max(0, entry.totalHits - 1);
         }
     }
@@ -184,12 +187,12 @@ export class RedisRateLimitStore implements Store {
         try {
             const client = this.requireClient();
             await this.withTimeout(client.del(redisKey));
-            this.emergency.delete(redisKey);
+            if (this.emergencyScope === 'per-key') this.emergency.delete(redisKey);
             this.markHealthy();
         } catch (error) {
             if (this.failureMode === 'closed') throw this.unavailable(error);
             this.markDegraded(error);
-            this.emergency.delete(redisKey);
+            if (this.emergencyScope === 'per-key') this.emergency.delete(redisKey);
         }
     }
 
@@ -256,11 +259,12 @@ export class RedisRateLimitStore implements Store {
 
     private incrementEmergency(redisKey: string): ClientRateLimitInfo {
         const now = Date.now();
-        let entry = this.getLiveEmergencyEntry(redisKey, now);
+        const key = this.emergencyKey(redisKey);
+        let entry = this.getLiveEmergencyEntry(key, now);
         if (!entry) {
             this.ensureEmergencyCapacity();
             entry = { totalHits: 0, resetAt: now + this.windowMs };
-            this.emergency.set(redisKey, entry);
+            this.emergency.set(key, entry);
         }
         entry.totalHits += 1;
         return { totalHits: entry.totalHits, resetTime: new Date(entry.resetAt) };
@@ -269,6 +273,12 @@ export class RedisRateLimitStore implements Store {
     private getEmergency(redisKey: string): ClientRateLimitInfo | undefined {
         const entry = this.getLiveEmergencyEntry(redisKey);
         return entry ? { totalHits: entry.totalHits, resetTime: new Date(entry.resetAt) } : undefined;
+    }
+
+    private emergencyKey(redisKey: string): string {
+        return this.emergencyScope === 'global'
+            ? `${this.prefix}__process_global__`
+            : redisKey;
     }
 
     private getLiveEmergencyEntry(redisKey: string, now = Date.now()): EmergencyEntry | undefined {
