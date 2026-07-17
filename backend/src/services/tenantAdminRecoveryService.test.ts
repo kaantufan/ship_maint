@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AdminRole, UserRole, UserStatus } from '@prisma/client';
+import { AdminRole, Prisma, UserRole, UserStatus } from '@prisma/client';
 
 const {
     bcryptCompare,
@@ -102,6 +102,34 @@ function makeDb(targetRow = target(), actorRow = actor()) {
     return { db, tx };
 }
 
+function lockedTableOrder(tx: any): string[] {
+    return tx.$queryRaw.mock.calls.map(([query]: any[]) => {
+        const sql = Array.isArray(query?.strings) ? query.strings.join(' ') : String(query);
+        return ['admin_users', 'users', 'companies']
+            .find((table) => sql.includes(`"${table}"`)) ?? 'unknown';
+    });
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+}
+
+async function within<T>(promise: Promise<T>, label: string): Promise<T> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            promise,
+            new Promise<never>((_resolve, reject) => {
+                timeout = setTimeout(() => reject(new Error(`${label} deadlocked`)), 5_000);
+            }),
+        ]);
+    } finally {
+        if (timeout) clearTimeout(timeout);
+    }
+}
+
 const validInput = {
     companyId,
     targetUserId,
@@ -143,6 +171,7 @@ describe('tenantAdminRecoveryService', () => {
         expect(result).toMatchObject({ status: 'RECOVERED', targetUserId, companyId, previousRole: UserRole.MANAGER });
         expect(bcryptCompare).toHaveBeenCalledWith(validInput.password, 'bcrypt-hash');
         expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+        expect(lockedTableOrder(tx)).toEqual(['admin_users', 'users', 'companies']);
         expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: targetUserId,
@@ -190,6 +219,129 @@ describe('tenantAdminRecoveryService', () => {
             expect.any(String),
             buildUserAuthorizationVersion(target({ role: UserRole.ADMIN, updatedAt: validInput.now }) as any),
         );
+    });
+
+    it('cannot deadlock or overwrite state when a god/personnel-compatible target-then-company writer interleaves', async () => {
+        let currentTarget = target();
+        const actorLocked = deferred();
+        const continueRecovery = deferred();
+        const adminAuditCreate = vi.fn().mockResolvedValue({ id: 'audit' });
+        const godAuditCreate = vi.fn().mockResolvedValue({ id: 'god-audit' });
+        const refreshTokenRevoke = vi.fn().mockResolvedValue({ count: 0 });
+        const deviceSessionRevoke = vi.fn().mockResolvedValue({ count: 0 });
+        const lockTails = new Map<string, Promise<void>>();
+        const transactionTraces: string[][] = [];
+        let transactionIndex = 0;
+
+        const acquire = async (key: string): Promise<() => void> => {
+            const previous = lockTails.get(key) ?? Promise.resolve();
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => { release = resolve; });
+            const tail = previous.then(() => held);
+            lockTails.set(key, tail);
+            await previous;
+            return release;
+        };
+
+        const db: any = {
+            adminUser: { findUnique: vi.fn().mockResolvedValue(actor()) },
+            user: {
+                findFirst: vi.fn(async (args: any) => (
+                    args.where.id === currentTarget.id && args.where.companyId === currentTarget.companyId
+                        ? currentTarget
+                        : null
+                )),
+            },
+            $transaction: vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
+                const index = transactionIndex++;
+                const trace: string[] = [];
+                transactionTraces[index] = trace;
+                const releases: Array<() => void> = [];
+                const tx: any = {
+                    $queryRaw: vi.fn(async (query: any) => {
+                        const sql = Array.isArray(query?.strings) ? query.strings.join(' ') : String(query);
+                        const table = ['admin_users', 'users', 'companies']
+                            .find((candidate) => sql.includes(`"${candidate}"`));
+                        if (!table) return [];
+                        releases.push(await acquire(table));
+                        trace.push(table);
+                        if (index === 0 && table === 'admin_users') {
+                            actorLocked.resolve();
+                            await continueRecovery.promise;
+                        }
+                        return [];
+                    }),
+                    adminUser: { findUnique: vi.fn().mockResolvedValue(actor()) },
+                    user: {
+                        findFirst: vi.fn(async (args: any) => (
+                            args.where.id === currentTarget.id && args.where.companyId === currentTarget.companyId
+                                ? currentTarget
+                                : null
+                        )),
+                        updateMany: vi.fn(async (args: any) => {
+                            if (
+                                args.where.id !== currentTarget.id
+                                || args.where.companyId !== currentTarget.companyId
+                                || args.where.updatedAt !== currentTarget.updatedAt
+                            ) return { count: 0 };
+                            currentTarget = { ...currentTarget, ...args.data };
+                            return { count: 1 };
+                        }),
+                    },
+                    refreshToken: { updateMany: refreshTokenRevoke },
+                    deviceSession: { updateMany: deviceSessionRevoke },
+                    adminAuditLog: { create: adminAuditCreate },
+                    godAuditLog: { create: godAuditCreate },
+                };
+                try {
+                    return await callback(tx);
+                } finally {
+                    for (const release of releases.reverse()) release();
+                }
+            }),
+        };
+
+        const recovery = recoverTenantAdmin(db, validInput);
+        await within(actorLocked.promise, 'recovery actor lock');
+        // This is the shared tail of a god writer with a different platform
+        // actor and of a personnel writer: both lock target before company.
+        const competingPersonnelWrite = db.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id" FROM "users"
+                WHERE "companyId" = ${companyId} AND "id" = ${targetUserId}
+                FOR UPDATE
+            `);
+            const locked = await tx.user.findFirst({
+                where: { id: targetUserId, companyId },
+                select: { id: true, role: true, updatedAt: true },
+            });
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id" FROM "companies" WHERE "id" = ${companyId} FOR UPDATE
+            `);
+            await tx.user.updateMany({
+                where: { id: targetUserId, companyId, updatedAt: locked.updatedAt },
+                data: { role: UserRole.ADMIN, updatedAt: validInput.now },
+            });
+        });
+
+        await within(competingPersonnelWrite, 'personnel-compatible writer');
+        continueRecovery.resolve();
+        const result = await within(recovery, 'tenant admin recovery');
+
+        expect(result.status).toBe('ALREADY_ACTIVE_ADMIN');
+        expect(currentTarget.role).toBe(UserRole.ADMIN);
+        expect(currentTarget.updatedAt).toBe(validInput.now);
+        expect(transactionTraces).toEqual([
+            ['admin_users', 'users', 'companies'],
+            ['users', 'companies'],
+        ]);
+        expect(prepareBarrier).not.toHaveBeenCalled();
+        expect(refreshTokenRevoke).not.toHaveBeenCalled();
+        expect(deviceSessionRevoke).not.toHaveBeenCalled();
+        expect(adminAuditCreate).not.toHaveBeenCalled();
+        expect(godAuditCreate).not.toHaveBeenCalled();
+        expect(invalidateUserCache).not.toHaveBeenCalled();
+        expect(disconnectPersonnelSockets).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -309,7 +461,10 @@ describe('tenantAdminRecoveryService', () => {
 
     it('performs no write when barrier preparation fails', async () => {
         const { db, tx } = makeDb();
-        prepareBarrier.mockRejectedValueOnce(new Error('redis unavailable'));
+        prepareBarrier.mockRejectedValueOnce(Object.assign(new Error('redis unavailable before command'), {
+            outcome: 'not-applied',
+            code: 'AUTHORIZATION_BARRIER_PREPARE_NOT_APPLIED',
+        }));
 
         await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({
             statusCode: 503,
@@ -319,6 +474,28 @@ describe('tenantAdminRecoveryService', () => {
         expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
         expect(tx.adminAuditLog.create).not.toHaveBeenCalled();
         expect(finalizeBarrier).not.toHaveBeenCalled();
+    });
+
+    it('reconciles an uncertain barrier prepare acknowledgement without writing', async () => {
+        const { db, tx } = makeDb();
+        prepareBarrier.mockRejectedValueOnce(Object.assign(new Error('prepare acknowledgement lost'), {
+            outcome: 'uncertain',
+            code: 'AUTHORIZATION_BARRIER_PREPARE_UNCERTAIN',
+        }));
+
+        await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+        });
+        expect(tx.user.updateMany).not.toHaveBeenCalled();
+        expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+        expect(tx.adminAuditLog.create).not.toHaveBeenCalled();
+        expect(finalizeBarrier).toHaveBeenCalledWith(
+            companyId,
+            targetUserId,
+            expect.any(String),
+            buildUserAuthorizationVersion(target() as any),
+        );
     });
 
     it('keeps the committed authorization blocked and skips fan-out when finalization fails', async () => {

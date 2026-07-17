@@ -334,14 +334,9 @@ export async function recoverTenantAdmin(
         input.companyId,
         input.targetUserId,
         async (tx: TenantAdminRecoveryTx, beginBarrier) => {
-        // Lock order is stable across recovery and personnel mutations: tenant
-        // first, then user. Both predicates include companyId explicitly.
-        await tx.$queryRaw(Prisma.sql`
-            SELECT "id"
-            FROM "companies"
-            WHERE "id" = ${input.companyId}
-            FOR UPDATE
-        `);
+        // Keep the shared lock direction aligned with god/personnel writers:
+        // platform actor -> target user -> tenant. Taking the tenant before
+        // the target would create a company<->user deadlock with those flows.
         await tx.$queryRaw(Prisma.sql`
             SELECT "id"
             FROM "admin_users"
@@ -381,6 +376,13 @@ export async function recoverTenantAdmin(
         if (!lockedTarget) {
             throw new NotFoundError('Tenant recovery target not found', 'RECOVERY_TARGET_NOT_FOUND');
         }
+
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id"
+            FROM "companies"
+            WHERE "id" = ${input.companyId}
+            FOR UPDATE
+        `);
 
         const eligibilityError = targetEligibilityError(lockedTarget);
         if (eligibilityError) throw eligibilityError;
