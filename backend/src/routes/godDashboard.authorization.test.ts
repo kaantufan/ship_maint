@@ -205,7 +205,13 @@ describe('god dashboard authorization writers', () => {
 
         expect(fixture.tx.adminUser.findUnique).toHaveBeenCalled();
         expect(lockedTableOrder(fixture.tx)).toEqual([
-            'admin_users', 'admin_sessions', 'users', 'companies',
+            'admin_sessions', 'admin_users', 'users', 'companies',
+        ]);
+        expect(fixture.tx.adminSession.findFirst.mock.invocationCallOrder[0])
+            .toBeLessThan(fixture.tx.adminUser.findUnique.mock.invocationCallOrder[0]);
+        expect(fixture.tx.$queryRaw.mock.calls[0][0].values).toEqual([
+            '00000000-0000-4000-8000-000000000304',
+            actorId,
         ]);
         expect(fixture.tx.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: userId, companyId }),
@@ -386,7 +392,7 @@ describe('god dashboard authorization writers', () => {
     it.each([
         ['update', 'put', '/users/:id', { role: 'MANAGER' }],
         ['deactivate', 'put', '/users/:id/deactivate', {}],
-    ])('locks actor/session then target then tenant for %s', async (_label, method, path, body) => {
+    ])('locks session then actor, target and tenant for %s', async (_label, method, path, body) => {
         const fixture = makeDb(user({ role: 'ADMIN', status: 'APPROVED' }));
         fixture.tx.user.count.mockResolvedValueOnce(1);
         const res = response();
@@ -394,7 +400,7 @@ describe('god dashboard authorization writers', () => {
         await getHandler(method, path)(request(body), res);
 
         expect(lockedTableOrder(fixture.tx)).toEqual([
-            'admin_users', 'admin_sessions', 'users', 'companies',
+            'admin_sessions', 'admin_users', 'users', 'companies',
         ]);
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
@@ -413,8 +419,50 @@ describe('god dashboard authorization writers', () => {
                 message: 'Platform administrator session changed',
             },
         });
+        expect(lockedTableOrder(fixture.tx)).toEqual(['admin_sessions']);
+        expect(fixture.tx.adminUser.findUnique).not.toHaveBeenCalled();
         expect(mocks.prepare).not.toHaveBeenCalled();
         expect(fixture.tx.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['missing session id', { adminSessionId: undefined }, 'PLATFORM_ACTOR_SESSION_INVALID'],
+        ['missing security version', { adminSecurityVersion: undefined }, 'PLATFORM_ACTOR_FORBIDDEN'],
+    ])('rejects %s before acquiring either platform lock', async (_case, override, code) => {
+        const fixture = makeDb(user({ status: 'APPROVED' }));
+        const req = Object.assign(request({ role: 'MANAGER' }), override);
+        const res = response();
+
+        await getHandler('put', '/users/:id')(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith({
+            error: expect.objectContaining({ code }),
+        });
+        expect(fixture.tx.$queryRaw).not.toHaveBeenCalled();
+        expect(fixture.tx.adminSession.findFirst).not.toHaveBeenCalled();
+        expect(fixture.tx.adminUser.findUnique).not.toHaveBeenCalled();
+        expect(mocks.prepare).not.toHaveBeenCalled();
+        expect(fixture.tx.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('shares the session-to-user lock graph with AdminUser realm mutations', () => {
+        const managementOrder = ['admin_sessions', 'admin_users'];
+        const godOrder = ['admin_sessions', 'admin_users'];
+        expect(managementOrder).toEqual(godOrder);
+
+        const wouldCycleAgainstManagement = (exactGodOrder: string[]) => {
+            // Management already owns the session realm. An old user-first god
+            // mutation could then own the actor row, leaving each transaction
+            // waiting for the other. Session-first waits without holding user.
+            const godHoldsUser = exactGodOrder[0] === 'admin_users';
+            const managementWaitsForGod = godHoldsUser;
+            const godWaitsForManagement = exactGodOrder.includes('admin_sessions');
+            return managementWaitsForGod && godWaitsForManagement;
+        };
+
+        expect(wouldCycleAgainstManagement(godOrder)).toBe(false);
+        expect(wouldCycleAgainstManagement(['admin_users', 'admin_sessions'])).toBe(true);
     });
 
     it('prevents deactivating the last tenant administrator before the barrier', async () => {

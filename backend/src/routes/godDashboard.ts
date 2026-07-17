@@ -81,24 +81,11 @@ async function lockAndRevalidatePlatformActor(
     const actorId = req.adminUser!.id;
     const sessionId = req.adminSessionId;
     const securityVersion = req.adminSecurityVersion;
-    await tx.$queryRaw(Prisma.sql`
-        SELECT "id" FROM "admin_users" WHERE "id" = ${actorId} FOR UPDATE
-    `);
-    const actor = await tx.adminUser.findUnique({
-        where: { id: actorId },
-        select: PLATFORM_ACTOR_SELECT,
-    });
-    if (
-        !actor
-        || !actor.isActive
-        || actor.role !== 'PLATFORM_ADMIN'
-        || typeof securityVersion !== 'number'
-        || actor.securityVersion !== securityVersion
-    ) {
-        throw new HttpError(403, 'PLATFORM_ACTOR_FORBIDDEN', 'Platform administrator authorization changed');
-    }
     if (!sessionId) {
         throw new HttpError(403, 'PLATFORM_ACTOR_SESSION_INVALID', 'Platform administrator session changed');
+    }
+    if (typeof securityVersion !== 'number') {
+        throw new HttpError(403, 'PLATFORM_ACTOR_FORBIDDEN', 'Platform administrator authorization changed');
     }
     await tx.$queryRaw(Prisma.sql`
         SELECT "id" FROM "admin_sessions"
@@ -127,6 +114,21 @@ async function lockAndRevalidatePlatformActor(
         || session.absoluteExpiresAt.getTime() <= now
     ) {
         throw new HttpError(403, 'PLATFORM_ACTOR_SESSION_INVALID', 'Platform administrator session changed');
+    }
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "admin_users" WHERE "id" = ${actorId} FOR UPDATE
+    `);
+    const actor = await tx.adminUser.findUnique({
+        where: { id: actorId },
+        select: PLATFORM_ACTOR_SELECT,
+    });
+    if (
+        !actor
+        || !actor.isActive
+        || actor.role !== 'PLATFORM_ADMIN'
+        || actor.securityVersion !== securityVersion
+    ) {
+        throw new HttpError(403, 'PLATFORM_ACTOR_FORBIDDEN', 'Platform administrator authorization changed');
     }
 }
 
