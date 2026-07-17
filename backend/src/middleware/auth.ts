@@ -4,7 +4,12 @@ import { config } from '../config';
 import { prisma } from '../config/database';
 import { AdminRole, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
-import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
+import {
+    ensureUserAuthorizationVersionStrict,
+    onRemoteInvalidation,
+    publishUserCacheInvalidation,
+    RevocationStoreUnavailableError,
+} from '../services/cacheInvalidator';
 import { requireAdminStepUp as buildRequireAdminStepUp } from './adminAuthorization';
 
 export { requireAdminPermission } from './adminAuthorization';
@@ -194,13 +199,6 @@ export const authenticate = async (
             USER_ACCESS_TOKEN_VERIFY_OPTIONS,
         ) as JwtPayload;
 
-        // Verify cheaply before consulting Redis; otherwise arbitrary garbage
-        // handshakes/requests become an unauthenticated Redis workload.
-        if (await authService.isAccessTokenRevoked(token)) {
-            res.status(401).json(buildErrorResponse('TOKEN_REVOKED', 'Token has been revoked'));
-            return;
-        }
-
         if (decoded.type !== 'user' && decoded.type !== 'impersonation') {
             res.status(401).json(buildErrorResponse(
                 'INVALID_TOKEN_TYPE',
@@ -222,6 +220,27 @@ export const authenticate = async (
             && decoded.godAdminId.length > 0;
         if (decoded.type === 'impersonation' && !isGodImpersonation) {
             res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation claims'));
+            return;
+        }
+
+        const accessState = await authService.readAccessTokenAuthorizationGateStrict(
+            token,
+            decoded.companyId,
+            decoded.userId,
+        );
+        if (accessState.revoked) {
+            res.status(401).json(buildErrorResponse('TOKEN_REVOKED', 'Token has been revoked'));
+            return;
+        }
+        if (
+            accessState.gate.state === 'blocked'
+            || (
+                accessState.gate.state === 'version'
+                && !isGodImpersonation
+                && accessState.gate.version !== decoded.authzVersion
+            )
+        ) {
+            res.status(401).json(buildErrorResponse('AUTHORIZATION_CHANGED', 'Authorization changed; sign in again'));
             return;
         }
 
@@ -258,7 +277,11 @@ export const authenticate = async (
         }
 
         // Check in-memory cache first to avoid DB hit on every request
-        let user = getCachedUser(decoded.userId);
+        // A missing durable marker may follow Redis restart/eviction. Never
+        // seed it from L1: that cache can predate an authorization mutation.
+        let user = accessState.gate.state === 'missing'
+            ? undefined
+            : getCachedUser(decoded.userId);
         if (!user) {
             const db = getTenantPrisma(decoded.companyId);
             const current = await db.user.findFirst({
@@ -318,6 +341,15 @@ export const authenticate = async (
             return;
         }
 
+
+        const authorizationGateCurrent = accessState.gate.state === 'missing'
+            ? await ensureUserAuthorizationVersionStrict(decoded.companyId, decoded.userId, user.authzVersion)
+            : accessState.gate.state === 'version' && accessState.gate.version === user.authzVersion;
+        if (!authorizationGateCurrent) {
+            res.status(401).json(buildErrorResponse('AUTHORIZATION_CHANGED', 'Authorization changed; sign in again'));
+            return;
+        }
+
         if (
             !isGodImpersonation
             && (!decoded.authzVersion || decoded.authzVersion !== user.authzVersion)
@@ -348,6 +380,13 @@ export const authenticate = async (
         }
         if (error instanceof jwt.JsonWebTokenError) {
             res.status(401).json({ success: false, error: 'Invalid token' });
+            return;
+        }
+        if (error instanceof RevocationStoreUnavailableError) {
+            res.status(503).json(buildErrorResponse(
+                'AUTHORIZATION_STORE_UNAVAILABLE',
+                'Authorization verification is temporarily unavailable',
+            ));
             return;
         }
         res.status(500).json({ success: false, error: 'Authentication failed' });

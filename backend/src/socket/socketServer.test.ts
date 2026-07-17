@@ -344,6 +344,25 @@ describe('disconnectPersonnelSockets', () => {
         expect(socketMocks.canAccessWorkOrderRoom).not.toHaveBeenCalled();
     });
 
+    it('checks the durable gate even for typing events inside the snapshot freshness window', async () => {
+        const user = authData('user-typing-gate');
+        const socket = createSocket('socket-typing-gate');
+        await authenticateAndConnect(socket, user);
+        socketMocks.isSocketSessionRevoked.mockClear();
+        socketMocks.isSocketSessionRevoked.mockResolvedValueOnce(true);
+
+        await socket.handlers.get('comment:typing')!({
+            workOrderId: '00000000-0000-4000-8000-000000000001',
+            isTyping: true,
+        });
+
+        expect(socketMocks.isSocketSessionRevoked).toHaveBeenCalledOnce();
+        expect(socket.disconnect).toHaveBeenCalledWith(true);
+        expect(socket.emit).toHaveBeenCalledWith('auth:revoked', {
+            reason: 'authorization-changed',
+        });
+    });
+
     it('rejects handshakes deterministically while the revocation authority is unavailable', async () => {
         socketMocks.isSocketRevocationStoreAvailable.mockReturnValue(false);
         const socket = createSocket('socket-outage');

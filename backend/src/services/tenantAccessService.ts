@@ -18,13 +18,21 @@ import {
     validatePersonnelAssignments,
     writePersonnelAudit,
 } from './personnelAuthorizationService';
-import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import {
+    buildUserAuthorizationVersion,
+    nextAuthorizationUpdatedAt,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
 import { invalidateUserCacheAcrossInstances } from '../middleware/auth';
 import { disconnectPersonnelSocketsAcrossInstances } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { sendPasswordResetEmail, sendVerificationEmail } from './emailService';
 import logger from '../config/logger';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
+import {
+    prepareUserAuthorizationBarrierStrict,
+    setUserAuthorizationVersionFromBarrierStrict,
+} from './cacheInvalidator';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
 export const TENANT_ASSIGNABLE_ROLES = [
@@ -253,7 +261,7 @@ function toPersonnelActor(actor: TenantAccessActor): PersonnelActor {
     };
 }
 
-type TenantAccessExternalEffect = 'authorization-propagation' | 'verification-email' | 'password-reset-email';
+type TenantAccessExternalEffect = 'authorization-propagation' | 'authorization-fanout' | 'verification-email' | 'password-reset-email';
 
 async function recordExternalEffectOutcome(
     db: TenantAccessDb,
@@ -286,14 +294,10 @@ async function propagateAuthorizationChange(
             disconnectPersonnelSocketsAcrossInstances(actor.companyId, [targetId], reason),
         ]);
     } catch {
-        await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'failed');
-        throw new HttpError(
-            503,
-            'AUTHORIZATION_PROPAGATION_UNAVAILABLE',
-            'The access change committed but global authorization propagation is unavailable',
-        );
+        await recordExternalEffectOutcome(db, actor, targetId, 'authorization-fanout', 'failed');
+        return;
     }
-    await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'accepted');
+    await recordExternalEffectOutcome(db, actor, targetId, 'authorization-fanout', 'accepted');
 }
 
 async function deliverTenantAccessEmail(
@@ -318,6 +322,88 @@ async function deliverTenantAccessEmail(
             'The access change committed but the required email was not accepted for delivery',
         );
     }
+}
+
+interface AuthorizationBarrierHandle {
+    nonce: string;
+    previousVersion: string;
+}
+
+async function readAuthorizationVersion(tx: any, targetId: string): Promise<string> {
+    const state = await tx.user.findFirst({
+        where: { id: targetId, _includeDeleted: true },
+        select: USER_AUTHORIZATION_STATE_SELECT,
+    });
+    if (!state) throw new Error('Authorization state no longer exists');
+    return buildUserAuthorizationVersion(state);
+}
+
+async function runAuthorizationMutation(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    targetId: string,
+    mutation: (
+        tx: any,
+        beginBarrier: () => Promise<void>,
+    ) => Promise<boolean>,
+): Promise<boolean> {
+    const barrier: { current: AuthorizationBarrierHandle | null } = { current: null };
+    let nextVersion = '';
+    let changed: boolean;
+    try {
+        changed = await db.$transaction(async (tx: any) => {
+            const beginBarrier = async () => {
+                if (barrier.current) throw new Error('Authorization barrier already prepared');
+                const previousVersion = await readAuthorizationVersion(tx, targetId);
+                const nonce = crypto.randomBytes(16).toString('hex');
+                await prepareUserAuthorizationBarrierStrict(actor.companyId, targetId, nonce);
+                barrier.current = { nonce, previousVersion };
+            };
+            const applied = await mutation(tx, beginBarrier);
+            if (applied) {
+                if (!barrier.current) throw new Error('Authorization mutation omitted its barrier');
+                nextVersion = await readAuthorizationVersion(tx, targetId);
+            }
+            return applied;
+        });
+    } catch (error) {
+        if (barrier.current) {
+            try {
+                await setUserAuthorizationVersionFromBarrierStrict(
+                    actor.companyId,
+                    targetId,
+                    barrier.current.nonce,
+                    barrier.current.previousVersion,
+                );
+            } catch {
+                throw new HttpError(
+                    503,
+                    'AUTHORIZATION_BARRIER_COMPENSATION_FAILED',
+                    'The access change was rolled back but authorization remains blocked',
+                );
+            }
+        }
+        throw error;
+    }
+
+    if (!changed || !barrier.current) return false;
+    try {
+        await setUserAuthorizationVersionFromBarrierStrict(
+            actor.companyId,
+            targetId,
+            barrier.current.nonce,
+            nextVersion,
+        );
+    } catch {
+        await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'failed');
+        throw new HttpError(
+            503,
+            'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+            'The access change committed but authorization remains blocked',
+        );
+    }
+    await recordExternalEffectOutcome(db, actor, targetId, 'authorization-propagation', 'accepted');
+    return true;
 }
 
 function toLastActiveAt(user: any): string | null {
@@ -605,16 +691,16 @@ export async function changeTenantAccessRole(
     assertExactTenantAdmin(actor);
     const requestedRole = resolveTenantAccessRole(accessRole);
     await assertTargetExistsForTenant(db, targetId);
-    let changed = false;
-    await db.$transaction(async (tx: any) => {
+    const changed = await runAuthorizationMutation(db, actor, targetId, async (tx, beginBarrier) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
         assertOperationalTarget(target);
-        if (target.role === requestedRole) return;
+        if (target.role === requestedRole) return false;
 
         await ensureActiveAdminRemains(tx, currentActor.companyId, [target.id], {
             role: requestedRole,
         });
+        await beginBarrier();
         await updateUserCas(tx, target, { role: requestedRole });
         await revokePersonnelSessions(tx, [target.id]);
         await writePersonnelAudit(
@@ -625,7 +711,7 @@ export async function changeTenantAccessRole(
             'Tenant access role changed',
             { previousRole: target.role, accessRole: requestedRole, requestId: actor.requestId },
         );
-        changed = true;
+        return true;
     });
     if (changed) {
         await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
@@ -687,7 +773,7 @@ export async function changeTenantAccessState(
         : null;
     let approvalEmail = '';
     let approvalName = '';
-    await db.$transaction(async (tx: any) => {
+    await runAuthorizationMutation(db, actor, targetId, async (tx, beginBarrier) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
         const changes = resolveStateChange(target, input);
@@ -725,6 +811,7 @@ export async function changeTenantAccessState(
             updateData.emailVerificationToken = null;
             updateData.emailVerificationExpires = null;
         }
+        await beginBarrier();
         await updateUserCas(tx, target, updateData);
         await revokePersonnelSessions(tx, [target.id]);
         const action = input.action === 'DEACTIVATE' ? LogAction.DELETE
@@ -738,6 +825,7 @@ export async function changeTenantAccessState(
             'Tenant access state changed',
             { action: input.action, before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes, requestId: actor.requestId },
         );
+        return true;
     });
     await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
     if (approvalToken && approvalEmail) {
@@ -762,7 +850,7 @@ export async function changeTenantAccessFacilities(
     assertExactTenantAdmin(actor);
     const facilityIds = normalizeIds(facilityIdsInput, 'facilityIds', 100);
     await assertTargetExistsForTenant(db, targetId);
-    await db.$transaction(async (tx: any) => {
+    await runAuthorizationMutation(db, actor, targetId, async (tx, beginBarrier) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
         const partIds = (target.partAssignments ?? []).map((assignment: { partId: string }) => assignment.partId);
@@ -772,6 +860,7 @@ export async function changeTenantAccessFacilities(
             partIds,
             effectiveFacilityIds: facilityIds,
         });
+        await beginBarrier();
         await updateUserCas(tx, target, {});
         await tx.facilityAssignment.deleteMany({ where: { userId: target.id } });
         if (facilityIds.length > 0) {
@@ -792,6 +881,7 @@ export async function changeTenantAccessFacilities(
             'Tenant access facility scope changed',
             { facilityIds, requestId: actor.requestId },
         );
+        return true;
     });
     await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
     return getTenantAccessUser(db, actor, targetId);
@@ -809,7 +899,7 @@ export async function changeTenantOperationalRank(
         throw new BadRequestError('operationalRankId must be a string or null', 'INVALID_OPERATIONAL_RANK');
     }
     await assertTargetExistsForTenant(db, targetId);
-    await db.$transaction(async (tx: any) => {
+    await runAuthorizationMutation(db, actor, targetId, async (tx, beginBarrier) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
         assertOperationalTarget(target);
@@ -819,6 +909,7 @@ export async function changeTenantOperationalRank(
                 throw new BadRequestError('Invalid operational rank', 'INVALID_OPERATIONAL_RANK');
             }
         }
+        await beginBarrier();
         await updateUserCas(tx, target, { rankId: operationalRankId });
         await revokePersonnelSessions(tx, [target.id]);
         await writePersonnelAudit(
@@ -829,6 +920,7 @@ export async function changeTenantOperationalRank(
             'Operational rank changed',
             { rankId: operationalRankId, requestId: actor.requestId },
         );
+        return true;
     });
     await propagateAuthorizationChange(db, actor, targetId, 'authorization-changed');
     return getTenantAccessUser(db, actor, targetId);
@@ -846,13 +938,14 @@ export async function resetTenantAccessPassword(
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
     let targetEmail = '';
     let targetName = '';
-    await db.$transaction(async (tx: any) => {
+    await runAuthorizationMutation(db, actor, targetId, async (tx, beginBarrier) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         if (target.deletedAt !== null || !target.isActive) {
             throw new ConflictError('Cannot reset an inactive personnel account', 'PERSONNEL_INACTIVE');
         }
         targetEmail = target.email;
         targetName = target.name;
+        await beginBarrier();
         await updateUserCas(tx, target, { passwordResetToken: token, passwordResetExpires: expiresAt });
         await revokePersonnelSessions(tx, [target.id]);
         await writePersonnelAudit(
@@ -863,6 +956,7 @@ export async function resetTenantAccessPassword(
             'Tenant password reset initiated',
             { flow: 'one-time-reset-link', expiresAt, requestId: actor.requestId },
         );
+        return true;
     });
     await propagateAuthorizationChange(db, actor, targetId, 'password-reset-required');
     await deliverTenantAccessEmail(
@@ -887,7 +981,7 @@ export async function resendTenantAccessConfirmation(
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     let targetEmail = '';
     let targetName = '';
-    await db.$transaction(async (tx: any) => {
+    await runAuthorizationMutation(db, actor, targetId, async (tx, beginBarrier) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         if (target.deletedAt !== null || target.status !== UserStatus.PENDING) {
             throw new ConflictError(
@@ -897,6 +991,7 @@ export async function resendTenantAccessConfirmation(
         }
         targetEmail = target.email;
         targetName = target.name;
+        await beginBarrier();
         await updateUserCas(tx, target, {
             emailVerificationToken: token,
             emailVerificationExpires: expiresAt,
@@ -906,9 +1001,10 @@ export async function resendTenantAccessConfirmation(
             currentActor,
             LogAction.UPDATE,
             target.id,
-            'Tenant confirmation email resent',
+            'Tenant confirmation email requested',
             { expiresAt, requestId: actor.requestId },
         );
+        return true;
     });
     await propagateAuthorizationChange(db, actor, targetId, 'verification-restarted');
     await deliverTenantAccessEmail(

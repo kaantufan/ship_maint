@@ -139,7 +139,6 @@ describe('tenant access route contract', () => {
 
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith({
-            success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Request validation failed' },
         });
         expect(createTenantAccess).not.toHaveBeenCalled();

@@ -3,7 +3,7 @@ import jwt, { SignOptions } from 'jsonwebtoken';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
-const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted(() => {
+const { mockPrisma, mockPublish, mockOnRemote, capturedCallback, mockReadAccessState, mockEnsureGate } = vi.hoisted(() => {
     // capturedCallback is set the first time onRemoteInvalidation is called (at
     // auth.ts module-load time) and survives vi.clearAllMocks() because it is a
     // plain variable, not a mock call record.
@@ -22,6 +22,8 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
             partAssignment: { findUnique: vi.fn() },
         },
         mockPublish: vi.fn().mockResolvedValue(true),
+        mockReadAccessState: vi.fn(),
+        mockEnsureGate: vi.fn(),
         mockOnRemote: mockOnRemoteFn,
         capturedCallback: { get current() { return _captured; } },
     };
@@ -44,8 +46,13 @@ vi.mock('../config/tenantPrisma', () => ({
 
 // Mock cacheInvalidator so auth.ts can be imported without a real Redis connection
 vi.mock('../services/cacheInvalidator', () => ({
+    RevocationStoreUnavailableError: class RevocationStoreUnavailableError extends Error {
+        readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+    },
     publishUserCacheInvalidation: mockPublish,
     onRemoteInvalidation: mockOnRemote,
+    readTokenAndAuthorizationGateStrict: mockReadAccessState,
+    ensureUserAuthorizationVersionStrict: mockEnsureGate,
     // authService now imports these for Redis-backed token revocation (#13).
     redisIsRevokedToken: vi.fn().mockResolvedValue(false),
     redisSetRevokedToken: vi.fn().mockResolvedValue(undefined),
@@ -64,6 +71,7 @@ import {
     invalidateUserCacheAcrossInstances,
 } from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import {
     USER_ACCESS_TOKEN_AUDIENCE,
     USER_ACCESS_TOKEN_ISSUER,
@@ -117,6 +125,8 @@ describe('authenticate middleware', () => {
         vi.clearAllMocks();
         _clearUserCacheForTesting();
         mockPrisma.user.findFirst.mockResolvedValue(null);
+        mockReadAccessState.mockResolvedValue({ revoked: false, gate: { state: 'missing' } });
+        mockEnsureGate.mockResolvedValue(true);
     });
 
     it('returns 401 when no token provided', async () => {
@@ -163,6 +173,74 @@ describe('authenticate middleware', () => {
         await authenticate(req, res as any, next);
 
         expect(next).toHaveBeenCalled();
+    });
+
+    it('rejects blocked and stale authorization gates before trusting L1', async () => {
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
+        for (const gate of [
+            { state: 'blocked' },
+            { state: 'version', version: 'f'.repeat(64) },
+        ]) {
+            mockReadAccessState.mockResolvedValueOnce({ revoked: false, gate });
+            const req = createMockReq({
+                headers: { authorization: `Bearer ${token}` }, cookies: {},
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            await authenticate(req, res as any, next);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('AUTHORIZATION_CHANGED');
+            expect(next).not.toHaveBeenCalled();
+        }
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('refreshes the database before initializing a missing gate and cannot resurrect stale L1 state', async () => {
+        const oldUser = buildAuthDbUser();
+        const oldVersion = buildUserAuthorizationVersion(oldUser as any);
+        const oldToken = signUserToken(oldUser);
+        mockReadAccessState.mockResolvedValueOnce({
+            revoked: false, gate: { state: 'version', version: oldVersion },
+        });
+        mockPrisma.user.findFirst.mockResolvedValueOnce(oldUser);
+        const firstReq = createMockReq({ headers: { authorization: `Bearer ${oldToken}` }, cookies: {} });
+        const firstRes = createMockRes();
+        const firstNext = createMockNext();
+        await authenticate(firstReq, firstRes as any, firstNext.next);
+        expect(firstNext.next).toHaveBeenCalled();
+
+        const changedUser = buildAuthDbUser({ role: 'MANAGER', updatedAt: new Date('2026-07-14T00:00:01.123Z') });
+        mockReadAccessState.mockResolvedValueOnce({ revoked: false, gate: { state: 'missing' } });
+        mockPrisma.user.findFirst.mockResolvedValueOnce(changedUser);
+        const staleReq = createMockReq({ headers: { authorization: `Bearer ${oldToken}` }, cookies: {} });
+        const staleRes = createMockRes();
+        const staleNext = createMockNext();
+        await authenticate(staleReq, staleRes as any, staleNext.next);
+
+        expect(mockPrisma.user.findFirst).toHaveBeenCalledTimes(2);
+        expect(mockEnsureGate).toHaveBeenLastCalledWith(
+            'c1', 'u1', buildUserAuthorizationVersion(changedUser as any),
+        );
+        expect(staleRes.statusCode).toBe(401);
+        expect(staleRes.body.error.code).toBe('AUTHORIZATION_CHANGED');
+    });
+
+    it('fails closed with canonical 503 when the durable authorization store is unavailable', async () => {
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
+        mockReadAccessState.mockRejectedValueOnce(new RevocationStoreUnavailableError());
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await authenticate(req, res as any, next);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error.code).toBe('AUTHORIZATION_STORE_UNAVAILABLE');
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('rejects admin type tokens', async () => {
@@ -691,6 +769,10 @@ describe('invalidateUserCache — Redis pub/sub (R3)', () => {
             email: 'a@b.com',
         });
         const token = signUserToken(initialUser);
+        mockReadAccessState.mockResolvedValue({
+            revoked: false,
+            gate: { state: 'version', version: buildUserAuthorizationVersion(initialUser as any) },
+        });
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
         const res = createMockRes();
         const { next } = createMockNext();
@@ -735,6 +817,10 @@ describe('invalidateUserCache — Redis pub/sub (R3)', () => {
     it('caches a user entry that is still valid within the 10s window', async () => {
         const current = buildAuthDbUser({ id: 'user-ttl', email: 'ttl@b.com', name: 'TTL Test' });
         const token = signUserToken(current);
+        mockReadAccessState.mockResolvedValue({
+            revoked: false,
+            gate: { state: 'version', version: buildUserAuthorizationVersion(current as any) },
+        });
 
         mockPrisma.user.findFirst.mockResolvedValue(current);
 

@@ -401,7 +401,13 @@ async function requireCurrentSocketUser(
         maxSnapshotAgeMs > 0
         && Date.now() - previous.verifiedAt <= maxSnapshotAgeMs
     ) {
-        return previous;
+        try {
+            if (!(await isSocketSessionRevoked(previous))) return previous;
+            revokeSocket(socket, reason);
+        } catch {
+            revokeSocket(socket, 'realtime-unavailable');
+        }
+        return null;
     }
 
     try {

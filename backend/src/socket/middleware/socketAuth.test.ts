@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
     isAccessTokenHashRevoked: vi.fn(),
     isAccessTokenRevokedStrict: vi.fn(),
     isAccessTokenHashRevokedStrict: vi.fn(),
+    readAccessTokenAuthorizationGateStrict: vi.fn(),
+    readTokenAndAuthorizationGateStrict: vi.fn(),
+    ensureUserAuthorizationVersionStrict: vi.fn(),
     findRevokedAccessTokenHashes: vi.fn().mockResolvedValue(new Set()),
 }));
 
@@ -36,11 +39,21 @@ vi.mock('../../services/authService', () => ({
         isAccessTokenHashRevoked: mocks.isAccessTokenHashRevoked,
         isAccessTokenRevokedStrict: mocks.isAccessTokenRevokedStrict,
         isAccessTokenHashRevokedStrict: mocks.isAccessTokenHashRevokedStrict,
+        readAccessTokenAuthorizationGateStrict: mocks.readAccessTokenAuthorizationGateStrict,
         findRevokedAccessTokenHashes: mocks.findRevokedAccessTokenHashes,
     },
 }));
 
-import { refreshSocketUser, verifySocketToken } from './socketAuth';
+vi.mock('../../services/cacheInvalidator', () => ({
+    RevocationStoreUnavailableError: class RevocationStoreUnavailableError extends Error {
+        readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+    },
+    readTokenAndAuthorizationGateStrict: mocks.readTokenAndAuthorizationGateStrict,
+    ensureUserAuthorizationVersionStrict: mocks.ensureUserAuthorizationVersionStrict,
+    isRedisRevocationStoreAvailable: vi.fn().mockReturnValue(true),
+}));
+
+import { isSocketSessionRevoked, refreshSocketUser, verifySocketToken } from './socketAuth';
 
 function currentUser(overrides: Record<string, unknown> = {}) {
     return {
@@ -78,6 +91,15 @@ describe('socket authorization refresh', () => {
         mocks.isAccessTokenHashRevoked.mockResolvedValue(false);
         mocks.isAccessTokenRevokedStrict.mockResolvedValue(false);
         mocks.isAccessTokenHashRevokedStrict.mockResolvedValue(false);
+        mocks.readAccessTokenAuthorizationGateStrict.mockResolvedValue({
+            revoked: false,
+            gate: { state: 'missing' },
+        });
+        mocks.readTokenAndAuthorizationGateStrict.mockResolvedValue({
+            revoked: false,
+            gate: { state: 'missing' },
+        });
+        mocks.ensureUserAuthorizationVersionStrict.mockResolvedValue(true);
         mocks.getTenantPrisma.mockReturnValue({
             user: { findFirst: mocks.findFirst },
         });
@@ -176,6 +198,39 @@ describe('socket authorization refresh', () => {
         expect(mocks.findFirst).not.toHaveBeenCalled();
     });
 
+    it('rejects blocked and old durable authorization gates before database refresh', async () => {
+        mocks.verify.mockReturnValue({
+            userId: 'user-1',
+            companyId: 'company-1',
+            type: 'user',
+            authzVersion: 'a'.repeat(64),
+            exp: Math.floor(Date.now() / 1_000) + 60,
+        });
+        for (const gate of [
+            { state: 'blocked' },
+            { state: 'version', version: 'b'.repeat(64) },
+        ]) {
+            mocks.readAccessTokenAuthorizationGateStrict.mockResolvedValueOnce({ revoked: false, gate });
+            await expect(verifySocketToken('stale-token')).resolves.toBeNull();
+        }
+        expect(mocks.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('never recreates a missing durable gate from an open socket snapshot', async () => {
+        mocks.readTokenAndAuthorizationGateStrict.mockResolvedValueOnce({
+            revoked: false,
+            gate: { state: 'missing' },
+        });
+
+        await expect(isSocketSessionRevoked({
+            ...await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' }),
+            accessTokenHash: 'token-hash',
+            expiresAt: Date.now() + 60_000,
+            revocationCheckedAt: Date.now(),
+        } as any)).resolves.toBe(true);
+        expect(mocks.ensureUserAuthorizationVersionStrict).not.toHaveBeenCalled();
+    });
+
     it('accepts only an exact authorization fingerprint, including same-second mutations', async () => {
         const current = await refreshSocketUser({
             userId: 'user-1',
@@ -200,7 +255,10 @@ describe('socket authorization refresh', () => {
     });
 
     it('rejects an explicitly revoked access token after cheap signature verification', async () => {
-        mocks.isAccessTokenRevokedStrict.mockResolvedValue(true);
+        mocks.readAccessTokenAuthorizationGateStrict.mockResolvedValue({
+            revoked: true,
+            gate: { state: 'missing' },
+        });
         mocks.verify.mockReturnValue({ type: 'user' });
 
         await expect(verifySocketToken('logged-out-token')).resolves.toBeNull();

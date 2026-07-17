@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     _resetCacheInvalidatorForTesting,
     _setCacheInvalidatorClientsForTesting,
+    prepareUserAuthorizationBarrierStrict,
+    publishUserCacheInvalidation,
     publishUserSocketRevocation,
+    readTokenAndAuthorizationGateStrict,
+    setUserAuthorizationVersionFromBarrierStrict,
     isRedisRevocationStoreAvailable,
     redisIsRevokedTokenStrict,
     redisFindRevokedTokens,
@@ -30,6 +34,54 @@ describe('socket revocation pub/sub', () => {
             SOCKET_REVOKE_CHANNEL,
             JSON.stringify(event),
         );
+    });
+
+    it('treats PUBLISH=0 as missed fanout instead of an acknowledgement', async () => {
+        const publish = vi.fn().mockResolvedValue(0);
+        _setCacheInvalidatorClientsForTesting({ publish } as any, null);
+
+        await expect(publishUserCacheInvalidation('user-1')).resolves.toBe(false);
+        await expect(publishUserSocketRevocation({
+            companyId: 'company-1', userId: 'user-1', reason: 'role-changed',
+        })).resolves.toBe(false);
+    });
+
+    it('reads token revocation and authorization gate in one strict MGET', async () => {
+        const version = 'a'.repeat(64);
+        const mget = vi.fn().mockResolvedValue(['1', `version:${version}`]);
+        _setCacheInvalidatorClientsForTesting({ status: 'ready', mget } as any, null);
+
+        await expect(readTokenAndAuthorizationGateStrict(
+            'token-hash', 'company-1', 'user-1',
+        )).resolves.toEqual({ revoked: true, gate: { state: 'version', version } });
+        expect(mget).toHaveBeenCalledOnce();
+        expect(mget.mock.calls[0][0]).toBe('revoked:at:token-hash');
+        expect(mget.mock.calls[0][1]).toMatch(/^authz:user:[0-9a-f]{64}$/);
+    });
+
+    it('uses nonce-bound Lua transitions and fails closed on a lost barrier race', async () => {
+        const nonce = 'b'.repeat(32);
+        const version = 'c'.repeat(64);
+        const evalCommand = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+        _setCacheInvalidatorClientsForTesting({ status: 'ready', eval: evalCommand } as any, null);
+
+        await expect(prepareUserAuthorizationBarrierStrict(
+            'company-1', 'user-1', nonce,
+        )).resolves.toBeUndefined();
+        await expect(setUserAuthorizationVersionFromBarrierStrict(
+            'company-1', 'user-1', nonce, version,
+        )).resolves.toBeUndefined();
+        expect(evalCommand.mock.calls[0]).toEqual(expect.arrayContaining([
+            1, expect.stringMatching(/^authz:user:/), `blocked:${nonce}`,
+        ]));
+        expect(evalCommand.mock.calls[1]).toEqual(expect.arrayContaining([
+            1, expect.stringMatching(/^authz:user:/), `blocked:${nonce}`, `version:${version}`,
+        ]));
+
+        evalCommand.mockResolvedValueOnce(0);
+        await expect(prepareUserAuthorizationBarrierStrict(
+            'company-1', 'user-1', nonce,
+        )).rejects.toMatchObject({ code: 'REVOCATION_STORE_UNAVAILABLE' });
     });
 
     it('reports readiness and fails strict realtime checks closed', async () => {

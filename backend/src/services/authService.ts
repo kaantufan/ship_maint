@@ -10,6 +10,8 @@ import {
     redisSetRevokedTokenStrict,
     redisIsRevokedToken,
     redisIsRevokedTokenStrict,
+    readTokenAndAuthorizationGateStrict,
+    type UserAuthorizationGate,
 } from './cacheInvalidator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
@@ -216,6 +218,20 @@ export class AuthService {
             else return true;
         }
         return redisIsRevokedTokenStrict(key);
+    }
+
+    async readAccessTokenAuthorizationGateStrict(
+        token: string,
+        companyId: string,
+        userId: string,
+    ): Promise<{ revoked: boolean; gate: UserAuthorizationGate }> {
+        const key = this.hashToken(token);
+        const expiresAt = this.revokedAccessTokens.get(key);
+        if (expiresAt && expiresAt >= Date.now()) {
+            return { revoked: true, gate: { state: 'blocked' } };
+        }
+        if (expiresAt) this.revokedAccessTokens.delete(key);
+        return readTokenAndAuthorizationGateStrict(key, companyId, userId);
     }
 
     async findRevokedAccessTokenHashes(keys: string[]): Promise<Set<string>> {

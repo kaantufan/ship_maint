@@ -26,6 +26,7 @@
  */
 
 import Redis from 'ioredis';
+import crypto from 'node:crypto';
 import logger from '../config/logger';
 
 export const CACHE_INVALIDATE_CHANNEL = 'user-cache:invalidate';
@@ -97,8 +98,7 @@ export function onRemoteSocketRevocation(
 export async function publishUserCacheInvalidation(userId: string): Promise<boolean> {
     if (!pubClient) return false;
     try {
-        await pubClient.publish(CACHE_INVALIDATE_CHANNEL, userId);
-        return true;
+        return (await pubClient.publish(CACHE_INVALIDATE_CHANNEL, userId)) > 0;
     } catch (err: any) {
         logger.warn('user-cache publish failed — degraded to local-only invalidation', {
             userId,
@@ -114,8 +114,7 @@ export async function publishUserSocketRevocation(
 ): Promise<boolean> {
     if (!pubClient) return false;
     try {
-        await pubClient.publish(SOCKET_REVOKE_CHANNEL, JSON.stringify(event));
-        return true;
+        return (await pubClient.publish(SOCKET_REVOKE_CHANNEL, JSON.stringify(event))) > 0;
     } catch (err: any) {
         logger.warn('user-socket revocation publish failed — degraded to local-only disconnect', {
             companyId: event.companyId,
@@ -135,6 +134,159 @@ export async function publishUserSocketRevocation(
  * single-instance case.
  */
 const REVOKED_TOKEN_PREFIX = 'revoked:at:';
+const USER_AUTHORIZATION_PREFIX = 'authz:user:';
+const AUTHORIZATION_GATE_SKEW_MS = 5 * 60_000;
+const AUTHORIZATION_GATE_FALLBACK_MS = 31 * 24 * 60 * 60_000;
+
+export type UserAuthorizationGate =
+    | { state: 'missing' }
+    | { state: 'blocked' }
+    | { state: 'version'; version: string };
+
+function authorizationGateKey(companyId: string, userId: string): string {
+    const correlation = crypto.createHash('sha256')
+        .update(`${companyId}\0${userId}`, 'utf8')
+        .digest('hex');
+    return `${USER_AUTHORIZATION_PREFIX}${correlation}`;
+}
+
+export function userAuthorizationGateTtlMs(value = process.env.JWT_ACCESS_EXPIRES_IN || '15m'): number {
+    const match = /^(\d+)(s|m|h|d)$/i.exec(value.trim());
+    if (!match) return AUTHORIZATION_GATE_FALLBACK_MS;
+    const amount = Number(match[1]);
+    const unitMs = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2].toLowerCase()]!;
+    const parsed = amount * unitMs;
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) return AUTHORIZATION_GATE_FALLBACK_MS;
+    return Math.max(parsed + AUTHORIZATION_GATE_SKEW_MS, 20 * 60_000);
+}
+
+function parseAuthorizationGate(value: string | null): UserAuthorizationGate {
+    if (value === null) return { state: 'missing' };
+    if (/^blocked:[0-9a-f]{32}$/.test(value)) return { state: 'blocked' };
+    const match = /^version:([0-9a-f]{64})$/.exec(value);
+    if (match) return { state: 'version', version: match[1] };
+    return { state: 'blocked' };
+}
+
+function requireReadyPublisher(): Redis {
+    if (!isRedisRevocationStoreAvailable()) throw new RevocationStoreUnavailableError();
+    return pubClient!;
+}
+
+/** One strict round-trip for the token denylist and durable per-user gate. */
+export async function readTokenAndAuthorizationGateStrict(
+    tokenHash: string,
+    companyId: string,
+    userId: string,
+): Promise<{ revoked: boolean; gate: UserAuthorizationGate }> {
+    try {
+        const values = await requireReadyPublisher().mget(
+            `${REVOKED_TOKEN_PREFIX}${tokenHash}`,
+            authorizationGateKey(companyId, userId),
+        );
+        return { revoked: values[0] !== null, gate: parseAuthorizationGate(values[1] ?? null) };
+    } catch (error: any) {
+        if (error instanceof RevocationStoreUnavailableError) throw error;
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
+
+export async function readUserAuthorizationGateStrict(
+    companyId: string,
+    userId: string,
+): Promise<UserAuthorizationGate> {
+    try {
+        return parseAuthorizationGate(await requireReadyPublisher().get(authorizationGateKey(companyId, userId)));
+    } catch (error: any) {
+        if (error instanceof RevocationStoreUnavailableError) throw error;
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
+
+export async function initializeUserAuthorizationVersionStrict(
+    companyId: string,
+    userId: string,
+    version: string,
+): Promise<UserAuthorizationGate> {
+    if (!/^[0-9a-f]{64}$/.test(version)) throw new Error('Invalid authorization revision');
+    const client = requireReadyPublisher();
+    const key = authorizationGateKey(companyId, userId);
+    try {
+        await client.set(key, `version:${version}`, 'PX', userAuthorizationGateTtlMs(), 'NX');
+        return parseAuthorizationGate(await client.get(key));
+    } catch (error: any) {
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
+
+export async function ensureUserAuthorizationVersionStrict(
+    companyId: string,
+    userId: string,
+    version: string,
+): Promise<boolean> {
+    let gate = await readUserAuthorizationGateStrict(companyId, userId);
+    if (gate.state === 'missing') {
+        gate = await initializeUserAuthorizationVersionStrict(companyId, userId, version);
+    }
+    return gate.state === 'version' && gate.version === version;
+}
+
+const PREPARE_AUTHORIZATION_BARRIER_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current and string.sub(current, 1, 8) == 'blocked:' then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1
+`;
+
+const COMPARE_SET_AUTHORIZATION_SCRIPT = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+return 1
+`;
+
+export async function prepareUserAuthorizationBarrierStrict(
+    companyId: string,
+    userId: string,
+    nonce: string,
+): Promise<void> {
+    if (!/^[0-9a-f]{32}$/.test(nonce)) throw new Error('Invalid authorization barrier nonce');
+    try {
+        const applied = await requireReadyPublisher().eval(
+            PREPARE_AUTHORIZATION_BARRIER_SCRIPT,
+            1,
+            authorizationGateKey(companyId, userId),
+            `blocked:${nonce}`,
+            String(userAuthorizationGateTtlMs()),
+        );
+        if (applied !== 1) throw new RevocationStoreUnavailableError('Authorization barrier already blocked');
+    } catch (error: any) {
+        if (error instanceof RevocationStoreUnavailableError) throw error;
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
+
+export async function setUserAuthorizationVersionFromBarrierStrict(
+    companyId: string,
+    userId: string,
+    nonce: string,
+    version: string,
+): Promise<void> {
+    if (!/^[0-9a-f]{64}$/.test(version)) throw new Error('Invalid authorization revision');
+    try {
+        const applied = await requireReadyPublisher().eval(
+            COMPARE_SET_AUTHORIZATION_SCRIPT,
+            1,
+            authorizationGateKey(companyId, userId),
+            `blocked:${nonce}`,
+            `version:${version}`,
+            String(userAuthorizationGateTtlMs()),
+        );
+        if (applied !== 1) throw new RevocationStoreUnavailableError('Authorization barrier changed concurrently');
+    } catch (error: any) {
+        if (error instanceof RevocationStoreUnavailableError) throw error;
+        throw new RevocationStoreUnavailableError(error?.message);
+    }
+}
 
 export async function redisSetRevokedToken(tokenHash: string, ttlMs: number): Promise<void> {
     if (!pubClient || ttlMs <= 0) return;

@@ -14,6 +14,8 @@ const {
     disconnectPersonnelSocketsAcrossInstances,
     sendPasswordResetEmail,
     sendVerificationEmail,
+    prepareUserAuthorizationBarrierStrict,
+    setUserAuthorizationVersionFromBarrierStrict,
     mockLogger,
 } = vi.hoisted(() => ({
     lockContext: vi.fn(),
@@ -27,6 +29,8 @@ const {
     disconnectPersonnelSocketsAcrossInstances: vi.fn(),
     sendPasswordResetEmail: vi.fn(),
     sendVerificationEmail: vi.fn(),
+    prepareUserAuthorizationBarrierStrict: vi.fn(),
+    setUserAuthorizationVersionFromBarrierStrict: vi.fn(),
     mockLogger: { error: vi.fn() },
 }));
 
@@ -45,6 +49,10 @@ vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockRes
 vi.mock('./emailService', () => ({
     sendPasswordResetEmail,
     sendVerificationEmail,
+}));
+vi.mock('./cacheInvalidator', () => ({
+    prepareUserAuthorizationBarrierStrict,
+    setUserAuthorizationVersionFromBarrierStrict,
 }));
 vi.mock('../config/logger', () => ({ default: mockLogger }));
 
@@ -84,15 +92,28 @@ function target(overrides: Record<string, unknown> = {}) {
         email: 'tech@example.com',
         username: 'tech',
         passwordHash: 'secret',
+        invitedById: null,
         role: UserRole.TECHNICIAN,
         status: UserStatus.APPROVED,
         isActive: true,
         emailVerified: true,
         twoFactorEnabled: false,
         deletedAt: null,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
         updatedAt,
         rankId: 'rank-1',
-        rank: { id: 'rank-1', name: 'Technical Manager', level: 3 },
+        rank: {
+            id: 'rank-1',
+            name: 'Technical Manager',
+            level: 3,
+            maxManageableLevel: 4,
+            canManagePersonnel: true,
+            permissions: [],
+            canApprove: false,
+            canAssignPermissions: false,
+            canCreateRanks: false,
+            updatedAt: new Date('2026-07-01T00:00:00.000Z'),
+        },
         facilityAssignments: [{ facilityId: 'facility-1' }],
         partAssignments: [],
         deviceSessions: [{ lastActiveAt: new Date('2026-07-14T09:59:00.000Z') }],
@@ -128,6 +149,8 @@ beforeEach(() => {
     revokePersonnelSessions.mockResolvedValue(undefined);
     validatePersonnelAssignments.mockResolvedValue(undefined);
     writePersonnelAudit.mockResolvedValue(undefined);
+    prepareUserAuthorizationBarrierStrict.mockResolvedValue(undefined);
+    setUserAuthorizationVersionFromBarrierStrict.mockResolvedValue(undefined);
     lockTenantQuota.mockResolvedValue({ allowed: true, max: 100, current: 1 });
     getTenantPrisma.mockReturnValue({ tenant: true });
     invalidateUserCacheAcrossInstances.mockResolvedValue(undefined);
@@ -686,7 +709,7 @@ describe('tenant access email and account lifecycle mutations', () => {
 });
 
 describe('tenant access distributed authorization propagation', () => {
-    it('returns a truthful 503 and failed audit when either fanout path fails', async () => {
+    it('keeps the durable gate authoritative when best-effort fanout has no acknowledgement', async () => {
         const db = dbWith();
         lockFor(target({ role: UserRole.TECHNICIAN }));
         invalidateUserCacheAcrossInstances.mockRejectedValueOnce(new Error('redis unavailable'));
@@ -697,10 +720,7 @@ describe('tenant access distributed authorization propagation', () => {
             'user-2',
             updatedAt.toISOString(),
             UserRole.MANAGER,
-        )).rejects.toMatchObject({
-            statusCode: 503,
-            code: 'AUTHORIZATION_PROPAGATION_UNAVAILABLE',
-        });
+        )).resolves.toMatchObject({ id: 'user-2' });
         expect(disconnectPersonnelSocketsAcrossInstances).toHaveBeenCalledWith(
             actor.companyId,
             ['user-2'],
@@ -712,7 +732,7 @@ describe('tenant access distributed authorization propagation', () => {
             LogAction.UPDATE,
             'user-2',
             'Tenant access external effect outcome',
-            expect.objectContaining({ effect: 'authorization-propagation', outcome: 'failed' }),
+            expect.objectContaining({ effect: 'authorization-fanout', outcome: 'failed' }),
         );
     });
 
@@ -728,17 +748,16 @@ describe('tenant access distributed authorization propagation', () => {
             updatedAt.toISOString(),
             UserRole.MANAGER,
         )).rejects.toThrow('audit unavailable');
+        expect(prepareUserAuthorizationBarrierStrict).toHaveBeenCalledOnce();
+        expect(setUserAuthorizationVersionFromBarrierStrict).toHaveBeenCalledOnce();
         expect(invalidateUserCacheAcrossInstances).not.toHaveBeenCalled();
         expect(disconnectPersonnelSocketsAcrossInstances).not.toHaveBeenCalled();
     });
 
-    it('never reports success when failed-outcome audit persistence also fails', async () => {
+    it('fails closed after commit when the durable barrier cannot be finalized', async () => {
         const db = dbWith();
         lockFor(target({ role: UserRole.TECHNICIAN }));
-        writePersonnelAudit
-            .mockResolvedValueOnce(undefined)
-            .mockRejectedValueOnce(new Error('failure audit unavailable'));
-        disconnectPersonnelSocketsAcrossInstances.mockRejectedValueOnce(new Error('socket fanout unavailable'));
+        setUserAuthorizationVersionFromBarrierStrict.mockRejectedValueOnce(new Error('redis unavailable'));
 
         await expect(changeTenantAccessRole(
             db,
@@ -746,7 +765,38 @@ describe('tenant access distributed authorization propagation', () => {
             'user-2',
             updatedAt.toISOString(),
             UserRole.MANAGER,
-        )).rejects.toThrow('failure audit unavailable');
-        expect(invalidateUserCacheAcrossInstances).toHaveBeenCalledWith('user-2');
+        )).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+        });
+        expect(invalidateUserCacheAcrossInstances).not.toHaveBeenCalled();
+        expect(disconnectPersonnelSocketsAcrossInstances).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).toHaveBeenCalledWith(
+            db,
+            expect.objectContaining({ id: actor.id }),
+            LogAction.UPDATE,
+            'user-2',
+            'Tenant access external effect outcome',
+            expect.objectContaining({ effect: 'authorization-propagation', outcome: 'failed' }),
+        );
+    });
+
+    it('reports compensation failure while leaving authorization blocked', async () => {
+        const db = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN }));
+        writePersonnelAudit.mockRejectedValueOnce(new Error('audit unavailable'));
+        setUserAuthorizationVersionFromBarrierStrict.mockRejectedValueOnce(new Error('redis unavailable'));
+
+        await expect(changeTenantAccessRole(
+            db,
+            actor,
+            'user-2',
+            updatedAt.toISOString(),
+            UserRole.MANAGER,
+        )).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_COMPENSATION_FAILED',
+        });
+        expect(invalidateUserCacheAcrossInstances).not.toHaveBeenCalled();
     });
 });

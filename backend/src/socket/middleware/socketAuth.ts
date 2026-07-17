@@ -6,7 +6,9 @@ import { UserRole } from '@prisma/client';
 import { assertWorkOrderAccess } from '../../middleware/facilityAccess';
 import { authService } from '../../services/authService';
 import {
+    ensureUserAuthorizationVersionStrict,
     isRedisRevocationStoreAvailable,
+    readTokenAndAuthorizationGateStrict,
     RevocationStoreUnavailableError,
 } from '../../services/cacheInvalidator';
 import {
@@ -182,10 +184,19 @@ export const refreshSocketUser = async (
     };
 };
 
-export const isSocketSessionRevoked = async (user: SocketAuthData): Promise<boolean> => (
-    user.accessTokenHash.length > 0
-    && authService.isAccessTokenHashRevokedStrict(user.accessTokenHash)
-);
+export const isSocketSessionRevoked = async (user: SocketAuthData): Promise<boolean> => {
+    if (user.accessTokenHash.length === 0) return true;
+    const accessState = await readTokenAndAuthorizationGateStrict(
+        user.accessTokenHash,
+        user.companyId,
+        user.userId,
+    );
+    if (accessState.revoked || accessState.gate.state === 'blocked') return true;
+    // An open socket is not authoritative enough to recreate a missing gate:
+    // its snapshot may predate a Redis restart or authorization mutation.
+    if (accessState.gate.state === 'missing') return true;
+    return accessState.gate.version !== user.authzVersion;
+};
 
 export const isSocketRevocationStoreAvailable = (): boolean => (
     isRedisRevocationStoreAvailable()
@@ -205,7 +216,19 @@ export const verifySocketToken = async (
     try {
         const decoded = preverified ?? preverifySocketToken(token);
         if (!decoded) return null;
-        if (await authService.isAccessTokenRevokedStrict(token)) return null;
+        const accessState = await authService.readAccessTokenAuthorizationGateStrict(
+            token,
+            decoded.companyId,
+            decoded.userId,
+        );
+        if (
+            accessState.revoked
+            || accessState.gate.state === 'blocked'
+            || (
+                accessState.gate.state === 'version'
+                && accessState.gate.version !== decoded.authzVersion
+            )
+        ) return null;
 
         const user = await refreshSocketUser({
             userId: decoded.userId,
@@ -229,6 +252,11 @@ export const verifySocketToken = async (
         ) {
             return null;
         }
+
+        const gateCurrent = accessState.gate.state === 'missing'
+            ? await ensureUserAuthorizationVersionStrict(decoded.companyId, decoded.userId, user.authzVersion)
+            : accessState.gate.state === 'version' && accessState.gate.version === user.authzVersion;
+        if (!gateCurrent) return null;
 
         return user;
     } catch (error) {
