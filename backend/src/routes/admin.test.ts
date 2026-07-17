@@ -59,7 +59,7 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockCo
         mockJwt,
         mockLogger,
         mockConfig: {
-            jwtSecret: 'test-secret-key-at-least-16-chars',
+            jwtSecret: 'test-secret-key-at-leas00000000-0000-4000-8000-0000000002036-chars',
             nodeEnv: 'development',
             appUrl: 'http://localhost:5173',
             appDomain: 'test-platform.com',
@@ -194,7 +194,7 @@ async function runExpressRoute(method: string, path: string, req: any, res: any)
 // Mock admin user attached to requests
 // ============================================
 const MOCK_ADMIN_USER = {
-    id: 'admin-1',
+    id: '00000000-0000-4000-8000-000000000101',
     email: 'admin@platform.com',
     name: 'Platform Admin',
     role: AdminRole.SUPER_ADMIN};
@@ -495,7 +495,7 @@ describe('Admin Routes', () => {
                     maxUsers: '120',
                     maxFacilities: '25',
                     status: 'active',
-                    logoUrl: 'branding/logos/company-1.png',
+                    logoUrl: 'branding/logos/00000000-0000-4000-8000-000000000102.png',
                     billingEmail: '  BILLING@EXAMPLE.COM  ',
                     subscriptionStartDate: '2026-07-17T00:00:00.000Z',
                     subscriptionEndDate: '2027-07-17T00:00:00.000Z',
@@ -516,7 +516,7 @@ describe('Admin Routes', () => {
                     maxUsers: 120,
                     maxFacilities: 25,
                     status: 'active',
-                    logoUrl: 'branding/logos/company-1.png',
+                    logoUrl: 'branding/logos/00000000-0000-4000-8000-000000000102.png',
                     billingEmail: 'BILLING@EXAMPLE.COM',
                     subscriptionStartDate: new Date('2026-07-17T00:00:00.000Z'),
                     subscriptionEndDate: new Date('2027-07-17T00:00:00.000Z'),
@@ -574,7 +574,7 @@ describe('Admin Routes', () => {
                 { plan: 'enterprise', _count: 5 },
             ]);
             mockPrisma.company.findMany.mockResolvedValue([
-                { id: 't-1', name: 'Acme', subdomain: 'acme', plan: 'pro', status: 'active', createdAt: new Date() },
+                { id: '00000000-0000-4000-8000-000000000203', name: 'Acme', subdomain: 'acme', plan: 'pro', status: 'active', createdAt: new Date() },
             ]);
 
             const req = buildAdminReq({ method: 'GET' });
@@ -618,7 +618,7 @@ describe('Admin Routes', () => {
 
         it('should return paginated tenant list', async () => {
             const tenants = [
-                { id: 't-1', name: 'Acme Corp', subdomain: 'acme', _count: { users: 10, facilities: 3, workOrders: 50 }, tenantDomains: [] },
+                { id: '00000000-0000-4000-8000-000000000203', name: 'Acme Corp', subdomain: 'acme', _count: { users: 10, facilities: 3, workOrders: 50 }, tenantDomains: [] },
                 { id: 't-2', name: 'Beta Co', subdomain: 'beta', _count: { users: 5, facilities: 1, workOrders: 10 }, tenantDomains: [] },
             ];
             mockPrisma.company.findMany.mockResolvedValue(tenants);
@@ -716,7 +716,7 @@ describe('Admin Routes', () => {
 
         it('should return tenant detail when found', async () => {
             const tenant = {
-                id: 't-1',
+                id: '00000000-0000-4000-8000-000000000203',
                 name: 'Acme Corp',
                 subdomain: 'acme',
                 plan: 'pro',
@@ -726,14 +726,14 @@ describe('Admin Routes', () => {
                 users: [{ id: 'u-1', email: 'admin@acme.com', name: 'Admin', role: 'ADMIN', isActive: true, createdAt: new Date() }]};
             mockPrisma.company.findUnique.mockResolvedValue(tenant);
 
-            const req = buildAdminReq({ method: 'GET', params: { id: 't-1' } });
+            const req = buildAdminReq({ method: 'GET', params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.id).toBe('t-1');
+            expect(res.body.data.id).toBe('00000000-0000-4000-8000-000000000203');
             expect(res.body.data.name).toBe('Acme Corp');
             expect(res.body.data.users).toHaveLength(1);
             expect(res.body.data.tenantDomains).toHaveLength(1);
@@ -755,7 +755,7 @@ describe('Admin Routes', () => {
         it('should return 500 on database error', async () => {
             mockPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
 
-            const req = buildAdminReq({ method: 'GET', params: { id: 't-1' } });
+            const req = buildAdminReq({ method: 'GET', params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -775,7 +775,7 @@ describe('Admin Routes', () => {
             mockPrisma.company.findUnique.mockResolvedValue(null); // subdomain not taken
 
             const createdCompany = {
-                id: 'new-company-1',
+                id: '00000000-0000-4000-8000-000000000201',
                 name: 'New Corp',
                 subdomain: 'newcorp',
                 plan: 'pro',
@@ -784,7 +784,7 @@ describe('Admin Routes', () => {
                 maxUsers: 50,
                 maxFacilities: 20};
             const createdAdmin = {
-                id: 'new-user-1',
+                id: 'new-00000000-0000-4000-8000-000000000103',
                 email: 'admin@newcorp.com',
                 name: 'Company Administrator'};
 
@@ -813,14 +813,14 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.company.id).toBe('new-company-1');
+            expect(res.body.data.company.id).toBe('00000000-0000-4000-8000-000000000201');
             expect(res.body.data.tenantAdmin.email).toBe('admin@newcorp.com');
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
-                        adminUserId: 'admin-1',
+                        adminUserId: '00000000-0000-4000-8000-000000000101',
                         action: 'TENANT_CREATE',
-                        targetCompanyId: 'new-company-1'})})
+                        targetCompanyId: '00000000-0000-4000-8000-000000000201'})})
             );
         });
 
@@ -828,7 +828,7 @@ describe('Admin Routes', () => {
             mockPrisma.company.findUnique.mockResolvedValue(null);
 
             const createdCompany = {
-                id: 'new-company-2',
+                id: '00000000-0000-4000-8000-000000000202',
                 name: 'No Admin Corp',
                 subdomain: 'noadmin',
                 plan: 'basic',
@@ -936,12 +936,12 @@ describe('Admin Routes', () => {
         const handler = getHandler('patch', '/tenants/:id');
 
         it('should update tenant fields', async () => {
-            const updatedTenant = { id: 't-1', name: 'Updated Corp', plan: 'enterprise' };
+            const updatedTenant = { id: '00000000-0000-4000-8000-000000000203', name: 'Updated Corp', plan: 'enterprise' };
             mockPrisma.company.update.mockResolvedValue(updatedTenant);
 
             const req = buildAdminReq({
                 method: 'PATCH',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { name: 'Updated Corp', plan: 'enterprise', maxUsers: 999 }});
             const res = createMockRes();
 
@@ -952,7 +952,7 @@ describe('Admin Routes', () => {
             expect(res.body.data.name).toBe('Updated Corp');
             expect(mockPrisma.company.update).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 't-1' },
+                    where: { id: '00000000-0000-4000-8000-000000000203' },
                     data: expect.objectContaining({
                         name: 'Updated Corp',
                         plan: 'enterprise',
@@ -966,11 +966,11 @@ describe('Admin Routes', () => {
         });
 
         it('should only update allowed fields, ignoring unknown fields', async () => {
-            mockPrisma.company.update.mockResolvedValue({ id: 't-1', name: 'Corp' });
+            mockPrisma.company.update.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203', name: 'Corp' });
 
             const req = buildAdminReq({
                 method: 'PATCH',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { name: 'Corp', dangerousField: 'hack', passwordHash: 'evil' }});
             const res = createMockRes();
 
@@ -988,7 +988,7 @@ describe('Admin Routes', () => {
 
             const req = buildAdminReq({
                 method: 'PATCH',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { name: 'Fail Update' }});
             const res = createMockRes();
 
@@ -1007,7 +1007,7 @@ describe('Admin Routes', () => {
 
         it('should suspend a tenant with reason', async () => {
             const suspendedTenant = {
-                id: 't-1',
+                id: '00000000-0000-4000-8000-000000000203',
                 name: 'Suspended Corp',
                 status: 'suspended',
                 isActive: false,
@@ -1017,7 +1017,7 @@ describe('Admin Routes', () => {
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { reason: 'Non-payment' }});
             const res = createMockRes();
 
@@ -1028,7 +1028,7 @@ describe('Admin Routes', () => {
             expect(res.body.data.status).toBe('suspended');
             expect(mockPrisma.company.update).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 't-1' },
+                    where: { id: '00000000-0000-4000-8000-000000000203' },
                     data: expect.objectContaining({
                         status: 'suspended',
                         isActive: false,
@@ -1038,19 +1038,19 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     data: expect.objectContaining({
                         action: 'TENANT_SUSPEND',
-                        metadata: { reason: 'Non-payment' }})})
+                        metadata: undefined})})
             );
         });
 
         it('should suspend a tenant with default reason when none provided', async () => {
             mockPrisma.company.update.mockResolvedValue({
-                id: 't-1',
+                id: '00000000-0000-4000-8000-000000000203',
                 name: 'Corp',
                 status: 'suspended'});
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: {}});
             const res = createMockRes();
 
@@ -1069,7 +1069,7 @@ describe('Admin Routes', () => {
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: {}});
             const res = createMockRes();
 
@@ -1088,7 +1088,7 @@ describe('Admin Routes', () => {
 
         it('should activate a suspended tenant', async () => {
             const activatedTenant = {
-                id: 't-1',
+                id: '00000000-0000-4000-8000-000000000203',
                 name: 'Reactivated Corp',
                 status: 'active',
                 isActive: true,
@@ -1098,7 +1098,7 @@ describe('Admin Routes', () => {
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: {}});
             const res = createMockRes();
 
@@ -1110,7 +1110,7 @@ describe('Admin Routes', () => {
             expect(res.body.data.isActive).toBe(true);
             expect(mockPrisma.company.update).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 't-1' },
+                    where: { id: '00000000-0000-4000-8000-000000000203' },
                     data: {
                         status: 'active',
                         isActive: true,
@@ -1129,7 +1129,7 @@ describe('Admin Routes', () => {
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: {}});
             const res = createMockRes();
 
@@ -1156,13 +1156,13 @@ describe('Admin Routes', () => {
         }
 
         it('sets a cookie-only impersonation session for the tenant admin', async () => {
-            const company = { id: 't-1', name: 'Acme Corp', subdomain: 'acme' };
+            const company = { id: '00000000-0000-4000-8000-000000000203', name: 'Acme Corp', subdomain: 'acme' };
             const targetUser = {
-                id: 'tenant-admin-1',
+                id: 'tenant-00000000-0000-4000-8000-000000000101',
                 email: 'admin@acme.com',
                 name: 'Acme Admin',
                 role: 'ADMIN',
-                companyId: 't-1',
+                companyId: '00000000-0000-4000-8000-000000000203',
                 isActive: true,
                 rank: null};
 
@@ -1172,7 +1172,7 @@ describe('Admin Routes', () => {
             mockPrisma.company.findUnique.mockResolvedValue(company);
             mockPrisma.user.findFirst.mockResolvedValue(targetUser);
 
-            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const req = buildImpersonateReq({ params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes() as any;
             res.cookie = vi.fn();
             res.clearCookie = vi.fn();
@@ -1198,9 +1198,9 @@ describe('Admin Routes', () => {
             );
             expect(mockJwt.sign).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    userId: 'tenant-admin-1',
+                    userId: 'tenant-00000000-0000-4000-8000-000000000101',
                     type: 'impersonation'}),
-                'test-secret-key-at-least-16-chars',
+                'test-secret-key-at-leas00000000-0000-4000-8000-0000000002036-chars',
                 {
                     algorithm: 'HS256',
                     issuer: 'neryth-user',
@@ -1212,26 +1212,26 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     data: expect.objectContaining({
                         action: 'IMPERSONATE',
-                        targetUserId: 'tenant-admin-1'})})
+                        targetUserId: 'tenant-00000000-0000-4000-8000-000000000101'})})
             );
         });
 
         it('does not set a shadow cookie when the mandatory audit write fails', async () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
             mockBcrypt.compare.mockResolvedValue(true);
-            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Acme Corp', subdomain: 'acme' });
+            mockPrisma.company.findUnique.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203', name: 'Acme Corp', subdomain: 'acme' });
             mockPrisma.user.findFirst.mockResolvedValue({
-                id: 'tenant-admin-1',
+                id: 'tenant-00000000-0000-4000-8000-000000000101',
                 email: 'admin@acme.com',
                 name: 'Acme Admin',
                 role: 'ADMIN',
-                companyId: 't-1',
+                companyId: '00000000-0000-4000-8000-000000000203',
                 isActive: true,
                 rank: null,
             });
             mockPrisma.godAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
 
-            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const req = buildImpersonateReq({ params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes() as any;
             res.cookie = vi.fn();
             res.clearCookie = vi.fn();
@@ -1253,13 +1253,13 @@ describe('Admin Routes', () => {
             });
             mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
             mockBcrypt.compare.mockResolvedValue(true);
-            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Acme', subdomain: 'acme' });
+            mockPrisma.company.findUnique.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203', name: 'Acme', subdomain: 'acme' });
             mockPrisma.user.findFirst.mockResolvedValue({
-                id: 'user-1', email: 'admin@acme.test', name: 'Admin', role: 'ADMIN',
-                companyId: 't-1', isActive: true, rank: null,
+                id: '00000000-0000-4000-8000-000000000103', email: 'admin@acme.test', name: 'Admin', role: 'ADMIN',
+                companyId: '00000000-0000-4000-8000-000000000203', isActive: true, rank: null,
             });
             const req = buildImpersonateReq({
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 hostname: 'admin.neryth.test',
             });
             const res = createMockRes() as any;
@@ -1276,7 +1276,7 @@ describe('Admin Routes', () => {
         it('should return 403 when not PLATFORM_ADMIN', async () => {
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { confirmPassword: 'pw' },
                 // Default MOCK_ADMIN_USER has role SUPER_ADMIN, not PLATFORM_ADMIN
             });
@@ -1291,7 +1291,7 @@ describe('Admin Routes', () => {
         it('should return 400 when confirmPassword missing', async () => {
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 adminUser: { ...MOCK_ADMIN_USER, role: 'PLATFORM_ADMIN' },
                 body: {}});
             const res = createMockRes();
@@ -1306,7 +1306,7 @@ describe('Admin Routes', () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
             mockBcrypt.compare.mockResolvedValue(false);
 
-            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const req = buildImpersonateReq({ params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -1338,10 +1338,10 @@ describe('Admin Routes', () => {
         it('should return 404 when no active admin found for tenant', async () => {
             mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
             mockBcrypt.compare.mockResolvedValue(true);
-            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Corp' });
+            mockPrisma.company.findUnique.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203', name: 'Corp' });
             mockPrisma.user.findFirst.mockResolvedValue(null);
 
-            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const req = buildImpersonateReq({ params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -1355,7 +1355,7 @@ describe('Admin Routes', () => {
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
 
-            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const req = buildImpersonateReq({ params: { id: '00000000-0000-4000-8000-000000000203' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -1382,7 +1382,7 @@ describe('Admin Routes', () => {
 
         it('returns 404 when ENABLE_CUSTOM_DOMAINS is off (V7.6 gate)', async () => {
             delete process.env.ENABLE_CUSTOM_DOMAINS;
-            const req = createMockReq({ params: { id: 't-1' }, body: { domain: 'app.acme.com' } });
+            const req = createMockReq({ params: { id: '00000000-0000-4000-8000-000000000203' }, body: { domain: 'app.acme.com' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -1391,7 +1391,7 @@ describe('Admin Routes', () => {
         });
 
         it('should add a custom domain to a tenant', async () => {
-            const company = { id: 't-1', name: 'Acme Corp' };
+            const company = { id: '00000000-0000-4000-8000-000000000203', name: 'Acme Corp' };
             mockPrisma.company.findUnique.mockResolvedValue(company);
             mockPrisma.tenantDomain.findUnique.mockResolvedValue(null); // domain not taken
 
@@ -1402,12 +1402,12 @@ describe('Admin Routes', () => {
                 isPrimary: false,
                 verified: false,
                 dnsChallenge: 'verify-abc123',
-                companyId: 't-1'};
+                companyId: '00000000-0000-4000-8000-000000000203'};
             mockPrisma.tenantDomain.create.mockResolvedValue(createdDomain);
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { domain: 'maintenance.acme.com' }});
             const res = createMockRes();
 
@@ -1442,12 +1442,12 @@ describe('Admin Routes', () => {
         });
 
         it('should return 409 when domain is already registered', async () => {
-            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1' });
+            mockPrisma.company.findUnique.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203' });
             mockPrisma.tenantDomain.findUnique.mockResolvedValue({ id: 'existing-dom', domain: 'taken.com' });
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { domain: 'taken.com' }});
             const res = createMockRes();
 
@@ -1458,13 +1458,13 @@ describe('Admin Routes', () => {
         });
 
         it('should return 500 on database error during domain creation', async () => {
-            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1' });
+            mockPrisma.company.findUnique.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000203' });
             mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
             mockPrisma.tenantDomain.create.mockRejectedValue(new Error('DB error'));
 
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 't-1' },
+                params: { id: '00000000-0000-4000-8000-000000000203' },
                 body: { domain: 'fail.example.com' }});
             const res = createMockRes();
 
@@ -1485,11 +1485,11 @@ describe('Admin Routes', () => {
             const logs = [
                 {
                     id: 'log-1',
-                    adminUserId: 'admin-1',
+                    adminUserId: '00000000-0000-4000-8000-000000000101',
                     action: 'TENANT_CREATE',
                     description: 'Created tenant',
                     createdAt: new Date(),
-                    adminUser: { id: 'admin-1', name: 'Admin', email: 'admin@platform.com' }},
+                    adminUser: { id: '00000000-0000-4000-8000-000000000101', name: 'Admin', email: 'admin@platform.com' }},
             ];
             mockPrisma.adminAuditLog.findMany.mockResolvedValue(logs);
             mockPrisma.adminAuditLog.count.mockResolvedValue(1);
@@ -1513,7 +1513,7 @@ describe('Admin Routes', () => {
 
             const req = buildAdminReq({
                 method: 'GET',
-                query: { companyId: 't-1', action: 'TENANT_SUSPEND' }});
+                query: { companyId: '00000000-0000-4000-8000-000000000203', action: 'TENANT_SUSPEND' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1521,7 +1521,7 @@ describe('Admin Routes', () => {
             expect(mockPrisma.adminAuditLog.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: {
-                        targetCompanyId: 't-1',
+                        targetCompanyId: '00000000-0000-4000-8000-000000000203',
                         action: 'TENANT_SUSPEND'}})
             );
         });

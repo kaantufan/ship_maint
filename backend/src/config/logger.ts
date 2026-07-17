@@ -44,7 +44,7 @@ const BASIC_AUTH_REGEX = /\b(Basic\s+)[A-Za-z0-9+/=]+/gi;
 const DIGEST_AUTH_REGEX = /\b(Digest\s+)(?:[A-Za-z][A-Za-z0-9_*-]*\s*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,\s]+)\s*,?\s*)+/gi;
 const JWT_REGEX = /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g;
 const PROVIDER_CREDENTIAL_REGEX = /\b(?:sk|rk|pk|appl|secret)[_-][A-Za-z0-9_-]{16,}\b/gi;
-const SENSITIVE_ASSIGNMENT_REGEX = /(["']?)((?:proxy[-_]?authorization|authorization|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|password|passwd|pwd|jwt|mfa|totp|otp|pin|passcode|session[-_]?id|set[-_]?cookie|cookie|credential))\1(\s*)(=|:)(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&,;\s}]+)/gi;
+const SENSITIVE_ASSIGNMENT_REGEX = /(["']?)((?:proxy[-_]?authorization|authorization|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|password|passwd|pwd|jwt|mfa|totp|otp|pin|passcode|session[-_]?id|set[-_]?cookie|cookie|credential))\1(\s*)(=|:)(\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&;\s}]+)/gi;
 const URL_CREDENTIAL_REGEX = /(\b[a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:)[^@\s/]+(@)/gi;
 const PRIVATE_KEY_BLOCK_REGEX = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g;
 
@@ -55,19 +55,65 @@ function maskEmail(email: string): string {
     return `${lead}***@${domain}`;
 }
 
-export function redactFreeForm(value: string): string {
-    const trimmed = value.trim();
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-        try {
-            const parsed = JSON.parse(trimmed) as unknown;
-            if (parsed !== null && typeof parsed === 'object') {
-                return JSON.stringify(redactValue('', parsed));
-            }
-        } catch {
-            // Malformed or embedded JSON continues through pattern redaction.
+function jsonFragmentEnd(value: string, start: number): number | null {
+    const stack: string[] = [];
+    let quote = '';
+    let escaped = false;
+    for (let index = start; index < value.length; index += 1) {
+        const character = value[index];
+        if (quote) {
+            if (escaped) escaped = false;
+            else if (character === '\\') escaped = true;
+            else if (character === quote) quote = '';
+            continue;
+        }
+        if (character === '"' || character === "'") {
+            quote = character;
+            continue;
+        }
+        if (character === '{' || character === '[') stack.push(character);
+        else if (character === '}' || character === ']') {
+            const opening = stack.pop();
+            if ((opening === '{' && character !== '}') || (opening === '[' && character !== ']')) return null;
+            if (stack.length === 0) return index;
         }
     }
-    return value
+    return null;
+}
+
+function redactEmbeddedJson(value: string): string {
+    let output = '';
+    for (let index = 0; index < value.length;) {
+        if (value[index] !== '{' && value[index] !== '[') {
+            output += value[index];
+            index += 1;
+            continue;
+        }
+        const end = jsonFragmentEnd(value, index);
+        if (end === null) {
+            output += value[index];
+            index += 1;
+            continue;
+        }
+        const fragment = value.slice(index, end + 1);
+        try {
+            const parsed = JSON.parse(fragment) as unknown;
+            if (parsed !== null && typeof parsed === 'object') {
+                output += JSON.stringify(redactValue('', parsed));
+                index = end + 1;
+                continue;
+            }
+        } catch {
+            // Non-JSON braces are ordinary diagnostic text.
+        }
+        output += value[index];
+        index += 1;
+    }
+    return output;
+}
+
+export function redactFreeForm(value: string): string {
+    return redactEmbeddedJson(value)
         .replace(PRIVATE_KEY_BLOCK_REGEX, '[redacted-private-key]')
         .replace(BEARER_REGEX, '$1[redacted]')
         .replace(BASIC_AUTH_REGEX, '$1[redacted]')
@@ -152,8 +198,10 @@ export const securityRedactionFormat = winston.format((info: Logform.Transformab
     } else {
         info.message = redactValue('message', info.message);
     }
-    // Walk meta — preserve well-known structural keys (level/timestamp/...).
-    const reserved = new Set(['level', 'message', 'timestamp', 'service']);
+    // `level` and `message` are Winston's routing primitives. Every other
+    // enumerable field, including service/timestamp supplied by a caller, is
+    // metadata and must pass through the same scrubber.
+    const reserved = new Set(['level', 'message']);
     for (const [k, v] of Object.entries(info)) {
         if (reserved.has(k)) continue;
         (info as Record<string, unknown>)[k] = redactValue(k, v);

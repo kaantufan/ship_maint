@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminAuthLevel, AdminRole } from '@prisma/client';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 
 const { mockPrisma } = vi.hoisted(() => ({
     mockPrisma: {
@@ -13,7 +15,7 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma,
 }));
 
-import { writeAdminAudit } from './adminAuditService';
+import { correlateAdminAuditSessionId, writeAdminAudit } from './adminAuditService';
 
 const IDS = {
     actor: '00000000-0000-4000-8000-000000000001',
@@ -100,12 +102,13 @@ describe('writeAdminAudit', () => {
             targetUserId: IDS.user,
             description: 'ADMIN_USAGE_THRESHOLD_CREATE',
             requestId: IDS.request,
-            sessionId: IDS.session,
+            sessionId: correlateAdminAuditSessionId(IDS.session),
             authLevel: 'PASSWORD_WEBAUTHN',
             ipAddress: '203.0.113.10',
             result: { status: 'committed' },
         });
         expect(data).not.toHaveProperty('userAgent');
+        expect(data.sessionId).not.toBe(IDS.session);
 
         expect(data.metadata).toMatchObject({
             request: {
@@ -146,9 +149,9 @@ describe('writeAdminAudit', () => {
         }
     });
 
-    it('omits numeric PINs, passcodes, binary data, typed arrays and special objects', async () => {
+    it('fails closed on malformed optional evidence instead of silently dropping it', async () => {
         const opaque = 'opaque-value-with-no-secret-looking-prefix-1234567890';
-        await writeAdminAudit({
+        await expect(writeAdminAudit({
             actor: { id: IDS.actor, userAgent: `agent ${opaque}` },
             sessionId: opaque,
             requestId: 'not-a-uuid-client_secret=opaque',
@@ -175,21 +178,8 @@ describe('writeAdminAudit', () => {
             before: { pin: 481516, apiKey: `colon:${opaque}` },
             after: { passcode: 2342 },
             result: { authorization: `Basic ${opaque}`, pin: 481516 },
-        });
-
-        const { data } = mockPrisma.adminAuditLog.create.mock.calls[0][0] as { data: Record<string, unknown> };
-        const persisted = JSON.stringify(data);
-        for (const secret of [opaque, 'hunter2', '481516', '2342', 'buffer-secret', 'typed-secret', 'map-secret', 'Basic', 'colon:']) {
-            expect(persisted).not.toContain(secret);
-        }
-        expect(data.description).toBe('TENANT_SUSPEND');
-        expect(data).not.toHaveProperty('userAgent');
-        expect(data.sessionId).toBeUndefined();
-        expect(data.requestId).toBeUndefined();
-        expect(data.ipAddress).toBeUndefined();
-        expect(data.result).toBeUndefined();
-        expect(data.beforeAfter).toBeUndefined();
-        expect((data.metadata as any)?.target).toBeUndefined();
+        })).rejects.toThrow('requestId must be a UUID');
+        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
     });
 
     it('retains bounded notification counts and reviewed target identifiers', async () => {
@@ -252,5 +242,23 @@ describe('writeAdminAudit', () => {
 
         expect(create).toHaveBeenCalledOnce();
         expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps all production AdminAuditLog writes behind the reviewed repository', () => {
+        const root = path.resolve(process.cwd(), 'src');
+        const files: string[] = [];
+        const visit = (directory: string) => {
+            for (const entry of readdirSync(directory, { withFileTypes: true })) {
+                const absolute = path.join(directory, entry.name);
+                if (entry.isDirectory()) visit(absolute);
+                else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) files.push(absolute);
+            }
+        };
+        visit(root);
+        const bypasses = files.filter((file) => (
+            !file.endsWith(path.join('services', 'adminAuditService.ts'))
+            && readFileSync(file, 'utf8').includes('adminAuditLog.create')
+        ));
+        expect(bypasses).toEqual([]);
     });
 });

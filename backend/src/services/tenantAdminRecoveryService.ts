@@ -5,6 +5,7 @@ import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { ConflictError, HttpError, NotFoundError } from '../utils/errors';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import { writeAdminAudit } from './adminAuditService';
 
 /** A stable error type for the break-glass CLI and focused tests. */
 export class TenantAdminRecoveryError extends HttpError {
@@ -388,16 +389,16 @@ export async function recoverTenantAdmin(
         });
 
         const metadata = buildAuditMetadata(input, actor, lockedTarget, { role: UserRole.ADMIN, updatedAt });
-        await tx.adminAuditLog.create({
-            data: {
-                adminUserId: actor.id,
-                action: 'TENANT_ADMIN_RECOVERY',
-                targetCompanyId: input.companyId,
-                targetUserId: input.targetUserId,
-                description: 'Tenant administrator recovered through controlled break-glass procedure',
+        await writeAdminAudit({
+            actor: { id: actor.id, role: actor.role },
+            action: 'TENANT_ADMIN_RECOVERY',
+            target: {
+                companyId: input.companyId,
+                userId: input.targetUserId,
                 metadata,
             },
-        });
+            result: { status: 'committed' },
+        }, tx as any);
         await tx.godAuditLog.create({
             data: {
                 adminUserId: actor.id,

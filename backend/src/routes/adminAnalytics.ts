@@ -20,6 +20,7 @@ import {
     getActivityLogs,
     getCompanyUsersAnalytics
 } from '../services/analyticsService';
+import { writeAdminAudit, type AdminAuditAction } from '../services/adminAuditService';
 
 const router = Router();
 
@@ -44,19 +45,27 @@ router.use(analyticsRateLimiter);
 
 async function logAdminAnalyticsAccess(
     req: Request,
-    action: string,
-    description: string,
+    action: AdminAuditAction,
+    _description: string,
     metadata?: Record<string, unknown>
 ): Promise<void> {
     try {
-        await prisma.adminAuditLog.create({
-            data: {
-                adminUserId: req.adminUser!.id,
-                action,
-                description,
-                metadata: metadata ? (metadata as any) : undefined,
-                ipAddress: req.ip || 'unknown'
-            }
+        await writeAdminAudit({
+            actor: {
+                id: req.adminUser!.id,
+                role: req.adminUser!.role,
+                authLevel: req.adminAuthLevel,
+                ipAddress: req.ip,
+            },
+            action,
+            requestId: req.requestId,
+            sessionId: req.adminSessionId,
+            request: { method: req.method, ipAddress: req.ip },
+            target: {
+                companyId: typeof metadata?.companyId === 'string' ? metadata.companyId : undefined,
+                userId: typeof metadata?.userId === 'string' ? metadata.userId : undefined,
+                metadata,
+            },
         });
     } catch (error) {
         logger.error('Failed to log admin analytics access', { error, action });

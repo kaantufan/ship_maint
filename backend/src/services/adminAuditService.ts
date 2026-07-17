@@ -1,4 +1,5 @@
 import { AdminAuditLog, AdminAuthLevel, AdminRole, Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { prisma } from '../config/database';
 
@@ -19,12 +20,20 @@ const REVIEWED_ADMIN_AUDIT_ACTIONS = [
     'ADMIN_USER_DELETE',
     'ADMIN_USER_PASSWORD_RESET',
     'ADMIN_USER_UPDATE',
+    'ANALYTICS_ACTIVITY_LOGS',
+    'ANALYTICS_COMPANY_USERS',
+    'ANALYTICS_FEEDBACK',
+    'ANALYTICS_OVERVIEW',
+    'ANALYTICS_USER_DETAILS',
+    'ANALYTICS_USERS',
+    'ANALYTICS_WORKS',
     'DOMAIN_ADD',
     'DOMAIN_DELETE',
     'DOMAIN_VERIFY',
     'IMPERSONATE',
     'IMPERSONATE_FAILED',
     'TENANT_ACTIVATE',
+    'TENANT_ADMIN_RECOVERY',
     'TENANT_CREATE',
     'TENANT_SUSPEND',
     'TENANT_UPDATE',
@@ -51,6 +60,7 @@ const THRESHOLD_CHANGED_FIELDS = new Set([
     'userId',
     'window',
 ]);
+const SUPPORT_CHANGED_FIELDS = new Set(['assignedAdminId', 'status']);
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {
@@ -102,12 +112,13 @@ export async function writeAdminAudit(
     }
 
     const adminUserId = requiredUuid(input.actor.id, 'actor.id');
-    const targetCompanyId = optionalUuid(input.target?.companyId);
-    const targetUserId = optionalUuid(input.target?.userId);
-    const requestId = optionalUuid(input.requestId);
-    const sessionId = optionalUuid(input.sessionId);
-    const ipAddress = optionalIpAddress(input.request?.ipAddress ?? input.actor.ipAddress);
-    const requestMethod = optionalHttpMethod(input.request?.method);
+    const targetCompanyId = optionalUuid(input.target?.companyId, 'target.companyId');
+    const targetUserId = optionalUuid(input.target?.userId, 'target.userId');
+    const requestId = optionalUuid(input.requestId, 'requestId');
+    const rawSessionId = optionalUuid(input.sessionId, 'sessionId');
+    const sessionId = rawSessionId ? correlateAdminAuditSessionId(rawSessionId) : undefined;
+    const ipAddress = optionalIpAddress(input.request?.ipAddress ?? input.actor.ipAddress, 'ipAddress');
+    const requestMethod = optionalHttpMethod(input.request?.method, 'request.method');
     const actorRole = optionalReviewedValue(input.actor.role, ADMIN_ROLES);
     const authLevel = optionalReviewedValue(input.actor.authLevel, ADMIN_AUTH_LEVELS);
     const actionMetadata = sanitizeActionMetadata(input.action, input.target?.metadata);
@@ -152,22 +163,25 @@ function requiredUuid(value: unknown, field: string): string {
     return value.toLowerCase();
 }
 
-function optionalUuid(value: unknown): string | undefined {
-    return typeof value === 'string' && UUID_PATTERN.test(value)
-        ? value.toLowerCase()
-        : undefined;
+function optionalUuid(value: unknown, field: string): string | undefined {
+    if (value === undefined || value === null) return undefined;
+    return requiredUuid(value, field);
 }
 
-function optionalIpAddress(value: unknown): string | undefined {
-    if (typeof value !== 'string') return undefined;
+function optionalIpAddress(value: unknown, field: string): string | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'string') throw new Error(`Admin audit ${field} must be an IP address`);
     const normalized = value.trim().toLowerCase();
-    return isIP(normalized) > 0 ? normalized : undefined;
+    if (isIP(normalized) === 0) throw new Error(`Admin audit ${field} must be an IP address`);
+    return normalized;
 }
 
-function optionalHttpMethod(value: unknown): string | undefined {
-    if (typeof value !== 'string') return undefined;
+function optionalHttpMethod(value: unknown, field: string): string | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'string') throw new Error(`Admin audit ${field} is invalid`);
     const normalized = value.toUpperCase();
-    return HTTP_METHODS.has(normalized) ? normalized : undefined;
+    if (!HTTP_METHODS.has(normalized)) throw new Error(`Admin audit ${field} is invalid`);
+    return normalized;
 }
 
 function optionalReviewedValue(value: unknown, reviewed: Set<string>): string | undefined {
@@ -186,10 +200,22 @@ function uuidMetadata(
 ): MutableJsonObject {
     const output: MutableJsonObject = {};
     for (const field of fields) {
-        const value = optionalUuid(metadata[field]);
+        const value = optionalUuid(metadata[field], `metadata.${field}`);
         if (value) output[field] = value;
     }
     return output;
+}
+
+function safeUuidCorrelation(value: string, purpose: string): string {
+    const digest = createHash('sha256').update(`${purpose}\0${value}`, 'utf8').digest('hex').slice(0, 32).split('');
+    digest[12] = '5';
+    digest[16] = ['8', '9', 'a', 'b'][Number.parseInt(digest[16], 16) % 4];
+    const hex = digest.join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function correlateAdminAuditSessionId(value: string): string {
+    return safeUuidCorrelation(requiredUuid(value, 'sessionId'), 'admin-audit-session');
 }
 
 function sanitizeActionMetadata(
@@ -200,6 +226,19 @@ function sanitizeActionMetadata(
     let output: MutableJsonObject = {};
 
     switch (action) {
+        case 'ADMIN_SUPPORT_REPLY':
+            output = uuidMetadata(value, ['threadId']);
+            break;
+        case 'ADMIN_SUPPORT_THREAD_UPDATE': {
+            output = uuidMetadata(value, ['threadId']);
+            if (Array.isArray(value.changedFields)) {
+                const changedFields = [...new Set(value.changedFields
+                    .filter((entry): entry is string => typeof entry === 'string' && SUPPORT_CHANGED_FIELDS.has(entry)))]
+                    .sort();
+                if (changedFields.length > 0) output.changedFields = changedFields;
+            }
+            break;
+        }
         case 'ADMIN_2FA_DISABLED':
         case 'ADMIN_2FA_ENABLED':
         case 'ADMIN_2FA_SETUP_STARTED':

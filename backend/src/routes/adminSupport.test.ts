@@ -20,7 +20,7 @@ const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
         adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
         $transaction: vi.fn().mockResolvedValue([
             { id: 'message-1' },
-            { id: 'thread-1' },
+            { id: '00000000-0000-4000-8000-000000000105' },
             { id: 'notification-1' },
         ]),
     };
@@ -46,7 +46,7 @@ function getHandler(method: string, path: string): Function {
 }
 
 function admin(role: 'PLATFORM_SUPPORT' | 'PLATFORM_ADMIN' = 'PLATFORM_SUPPORT') {
-    return { id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role };
+    return { id: '00000000-0000-4000-8000-000000000101', email: 'admin@example.invalid', name: 'Admin', role };
 }
 
 describe('admin support authorization and tenant writes', () => {
@@ -55,12 +55,11 @@ describe('admin support authorization and tenant writes', () => {
         mockPrisma.supportThread.findMany.mockResolvedValue([]);
         mockPrisma.supportThread.findFirst.mockResolvedValue(null);
         mockPrisma.adminUser.findFirst.mockResolvedValue(null);
-        mockTenantDb.$transaction.mockResolvedValue([
-            { id: 'message-1' },
-            { id: 'thread-1' },
-            { id: 'notification-1' },
-            { id: 'audit-1' },
-        ]);
+        mockTenantDb.$transaction.mockImplementation(async (operation: unknown) => (
+            typeof operation === 'function'
+                ? (operation as (tx: typeof mockTenantDb) => Promise<unknown>)(mockTenantDb)
+                : operation
+        ));
     });
 
     it('limits PLATFORM_SUPPORT thread lists to the assigned admin', async () => {
@@ -71,7 +70,7 @@ describe('admin support authorization and tenant writes', () => {
         await handler(req, res);
 
         expect(mockPrisma.supportThread.findMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { assignedAdminId: 'admin-1', companyId: undefined, status: undefined },
+            where: { assignedAdminId: '00000000-0000-4000-8000-000000000101', companyId: undefined, status: undefined },
         }));
     });
 
@@ -79,7 +78,7 @@ describe('admin support authorization and tenant writes', () => {
         const handler = getHandler('get', '/threads/:id');
         const req = createMockReq({
             adminUser: admin(),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
         });
         const res = createMockRes();
 
@@ -92,66 +91,67 @@ describe('admin support authorization and tenant writes', () => {
 
     it('lets a platform admin read any thread without exposing an assignment filter', async () => {
         mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
-            id: 'thread-1',
-            companyId: 'company-1',
-            createdByUserId: 'user-1',
-            company: { id: 'company-1', name: 'Company' },
-            createdByUser: { id: 'user-1', name: 'User', email: 'user@example.invalid' },
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
+            company: { id: '00000000-0000-4000-8000-000000000102', name: 'Company' },
+            createdByUser: { id: '00000000-0000-4000-8000-000000000103', name: 'User', email: 'user@example.invalid' },
             messages: [],
         });
         const handler = getHandler('get', '/threads/:id');
         const req = createMockReq({
             adminUser: admin('PLATFORM_ADMIN'),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
         });
         const res = createMockRes();
 
         await handler(req, res);
 
         expect(mockPrisma.supportThread.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-            where: { id: 'thread-1' },
+            where: { id: '00000000-0000-4000-8000-000000000105' },
         }));
-        expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
+        expect(mockGetTenantPrisma).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000102');
         expect(mockTenantDb.supportMessage.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { threadId: 'thread-1', senderAdminId: null, readAt: null },
+            where: { threadId: '00000000-0000-4000-8000-000000000105', senderAdminId: null, readAt: null },
         }));
     });
 
     it('writes replies and notifications through the resolved tenant client', async () => {
         mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
-            id: 'thread-1',
-            companyId: 'company-1',
-            createdByUserId: 'user-1',
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
             status: 'OPEN',
         });
         const handler = getHandler('post', '/threads/:id/reply');
         const req = createMockReq({
             adminUser: admin(),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
             body: { body: 'We are investigating this.' },
         });
         const res = createMockRes();
 
         await handler(req, res);
 
-        expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
+        expect(mockGetTenantPrisma).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000102');
         expect(mockTenantDb.supportMessage.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ companyId: 'company-1', threadId: 'thread-1', senderAdminId: 'admin-1' }),
+            data: expect.objectContaining({ companyId: '00000000-0000-4000-8000-000000000102', threadId: '00000000-0000-4000-8000-000000000105', senderAdminId: '00000000-0000-4000-8000-000000000101' }),
         }));
         expect(mockTenantDb.notification.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+            data: expect.objectContaining({ companyId: '00000000-0000-4000-8000-000000000102', userId: '00000000-0000-4000-8000-000000000103' }),
         }));
         expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledWith({
-            data: {
-                adminUserId: 'admin-1',
+            data: expect.objectContaining({
+                adminUserId: '00000000-0000-4000-8000-000000000101',
                 action: 'ADMIN_SUPPORT_REPLY',
-                targetCompanyId: 'company-1',
-                targetUserId: 'user-1',
+                targetCompanyId: '00000000-0000-4000-8000-000000000102',
+                targetUserId: '00000000-0000-4000-8000-000000000103',
                 description: 'ADMIN_SUPPORT_REPLY',
-            },
+                metadata: expect.objectContaining({ target: { threadId: '00000000-0000-4000-8000-000000000105' } }),
+            }),
         });
         expect(mockTenantDb.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { id: 'thread-1' },
+            where: { id: '00000000-0000-4000-8000-000000000105' },
         }));
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(201);
@@ -159,16 +159,16 @@ describe('admin support authorization and tenant writes', () => {
 
     it('fails closed when the reply and its audit record cannot commit atomically', async () => {
         mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
-            id: 'thread-1',
-            companyId: 'company-1',
-            createdByUserId: 'user-1',
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
             status: 'OPEN',
         });
-        mockTenantDb.$transaction.mockRejectedValueOnce(new Error('audit unavailable'));
+        mockTenantDb.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
         const handler = getHandler('post', '/threads/:id/reply');
         const req = createMockReq({
             adminUser: admin(),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
             body: { body: 'Do not log this private message.', token: 'do-not-log-this-token' },
         });
         const res = createMockRes();
@@ -187,14 +187,14 @@ describe('admin support authorization and tenant writes', () => {
 
     it('updates a thread and writes its actor, tenant, and target in the same transaction', async () => {
         mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
-            id: 'thread-1',
-            companyId: 'company-1',
-            createdByUserId: 'user-1',
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
         });
         const handler = getHandler('patch', '/threads/:id');
         const req = createMockReq({
             adminUser: admin('PLATFORM_ADMIN'),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
             body: { status: 'CLOSED' },
         });
         const res = createMockRes();
@@ -203,16 +203,22 @@ describe('admin support authorization and tenant writes', () => {
         await handler(req, res);
 
         expect(mockTenantDb.adminAuditLog.create).toHaveBeenCalledWith({
-            data: {
-                adminUserId: 'admin-1',
+            data: expect.objectContaining({
+                adminUserId: '00000000-0000-4000-8000-000000000101',
                 action: 'ADMIN_SUPPORT_THREAD_UPDATE',
-                targetCompanyId: 'company-1',
-                targetUserId: 'user-1',
+                targetCompanyId: '00000000-0000-4000-8000-000000000102',
+                targetUserId: '00000000-0000-4000-8000-000000000103',
                 description: 'ADMIN_SUPPORT_THREAD_UPDATE',
-            },
+                metadata: expect.objectContaining({
+                    target: {
+                        threadId: '00000000-0000-4000-8000-000000000105',
+                        changedFields: ['status'],
+                    },
+                }),
+            }),
         });
         expect(mockTenantDb.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { id: 'thread-1' },
+            where: { id: '00000000-0000-4000-8000-000000000105' },
         }));
         expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(204);
@@ -220,15 +226,15 @@ describe('admin support authorization and tenant writes', () => {
 
     it('fails closed when a thread update and its audit record cannot commit atomically', async () => {
         mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
-            id: 'thread-1',
-            companyId: 'company-1',
-            createdByUserId: 'user-1',
+            id: '00000000-0000-4000-8000-000000000105',
+            companyId: '00000000-0000-4000-8000-000000000102',
+            createdByUserId: '00000000-0000-4000-8000-000000000103',
         });
-        mockTenantDb.$transaction.mockRejectedValueOnce(new Error('audit unavailable'));
+        mockTenantDb.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
         const handler = getHandler('patch', '/threads/:id');
         const req = createMockReq({
             adminUser: admin('PLATFORM_ADMIN'),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
             body: { status: 'CLOSED' },
         });
         const res = createMockRes();
@@ -245,7 +251,7 @@ describe('admin support authorization and tenant writes', () => {
         const handler = getHandler('patch', '/threads/:id');
         const req = createMockReq({
             adminUser: admin(),
-            params: { id: 'thread-1' },
+            params: { id: '00000000-0000-4000-8000-000000000105' },
             body: { assignedAdminId: 'admin-2' },
         });
         const res = createMockRes();

@@ -77,6 +77,19 @@ describe('security log redaction', () => {
         }
     });
 
+    it('redacts comma-delimited values and JSON arrays embedded in diagnostic text', () => {
+        const redacted = redactFreeForm([
+            'token=first-secret,second-secret',
+            'prefix {"client_secret":["array-secret-one","array-secret-two"],"correlationId":"corr-123"} suffix',
+        ].join(' '));
+
+        for (const secret of ['first-secret', 'second-secret', 'array-secret-one', 'array-secret-two']) {
+            expect(redacted).not.toContain(secret);
+        }
+        expect(redacted).toContain('token=[redacted]');
+        expect(redacted).toContain('"correlationId":"corr-123"');
+    });
+
     it('redacts sensitive JSON array values without corrupting safe correlation fields', () => {
         const checksum = 'c'.repeat(64);
         const redacted = redactFreeForm(JSON.stringify({
@@ -145,5 +158,33 @@ describe('security log redaction', () => {
         });
         expect(serialized).not.toContain('object-secret');
         expect(serialized).not.toContain('secret-response');
+    });
+
+    it('redacts caller-controlled reserved metadata in the real Winston pipeline', async () => {
+        const output: string[] = [];
+        const stream = new Writable({
+            write(chunk, _encoding, callback) {
+                output.push(chunk.toString());
+                callback();
+            },
+        });
+        const pipelineLogger = winston.createLogger({
+            format: winston.format.combine(securityRedactionFormat, winston.format.json()),
+            transports: [new winston.transports.Stream({ stream })],
+        });
+
+        pipelineLogger.info('provider failure', {
+            service: 'client_secret=service-secret',
+            timestamp: 'token=timestamp-secret',
+        });
+        await new Promise<void>((resolve) => stream.end(resolve));
+
+        const serialized = output.join('');
+        expect(serialized).not.toContain('service-secret');
+        expect(serialized).not.toContain('timestamp-secret');
+        expect(JSON.parse(serialized)).toMatchObject({
+            service: 'client_secret=[redacted]',
+            timestamp: 'token=[redacted]',
+        });
     });
 });

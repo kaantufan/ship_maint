@@ -4,6 +4,7 @@ import { NotificationType, SupportThreadStatus } from '@prisma/client';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { requireAdminPermission, requireAdminStepUp } from '../middleware/adminAuthorization';
+import { writeAdminAudit } from '../services/adminAuditService';
 
 const router = Router();
 
@@ -110,23 +111,23 @@ router.post(
 
         const db = getTenantPrisma(thread.companyId);
         try {
-            const [message] = await db.$transaction([
-                db.supportMessage.create({
+            const message = await db.$transaction(async (tx) => {
+                const created = await tx.supportMessage.create({
                     data: {
                         threadId: thread.id,
                         companyId: thread.companyId,
                         senderAdminId: req.adminUser!.id,
                         body: String(req.body.body).trim(),
                     },
-                }),
+                });
                 // updateMany stays on the outer tenant transaction. The tenant
                 // extension's id-based update() wrapper opens its own batch and
                 // would break atomicity with the platform audit write.
-                db.supportThread.updateMany({
+                await tx.supportThread.updateMany({
                     where: { id: thread.id },
                     data: { status: SupportThreadStatus.WAITING_FOR_USER, lastMessageAt: new Date() },
-                }),
-                db.notification.create({
+                });
+                await tx.notification.create({
                     data: {
                         userId: thread.createdByUserId,
                         companyId: thread.companyId,
@@ -135,19 +136,22 @@ router.post(
                         message: 'An admin replied to your support message.',
                         metadata: { source: 'SUPPORT_THREAD', threadId: thread.id },
                     },
-                }),
-                // Use the same extended client so every PrismaPromise receives
-                // the outer batch transaction id.
-                db.adminAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'ADMIN_SUPPORT_REPLY',
-                        targetCompanyId: thread.companyId,
-                        targetUserId: thread.createdByUserId,
-                        description: 'ADMIN_SUPPORT_REPLY',
+                });
+                await writeAdminAudit({
+                    actor: { id: req.adminUser!.id, role: req.adminUser!.role, authLevel: req.adminAuthLevel, ipAddress: req.ip },
+                    action: 'ADMIN_SUPPORT_REPLY',
+                    requestId: req.requestId,
+                    sessionId: req.adminSessionId,
+                    request: { method: req.method, ipAddress: req.ip },
+                    target: {
+                        companyId: thread.companyId,
+                        userId: thread.createdByUserId,
+                        metadata: { threadId: thread.id },
                     },
-                }),
-            ]);
+                    result: { status: 'committed' },
+                }, tx as any);
+                return created;
+            });
             res.status(201).json({ data: message });
         } catch {
             // Privileged support mutations are not allowed to commit without
@@ -200,26 +204,36 @@ router.patch(
 
         const db = getTenantPrisma(thread.companyId);
         try {
-            await db.$transaction([
+            await db.$transaction(async (tx) => {
                 // See reply route: updateMany avoids the tenant extension's
                 // nested id-update transaction and remains in this outer batch.
-                db.supportThread.updateMany({
+                await tx.supportThread.updateMany({
                     where: { id: thread.id },
                     data: {
                         ...(hasStatusChange ? { status: req.body.status as SupportThreadStatus } : {}),
                         ...(hasAssignmentChange ? { assignedAdminId: req.body.assignedAdminId } : {}),
                     },
-                }),
-                db.adminAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'ADMIN_SUPPORT_THREAD_UPDATE',
-                        targetCompanyId: thread.companyId,
-                        targetUserId: thread.createdByUserId,
-                        description: 'ADMIN_SUPPORT_THREAD_UPDATE',
+                });
+                await writeAdminAudit({
+                    actor: { id: req.adminUser!.id, role: req.adminUser!.role, authLevel: req.adminAuthLevel, ipAddress: req.ip },
+                    action: 'ADMIN_SUPPORT_THREAD_UPDATE',
+                    requestId: req.requestId,
+                    sessionId: req.adminSessionId,
+                    request: { method: req.method, ipAddress: req.ip },
+                    target: {
+                        companyId: thread.companyId,
+                        userId: thread.createdByUserId,
+                        metadata: {
+                            threadId: thread.id,
+                            changedFields: [
+                                ...(hasStatusChange ? ['status'] : []),
+                                ...(hasAssignmentChange ? ['assignedAdminId'] : []),
+                            ],
+                        },
                     },
-                }),
-            ]);
+                    result: { status: 'committed' },
+                }, tx as any);
+            });
             res.status(204).send();
         } catch {
             // Keep the state change and its audit evidence atomic.

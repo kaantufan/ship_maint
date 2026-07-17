@@ -15,9 +15,31 @@ import {
     setImpersonationAuthCookie,
     userAuthCookieCanReachHost,
 } from '../utils/userAuthCookies';
+import { writeAdminAudit, type AdminAuditAction } from '../services/adminAuditService';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
+
+function persistAdminAudit(args: { data: {
+    adminUserId: string;
+    action: AdminAuditAction;
+    targetCompanyId?: string | null;
+    targetUserId?: string | null;
+    description?: string;
+    ipAddress?: string | null;
+    metadata?: Record<string, unknown>;
+} }): Promise<unknown> {
+    return writeAdminAudit({
+        actor: { id: args.data.adminUserId, ipAddress: args.data.ipAddress },
+        action: args.data.action,
+        target: {
+            companyId: args.data.targetCompanyId,
+            userId: args.data.targetUserId,
+            metadata: args.data.metadata,
+        },
+        result: { status: 'committed' },
+    });
+}
 
 function rejectInvalidRequest(req: Request, res: Response): boolean {
     const errors = validationResult(req);
@@ -394,7 +416,7 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
             });
 
             // Audit log
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'TENANT_CREATE',
@@ -452,7 +474,7 @@ router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFre
                 data
             });
 
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'TENANT_UPDATE',
@@ -489,7 +511,7 @@ router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), req
                 }
             });
 
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'TENANT_SUSPEND',
@@ -524,7 +546,7 @@ router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), re
             }
         });
 
-        await prisma.adminAuditLog.create({
+        await persistAdminAudit({
             data: {
                 adminUserId: req.adminUser!.id,
                 action: 'TENANT_ACTIVATE',
@@ -749,7 +771,7 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
                 }
             });
 
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'DOMAIN_ADD',
@@ -845,7 +867,7 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
             }
         });
 
-        await prisma.adminAuditLog.create({
+        await persistAdminAudit({
             data: {
                 adminUserId: req.adminUser!.id,
                 action: 'DOMAIN_VERIFY',
@@ -885,7 +907,7 @@ router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.m
 
         await prisma.tenantDomain.delete({ where: { id: tenantDomain.id } });
 
-        await prisma.adminAuditLog.create({
+        await persistAdminAudit({
             data: {
                 adminUserId: req.adminUser!.id,
                 action: 'DOMAIN_DELETE',
@@ -1109,7 +1131,7 @@ router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAd
             const created = await prisma.adminUser.create({
                 data: { email, name, passwordHash, role },
                 select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true }});
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_CREATE',
@@ -1169,7 +1191,7 @@ router.patch('/users/:id',
                     ...(name !== undefined && { name })},
                 select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true }});
 
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_UPDATE',
@@ -1206,7 +1228,7 @@ router.post('/users/:id/reset-password',
             }
             const passwordHash = await bcrypt.hash(newPassword, 12);
             await prisma.adminUser.update({ where: { id }, data: { passwordHash } });
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_PASSWORD_RESET',
@@ -1243,7 +1265,7 @@ router.delete('/users/:id',
                 where: { id },
                 data: { isActive: false },
                 select: { id: true, email: true, isActive: true }});
-            await prisma.adminAuditLog.create({
+            await persistAdminAudit({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_DELETE',

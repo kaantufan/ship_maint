@@ -18,9 +18,9 @@ import {
     TenantAdminRecoveryError,
 } from './tenantAdminRecoveryService';
 
-const companyId = 'company-1';
-const targetUserId = 'user-1';
-const platformAdminId = 'platform-admin-1';
+const companyId = '00000000-0000-4000-8000-000000000102';
+const targetUserId = '00000000-0000-4000-8000-000000000103';
+const platformAdminId = '00000000-0000-4000-8000-000000000104';
 const previousUpdatedAt = new Date('2026-07-14T10:00:00.000Z');
 
 function target(overrides: Record<string, unknown> = {}) {
@@ -69,8 +69,8 @@ function makeDb(targetRow = target(), actorRow = actor()) {
         deviceSession: {
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
-        adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'admin-audit-1' }) },
-        godAuditLog: { create: vi.fn().mockResolvedValue({ id: 'god-audit-1' }) },
+        adminAuditLog: { create: vi.fn().mockResolvedValue({ id: 'admin-audi00000000-0000-4000-8000-000000000203' }) },
+        godAuditLog: { create: vi.fn().mockResolvedValue({ id: 'god-audi00000000-0000-4000-8000-000000000203' }) },
     };
     const db: any = {
         ...tx,
@@ -144,11 +144,7 @@ describe('tenantAdminRecoveryService', () => {
                 targetCompanyId: companyId,
                 targetUserId,
                 metadata: expect.objectContaining({
-                    reason: validInput.reason,
-                    actor: expect.objectContaining({ id: platformAdminId }),
-                    target: expect.objectContaining({ id: targetUserId }),
-                    before: expect.objectContaining({ role: UserRole.MANAGER }),
-                    after: expect.objectContaining({ role: UserRole.ADMIN }),
+                    auth: expect.objectContaining({ actorRole: 'PLATFORM_ADMIN' }),
                 }),
             }),
         }));

@@ -234,6 +234,7 @@ vi.mock('../middleware', () => ({
 // Import the router under test
 // ============================================
 import router from './auth';
+import { correlateAdminAuditSessionId } from '../services/adminAuditService';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 // ============================================
@@ -472,7 +473,12 @@ describe('Auth Routes', () => {
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledOnce();
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-                data: expect.objectContaining({ adminUserId: adminId, action: 'ADMIN_2FA_SETUP_STARTED', requestId, sessionId }),
+                data: expect.objectContaining({
+                    adminUserId: adminId,
+                    action: 'ADMIN_2FA_SETUP_STARTED',
+                    requestId,
+                    sessionId: correlateAdminAuditSessionId(sessionId),
+                }),
             }));
             expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain(secret);
             expect(res.statusCode).toBe(200);
@@ -559,7 +565,7 @@ describe('Auth Routes', () => {
                     action: 'ADMIN_2FA_ENABLED',
                     targetUserId: adminId,
                     requestId: '33333333-3333-4333-8333-333333333333',
-                    sessionId: '22222222-2222-4222-8222-222222222222',
+                    sessionId: correlateAdminAuditSessionId('22222222-2222-4222-8222-222222222222'),
                 }),
             }));
             const auditPayload = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0]);
@@ -646,7 +652,7 @@ describe('Auth Routes', () => {
                     action: 'ADMIN_2FA_DISABLED',
                     targetUserId: adminId,
                     requestId: '33333333-3333-4333-8333-333333333333',
-                    sessionId: '22222222-2222-4222-8222-222222222222',
+                    sessionId: correlateAdminAuditSessionId('22222222-2222-4222-8222-222222222222'),
                 }),
             }));
             const auditPayload = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0]);
