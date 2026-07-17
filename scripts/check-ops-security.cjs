@@ -43,6 +43,11 @@ requireMatch(
   'Caddy must derive client IPs only through strict trusted-proxy parsing',
 );
 requireMatch(
+  /\border route first\b/.test(landingCaddy) &&
+    (landingCaddy.match(/^\s*route\s*\{/gm) || []).length === 1,
+  'The fixed-host origin-gate route must be the only authored route and execute before content handlers',
+);
+requireMatch(
   landingCaddy.includes('(backend_proxy_headers)') &&
     (landingCaddy.match(/import backend_proxy_headers/g) || []).length === 9,
   'Every API, upload, and socket proxy must import the normalized client-IP contract',
@@ -64,9 +69,9 @@ const customDomainStart = landingCaddy.indexOf('# 4) ON-DEMAND TLS');
 const customDomainBlock = landingCaddy.slice(customDomainStart);
 requireMatch(
   originGateStart >= 0 &&
-    /@direct_origin not remote_ip[\s\S]*?abort @direct_origin/.test(originGate) &&
+    /route\s*\{[\s\S]*?@direct_origin not remote_ip[\s\S]*?abort @direct_origin[\s\S]*?\}/.test(originGate) &&
     (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 4,
-  'Apex, www, app, and wildcard Neryth hosts must abort direct-origin requests outside Cloudflare',
+  'Apex, www, app, and wildcard Neryth hosts must route direct-origin aborts before content handlers',
 );
 requireMatch(
   !customDomainBlock.includes('import cloudflare_origin_only'),
