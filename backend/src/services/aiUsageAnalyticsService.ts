@@ -60,21 +60,23 @@ export async function listAiQuotas(companyId?: string) {
 
 export interface AiQuotaInput { companyId: string; userId?: string; monthlyTokenLimit?: number; monthlyCostLimitUsd?: number; hardStop?: boolean; enabled?: boolean; createdByAdminId?: string; }
 
-export async function saveAiQuota(input: AiQuotaInput) {
+type AiUsageMutationDb = Pick<Prisma.TransactionClient, 'company' | 'user' | 'aiUsageQuota'>;
+
+export async function saveAiQuota(input: AiQuotaInput, db: AiUsageMutationDb = prisma) {
     if (!input.monthlyTokenLimit && !input.monthlyCostLimitUsd) throw new Error('QUOTA_LIMIT_REQUIRED');
     if (input.monthlyTokenLimit !== undefined && (!Number.isInteger(input.monthlyTokenLimit) || input.monthlyTokenLimit <= 0)) throw new Error('INVALID_TOKEN_LIMIT');
     if (input.monthlyCostLimitUsd !== undefined && (!Number.isFinite(input.monthlyCostLimitUsd) || input.monthlyCostLimitUsd <= 0)) throw new Error('INVALID_COST_LIMIT');
-    const company = await prisma.company.findUnique({ where: { id: input.companyId }, select: { id: true } });
+    const company = await db.company.findUnique({ where: { id: input.companyId }, select: { id: true } });
     if (!company) throw new Error('COMPANY_NOT_FOUND');
     if (input.userId) {
-        const user = await prisma.user.findFirst({ where: { id: input.userId, companyId: input.companyId }, select: { id: true } });
+        const user = await db.user.findFirst({ where: { id: input.userId, companyId: input.companyId }, select: { id: true } });
         if (!user) throw new Error('USER_SCOPE_MISMATCH');
     }
-    const existing = await prisma.aiUsageQuota.findFirst({ where: { companyId: input.companyId, userId: input.userId || null } });
+    const existing = await db.aiUsageQuota.findFirst({ where: { companyId: input.companyId, userId: input.userId || null } });
     const data = { monthlyTokenLimit: input.monthlyTokenLimit, monthlyCostLimitUsd: input.monthlyCostLimitUsd, hardStop: input.hardStop ?? true, enabled: input.enabled ?? true, createdByAdminId: input.createdByAdminId };
-    return existing ? prisma.aiUsageQuota.update({ where: { id: existing.id }, data }) : prisma.aiUsageQuota.create({ data: { companyId: input.companyId, userId: input.userId, ...data } });
+    return existing ? db.aiUsageQuota.update({ where: { id: existing.id }, data }) : db.aiUsageQuota.create({ data: { companyId: input.companyId, userId: input.userId, ...data } });
 }
 
-export async function deleteAiQuota(id: string): Promise<void> {
-    await prisma.aiUsageQuota.delete({ where: { id } });
+export async function deleteAiQuota(id: string, db: AiUsageMutationDb = prisma): Promise<void> {
+    await db.aiUsageQuota.delete({ where: { id } });
 }

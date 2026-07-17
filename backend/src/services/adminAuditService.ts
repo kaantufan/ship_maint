@@ -43,7 +43,12 @@ export interface AdminAuditInput {
     result?: Record<string, unknown> | null;
 }
 
-export async function writeAdminAudit(input: AdminAuditInput): Promise<AdminAuditLog> {
+type AdminAuditClient = Pick<Prisma.TransactionClient, 'adminAuditLog'>;
+
+export async function writeAdminAudit(
+    input: AdminAuditInput,
+    db: AdminAuditClient = prisma,
+): Promise<AdminAuditLog> {
     const metadata = compactObject({
         request: compactObject({
             id: input.requestId ?? null,
@@ -71,7 +76,7 @@ export async function writeAdminAudit(input: AdminAuditInput): Promise<AdminAudi
         }),
     });
 
-    return prisma.adminAuditLog.create({
+    return db.adminAuditLog.create({
         data: {
             adminUserId: input.actor.id,
             action: input.action,
