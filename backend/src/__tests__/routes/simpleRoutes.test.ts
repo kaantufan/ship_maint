@@ -50,6 +50,16 @@ vi.mock('@prisma/client', () => ({
     Prisma: {
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
         join: vi.fn((values: unknown[]) => values),
+        PrismaClientKnownRequestError: class PrismaClientKnownRequestError extends Error {
+            code: string;
+            clientVersion: string;
+
+            constructor(message: string, options: { code: string; clientVersion: string }) {
+                super(message);
+                this.code = options.code;
+                this.clientVersion = options.clientVersion;
+            }
+        },
     },
     AdminRole: {
         SUPER_ADMIN: 'SUPER_ADMIN',
@@ -77,6 +87,7 @@ vi.mock('../../config/database', () => ({
 
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import { validationResult } from 'express-validator';
+import { Prisma } from '@prisma/client';
 
 import partsRouter from '../../routes/parts';
 import systemsRouter from '../../routes/systems';
@@ -1183,8 +1194,10 @@ describe('Ranks Routes', () => {
         });
 
         it('returns 400 on duplicate name (P2002)', async () => {
-            const prismaError: any = new Error('Unique constraint');
-            prismaError.code = 'P2002';
+            const prismaError = new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+                code: 'P2002',
+                clientVersion: '5.22.0',
+            });
             mockPrisma.rank.create.mockRejectedValue(prismaError);
 
             const req = createMockReq({
@@ -1197,7 +1210,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Rank name already exists');
+            expect(res.body.error).toEqual({
+                code: 'RANK_NAME_EXISTS',
+                message: 'Rank name already exists',
+            });
         });
 
         it('returns 500 on general creation error', async () => {
@@ -1213,7 +1229,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create rank');
+            expect(res.body.error).toEqual({
+                code: 'RANK_OPERATION_FAILED',
+                message: 'Failed to create rank',
+            });
         });
     });
 
@@ -1256,7 +1275,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Rank not found');
+            expect(res.body.error).toEqual({
+                code: 'RANK_NOT_FOUND',
+                message: 'Rank not found',
+            });
         });
 
         it('returns 400 when validation fails on update', async () => {
@@ -1279,8 +1301,10 @@ describe('Ranks Routes', () => {
 
         it('returns 400 on duplicate name during update (P2002)', async () => {
             mockPrisma.rank.findFirst.mockResolvedValue({ id: 'r1', name: 'Old' });
-            const prismaError: any = new Error('Unique constraint');
-            prismaError.code = 'P2002';
+            const prismaError = new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+                code: 'P2002',
+                clientVersion: '5.22.0',
+            });
             mockPrisma.rank.update.mockRejectedValue(prismaError);
 
             const req = createMockReq({
@@ -1293,7 +1317,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Rank name already exists');
+            expect(res.body.error).toEqual({
+                code: 'RANK_NAME_EXISTS',
+                message: 'Rank name already exists',
+            });
         });
 
         it('returns 500 on general update error', async () => {
@@ -1310,7 +1337,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update rank');
+            expect(res.body.error).toEqual({
+                code: 'RANK_OPERATION_FAILED',
+                message: 'Failed to update rank',
+            });
         });
     });
 
@@ -1354,7 +1384,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Cannot delete: rank is assigned to users');
+            expect(res.body.error).toEqual({
+                code: 'RANK_MUTATION_REJECTED',
+                message: 'Cannot delete: rank is assigned to users',
+            });
             expect(mockPrisma.rank.delete).not.toHaveBeenCalled();
         });
 
@@ -1370,7 +1403,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Rank not found');
+            expect(res.body.error).toEqual({
+                code: 'RANK_MUTATION_REJECTED',
+                message: 'Rank not found',
+            });
         });
 
         it('returns 500 on unexpected delete error', async () => {
@@ -1388,7 +1424,10 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete rank');
+            expect(res.body.error).toEqual({
+                code: 'RANK_OPERATION_FAILED',
+                message: 'Failed to delete rank',
+            });
         });
     });
 });

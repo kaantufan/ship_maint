@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 import { HttpError } from '../utils/errors';
 
@@ -139,6 +140,18 @@ const rankMutationCases: RankMutationCase[] = [
     { label: 'delete', method: 'delete', path: '/:id', operation: 'delete' },
 ];
 
+const rankNameConflictCases = rankMutationCases.filter(
+    ({ operation }) => operation === 'create' || operation === 'update',
+);
+
+function prismaRankNameConflict(): Prisma.PrismaClientKnownRequestError {
+    return new Prisma.PrismaClientKnownRequestError('unique-value-secret', {
+        code: 'P2002',
+        clientVersion: '5.22.0',
+        meta: { target: ['companyId', 'name'] },
+    });
+}
+
 function rejectRankMutation(
     db: ReturnType<typeof createDb>,
     operation: RankMutationCase['operation'],
@@ -214,6 +227,57 @@ describe('rank mutation error containment', () => {
             });
             expect(JSON.stringify(res.body)).not.toContain('database-secret-should-not-leak');
             expect(JSON.stringify(res.body)).not.toContain('AUTHORIZATION_BARRIER_PREPARATION_FAILED');
+        },
+    );
+
+    it.each(rankNameConflictCases)(
+        'maps a genuine Prisma P2002 to a safe conflict for $label',
+        async ({ method, path, operation }) => {
+            rejectRankMutation(db, operation, prismaRankNameConflict());
+            const req = createMockReq({
+                user: currentActor(),
+                params: { id: 'rank-target' },
+                body: { name: 'Duplicate', level: 6 },
+            });
+            const res = createMockRes();
+
+            await getHandler(method, path)(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'RANK_NAME_EXISTS',
+                    message: 'Rank name already exists',
+                },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('unique-value-secret');
+        },
+    );
+
+    it.each(rankNameConflictCases)(
+        'contains a fake Prisma P2002 for $label',
+        async ({ method, path, operation }) => {
+            rejectRankMutation(db, operation, Object.assign(
+                new Error('fake-p2002-secret'),
+                { code: 'P2002' },
+            ));
+            const req = createMockReq({
+                user: currentActor(),
+                params: { id: 'rank-target' },
+                body: { name: 'Duplicate', level: 6 },
+            });
+            const res = createMockRes();
+
+            await getHandler(method, path)(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'RANK_OPERATION_FAILED',
+                    message: `Failed to ${operation} rank`,
+                },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('fake-p2002-secret');
         },
     );
 

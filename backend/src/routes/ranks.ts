@@ -271,6 +271,11 @@ function isSafeRankHttpError(error: unknown): error is HttpError {
         && error.statusCode <= 599;
 }
 
+function isRankNameConflict(error: unknown): boolean {
+    return error instanceof Prisma.PrismaClientKnownRequestError
+        && error.code === 'P2002';
+}
+
 function sendRankOperationError(
     res: Response,
     error: unknown,
@@ -281,6 +286,15 @@ function sendRankOperationError(
             error: {
                 code: error.code,
                 message: error.message,
+            },
+        });
+        return;
+    }
+    if (isRankNameConflict(error)) {
+        res.status(400).json({
+            error: {
+                code: 'RANK_NAME_EXISTS',
+                message: 'Rank name already exists',
             },
         });
         return;
