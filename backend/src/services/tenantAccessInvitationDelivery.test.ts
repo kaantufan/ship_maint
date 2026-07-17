@@ -415,6 +415,62 @@ describe('tenant access invitation lifecycle', () => {
     expect(JSON.stringify(summary)).not.toMatch(/provider|token|payload|error/i);
   });
 
+  it('uses the provider retry time for a submitted deferred invitation', () => {
+    const providerNextRetryAt = new Date(NOW.getTime() + 60_000);
+    const summary = getInvitationSummary(user(), {
+      status: 'SENT', deliveryStatus: 'DEFERRED', invitationExpiresAt: new Date(NOW.getTime() + 120_000),
+      lastAttemptAt: NOW, submittedAt: NOW, availableAt: new Date(NOW.getTime() + 30_000),
+      providerNextRetryAt,
+    }, NOW);
+
+    expect(summary?.nextRetryAt).toBe(providerNextRetryAt.toISOString());
+  });
+
+  it('gives the pending outbox schedule precedence over a provider retry time', () => {
+    const availableAt = new Date(NOW.getTime() + 30_000);
+    const summary = getInvitationSummary(user(), {
+      status: 'PENDING', deliveryStatus: 'DEFERRED', invitationExpiresAt: new Date(NOW.getTime() + 120_000),
+      lastAttemptAt: NOW, submittedAt: NOW, availableAt,
+      providerNextRetryAt: new Date(NOW.getTime() + 60_000),
+    }, NOW);
+
+    expect(summary?.nextRetryAt).toBe(availableAt.toISOString());
+  });
+
+  it.each(['CONFIRMED', 'EXPIRED', 'BOUNCED', 'DROPPED', 'COMPLAINED'])(
+    'never exposes a stale retry for terminal delivery state %s',
+    (deliveryStatus) => {
+      const summary = getInvitationSummary(user(), {
+        status: 'PENDING', deliveryStatus, invitationExpiresAt: new Date(NOW.getTime() + 120_000),
+        lastAttemptAt: NOW, submittedAt: NOW, availableAt: new Date(NOW.getTime() + 30_000),
+        providerNextRetryAt: new Date(NOW.getTime() + 60_000),
+      }, NOW);
+
+      expect(summary?.nextRetryAt).toBeNull();
+    },
+  );
+
+  it('does not call a missing, invalid, or elapsed provider schedule the next retry', () => {
+    for (const providerNextRetryAt of [null, 'not-a-date', new Date(NOW.getTime() - 1)]) {
+      const summary = getInvitationSummary(user(), {
+        status: 'SENT', deliveryStatus: 'DEFERRED', invitationExpiresAt: new Date(NOW.getTime() + 120_000),
+        lastAttemptAt: NOW, submittedAt: NOW, availableAt: NOW, providerNextRetryAt,
+      }, NOW);
+
+      expect(summary?.nextRetryAt).toBeNull();
+    }
+  });
+
+  it('suppresses the queue schedule when the invitation is defensively expired', () => {
+    const summary = getInvitationSummary(user(), {
+      status: 'PENDING', deliveryStatus: 'DEFERRED', invitationExpiresAt: new Date(NOW.getTime() - 1),
+      lastAttemptAt: NOW, submittedAt: NOW, availableAt: new Date(NOW.getTime() + 30_000),
+      providerNextRetryAt: new Date(NOW.getTime() + 60_000),
+    }, NOW);
+
+    expect(summary).toMatchObject({ status: 'EXPIRED', nextRetryAt: null });
+  });
+
   it.each([
     ['verified pending', { emailVerified: true }, { status: 'SENT' }, false],
     ['inactive', { isActive: false }, { status: 'SENT' }, false],
@@ -426,6 +482,7 @@ describe('tenant access invitation lifecycle', () => {
     ['eligible sent', {}, { status: 'SENT' }, true],
     ['eligible failed', {}, { status: 'FAILED' }, true],
     ['eligible dead letter', {}, { status: 'DEAD_LETTER' }, true],
+    ['complained', {}, { status: 'SENT', deliveryStatus: 'COMPLAINED' }, false],
   ])('computes resend eligibility for %s', (_label, userOverrides, rowOverrides, expected) => {
     const summary = getInvitationSummary(user(userOverrides), {
       deliveryStatus: 'SMTP_ACCEPTED', invitationExpiresAt: new Date(NOW.getTime() + 60_000),

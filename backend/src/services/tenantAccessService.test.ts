@@ -165,6 +165,11 @@ describe('tenant access contract', () => {
         expect(row).not.toHaveProperty('rank.level');
         expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ role: { not: UserRole.SUPER_ADMIN }, _includeDeleted: true }),
+            select: expect.objectContaining({
+                notificationOutbox: expect.objectContaining({
+                    select: expect.objectContaining({ providerNextRetryAt: true }),
+                }),
+            }),
         }));
     });
 
@@ -180,13 +185,46 @@ describe('tenant access contract', () => {
                 lastAttemptAt: updatedAt,
                 submittedAt: updatedAt,
                 availableAt: updatedAt,
+                providerNextRetryAt: new Date('2026-07-18T09:30:00.000Z'),
             }],
         }));
 
         const [row] = await listTenantAccess(db, actor);
 
         expect(row.invitation).toMatchObject({ status: 'CONFIRMED', resendAllowed: false });
+        expect(Object.keys(row.invitation ?? {}).sort()).toEqual([
+            'executionStatus',
+            'lastAttemptAt',
+            'nextRetryAt',
+            'resendAllowed',
+            'resendAvailableAt',
+            'status',
+            'submittedAt',
+        ]);
+        expect(row.invitation).not.toHaveProperty('providerNextRetryAt');
         expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+    });
+
+    it('denies resend capability after the latest invitation complaint', async () => {
+        const db = dbWith(target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            notificationOutbox: [{
+                status: 'SENT',
+                deliveryStatus: 'COMPLAINED',
+                invitationExpiresAt: new Date('2099-07-18T10:00:00.000Z'),
+                lastAttemptAt: updatedAt,
+                submittedAt: updatedAt,
+                availableAt: updatedAt,
+                providerNextRetryAt: null,
+            }],
+        }));
+
+        const [row] = await listTenantAccess(db, actor);
+
+        expect(row.invitation).toMatchObject({ status: 'COMPLAINED', resendAllowed: false });
+        expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        expect(row.denialReasons.RESEND_CONFIRMATION).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
     });
 
     it('exposes only server-computed actions and never offers SUPER_ADMIN assignment', async () => {
@@ -623,6 +661,34 @@ describe('tenant access email and account lifecycle mutations', () => {
         )).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
         expect(verifiedPendingDb.user.updateMany).not.toHaveBeenCalled();
         expect(verifiedPendingDb.notificationOutbox.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a direct resend bypass for the current complained invitation without mutations', async () => {
+        const complained = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-complained',
+        });
+        const db = dbWith(complained);
+        db.notificationOutbox.findFirst.mockResolvedValueOnce({ id: 'outbox-complained' });
+        lockFor(complained);
+
+        await expect(resendTenantAccessConfirmation(db, actor, complained.id, updatedAt.toISOString()))
+            .rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+        expect(db.notificationOutbox.findFirst).toHaveBeenCalledWith({
+            where: {
+                companyId: actor.companyId,
+                recipientId: complained.id,
+                eventType: 'TENANT_ACCESS_INVITATION',
+                invitationId: 'invitation-complained',
+                deliveryStatus: 'COMPLAINED',
+            },
+            select: { id: true },
+        });
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
     });
 
     it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {

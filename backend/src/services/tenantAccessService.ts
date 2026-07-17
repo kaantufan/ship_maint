@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { LogAction, UserRole, UserStatus } from '@prisma/client';
+import { LogAction, NotificationDeliveryStatus, UserRole, UserStatus } from '@prisma/client';
 import { Request, Response, NextFunction } from 'express';
 import {
     BadRequestError,
@@ -241,6 +241,7 @@ const USER_ACCESS_SELECT = {
             lastAttemptAt: true,
             submittedAt: true,
             availableAt: true,
+            providerNextRetryAt: true,
         },
     },
 } as const;
@@ -361,6 +362,15 @@ function buildCapabilities(
     // capability response as well as enforced again inside each transaction.
     if (targetIsActiveAdmin(user) && activeAdminCount <= 1) {
         deny('CHANGE_ROLE', 'LAST_ACTIVE_ADMIN_REQUIRED');
+    }
+
+    const latestInvitation = Array.isArray(user.notificationOutbox)
+        ? user.notificationOutbox[0] ?? null
+        : null;
+    if (latestInvitation?.deliveryStatus === NotificationDeliveryStatus.COMPLAINED) {
+        const resendIndex = allowedActions.indexOf('RESEND_CONFIRMATION');
+        if (resendIndex !== -1) allowedActions.splice(resendIndex, 1);
+        deny('RESEND_CONFIRMATION', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
     }
 
     return {
@@ -897,6 +907,24 @@ export async function resendTenantAccessConfirmation(
                 'Confirmation can only be resent to an active unverified pending account',
                 'INVITATION_TARGET_INELIGIBLE',
             );
+        }
+        if (target.emailVerificationInvitationId) {
+            const complainedInvitation = await tx.notificationOutbox.findFirst({
+                where: {
+                    companyId: currentActor.companyId,
+                    recipientId: target.id,
+                    eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    invitationId: target.emailVerificationInvitationId,
+                    deliveryStatus: NotificationDeliveryStatus.COMPLAINED,
+                },
+                select: { id: true },
+            });
+            if (complainedInvitation) {
+                throw new ConflictError(
+                    'Invitation resend requires recipient re-consent after a complaint',
+                    'INVITATION_COMPLAINT_RECONSENT_REQUIRED',
+                );
+            }
         }
         const invitation = await queueInvitationIntent(tx, {
             companyId: currentActor.companyId,

@@ -313,6 +313,30 @@ function iso(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+const DELIVERY_STATES_WITHOUT_RETRY = new Set<NotificationDeliveryStatus>([
+  NotificationDeliveryStatus.CONFIRMED,
+  NotificationDeliveryStatus.EXPIRED,
+  NotificationDeliveryStatus.BOUNCED,
+  NotificationDeliveryStatus.DROPPED,
+  NotificationDeliveryStatus.COMPLAINED,
+]);
+
+function invitationNextRetryAt(
+  row: any,
+  deliveryStatus: NotificationDeliveryStatus,
+  now: Date,
+): string | null {
+  if (DELIVERY_STATES_WITHOUT_RETRY.has(deliveryStatus)) return null;
+  if (row.status === NotificationOutboxStatus.PENDING) return iso(row.availableAt);
+  if (deliveryStatus !== NotificationDeliveryStatus.DEFERRED || !row.providerNextRetryAt) return null;
+
+  const providerNextRetryAt = row.providerNextRetryAt instanceof Date
+    ? row.providerNextRetryAt
+    : new Date(row.providerNextRetryAt);
+  if (!Number.isFinite(providerNextRetryAt.getTime()) || providerNextRetryAt <= now) return null;
+  return providerNextRetryAt.toISOString();
+}
+
 export function getInvitationSummary(
   user: Pick<
     InvitationLifecycleUser,
@@ -340,9 +364,10 @@ export function getInvitationSummary(
     executionStatus: row.status,
     lastAttemptAt: iso(row.lastAttemptAt),
     submittedAt: iso(row.submittedAt),
-    nextRetryAt: row.status === NotificationOutboxStatus.PENDING ? iso(row.availableAt) : null,
+    nextRetryAt: invitationNextRetryAt(row, status, now),
     resendAvailableAt: iso(resendAvailableAt),
     resendAllowed: eligibleUser
+      && status !== NotificationDeliveryStatus.COMPLAINED
       && terminal
       && !active
       && (!resendAvailableAt || resendAvailableAt <= now),
