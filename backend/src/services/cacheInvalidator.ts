@@ -62,6 +62,29 @@ export class RevocationStoreUnavailableError extends Error {
     }
 }
 
+export type AuthorizationBarrierPrepareOutcome = 'conflict' | 'not-applied' | 'uncertain';
+
+/**
+ * A typed prepare failure lets callers distinguish a foreign blocked gate or
+ * pre-command outage from a Redis command whose acknowledgement was lost.
+ */
+export class AuthorizationBarrierPrepareError extends Error {
+    readonly code: string;
+
+    constructor(
+        readonly outcome: AuthorizationBarrierPrepareOutcome,
+        message: string,
+    ) {
+        super(message);
+        this.name = 'AuthorizationBarrierPrepareError';
+        this.code = outcome === 'conflict'
+            ? 'AUTHORIZATION_BARRIER_PREPARE_CONFLICT'
+            : outcome === 'not-applied'
+                ? 'AUTHORIZATION_BARRIER_PREPARE_NOT_APPLIED'
+                : 'AUTHORIZATION_BARRIER_PREPARE_UNCERTAIN';
+    }
+}
+
 export function isRedisRevocationStoreAvailable(): boolean {
     return pubClient?.status === 'ready';
 }
@@ -250,18 +273,36 @@ export async function prepareUserAuthorizationBarrierStrict(
     nonce: string,
 ): Promise<void> {
     if (!/^[0-9a-f]{32}$/.test(nonce)) throw new Error('Invalid authorization barrier nonce');
+    let client: Redis;
     try {
-        const applied = await requireReadyPublisher().eval(
+        client = requireReadyPublisher();
+    } catch (error: any) {
+        throw new AuthorizationBarrierPrepareError(
+            'not-applied',
+            error?.message ?? 'Redis revocation store unavailable before barrier preparation',
+        );
+    }
+
+    let applied: unknown;
+    try {
+        applied = await client.eval(
             PREPARE_AUTHORIZATION_BARRIER_SCRIPT,
             1,
             authorizationGateKey(companyId, userId),
             `blocked:${nonce}`,
             String(userAuthorizationGateTtlMs()),
         );
-        if (applied !== 1) throw new RevocationStoreUnavailableError('Authorization barrier already blocked');
     } catch (error: any) {
-        if (error instanceof RevocationStoreUnavailableError) throw error;
-        throw new RevocationStoreUnavailableError(error?.message);
+        throw new AuthorizationBarrierPrepareError(
+            'uncertain',
+            error?.message ?? 'Authorization barrier acknowledgement was lost',
+        );
+    }
+    if (applied !== 1) {
+        throw new AuthorizationBarrierPrepareError(
+            'conflict',
+            'Authorization barrier already blocked',
+        );
     }
 }
 

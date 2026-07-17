@@ -604,4 +604,38 @@ describe('rank mutation authorization locking', () => {
         expect(mocks.invalidateUserCacheAcrossInstances).toHaveBeenCalledTimes(2);
         expect(mocks.disconnectPersonnelSocketsAcrossInstances).toHaveBeenCalledTimes(2);
     });
+
+    it('bounds cross-instance propagation concurrency while attempting every affected user', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        const affectedUsers = Array.from({ length: 50 }, (_, index) => ({
+            id: `user-${String(index).padStart(3, '0')}`,
+        }));
+        db.rank.findFirst.mockResolvedValue(target);
+        db.rank.update.mockResolvedValue({ ...target, level: 6 });
+        db.user.findMany.mockResolvedValue(affectedUsers);
+        seedLockedActor(db);
+        let activeInvalidations = 0;
+        let maxActiveInvalidations = 0;
+        mocks.invalidateUserCacheAcrossInstances.mockImplementation(async () => {
+            activeInvalidations += 1;
+            maxActiveInvalidations = Math.max(maxActiveInvalidations, activeInvalidations);
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            activeInvalidations -= 1;
+        });
+        const req = createMockReq({
+            user: currentActor(),
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.invalidateUserCacheAcrossInstances).toHaveBeenCalledTimes(affectedUsers.length);
+        expect(mocks.disconnectPersonnelSocketsAcrossInstances).toHaveBeenCalledTimes(affectedUsers.length);
+        expect(maxActiveInvalidations).toBeLessThanOrEqual(16);
+    });
 });

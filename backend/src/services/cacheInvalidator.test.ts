@@ -81,7 +81,31 @@ describe('socket revocation pub/sub', () => {
         evalCommand.mockResolvedValueOnce(0);
         await expect(prepareUserAuthorizationBarrierStrict(
             'company-1', 'user-1', nonce,
-        )).rejects.toMatchObject({ code: 'REVOCATION_STORE_UNAVAILABLE' });
+        )).rejects.toMatchObject({
+            code: 'AUTHORIZATION_BARRIER_PREPARE_CONFLICT',
+            outcome: 'conflict',
+        });
+    });
+
+    it('distinguishes known non-application from an uncertain prepare acknowledgement', async () => {
+        const nonce = 'd'.repeat(32);
+        _setCacheInvalidatorClientsForTesting({ status: 'connecting', eval: vi.fn() } as any, null);
+
+        await expect(prepareUserAuthorizationBarrierStrict(
+            'company-1', 'user-1', nonce,
+        )).rejects.toMatchObject({
+            code: 'AUTHORIZATION_BARRIER_PREPARE_NOT_APPLIED',
+            outcome: 'not-applied',
+        });
+
+        const evalCommand = vi.fn().mockRejectedValue(new Error('socket closed after write'));
+        _setCacheInvalidatorClientsForTesting({ status: 'ready', eval: evalCommand } as any, null);
+        await expect(prepareUserAuthorizationBarrierStrict(
+            'company-1', 'user-1', nonce,
+        )).rejects.toMatchObject({
+            code: 'AUTHORIZATION_BARRIER_PREPARE_UNCERTAIN',
+            outcome: 'uncertain',
+        });
     });
 
     it('reports readiness and fails strict realtime checks closed', async () => {

@@ -17,6 +17,7 @@ import { HttpError } from '../utils/errors';
 
 const router = Router();
 const RANK_UPDATE_MAX_ATTEMPTS = 3;
+const RANK_PROPAGATION_CONCURRENCY = 16;
 
 type RankManagerActor = {
     role: UserRole;
@@ -216,19 +217,36 @@ async function propagateRankAuthorizationChange(
     companyId: string,
     userIds: string[],
 ): Promise<void> {
-    const outcomes = await Promise.allSettled(userIds.map(async (userId) => {
-        const effects = await Promise.allSettled([
-            invalidateUserCacheAcrossInstances(userId),
-            disconnectPersonnelSocketsAcrossInstances(
-                companyId,
-                [userId],
-                'rank-authorization-changed',
-            ),
-        ]);
-        if (effects.some((effect) => effect.status === 'rejected')) {
-            throw new Error(`Rank authorization propagation failed for ${userId}`);
+    const outcomes: PromiseSettledResult<void>[] = new Array(userIds.length);
+    let nextIndex = 0;
+    const worker = async () => {
+        while (true) {
+            const index = nextIndex;
+            nextIndex += 1;
+            if (index >= userIds.length) return;
+            const userId = userIds[index];
+            try {
+                const effects = await Promise.allSettled([
+                    invalidateUserCacheAcrossInstances(userId),
+                    disconnectPersonnelSocketsAcrossInstances(
+                        companyId,
+                        [userId],
+                        'rank-authorization-changed',
+                    ),
+                ]);
+                if (effects.some((effect) => effect.status === 'rejected')) {
+                    throw new Error(`Rank authorization propagation failed for ${userId}`);
+                }
+                outcomes[index] = { status: 'fulfilled', value: undefined };
+            } catch (reason) {
+                outcomes[index] = { status: 'rejected', reason };
+            }
         }
-    }));
+    };
+    await Promise.all(Array.from(
+        { length: Math.min(RANK_PROPAGATION_CONCURRENCY, userIds.length) },
+        () => worker(),
+    ));
     if (outcomes.some((outcome) => outcome.status === 'rejected')) {
         throw new HttpError(
             503,

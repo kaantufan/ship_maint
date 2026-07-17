@@ -16,6 +16,12 @@ export interface AuthorizationBarrierDb {
     $transaction<T>(callback: (tx: any) => Promise<T>): Promise<T>;
 }
 
+export interface AuthorizationBatchBarrierDb extends AuthorizationBarrierDb {
+    user: AuthorizationBarrierDb['user'] & {
+        findMany(args: unknown): Promise<any[]>;
+    };
+}
+
 export interface AuthorizationMutationResult<T> {
     changed: boolean;
     value: T;
@@ -35,12 +41,60 @@ interface AuthorizationBarrierOptions {
     readCurrentVersion?: (db: Pick<AuthorizationBarrierDb, 'user'>, userId: string) => Promise<string>;
 }
 
+interface AuthorizationBatchBarrierOptions {
+    onFinalizationOutcome?: (outcome: 'accepted' | 'failed') => Promise<void>;
+    readCurrentVersions?: (
+        db: Pick<AuthorizationBatchBarrierDb, 'user'>,
+        companyId: string,
+        userIds: string[],
+    ) => Promise<Map<string, string>>;
+}
+
 interface AuthorizationBarrierHandle {
     nonce: string;
 }
 
 interface UserAuthorizationBarrierHandle extends AuthorizationBarrierHandle {
     userId: string;
+}
+
+const AUTHORIZATION_BATCH_CONCURRENCY = 16;
+
+async function settleBounded<T>(
+    values: T[],
+    worker: (value: T) => Promise<void>,
+): Promise<PromiseSettledResult<void>[]> {
+    const outcomes: PromiseSettledResult<void>[] = new Array(values.length);
+    let nextIndex = 0;
+    const runWorker = async () => {
+        while (true) {
+            const index = nextIndex;
+            nextIndex += 1;
+            if (index >= values.length) return;
+            try {
+                await worker(values[index]);
+                outcomes[index] = { status: 'fulfilled', value: undefined };
+            } catch (reason) {
+                outcomes[index] = { status: 'rejected', reason };
+            }
+        }
+    };
+    await Promise.all(
+        Array.from(
+            { length: Math.min(AUTHORIZATION_BATCH_CONCURRENCY, values.length) },
+            () => runWorker(),
+        ),
+    );
+    return outcomes;
+}
+
+function isKnownBarrierPrepareNonApplication(error: unknown): boolean {
+    const outcome = (error as { outcome?: string })?.outcome;
+    const code = (error as { code?: string })?.code;
+    return outcome === 'conflict'
+        || outcome === 'not-applied'
+        || code === 'AUTHORIZATION_BARRIER_PREPARE_CONFLICT'
+        || code === 'AUTHORIZATION_BARRIER_PREPARE_NOT_APPLIED';
 }
 
 function sortedUniqueUserIds(userIds: string[]): string[] {
@@ -51,34 +105,46 @@ function sameUserIds(left: string[], right: string[]): boolean {
     return left.length === right.length && left.every((userId, index) => userId === right[index]);
 }
 
+function hasCompleteAuthorizationVersionSet(
+    userIds: string[],
+    versions: Map<string, string>,
+): boolean {
+    return versions.size === userIds.length && userIds.every((userId) => versions.has(userId));
+}
+
 async function reconcileUserAuthorizationBarriers(
-    db: Pick<AuthorizationBarrierDb, 'user'>,
+    db: Pick<AuthorizationBatchBarrierDb, 'user'>,
     companyId: string,
     handles: UserAuthorizationBarrierHandle[],
-    readCurrentVersion: NonNullable<AuthorizationBarrierOptions['readCurrentVersion']>,
+    readCurrentVersions: NonNullable<AuthorizationBatchBarrierOptions['readCurrentVersions']>,
 ): Promise<'accepted' | 'unresolved' | 'failed'> {
-    const outcomes = await Promise.all(handles.map(async (handle) => {
-        let observedVersion: string;
-        try {
-            observedVersion = await readCurrentVersion(db, handle.userId);
-        } catch {
-            return 'unresolved' as const;
-        }
-        try {
+    let observedVersions: Map<string, string>;
+    try {
+        observedVersions = await readCurrentVersions(
+            db,
+            companyId,
+            handles.map(({ userId }) => userId),
+        );
+    } catch {
+        return 'unresolved';
+    }
+
+    const unresolved = handles.some((handle) => !observedVersions.has(handle.userId));
+    const outcomes = await settleBounded(
+        handles.filter((handle) => observedVersions.has(handle.userId)),
+        async (handle) => {
+            const observedVersion = observedVersions.get(handle.userId);
+            if (!observedVersion) throw new Error('Authorization state no longer exists');
             await setUserAuthorizationVersionFromBarrierStrict(
                 companyId,
                 handle.userId,
                 handle.nonce,
                 observedVersion,
             );
-            return 'accepted' as const;
-        } catch {
-            return 'failed' as const;
-        }
-    }));
-
-    if (outcomes.includes('unresolved')) return 'unresolved';
-    if (outcomes.includes('failed')) return 'failed';
+        },
+    );
+    if (unresolved) return 'unresolved';
+    if (outcomes.some((outcome) => outcome.status === 'rejected')) return 'failed';
     return 'accepted';
 }
 
@@ -87,14 +153,14 @@ async function finalizeUserAuthorizationBarriers(
     handles: UserAuthorizationBarrierHandle[],
     nextVersions: Map<string, string>,
 ): Promise<boolean> {
-    const outcomes = await Promise.allSettled(handles.map((handle) => (
-        setUserAuthorizationVersionFromBarrierStrict(
+    const outcomes = await settleBounded(handles, async (handle) => {
+        await setUserAuthorizationVersionFromBarrierStrict(
             companyId,
             handle.userId,
             handle.nonce,
             nextVersions.get(handle.userId) ?? '',
-        )
-    )));
+        );
+    });
     return outcomes.every((outcome) => outcome.status === 'fulfilled');
 }
 
@@ -108,6 +174,32 @@ export async function readUserAuthorizationVersion(
     });
     if (!state) throw new Error('Authorization state no longer exists');
     return buildUserAuthorizationVersion(state);
+}
+
+export async function readUsersAuthorizationVersions(
+    db: Pick<AuthorizationBatchBarrierDb, 'user'>,
+    companyId: string,
+    userIds: string[],
+): Promise<Map<string, string>> {
+    const expectedUserIds = sortedUniqueUserIds(userIds);
+    if (expectedUserIds.length === 0) return new Map();
+    const states = await db.user.findMany({
+        where: {
+            companyId,
+            id: { in: expectedUserIds },
+            _includeDeleted: true,
+        },
+        select: USER_AUTHORIZATION_STATE_SELECT,
+        orderBy: { id: 'asc' },
+    });
+    const stateById = new Map(states.map((state) => [state.id, state]));
+    if (stateById.size !== states.length || states.some((state) => state.companyId !== companyId)) {
+        throw new Error('Authorization state set changed during bulk read');
+    }
+    return new Map(expectedUserIds.flatMap((userId) => {
+        const state = stateById.get(userId);
+        return state ? [[userId, buildUserAuthorizationVersion(state)] as const] : [];
+    }));
 }
 
 /**
@@ -136,16 +228,17 @@ export async function runUserAuthorizationMutation<T>(
             const beginBarrier = async () => {
                 if (barrier.current) throw new Error('Authorization barrier already prepared');
                 const nonce = crypto.randomBytes(16).toString('hex');
+                barrier.current = { nonce };
                 try {
                     await prepareUserAuthorizationBarrierStrict(companyId, userId, nonce);
-                } catch {
+                } catch (error) {
+                    if (isKnownBarrierPrepareNonApplication(error)) barrier.current = null;
                     throw new HttpError(
                         503,
                         'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
                         'The access change could not be safely started',
                     );
                 }
-                barrier.current = { nonce };
             };
             const result = await mutation(tx, beginBarrier);
             if (!result.changed && barrier.current) {
@@ -221,15 +314,15 @@ export async function runUserAuthorizationMutation<T>(
  * outcome and every finalization is attempted even when one user fails.
  */
 export async function runUsersAuthorizationMutation<T>(
-    db: AuthorizationBarrierDb,
+    db: AuthorizationBatchBarrierDb,
     companyId: string,
     mutation: (
         tx: any,
         beginBarriers: (userIds: string[]) => Promise<void>,
     ) => Promise<AuthorizationBatchMutationResult<T>>,
-    options: AuthorizationBarrierOptions = {},
+    options: AuthorizationBatchBarrierOptions = {},
 ): Promise<T> {
-    const readCurrentVersion = options.readCurrentVersion ?? readUserAuthorizationVersion;
+    const readCurrentVersions = options.readCurrentVersions ?? readUsersAuthorizationVersions;
     const handles = new Map<string, UserAuthorizationBarrierHandle>();
     let preparedUserIds: string[] | null = null;
     let committedResult: AuthorizationBatchMutationResult<T>;
@@ -246,14 +339,22 @@ export async function runUsersAuthorizationMutation<T>(
                     userId,
                     nonce: crypto.randomBytes(16).toString('hex'),
                 }));
-                const outcomes = await Promise.allSettled(candidates.map(async (candidate) => {
+                const outcomes = await settleBounded(candidates, async (candidate) => {
                     await prepareUserAuthorizationBarrierStrict(
                         companyId,
                         candidate.userId,
                         candidate.nonce,
                     );
-                    handles.set(candidate.userId, candidate);
-                }));
+                });
+                outcomes.forEach((outcome, index) => {
+                    if (
+                        outcome.status === 'fulfilled'
+                        || !isKnownBarrierPrepareNonApplication(outcome.reason)
+                    ) {
+                        const candidate = candidates[index];
+                        handles.set(candidate.userId, candidate);
+                    }
+                });
                 if (outcomes.some((outcome) => outcome.status === 'rejected')) {
                     throw new HttpError(
                         503,
@@ -272,9 +373,10 @@ export async function runUsersAuthorizationMutation<T>(
                 throw new Error('Authorization barrier user set changed during mutation');
             }
 
-            nextVersions = new Map(await Promise.all(changedUserIds.map(async (userId) => (
-                [userId, await readCurrentVersion(tx, userId)] as const
-            ))));
+            nextVersions = await readCurrentVersions(tx, companyId, changedUserIds);
+            if (!hasCompleteAuthorizationVersionSet(changedUserIds, nextVersions)) {
+                throw new Error('Authorization state set changed during bulk read');
+            }
             return { ...result, changedUserIds };
         });
     } catch (error) {
@@ -287,7 +389,7 @@ export async function runUsersAuthorizationMutation<T>(
             db,
             companyId,
             ownedHandles,
-            readCurrentVersion,
+            readCurrentVersions,
         );
         if (reconciliation === 'unresolved') {
             throw new HttpError(
