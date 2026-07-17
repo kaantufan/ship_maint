@@ -580,6 +580,34 @@ function stableExpressValidatorBindings(tokens) {
     .map(([name]) => name));
 }
 
+function stableNamedImportBindings(tokens) {
+  const candidates = new Map();
+  const topLevel = new Set(topLevelTokenIndexes(tokens));
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (!topLevel.has(index) || tokens[index]?.value !== 'import' || tokens[index + 1]?.value !== '{') continue;
+    const close = matchingTokenIndex(tokens, index + 1, '{', '}');
+    if (close === -1 || tokens[close + 1]?.value !== 'from' || tokens[close + 2]?.type !== 'string') continue;
+    for (let bindingIndex = index + 2; bindingIndex < close; bindingIndex += 1) {
+      const binding = tokens[bindingIndex];
+      if (
+        binding?.type !== 'identifier'
+        || !['{', ','].includes(tokens[bindingIndex - 1]?.value)
+        || ![',', '}'].includes(tokens[bindingIndex + 1]?.value)
+      ) continue;
+      if (!candidates.has(binding.value)) candidates.set(binding.value, []);
+      candidates.get(binding.value).push(bindingIndex);
+    }
+  }
+
+  return new Set([...candidates]
+    .filter(([name, declarationIndexes]) => (
+      declarationIndexes.length === 1
+      && hasStableImportedBinding(tokens, name, declarationIndexes[0])
+    ))
+    .map(([name]) => name));
+}
+
 function stableReviewedValidatorBindings(tokens, relativePath, reviewedValidators) {
   const candidates = new Map();
   const topLevel = new Set(topLevelTokenIndexes(tokens));
@@ -865,13 +893,36 @@ function consequentRange(tokens, startIndex) {
   return { start: startIndex, end, next: Math.min(end + 1, tokens.length) };
 }
 
-function hasInlineValidationConsumption(source, unwrapRootFunction = true, hasValidationResultBinding = false) {
-  if (!hasValidationResultBinding) return false;
-  const sourceTokens = tokenize(source);
-  const root = unwrapRootFunction ? rootFunctionInfo(sourceTokens) : null;
-  if (unwrapRootFunction && (!root?.wrapped || !hasRequestResponseParameters(root.names))) return false;
-  const tokens = root?.body || sourceTokens;
-  if (!hasStableRequestResponseBindings(tokens)) return false;
+function leadingTryBody(tokens) {
+  const topLevel = topLevelTokenIndexes(tokens)
+    .filter((index) => tokens[index]?.value !== ';');
+  const tryIndex = topLevel[0];
+  if (
+    tryIndex === undefined
+    || tokens[tryIndex]?.value !== 'try'
+    || tokens[tryIndex + 1]?.value !== '{'
+  ) return null;
+
+  const closeIndex = matchingTokenIndex(tokens, tryIndex + 1, '{', '}');
+  if (closeIndex === -1) return null;
+  return tokens.slice(tryIndex + 2, closeIndex);
+}
+
+function validationBindingIsLeading(tokens, ifIndex, aliases) {
+  const preceding = tokens.slice(0, ifIndex);
+  if (preceding.length === 0) return true;
+  const statements = topLevelStatements(preceding);
+  if (statements.length !== 1) return false;
+  const statement = statements[0];
+  return statement.length === 7
+    && statement[0]?.value === 'const'
+    && statement[1]?.type === 'identifier'
+    && aliases.has(statement[1].value)
+    && statement[2]?.value === '='
+    && exactValidationResultCall(statement, 3);
+}
+
+function candidateConsumesValidation(tokens, requireLeadingBinding = false) {
   const aliases = validationResultAliases(tokens);
   if (aliases.size === 0 && !tokens.some((_token, index) => exactValidationResultCall(tokens, index))) {
     return false;
@@ -880,6 +931,7 @@ function hasInlineValidationConsumption(source, unwrapRootFunction = true, hasVa
 
   for (let index = 0; index < tokens.length; index += 1) {
     if (!topLevel.has(index) || tokens[index].value !== 'if' || tokens[index + 1]?.value !== '(') continue;
+    if (requireLeadingBinding && !validationBindingIsLeading(tokens, index, aliases)) continue;
     const conditionClose = matchingTokenIndex(tokens, index + 1, '(', ')');
     if (conditionClose === -1) continue;
     const state = validationConditionState(tokens.slice(index + 2, conditionClose), aliases);
@@ -901,6 +953,18 @@ function hasInlineValidationConsumption(source, unwrapRootFunction = true, hasVa
   }
 
   return false;
+}
+
+function hasInlineValidationConsumption(source, unwrapRootFunction = true, hasValidationResultBinding = false) {
+  if (!hasValidationResultBinding) return false;
+  const sourceTokens = tokenize(source);
+  const root = unwrapRootFunction ? rootFunctionInfo(sourceTokens) : null;
+  if (unwrapRootFunction && (!root?.wrapped || !hasRequestResponseParameters(root.names))) return false;
+  const tokens = root?.body || sourceTokens;
+  if (!hasStableRequestResponseBindings(tokens)) return false;
+  if (candidateConsumesValidation(tokens)) return true;
+  const tryBody = leadingTryBody(tokens);
+  return tryBody !== null && candidateConsumesValidation(tryBody, true);
 }
 
 function stableModuleConsumerBinding(tokens, name, declarationIndex) {
@@ -1129,6 +1193,7 @@ function parseSourceFile(rootDir, filePath, reviewedValidators, includeApp = fal
   const tokens = tokenize(source);
   const relativePath = relativeFile(rootDir, filePath);
   const expressValidatorBindings = stableExpressValidatorBindings(tokens);
+  const stableImportBindings = stableNamedImportBindings(tokens);
   const reviewedValidatorBindings = stableReviewedValidatorBindings(tokens, relativePath, reviewedValidators);
   const hasValidationResultBinding = expressValidatorBindings.has('validationResult');
   const routers = routerVariables(tokens);
@@ -1165,6 +1230,7 @@ function parseSourceFile(rootDir, filePath, reviewedValidators, includeApp = fal
     tokens,
     imports: defaultImports(source, filePath),
     expressValidatorBindings,
+    stableImportBindings,
     reviewedValidatorBindings,
     hasValidationResultBinding,
     validationConsumers: localValidationConsumers(source, tokens, hasValidationResultBinding),
@@ -1277,7 +1343,7 @@ function isExplicitAuditMiddleware(expression) {
     && capabilitiesForExpression(expression)?.audit === true;
 }
 
-function handlerHasExplicitAudit(handler) {
+function handlerHasExplicitAudit(handler, stableImportBindings) {
   const reviewedAuditCallsites = [
     /(?<![\w$.])writeActivityEvent\s*\(/,
     /(?<![\w$.])logActivity\s*\(/,
@@ -1288,7 +1354,19 @@ function handlerHasExplicitAudit(handler) {
     /(?<![\w$.])writeAdminAudit\s*\(/,
     /(?<![\w$.])authService\s*\.\s*recordLoginAttempt\s*\(/,
   ];
-  return reviewedAuditCallsites.some((pattern) => pattern.test(handler));
+  if (reviewedAuditCallsites.some((pattern) => pattern.test(handler))) return true;
+
+  const reviewedAuthServiceMethods = /(?<![\w$.])authService\s*\.\s*(?:refreshTokens|revokeToken)\s*\(/;
+  if (
+    reviewedAuthServiceMethods.test(handler)
+    && stableImportBindings?.has('authService')
+    && hasStableImportedBinding(tokenize(handler), 'authService', -1)
+  ) return true;
+
+  const reviewedAdminSessionRotation = /(?<![\w$.])rotateRefreshToken\s*\(/;
+  return reviewedAdminSessionRotation.test(handler)
+    && stableImportBindings?.has('rotateRefreshToken')
+    && hasStableImportedBinding(tokenize(handler), 'rotateRefreshToken', -1);
 }
 
 function middlewareEvidence(expression) {
@@ -1336,7 +1414,7 @@ function securityForVariant(variant, publicRoutes, reviewedValidationMiddleware)
   const handlerUsesJson = /\.json\s*\(/.test(variant.handler);
   const audited = MUTATION_METHODS.has(method) && (
     middleware.some(isExplicitAuditMiddleware)
-    || handlerHasExplicitAudit(variant.handler)
+    || handlerHasExplicitAudit(variant.handler, variant.stableImportBindings)
     || (hasGlobalAudit && hasUserAuthentication && handlerUsesJson)
   );
   const unresolvedAuthorization = middleware
@@ -1525,6 +1603,7 @@ function buildInventory({
         handler: expressions.at(-1) || '',
         reviewedValidatorBindings: parsed.reviewedValidatorBindings,
         expressValidatorBindings: parsed.expressValidatorBindings,
+        stableImportBindings: parsed.stableImportBindings,
         hasValidationResultBinding: parsed.hasValidationResultBinding,
         validationConsumers: parsed.validationConsumers,
         source: parsed.relativePath,

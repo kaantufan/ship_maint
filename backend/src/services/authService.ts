@@ -22,7 +22,6 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 import { userAccessTokenSignOptions } from '../config/userAccessTokenContract';
-import logger from '../config/logger';
 
 /**
  * Token pair returned after login or refresh.
@@ -848,15 +847,7 @@ export class AuthService {
                 },
                 data: { isActive: false },
             });
-            return chainIds.length;
-        });
-        if (revokedCount === 0) return false;
-
-        // Logout revocation is the security boundary and has already committed.
-        // Audit degradation must never resurrect or preserve a revoked token.
-        try {
-            const tenantDb = getTenantPrisma(discovered.companyId);
-            await tenantDb.activityLog.create({
+            await tx.activityLog.create({
                 data: {
                     userId: discovered.userId,
                     action: LogAction.LOGOUT,
@@ -866,17 +857,12 @@ export class AuthService {
                     eventCode: 'USER_SESSION_REVOKED',
                     category: 'USER_SESSION',
                     outcome: 'SUCCESS',
-                    metadata: { securityEvent: true, revokedSessionCount: revokedCount },
+                    metadata: { securityEvent: true, revokedSessionCount: chainIds.length },
                 },
             });
-        } catch (error) {
-            logger.error('Security audit degraded after logout revocation', {
-                error,
-                userId: discovered.userId,
-                companyId: discovered.companyId,
-                eventCode: 'USER_SESSION_REVOKED',
-            });
-        }
+            return chainIds.length;
+        });
+        if (revokedCount === 0) return false;
         return true;
     }
 

@@ -3,6 +3,7 @@ import { AdminAuthLevel, AdminSession, Prisma } from '@prisma/client';
 import { config } from '../config';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
+import { writeAdminAudit } from './adminAuditService';
 
 export const ADMIN_SESSION_IDLE_TIMEOUT_MS = 30 * 60_000;
 export const ADMIN_SESSION_ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60_000;
@@ -21,6 +22,13 @@ export interface CreateAdminSessionInput {
 export interface CreatedAdminSession {
     session: AdminSession;
     refreshToken: string;
+}
+
+type AdminSessionClient = Pick<Prisma.TransactionClient, 'adminSession'>;
+
+export interface AdminSessionAuditContext {
+    requestId?: string | null;
+    requestMethod?: string | null;
 }
 
 export type RotateRefreshTokenResult =
@@ -43,12 +51,15 @@ export type RotateRefreshTokenResult =
         session: AdminSession | null;
     };
 
-export async function createAdminSession(input: CreateAdminSessionInput): Promise<CreatedAdminSession> {
+export async function createAdminSession(
+    input: CreateAdminSessionInput,
+    db: AdminSessionClient = prisma,
+): Promise<CreatedAdminSession> {
     const now = input.now ?? new Date();
     const refreshToken = crypto.randomBytes(ADMIN_REFRESH_TOKEN_BYTES).toString('hex');
     const refreshTokenHash = hashRefreshToken(refreshToken);
 
-    const session = await prisma.adminSession.create({
+    const session = await db.adminSession.create({
         data: {
             adminUserId: input.adminUserId,
             refreshTokenHash,
@@ -74,6 +85,7 @@ export async function rotateRefreshToken(
         userAgent?: string | null;
         ipAddress?: string | null;
         now?: Date;
+        audit?: AdminSessionAuditContext;
     }
 ): Promise<RotateRefreshTokenResult> {
     if (!isValidRawRefreshToken(rawRefreshToken)) {
@@ -113,6 +125,17 @@ export async function rotateRefreshToken(
                         refreshReuseDetectedAt: session.refreshReuseDetectedAt ?? now,
                     },
                 });
+
+            if (!session.revokedAt && options?.audit) {
+                await writeAdminAudit({
+                    actor: { id: session.adminUserId },
+                    sessionId: session.id,
+                    requestId: options.audit.requestId,
+                    action: 'ADMIN_SESSION_REVOKED',
+                    request: { method: options.audit.requestMethod },
+                    result: { status: 'committed' },
+                }, tx);
+            }
 
             logger.warn('Admin session refresh-token reuse detected', {
                 sessionId: session.id,
@@ -158,6 +181,17 @@ export async function rotateRefreshToken(
                 },
             });
 
+            if (options?.audit) {
+                await writeAdminAudit({
+                    actor: { id: session.adminUserId },
+                    sessionId: session.id,
+                    requestId: options.audit.requestId,
+                    action: 'ADMIN_SESSION_REVOKED',
+                    request: { method: options.audit.requestMethod },
+                    result: { status: 'committed' },
+                }, tx);
+            }
+
             return {
                 rotated: false,
                 reused: false,
@@ -182,6 +216,17 @@ export async function rotateRefreshToken(
             },
         });
 
+        if (options?.audit) {
+            await writeAdminAudit({
+                actor: { id: session.adminUserId },
+                sessionId: session.id,
+                requestId: options.audit.requestId,
+                action: 'ADMIN_SESSION_REFRESHED',
+                request: { method: options.audit.requestMethod },
+                result: { status: 'committed' },
+            }, tx);
+        }
+
         return {
             rotated: true,
             reused: false,
@@ -196,9 +241,10 @@ export async function rotateRefreshToken(
 export async function revokeSession(
     sessionId: string,
     reason = 'manual_revocation',
-    now: Date = new Date()
+    now: Date = new Date(),
+    db: AdminSessionClient = prisma,
 ): Promise<AdminSession | null> {
-    const session = await prisma.adminSession.findUnique({
+    const session = await db.adminSession.findUnique({
         where: { id: sessionId },
     });
 
@@ -210,7 +256,7 @@ export async function revokeSession(
         return session;
     }
 
-    return prisma.adminSession.update({
+    return db.adminSession.update({
         where: { id: sessionId },
         data: {
             revokedAt: now,
@@ -222,9 +268,10 @@ export async function revokeSession(
 export async function revokeAllAdminSessions(
     adminUserId: string,
     reason = 'admin_logout_all',
-    now: Date = new Date()
+    now: Date = new Date(),
+    db: AdminSessionClient = prisma,
 ): Promise<{ count: number }> {
-    return prisma.adminSession.updateMany({
+    return db.adminSession.updateMany({
         where: {
             adminUserId,
             revokedAt: null,

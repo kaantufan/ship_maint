@@ -39,15 +39,16 @@ interface AdminStepUpChallenge {
 }
 
 interface AdminStepUpResponse {
-    accessToken: string;
     stepUpAt: string;
 }
 
 export interface AdminSessionBootstrap {
-    accessToken: string;
     user: AdminUser;
     recoveryRestricted?: boolean;
+    bootstrapPasskeyRequired?: boolean;
 }
+
+export type AdminPasswordLoginResponse = AdminLoginChallenge | AdminSessionBootstrap;
 
 export interface AdminMeResponse {
     user: AdminUser;
@@ -143,14 +144,14 @@ function isAdminBootstrapRoute(url?: string) {
     ].some((route) => url.includes(route)));
 }
 
-let refreshPromise: Promise<string | null> | null = null;
-let stepUpPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<boolean> | null = null;
+let stepUpPromise: Promise<boolean> | null = null;
 
-async function refreshAdminAccessToken(): Promise<string | null> {
+async function refreshAdminSession(): Promise<boolean> {
     if (!refreshPromise) {
         refreshPromise = adminAuthAPI.refreshSession()
-            .then(async ({ accessToken, user }) => {
-                useAdminStore.getState().adminLogin(accessToken, user);
+            .then(async ({ user }) => {
+                useAdminStore.getState().adminLogin(user);
                 try {
                     const me = await adminAuthAPI.me();
                     useAdminStore.getState().adminSyncSession({
@@ -160,14 +161,14 @@ async function refreshAdminAccessToken(): Promise<string | null> {
                         isRecoveryRestricted: me.authLevel === 'RECOVERY',
                     });
                 } catch {
-                    // Access token is refreshed already. If `/admin/me` fails we keep the
+                    // The server-side session is refreshed already. If `/admin/me` fails we keep the
                     // session minimal and let the caller surface a section-level error.
                 }
-                return accessToken;
+                return true;
             })
             .catch(() => {
                 useAdminStore.getState().adminLogout();
-                return null;
+                return false;
             })
             .finally(() => {
                 refreshPromise = null;
@@ -177,11 +178,11 @@ async function refreshAdminAccessToken(): Promise<string | null> {
     return refreshPromise;
 }
 
-async function ensureAdminStepUp(): Promise<string | null> {
+async function ensureAdminStepUp(): Promise<boolean> {
     if (!stepUpPromise) {
         stepUpPromise = adminAuthAPI.stepUp()
-            .then(({ accessToken }) => accessToken)
-            .catch(() => null)
+            .then(() => true)
+            .catch(() => false)
             .finally(() => {
                 stepUpPromise = null;
             });
@@ -189,14 +190,10 @@ async function ensureAdminStepUp(): Promise<string | null> {
     return stepUpPromise;
 }
 
-// Request interceptor to add admin auth token + CSRF token
+// Admin authentication is server-authoritative via HttpOnly cookies. JavaScript
+// only adds the readable double-submit CSRF token for state-changing requests.
 adminApi.interceptors.request.use(
     (config) => {
-        const token = useAdminStore.getState().adminToken;
-        if (token) {
-            config.headers.Authorization = `Bearer ${token}`;
-        }
-
         // Add CSRF token for state-changing requests
         const method = (config.method || 'GET').toUpperCase();
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
@@ -220,12 +217,10 @@ adminApi.interceptors.response.use(
 
         if (status === 401 && originalRequest && !originalRequest._retry && !isAdminBootstrapRoute(originalRequest.url)) {
             originalRequest._retry = true;
-            const hasAdminSession = useAdminStore.getState().isAdminAuthenticated || Boolean(originalRequest.headers?.Authorization);
+            const hasAdminSession = useAdminStore.getState().isAdminAuthenticated;
             if (hasAdminSession) {
-                const refreshedToken = await refreshAdminAccessToken();
-                if (refreshedToken) {
-                    originalRequest.headers = originalRequest.headers ?? {};
-                    originalRequest.headers.Authorization = `Bearer ${refreshedToken}`;
+                const refreshed = await refreshAdminSession();
+                if (refreshed) {
                     return adminApi(originalRequest);
                 }
             }
@@ -235,11 +230,9 @@ adminApi.interceptors.response.use(
             ? error.response.data.error.code
             : undefined;
         if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED' && originalRequest && !originalRequest._stepUpRetry) {
-            const steppedUpToken = await ensureAdminStepUp();
-            if (steppedUpToken) {
+            const steppedUp = await ensureAdminStepUp();
+            if (steppedUp) {
                 originalRequest._stepUpRetry = true;
-                originalRequest.headers = originalRequest.headers ?? {};
-                originalRequest.headers.Authorization = `Bearer ${steppedUpToken}`;
                 return adminApi(originalRequest);
             }
         }
@@ -256,11 +249,11 @@ adminApi.interceptors.response.use(
 // ADMIN AUTH
 // ============================================
 export const adminAuthAPI = {
-    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminPasswordLoginResponse> => {
         const { data } = await adminApi.post('/auth/admin/login', { email, password, turnstileToken });
-        return extractAdminData<AdminLoginChallenge>(data);
+        return extractAdminData<AdminPasswordLoginResponse>(data);
     },
-    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminPasswordLoginResponse> => {
         return adminAuthAPI.passwordLogin(email, password, turnstileToken);
     },
     verifyPasskey: async (loginId: string, response: AuthenticationResponseJSON): Promise<AdminSessionBootstrap> => {
@@ -273,8 +266,10 @@ export const adminAuthAPI = {
         const response = await startAuthentication({ optionsJSON: challenge.options });
         const verificationResponse = await adminApi.post('/auth/admin/session/step-up/verify', { loginId: challenge.loginId, response });
         const verified = extractAdminData<AdminStepUpResponse>(verificationResponse.data);
-        const currentUser = useAdminStore.getState().adminUser;
-        if (currentUser) useAdminStore.getState().adminLogin(verified.accessToken, currentUser, { authLevel: 'PASSWORD_WEBAUTHN' });
+        useAdminStore.getState().adminSyncSession({
+            adminAuthLevel: 'PASSWORD_WEBAUTHN',
+            isRecoveryRestricted: false,
+        });
         return verified;
     },
     loginWithRecovery: async (email: string, password: string, recoveryCode: string): Promise<AdminSessionBootstrap> => {
@@ -342,12 +337,12 @@ export const adminSecurityAPI = {
         const { data } = await adminApi.get('/auth/admin/passkeys');
         return normalizePasskeyInventory(data);
     },
-    enrollPasskey: async (name: string): Promise<{ accessToken: string; recoveryRestricted?: boolean }> => {
+    enrollPasskey: async (name: string): Promise<{ recoveryRestricted?: boolean }> => {
         const optionsResponse = await adminApi.post('/auth/admin/passkeys/options');
         const { loginId, options } = extractAdminData<{ loginId: string; options: PublicKeyCredentialCreationOptionsJSON }>(optionsResponse.data);
         const response = await startRegistration({ optionsJSON: options });
         const verification = await adminApi.post('/auth/admin/passkeys/verify', { loginId, response, name });
-        return extractAdminData<{ accessToken: string; recoveryRestricted?: boolean }>(verification.data);
+        return extractAdminData<{ recoveryRestricted?: boolean }>(verification.data);
     },
     deletePasskey: async (credentialId: string) => {
         const { data } = await adminApi.delete(`/auth/admin/passkeys/${credentialId}`);

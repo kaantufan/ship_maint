@@ -12,6 +12,7 @@ const { mockPrisma, mockLogger } = vi.hoisted(() => {
     return {
         mockPrisma: {
             adminSession: adminSessionModel,
+            adminAuditLog: { create: vi.fn() },
             $transaction: vi.fn(),
         },
         mockLogger: {
@@ -54,7 +55,7 @@ function cloneSession<T>(value: T): T {
 
 function buildSession(overrides: Partial<AdminSession> = {}): AdminSession {
     return {
-        id: 'session-1',
+        id: '33333333-3333-4333-8333-333333333333',
         adminUserId: 'admin-1',
         refreshTokenHash: __adminSessionInternals.hashRefreshToken('a'.repeat(64)),
         previousTokenHash: null,
@@ -94,11 +95,13 @@ describe('adminSessionService', () => {
         mockPrisma.adminSession.findUnique.mockReset();
         mockPrisma.adminSession.update.mockReset();
         mockPrisma.adminSession.updateMany.mockReset();
+        mockPrisma.adminAuditLog.create.mockReset();
+        mockPrisma.adminAuditLog.create.mockResolvedValue({ id: 'audit-1' });
         mockPrisma.$transaction.mockReset();
 
         mockPrisma.adminSession.create.mockImplementation(async ({ data }: { data: Partial<AdminSession> }) => {
             sessionState = buildSession({
-                id: 'session-1',
+                id: '33333333-3333-4333-8333-333333333333',
                 adminUserId: data.adminUserId,
                 refreshTokenHash: data.refreshTokenHash,
                 previousTokenHash: data.previousTokenHash ?? null,
@@ -221,6 +224,36 @@ describe('adminSessionService', () => {
         const logPayload = JSON.stringify(mockLogger.warn.mock.calls);
         expect(logPayload).not.toContain(created.refreshToken);
         expect(logPayload).not.toContain(rotated.refreshToken);
+    });
+
+    it('persists refresh audit in the rotation transaction and fails closed on audit failure', async () => {
+        const adminUserId = '11111111-1111-4111-8111-111111111111';
+        const requestId = '22222222-2222-4222-8222-222222222222';
+        const created = await createAdminSession({
+            adminUserId,
+            authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+        });
+
+        const rotated = await rotateRefreshToken(created.session.id, created.refreshToken, {
+            now: new Date('2026-07-15T09:01:00.000Z'),
+            audit: { requestId, requestMethod: 'POST' },
+        });
+        expect(rotated.rotated).toBe(true);
+        if (!rotated.rotated) throw new Error('Expected token rotation');
+        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                adminUserId,
+                action: 'ADMIN_SESSION_REFRESHED',
+                requestId,
+            }),
+        }));
+        expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls[0])).not.toContain(created.refreshToken);
+
+        mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+        await expect(rotateRefreshToken(created.session.id, rotated.refreshToken, {
+            now: new Date('2026-07-15T09:02:00.000Z'),
+            audit: { requestId, requestMethod: 'POST' },
+        })).rejects.toThrow('audit unavailable');
     });
 
     it('revokes the entire session when a token from two rotations ago is replayed', async () => {

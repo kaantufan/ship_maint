@@ -47,9 +47,8 @@ export default function PasskeyEnrollment({
         mutationFn: async () => {
             return adminSecurityAPI.enrollPasskey(passkeyName.trim() || t('admin.security.passkeys.defaultName'));
         },
-        onSuccess: async (payload) => {
+        onSuccess: async () => {
             adminSyncSession({
-                adminToken: payload.accessToken,
                 adminAuthLevel: 'PASSWORD_WEBAUTHN',
                 isRecoveryRestricted: false,
             });

@@ -714,7 +714,7 @@ describe('AuthService', () => {
             expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('some-refresh-token');
         });
 
-        it('keeps logout revoked and emits a degradation event when its post-commit audit fails', async () => {
+        it('fails the logout transaction when its atomic audit cannot be persisted', async () => {
             const storedToken = {
                 id: 'token-id', token: hashToken('some-refresh-token'), userId: 'user-1', companyId: 'company-1', revokedAt: null, replacedBy: null,
             };
@@ -722,14 +722,12 @@ describe('AuthService', () => {
             mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
             mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
 
-            await expect(service.revokeToken('some-refresh-token')).resolves.toBe(true);
+            await expect(service.revokeToken('some-refresh-token')).rejects.toThrow('audit unavailable');
 
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledOnce();
-            expect(mockLoggerError).toHaveBeenCalledWith(
-                'Security audit degraded after logout revocation',
-                expect.objectContaining({ userId: 'user-1', companyId: 'company-1', eventCode: 'USER_SESSION_REVOKED' }),
-            );
-            expect(JSON.stringify(mockLoggerError.mock.calls[0])).not.toContain('some-refresh-token');
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
+            expect(mockLoggerError).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls[0])).not.toContain('some-refresh-token');
         });
 
         it('should return false when token does not exist or is already revoked', async () => {

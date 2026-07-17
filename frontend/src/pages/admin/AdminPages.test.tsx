@@ -129,7 +129,7 @@ function renderQuery(ui: ReactNode, initialEntries = ['/']) {
 }
 
 function resetStores() {
-    useAdminStore.setState({ adminToken: 'admin-token', adminUser, isAdminAuthenticated: true });
+    useAdminStore.setState({ adminUser, isAdminAuthenticated: true });
 }
 
 beforeEach(() => {
@@ -218,8 +218,12 @@ describe('AdminDialog', () => {
 
 describe('Admin authentication shell', () => {
     it('logs a platform admin in, toggles password visibility and navigates', async () => {
-        mocks.adminAuthAPI.login.mockResolvedValue({ success: true, data: { token: 'new-admin-token', user: adminUser } });
-        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            user: adminUser,
+            recoveryRestricted: true,
+            bootstrapPasskeyRequired: true,
+        });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /><Route path="/admin/security" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
 
         fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
         fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
@@ -230,8 +234,9 @@ describe('Admin authentication shell', () => {
         fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
 
         await waitFor(() => expect(mocks.adminAuthAPI.login).toHaveBeenCalledWith('admin@neryth.test', 'StrongPassword123', ''));
-        expect(screen.getByTestId('location')).toHaveTextContent('/admin');
-        expect(useAdminStore.getState().adminToken).toBe('new-admin-token');
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/security'));
+        expect(useAdminStore.getState()).not.toHaveProperty('adminToken');
+        expect(useAdminStore.getState().isAdminAuthenticated).toBe(true);
     });
 
     it('renders a safe API error without leaking an object representation', async () => {

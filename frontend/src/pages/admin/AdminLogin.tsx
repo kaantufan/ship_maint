@@ -88,18 +88,9 @@ export default function AdminLogin() {
         try {
             const passwordStep = adminAuthAPI.passwordLogin ?? adminAuthAPI.login;
             const result = await passwordStep(email, password, turnstileToken);
-            const legacy = result as unknown as {
-                token?: string;
-                accessToken?: string;
-                recoveryRestricted?: boolean;
-                user?: typeof pendingChallenge extends AdminLoginChallenge | null ? AdminLoginChallenge['user'] : never;
-                data?: { token?: string; accessToken?: string; recoveryRestricted?: boolean; user?: AdminLoginChallenge['user'] };
-            };
-            const legacyToken = legacy.accessToken ?? legacy.token ?? legacy.data?.accessToken ?? legacy.data?.token;
-            const legacyUser = legacy.user ?? legacy.data?.user;
-            if (legacyToken && legacyUser) {
-                const recoveryRestricted = Boolean(legacy.recoveryRestricted ?? legacy.data?.recoveryRestricted);
-                adminLogin(legacyToken, legacyUser, {
+            if (!('loginId' in result)) {
+                const recoveryRestricted = Boolean(result.recoveryRestricted);
+                adminLogin(result.user, {
                     authLevel: recoveryRestricted ? 'RECOVERY' : 'PASSWORD_TOTP',
                     recoveryRestricted,
                 });
@@ -133,7 +124,7 @@ export default function AdminLogin() {
         try {
             const response = await startAuthentication({ optionsJSON: pendingChallenge.options });
             const verified = await adminAuthAPI.verifyPasskey(pendingChallenge.loginId, response);
-            adminLogin(verified.accessToken, verified.user, {
+            adminLogin(verified.user, {
                 authLevel: 'PASSWORD_WEBAUTHN',
                 recoveryRestricted: false,
             });
@@ -155,7 +146,7 @@ export default function AdminLogin() {
         setError('');
         try {
             const recovered = await adminAuthAPI.loginWithRecovery(email, password, recoveryCode);
-            adminLogin(recovered.accessToken, recovered.user, {
+            adminLogin(recovered.user, {
                 authLevel: 'RECOVERY',
                 recoveryRestricted: Boolean(recovered.recoveryRestricted),
             });

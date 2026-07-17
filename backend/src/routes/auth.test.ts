@@ -415,6 +415,36 @@ describe('Auth Routes', () => {
         mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
     });
 
+    describe('empty-body route validation boundaries', () => {
+        it.each([
+            ['refresh', '/refresh', { refreshToken: 'body-token' }],
+            ['logout', '/logout', { refreshToken: 'body-token' }],
+            ['logout-all', '/logout-all', { all: true }],
+            ['admin 2FA setup', '/admin/2fa/setup', { secret: 'injected' }],
+        ])('rejects non-empty input for %s before any state mutation', async (_name, path, body) => {
+            const req = createMockReq({
+                method: 'POST',
+                body,
+                cookies: { refresh_token: 'cookie-token' },
+                user: createMockUser({ id: 'user-1', companyId: 'company-1', role: 'ADMIN' }),
+                adminUser: {
+                    id: '11111111-1111-4111-8111-111111111111',
+                    email: 'admin@example.com',
+                    role: 'PLATFORM_ADMIN',
+                } as any,
+            });
+            const res = buildRes();
+
+            await runExpressRoute('post', path, req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockAuthService.refreshTokens).not.toHaveBeenCalled();
+            expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+        });
+    });
+
     describe('POST /admin/2fa/disable validation boundary', () => {
         it.each([
             ['missing code', {}],

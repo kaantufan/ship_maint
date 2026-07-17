@@ -134,6 +134,8 @@ const FIXTURE_FILES = {
   'backend/src/routes/personnel.ts': `
     import { body, validationResult } from 'express-validator';
     import { ${FIXTURE_REVIEWED_VALIDATORS.join(', ')} } from '../middleware/validators';
+    import { authService } from '../services/authService';
+    import { rotateRefreshToken } from '../services/adminSessionService';
     const router = Router();
     function rejectInvalidRequest(req, res) {
       const errors = validationResult(req);
@@ -219,6 +221,13 @@ const FIXTURE_FILES = {
     router.post('/validation/member-mutated-alias', authenticate, validateMemberMutatedAlias, async (req, res) => { const errors = validationResult(req); errors.isEmpty = () => false; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/object-assign-alias', authenticate, validateObjectAssignAlias, async (req, res) => { const errors = validationResult(req); Object.assign(errors, { isEmpty: () => false }); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/exact-express-chain', authenticate, body('name').isString().isLength({ min: 1 }), async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/leading-try', authenticate, body('name').isString(), async (req, res) => { try { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); } catch { res.status(500).json({ error: 'failed' }); } });
+    router.post('/validation/conditional-try', authenticate, body('name').isString(), async (req, res) => { if (featureFlag) { try { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } } catch {} } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/try-nested-callback', authenticate, body('name').isString(), async (req, res) => { try { callbacks.forEach(() => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } }); await writeActivityEvent({}); res.json({ success: true }); } catch {} });
+    router.post('/validation/try-ignored-result', authenticate, body('name').isString(), async (req, res) => { try { validationResult(req); await writeActivityEvent({}); res.json({ success: true }); } catch {} });
+    router.post('/validation/try-shadowed-alias', authenticate, body('name').isString(), async (req, res) => { try { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } { const errors = fakeErrors; consume(errors); } await writeActivityEvent({}); res.json({ success: true }); } catch {} });
+    router.post('/validation/try-reassigned-alias', authenticate, body('name').isString(), async (req, res) => { try { const errors = validationResult(req); errors.isEmpty = fakeIsEmpty; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); } catch {} });
+    router.post('/validation/try-lookalike', authenticate, body('name').isString(), async (req, res) => { try { const errors = fake.validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); } catch {} });
     router.post('/validation/unreviewed-lookalike', authenticate, validateLooksReviewed, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/request-member-logical-assignment', authenticate, validateUUID('id'), async (req, res) => { const errors = validationResult(req); req.user ||= fakeUser; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/response-member-logical-assignment', authenticate, validateUUID('id'), async (req, res) => { const errors = validationResult(req); res.locals ??= {}; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
@@ -271,6 +280,10 @@ const FIXTURE_FILES = {
     router.post('/audit/god-log', authenticateAdmin, validateAuditWrite, async (_req, res) => { await prisma.godAuditLog.create({ data: {} }); res.send('ok'); });
     router.post('/audit/writer', authenticateAdmin, validateAuditWrite, async (_req, res) => { await writeAdminAudit({}); res.send('ok'); });
     router.post('/audit/login-attempt', authenticateAdmin, validateAuditWrite, async (_req, res) => { await authService.recordLoginAttempt('user', 'ip', true); res.send('ok'); });
+    router.post('/audit/session-refresh', authenticateAdmin, validateAuditWrite, async (req, res) => { await authService.refreshTokens('token', req); res.send('ok'); });
+    router.post('/audit/session-revoke', authenticateAdmin, validateAuditWrite, async (_req, res) => { await authService.revokeToken('token'); res.send('ok'); });
+    router.post('/audit/admin-session-refresh', authenticateAdmin, validateAuditWrite, async (_req, res) => { await rotateRefreshToken('session', 'token'); res.send('ok'); });
+    router.post('/audit/namespaced-auth-service', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.authService.refreshTokens('token'); res.send('ok'); });
     router.post('/audit/logger-info', authenticateAdmin, validateAuditWrite, async (_req, res) => { logger.info('changed'); res.send('ok'); });
     router.post('/audit/random-name', authenticateAdmin, validateAuditWrite, async (_req, res) => { await persistSecurityAudit({}); res.send('ok'); });
     router.post('/audit/namespaced-writer', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.writeAdminAudit({}); res.send('ok'); });
@@ -483,6 +496,9 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
     '/api/personnel/audit/god-log',
     '/api/personnel/audit/writer',
     '/api/personnel/audit/login-attempt',
+    '/api/personnel/audit/session-refresh',
+    '/api/personnel/audit/session-revoke',
+    '/api/personnel/audit/admin-session-refresh',
   ]) {
     assert.equal(routeBy(inventory, 'POST', routePath).audited, true, `${routePath} has reviewed audit evidence`);
   }
@@ -494,11 +510,30 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
     '/api/personnel/audit/shadow-prisma',
     '/api/personnel/audit/phantom-middleware',
     '/api/personnel/audit/phantom-admin-middleware',
+    '/api/personnel/audit/namespaced-auth-service',
   ]) {
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.audited, false, `${routePath} must not count as an audit`);
     assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
   }
+});
+
+test('rejects shadowed reviewed auth-service audit callsites', (t) => {
+  const rootDir = writeFixture(bindingFixture(`
+    import { authService } from '../services/authService';
+    const router = Router();
+    router.post('/check', authenticate, body('name').isString(), async (_req, res) => {
+      const authService = fakeAuthService;
+      await authService.revokeToken('token');
+      res.json({ success: true });
+    });
+    export default router;
+  `));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const route = routeBy(buildInventory({ rootDir, publicRoutes: [] }), 'POST', '/api/binding/check');
+  assert.equal(route.audited, false);
+  assert.match(route.evidence.reasons.join(' '), /no provable.*audit path/);
 });
 
 test('requires fail-closed validationResult consumption after route validators', (t) => {
@@ -516,6 +551,7 @@ test('requires fail-closed validationResult consumption after route validators',
     '/api/personnel/validation/safe-empty-end',
     '/api/personnel/validation/equality-inline',
     '/api/personnel/validation/exact-express-chain',
+    '/api/personnel/validation/leading-try',
     '/api/personnel/validation/local-helper',
     '/api/personnel/validation/local-arrow',
   ]) {
@@ -585,6 +621,12 @@ test('rejects adversarial conditional validation consumption patterns', (t) => {
     '/api/personnel/validation/unrelated-handler-parameters',
     '/api/personnel/validation/reassigned-handler-parameters',
     '/api/personnel/validation/unrelated-helper-parameters',
+    '/api/personnel/validation/conditional-try',
+    '/api/personnel/validation/try-nested-callback',
+    '/api/personnel/validation/try-ignored-result',
+    '/api/personnel/validation/try-shadowed-alias',
+    '/api/personnel/validation/try-reassigned-alias',
+    '/api/personnel/validation/try-lookalike',
   ]) {
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.validated, false, `${routePath} has a conditional validation bypass`);

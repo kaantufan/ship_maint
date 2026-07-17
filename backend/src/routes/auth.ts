@@ -76,7 +76,7 @@ router.post('/login',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid input', details: errors.array() });
+                res.status(400).json({ success: false, error: 'Invalid input' });
                 return;
             }
 
@@ -339,8 +339,15 @@ router.post('/login',
 // ============================================
 // REFRESH TOKEN
 // ============================================
-router.post('/refresh', async (req: Request, res: Response) => {
+router.post('/refresh',
+    body().custom((value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0),
+    async (req: Request, res: Response) => {
     try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            return;
+        }
         const refreshToken = req.cookies?.refresh_token;
 
         if (!refreshToken) {
@@ -375,13 +382,21 @@ router.post('/refresh', async (req: Request, res: Response) => {
         logger.error('Token refresh error', { error });
         res.status(500).json({ success: false, error: 'Token refresh failed' });
     }
-});
+    }
+);
 
 // ============================================
 // LOGOUT (server-side session invalidation)
 // ============================================
-router.post('/logout', async (req: Request, res: Response) => {
+router.post('/logout',
+    body().custom((value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0),
+    async (req: Request, res: Response) => {
     try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            return;
+        }
         const refreshToken = req.cookies?.refresh_token;
 
         // Read access token from cookie OR Authorization header (API clients)
@@ -440,13 +455,22 @@ router.post('/logout', async (req: Request, res: Response) => {
         clearAuthCookies(res, req.hostname);
         res.json({ success: true, message: 'Logged out' });
     }
-});
+    }
+);
 
 // ============================================
 // LOGOUT ALL DEVICES
 // ============================================
-router.post('/logout-all', authenticate, async (req: Request, res: Response) => {
+router.post('/logout-all',
+    authenticate,
+    body().custom((value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0),
+    async (req: Request, res: Response) => {
     try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            return;
+        }
         const db = getTenantPrisma(req.user!.companyId);
         await db.$transaction(async (tx: any) => {
             await bumpUserAuthorizationUpdatedAt(
@@ -470,6 +494,22 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
                 },
                 data: { isActive: false },
             });
+            await tx.activityLog.create({
+                data: {
+                    userId: req.user!.id,
+                    action: LogAction.LOGOUT,
+                    entityType: 'Session',
+                    entityId: req.user!.id,
+                    description: 'USER_ALL_SESSIONS_REVOKED',
+                    companyId: req.user!.companyId,
+                    ipAddress: req.ip,
+                    eventCode: 'USER_ALL_SESSIONS_REVOKED',
+                    category: 'USER_SESSION',
+                    requestId: req.requestId,
+                    outcome: 'SUCCESS',
+                    metadata: { securityEvent: true },
+                },
+            });
         });
         // Clear cache on all instances (R3 hardening, V7.2)
         invalidateUserCache(req.user!.id);
@@ -484,15 +524,25 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
     } catch {
         res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
     }
-});
+    }
+);
 
 // ============================================
 // ADMIN 2FA TOTP — setup, verify-and-enable, disable (P0-4)
 // ============================================
 import { authenticateAdmin, requireAdminStepUp } from '../middleware/auth';
 
-router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
+router.post('/admin/2fa/setup',
+    authenticateAdmin,
+    requireAdminStepUp,
+    body().custom((value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0),
+    async (req: Request, res: Response) => {
     try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: 'Request body must be empty' });
+            return;
+        }
         const adminId = (req as any).adminUser?.id;
         if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
         const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
@@ -548,7 +598,8 @@ router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (re
         logger.error('Admin 2FA setup error', { error });
         res.status(500).json({ success: false, error: 'Failed to start 2FA setup' });
     }
-});
+    }
+);
 
 router.post('/admin/2fa/verify',
     authenticateAdmin,
@@ -716,7 +767,7 @@ router.put('/terminology',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid input', details: errors.array() });
+                res.status(400).json({ success: false, error: 'Invalid input' });
                 return;
             }
 
@@ -730,10 +781,30 @@ router.put('/terminology',
             if (part) terminology.part = part.trim();
             if (parts) terminology.parts = parts.trim();
 
-            const company = await prisma.company.update({
-                where: { id: req.user!.companyId },
-                data: { terminology },
-                select: { terminology: true }
+            const db = getTenantPrisma(req.user!.companyId);
+            const company = await db.$transaction(async (tx: any) => {
+                const updated = await tx.company.update({
+                    where: { id: req.user!.companyId },
+                    data: { terminology },
+                    select: { terminology: true },
+                });
+                await tx.activityLog.create({
+                    data: {
+                        userId: req.user!.id,
+                        action: LogAction.UPDATE,
+                        entityType: 'Company',
+                        entityId: req.user!.companyId,
+                        description: 'COMPANY_TERMINOLOGY_UPDATED',
+                        companyId: req.user!.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'COMPANY_TERMINOLOGY_UPDATED',
+                        category: 'SETTINGS',
+                        requestId: req.requestId,
+                        outcome: 'SUCCESS',
+                        metadata: { securityEvent: false, changedFields: Object.keys(terminology).sort() },
+                    },
+                });
+                return updated;
             });
 
             logger.info('Terminology updated', { companyId: req.user!.companyId, terminology });
@@ -956,6 +1027,22 @@ router.post('/change-password',
                     where: { userId: user.id, companyId: user.companyId, isActive: true },
                     data: { isActive: false },
                 });
+                await tx.activityLog.create({
+                    data: {
+                        userId: user.id,
+                        action: LogAction.UPDATE,
+                        entityType: 'User',
+                        entityId: user.id,
+                        description: 'USER_PASSWORD_CHANGED',
+                        companyId: user.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'USER_PASSWORD_CHANGED',
+                        category: 'USER_SESSION',
+                        requestId: req.requestId,
+                        outcome: 'SUCCESS',
+                        metadata: { securityEvent: true, sessionsRevoked: true },
+                    },
+                });
             });
             invalidateUserCache(user.id);
             disconnectPersonnelSockets(
@@ -1132,7 +1219,7 @@ router.post('/set-password',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Password does not meet the required policy' } });
                 return;
             }
             const { setupToken, password } = req.body;

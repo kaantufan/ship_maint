@@ -39,7 +39,6 @@ describe('AdminSecurity', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         useAdminStore.setState({
-            adminToken: 'access-token',
             adminUser: { id: 'admin-1', email: 'admin@neryth.test', name: 'Admin', role: 'SUPER_ADMIN' },
             adminAuthLevel: 'PASSWORD_WEBAUTHN',
             adminSessionId: 'session-current',

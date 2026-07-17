@@ -12,31 +12,28 @@ export type AdminAuthLevel = 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
 
 interface ImpersonationState {
     isImpersonating: boolean;
-    originalAdminToken: string | null;
     impersonatedCompanyName: string | null;
 }
 
 interface AdminState {
-    adminToken: string | null;
     adminUser: AdminUser | null;
     adminAuthLevel: AdminAuthLevel | null;
     adminSessionId: string | null;
     isRecoveryRestricted: boolean;
     isAdminAuthenticated: boolean;
     impersonation: ImpersonationState;
-    adminLogin: (token: string, admin: AdminUser, options?: {
+    adminLogin: (admin: AdminUser, options?: {
         authLevel?: AdminAuthLevel | null;
         sessionId?: string | null;
         recoveryRestricted?: boolean;
     }) => void;
-    adminSyncSession: (payload: Partial<Pick<AdminState, 'adminToken' | 'adminUser' | 'adminAuthLevel' | 'adminSessionId' | 'isRecoveryRestricted'>>) => void;
+    adminSyncSession: (payload: Partial<Pick<AdminState, 'adminUser' | 'adminAuthLevel' | 'adminSessionId' | 'isRecoveryRestricted'>>) => void;
     adminLogout: () => void;
     startImpersonation: (companyName: string) => void;
     stopImpersonation: () => void;
 }
 
 export const useAdminStore = create<AdminState>()((set, get) => ({
-    adminToken: null,
     adminUser: null,
     adminAuthLevel: null,
     adminSessionId: null,
@@ -44,13 +41,11 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
     isAdminAuthenticated: false,
     impersonation: {
         isImpersonating: false,
-        originalAdminToken: null,
         impersonatedCompanyName: null
     },
 
-    adminLogin: (token, admin, options) => {
+    adminLogin: (admin, options) => {
         set({
-            adminToken: token,
             adminUser: admin,
             adminAuthLevel: options?.authLevel ?? get().adminAuthLevel,
             adminSessionId: options?.sessionId ?? get().adminSessionId,
@@ -61,22 +56,19 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
 
     adminSyncSession: (payload) => {
         set((state) => {
-            const nextToken = payload.adminToken === undefined ? state.adminToken : payload.adminToken;
             const nextUser = payload.adminUser === undefined ? state.adminUser : payload.adminUser;
             return {
-                adminToken: nextToken,
                 adminUser: nextUser,
                 adminAuthLevel: payload.adminAuthLevel === undefined ? state.adminAuthLevel : payload.adminAuthLevel,
                 adminSessionId: payload.adminSessionId === undefined ? state.adminSessionId : payload.adminSessionId,
                 isRecoveryRestricted: payload.isRecoveryRestricted === undefined ? state.isRecoveryRestricted : payload.isRecoveryRestricted,
-                isAdminAuthenticated: Boolean(nextToken && nextUser),
+                isAdminAuthenticated: Boolean(nextUser),
             };
         });
     },
 
     adminLogout: () => {
         set({
-            adminToken: null,
             adminUser: null,
             adminAuthLevel: null,
             adminSessionId: null,
@@ -84,18 +76,15 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
             isAdminAuthenticated: false,
             impersonation: {
                 isImpersonating: false,
-                originalAdminToken: null,
                 impersonatedCompanyName: null
             }
         });
     },
 
     startImpersonation: (companyName) => {
-        const currentToken = get().adminToken;
         set({
             impersonation: {
                 isImpersonating: true,
-                originalAdminToken: currentToken,
                 impersonatedCompanyName: companyName
             }
         });
@@ -105,7 +94,6 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
         set({
             impersonation: {
                 isImpersonating: false,
-                originalAdminToken: null,
                 impersonatedCompanyName: null
             }
         });

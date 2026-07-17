@@ -44,10 +44,8 @@ export default function AdminLayout() {
     const { t } = useTranslation();
     const {
         isAdminAuthenticated,
-        adminToken,
         adminUser,
         adminLogout,
-        adminLogin,
         adminSyncSession,
         impersonation,
         isRecoveryRestricted,
@@ -61,7 +59,7 @@ export default function AdminLayout() {
     const mobileMenuRef = useRef<HTMLElement>(null);
     const mobileCloseRef = useRef<HTMLButtonElement>(null);
     const mobileTriggerRef = useRef<HTMLButtonElement>(null);
-    const initialSessionRef = useRef(Boolean(isAdminAuthenticated && adminToken && adminUser));
+    const initialSessionRef = useRef(Boolean(isAdminAuthenticated && adminUser));
 
     useEffect(() => {
         let cancelled = false;
@@ -70,15 +68,13 @@ export default function AdminLayout() {
             try {
                 let me;
                 if (initialSessionRef.current) {
-                    // A fresh login already has a short-lived access token in
-                    // memory. Validate that token directly before attempting a
-                    // refresh; this avoids a refresh-cookie race immediately
-                    // after the password/passkey bootstrap redirects here.
+                    // A fresh login already received the HttpOnly access cookie.
+                    // Validate that server-authoritative session before refresh.
                     me = await adminAuthAPI.me();
                 } else if (typeof adminAuthAPI.refreshSession === 'function') {
                     const refreshed = await adminAuthAPI.refreshSession();
                     if (cancelled) return;
-                    adminLogin(refreshed.accessToken, refreshed.user);
+                    adminSyncSession({ adminUser: refreshed.user });
                     me = await adminAuthAPI.me();
                 } else {
                     me = await adminAuthAPI.me();
@@ -104,7 +100,7 @@ export default function AdminLayout() {
         void bootstrap();
 
         return () => { cancelled = true; };
-    }, [adminLogin, adminLogout, adminSyncSession]);
+    }, [adminLogout, adminSyncSession]);
 
     useEffect(() => {
         setMobileOpen(false);
