@@ -10,16 +10,6 @@ const mocks = vi.hoisted(() => ({
     getTenantPrisma: vi.fn(),
 }));
 
-vi.mock('express-rate-limit', () => ({
-    default: vi.fn(() => function deviceConfirmationLimiter(
-        _req: unknown,
-        _res: unknown,
-        next: (error?: unknown) => void,
-    ) {
-        next();
-    }),
-}));
-
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: unknown, _res: unknown, next: (error?: unknown) => void) => next()),
 }));
@@ -61,14 +51,19 @@ import devicesRouter from './devices';
 interface TestResponse {
     statusCode: number;
     body: unknown;
+    headers: Record<string, unknown>;
     status(code: number): TestResponse;
     json(body: unknown): TestResponse;
+    send(body: unknown): TestResponse;
+    setHeader(name: string, value: unknown): TestResponse;
+    getHeader(name: string): unknown;
 }
 
 function createResponse(): TestResponse {
     return {
         statusCode: 200,
         body: undefined,
+        headers: {},
         status(code: number) {
             this.statusCode = code;
             return this;
@@ -76,6 +71,17 @@ function createResponse(): TestResponse {
         json(body: unknown) {
             this.body = body;
             return this;
+        },
+        send(body: unknown) {
+            this.body = body;
+            return this;
+        },
+        setHeader(name: string, value: unknown) {
+            this.headers[name.toLowerCase()] = value;
+            return this;
+        },
+        getHeader(name: string) {
+            return this.headers[name.toLowerCase()];
         },
     };
 }
@@ -153,12 +159,23 @@ function buildTenantDb() {
 
 const DEVICE_ID = '11111111-1111-4111-8111-111111111111';
 const CONFIRMATION_TOKEN = 'a'.repeat(64);
+let requestSequence = 0;
+
+function runtimeRequest(overrides: Record<string, unknown> = {}) {
+    requestSequence += 1;
+    return createMockReq({
+        ...overrides,
+        ip: (overrides.ip as string | undefined) ?? `198.51.100.${requestSequence}`,
+        app: { get: () => false },
+    } as any);
+}
 
 describe('device route runtime validation', () => {
     let db: ReturnType<typeof buildTenantDb>;
 
     beforeEach(() => {
         vi.clearAllMocks();
+        requestSequence += 1;
         db = buildTenantDb();
         mocks.getTenantPrisma.mockReturnValue(db);
         mocks.sendDeviceDeletionConfirmation.mockResolvedValue(true);
@@ -171,7 +188,7 @@ describe('device route runtime validation', () => {
     });
 
     it('accepts an undefined DELETE body and reaches the audited email flow', async () => {
-        const req = createMockReq({
+        const req = runtimeRequest({
             method: 'DELETE',
             params: { id: DEVICE_ID },
             body: undefined,
@@ -191,7 +208,7 @@ describe('device route runtime validation', () => {
         ['null body', { id: DEVICE_ID }, null],
         ['extra body field', { id: DEVICE_ID }, { role: 'ADMIN' }],
     ])('rejects DELETE %s before mutation or email', async (_name, params, body) => {
-        const req = createMockReq({
+        const req = runtimeRequest({
             method: 'DELETE',
             params,
             body,
@@ -210,7 +227,7 @@ describe('device route runtime validation', () => {
     });
 
     it('accepts an undefined force-remove body and reaches the audited service', async () => {
-        const req = createMockReq({
+        const req = runtimeRequest({
             method: 'POST',
             params: { id: DEVICE_ID },
             body: undefined,
@@ -229,7 +246,7 @@ describe('device route runtime validation', () => {
         ['null body', { id: DEVICE_ID }, null],
         ['extra body field', { id: DEVICE_ID }, { targetUserId: 'other-user' }],
     ])('rejects force-remove %s before the service', async (_name, params, body) => {
-        const req = createMockReq({
+        const req = runtimeRequest({
             method: 'POST',
             params,
             body,
@@ -247,7 +264,7 @@ describe('device route runtime validation', () => {
     });
 
     it('accepts exactly one 64-character lowercase hex confirmation token', async () => {
-        const req = createMockReq({
+        const req = runtimeRequest({
             method: 'POST',
             body: { token: CONFIRMATION_TOKEN },
         });
@@ -258,7 +275,7 @@ describe('device route runtime validation', () => {
         expect(res.statusCode).toBe(200);
         expect(mocks.confirmDeviceSessionRemoval).toHaveBeenCalledWith(
             CONFIRMATION_TOKEN,
-            { ipAddress: '127.0.0.1', requestId: undefined },
+            { ipAddress: expect.stringMatching(/^198\.51\.100\./), requestId: undefined },
         );
     });
 
@@ -272,7 +289,7 @@ describe('device route runtime validation', () => {
         ['extra field', { token: CONFIRMATION_TOKEN, role: 'ADMIN' }],
         ['unknown-only field', { confirmation: CONFIRMATION_TOKEN }],
     ])('rejects confirm-delete %s before the service', async (_name, body) => {
-        const req = createMockReq({ method: 'POST', body });
+        const req = runtimeRequest({ method: 'POST', body });
         const res = createResponse();
 
         await executeRoute('post', '/confirm-delete', req, res);
@@ -280,6 +297,38 @@ describe('device route runtime validation', () => {
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
             error: { code: 'VALIDATION_ERROR', message: 'Request validation failed' },
+        });
+        expect(mocks.confirmDeviceSessionRemoval).not.toHaveBeenCalled();
+    });
+
+    it('returns the canonical 429 envelope on the twenty-first public confirmation attempt', async () => {
+        const ip = '203.0.113.250';
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+            const allowedResponse = createResponse();
+            await executeRoute(
+                'post',
+                '/confirm-delete',
+                runtimeRequest({ method: 'POST', body: { token: CONFIRMATION_TOKEN }, ip }),
+                allowedResponse,
+            );
+            expect(allowedResponse.statusCode).toBe(200);
+        }
+        mocks.confirmDeviceSessionRemoval.mockClear();
+        const limitedResponse = createResponse();
+
+        await executeRoute(
+            'post',
+            '/confirm-delete',
+            runtimeRequest({ method: 'POST', body: { token: CONFIRMATION_TOKEN }, ip }),
+            limitedResponse,
+        );
+
+        expect(limitedResponse.statusCode).toBe(429);
+        expect(limitedResponse.body).toEqual({
+            error: {
+                code: 'RATE_LIMIT_EXCEEDED',
+                message: 'Too many device confirmation attempts. Please try again later.',
+            },
         });
         expect(mocks.confirmDeviceSessionRemoval).not.toHaveBeenCalled();
     });

@@ -20,6 +20,12 @@ const deviceConfirmationLimiter = rateLimit({
     max: 20,
     standardHeaders: true,
     legacyHeaders: false,
+    message: {
+        error: {
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: 'Too many device confirmation attempts. Please try again later.',
+        },
+    },
 });
 
 function exactBodyFields(allowedFields: readonly string[]) {
