@@ -224,6 +224,32 @@ describe('Embedding Service', () => {
 
             await expect(generateEmbeddingsBatch(texts, mockModel)).rejects.toThrow(EmbeddingError);
         });
+
+        it('blocks secret-bearing batches before the provider call', async () => {
+            const mockModel = {
+                embedDocuments: vi.fn(),
+            } as unknown as Parameters<typeof generateEmbeddingsBatch>[1];
+
+            await expect(generateEmbeddingsBatch(
+                ['manual text', 'password=opaque-secret-value'],
+                mockModel,
+            )).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+            expect(mockModel!.embedDocuments).not.toHaveBeenCalled();
+            expect(mockAIProviderService.withRateLimit).not.toHaveBeenCalled();
+        });
+
+        it('redacts PII in the exact embedding provider payload', async () => {
+            const mockModel = {
+                embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
+            } as unknown as Parameters<typeof generateEmbeddingsBatch>[1];
+
+            await generateEmbeddingsBatch(['Contact operator@example.com about pump P-42.'], mockModel);
+
+            expect(mockModel!.embedDocuments).toHaveBeenCalledWith([
+                'Contact [REDACTED_EMAIL] about pump P-42.',
+            ]);
+        });
     });
 
     // ==========================================

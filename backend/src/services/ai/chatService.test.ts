@@ -353,6 +353,46 @@ describe('Chat Service', () => {
                 chat('Question?', 'HELP', 'company-1', 'user-1')
             ).rejects.toThrow(ChatServiceError);
         });
+
+        it('blocks credential material before creating AI state or calling the provider', async () => {
+            await expect(chat(
+                'Please inspect password=opaque-secret-value',
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false },
+            )).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+            expect(mockPrisma.ragConversation.create).not.toHaveBeenCalled();
+            expect(mockAIProviderService.createChatModel).not.toHaveBeenCalled();
+            expect(mockAIProviderService.withRateLimit).not.toHaveBeenCalled();
+        });
+
+        it('redacts PII in the exact chat provider payload', async () => {
+            const mockModel = {
+                invoke: vi.fn().mockResolvedValue({ content: 'Answer' }),
+            };
+            mockAIProviderService.createChatModel.mockReturnValue(mockModel);
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            await chat(
+                'Email operator@example.com about pump P-42.',
+                'HELP',
+                'company-1',
+                'user-1',
+                { enableRAG: false },
+            );
+
+            const messages = mockModel.invoke.mock.calls[0][0] as Array<{ content: string }>;
+            expect(messages.at(-1)?.content).toBe('Email [REDACTED_EMAIL] about pump P-42.');
+        });
     });
 
     // ==========================================

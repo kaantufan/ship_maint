@@ -13,6 +13,7 @@ import type { Document as DocumentInterface } from '@langchain/core/documents';
 import { createEmbeddingModel, withRateLimit, AIProviderError } from './aiProviderService';
 import { getAIConfig } from '../../config/aiConfig';
 import { ErrorCode } from '../../utils/errors';
+import { classifyProviderEgress } from './providerEgressPolicy';
 import logger from '../../config/logger';
 
 /** A document chunk with its metadata */
@@ -72,6 +73,20 @@ const MAX_BATCH_SIZE = 100;
 
 /** Delay between batches to avoid rate limits (ms) */
 const BATCH_DELAY_MS = 100;
+
+function prepareEmbeddingText(value: string): string {
+    const classification = classifyProviderEgress(value);
+    if (classification.decision === 'BLOCK') {
+        logger.warn('Embedding provider egress blocked', {
+            detectedClasses: classification.detectedClasses,
+        });
+        throw new EmbeddingError(
+            'Content contains credential material that cannot be sent to an embedding provider',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+    return classification.payload;
+}
 
 /**
  * Create a text splitter with configured options.
@@ -213,7 +228,7 @@ export async function generateEmbeddingsBatch(
 
     try {
         // Filter out empty strings
-        const validTexts = texts.filter(t => t.trim().length > 0);
+        const validTexts = texts.filter(t => t.trim().length > 0).map(prepareEmbeddingText);
         if (validTexts.length === 0) {
             return texts.map(() => []);
         }
@@ -232,7 +247,7 @@ export async function generateEmbeddingsBatch(
             return embeddings[validIndex++];
         });
     } catch (error) {
-        if (error instanceof AIProviderError) {
+        if (error instanceof AIProviderError || error instanceof EmbeddingError) {
             throw error;
         }
 
@@ -264,12 +279,13 @@ export async function generateEmbedding(
     const model = embeddingModel || createEmbeddingModel();
 
     try {
+        const providerText = prepareEmbeddingText(text);
         return await withRateLimit(
-            () => model.embedQuery(text),
-            text.length / 4 // Rough token estimate
+            () => model.embedQuery(providerText),
+            providerText.length / 4 // Rough token estimate
         );
     } catch (error) {
-        if (error instanceof AIProviderError) {
+        if (error instanceof AIProviderError || error instanceof EmbeddingError) {
             throw error;
         }
 
