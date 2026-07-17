@@ -34,8 +34,8 @@ for (const range of [
   '2a06:98c0::/29', '2c0f:f248::/32',
 ]) {
   requireMatch(
-    landingCaddy.includes(range),
-    `Caddy trusted-proxy source must include Cloudflare range ${range}`,
+    (landingCaddy.match(new RegExp(range.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
+    `Caddy trusted-proxy and origin-gate sources must both include Cloudflare range ${range}`,
   );
 }
 requireMatch(
@@ -56,6 +56,21 @@ for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
 requireMatch(
   !landingCaddy.includes('{http.request.header.CF-Connecting-IP}'),
   'Raw client-supplied CF-Connecting-IP must never reach a backend proxy',
+);
+const originGateStart = landingCaddy.indexOf('(cloudflare_origin_only)');
+const originGateEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1)', originGateStart);
+const originGate = landingCaddy.slice(originGateStart, originGateEnd);
+const customDomainStart = landingCaddy.indexOf('# 4) ON-DEMAND TLS');
+const customDomainBlock = landingCaddy.slice(customDomainStart);
+requireMatch(
+  originGateStart >= 0 &&
+    /@direct_origin not remote_ip[\s\S]*?abort @direct_origin/.test(originGate) &&
+    (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 4,
+  'Apex, www, app, and wildcard Neryth hosts must abort direct-origin requests outside Cloudflare',
+);
+requireMatch(
+  !customDomainBlock.includes('import cloudflare_origin_only'),
+  'The on-demand custom-domain listener must remain reachable without Cloudflare',
 );
 const landingBlockStart = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
 const landingBlockEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', landingBlockStart);
