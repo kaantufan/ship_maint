@@ -28,7 +28,11 @@ vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./workerConfig', () => ({ getWorkerConcurrency: () => 1 }));
 
 import * as emailTemplates from '../templates/emailTemplates';
-import { processEmailJob } from './emailWorker';
+import {
+    checkDomainRateLimit,
+    MAX_EMAILS_PER_DOMAIN_PER_HOUR,
+    processEmailJob,
+} from './emailWorker';
 
 const accepted = {
     state: 'accepted' as const,
@@ -98,6 +102,31 @@ describe('email worker submission boundary', () => {
             text: 'custom',
         }, { maxAttempts: 1 });
         expect(result.state).toBe('accepted');
+    });
+
+    it('fails malformed queued recipients permanently before quota or transport work', async () => {
+        const malformedJob = job({ to: 'user@example.test\nsecret-value' });
+
+        await expect(processEmailJob(malformedJob)).rejects.toMatchObject({
+            name: 'UnrecoverableError',
+            message: 'EMAIL_RECIPIENT_INVALID',
+        });
+        expect(mocks.sendMail).not.toHaveBeenCalled();
+        expect(malformedJob.updateProgress).not.toHaveBeenCalled();
+        expect(JSON.stringify(mocks.logger.warn.mock.calls)).not.toContain('secret-value');
+    });
+
+    it('keeps an exhausted quota for an otherwise valid domain retryable', async () => {
+        const recipient = 'recipient@quota-limit.example.test';
+        for (let count = 0; count < MAX_EMAILS_PER_DOMAIN_PER_HOUR; count += 1) {
+            expect(checkDomainRateLimit(recipient)).toBe(true);
+        }
+
+        await expect(processEmailJob(job({ to: recipient }))).rejects.toMatchObject({
+            name: 'Error',
+            message: 'EMAIL_DOMAIN_RATE_LIMITED',
+        });
+        expect(mocks.sendMail).not.toHaveBeenCalled();
     });
 
     it('does not complete a permanent rejected submission', async () => {

@@ -5,6 +5,7 @@ const DOMAIN_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 const SAFE_EMAIL_ERROR_CODES = new Set([
     'EMAIL_RECIPIENTS_REJECTED',
     'EMAIL_PROVIDER_RESPONSE_INVALID',
+    'EMAIL_RECIPIENT_INVALID',
     'EMAIL_SUBMISSION_REJECTED',
     'EMAIL_SUBMISSION_EXHAUSTED',
     'EMAIL_DOMAIN_RATE_LIMITED',
@@ -124,10 +125,16 @@ export function safeEmailErrorMetadata(error: unknown): {
     errorType: string;
 } {
     if (!error || typeof error !== 'object') return { errorType: 'UnknownError' };
-    const candidate = error as { code?: unknown; name?: unknown };
-    const errorCode = typeof candidate.code === 'string' && SAFE_EMAIL_ERROR_CODES.has(candidate.code)
+    const candidate = error as { code?: unknown; message?: unknown; name?: unknown };
+    const explicitCode = typeof candidate.code === 'string' && SAFE_EMAIL_ERROR_CODES.has(candidate.code)
         ? candidate.code
         : undefined;
+    const unrecoverableCode = candidate.name === 'UnrecoverableError'
+        && typeof candidate.message === 'string'
+        && SAFE_EMAIL_ERROR_CODES.has(candidate.message)
+        ? candidate.message
+        : undefined;
+    const errorCode = explicitCode || unrecoverableCode;
     const errorType = typeof candidate.name === 'string' && SAFE_ERROR_TYPES.has(candidate.name)
         ? candidate.name
         : 'UnknownError';

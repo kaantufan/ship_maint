@@ -42,4 +42,17 @@ describe('email safety metadata', () => {
             code: 'SECRET_TOKEN_VALUE',
         }))).toEqual({ errorType: 'EmailSubmissionError' });
     });
+
+    it('normalizes only a fixed unrecoverable email recipient code from the error message', () => {
+        expect(safeEmailErrorMetadata(Object.assign(new Error('EMAIL_RECIPIENT_INVALID'), {
+            name: 'UnrecoverableError',
+        }))).toEqual({
+            errorCode: 'EMAIL_RECIPIENT_INVALID',
+            errorType: 'UnrecoverableError',
+        });
+
+        expect(safeEmailErrorMetadata(Object.assign(new Error('SECRET_TOKEN_VALUE'), {
+            name: 'UnrecoverableError',
+        }))).toEqual({ errorType: 'UnrecoverableError' });
+    });
 });

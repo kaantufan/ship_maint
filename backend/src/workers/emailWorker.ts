@@ -140,6 +140,16 @@ function isSubmissionError(error: unknown): error is EmailSubmissionError {
 async function processEmailJob(job: Job<EmailJobData>): Promise<EmailWorkerResult> {
     const { to, templateName, metadata } = job.data;
     const domain = recipientDomain(to);
+    if (!domain) {
+        logger.warn('Email recipient invalid', {
+            jobId: job.id,
+            templateName,
+            notificationId: metadata?.notificationId,
+            companyId: metadata?.companyId,
+            errorCode: 'EMAIL_RECIPIENT_INVALID',
+        });
+        throw new UnrecoverableError('EMAIL_RECIPIENT_INVALID');
+    }
     logger.info('Processing email submission job', {
         jobId: job.id,
         templateName,
