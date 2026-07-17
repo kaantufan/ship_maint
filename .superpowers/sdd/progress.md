@@ -33,3 +33,22 @@ after reload. Procurement and work-order mutations lock and revalidate live
 authorization rows inside their transactions. The remaining release gate is
 the externally blocked live HTTP security probe and the separately authorized
 production boundary.
+
+# V8 known product gaps implementation
+
+- **Base:** `96562d8227da5f78b94edb8a4a9b5edc5ef86b40`
+- **Execution branch:** `codex/v8-known-gaps-implementation`
+- **Plan:** `docs/superpowers/plans/2026-07-17-v8-known-gaps-implementation-plan.md`
+
+## Checkpoints
+
+- [ ] Task 1: fleet endpoints selected-facility scope
+- [ ] Task 2: facility-local Assets UI
+- [ ] Task 3: typed/truthful email transport
+- [ ] Task 4: durable invitation lifecycle
+- [ ] Task 5: secure provider-event ingestion
+- [ ] Task 6: Access Management invitation truth UX
+- [ ] Task 7: integration and whole-branch proof
+
+External DNS, provider, mailbox, seed mail, migration deploy and production
+actions remain unauthorized and are not part of the local implementation phase.
