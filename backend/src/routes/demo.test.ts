@@ -274,4 +274,25 @@ describe('DELETE /demo/clear', () => {
         });
         expect(JSON.stringify(res.body)).not.toContain('database password leaked here');
     });
+
+    it('does not trust duck-typed status, code, or secret message fields on a plain error', async () => {
+        mocks.clearDemoData.mockRejectedValue(Object.assign(
+            new Error('secret database credential leaked here'),
+            {
+                statusCode: 418,
+                code: 'ATTACKER_CONTROLLED_CODE',
+            },
+        ));
+        const res = createMockRes();
+
+        await getHandler('delete', '/clear')(clearRequest(), res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({
+            error: { code: 'DEMO_CLEAR_FAILED', message: 'Failed to clear demo data.' },
+        });
+        expect(JSON.stringify(res.body)).not.toMatch(
+            /secret database credential|ATTACKER_CONTROLLED_CODE|418/,
+        );
+    });
 });

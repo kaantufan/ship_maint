@@ -135,11 +135,15 @@ router.delete(
             res.json({
                 success: true,
                 message: 'All demo data cleared.'});
-        } catch (error: any) {
+        } catch (error: unknown) {
             logger.error('Demo clear error', { error, companyId: req.user?.companyId });
-            const statusCode = error?.statusCode ?? 500;
-            const code = error?.code ?? 'DEMO_CLEAR_FAILED';
-            const message = error?.statusCode
+            const isTrustedHttpError = error instanceof HttpError
+                && Number.isInteger(error.statusCode)
+                && error.statusCode >= 400
+                && error.statusCode <= 599;
+            const statusCode = isTrustedHttpError ? error.statusCode : 500;
+            const code = isTrustedHttpError ? error.code : 'DEMO_CLEAR_FAILED';
+            const message = isTrustedHttpError
                 ? error.message
                 : 'Failed to clear demo data.';
             res.status(statusCode).json({ error: { code, message } });
