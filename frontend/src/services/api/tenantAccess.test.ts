@@ -47,7 +47,7 @@ describe('tenant access API contract', () => {
 
     it('sends expectedVersion on every mutable access operation', async () => {
         await tenantAccessAPI.changeRole('user-1', { accessRole: 'MANAGER', expectedVersion: 'v-2' });
-        await tenantAccessAPI.changeState('user-1', { isActive: false, expectedVersion: 'v-3' });
+        await tenantAccessAPI.changeState('user-1', { action: 'DEACTIVATE', expectedVersion: 'v-3' });
         await tenantAccessAPI.resetPassword('user-1', 'v-4');
         await tenantAccessAPI.resendConfirmation('user-1', 'v-5');
 
@@ -56,7 +56,7 @@ describe('tenant access API contract', () => {
             expectedVersion: 'v-2',
         });
         expect(mockApi.patch).toHaveBeenNthCalledWith(2, '/tenant-access/user-1/state', {
-            isActive: false,
+            action: 'DEACTIVATE',
             expectedVersion: 'v-3',
         });
         expect(mockApi.post).toHaveBeenNthCalledWith(1, '/tenant-access/user-1/reset-password', {

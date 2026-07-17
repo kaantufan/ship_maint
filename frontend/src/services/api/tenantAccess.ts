@@ -49,9 +49,7 @@ export interface ChangeTenantAccessRoleInput {
 }
 
 export interface ChangeTenantAccessStateInput {
-    action?: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
-    isActive?: boolean;
-    status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+    action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
     expectedVersion: string;
 }
 
