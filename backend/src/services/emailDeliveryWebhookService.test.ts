@@ -27,8 +27,13 @@ function harness(options: {
     existing?: any;
     updateCount?: number;
 } = {}) {
+    const committedEvents: any[] = [];
+    let stagedEvents: any[] | null = null;
     const eventFind = vi.fn().mockResolvedValue(options.existing ?? null);
-    const eventCreate = vi.fn().mockResolvedValue({ id: 'stored_event_1' });
+    const eventCreate = vi.fn().mockImplementation(async (args: any) => {
+        stagedEvents?.push(args.data);
+        return { id: 'stored_event_1' };
+    });
     const outboxFind = vi.fn().mockResolvedValue({
         id: 'delivery_1',
         companyId: 'company_1',
@@ -46,14 +51,24 @@ function harness(options: {
     };
     const tenantDb = {
         emailDeliveryEvent: { findFirst: eventFind },
-        $transaction: vi.fn(async (run: any) => run(tx)),
+        $transaction: vi.fn(async (run: any) => {
+            const staged: any[] = [];
+            stagedEvents = staged;
+            try {
+                const result = await run(tx);
+                committedEvents.push(...staged);
+                return result;
+            } finally {
+                stagedEvents = null;
+            }
+        }),
     };
     const deps = {
         resolveCorrelation: vi.fn().mockResolvedValue({ outboxId: 'delivery_1', companyId: 'company_1' }),
         getTenantDb: vi.fn().mockReturnValue(tenantDb),
         now: vi.fn().mockReturnValue(new Date('2026-07-17T13:00:00.000Z')),
     };
-    return { deps, tenantDb, tx, eventFind, eventCreate, outboxFind, outboxUpdate };
+    return { deps, tenantDb, tx, eventFind, eventCreate, outboxFind, outboxUpdate, committedEvents };
 }
 
 describe('email delivery webhook service', () => {
@@ -71,11 +86,22 @@ describe('email delivery webhook service', () => {
         expect(result).toEqual({ duplicate: false });
         expect(h.deps.resolveCorrelation).toHaveBeenCalledWith('delivery_1');
         expect(h.deps.getTenantDb).toHaveBeenCalledWith('company_1');
+        expect(h.outboxFind).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'delivery_1', companyId: 'company_1',
+                channel: NotificationOutboxChannel.EMAIL,
+                status: NotificationOutboxStatus.SENT,
+                submittedAt: { not: null },
+            }),
+        }));
         expect(h.outboxUpdate).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'delivery_1',
                 companyId: 'company_1',
                 deliveryStatus: NotificationDeliveryStatus.SMTP_ACCEPTED,
+                channel: NotificationOutboxChannel.EMAIL,
+                status: NotificationOutboxStatus.SENT,
+                submittedAt: { not: null },
             }),
             data: expect.objectContaining({ deliveryStatus: normalized }),
         }));
@@ -211,6 +237,25 @@ describe('email delivery webhook service', () => {
         expect(replay.eventCreate).not.toHaveBeenCalled();
     });
 
+    it('allows the same provider event identifier independently in two tenants', async () => {
+        const companyA = harness();
+        const companyB = harness();
+        companyB.deps.resolveCorrelation.mockResolvedValue({ outboxId: 'delivery_1', companyId: 'company_2' });
+        companyB.outboxFind.mockResolvedValue({
+            id: 'delivery_1', companyId: 'company_2', eventType: 'TENANT_ACCESS_INVITATION',
+            deliveryStatus: NotificationDeliveryStatus.SMTP_ACCEPTED,
+            deliveryStatusAt: new Date('2026-07-17T11:00:00.000Z'),
+            channel: NotificationOutboxChannel.EMAIL, status: NotificationOutboxStatus.SENT,
+            submittedAt: new Date('2026-07-17T11:00:00.000Z'),
+        });
+
+        await expect(ingestEmailDeliveryEvent(payload(), companyA.deps as any)).resolves.toEqual({ duplicate: false });
+        await expect(ingestEmailDeliveryEvent(payload(), companyB.deps as any)).resolves.toEqual({ duplicate: false });
+        expect(companyA.committedEvents[0].eventIdHash).toBe(companyB.committedEvents[0].eventIdHash);
+        expect(companyA.committedEvents[0].companyId).toBe('company_1');
+        expect(companyB.committedEvents[0].companyId).toBe('company_2');
+    });
+
     it('rejects the same provider event id with different normalized content', async () => {
         const h = harness({ existing: {
             provider: 'provider_a',
@@ -241,6 +286,14 @@ describe('email delivery webhook service', () => {
         const h = harness({ updateCount: 0 });
         await expect(ingestEmailDeliveryEvent(payload(), h.deps as any))
             .rejects.toMatchObject({ statusCode: 409, code: 'EMAIL_DELIVERY_TRANSITION_INVALID' });
+        expect(h.committedEvents).toEqual([]);
+        expect(h.outboxUpdate).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                channel: NotificationOutboxChannel.EMAIL,
+                status: NotificationOutboxStatus.SENT,
+                submittedAt: { not: null },
+            }),
+        }));
     });
 
     it('persists only the normalized allowlist, never raw payload, headers, email, body, token, or provider response', async () => {

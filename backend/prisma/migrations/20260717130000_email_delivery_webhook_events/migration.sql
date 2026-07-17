@@ -26,8 +26,8 @@ CREATE TABLE "email_delivery_events" (
     CONSTRAINT "email_delivery_events_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "email_delivery_events_eventIdHash_key"
-    ON "email_delivery_events"("eventIdHash");
+CREATE UNIQUE INDEX "email_delivery_events_companyId_eventIdHash_key"
+    ON "email_delivery_events"("companyId", "eventIdHash");
 
 CREATE INDEX "email_delivery_events_companyId_outboxId_occurredAt_idx"
     ON "email_delivery_events"("companyId", "outboxId", "occurredAt");

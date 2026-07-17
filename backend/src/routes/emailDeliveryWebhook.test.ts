@@ -12,6 +12,7 @@ vi.mock('../services/emailDeliveryWebhookService', () => ({ ingestEmailDeliveryE
 
 import {
     EMAIL_DELIVERY_WEBHOOK_PATH,
+    assignEmailDeliveryWebhookRequestId,
     emailDeliveryWebhookErrorHandler,
     emailDeliveryWebhookHandler,
     prepareEmailDeliveryWebhookRequest,
@@ -149,6 +150,29 @@ describe('email delivery webhook route', () => {
         expect(JSON.stringify(res.json.mock.calls)).not.toContain('secret raw body');
     });
 
+    it('assigns a request id before the limiter and maps known parser 4xx errors canonically', () => {
+        const req = {} as any;
+        const next = vi.fn();
+        assignEmailDeliveryWebhookRequestId(req, {} as any, next);
+        expect(req.requestId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(next).toHaveBeenCalledOnce();
+
+        const res = response();
+        emailDeliveryWebhookErrorHandler(
+            { type: 'request.size.invalid', status: 400, body: 'sensitive bytes', message: 'raw parser detail' },
+            req,
+            res,
+            vi.fn(),
+        );
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            success: false,
+            error: { code: 'EMAIL_DELIVERY_REQUEST_INVALID', message: 'Invalid webhook request' },
+        });
+        expect(JSON.stringify(res.json.mock.calls)).not.toContain('sensitive');
+        expect(JSON.stringify(res.json.mock.calls)).not.toContain('parser detail');
+    });
+
     it.each([
         ['missing timestamp', { 'x-neryth-email-timestamp': '' }],
         ['malformed timestamp', { 'x-neryth-email-timestamp': 'yesterday' }],
@@ -223,13 +247,18 @@ describe('email delivery webhook route', () => {
         expect(res.json).toHaveBeenCalledWith({ success: true, data: { duplicate: true } });
     });
 
-    it('is mounted once before the global parser without widening browser CSRF exemptions', () => {
+    it('is mounted at the actual callsite after Helmet and before CORS/parser without CSRF exemptions', () => {
         expect(EMAIL_DELIVERY_WEBHOOK_PATH).toBe('/api/v1/email-delivery/events');
         const indexSource = fs.readFileSync(path.join(__dirname, '../index.ts'), 'utf8');
         const csrfSource = fs.readFileSync(path.join(__dirname, '../middleware/csrf.ts'), 'utf8');
-        const exactMount = indexSource.indexOf('EMAIL_DELIVERY_WEBHOOK_PATH,');
+        const exactMount = indexSource.indexOf('mountEmailDeliveryWebhook(app);');
+        const helmet = indexSource.indexOf('app.use(helmet({');
+        const cors = indexSource.indexOf('app.use(cors(corsOptions))');
         const globalParser = indexSource.indexOf("app.use(express.json({ limit: '10mb' }))");
         expect(exactMount).toBeGreaterThan(0);
+        expect(indexSource.match(/mountEmailDeliveryWebhook\(app\);/g)).toHaveLength(1);
+        expect(exactMount).toBeGreaterThan(helmet);
+        expect(exactMount).toBeLessThan(cors);
         expect(exactMount).toBeLessThan(globalParser);
         expect(csrfSource).not.toContain('/email-delivery/events');
     });

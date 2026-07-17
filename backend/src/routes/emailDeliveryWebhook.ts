@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import express, { NextFunction, Request, Response } from 'express';
+import express, { Express, NextFunction, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { ingestEmailDeliveryEvent } from '../services/emailDeliveryWebhookService';
 import { buildErrorResponse, HttpError } from '../utils/errors';
@@ -10,6 +10,7 @@ const SIGNATURE_PATTERN = /^v1=([a-f0-9]{64})$/;
 const TIMESTAMP_PATTERN = /^[0-9]{10}$/;
 
 export const EMAIL_DELIVERY_WEBHOOK_PATH = '/api/v1/email-delivery/events';
+export const EMAIL_DELIVERY_WEBHOOK_ROUTE = /^\/api\/v1\/email-delivery\/events$/;
 
 export const emailDeliveryWebhookRawBody = express.raw({
     type: 'application/json',
@@ -35,8 +36,12 @@ function singleHeader(req: Request, name: string): string | null {
     return typeof value === 'string' ? value : null;
 }
 
-export function prepareEmailDeliveryWebhookRequest(req: Request, res: Response, next: NextFunction): void {
+export function assignEmailDeliveryWebhookRequestId(req: Request, _res: Response, next: NextFunction): void {
     (req as Request & { requestId?: string }).requestId = crypto.randomUUID();
+    next();
+}
+
+export function prepareEmailDeliveryWebhookRequest(req: Request, res: Response, next: NextFunction): void {
     const contentType = singleHeader(req, 'content-type');
     const contentEncoding = singleHeader(req, 'content-encoding');
     if (!contentType || !/^application\/json(?:\s*;.*)?$/i.test(contentType)) {
@@ -126,6 +131,16 @@ export function emailDeliveryWebhookErrorHandler(
         reject(res, 413, 'EMAIL_DELIVERY_PAYLOAD_TOO_LARGE', 'Webhook payload is too large');
         return;
     }
+    if (
+        error
+        && typeof error === 'object'
+        && Number.isInteger(error.status)
+        && error.status >= 400
+        && error.status < 500
+    ) {
+        reject(res, error.status, 'EMAIL_DELIVERY_REQUEST_INVALID', 'Invalid webhook request');
+        return;
+    }
     reject(res, 500, 'INTERNAL_ERROR', 'Internal server error');
 }
 
@@ -140,4 +155,17 @@ export async function emailDeliveryWebhookHandler(req: Request, res: Response, n
     } catch (error) {
         next(error);
     }
+}
+
+export function mountEmailDeliveryWebhook(app: Express): void {
+    app.post(
+        EMAIL_DELIVERY_WEBHOOK_ROUTE,
+        assignEmailDeliveryWebhookRequestId,
+        emailDeliveryWebhookLimiter,
+        prepareEmailDeliveryWebhookRequest,
+        emailDeliveryWebhookRawBody,
+        verifyAndParseEmailDeliveryWebhook,
+        emailDeliveryWebhookHandler,
+        emailDeliveryWebhookErrorHandler,
+    );
 }

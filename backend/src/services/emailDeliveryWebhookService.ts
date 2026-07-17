@@ -167,9 +167,10 @@ function eventConflict(): ConflictError {
     return new ConflictError('Webhook event identifier conflict', 'EMAIL_DELIVERY_EVENT_CONFLICT');
 }
 
-async function findStoredEvent(db: any, event: NormalizedEvent): Promise<StoredEvent | null> {
+async function findStoredEvent(db: any, event: NormalizedEvent, companyId: string): Promise<StoredEvent | null> {
     return db.emailDeliveryEvent.findFirst({
         where: {
+            companyId,
             provider: event.provider,
             eventIdHash: event.eventIdHash,
         },
@@ -205,7 +206,7 @@ export async function ingestEmailDeliveryEvent(
     const db = dependencies.getTenantDb(correlation.companyId);
     try {
         const transactionResult = await db.$transaction(async (tx: any) => {
-            const existing = await findStoredEvent(tx, event);
+            const existing = await findStoredEvent(tx, event, correlation.companyId);
             if (existing) {
                 if (!sameEvent(existing, event)) throw eventConflict();
                 return { duplicate: true };
@@ -216,6 +217,9 @@ export async function ingestEmailDeliveryEvent(
                     id: correlation.outboxId,
                     companyId: correlation.companyId,
                     eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    channel: NotificationOutboxChannel.EMAIL,
+                    status: NotificationOutboxStatus.SENT,
+                    submittedAt: { not: null },
                 },
                 select: {
                     id: true,
@@ -286,6 +290,9 @@ export async function ingestEmailDeliveryEvent(
                     id: correlation.outboxId,
                     companyId: correlation.companyId,
                     eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    channel: NotificationOutboxChannel.EMAIL,
+                    status: NotificationOutboxStatus.SENT,
+                    submittedAt: { not: null },
                     deliveryStatus: current.deliveryStatus,
                     deliveryStatusAt: current.deliveryStatusAt,
                 },
@@ -308,7 +315,7 @@ export async function ingestEmailDeliveryEvent(
         return transactionResult;
     } catch (error) {
         if (!isPrismaUniqueViolation(error)) throw error;
-        const existing = await findStoredEvent(db, event);
+        const existing = await findStoredEvent(db, event, correlation.companyId);
         if (sameEvent(existing, event)) return { duplicate: true };
         throw eventConflict();
     }

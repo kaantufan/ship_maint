@@ -16,7 +16,8 @@ describe('email delivery webhook migration contract', () => {
         expect(migration).toContain('"eventIdHash" TEXT NOT NULL');
         expect(migration).toContain('"payloadHash" TEXT NOT NULL');
         expect(migration).toContain('"EmailDeliveryEventDisposition"');
-        expect(migration).toContain('CREATE UNIQUE INDEX "email_delivery_events_eventIdHash_key"');
+        expect(migration).toContain('CREATE UNIQUE INDEX "email_delivery_events_companyId_eventIdHash_key"');
+        expect(migration).toContain('ON "email_delivery_events"("companyId", "eventIdHash")');
     });
 
     it('enforces the company/outbox correlation in the database', () => {

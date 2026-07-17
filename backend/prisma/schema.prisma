@@ -2060,7 +2060,7 @@ model EmailDeliveryEvent {
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   outbox  NotificationOutbox @relation(fields: [outboxId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
-  @@unique([eventIdHash])
+  @@unique([companyId, eventIdHash])
   @@index([companyId, outboxId, occurredAt])
   @@map("email_delivery_events")
 }
