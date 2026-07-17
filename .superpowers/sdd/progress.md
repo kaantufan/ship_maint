@@ -47,7 +47,7 @@ production boundary.
 - [x] Task 3: typed/truthful email transport — commits `cd8a8a6` + `fdb401e` + `842f24d`; focused 393/393 and full backend 3119 active tests passed, lint/typecheck/raw-SQL/upsert/static production-Compose contract green; independent R3 spec/security and quality review APPROVED
 - [x] Task 4: durable invitation lifecycle — commits `1349afb` + `d790e0e` + `96d9b6d`; focused 238/238 active tests and full backend 3164 active tests passed, lint/typecheck/build/raw-SQL/upsert/diff green; 6 PostgreSQL rollback tests are opt-in and honestly skipped because no integration DB URL was provided; independent R3 spec/security and quality review APPROVED
 - [x] Task 5: secure provider-event ingestion — commits `2d81ddf` + `781db7d` + `56aa65b`; focused 122/122 active tests and full backend 3228 active tests passed, 6 opt-in PostgreSQL tests honestly skipped without an integration URL; db:generate/validate/build/lint/raw-SQL/upsert/diff green; independent R3 spec/security and quality review APPROVED
-- [ ] Task 6: Access Management invitation truth UX
+- [x] Task 6: Access Management invitation truth UX — commits `8db682e` + `1c94da0` + `86a8ac5` + `4c93272`; focused frontend 81/81, focused backend 78/78, full frontend 2288/2288, lint/build/i18n parity (11 x 2705)/leak/diff green; independent R3 spec/security/UX review APPROVED with zero Critical/Important findings
 - [ ] Task 7: integration and whole-branch proof
 
 External DNS, provider, mailbox, seed mail, migration deploy and production
@@ -92,3 +92,14 @@ actions remain unauthorized and are not part of the local implementation phase.
 - R2 review: `/tmp/neryth-v8-known-gaps-task-5-review-r2.md` (two Important findings)
 - Final fix report: `/tmp/neryth-v8-known-gaps-task-5-fix-r2-report.md`
 - Final review: `/tmp/neryth-v8-known-gaps-task-5-review-r3.md` (APPROVED; no remaining findings)
+
+### Task 6 review evidence
+
+- UX architecture review: `/tmp/neryth-v8-known-gaps-task-6-ux-review.md`
+- Backend DTO/policy report: `/tmp/neryth-v8-known-gaps-task-6-backend-dto-report.md`
+- Initial frontend implementer report: `/tmp/neryth-v8-known-gaps-task-6-report.md`
+- Initial independent review: `/tmp/neryth-v8-known-gaps-task-6-review.md` (five Important and three Minor findings)
+- R1 fix report: `/tmp/neryth-v8-known-gaps-task-6-fix-report.md`
+- R2 review: `/tmp/neryth-v8-known-gaps-task-6-review-r2.md` (one Important and one Minor finding)
+- Final fix report: `/tmp/neryth-v8-known-gaps-task-6-fix-r3-report.md`
+- Final review: `/tmp/neryth-v8-known-gaps-task-6-review-r3.md` (APPROVED; zero Critical/Important and one non-blocking Minor presentation note carried into Task 7)
