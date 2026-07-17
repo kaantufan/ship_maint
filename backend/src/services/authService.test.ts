@@ -895,6 +895,19 @@ describe('AuthService', () => {
             } as any, null);
         });
 
+        it('preserves the no-op result without a barrier, mutation, or audit', async () => {
+            mockPrisma.deviceSession.findFirst.mockResolvedValue(null);
+
+            const result = await service.removeDeviceSession(
+                'company-1', 'user-1', 'missing-device',
+            );
+
+            expect(result).toBe(false);
+            expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+        });
+
         it('locks the owner and revokes the current linked token before force removal', async () => {
             mockPrisma.deviceSession.findFirst.mockResolvedValue({
                 id: 'device-1',
@@ -943,6 +956,25 @@ describe('AuthService', () => {
             expect(
                 mockPrisma.user.updateMany.mock.calls[0][0].data.updatedAt.getTime(),
             ).toBeGreaterThan(ownerUpdatedAt.getTime());
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    entityId: 'device-1',
+                    eventCode: 'DEVICE_SESSION_FORCE_REMOVED',
+                    outcome: 'SUCCESS',
+                    metadata: {
+                        securityEvent: true,
+                        actorUserId: 'user-1',
+                        targetUserId: 'user-1',
+                        deviceSessionId: 'device-1',
+                        removalSource: 'FORCE',
+                    },
+                }),
+            });
+            expect(mockPrisma.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.activityLog.create.mock.invocationCallOrder[0],
+            );
         });
 
         it('re-reads and consumes a confirmation token under the owner lock', async () => {
@@ -980,6 +1012,78 @@ describe('AuthService', () => {
                 },
                 select: { id: true, refreshTokenId: true },
             });
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    entityId: 'device-1',
+                    eventCode: 'DEVICE_SESSION_CONFIRMATION_REMOVED',
+                    outcome: 'SUCCESS',
+                    metadata: {
+                        securityEvent: true,
+                        targetUserId: 'user-1',
+                        deviceSessionId: 'device-1',
+                        removalSource: 'CONFIRMATION',
+                    },
+                }),
+            });
+            expect(JSON.stringify(mockPrisma.activityLog.create.mock.calls)).not.toContain('confirm-token');
+            expect(mockPrisma.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.activityLog.create.mock.invocationCallOrder[0],
+            );
+        });
+
+        it('rolls back a staged force removal when the final durable audit fails', async () => {
+            let durableActive = true;
+            let committed = false;
+            const ownerUpdatedAt = new Date('2026-07-14T00:00:00.123Z');
+            const tx = {
+                ...mockPrisma,
+                deviceSession: {
+                    ...mockPrisma.deviceSession,
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'device-rollback',
+                        refreshTokenId: 'refresh-current',
+                    }),
+                    updateMany: vi.fn().mockImplementation(async () => {
+                        durableActive = false;
+                        return { count: 1 };
+                    }),
+                },
+                user: {
+                    ...mockPrisma.user,
+                    findFirst: vi.fn().mockResolvedValue(buildAuthorizationState({ updatedAt: ownerUpdatedAt })),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                activityLog: {
+                    ...mockPrisma.activityLog,
+                    create: vi.fn().mockRejectedValue(new Error('audit unavailable')),
+                },
+            };
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: any) => {
+                const before = durableActive;
+                try {
+                    const result = await callback(tx);
+                    committed = true;
+                    return result;
+                } catch (error) {
+                    durableActive = before;
+                    throw error;
+                }
+            });
+
+            await expect(service.removeDeviceSession(
+                'company-1',
+                'user-1',
+                'device-rollback',
+                { actorUserId: 'user-1', requestId: 'request-1', ipAddress: '10.0.0.5' },
+            )).rejects.toBeDefined();
+
+            expect(tx.deviceSession.updateMany).toHaveBeenCalledOnce();
+            expect(tx.activityLog.create).toHaveBeenCalledOnce();
+            expect(committed).toBe(false);
+            expect(durableActive).toBe(true);
+            expect(JSON.stringify(tx.activityLog.create.mock.calls)).not.toContain('refresh-current');
         });
     });
 

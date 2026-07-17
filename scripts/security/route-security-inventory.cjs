@@ -1622,7 +1622,13 @@ function auditCalls(tokens, stableImportBindings, boundaries) {
     } else if (
       tokens[index]?.value === 'authService'
       && tokens[index + 1]?.value === '.'
-      && ['recordLoginAttempt', 'refreshTokens', 'revokeToken'].includes(tokens[index + 2]?.value)
+      && [
+        'confirmDeviceSessionRemoval',
+        'recordLoginAttempt',
+        'refreshTokens',
+        'removeDeviceSession',
+        'revokeToken',
+      ].includes(tokens[index + 2]?.value)
       && tokens[index + 3]?.value === '('
       && stableHandlerBinding('authService')
     ) {

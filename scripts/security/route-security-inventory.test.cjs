@@ -285,8 +285,12 @@ const FIXTURE_FILES = {
     router.post('/audit/login-attempt', authenticateAdmin, validateAuditWrite, async (_req, res) => { await authService.recordLoginAttempt('user', 'ip', true); res.send('ok'); });
     router.post('/audit/session-refresh', authenticateAdmin, validateAuditWrite, async (req, res) => { await authService.refreshTokens('token', req); res.send('ok'); });
     router.post('/audit/session-revoke', authenticateAdmin, validateAuditWrite, async (_req, res) => { await authService.revokeToken('token'); res.send('ok'); });
+    router.post('/audit/device-confirm-remove', authenticateAdmin, validateAuditWrite, async (req, res) => { await authService.confirmDeviceSessionRemoval('token', { requestId: req.requestId }); res.send('ok'); });
+    router.post('/audit/device-force-remove', authenticateAdmin, validateAuditWrite, async (req, res) => { await authService.removeDeviceSession('company', 'user', 'session', { requestId: req.requestId }); res.send('ok'); });
     router.post('/audit/admin-session-refresh', authenticateAdmin, validateAuditWrite, async (_req, res) => { await rotateRefreshToken('session', 'token'); res.send('ok'); });
     router.post('/audit/namespaced-auth-service', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.authService.refreshTokens('token'); res.send('ok'); });
+    router.post('/audit/namespaced-device-remove', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.authService.removeDeviceSession('company', 'user', 'session'); res.send('ok'); });
+    router.post('/audit/similar-device-remove', authenticateAdmin, validateAuditWrite, async (_req, res) => { await authService.removeDeviceSessionNow('company', 'user', 'session'); res.send('ok'); });
     router.post('/audit/logger-info', authenticateAdmin, validateAuditWrite, async (_req, res) => { logger.info('changed'); res.send('ok'); });
     router.post('/audit/random-name', authenticateAdmin, validateAuditWrite, async (_req, res) => { await persistSecurityAudit({}); res.send('ok'); });
     router.post('/audit/namespaced-writer', authenticateAdmin, validateAuditWrite, async (_req, res) => { await fake.writeAdminAudit({}); res.send('ok'); });
@@ -501,6 +505,8 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
     '/api/personnel/audit/login-attempt',
     '/api/personnel/audit/session-refresh',
     '/api/personnel/audit/session-revoke',
+    '/api/personnel/audit/device-confirm-remove',
+    '/api/personnel/audit/device-force-remove',
     '/api/personnel/audit/admin-session-refresh',
   ]) {
     assert.equal(routeBy(inventory, 'POST', routePath).audited, true, `${routePath} has reviewed audit evidence`);
@@ -514,6 +520,8 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
     '/api/personnel/audit/phantom-middleware',
     '/api/personnel/audit/phantom-admin-middleware',
     '/api/personnel/audit/namespaced-auth-service',
+    '/api/personnel/audit/namespaced-device-remove',
+    '/api/personnel/audit/similar-device-remove',
   ]) {
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.audited, false, `${routePath} must not count as an audit`);

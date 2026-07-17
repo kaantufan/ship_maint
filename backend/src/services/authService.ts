@@ -35,6 +35,12 @@ export interface TokenPair {
     refreshToken: string;
 }
 
+export interface DeviceSessionRemovalContext {
+    actorUserId?: string;
+    ipAddress?: string;
+    requestId?: string;
+}
+
 export interface LoginSessionResult extends TokenPair {
     isNewDevice: boolean;
     deviceInfo: DeviceInfo;
@@ -712,6 +718,7 @@ export class AuthService {
         companyId: string,
         userId: string,
         sessionId: string,
+        context: DeviceSessionRemovalContext = {},
     ): Promise<boolean> {
         const tenantDb = getTenantPrisma(companyId);
         return runUserAuthorizationMutation(tenantDb, companyId, userId, async (tx, beginBarrier) => {
@@ -761,11 +768,36 @@ export class AuthService {
             if (authorizationInvalidated.count !== 1) {
                 throw new Error('User authorization changed during device removal');
             }
+            await tx.activityLog.create({
+                data: {
+                    userId: context.actorUserId ?? userId,
+                    action: LogAction.DELETE,
+                    entityType: 'DeviceSession',
+                    entityId: session.id,
+                    description: 'DEVICE_SESSION_FORCE_REMOVED',
+                    companyId,
+                    ipAddress: context.ipAddress,
+                    eventCode: 'DEVICE_SESSION_FORCE_REMOVED',
+                    category: 'USER_SESSION',
+                    requestId: context.requestId,
+                    outcome: 'SUCCESS',
+                    metadata: {
+                        securityEvent: true,
+                        actorUserId: context.actorUserId ?? userId,
+                        targetUserId: userId,
+                        deviceSessionId: session.id,
+                        removalSource: 'FORCE',
+                    },
+                },
+            });
             return { changed: true, value: true };
         });
     }
 
-    async confirmDeviceSessionRemoval(token: string): Promise<{
+    async confirmDeviceSessionRemoval(
+        token: string,
+        context: DeviceSessionRemovalContext = {},
+    ): Promise<{
         sessionId: string;
         userId: string;
         companyId: string;
@@ -785,6 +817,7 @@ export class AuthService {
             discovered.userId,
             discovered.id,
             token,
+            context,
         );
         return removed ? {
             sessionId: discovered.id,
@@ -798,6 +831,7 @@ export class AuthService {
         userId: string,
         sessionId: string,
         token: string,
+        context: DeviceSessionRemovalContext,
     ): Promise<boolean> {
         const tenantDb = getTenantPrisma(companyId);
         return runUserAuthorizationMutation(tenantDb, companyId, userId, async (tx, beginBarrier) => {
@@ -859,6 +893,27 @@ export class AuthService {
             if (authorizationInvalidated.count !== 1) {
                 throw new Error('User authorization changed during device removal');
             }
+            await tx.activityLog.create({
+                data: {
+                    userId,
+                    action: LogAction.DELETE,
+                    entityType: 'DeviceSession',
+                    entityId: session.id,
+                    description: 'DEVICE_SESSION_CONFIRMATION_REMOVED',
+                    companyId,
+                    ipAddress: context.ipAddress,
+                    eventCode: 'DEVICE_SESSION_CONFIRMATION_REMOVED',
+                    category: 'USER_SESSION',
+                    requestId: context.requestId,
+                    outcome: 'SUCCESS',
+                    metadata: {
+                        securityEvent: true,
+                        targetUserId: userId,
+                        deviceSessionId: session.id,
+                        removalSource: 'CONFIRMATION',
+                    },
+                },
+            });
             return { changed: true, value: true };
         });
     }

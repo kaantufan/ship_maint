@@ -47,12 +47,34 @@ import { USER_ACCESS_TOKEN_VERIFY_OPTIONS } from '../config/userAccessTokenContr
 import { writeAdminAudit } from '../services/adminAuditService';
 import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
+import { HttpError } from '../utils/errors';
 import {
     clearUserAuthCookies as clearAuthCookies,
     setUserAuthCookies as setAuthCookies,
 } from '../utils/userAuthCookies';
 
 const router = Router();
+
+function authorizationMutationError(
+    res: Response,
+    error: unknown,
+    fallbackCode: string,
+    fallbackMessage: string,
+): void {
+    const trusted = error instanceof HttpError
+        && Number.isInteger(error.statusCode)
+        && error.statusCode >= 400
+        && error.statusCode <= 599;
+    if (trusted) {
+        res.status(error.statusCode).json({
+            error: { code: error.code, message: error.message },
+        });
+        return;
+    }
+    res.status(500).json({
+        error: { code: fallbackCode, message: fallbackMessage },
+    });
+}
 
 /**
  * SECURITY: constant-time login.
@@ -640,8 +662,13 @@ router.post('/logout-all',
         clearAuthCookies(res, req.hostname);
         logger.info('User logged out from all devices', { userId: req.user!.id });
         res.json({ success: true, message: 'Logged out from all devices' });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
+    } catch (error: unknown) {
+        authorizationMutationError(
+            res,
+            error,
+            'LOGOUT_ALL_FAILED',
+            'Failed to logout from all devices',
+        );
     }
     }
 );
@@ -1132,9 +1159,11 @@ router.post('/change-password',
                     || !current.isActive
                     || current.deletedAt !== null
                     || !(await bcrypt.compare(currentPassword, current.passwordHash))
-                ) throw Object.assign(new Error('Current password is incorrect'), {
-                    code: 'CURRENT_PASSWORD_INVALID',
-                });
+                ) throw new HttpError(
+                    401,
+                    'CURRENT_PASSWORD_INVALID',
+                    'Current password is incorrect',
+                );
 
                 await beginBarrier();
                 await tx.user.update({
@@ -1175,12 +1204,13 @@ router.post('/change-password',
             );
 
             res.json({ success: true, message: 'Password changed successfully' });
-        } catch (error: any) {
-            if (error?.code === 'CURRENT_PASSWORD_INVALID') {
-                res.status(401).json({ success: false, error: 'Current password is incorrect' });
-                return;
-            }
-            res.status(500).json({ success: false, error: 'Failed to change password' });
+        } catch (error: unknown) {
+            authorizationMutationError(
+                res,
+                error,
+                'CHANGE_PASSWORD_FAILED',
+                'Failed to change password',
+            );
         }
     }
 );
@@ -1326,9 +1356,16 @@ router.post('/verify-email',
                 setupToken: verifiedState.setupToken,
                 expiresIn: 1800
             });
-        } catch (error) {
-            logger.error('Email verification error', { error });
-            res.status(500).json({ success: false, error: 'Email verification failed' });
+        } catch (error: unknown) {
+            logger.error('Email verification error', {
+                errorName: error instanceof Error ? error.name : 'UnknownError',
+            });
+            authorizationMutationError(
+                res,
+                error,
+                'EMAIL_VERIFICATION_FAILED',
+                'Email verification failed',
+            );
         }
     }
 );
@@ -1463,9 +1500,16 @@ router.post('/set-password',
 
             logger.info('Password set, user approved', { userId: user.id });
             res.json({ success: true, message: 'Password set. You can now log in.' });
-        } catch (error) {
-            logger.error('Set password error', { error });
-            res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Failed to set password' } });
+        } catch (error: unknown) {
+            logger.error('Set password error', {
+                errorName: error instanceof Error ? error.name : 'UnknownError',
+            });
+            authorizationMutationError(
+                res,
+                error,
+                'SET_PASSWORD_FAILED',
+                'Failed to set password',
+            );
         }
     }
 );
@@ -1754,9 +1798,16 @@ router.post('/reset-password',
 
             logger.info('Password reset completed', { userId: user.id });
             res.json({ success: true, message: 'Password reset successfully. Please login with your new password.' });
-        } catch (error) {
-            logger.error('Reset password error', { error });
-            res.status(500).json({ success: false, error: 'Failed to reset password' });
+        } catch (error: unknown) {
+            logger.error('Reset password error', {
+                errorName: error instanceof Error ? error.name : 'UnknownError',
+            });
+            authorizationMutationError(
+                res,
+                error,
+                'RESET_PASSWORD_FAILED',
+                'Failed to reset password',
+            );
         }
     }
 );

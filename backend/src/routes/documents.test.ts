@@ -14,6 +14,7 @@ const routeSecurityMocks = vi.hoisted(() => ({
     rateLimitOptions: [] as any[],
     invalidateUserCache: vi.fn(),
     disconnectPersonnelSockets: vi.fn(),
+    validationErrors: [] as any[],
 }));
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
@@ -72,9 +73,23 @@ vi.mock('../services/authService', () => ({
 }));
 
 vi.mock('express-validator', () => ({
+    body: vi.fn(() => {
+        const validator: any = vi.fn((_req: any, _res: any, next: any) => next());
+        for (const method of ['bail', 'custom', 'isString', 'matches']) {
+            validator[method] = vi.fn(() => validator);
+        }
+        return validator;
+    }),
+    param: vi.fn(() => {
+        const validator: any = vi.fn((_req: any, _res: any, next: any) => next());
+        validator.isUUID = vi.fn(() => validator);
+        return validator;
+    }),
     validationResult: vi.fn(() => ({
-        isEmpty: () => true,
-        array: () => []}))}));
+        isEmpty: () => routeSecurityMocks.validationErrors.length === 0,
+        array: () => routeSecurityMocks.validationErrors,
+    })),
+}));
 
 vi.mock('@prisma/client', () => ({
     Prisma: {
@@ -91,6 +106,9 @@ vi.mock('@prisma/client', () => ({
         TECHNICIAN: 'TECHNICIAN',
         VIEWER: 'VIEWER',
         REQUESTER: 'REQUESTER'},
+    LogAction: {
+        UPDATE: 'UPDATE',
+    },
     DocumentCategory: {
         MAINTENANCE_RECORD: 'MAINTENANCE_RECORD',
         MANUAL: 'MANUAL',
@@ -123,7 +141,7 @@ vi.mock('../config/database', () => {
 });
 
 vi.mock('../services/emailService', () => ({
-    sendDeviceDeletionConfirmation: vi.fn().mockResolvedValue(undefined)}));
+    sendDeviceDeletionConfirmation: vi.fn().mockResolvedValue(true)}));
 
 vi.mock('multer', () => {
     const multerMock: any = () => ({
@@ -150,6 +168,7 @@ vi.mock('fs', () => ({
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { sendDeviceDeletionConfirmation } from '../services/emailService';
+import { HttpError } from '../utils/errors';
 
 import documentsRouter from './documents';
 import manualsRouter from './manuals';
@@ -212,6 +231,9 @@ function buildTenantPrisma() {
         user: {
             findFirst: vi.fn().mockResolvedValue(null),
         },
+        activityLog: {
+            create: vi.fn().mockResolvedValue({}),
+        },
         $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked-parent' }]),
         $transaction: vi.fn()};
     db.$transaction.mockImplementation((operation: any) => (
@@ -226,6 +248,7 @@ let mockDb: ReturnType<typeof buildTenantPrisma>;
 
 beforeEach(() => {
     vi.clearAllMocks();
+    routeSecurityMocks.validationErrors = [];
     mockDb = buildTenantPrisma();
     (getTenantPrisma as any).mockReturnValue(mockDb);
     deviceAuthMocks.confirmDeviceSessionRemoval.mockResolvedValue(null);
@@ -1451,7 +1474,9 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
-                query: {}});
+                query: {},
+                body: undefined,
+            });
             const res = createMockRes();
 
             await handler(req, res);
@@ -1460,6 +1485,93 @@ describe('Devices Routes', () => {
             expect(res.body.message).toContain('Confirmation email sent');
             expect(mockDb.deviceSession.updateMany).toHaveBeenCalled();
             expect(sendDeviceDeletionConfirmation).toHaveBeenCalled();
+            expect(mockDb.activityLog.create).toHaveBeenCalledTimes(2);
+            expect(mockDb.activityLog.create).toHaveBeenNthCalledWith(1, {
+                data: expect.objectContaining({
+                    eventCode: 'DEVICE_REMOVAL_CONFIRMATION_REQUESTED',
+                    outcome: 'REQUESTED',
+                    metadata: expect.objectContaining({
+                        actorUserId: 'user-1',
+                        targetUserId: 'user-1',
+                        deviceSessionId: 'ds-1',
+                    }),
+                }),
+            });
+            expect(mockDb.activityLog.create).toHaveBeenNthCalledWith(2, {
+                data: expect.objectContaining({
+                    eventCode: 'DEVICE_REMOVAL_CONFIRMATION_DELIVERY_ACCEPTED',
+                    outcome: 'SUCCESS',
+                }),
+            });
+            expect(mockDb.deviceSession.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+                mockDb.activityLog.create.mock.invocationCallOrder[0],
+            );
+            expect(mockDb.activityLog.create.mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(sendDeviceDeletionConfirmation).mock.invocationCallOrder[0],
+            );
+            const confirmationToken = vi.mocked(sendDeviceDeletionConfirmation).mock.calls[0][2];
+            expect(confirmationToken).toMatch(/^[a-f0-9]{64}$/);
+            expect(JSON.stringify(mockDb.activityLog.create.mock.calls)).not.toContain(confirmationToken);
+            expect(JSON.stringify(res.body)).not.toContain(confirmationToken);
+        });
+
+        it.each([
+            ['provider false', false],
+            ['provider rejection', new Error('provider-secret-detail')],
+        ])('returns a truthful 503 and writes a secret-free failed outcome on %s', async (_name, outcome) => {
+            mockDb.deviceSession.findFirst.mockResolvedValue({
+                id: 'ds-1', browser: 'Chrome', os: 'Windows', deviceType: 'desktop',
+            });
+            mockDb.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockDb.user.findFirst.mockResolvedValue({ email: 'test@example.com', name: 'Test User' });
+            if (outcome instanceof Error) {
+                vi.mocked(sendDeviceDeletionConfirmation).mockRejectedValueOnce(outcome);
+            } else {
+                vi.mocked(sendDeviceDeletionConfirmation).mockResolvedValueOnce(outcome);
+            }
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'ds-1' },
+                body: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'DEVICE_REMOVAL_CONFIRMATION_DELIVERY_FAILED',
+                    message: 'Device removal confirmation could not be delivered',
+                },
+            });
+            expect(mockDb.activityLog.create).toHaveBeenLastCalledWith({
+                data: expect.objectContaining({
+                    eventCode: 'DEVICE_REMOVAL_CONFIRMATION_DELIVERY_FAILED',
+                    outcome: 'FAILED',
+                }),
+            });
+            const confirmationToken = vi.mocked(sendDeviceDeletionConfirmation).mock.calls[0][2];
+            expect(JSON.stringify(mockDb.activityLog.create.mock.calls)).not.toContain(confirmationToken);
+            expect(JSON.stringify(res.body)).not.toContain(confirmationToken);
+            expect(JSON.stringify(res.body)).not.toContain('provider-secret-detail');
+        });
+
+        it.each([
+            ['invalid UUID', { path: 'id', msg: 'Invalid value' }, { id: 'not-a-uuid' }, {}],
+            ['null body', { path: '', msg: 'Invalid value' }, { id: '11111111-1111-4111-8111-111111111111' }, null],
+            ['unknown body field', { path: '', msg: 'unsupported' }, { id: '11111111-1111-4111-8111-111111111111' }, { role: 'ADMIN' }],
+        ])('fails closed on %s before storing a confirmation token', async (_name, validationError, params, bodyValue) => {
+            routeSecurityMocks.validationErrors = [validationError];
+            const req = createMockReq({ user: createMockUser(), params, body: bodyValue });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('VALIDATION_ERROR');
+            expect(mockDb.$transaction).not.toHaveBeenCalled();
+            expect(sendDeviceDeletionConfirmation).not.toHaveBeenCalled();
         });
 
         it('returns 404 when device session not found', async () => {
@@ -1474,7 +1586,10 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Device session not found');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_SESSION_NOT_FOUND',
+                message: 'Device session not found',
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1483,13 +1598,18 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
-                query: {}});
+                query: {},
+                body: undefined,
+            });
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to request device removal');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_REMOVAL_REQUEST_FAILED',
+                message: 'Failed to request device removal',
+            });
         });
     });
 
@@ -1504,8 +1624,9 @@ describe('Devices Routes', () => {
                 companyId: 'company-1',
             });
 
+            const token = 'a'.repeat(64);
             const req = createMockReq({
-                body: { token: 'valid-token' },
+                body: { token },
                 params: {},
                 query: {}});
             const res = createMockRes();
@@ -1514,7 +1635,10 @@ describe('Devices Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('removed and logged out');
-            expect(deviceAuthMocks.confirmDeviceSessionRemoval).toHaveBeenCalledWith('valid-token');
+            expect(deviceAuthMocks.confirmDeviceSessionRemoval).toHaveBeenCalledWith(token, {
+                ipAddress: '127.0.0.1',
+                requestId: undefined,
+            });
             expect(routeSecurityMocks.invalidateUserCache).toHaveBeenCalledWith('user-1');
             expect(routeSecurityMocks.disconnectPersonnelSockets).toHaveBeenCalledWith(
                 'company-1',
@@ -1524,6 +1648,7 @@ describe('Devices Routes', () => {
         });
 
         it('returns 400 when token is missing', async () => {
+            routeSecurityMocks.validationErrors = [{ path: 'token', msg: 'Invalid value' }];
             const req = createMockReq({
                 body: {},
                 params: {},
@@ -1533,7 +1658,10 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Token is required');
+            expect(res.body).toEqual({
+                error: { code: 'VALIDATION_ERROR', message: 'Request validation failed' },
+            });
+            expect(deviceAuthMocks.confirmDeviceSessionRemoval).not.toHaveBeenCalled();
         });
 
         it('returns 400 for invalid or expired token', async () => {
@@ -1548,7 +1676,54 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid or expired confirmation token');
+            expect(res.body.error).toEqual({
+                code: 'INVALID_CONFIRMATION_TOKEN',
+                message: 'Invalid or expired confirmation token',
+            });
+        });
+
+        it.each([
+            ['invalid token shape', { token: 'not-64-hex' }],
+            ['unknown body field', { token: 'a'.repeat(64), role: 'ADMIN' }],
+        ])('fails closed on %s before confirmation removal', async (_name, bodyValue) => {
+            routeSecurityMocks.validationErrors = [{ path: 'token', msg: 'Invalid value' }];
+            const res = createMockRes();
+
+            await handler(createMockReq({ body: bodyValue }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('VALIDATION_ERROR');
+            expect(deviceAuthMocks.confirmDeviceSessionRemoval).not.toHaveBeenCalled();
+        });
+
+        it('preserves trusted barrier errors and rejects duck-typed lookalikes', async () => {
+            const token = 'a'.repeat(64);
+            deviceAuthMocks.confirmDeviceSessionRemoval.mockRejectedValueOnce(new HttpError(
+                503,
+                'AUTHORIZATION_MUTATION_OUTCOME_UNRESOLVED',
+                'The access change outcome is uncertain and authorization remains blocked',
+            ));
+            const trustedRes = createMockRes();
+
+            await handler(createMockReq({ body: { token } }), trustedRes);
+
+            expect(trustedRes.statusCode).toBe(503);
+            expect(trustedRes.body.error.code).toBe('AUTHORIZATION_MUTATION_OUTCOME_UNRESOLVED');
+
+            deviceAuthMocks.confirmDeviceSessionRemoval.mockRejectedValueOnce(Object.assign(
+                new Error('secret-provider-detail'),
+                { statusCode: 503, code: 'SECRET_INTERNAL_CODE' },
+            ));
+            const untrustedRes = createMockRes();
+
+            await handler(createMockReq({ body: { token } }), untrustedRes);
+
+            expect(untrustedRes.statusCode).toBe(500);
+            expect(untrustedRes.body.error).toEqual({
+                code: 'DEVICE_REMOVAL_CONFIRMATION_FAILED',
+                message: 'Failed to remove device',
+            });
+            expect(JSON.stringify(untrustedRes.body)).not.toContain('secret');
         });
     });
 
@@ -1571,6 +1746,11 @@ describe('Devices Routes', () => {
             expect(res.body.message).toBe('Device removed successfully.');
             expect(deviceAuthMocks.removeDeviceSession).toHaveBeenCalledWith(
                 'company-1', 'user-1', 'ds-1',
+                {
+                    actorUserId: 'user-1',
+                    ipAddress: '127.0.0.1',
+                    requestId: undefined,
+                },
             );
             expect(routeSecurityMocks.invalidateUserCache).toHaveBeenCalledWith('user-1');
             expect(routeSecurityMocks.disconnectPersonnelSockets).toHaveBeenCalledWith(
@@ -1592,7 +1772,10 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Device session not found');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_SESSION_NOT_FOUND',
+                message: 'Device session not found',
+            });
         });
 
         it('returns 500 on force-remove error', async () => {
@@ -1607,7 +1790,60 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to remove device');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_REMOVAL_FAILED',
+                message: 'Failed to remove device',
+            });
+        });
+
+        it.each([
+            ['invalid UUID', { path: 'id', msg: 'Invalid value' }, { id: 'not-a-uuid' }, {}],
+            ['null body', { path: '', msg: 'Invalid value' }, { id: '11111111-1111-4111-8111-111111111111' }, null],
+            ['unknown body field', { path: '', msg: 'unsupported' }, { id: '11111111-1111-4111-8111-111111111111' }, { targetUserId: 'other' }],
+        ])('fails closed on %s before force removal', async (_name, validationError, params, bodyValue) => {
+            routeSecurityMocks.validationErrors = [validationError];
+            const req = createMockReq({ user: createMockUser(), params, body: bodyValue });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('VALIDATION_ERROR');
+            expect(deviceAuthMocks.removeDeviceSession).not.toHaveBeenCalled();
+        });
+
+        it('preserves trusted barrier errors and rejects duck-typed lookalikes', async () => {
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: '11111111-1111-4111-8111-111111111111' },
+                body: {},
+            });
+            deviceAuthMocks.removeDeviceSession.mockRejectedValueOnce(new HttpError(
+                503,
+                'AUTHORIZATION_BARRIER_RECONCILIATION_FAILED',
+                'The access change outcome was read but authorization remains blocked',
+            ));
+            const trustedRes = createMockRes();
+
+            await handler(req, trustedRes);
+
+            expect(trustedRes.statusCode).toBe(503);
+            expect(trustedRes.body.error.code).toBe('AUTHORIZATION_BARRIER_RECONCILIATION_FAILED');
+
+            deviceAuthMocks.removeDeviceSession.mockRejectedValueOnce(Object.assign(
+                new Error('secret-provider-detail'),
+                { statusCode: 503, code: 'SECRET_INTERNAL_CODE' },
+            ));
+            const untrustedRes = createMockRes();
+
+            await handler(req, untrustedRes);
+
+            expect(untrustedRes.statusCode).toBe(500);
+            expect(untrustedRes.body.error).toEqual({
+                code: 'DEVICE_REMOVAL_FAILED',
+                message: 'Failed to remove device',
+            });
+            expect(JSON.stringify(untrustedRes.body)).not.toContain('secret');
         });
     });
 });

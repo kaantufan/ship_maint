@@ -243,6 +243,7 @@ import router from './auth';
 import { correlateAdminAuditSessionId } from '../services/adminAuditService';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
+import { HttpError } from '../utils/errors';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -1707,7 +1708,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toContain('Failed to logout');
+            expect(res.body.error).toEqual({
+                code: 'LOGOUT_ALL_FAILED',
+                message: 'Failed to logout from all devices',
+            });
         });
     });
 
@@ -2297,7 +2301,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to change password');
+            expect(res.body.error).toEqual({
+                code: 'CHANGE_PASSWORD_FAILED',
+                message: 'Failed to change password',
+            });
         });
     });
 
@@ -2458,7 +2465,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Email verification failed');
+            expect(res.body.error).toEqual({
+                code: 'EMAIL_VERIFICATION_FAILED',
+                message: 'Email verification failed',
+            });
         });
 
         it('rejects when the exact verification token changes after discovery', async () => {
@@ -2641,7 +2651,9 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.success).toBe(false);
+            expect(res.body).toEqual({
+                error: { code: 'SET_PASSWORD_FAILED', message: 'Failed to set password' },
+            });
         });
     });
 
@@ -3071,7 +3083,9 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.success).toBe(false);
+            expect(res.body).toEqual({
+                error: { code: 'RESET_PASSWORD_FAILED', message: 'Failed to reset password' },
+            });
         });
 
         it('should handle internal error in reset-password', async () => {
@@ -3085,7 +3099,147 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to reset password');
+            expect(res.body.error).toEqual({
+                code: 'RESET_PASSWORD_FAILED',
+                message: 'Failed to reset password',
+            });
+        });
+    });
+
+    describe('authorization mutation failure envelopes', () => {
+        const routeCases = [
+            {
+                name: 'logout-all',
+                path: '/logout-all',
+                arrange: () => undefined,
+                request: () => createMockReq({
+                    method: 'POST',
+                    user: createMockUser(),
+                }),
+                fallback: {
+                    code: 'LOGOUT_ALL_FAILED',
+                    message: 'Failed to logout from all devices',
+                },
+            },
+            {
+                name: 'change-password',
+                path: '/change-password',
+                arrange: () => {
+                    mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+                    mockBcrypt.compare.mockResolvedValue(true);
+                },
+                request: () => createMockReq({
+                    method: 'POST',
+                    body: { currentPassword: 'OldPassword1', newPassword: 'NewPassword1' },
+                    user: createMockUser(),
+                }),
+                fallback: {
+                    code: 'CHANGE_PASSWORD_FAILED',
+                    message: 'Failed to change password',
+                },
+            },
+            {
+                name: 'verify-email',
+                path: '/verify-email',
+                arrange: () => {
+                    mockPrisma.user.findFirst.mockResolvedValue({ id: 'user-1', companyId: 'company-1' });
+                },
+                request: () => createMockReq({
+                    method: 'POST',
+                    body: { token: 'verification-token-long-enough' },
+                }),
+                fallback: {
+                    code: 'EMAIL_VERIFICATION_FAILED',
+                    message: 'Email verification failed',
+                },
+            },
+            {
+                name: 'set-password',
+                path: '/set-password',
+                arrange: () => {
+                    const user = buildMockDbUser({
+                        status: 'PENDING',
+                        passwordHash: '',
+                        emailVerified: true,
+                    });
+                    mockJwt.verify.mockReturnValue({
+                        userId: user.id,
+                        companyId: user.companyId,
+                        scope: 'set-password',
+                        authzVersion: buildUserAuthorizationVersion(user),
+                    });
+                    mockPrisma.user.findUnique.mockResolvedValue(user);
+                },
+                request: () => createMockReq({
+                    method: 'POST',
+                    body: { setupToken: 'setup-token-long-enough-value', password: 'NewPassword1' },
+                }),
+                fallback: {
+                    code: 'SET_PASSWORD_FAILED',
+                    message: 'Failed to set password',
+                },
+            },
+            {
+                name: 'reset-password',
+                path: '/reset-password',
+                arrange: () => {
+                    mockPrisma.user.findFirst.mockResolvedValue({
+                        id: 'user-1',
+                        companyId: 'company-1',
+                        isActive: true,
+                        deletedAt: null,
+                        passwordResetToken: 'reset-token-long-enough-value',
+                        passwordResetExpires: new Date(Date.now() + 60_000),
+                    });
+                },
+                request: () => createMockReq({
+                    method: 'POST',
+                    body: {
+                        token: 'reset-token-long-enough-value',
+                        newPassword: 'NewPassword1',
+                    },
+                }),
+                fallback: {
+                    code: 'RESET_PASSWORD_FAILED',
+                    message: 'Failed to reset password',
+                },
+            },
+        ];
+
+        it.each(routeCases)('preserves a trusted barrier 503 for $name', async ({ path, arrange, request }) => {
+            arrange();
+            mockRunAuthorizationMutation.mockRejectedValueOnce(new HttpError(
+                503,
+                'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+                'The access change committed but authorization remains blocked',
+            ));
+            const res = buildRes();
+
+            await getHandler('post', path)(request(), res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+                    message: 'The access change committed but authorization remains blocked',
+                },
+            });
+        });
+
+        it.each(routeCases)('does not trust a duck-typed error for $name', async ({ path, arrange, request, fallback }) => {
+            arrange();
+            mockRunAuthorizationMutation.mockRejectedValueOnce(Object.assign(
+                new Error('secret-provider-detail'),
+                { statusCode: 503, code: 'SECRET_INTERNAL_CODE' },
+            ));
+            const res = buildRes();
+
+            await getHandler('post', path)(request(), res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({ error: fallback });
+            expect(JSON.stringify(res.body)).not.toContain('secret');
+            expect(JSON.stringify(res.body)).not.toContain('SECRET_INTERNAL_CODE');
         });
     });
 
