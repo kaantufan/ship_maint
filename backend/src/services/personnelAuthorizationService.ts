@@ -272,6 +272,10 @@ export interface LockedPersonnelTarget extends Omit<PersonnelTarget, 'rank'> {
     passwordHash: string;
     invitedById: string | null;
     emailVerified: boolean;
+    emailVerificationToken: string | null;
+    emailVerificationExpires: Date | null;
+    emailVerificationInvitationId: string | null;
+    emailVerificationResendAvailableAt: Date | null;
     createdAt: Date;
     rankId: string | null;
     updatedAt: Date;
@@ -363,6 +367,10 @@ export async function lockAndReloadPersonnelTargets(
             passwordHash: true,
             invitedById: true,
             emailVerified: true,
+            emailVerificationToken: true,
+            emailVerificationExpires: true,
+            emailVerificationInvitationId: true,
+            emailVerificationResendAvailableAt: true,
             createdAt: true,
             role: true,
             status: true,

@@ -75,6 +75,42 @@ describe('email transport submission contract', () => {
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('attacker@example.test');
     });
 
+    it('derives deterministic Message-ID only from an opaque correlation and sender policy domain', async () => {
+        mocks.transportSendMail.mockResolvedValue({ accepted: ['recipient@example.test'], rejected: [] });
+        const { sendMail } = await import('./email');
+
+        await sendMail({
+            to: 'recipient@example.test',
+            subject: 'Subject',
+            html: 'Body',
+            correlationId: 'outbox_01-safe',
+        });
+
+        expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
+            messageId: '<outbox_01-safe@example.test>',
+        }));
+    });
+
+    it('rejects correlation header injection before transport submission', async () => {
+        const { sendMail } = await import('./email');
+        await expect(sendMail({
+            to: 'recipient@example.test',
+            subject: 'Subject',
+            html: 'Body',
+            correlationId: 'safe@example.test>\r\nBcc: victim@example.test',
+        })).rejects.toMatchObject({
+            name: 'EmailSubmissionError',
+            code: 'EMAIL_SUBMISSION_REJECTED',
+            retryable: false,
+        });
+        expect(mocks.transportSendMail).not.toHaveBeenCalled();
+        expect(JSON.stringify([
+            ...mocks.logger.info.mock.calls,
+            ...mocks.logger.warn.mock.calls,
+            ...mocks.logger.error.mock.calls,
+        ])).not.toContain('victim@example.test');
+    });
+
     it('returns partially accepted without retrying accepted recipients', async () => {
         mocks.transportSendMail.mockResolvedValue({
             accepted: ['accepted@example.test'],

@@ -1723,7 +1723,7 @@ describe('POST /:id/reset-password - reset password', () => {
 });
 
 describe('personnel security mutation routes', () => {
-    it('PATCH /:id/approve uses activation flow without generating credentials', async () => {
+    it('PATCH /:id/approve stays retired even if its terminal handler is invoked directly', async () => {
         const handler = getRouteHandler(router, 'patch', '/:id/approve');
         const { sendVerificationEmail, sendPasswordEmail } = await import('../services/emailService');
         const pending = buildPersonnel({
@@ -1740,12 +1740,12 @@ describe('personnel security mutation routes', () => {
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(200);
-        expect(res.body.data).toBeUndefined();
-        expect(mockPrisma.user.updateMany.mock.calls[0][0].data).not.toHaveProperty('passwordHash');
-        expect(sendVerificationEmail).toHaveBeenCalledWith('user@test.com', expect.any(String), 'User');
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect(sendVerificationEmail).not.toHaveBeenCalled();
         expect(sendPasswordEmail).not.toHaveBeenCalled();
-        expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
+        expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
     });
 
     it('PATCH /:id/approve rejects a status change observed after the row lock', async () => {
@@ -1768,14 +1768,14 @@ describe('personnel security mutation routes', () => {
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(409);
-        expect(res.body.error.code).toBe('PERSONNEL_STATE_CHANGED');
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
         expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
         expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
         expect(sendVerificationEmail).not.toHaveBeenCalled();
     });
 
-    it('POST /bulk-approve sends activation links without returning passwords', async () => {
+    it('POST /bulk-approve remains retired before any mutation', async () => {
         const handler = getRouteHandler(router, 'post', '/bulk-approve');
         const pending = buildPersonnel({
             id: 'p1',
@@ -1793,13 +1793,13 @@ describe('personnel security mutation routes', () => {
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(200);
-        expect(res.body.data).toEqual([{ id: 'p1', name: 'User' }]);
-        expect(JSON.stringify(res.body)).not.toContain('password');
-        expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
     });
 
-    it('POST /:id/resend-confirmation is centrally authorized and audited', async () => {
+    it('POST /:id/resend-confirmation remains retired before any producer', async () => {
         const handler = getRouteHandler(router, 'post', '/:id/resend-confirmation');
         const pending = buildPersonnel({ id: 'p1', status: 'PENDING' });
         mockPrisma.user.findFirst.mockResolvedValue(pending);
@@ -1810,8 +1810,10 @@ describe('personnel security mutation routes', () => {
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(200);
-        expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
     });
 
     it('PATCH /:id/inline audits an operational name update', async () => {
@@ -1834,7 +1836,7 @@ describe('personnel security mutation routes', () => {
         expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
     });
 
-    it('PATCH /:id/inline atomically invalidates credentials when email changes', async () => {
+    it('PATCH /:id/inline rejects moved email lifecycle changes before mutation', async () => {
         const handler = getRouteHandler(router, 'patch', '/:id/inline');
         const { sendVerificationEmail } = await import('../services/emailService');
         const target = buildPersonnel({
@@ -1859,30 +1861,13 @@ describe('personnel security mutation routes', () => {
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(200);
-        expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
-            where: expect.objectContaining({ id: 'p1', updatedAt: expect.any(Date) }),
-            data: expect.objectContaining({
-                email: 'new@test.com',
-                emailVerified: false,
-                emailVerificationToken: expect.any(String),
-                emailVerificationExpires: expect.any(Date),
-                passwordResetToken: null,
-                passwordResetExpires: null,
-            }),
-        });
-        expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalled();
-        expect(disconnectPersonnelSockets).toHaveBeenCalledWith(
-            expect.any(String),
-            ['p1'],
-            'email-verification-required',
-        );
-        expect(sendVerificationEmail).toHaveBeenCalledWith(
-            'new@test.com',
-            expect.any(String),
-            'User',
-        );
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+        expect((mockPrisma as any).deviceSession.updateMany).not.toHaveBeenCalled();
+        expect(disconnectPersonnelSockets).not.toHaveBeenCalled();
+        expect(sendVerificationEmail).not.toHaveBeenCalled();
     });
 
     it('POST /bulk-delete preserves the last active tenant ADMIN', async () => {

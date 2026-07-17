@@ -22,10 +22,16 @@ import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
-import { sendPasswordResetEmail, sendVerificationEmail } from './emailService';
+import { sendPasswordResetEmail } from './emailService';
 import logger from '../config/logger';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
+import {
+    getInvitationSummary,
+    InvitationSummary,
+    queueInvitationIntent,
+    TENANT_ACCESS_INVITATION_EVENT,
+} from './tenantAccessInvitationDelivery';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
 export const TENANT_ASSIGNABLE_ROLES = [
@@ -65,6 +71,7 @@ export interface TenantAccessUser {
     allowedActions: TenantAccessAction[];
     assignableRoles: TenantAssignableRole[];
     denialReasons: Partial<Record<TenantAccessAction, string>>;
+    invitation: InvitationSummary | null;
 }
 
 export interface TenantAccessActor {
@@ -98,6 +105,7 @@ export interface TenantAccessDb {
     refreshToken: any;
     deviceSession: any;
     activityLog: any;
+    notificationOutbox: any;
     $transaction: any;
     $queryRaw: any;
 }
@@ -217,6 +225,20 @@ const USER_ACCESS_SELECT = {
         orderBy: { lastActiveAt: 'desc' },
         take: 1,
         select: { lastActiveAt: true },
+    },
+    emailVerificationResendAvailableAt: true,
+    notificationOutbox: {
+        where: { eventType: TENANT_ACCESS_INVITATION_EVENT },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: {
+            status: true,
+            deliveryStatus: true,
+            invitationExpiresAt: true,
+            lastAttemptAt: true,
+            submittedAt: true,
+            availableAt: true,
+        },
     },
 } as const;
 
@@ -364,6 +386,10 @@ function toTenantAccessUser(
         twoFactorEnabled: user.twoFactorEnabled,
         lastActiveAt: toLastActiveAt(user),
         version: user.updatedAt instanceof Date ? user.updatedAt.toISOString() : String(user.updatedAt),
+        invitation: getInvitationSummary(
+            user,
+            Array.isArray(user.notificationOutbox) ? user.notificationOutbox[0] ?? null : null,
+        ),
         ...capabilities,
     };
 }
@@ -617,14 +643,6 @@ export async function changeTenantAccessState(
 ): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
-    const approvalToken = input.action === 'APPROVE'
-        ? crypto.randomBytes(32).toString('hex')
-        : null;
-    const approvalExpires = approvalToken
-        ? new Date(Date.now() + 24 * 60 * 60 * 1000)
-        : null;
-    let approvalEmail = '';
-    let approvalName = '';
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
@@ -648,12 +666,8 @@ export async function changeTenantAccessState(
 
         await ensureActiveAdminRemains(tx, currentActor.companyId, [target.id], changes as any);
         const updateData = { ...changes };
-        if (input.action === 'APPROVE' && approvalToken && approvalExpires) {
-            approvalEmail = target.email;
-            approvalName = target.name;
+        if (input.action === 'APPROVE') {
             updateData.emailVerified = false;
-            updateData.emailVerificationToken = approvalToken;
-            updateData.emailVerificationExpires = approvalExpires;
             updateData.passwordResetToken = null;
             updateData.passwordResetExpires = null;
         }
@@ -662,8 +676,40 @@ export async function changeTenantAccessState(
             updateData.passwordResetExpires = null;
             updateData.emailVerificationToken = null;
             updateData.emailVerificationExpires = null;
+            updateData.emailVerificationInvitationId = null;
+            updateData.emailVerificationResendAvailableAt = null;
         }
-        await updateUserCas(tx, target, updateData);
+        const shouldQueueInvitation = input.action === 'APPROVE'
+            || (input.action === 'RESTORE' && target.status === UserStatus.PENDING && !target.emailVerified);
+        if (shouldQueueInvitation) {
+            await queueInvitationIntent(tx, {
+                companyId: currentActor.companyId,
+                user: target,
+                mutation: updateData,
+                enforceCooldown: false,
+                reason: input.action === 'APPROVE' ? 'APPROVE' : 'RESTORE',
+            });
+        } else {
+            await updateUserCas(tx, target, updateData);
+        }
+        if (updateData.isActive === false && target.emailVerificationInvitationId) {
+            await tx.notificationOutbox.updateMany({
+                where: {
+                    companyId: currentActor.companyId,
+                    recipientId: target.id,
+                    eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    invitationId: target.emailVerificationInvitationId,
+                    status: 'PENDING',
+                },
+                data: {
+                    status: 'DEAD_LETTER',
+                    deliveryStatus: 'EXPIRED',
+                    deliveryStatusAt: new Date(),
+                    processedAt: new Date(),
+                    lastError: 'INVITATION_LIFECYCLE_INVALIDATED',
+                },
+            });
+        }
         await revokePersonnelSessions(tx, [target.id]);
         const action = input.action === 'DEACTIVATE' ? LogAction.DELETE
             : input.action === 'APPROVE' ? LogAction.APPROVE
@@ -679,15 +725,6 @@ export async function changeTenantAccessState(
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
-    if (approvalToken && approvalEmail) {
-        sendVerificationEmail(approvalEmail, approvalToken, approvalName).catch((error) => {
-            logger.error('Tenant access activation email submission failed', {
-                userId: targetId,
-                companyId: actor.companyId,
-                ...safeEmailErrorMetadata(error),
-            });
-        });
-    }
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -823,10 +860,6 @@ export async function resendTenantAccessConfirmation(
 ): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    let targetEmail = '';
-    let targetName = '';
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         if (target.deletedAt !== null || target.status !== UserStatus.PENDING) {
@@ -835,30 +868,24 @@ export async function resendTenantAccessConfirmation(
                 'INVALID_PERSONNEL_STATUS',
             );
         }
-        targetEmail = target.email;
-        targetName = target.name;
-        await updateUserCas(tx, target, {
-            emailVerificationToken: token,
-            emailVerificationExpires: expiresAt,
+        const invitation = await queueInvitationIntent(tx, {
+            companyId: currentActor.companyId,
+            user: target,
+            mutation: {},
+            enforceCooldown: true,
+            reason: 'RESEND',
         });
         await writePersonnelAudit(
             tx,
             currentActor,
             LogAction.UPDATE,
             target.id,
-            'Tenant confirmation email submission initiated',
-            { expiresAt },
+            'Tenant confirmation invitation queued',
+            { invitationId: invitation.invitationId, expiresAt: invitation.expiresAt },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'verification-restarted');
-    sendVerificationEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Tenant confirmation email submission failed', {
-            userId: targetId,
-            companyId: actor.companyId,
-            ...safeEmailErrorMetadata(error),
-        });
-    });
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -890,8 +917,6 @@ export async function createTenantAccess(
     }
 
     const username = await generateUsername(input.name.trim(), actor.companyId, db as any);
-    const verificationToken = crypto.randomBytes(32).toString('hex');
-    const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     let targetId = '';
 
     await db.$transaction(async (tx: any) => {
@@ -932,14 +957,19 @@ export async function createTenantAccess(
                 status: UserStatus.PENDING,
                 isActive: true,
                 emailVerified: false,
-                emailVerificationToken: verificationToken,
-                emailVerificationExpires: verificationExpires,
                 rankId: input.operationalRankId ?? null,
                 invitedById: currentActor.id,
                 companyId: currentActor.companyId,
             },
         });
         targetId = created.id;
+        await queueInvitationIntent(tx, {
+            companyId: currentActor.companyId,
+            user: created,
+            mutation: {},
+            enforceCooldown: false,
+            reason: 'CREATE',
+        });
         if (facilityIds.length > 0) {
             await tx.facilityAssignment.createMany({
                 data: facilityIds.map((facilityId) => ({
@@ -968,13 +998,6 @@ export async function createTenantAccess(
         );
     });
 
-    sendVerificationEmail(email, verificationToken, input.name.trim()).catch((error) => {
-        logger.error('Tenant access verification email submission failed', {
-            userId: targetId,
-            companyId: actor.companyId,
-            ...safeEmailErrorMetadata(error),
-        });
-    });
     return getTenantAccessUser(db, actor, targetId);
 }
 

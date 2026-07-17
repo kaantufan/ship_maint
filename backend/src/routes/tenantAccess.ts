@@ -127,7 +127,7 @@ router.post('/', async (req: Request, res: Response) => {
             facilityIds: body.facilityIds as string[] | undefined,
             partIds: body.partIds as string[] | undefined,
         });
-        res.status(201).json({ success: true, data });
+        res.status(201).json({ success: true, message: 'Invitation queued', data });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_CREATE_FAILED', 'Failed to create tenant access');
     }
@@ -170,7 +170,11 @@ router.patch('/:id/state', async (req: Request, res: Response) => {
             expectedVersion(body),
             input,
         );
-        res.json({ success: true, data });
+        res.json({
+            success: true,
+            ...(input.action === 'APPROVE' || input.action === 'RESTORE' ? { message: 'Invitation queued' } : {}),
+            data,
+        });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_STATE_UPDATE_FAILED', 'Failed to update tenant access state');
     }
@@ -189,7 +193,7 @@ router.patch('/:id/facilities', async (req: Request, res: Response) => {
             expectedVersion(body),
             body.facilityIds,
         );
-        res.json({ success: true, data });
+        res.json({ success: true, message: 'Invitation queued', data });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_FACILITIES_UPDATE_FAILED', 'Failed to update facility scope');
     }
@@ -240,9 +244,9 @@ router.post('/:id/resend-confirmation', async (req: Request, res: Response) => {
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const data = await resendTenantAccessConfirmation(db, actor, requiredTargetId(req), expectedVersion(body));
-        res.json({ success: true, data });
+        res.json({ success: true, message: 'Invitation queued', data });
     } catch (error) {
-        routeError(res, error, 'TENANT_ACCESS_CONFIRMATION_FAILED', 'Failed to resend confirmation email');
+        routeError(res, error, 'TENANT_ACCESS_CONFIRMATION_FAILED', 'Failed to queue confirmation invitation');
     }
 });
 

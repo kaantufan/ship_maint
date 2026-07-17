@@ -6,7 +6,7 @@ import { authenticate, canManagePersonnelMiddleware, checkUserLimit } from '../m
 import { LogAction, UserRole, UserStatus } from '@prisma/client';
 import { generateUsername } from '../utils/usernameGenerator';
 import { validateEmailComplete } from '../utils/emailValidation';
-import { sendPasswordResetEmail, sendVerificationEmail } from '../services/emailService';
+import { sendPasswordResetEmail } from '../services/emailService';
 import { canManageTargetUser } from '../utils/permissionCascade';
 import { invalidateUserCache } from '../middleware/auth';
 import logger from '../config/logger';
@@ -555,14 +555,6 @@ router.post('/',
                 );
             }
 
-            sendVerificationEmail(email, verificationToken, name).catch((error) => {
-                logger.error('Personnel verification email submission failed', {
-                    userId: user.id,
-                    companyId: actor.companyId,
-                    ...safeEmailErrorMetadata(error),
-                });
-            });
-
             res.status(201).json({
                 success: true,
                 data: {
@@ -574,7 +566,7 @@ router.post('/',
                     rankId: user.rankId,
                     status: UserStatus.PENDING,
                     emailVerified: false,
-                    message: 'Verification email submission initiated. The user must choose their own password.',
+                    message: 'This endpoint is retired; use tenant access management.',
                 },
             });
         } catch (error) {
@@ -820,6 +812,9 @@ router.put('/:id',
 // Approval initiates the existing verified-email + user-chosen-password flow.
 // The endpoint never generates, stores or returns a plaintext password.
 router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
+    rejectMovedTenantAccessEndpoint(req, res, () => undefined);
+    return;
+    /* c8 ignore start -- retired tenant-access handler */
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -833,7 +828,7 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectM
             return;
         }
 
-        if (existingUser.status !== UserStatus.PENDING) {
+        if (existingUser!.status !== UserStatus.PENDING) {
             res.status(409).json(buildErrorResponse(
                 'INVALID_PERSONNEL_STATUS',
                 'Only pending personnel can start activation',
@@ -856,7 +851,7 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectM
             } = await lockAndReloadPersonnelMutationContext(
                 tx,
                 actor,
-                [existingUser.id],
+                [existingUser!.id],
             );
             if (currentUser.status !== UserStatus.PENDING || currentUser.deletedAt !== null) {
                 throw new ConflictError(
@@ -891,21 +886,14 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectM
 
         invalidateUserCache(activationTarget.id);
         disconnectPersonnelSockets(actor.companyId, [activationTarget.id], 'activation-restarted');
-        sendVerificationEmail(activationTarget.email, verificationToken, activationTarget.name).catch((error) => {
-            logger.error('Personnel activation email submission failed', {
-                userId: activationTarget.id,
-                companyId: actor.companyId,
-                ...safeEmailErrorMetadata(error),
-            });
-        });
-
         res.json({
             success: true,
-            message: 'Activation email submission initiated. The user must verify their email and choose a password.',
+            message: 'This endpoint is retired; use tenant access management.',
         });
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_APPROVAL_FAILED', 'Failed to initiate personnel activation');
     }
+    /* c8 ignore stop */
 });
 
 // Bulk approve pending personnel
@@ -914,6 +902,9 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware, rejectM
         .custom((ids: string[]) => new Set(ids).size === ids.length),
     body('ids.*').isUUID(),
     async (req: Request, res: Response) => {
+        rejectMovedTenantAccessEndpoint(req, res, () => undefined);
+        return;
+        /* c8 ignore start -- retired tenant-access handler */
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -1012,28 +1003,15 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware, rejectM
                 invitations.map((invitation) => invitation.user.id),
                 'activation-restarted',
             );
-            for (const invitation of invitations) {
-                sendVerificationEmail(
-                    invitation.user.email,
-                    invitation.token,
-                    invitation.user.name,
-                ).catch((error) => {
-                    logger.error('Bulk personnel activation email submission failed', {
-                        userId: invitation.user.id,
-                        companyId: actor.companyId,
-                        ...safeEmailErrorMetadata(error),
-                    });
-                });
-            }
-
             res.json({
                 success: true,
-                message: `${invitations.length} activation email submissions initiated`,
+                message: 'This endpoint is retired; use tenant access management.',
                 data: invitations.map(({ user }) => ({ id: user.id, name: user.name })),
             });
         } catch (error) {
             personnelError(res, error, 'PERSONNEL_BULK_APPROVAL_FAILED', 'Failed to initiate personnel activation');
         }
+        /* c8 ignore stop */
     }
 );
 
@@ -1199,6 +1177,9 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, r
 
 // Resend confirmation email
 router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
+    rejectMovedTenantAccessEndpoint(req, res, () => undefined);
+    return;
+    /* c8 ignore start -- retired tenant-access handler */
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -1212,7 +1193,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
             return;
         }
 
-        if (user.status !== UserStatus.PENDING) {
+        if (user!.status !== UserStatus.PENDING) {
             res.status(409).json(buildErrorResponse(
                 'INVALID_PERSONNEL_STATUS',
                 'Confirmation can only be resent for pending personnel',
@@ -1235,7 +1216,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
             } = await lockAndReloadPersonnelMutationContext(
                 tx,
                 actor,
-                [user.id],
+                [user!.id],
             );
             if (currentUser.status !== UserStatus.PENDING || currentUser.deletedAt !== null) {
                 throw new ConflictError(
@@ -1256,7 +1237,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
                 currentActor,
                 LogAction.UPDATE,
                 currentUser.id,
-                'Personnel confirmation email submission initiated',
+                'Retired personnel confirmation handler invoked',
                 { expiresAt: verificationExpires },
             );
             return currentUser;
@@ -1268,21 +1249,14 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
             [confirmationTarget.id],
             'verification-restarted',
         );
-        sendVerificationEmail(confirmationTarget.email, verificationToken, confirmationTarget.name).catch((error) => {
-            logger.error('Personnel verification email submission failed', {
-                userId: confirmationTarget.id,
-                companyId: actor.companyId,
-                ...safeEmailErrorMetadata(error),
-            });
-        });
-
         res.json({
             success: true,
-            message: 'Verification email submission initiated'
+            message: 'This endpoint is retired; use tenant access management.'
         });
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_CONFIRMATION_FAILED', 'Failed to resend confirmation email');
     }
+    /* c8 ignore stop */
 });
 
 // Inline edit endpoint - quick field updates
@@ -1291,6 +1265,10 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware, rejectLe
     body('value').isString().trim(),
     async (req: Request, res: Response) => {
         try {
+            if (req.body?.field === 'email') {
+                rejectMovedTenantAccessEndpoint(req, res, () => undefined);
+                return;
+            }
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
                 res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
@@ -1397,17 +1375,6 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware, rejectLe
             invalidateUserCache(id);
             if (field === 'email' && emailVerificationToken) {
                 disconnectPersonnelSockets(actor.companyId, [id], 'email-verification-required');
-                sendVerificationEmail(
-                    value,
-                    emailVerificationToken,
-                    mutationResult.currentUser.name,
-                ).catch((error) => {
-                    logger.error('Personnel email-change verification submission failed', {
-                        userId: id,
-                        companyId: actor.companyId,
-                        ...safeEmailErrorMetadata(error),
-                    });
-                });
             }
             res.json({ success: true, data: mutationResult.persisted });
         } catch (error) {

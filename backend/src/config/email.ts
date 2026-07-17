@@ -51,6 +51,8 @@ export interface SendMailOptions {
     subject: string;
     html: string;
     text?: string;
+    /** Opaque internal correlation identity; sender policy owns Message-ID construction. */
+    correlationId?: string;
 }
 
 export interface EmailSubmissionOptions {
@@ -167,6 +169,9 @@ const transporter: nodemailer.Transporter = isDevMode
             user: process.env.SMTP_USER,
             pass: process.env.SMTP_PASS,
         },
+        connectionTimeout: 20_000,
+        greetingTimeout: 20_000,
+        socketTimeout: 45_000,
     });
 
 if (isDevMode) {
@@ -196,6 +201,23 @@ function recipientsOf(to: EmailRecipient): string[] {
 
 function recipientDomains(recipients: string[]): string[] {
     return [...new Set(recipients.map(safeEmailDomain).filter((domain): domain is string => Boolean(domain)))];
+}
+
+function messageIdForCorrelation(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined;
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(value)) {
+        throw new EmailSubmissionError({
+            code: 'EMAIL_SUBMISSION_REJECTED',
+            state: 'rejected',
+            retryable: false,
+            attemptCount: 0,
+        });
+    }
+    const senderDomain = safeEmailDomain(senderPolicy.from.address);
+    if (!senderDomain) {
+        throw new EmailConfigurationError('EMAIL_FROM_INVALID');
+    }
+    return `<${value}@${senderDomain}>`;
 }
 
 function normalizedProviderId(value: unknown): string | undefined {
@@ -322,6 +344,7 @@ export async function sendMail(
     submissionOptions: EmailSubmissionOptions = {},
 ): Promise<EmailSubmissionResult> {
     const recipients = recipientsOf(options.to);
+    const correlationMessageId = messageIdForCorrelation(options.correlationId);
     const domains = recipientDomains(recipients);
     const maxAttempts = boundedAttempts(submissionOptions.maxAttempts, DEFAULT_MAX_ATTEMPTS);
     const retryBaseDelayMs = boundedRetryDelayMs(
@@ -336,6 +359,7 @@ export async function sendMail(
                 subject: options.subject,
                 html: options.html,
                 ...(options.text !== undefined ? { text: options.text } : {}),
+                ...(correlationMessageId ? { messageId: correlationMessageId } : {}),
                 from: senderPolicy.from,
                 ...(senderPolicy.replyTo ? { replyTo: senderPolicy.replyTo } : {}),
                 envelope: {

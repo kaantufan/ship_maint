@@ -36,7 +36,7 @@ vi.mock('./emailService', () => ({
     sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
     sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
+vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import {
     assertExactTenantAdmin,
@@ -106,6 +106,11 @@ function dbWith(targetRow = target()) {
         refreshToken: { updateMany: vi.fn() },
         deviceSession: { updateMany: vi.fn() },
         activityLog: { create: vi.fn() },
+        notificationOutbox: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: vi.fn().mockImplementation(async ({ data }: any) => ({ id: data.id, ...data })),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
         $queryRaw: vi.fn().mockResolvedValue([]),
     };
     db.$transaction = vi.fn().mockImplementation((callback: (tx: any) => unknown) => callback(db));
@@ -573,6 +578,14 @@ describe('tenant access email and account lifecycle mutations', () => {
         }));
         expect(db.facilityAssignment.createMany).toHaveBeenCalled();
         expect(db.partAssignment.createMany).toHaveBeenCalled();
+        expect(db.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                eventType: 'TENANT_ACCESS_INVITATION',
+                recipientId: 'new-user',
+                payload: null,
+                deliveryStatus: 'QUEUED',
+            }),
+        }));
 
         const duplicate = dbWith();
         await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com' }))
@@ -592,6 +605,22 @@ describe('tenant access email and account lifecycle mutations', () => {
             .rejects.toMatchObject({ code: 'DUPLICATE_ASSIGNMENT' });
         await expect(createTenantAccess(db, actor, { name: 'Valid', email: 'valid@example.com', operationalRankId: 5 as any }))
             .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+    });
+
+    it('fails the account transaction when durable invitation intent cannot be persisted', async () => {
+        const db = dbWith();
+        const newUser = target({ id: 'new-user', status: UserStatus.PENDING });
+        db.user.findFirst.mockReset();
+        db.user.findFirst.mockResolvedValueOnce(null);
+        db.user.create.mockResolvedValue(newUser);
+        db.notificationOutbox.create.mockRejectedValue(new Error('outbox unavailable'));
+        lockForCreate();
+
+        await expect(createTenantAccess(db, actor, {
+            name: 'New Technician',
+            email: 'new@example.com',
+        })).rejects.toThrow('outbox unavailable');
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
     });
 
     it('returns the tenant-scoped Prisma client for request handlers', () => {

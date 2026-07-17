@@ -37,6 +37,10 @@ import {
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
+import {
+    confirmInvitationInTransaction,
+    verifyInvitationRoutingToken,
+} from '../services/tenantAccessInvitationDelivery';
 
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
@@ -948,15 +952,24 @@ router.post('/verify-email',
 
             const { token } = req.body;
 
-            const user = await prisma.user.findFirst({
-                where: {
-                    emailVerificationToken: token,
-                    emailVerificationExpires: { gt: new Date() },
-                    status: UserStatus.PENDING,
-                    emailVerified: false
-                },
-                select: { id: true, companyId: true },
-            });
+            const now = new Date();
+            const signedRouting = verifyInvitationRoutingToken(token, now);
+            // Legacy links issued before durable invitations contain an opaque
+            // raw token. Their only global read is this metadata-minimal tenant
+            // bootstrap. JWT-shaped invalid tokens never reach the fallback.
+            const user = signedRouting
+                ? { id: signedRouting.userId, companyId: signedRouting.companyId }
+                : token.split('.').length === 3
+                    ? null
+                    : await prisma.user.findFirst({
+                        where: {
+                            emailVerificationToken: token,
+                            emailVerificationExpires: { gt: now },
+                            status: UserStatus.PENDING,
+                            emailVerified: false,
+                        },
+                        select: { id: true, companyId: true },
+                    });
 
             if (!user) {
                 res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
@@ -978,9 +991,10 @@ router.post('/verify-email',
                         ...USER_AUTHORIZATION_STATE_SELECT,
                         emailVerificationToken: true,
                         emailVerificationExpires: true,
+                        emailVerificationInvitationId: true,
+                        emailVerificationResendAvailableAt: true,
                     },
                 });
-                const now = new Date();
                 if (
                     !current
                     || current.companyId !== user.companyId
@@ -991,24 +1005,10 @@ router.post('/verify-email',
                     || current.emailVerificationToken !== token
                     || !current.emailVerificationExpires
                     || current.emailVerificationExpires <= now
+                    || (signedRouting && current.emailVerificationInvitationId !== signedRouting.invitationId)
                 ) return null;
 
-                const consumed = await tx.user.updateMany({
-                    where: {
-                        id: current.id,
-                        emailVerificationToken: token,
-                        emailVerificationExpires: current.emailVerificationExpires,
-                        status: UserStatus.PENDING,
-                        emailVerified: false,
-                        updatedAt: current.updatedAt,
-                    },
-                    data: {
-                        emailVerified: true,
-                        emailVerificationToken: null,
-                        emailVerificationExpires: null,
-                    },
-                });
-                if (consumed.count !== 1) return null;
+                if (!(await confirmInvitationInTransaction(tx, current as any, token, now))) return null;
 
                 return tx.user.findFirst({
                     where: { id: current.id, _includeDeleted: true },

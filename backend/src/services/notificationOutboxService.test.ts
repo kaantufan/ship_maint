@@ -19,6 +19,7 @@ import {
   claimNotificationOutboxRows,
   drainNotificationOutbox,
   replayNotificationOutbox,
+  reconcileExpiredInvitationDeliveries,
   renewNotificationOutboxLease,
   NOTIFICATION_OUTBOX_MAX_ATTEMPTS,
 } from './notificationOutboxService';
@@ -38,6 +39,7 @@ function row(overrides: Record<string, unknown> = {}) {
 
 function db(overrides: Record<string, any> = {}) {
   return {
+    user: { findFirst: vi.fn().mockResolvedValue(null) },
     notificationPreference: { findFirst: vi.fn().mockResolvedValue(null) },
     notification: { upsert: vi.fn().mockResolvedValue({ id: 'notification-1', createdAt: new Date() }) },
     notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn() },
@@ -124,7 +126,7 @@ describe('notification outbox processor', () => {
     );
 
     expect(result).toBe('retry');
-    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-2)?.[0].data).toMatchObject({
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
       status: NotificationOutboxStatus.PENDING,
       lastError: 'EMAIL_SUBMISSION_EXHAUSTED',
     });
@@ -239,5 +241,85 @@ describe('notification outbox processor', () => {
     await expect(replayNotificationOutbox(empty, 'company-1', 'outbox-1')).resolves.toBe(true);
     empty.notificationOutbox.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(replayNotificationOutbox(empty, 'company-1', 'outbox-1')).resolves.toBe(false);
+  });
+
+  it('dispatches account-security invitations without procurement preferences or snapshots', async () => {
+    const preference = { findFirst: vi.fn() };
+    const tenant = db({
+      notificationPreference: preference,
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1', companyId: 'company-1', email: 'current@example.test', name: 'Current Name',
+        status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
+        emailVerificationToken: 'current-signed-token',
+        emailVerificationExpires: new Date(Date.now() + 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      }) },
+    });
+    const result = await processNotificationOutboxRow(tenant, row({
+      facilityId: null,
+      eventType: 'TENANT_ACCESS_INVITATION',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/verify-email',
+      invitationId: 'invitation-1',
+      invitationExpiresAt: new Date(Date.now() + 60_000),
+      deliveryStatus: 'QUEUED',
+      recipientEmailSnapshot: null,
+    }));
+    expect(result).toBe('sent');
+    expect(preference.findFirst).not.toHaveBeenCalled();
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'current@example.test' }), { maxAttempts: 1 });
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0]).toMatchObject({
+      where: { id: 'outbox-1', companyId: 'company-1', status: 'PROCESSING', lockToken: 'lock-1' },
+      data: { status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED' },
+    });
+  });
+
+  it('does not report invitation acceptance after losing the finalization lease', async () => {
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const tenant = db({
+      notificationOutbox: { updateMany },
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1', companyId: 'company-1', email: 'current@example.test', name: 'Current Name',
+        status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
+        emailVerificationToken: 'current-signed-token',
+        emailVerificationExpires: new Date(Date.now() + 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      }) },
+    });
+    await expect(processNotificationOutboxRow(tenant, row({
+      facilityId: null,
+      eventType: 'TENANT_ACCESS_INVITATION', channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/verify-email', invitationId: 'invitation-1',
+      invitationExpiresAt: new Date(Date.now() + 60_000), deliveryStatus: 'QUEUED',
+    }))).resolves.toBe('retry');
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('records claim attempt time and reconciles expiry without touching processing leases', async () => {
+    const fallbackTx = {
+      notificationOutbox: {
+        findMany: vi.fn().mockResolvedValue([row({ status: NotificationOutboxStatus.PENDING, lockToken: null })]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const tenant: any = { $transaction: vi.fn(async (cb: any) => cb(fallbackTx)) };
+    await claimNotificationOutboxRows(tenant, 'company-1', 1, new Date('2026-07-17T10:00:00.000Z'));
+    expect(fallbackTx.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ lastAttemptAt: new Date('2026-07-17T10:00:00.000Z') }),
+    }));
+
+    const expiryUpdate = vi.fn()
+      .mockResolvedValueOnce({ count: 2 })
+      .mockResolvedValueOnce({ count: 1 });
+    await expect(reconcileExpiredInvitationDeliveries(
+      db({ notificationOutbox: { updateMany: expiryUpdate } }),
+      'company-1',
+      new Date('2026-07-17T10:00:00.000Z'),
+    )).resolves.toBe(3);
+    expect(expiryUpdate.mock.calls.every((call: any[]) => call[0].where.status !== NotificationOutboxStatus.PROCESSING)).toBe(true);
   });
 });

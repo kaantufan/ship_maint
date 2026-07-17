@@ -480,6 +480,8 @@ model User {
   emailVerified            Boolean   @default(false)
   emailVerificationToken   String?
   emailVerificationExpires DateTime?
+  emailVerificationInvitationId      String?
+  emailVerificationResendAvailableAt DateTime?
 
   // Phone verification (WhatsApp — B-11)
   phone                    String?
@@ -1928,6 +1930,18 @@ enum NotificationOutboxStatus {
   DEAD_LETTER
 }
 
+enum NotificationDeliveryStatus {
+  QUEUED
+  SMTP_ACCEPTED
+  PROVIDER_DELIVERED
+  DEFERRED
+  BOUNCED
+  DROPPED
+  COMPLAINED
+  CONFIRMED
+  EXPIRED
+}
+
 model Notification {
   id        String           @id @default(uuid())
   outboxId  String?
@@ -1994,6 +2008,15 @@ model NotificationOutbox {
   lockToken             String?
   processedAt           DateTime?
   lastError             String?
+  deliveryStatus          NotificationDeliveryStatus?
+  deliveryStatusAt        DateTime?
+  invitationId            String?
+  invitationExpiresAt     DateTime?
+  lastAttemptAt           DateTime?
+  submittedAt             DateTime?
+  acceptedRecipientCount  Int?
+  rejectedRecipientCount  Int?
+  providerMessageId       String?
   createdAt             DateTime                  @default(now())
   updatedAt             DateTime                  @updatedAt
 
@@ -2005,6 +2028,8 @@ model NotificationOutbox {
   @@index([companyId, availableAt, createdAt])
   @@index([companyId, lockExpiresAt, createdAt])
   @@index([companyId, recipientId, status, createdAt])
+  @@index([companyId, recipientId, eventType, createdAt])
+  @@index([providerMessageId])
   @@map("notification_outbox")
 }
 

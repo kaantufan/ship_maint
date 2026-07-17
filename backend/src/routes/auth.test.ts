@@ -50,6 +50,9 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
             count: vi.fn().mockResolvedValue(0)},
         facilityAssignment: {
             findMany: vi.fn().mockResolvedValue([])},
+        notificationOutbox: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 })},
         $queryRaw: vi.fn().mockResolvedValue([]),
         $transaction: vi.fn(),
     };
@@ -351,6 +354,8 @@ describe('Auth Routes', () => {
         mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
         mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
         mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+        mockPrisma.notificationOutbox.updateMany.mockResolvedValue({ count: 1 });
+        mockPrisma.notificationOutbox.findFirst.mockResolvedValue(null);
     });
 
     // ==========================================
@@ -1832,6 +1837,59 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Email verification failed');
+        });
+
+        it('uses signed invitation routing claims and confirms the matching lifecycle tenant-scoped', async () => {
+            const token = 'signed.header.signature';
+            const current = buildMockDbUser({
+                id: 'user-signed',
+                companyId: 'company-1',
+                status: 'PENDING',
+                isActive: true,
+                emailVerified: false,
+                emailVerificationToken: token,
+                emailVerificationExpires: new Date(Date.now() + 60_000),
+                emailVerificationInvitationId: 'invitation-1',
+                emailVerificationResendAvailableAt: new Date(Date.now() + 30_000),
+            });
+            const verified = { ...current, emailVerified: true, emailVerificationToken: null };
+            mockJwt.verify.mockReturnValueOnce({
+                companyId: 'company-1',
+                userId: 'user-signed',
+                invitationId: 'invitation-1',
+                purpose: 'tenant-access-invitation',
+            });
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(current)
+                .mockResolvedValueOnce(verified);
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+
+            const res = buildRes();
+            await handler(createMockReq({ method: 'POST', body: { token } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.user.findFirst.mock.calls[0][0]).toMatchObject({ where: { id: 'user-signed', _includeDeleted: true } });
+            expect(mockPrisma.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: 'company-1', recipientId: 'user-signed', invitationId: 'invitation-1',
+                }),
+                data: expect.objectContaining({ deliveryStatus: 'CONFIRMED' }),
+            }));
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    emailVerificationInvitationId: null,
+                    emailVerificationResendAvailableAt: null,
+                }),
+            }));
+        });
+
+        it('rejects a malformed signed token without using the legacy global bootstrap', async () => {
+            mockJwt.verify.mockImplementationOnce(() => { throw new Error('invalid signature'); });
+            const res = buildRes();
+            await handler(createMockReq({ method: 'POST', body: { token: 'bad.header.signature' } }), res);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Invalid or expired verification token');
+            expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         });
 
         it('rejects when the exact verification token changes after discovery', async () => {

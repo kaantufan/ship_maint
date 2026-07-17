@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Prisma, NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
+import { Prisma, NotificationDeliveryStatus, NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
@@ -12,6 +12,10 @@ import {
   defaultProcurementChannelEnabled,
   getProcurementNotificationPolicy,
 } from './procurementNotificationPolicy';
+import {
+  processInvitationOutboxRow,
+  TENANT_ACCESS_INVITATION_EVENT,
+} from './tenantAccessInvitationDelivery';
 
 export const NOTIFICATION_OUTBOX_LEASE_MS = 60_000;
 export const NOTIFICATION_OUTBOX_MAX_ATTEMPTS = 5;
@@ -35,6 +39,9 @@ type OutboxRow = {
   availableAt: Date;
   lockExpiresAt: Date | null;
   lockToken?: string | null;
+  invitationId?: string | null;
+  invitationExpiresAt?: Date | null;
+  deliveryStatus?: NotificationDeliveryStatus | null;
 };
 
 type ClaimedOutboxRow = OutboxRow & { lockToken: string };
@@ -86,7 +93,8 @@ async function claimRows(
         SELECT "id", "companyId", "facilityId", "eventType", "recipientId",
                "recipientNameSnapshot", "recipientEmailSnapshot", "channel",
                "actionUrl", "title", "message", "payload", "status",
-               "attemptCount", "availableAt", "lockExpiresAt", "lockToken"
+               "attemptCount", "availableAt", "lockExpiresAt", "lockToken",
+               "invitationId", "invitationExpiresAt", "deliveryStatus"
           FROM "notification_outbox"
          WHERE "companyId" = ${companyId}
            AND (
@@ -125,6 +133,7 @@ async function claimRows(
                "lockExpiresAt" = CURRENT_TIMESTAMP + (${NOTIFICATION_OUTBOX_LEASE_MS} * INTERVAL '1 millisecond'),
                "lockToken" = ${lockToken},
                "attemptCount" = "attemptCount" + 1,
+               "lastAttemptAt" = CURRENT_TIMESTAMP,
                "updatedAt" = CURRENT_TIMESTAMP
          WHERE "companyId" = ${companyId}
            AND "id" IN (${Prisma.join(ids)})
@@ -138,6 +147,7 @@ async function claimRows(
           lockExpiresAt: leaseExpiresAt,
           lockToken,
           attemptCount: { increment: 1 },
+          lastAttemptAt: now,
         },
       });
     }
@@ -188,14 +198,15 @@ async function preferenceEnabled(
   return preference?.enabled ?? defaultProcurementChannelEnabled(row.channel);
 }
 
-async function markSent(db: TenantPrismaClient, row: ClaimedOutboxRow): Promise<void> {
-  await db.notificationOutbox.updateMany({
+async function markSent(db: TenantPrismaClient, row: ClaimedOutboxRow): Promise<boolean> {
+  const result = await db.notificationOutbox.updateMany({
     where: { id: row.id, companyId: row.companyId, status: NotificationOutboxStatus.PROCESSING, lockToken: row.lockToken },
     data: { status: NotificationOutboxStatus.SENT, processedAt: new Date(), lockExpiresAt: null, lockToken: null, lastError: null },
   });
+  return result.count === 1;
 }
 
-async function markFailure(db: TenantPrismaClient, row: ClaimedOutboxRow, error: unknown): Promise<void> {
+async function markFailure(db: TenantPrismaClient, row: ClaimedOutboxRow, error: unknown): Promise<boolean> {
   const safeError = safeEmailErrorMetadata(error);
   const internalErrorCodes = new Set([
     'NOTIFICATION_RECIPIENT_MISSING',
@@ -211,32 +222,21 @@ async function markFailure(db: TenantPrismaClient, row: ClaimedOutboxRow, error:
       lockExpiresAt: null,
       lockToken: null,
       lastError: message,
+      availableAt: dead ? row.availableAt : backoff(row.attemptCount),
     };
-  await db.notificationOutbox.updateMany({
+  const result = await db.notificationOutbox.updateMany({
     where: { id: row.id, companyId: row.companyId, status: NotificationOutboxStatus.PROCESSING, lockToken: row.lockToken },
     data,
   });
-  if (!dead && typeof (db as any).$executeRaw === 'function') {
-    const delaySeconds = Math.min(30 * 60, 5 * Math.pow(6, Math.max(0, row.attemptCount - 1)));
-    await (db as any).$executeRaw(Prisma.sql`
-      UPDATE "notification_outbox"
-         SET "availableAt" = CURRENT_TIMESTAMP + (${delaySeconds} * INTERVAL '1 second'),
-             "updatedAt" = CURRENT_TIMESTAMP
-       WHERE "id" = ${row.id} AND "companyId" = ${row.companyId}
-    `);
-  } else if (!dead) {
-    await db.notificationOutbox.updateMany({
-      where: { id: row.id, companyId: row.companyId },
-      data: { availableAt: backoff(row.attemptCount) },
-    });
-  }
+  return result.count === 1;
 }
 
-async function markDead(db: TenantPrismaClient, row: ClaimedOutboxRow, reason: string): Promise<void> {
-  await db.notificationOutbox.updateMany({
+async function markDead(db: TenantPrismaClient, row: ClaimedOutboxRow, reason: string): Promise<boolean> {
+  const result = await db.notificationOutbox.updateMany({
     where: { id: row.id, companyId: row.companyId, status: NotificationOutboxStatus.PROCESSING, lockToken: row.lockToken },
     data: { status: NotificationOutboxStatus.DEAD_LETTER, processedAt: new Date(), lockExpiresAt: null, lockToken: null, lastError: reason.slice(0, 2000) },
   });
+  return result.count === 1;
 }
 
 async function deliverInApp(db: TenantPrismaClient, row: ClaimedOutboxRow, notificationType: string): Promise<void> {
@@ -284,19 +284,24 @@ export async function processNotificationOutboxRow(
   db: TenantPrismaClient,
   row: ClaimedOutboxRow,
 ): Promise<'sent' | 'dead' | 'retry'> {
+  if (row.eventType === TENANT_ACCESS_INVITATION_EVENT) {
+    if (!validActionUrl(row.actionUrl)) {
+      return (await markDead(db, row, 'INVALID_NOTIFICATION_ACTION_URL')) ? 'dead' : 'retry';
+    }
+    if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
+    const invitationOutcome = await processInvitationOutboxRow(db, row as any);
+    return invitationOutcome === 'lost_lease' ? 'retry' : invitationOutcome;
+  }
   const policy = getProcurementNotificationPolicy(row.eventType);
   if (!policy) {
-    await markDead(db, row, `UNKNOWN_NOTIFICATION_EVENT:${row.eventType}`);
-    return 'dead';
+    return (await markDead(db, row, `UNKNOWN_NOTIFICATION_EVENT:${row.eventType}`)) ? 'dead' : 'retry';
   }
   if (!validActionUrl(row.actionUrl)) {
-    await markDead(db, row, 'INVALID_NOTIFICATION_ACTION_URL');
-    return 'dead';
+    return (await markDead(db, row, 'INVALID_NOTIFICATION_ACTION_URL')) ? 'dead' : 'retry';
   }
   if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
   if (!(await preferenceEnabled(db, row, policy.preferenceType))) {
-    await markSent(db, row);
-    return 'sent';
+    return (await markSent(db, row)) ? 'sent' : 'retry';
   }
   try {
     if (row.channel === NotificationOutboxChannel.IN_APP) {
@@ -304,17 +309,49 @@ export async function processNotificationOutboxRow(
     } else {
       await deliverEmail(row, policy.preferenceType);
     }
-    await markSent(db, row);
-    return 'sent';
+    return (await markSent(db, row)) ? 'sent' : 'retry';
   } catch (error) {
     const submissionFailure = emailSubmissionFailure(error);
     if (submissionFailure && !submissionFailure.retryable) {
-      await markDead(db, row, submissionFailure.code);
-      return 'dead';
+      return (await markDead(db, row, submissionFailure.code)) ? 'dead' : 'retry';
     }
-    await markFailure(db, row, error);
+    if (!(await markFailure(db, row, error))) return 'retry';
     return row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS ? 'dead' : 'retry';
   }
+}
+
+export async function reconcileExpiredInvitationDeliveries(
+  db: TenantPrismaClient,
+  companyId: string,
+  now = new Date(),
+): Promise<number> {
+  const terminalHistory = await db.notificationOutbox.updateMany({
+    where: {
+      companyId,
+      eventType: TENANT_ACCESS_INVITATION_EVENT,
+      invitationExpiresAt: { lte: now },
+      status: { in: [NotificationOutboxStatus.SENT, NotificationOutboxStatus.DEAD_LETTER] },
+      deliveryStatus: { notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED] },
+    },
+    data: { deliveryStatus: NotificationDeliveryStatus.EXPIRED, deliveryStatusAt: now },
+  });
+  const pending = await db.notificationOutbox.updateMany({
+    where: {
+      companyId,
+      eventType: TENANT_ACCESS_INVITATION_EVENT,
+      invitationExpiresAt: { lte: now },
+      status: NotificationOutboxStatus.PENDING,
+      deliveryStatus: { notIn: [NotificationDeliveryStatus.CONFIRMED, NotificationDeliveryStatus.EXPIRED] },
+    },
+    data: {
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+      deliveryStatusAt: now,
+      processedAt: now,
+      lastError: 'INVITATION_EXPIRED',
+    },
+  });
+  return terminalHistory.count + pending.count;
 }
 
 export async function drainNotificationOutbox(
@@ -328,6 +365,7 @@ export async function drainNotificationOutbox(
   const maxBatches = Math.max(1, Math.min(options.maxBatches ?? 10, 100));
   for (const company of companies) {
     const db = getTenantPrisma(company.id);
+    await reconcileExpiredInvitationDeliveries(db, company.id);
     for (let batch = 0; batch < maxBatches; batch += 1) {
       const rows = await claimRows(db, company.id, options.batchSize ?? NOTIFICATION_OUTBOX_BATCH_SIZE);
       if (rows.length === 0) break;
@@ -350,7 +388,12 @@ export async function replayNotificationOutbox(
   outboxId: string,
 ): Promise<boolean> {
   const result = await db.notificationOutbox.updateMany({
-    where: { id: outboxId, companyId, status: NotificationOutboxStatus.DEAD_LETTER },
+    where: {
+      id: outboxId,
+      companyId,
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      eventType: { not: TENANT_ACCESS_INVITATION_EVENT },
+    },
     data: { status: NotificationOutboxStatus.PENDING, availableAt: new Date(), processedAt: null, lockExpiresAt: null, lockToken: null, lastError: null, attemptCount: 0 },
   });
   return result.count === 1;
