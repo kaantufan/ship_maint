@@ -611,6 +611,69 @@ test('requires exact audit provenance, awaited execution and the mutation durabl
   }
 });
 
+test('rejects conditional atomic audit services and tenant-client auto-commit mutations', (t) => {
+  const directMutationMethods = [
+    'create',
+    'createMany',
+    'delete',
+    'deleteMany',
+    'update',
+    'updateMany',
+    'upsert',
+  ];
+  const rootDir = writeFixture(bindingFixture(`
+    import { body, validationResult } from 'express-validator';
+    import { getTenantPrisma } from '../config/tenantPrisma';
+    import { writeAdminAudit } from '../services/adminAuditService';
+    import { authService } from '../services/authService';
+    const router = Router();
+
+    router.post('/audit/conditional-atomic', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      if (featureFlag) await authService.revokeToken('token');
+      res.json({ success: true });
+    });
+
+    router.post('/audit/tenant-same-boundary', authenticate, body('name').isString(), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      const db = getTenantPrisma(req.user.companyId);
+      await db.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: 'user-id' }, data: { name: req.body.name } });
+        await writeAdminAudit({ action: 'ADMIN_USER_UPDATE' }, tx);
+      });
+      res.json({ success: true });
+    });
+
+    ${directMutationMethods.map((method) => `
+      router.post('/audit/tenant-direct-${method}', authenticate, body('name').isString(), async (req, res) => {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+        const db = getTenantPrisma(req.user.companyId);
+        await writeAdminAudit({ action: 'ADMIN_USER_UPDATE' });
+        await db.user.${method}({});
+        res.json({ success: true });
+      });
+    `).join('\n')}
+
+    export default router;
+  `));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  assert.equal(routeBy(inventory, 'POST', '/api/binding/audit/tenant-same-boundary').audited, true);
+
+  const adversarialPaths = [
+    '/api/binding/audit/conditional-atomic',
+    ...directMutationMethods.map((method) => `/api/binding/audit/tenant-direct-${method}`),
+  ];
+  assert.deepEqual(
+    adversarialPaths.map((routePath) => routeBy(inventory, 'POST', routePath).audited),
+    adversarialPaths.map(() => false),
+  );
+});
+
 test('requires fail-closed validationResult consumption after route validators', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));

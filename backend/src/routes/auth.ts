@@ -412,16 +412,15 @@ router.post('/logout',
             }
         }
 
-        if (refreshToken) {
-            await authService.revokeToken(refreshToken);
-        }
+        let accessPrincipal: {
+            userId: string;
+            companyId: string;
+            type: 'user' | 'impersonation';
+        } | undefined;
 
-        // Revoke the access token for its remaining lifetime so a leaked / cached
-        // copy can no longer hit /api/auth/me or any authenticated endpoint.
+        // Verify claims before choosing the tenant whose durable audit boundary
+        // authorizes the access-token side effects below.
         if (accessToken) {
-            // Also clear auth state and disconnect open sockets on every instance.
-            // Claims are signature-verified before selecting a tenant/user; using
-            // jwt.decode here would permit a forged logout request to kick a victim.
             try {
                 const decoded = jwt.verify(
                     accessToken,
@@ -437,20 +436,83 @@ router.post('/logout',
                     && typeof decoded.userId === 'string'
                     && typeof decoded.companyId === 'string'
                 ) {
-                    authService.revokeAccessToken(accessToken);
-                    if (decoded.type === 'user') {
-                        invalidateUserCache(decoded.userId);
-                        disconnectPersonnelSockets(
-                            decoded.companyId,
-                            [decoded.userId],
-                            'session-logged-out',
-                        );
-                    }
+                    accessPrincipal = {
+                        userId: decoded.userId,
+                        companyId: decoded.companyId,
+                        type: decoded.type,
+                    };
                 }
             } catch {
                 // Ignore malformed/expired tokens. Never use unverified claims
                 // to select another user's sockets for disconnection.
             }
+        }
+
+        if (accessPrincipal) {
+            const principal = accessPrincipal;
+            const tenantDb = getTenantPrisma(principal.companyId);
+            await tenantDb.$transaction(async (tx) => {
+                await tx.activityLog.create({
+                    data: {
+                        userId: principal.userId,
+                        action: LogAction.LOGOUT,
+                        entityType: 'User',
+                        entityId: principal.userId,
+                        description: 'USER_ACCESS_LOGOUT_REQUESTED',
+                        companyId: principal.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'USER_ACCESS_LOGOUT_REQUESTED',
+                        category: 'USER_SESSION',
+                        requestId: req.requestId,
+                        outcome: 'ATTEMPTED',
+                        metadata: {
+                            securityEvent: true,
+                            credentialType: principal.type,
+                        },
+                    },
+                });
+            });
+        }
+
+        // Keep the durable mutation boundary unconditional so future callers do
+        // not silently turn a missing cookie into an unaudited conditional path.
+        await authService.revokeToken(refreshToken ?? '');
+
+        // External denylist/cache/socket effects run only after every durable
+        // boundary above succeeds. Failures therefore leave cookies untouched.
+        if (accessToken && accessPrincipal) {
+            authService.revokeAccessToken(accessToken);
+            if (accessPrincipal.type === 'user') {
+                invalidateUserCache(accessPrincipal.userId);
+                disconnectPersonnelSockets(
+                    accessPrincipal.companyId,
+                    [accessPrincipal.userId],
+                    'session-logged-out',
+                );
+            }
+
+            const tenantDb = getTenantPrisma(accessPrincipal.companyId);
+            await tenantDb.$transaction(async (tx) => {
+                await tx.activityLog.create({
+                    data: {
+                        userId: accessPrincipal.userId,
+                        action: LogAction.LOGOUT,
+                        entityType: 'User',
+                        entityId: accessPrincipal.userId,
+                        description: 'USER_ACCESS_LOGOUT_COMPLETED',
+                        companyId: accessPrincipal.companyId,
+                        ipAddress: req.ip,
+                        eventCode: 'USER_ACCESS_LOGOUT_COMPLETED',
+                        category: 'USER_SESSION',
+                        requestId: req.requestId,
+                        outcome: 'SUCCESS',
+                        metadata: {
+                            securityEvent: true,
+                            credentialType: accessPrincipal.type,
+                        },
+                    },
+                });
+            });
         }
 
         clearAuthCookies(res, req.hostname);

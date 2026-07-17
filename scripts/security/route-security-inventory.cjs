@@ -1626,19 +1626,34 @@ function auditUsesBoundaryClient(tokens, call, boundary) {
 }
 
 function hasDirectPrismaWrite(tokens, stableImportBindings, boundaries, auditCallIndexes) {
-  if (
-    !hasReviewedImportSource(stableImportBindings, 'prisma')
-    || !hasStableImportedBinding(tokens, 'prisma', -1)
-  ) return false;
-  const writeMethods = new Set(['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert']);
+  const stablePrisma = hasReviewedImportSource(stableImportBindings, 'prisma')
+    && hasStableImportedBinding(tokens, 'prisma', -1);
+  const tenantClients = stableTenantClientBindings(tokens, stableImportBindings);
+  const writeMethods = new Set([
+    'create',
+    'createMany',
+    'createManyAndReturn',
+    'delete',
+    'deleteMany',
+    'update',
+    'updateMany',
+    'updateManyAndReturn',
+    'upsert',
+  ]);
+  const rawWriteMethods = new Set(['$executeRaw', '$executeRawUnsafe']);
   return tokens.some((token, index) => {
+    const reviewedOwner = (token.value === 'prisma' && stablePrisma) || tenantClients.has(token.value);
+    if (!reviewedOwner || auditCallIndexes.has(index)) return false;
+    const directRawWrite = tokens[index + 1]?.value === '.'
+      && rawWriteMethods.has(tokens[index + 2]?.value)
+      && tokens[index + 3]?.value === '(';
+    const directModelWrite = tokens[index + 1]?.value === '.'
+      && tokens[index + 3]?.value === '.'
+      && writeMethods.has(tokens[index + 4]?.value)
+      && tokens[index + 5]?.value === '(';
     if (
-      token.value !== 'prisma'
-      || tokens[index + 1]?.value !== '.'
-      || tokens[index + 3]?.value !== '.'
-      || !writeMethods.has(tokens[index + 4]?.value)
-      || tokens[index + 5]?.value !== '('
-      || auditCallIndexes.has(index)
+      !directRawWrite
+      && !directModelWrite
     ) return false;
     return !boundaries.some((boundary) => index >= boundary.start && index < boundary.end);
   });
@@ -1652,7 +1667,7 @@ function handlerHasExplicitAudit(handler, stableImportBindings) {
   const calls = auditCalls(tokens, stableImportBindings, boundaries);
   const validCalls = calls.filter((call) => {
     if (!auditUsesBoundaryClient(tokens, call, call.boundary)) return false;
-    return isUnconditionalAwaitedCall(tokens, call, call.boundary, call.atomic);
+    return isUnconditionalAwaitedCall(tokens, call, call.boundary);
   });
   if (validCalls.length === 0) return false;
 

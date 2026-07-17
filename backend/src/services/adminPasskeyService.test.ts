@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { credentialModel } = vi.hoisted(() => ({
+const { credentialModel, getRedisConnection } = vi.hoisted(() => ({
     credentialModel: {
         findMany: vi.fn(),
         findUnique: vi.fn(),
         updateMany: vi.fn(),
     },
+    getRedisConnection: vi.fn(),
 }));
 
 vi.mock('../config/database', () => ({
@@ -22,6 +23,8 @@ vi.mock('../config', () => ({
     },
 }));
 
+vi.mock('../queues', () => ({ getRedisConnection }));
+
 import {
     ADMIN_PASSKEY_INTERNALS,
     createAdminAuthenticationChallenge,
@@ -35,6 +38,8 @@ describe('adminPasskeyService', () => {
         credentialModel.findMany.mockReset();
         credentialModel.findUnique.mockReset();
         credentialModel.updateMany.mockReset();
+        getRedisConnection.mockReset();
+        getRedisConnection.mockReturnValue(null);
     });
 
     it('requires user verification and creates a five-minute one-time challenge', async () => {
@@ -84,5 +89,20 @@ describe('adminPasskeyService', () => {
         )).rejects.toThrow('audit unavailable');
 
         expect(ADMIN_PASSKEY_INTERNALS.registrationChallengeCount()).toBe(0);
+    });
+
+    it('rejects after the durable request audit when Redis challenge storage fails', async () => {
+        credentialModel.findMany.mockResolvedValue([
+            { credentialId: Buffer.from('credential-1'), transports: ['internal'] },
+        ]);
+        const redisSet = vi.fn().mockRejectedValue(new Error('redis unavailable'));
+        getRedisConnection.mockReturnValue({ set: redisSet });
+        const auditGate = vi.fn().mockResolvedValue(undefined);
+
+        await expect(createAdminAuthenticationChallenge('admin-1', auditGate))
+            .rejects.toThrow('redis unavailable');
+
+        expect(auditGate).toHaveBeenCalledOnce();
+        expect(redisSet).toHaveBeenCalledOnce();
     });
 });

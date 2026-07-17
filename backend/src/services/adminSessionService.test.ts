@@ -261,6 +261,29 @@ describe('adminSessionService', () => {
         expect(secondClient.$transaction).toHaveBeenCalledOnce();
     });
 
+    it('retries one serializable P2034 conflict before applying the DB-state rotation decision', async () => {
+        const created = await createAdminSession({
+            adminUserId: 'admin-1',
+            authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+        });
+        const transactionHost = {
+            $transaction: vi.fn()
+                .mockRejectedValueOnce({ code: 'P2034' })
+                .mockImplementationOnce((callback: (tx: typeof mockPrisma) => Promise<unknown>) => callback(mockPrisma)),
+        };
+
+        const result = await rotateRefreshToken(
+            created.session.id,
+            created.refreshToken,
+            { now: new Date('2026-07-15T09:01:00.000Z') },
+            transactionHost as never,
+        );
+
+        expect(result).toMatchObject({ rotated: true, reused: false });
+        expect(transactionHost.$transaction).toHaveBeenCalledTimes(2);
+        expect(sessionState?.revokedAt).toBeNull();
+    });
+
     it('persists refresh audit in the rotation transaction and fails closed on audit failure', async () => {
         const adminUserId = '11111111-1111-4111-8111-111111111111';
         const requestId = '22222222-2222-4222-8222-222222222222';

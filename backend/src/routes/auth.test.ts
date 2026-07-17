@@ -1427,7 +1427,7 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
+            expect(mockAuthService.revokeToken).toHaveBeenCalledWith('');
         });
 
         it('verifies an access token before denylisting or selecting sockets', async () => {
@@ -1468,12 +1468,87 @@ describe('Auth Routes', () => {
                 'test-secret-key-at-least-16-chars',
                 USER_ACCESS_TOKEN_VERIFY_OPTIONS,
             );
+            expect(mockPrisma.activityLog.create).toHaveBeenNthCalledWith(1, expect.objectContaining({
+                data: expect.objectContaining({
+                    companyId: 'company-1',
+                    userId: 'user-1',
+                    eventCode: 'USER_ACCESS_LOGOUT_REQUESTED',
+                    outcome: 'ATTEMPTED',
+                }),
+            }));
+            expect(mockPrisma.activityLog.create).toHaveBeenNthCalledWith(2, expect.objectContaining({
+                data: expect.objectContaining({
+                    companyId: 'company-1',
+                    userId: 'user-1',
+                    eventCode: 'USER_ACCESS_LOGOUT_COMPLETED',
+                    outcome: 'SUCCESS',
+                }),
+            }));
+            expect(mockAuthService.revokeToken).toHaveBeenCalledWith('');
             expect(mockAuthService.revokeAccessToken).toHaveBeenCalledWith('valid-access-token');
             expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
                 'company-1',
                 ['user-1'],
                 'session-logged-out',
             );
+        });
+
+        it('fails closed before access denylist, cache and socket side effects when durable access audit fails', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockPrisma.activityLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: { code: 'LOGOUT_FAILED', message: 'Failed to logout' },
+            });
+            expect(mockAuthService.revokeToken).not.toHaveBeenCalled();
+            expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
+            expect(mockInvalidateUserCache).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect((res as any).clearCookie).not.toHaveBeenCalled();
+        });
+
+        it('keeps the attempted audit and cookies when access denylisting fails', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockAuthService.revokeAccessToken.mockImplementationOnce(() => {
+                throw new Error('denylist unavailable');
+            });
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    eventCode: 'USER_ACCESS_LOGOUT_REQUESTED',
+                    outcome: 'ATTEMPTED',
+                }),
+            }));
+            expect(mockInvalidateUserCache).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect((res as any).clearCookie).not.toHaveBeenCalled();
         });
 
         it('does not disconnect a tenant user when a shadow session logs out', async () => {
@@ -2998,7 +3073,7 @@ describe('Auth Routes', () => {
             expect(res.body.data.user.terminology).toEqual({ facility: 'Vessel', system: 'Equipment' });
         });
 
-        it('refresh should prefer cookie token over body token', async () => {
+        it('refresh should use the HttpOnly cookie with an empty request body', async () => {
             mockAuthService.refreshTokens.mockResolvedValue({
                 accessToken: 'new-at',
                 refreshToken: 'new-rt'});
@@ -3007,14 +3082,13 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { refreshToken: 'body-token' },
+                body: {},
                 cookies: { refresh_token: 'cookie-token' }});
             const res = buildRes();
 
             await refreshHandler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // Cookie token should be used, not body
             expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('cookie-token', expect.anything());
         });
 

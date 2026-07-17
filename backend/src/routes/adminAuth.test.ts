@@ -473,4 +473,26 @@ describe('adminAuth route security boundaries', () => {
         expect(mocks.discardAdminRegistrationChallenge).not.toHaveBeenCalled();
         expect(res.body?.success).toBe(false);
     });
+
+    it('records a truthful attempted challenge audit when challenge storage fails', async () => {
+        mocks.createAdminAuthenticationChallenge.mockRejectedValueOnce(new Error('redis unavailable'));
+        const req = buildRequest({
+            body: {},
+            adminUser: { id: adminId, email: 'admin@example.test', role: 'PLATFORM_ADMIN' },
+            adminSessionId: sessionId,
+            adminAuthLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
+        });
+        const res = buildResponse();
+
+        await runRoute('post', '/admin/session/step-up/options', req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(mocks.prisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                action: 'ADMIN_STEP_UP_CHALLENGE_REQUESTED',
+                result: { status: 'attempted' },
+            }),
+        }));
+        expect(res.body?.success).toBe(false);
+    });
 });

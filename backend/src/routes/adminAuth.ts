@@ -102,6 +102,7 @@ function adminAuditInput(
     adminUserId: string,
     action: AdminAuditAction,
     sessionId?: string | null,
+    status: 'committed' | 'attempted' = 'committed',
 ): AdminAuditInput {
     return {
         actor: { id: adminUserId },
@@ -109,7 +110,7 @@ function adminAuditInput(
         requestId: req.requestId,
         action,
         request: { method: req.method },
-        result: { status: 'committed' },
+        result: { status },
     };
 }
 
@@ -185,7 +186,13 @@ router.post('/admin/login',
 
             const challenge = await createAdminAuthenticationChallenge(
                 admin.id,
-                () => writeAdminAudit(adminAuditInput(req, admin.id, 'ADMIN_LOGIN_CHALLENGE_CREATED')),
+                () => writeAdminAudit(adminAuditInput(
+                    req,
+                    admin.id,
+                    'ADMIN_LOGIN_CHALLENGE_REQUESTED',
+                    undefined,
+                    'attempted',
+                )),
             );
             clearAdminLoginFailures(email, ipAddress);
             res.json({ success: true, data: { loginId: challenge.loginId, options: challenge.options, requiresPasskey: true, user: publicAdmin(admin) } });
@@ -369,8 +376,9 @@ router.post(
         await writeAdminAudit(adminAuditInput(
             req,
             req.adminUser.id,
-            'ADMIN_STEP_UP_CHALLENGE_CREATED',
+            'ADMIN_STEP_UP_CHALLENGE_REQUESTED',
             req.adminSessionId,
+            'attempted',
         ));
         const options = await createAdminAuthenticationChallenge(
             req.adminUser.id,
@@ -620,8 +628,9 @@ router.post(
         await writeAdminAudit(adminAuditInput(
             req,
             req.adminUser.id,
-            'ADMIN_PASSKEY_REGISTRATION_STARTED',
+            'ADMIN_PASSKEY_REGISTRATION_REQUESTED',
             req.adminSessionId,
+            'attempted',
         ));
         const options = await createAdminPasskeyRegistrationOptions(
             req.adminUser,

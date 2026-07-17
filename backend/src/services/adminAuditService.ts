@@ -12,16 +12,16 @@ const REVIEWED_ADMIN_AUDIT_ACTIONS = [
     'ADMIN_AI_QUOTA_SAVE',
     'ADMIN_SUPPORT_REPLY',
     'ADMIN_SUPPORT_THREAD_UPDATE',
-    'ADMIN_LOGIN_CHALLENGE_CREATED',
+    'ADMIN_LOGIN_CHALLENGE_REQUESTED',
     'ADMIN_LOGIN_SUCCEEDED',
     'ADMIN_PASSKEY_DELETED',
     'ADMIN_PASSKEY_ENROLLED',
-    'ADMIN_PASSKEY_REGISTRATION_STARTED',
+    'ADMIN_PASSKEY_REGISTRATION_REQUESTED',
     'ADMIN_RECOVERY_CODES_REGENERATED',
     'ADMIN_RECOVERY_LOGIN_SUCCEEDED',
     'ADMIN_SESSION_REFRESHED',
     'ADMIN_SESSION_REVOKED',
-    'ADMIN_STEP_UP_CHALLENGE_CREATED',
+    'ADMIN_STEP_UP_CHALLENGE_REQUESTED',
     'ADMIN_STEP_UP_SUCCEEDED',
     'ADMIN_USAGE_ALERT_ACKNOWLEDGE',
     'ADMIN_USAGE_ALERT_NOTIFY',
@@ -311,6 +311,13 @@ function sanitizeActionResult(
     value: unknown,
 ): Prisma.InputJsonObject | undefined {
     if (!isPlainRecord(value)) return undefined;
+    if (
+        action === 'ADMIN_LOGIN_CHALLENGE_REQUESTED'
+        || action === 'ADMIN_PASSKEY_REGISTRATION_REQUESTED'
+        || action === 'ADMIN_STEP_UP_CHALLENGE_REQUESTED'
+    ) {
+        return value.status === 'attempted' ? { status: 'attempted' } : undefined;
+    }
     if (action === 'ADMIN_USAGE_ALERT_NOTIFY') {
         return typeof value.notificationCount === 'number'
             && Number.isSafeInteger(value.notificationCount)
