@@ -93,6 +93,13 @@ check_frontend() {
     return 0
 }
 
+assert_landing_security_header() {
+    local headers="$1"
+    local header="$2"
+
+    grep -iq "^${header}:" <<<"$headers"
+}
+
 # Check the public, static landing independently from the private SPA. This
 # catches a stale/incorrect edge response even when the app container is
 # healthy, and proves that legal HOLD paths do not fall back to the gateway.
@@ -121,6 +128,13 @@ check_landing() {
     local asset_cdn_cache_lc
     local hold_path
     local hold_status
+    local unknown_response
+    local unknown_headers
+    local unknown_status
+    local method_response
+    local method_headers
+    local method_status
+    local required_header
 
     for locale in tr en; do
         url="${base}/${locale}/"
@@ -188,8 +202,7 @@ check_landing() {
 
     for hold_path in \
         /tr/gizlilik/ /tr/kullanim-kosullari/ /tr/cerez-politikasi/ /tr/guvenlik/ /tr/dpa/ \
-        /en/privacy/ /en/terms/ /en/cookies/ /en/security/ /en/dpa/ \
-        /__neryth_monitor_unknown__/; do
+        /en/privacy/ /en/terms/ /en/cookies/ /en/security/ /en/dpa/; do
         hold_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --max-time 10 "${base}${hold_path}" 2>/dev/null || true)
         if [ "$hold_status" != "404" ]; then
@@ -198,7 +211,38 @@ check_landing() {
         fi
     done
 
-    log "✅ Landing TR/EN, no-transform HTML, immutable asset, and HOLD/unknown 404 checks: OK"
+    unknown_response=$(curl --silent --show-error --dump-header - --output /dev/null \
+        --write-out $'\n%{http_code}' --max-time 10 "${base}/__neryth_monitor_unknown__/" 2>/dev/null || true)
+    unknown_status="${unknown_response##*$'\n'}"
+    unknown_headers="${unknown_response%$'\n'*}"
+    if [ "$unknown_status" != "404" ]; then
+        log "❌ Landing unknown path: expected HTTP 404, got ${unknown_status:-000}"
+        return 1
+    fi
+
+    method_response=$(curl --silent --show-error --request OPTIONS --dump-header - --output /dev/null \
+        --write-out $'\n%{http_code}' --max-time 10 "${base}/tr/" 2>/dev/null || true)
+    method_status="${method_response##*$'\n'}"
+    method_headers="${method_response%$'\n'*}"
+    if [ "$method_status" != "405" ]; then
+        log "❌ Landing method boundary: expected HTTP 405, got ${method_status:-000}"
+        return 1
+    fi
+
+    for required_header in \
+        content-security-policy strict-transport-security x-content-type-options \
+        x-frame-options referrer-policy permissions-policy; do
+        if ! assert_landing_security_header "$unknown_headers" "$required_header"; then
+            log "❌ Landing unknown path: ${required_header} missing"
+            return 1
+        fi
+        if ! assert_landing_security_header "$method_headers" "$required_header"; then
+            log "❌ Landing method boundary: ${required_header} missing"
+            return 1
+        fi
+    done
+
+    log "✅ Landing TR/EN, cache policy, HOLD routes, and 404/405 security headers: OK"
     return 0
 }
 

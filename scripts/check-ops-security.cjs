@@ -23,6 +23,70 @@ for (const entry of [
 }
 
 const deploy = read('scripts/deploy.sh');
+const landingCaddy = read('Caddyfile');
+const landingMonitor = read('scripts/monitor.sh');
+for (const range of [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+  '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+  '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22', '2400:cb00::/32',
+  '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+  '2a06:98c0::/29', '2c0f:f248::/32',
+]) {
+  requireMatch(
+    landingCaddy.includes(range),
+    `Caddy trusted-proxy source must include Cloudflare range ${range}`,
+  );
+}
+requireMatch(
+  /servers\s*\{[\s\S]*?trusted_proxies static[\s\S]*?trusted_proxies_strict[\s\S]*?client_ip_headers CF-Connecting-IP X-Forwarded-For[\s\S]*?\}/.test(landingCaddy),
+  'Caddy must derive client IPs only through strict trusted-proxy parsing',
+);
+requireMatch(
+  landingCaddy.includes('(backend_proxy_headers)') &&
+    (landingCaddy.match(/import backend_proxy_headers/g) || []).length === 9,
+  'Every API, upload, and socket proxy must import the normalized client-IP contract',
+);
+for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
+  requireMatch(
+    landingCaddy.includes(`header_up ${header} {client_ip}`),
+    `Backend proxy contract must overwrite ${header} with the trusted client IP`,
+  );
+}
+requireMatch(
+  !landingCaddy.includes('{http.request.header.CF-Connecting-IP}'),
+  'Raw client-supplied CF-Connecting-IP must never reach a backend proxy',
+);
+const landingBlockStart = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
+const landingBlockEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', landingBlockStart);
+const landingBlock = landingCaddy.slice(landingBlockStart, landingBlockEnd);
+requireMatch(
+  landingCaddy.includes('(landing_security_headers)') &&
+    (landingBlock.match(/import landing_security_headers/g) || []).length === 2,
+  'Landing success and error routes must share one security-header snippet',
+);
+requireMatch(
+  /handle_errors\s*\{[\s\S]*?import landing_security_headers[\s\S]*?respond "" \{err\.status_code\}[\s\S]*?\}/.test(landingBlock),
+  'Landing file-server errors must return an empty original status through the security-header contract',
+);
+for (const header of [
+  'content-security-policy',
+  'strict-transport-security',
+  'x-content-type-options',
+  'x-frame-options',
+  'referrer-policy',
+  'permissions-policy',
+]) {
+  requireMatch(
+    landingMonitor.includes(header),
+    `Production monitor must require ${header} on landing error responses`,
+  );
+}
+requireMatch(
+  landingMonitor.includes('assert_landing_security_header "$unknown_headers" "$required_header"') &&
+    landingMonitor.includes('assert_landing_security_header "$method_headers" "$required_header"'),
+  'Production monitor must verify the complete header list on unknown-route and method-error responses',
+);
 requireMatch(!/--fresh|dist\/prisma\/seed/.test(deploy), 'Production deploy must never expose or execute the development seed');
 requireMatch(deploy.includes('BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"'), 'Deploy backups must use the independent predeploy retention class');
 requireMatch(/flock is required for concurrency-safe production deployments/.test(deploy), 'Production deploy must fail closed without flock');
