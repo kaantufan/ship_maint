@@ -3,15 +3,17 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 // ─── Hoisted mocks ──────────────────────────────────────────────
-const { mockPrisma } = vi.hoisted(() => {
+const { mockPrisma, mockPrepareBarrier, mockFinalizeBarrier } = vi.hoisted(() => {
     const createDeleteMany = () => vi.fn().mockResolvedValue({ count: 0 });
     return {
+        mockPrepareBarrier: vi.fn(),
+        mockFinalizeBarrier: vi.fn(),
         mockPrisma: {
             facilityType: { findMany: vi.fn() },
             maintenanceType: { findMany: vi.fn() },
-            facility: { create: vi.fn(), findFirst: vi.fn(), deleteMany: createDeleteMany() },
-            system: { create: vi.fn(), deleteMany: createDeleteMany() },
-            part: { create: vi.fn(), deleteMany: createDeleteMany() },
+            facility: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), deleteMany: createDeleteMany() },
+            system: { create: vi.fn(), findMany: vi.fn(), deleteMany: createDeleteMany() },
+            part: { create: vi.fn(), findMany: vi.fn(), deleteMany: createDeleteMany() },
             supplier: { create: vi.fn(), deleteMany: createDeleteMany() },
             inventoryItem: {
                 create: vi.fn(),
@@ -50,7 +52,7 @@ const { mockPrisma } = vi.hoisted(() => {
                 update: vi.fn(),
                 deleteMany: createDeleteMany(),
             },
-            activityLog: { deleteMany: createDeleteMany() },
+            activityLog: { create: vi.fn(), deleteMany: createDeleteMany() },
             workOrderChecklist: { deleteMany: createDeleteMany() },
             runningHoursLog: { deleteMany: createDeleteMany() },
             billOfMaterial: { deleteMany: createDeleteMany() },
@@ -61,6 +63,9 @@ const { mockPrisma } = vi.hoisted(() => {
                 findMany: vi.fn().mockResolvedValue([]),
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             },
+            company: { findFirst: vi.fn() },
+            refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+            deviceSession: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
             photo: { deleteMany: createDeleteMany() },
             document: { deleteMany: createDeleteMany() },
             complianceFramework: {
@@ -93,10 +98,16 @@ vi.mock('../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
+vi.mock('./cacheInvalidator', () => ({
+    prepareUserAuthorizationBarrierStrict: mockPrepareBarrier,
+    setUserAuthorizationVersionFromBarrierStrict: mockFinalizeBarrier,
+}));
+
 // ─── Imports ────────────────────────────────────────────────────
 import { seedDemoData, clearDemoData } from './demoSeedService';
 import { generateSecurePassword } from '../utils/password';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 // ═════════════════════════════════════════════════════════════════
 // PASSWORD UTILITIES
@@ -569,23 +580,124 @@ describe('seedDemoData (MANUFACTURING sector)', () => {
 
 describe('clearDemoData', () => {
     const companyId = 'company-clear';
+    const actorId = 'user-admin';
+    const context = {
+        actorId,
+        actorAuthorizationVersion: '',
+        ipAddress: '203.0.113.10',
+        requestId: 'request-clear-1',
+    };
+    const initialUpdatedAt = new Date('2026-07-14T00:00:00.000Z');
+    let candidateUsers: any[];
+    let authorizationUsers: Map<string, any>;
+
+    function rank(id: string) {
+        return {
+            id,
+            level: 10,
+            maxManageableLevel: null,
+            canManagePersonnel: true,
+            permissions: [],
+            canApprove: true,
+            canAssignPermissions: true,
+            canCreateRanks: true,
+            updatedAt: new Date('2026-07-10T00:00:00.000Z'),
+        };
+    }
+
+    function authorizationUser(id: string, overrides: Record<string, unknown> = {}) {
+        const role = id === actorId ? 'ADMIN' : 'TECHNICIAN';
+        const rankId = id === actorId ? 'rank-admin' : 'rank-tech';
+        return {
+            id,
+            companyId,
+            email: `${id}@example.com`,
+            passwordHash: 'hashed-password',
+            name: id === actorId ? 'Demo Admin' : 'Demo Technician',
+            role,
+            invitedById: id === actorId ? null : actorId,
+            rankId,
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+            deletedAt: null,
+            createdAt: new Date('2026-07-01T00:00:00.000Z'),
+            updatedAt: initialUpdatedAt,
+            rank: rank(rankId),
+            ...overrides,
+        };
+    }
+
+    function candidateUser(
+        id: string,
+        assignments: { facility?: string[]; part?: string[] } = {},
+    ) {
+        const authorization = authorizationUsers.get(id)!;
+        return {
+            id,
+            rankId: authorization.rankId,
+            updatedAt: authorization.updatedAt,
+            facilityAssignments: (assignments.facility ?? []).map((assignmentId) => ({ id: assignmentId })),
+            partAssignments: (assignments.part ?? []).map((assignmentId) => ({ id: assignmentId })),
+        };
+    }
+
+    function installClearDb(affected = true) {
+        authorizationUsers = new Map([
+            [actorId, authorizationUser(actorId)],
+            ['user-tech', authorizationUser('user-tech')],
+        ]);
+        context.actorAuthorizationVersion = buildUserAuthorizationVersion(
+            authorizationUsers.get(actorId),
+        );
+        candidateUsers = [
+            candidateUser(actorId),
+            candidateUser('user-tech', affected ? { facility: ['fa-1'], part: ['pa-1'] } : {}),
+        ];
+        mockPrisma.user.findMany.mockImplementation(async (args: any) => {
+            if (args.where?._includeDeleted) {
+                return args.where.id.in
+                    .map((id: string) => authorizationUsers.get(id))
+                    .filter(Boolean);
+            }
+            return candidateUsers.map((user) => ({
+                ...user,
+                facilityAssignments: [...user.facilityAssignments],
+                partAssignments: [...user.partAssignments],
+            }));
+        });
+        mockPrisma.user.findFirst.mockImplementation(async ({ where }: any) => (
+            where.id === actorId ? authorizationUsers.get(actorId) : null
+        ));
+        mockPrisma.user.updateMany.mockImplementation(async ({ where, data }: any) => {
+            const current = authorizationUsers.get(where.id);
+            if (!current || current.updatedAt.getTime() !== where.updatedAt.getTime()) return { count: 0 };
+            authorizationUsers.set(where.id, { ...current, updatedAt: data.updatedAt });
+            return { count: 1 };
+        });
+        mockPrisma.facility.findMany.mockResolvedValue([{ id: 'facility-1' }]);
+        mockPrisma.part.findMany.mockResolvedValue([{ id: 'part-1' }]);
+        mockPrisma.system.findMany.mockResolvedValue([{ id: 'system-1' }]);
+        mockPrisma.company.findFirst.mockResolvedValue({
+            isActive: true,
+            status: 'trial',
+            subscriptionEndDate: null,
+            trialEndsAt: new Date('2026-08-01T00:00:00.000Z'),
+        });
+        mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
+        mockPrisma.activityLog.create.mockResolvedValue({ id: 'audit-1' });
+        mockPrepareBarrier.mockResolvedValue(undefined);
+        mockFinalizeBarrier.mockResolvedValue(undefined);
+    }
 
     beforeEach(() => {
         vi.clearAllMocks();
-        mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
-        mockPrisma.user.findMany.mockResolvedValue([]);
-        mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
         (getTenantPrisma as any).mockReturnValue(mockPrisma);
+        installClearDb();
     });
 
-    it('deletes stock movements first', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes movement then command before inventory item inside the tenant transaction', async () => {
-        await clearDemoData(companyId);
+    it('deletes demo records in dependency order without deleting security audit history', async () => {
+        await clearDemoData(companyId, context);
 
         expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
         expect(mockPrisma.inventoryCommand.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
@@ -594,90 +706,263 @@ describe('clearDemoData', () => {
             .toBeLessThan(mockPrisma.inventoryCommand.deleteMany.mock.invocationCallOrder[0]);
         expect(mockPrisma.inventoryCommand.deleteMany.mock.invocationCallOrder[0])
             .toBeLessThan(mockPrisma.inventoryItem.deleteMany.mock.invocationCallOrder[0]);
+        expect(mockPrisma.activityLog.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('deletes notifications', async () => {
-        await clearDemoData(companyId);
+    it('uses the canonical lock order and the explicit 30 second transaction timeout', async () => {
+        await clearDemoData(companyId, context);
 
-        expect(mockPrisma.notification.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes activity logs', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.activityLog.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes work order checklists', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes work orders', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.workOrder.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes maintenance records', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.maintenanceRecord.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes inventory items', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.inventoryItem.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes suppliers', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.supplier.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes parts', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.part.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes systems', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.system.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('deletes facilities', async () => {
-        await clearDemoData(companyId);
-
-        expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
-    });
-
-    it('bumps every affected user authorization revision in the clear transaction', async () => {
-        const firstUpdatedAt = new Date('2026-07-14T00:00:00.000Z');
-        const secondUpdatedAt = new Date('2026-07-14T00:00:00.500Z');
-        mockPrisma.user.findMany.mockResolvedValue([
-            { id: 'user-a', updatedAt: firstUpdatedAt },
-            { id: 'user-b', updatedAt: secondUpdatedAt },
+        const lockTables = mockPrisma.$queryRaw.mock.calls.map(([query]: any[]) => (
+            query.strings.join(' ')
+        ));
+        expect(lockTables).toEqual([
+            expect.stringContaining('FROM "users"'),
+            expect.stringContaining('FROM "ranks"'),
+            expect.stringContaining('FROM "facilities"'),
+            expect.stringContaining('FROM "parts"'),
+            expect.stringContaining('FROM "systems"'),
+            expect.stringContaining('FROM "companies"'),
         ]);
-
-        const result = await clearDemoData(companyId);
-
-        expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
-        expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(1, {
-            where: { id: 'user-a', updatedAt: firstUpdatedAt },
-            data: { updatedAt: expect.any(Date) },
-        });
-        expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(2, {
-            where: { id: 'user-b', updatedAt: secondUpdatedAt },
-            data: { updatedAt: expect.any(Date) },
-        });
-        expect(result).toEqual({ affectedUserIds: ['user-a', 'user-b'] });
+        expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+            expect.any(Function),
+            { timeout: 30_000 },
+        );
     });
 
+    it('prepares the sorted affected-user barrier before the first delete and finalizes the new fingerprint', async () => {
+        const oldVersion = buildUserAuthorizationVersion(authorizationUsers.get('user-tech'));
+
+        const result = await clearDemoData(companyId, context);
+
+        expect(result).toEqual({ affectedUserIds: ['user-tech'] });
+        expect(mockPrepareBarrier).toHaveBeenCalledWith(
+            companyId,
+            'user-tech',
+            expect.stringMatching(/^[0-9a-f]{32}$/),
+        );
+        expect(mockPrepareBarrier.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.stockMovement.deleteMany.mock.invocationCallOrder[0]);
+        const finalizedVersion = mockFinalizeBarrier.mock.calls[0][3];
+        expect(finalizedVersion).toBe(buildUserAuthorizationVersion(authorizationUsers.get('user-tech')));
+        expect(finalizedVersion).not.toBe(oldVersion);
+    });
+
+    it('revokes refresh tokens and deactivates device sessions without deleting their evidence', async () => {
+        await clearDemoData(companyId, context);
+
+        expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+            where: {
+                companyId,
+                userId: { in: ['user-tech'] },
+                revokedAt: null,
+            },
+            data: { revokedAt: expect.any(Date) },
+        });
+        expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+            where: {
+                companyId,
+                userId: { in: ['user-tech'] },
+                isActive: true,
+            },
+            data: { isActive: false },
+        });
+        expect((mockPrisma.deviceSession as any).deleteMany).toBeUndefined();
+    });
+
+    it('writes a secret-free durable audit as the final transaction write', async () => {
+        await clearDemoData(companyId, context);
+
+        expect(mockPrisma.activityLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                action: 'DELETE',
+                entityType: 'CompanyDemoData',
+                entityId: companyId,
+                userId: actorId,
+                userNameSnapshot: 'Demo Admin',
+                companyId,
+                ipAddress: context.ipAddress,
+                requestId: context.requestId,
+                eventCode: 'DEMO_DATA_CLEARED',
+                outcome: 'committed',
+            }),
+        });
+        const serializedAudit = JSON.stringify(mockPrisma.activityLog.create.mock.calls[0]);
+        expect(serializedAudit).not.toMatch(/password|token|secret|credential/i);
+        expect(mockPrisma.activityLog.create.mock.invocationCallOrder[0])
+            .toBeGreaterThan(mockPrisma.deviceSession.updateMany.mock.invocationCallOrder[0]);
+        expect(mockPrisma.activityLog.create.mock.invocationCallOrder[0])
+            .toBeGreaterThan(mockPrisma.facility.deleteMany.mock.invocationCallOrder[0]);
+    });
+
+    it('supports a zero-assignment clear without preparing or finalizing a barrier', async () => {
+        installClearDb(false);
+
+        await expect(clearDemoData(companyId, context)).resolves.toEqual({ affectedUserIds: [] });
+
+        expect(mockPrepareBarrier).not.toHaveBeenCalled();
+        expect(mockFinalizeBarrier).not.toHaveBeenCalled();
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
+    });
+
+    it('retries a candidate race only before any barrier and then clears the stable set', async () => {
+        const third = authorizationUser('user-third');
+        authorizationUsers.set('user-third', third);
+        const firstSet = candidateUsers;
+        const secondSet = [
+            ...candidateUsers,
+            candidateUser('user-third', { facility: ['fa-third'] }),
+        ].sort((left, right) => left.id.localeCompare(right.id));
+        let candidateRead = 0;
+        mockPrisma.user.findMany.mockImplementation(async (args: any) => {
+            if (args.where?._includeDeleted) {
+                return args.where.id.in.map((id: string) => authorizationUsers.get(id)).filter(Boolean);
+            }
+            candidateRead += 1;
+            return (candidateRead === 1 ? firstSet : secondSet).map((user) => ({ ...user }));
+        });
+
+        await expect(clearDemoData(companyId, context)).resolves.toEqual({
+            affectedUserIds: ['user-tech', 'user-third'],
+        });
+
+        expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(mockPrepareBarrier.mock.calls.map((call) => call[1]).sort())
+            .toEqual(['user-tech', 'user-third']);
+        expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledOnce();
+    });
+
+    it('stops after three pre-barrier candidate races without deleting data', async () => {
+        let candidateRead = 0;
+        mockPrisma.user.findMany.mockImplementation(async (args: any) => {
+            if (args.where?._includeDeleted) return [];
+            candidateRead += 1;
+            const extraCount = Math.floor(candidateRead / 2);
+            return [
+                ...candidateUsers,
+                ...Array.from({ length: extraCount }, (_, index) => ({
+                    id: `race-${index}`,
+                    rankId: null,
+                    updatedAt: initialUpdatedAt,
+                    facilityAssignments: [{ id: `fa-race-${index}` }],
+                    partAssignments: [],
+                })),
+            ].sort((left, right) => left.id.localeCompare(right.id));
+        });
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'DEMO_CLEAR_CONCURRENT_CHANGE',
+        });
+        expect(mockPrisma.$transaction).toHaveBeenCalledTimes(3);
+        expect(mockPrepareBarrier).not.toHaveBeenCalled();
+        expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('fails before deletes when barrier preparation is unavailable', async () => {
+        mockPrepareBarrier.mockRejectedValue(new Error('redis unavailable'));
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+        });
+
+        expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('returns a typed 503 when the committed barrier cannot be finalized', async () => {
+        mockFinalizeBarrier.mockRejectedValue(new Error('redis unavailable'));
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+        });
+
+        expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
+    });
+
+    it('reconciles an ambiguous commit to the fresh fingerprint instead of the old one', async () => {
+        const oldVersion = buildUserAuthorizationVersion(authorizationUsers.get('user-tech'));
+        mockPrisma.$transaction.mockImplementation(async (callback: any) => {
+            await callback(mockPrisma);
+            throw new Error('commit acknowledgement lost');
+        });
+
+        await expect(clearDemoData(companyId, context)).rejects.toThrow('commit acknowledgement lost');
+
+        const reconciledVersion = mockFinalizeBarrier.mock.calls[0][3];
+        expect(reconciledVersion).toBe(buildUserAuthorizationVersion(authorizationUsers.get('user-tech')));
+        expect(reconciledVersion).not.toBe(oldVersion);
+    });
+
+    it('aborts the request when the final durable audit write fails', async () => {
+        mockPrisma.activityLog.create.mockRejectedValue(new Error('audit unavailable'));
+
+        await expect(clearDemoData(companyId, context)).rejects.toThrow('audit unavailable');
+
+        expect(mockPrisma.activityLog.create).toHaveBeenCalledOnce();
+        expect(mockFinalizeBarrier).toHaveBeenCalledOnce();
+    });
+
+    it('revalidates the locked actor and tenant before preparing barriers or deleting', async () => {
+        authorizationUsers.set(actorId, authorizationUser(actorId, { role: 'TECHNICIAN' }));
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'DEMO_CLEAR_ACTOR_FORBIDDEN',
+        });
+        expect(mockPrepareBarrier).not.toHaveBeenCalled();
+        expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a stale in-flight administrator authorization version before barriers or deletes', async () => {
+        context.actorAuthorizationVersion = 'stale-authorization-version';
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'DEMO_CLEAR_ACTOR_AUTHORIZATION_STALE',
+        });
+        expect(mockPrepareBarrier).not.toHaveBeenCalled();
+        expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a missing administrator authorization version before barriers or deletes', async () => {
+        context.actorAuthorizationVersion = '';
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'DEMO_CLEAR_ACTOR_VERSION_REQUIRED',
+        });
+        expect(mockPrepareBarrier).not.toHaveBeenCalled();
+        expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('requires trial status unless the controlled server-side override is enabled', async () => {
+        mockPrisma.company.findFirst.mockResolvedValue({
+            isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        });
+
+        await expect(clearDemoData(companyId, context)).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'DEMO_CLEAR_TENANT_FORBIDDEN',
+        });
+        await expect(clearDemoData(companyId, {
+            ...context,
+            allowNonTrialTenant: true,
+        })).resolves.toEqual({ affectedUserIds: ['user-tech'] });
+        expect(mockPrisma.activityLog.create).toHaveBeenLastCalledWith({
+            data: expect.objectContaining({
+                metadata: expect.objectContaining({ overrideUsed: true }),
+            }),
+        });
+    });
 });
 
 describe('root seed inventory source contract', () => {

@@ -1,14 +1,56 @@
 import { Router, Request, Response } from 'express';
+import { body, validationResult } from 'express-validator';
 import {authenticate, requireRole} from '../middleware';
 import { seedDemoData, clearDemoData, DemoSector } from '../services/demoSeedService';
 import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { invalidateUserCache } from '../middleware/auth';
-import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { invalidateUserCacheAcrossInstances } from '../middleware/auth';
+import { disconnectPersonnelSocketsAcrossInstances } from '../socket/socketServer';
+import { HttpError } from '../utils/errors';
 
 const DEMO_SECTORS: DemoSector[] = ['MARITIME', 'MANUFACTURING'];
+const DEMO_CLEAR_PROPAGATION_CONCURRENCY = 16;
 
 const router = Router();
+
+async function propagateDemoClearAuthorization(
+    companyId: string,
+    affectedUserIds: string[],
+): Promise<void> {
+    const userIds = [...new Set(affectedUserIds)].sort();
+    const outcomes: PromiseSettledResult<void>[] = new Array(userIds.length);
+    let nextIndex = 0;
+    const worker = async () => {
+        while (true) {
+            const index = nextIndex;
+            nextIndex += 1;
+            if (index >= userIds.length) return;
+            const userId = userIds[index];
+            const effects = await Promise.allSettled([
+                invalidateUserCacheAcrossInstances(userId),
+                disconnectPersonnelSocketsAcrossInstances(
+                    companyId,
+                    [userId],
+                    'demo-assignments-cleared',
+                ),
+            ]);
+            outcomes[index] = effects.every((effect) => effect.status === 'fulfilled')
+                ? { status: 'fulfilled', value: undefined }
+                : { status: 'rejected', reason: new Error('Authorization propagation failed') };
+        }
+    };
+    await Promise.all(Array.from(
+        { length: Math.min(DEMO_CLEAR_PROPAGATION_CONCURRENCY, userIds.length) },
+        () => worker(),
+    ));
+    if (outcomes.some((outcome) => outcome.status === 'rejected')) {
+        throw new HttpError(
+            503,
+            'DEMO_CLEAR_AUTHORIZATION_PROPAGATION_FAILED',
+            'Demo data was cleared but authorization propagation is incomplete',
+        );
+    }
+}
 
 // All demo routes require authentication + ADMIN role
 router.use(authenticate, requireRole('ADMIN'));
@@ -52,41 +94,58 @@ router.post('/seed', async (req: Request, res: Response) => {
 // ============================================
 // CLEAR DEMO DATA
 // ============================================
-router.delete('/clear', async (req: Request, res: Response) => {
-    try {
-        const companyId = req.user!.companyId;
-        const db = getTenantPrisma(companyId);
-
-        // Guard: only allow wiping ALL company data on trial tenants (or when explicitly
-        // overridden via env for controlled ops use). Prevents accidental catastrophic
-        // data loss on real customer tenants.
-        const company = await db.company.findFirst({
-            where: { id: companyId },
-            select: { status: true },
-        });
-        if (company?.status !== 'trial' && process.env.ALLOW_DEMO_CLEAR !== 'true') {
-            res.status(403).json({
-                success: false,
-                error: 'Demo clear is only allowed on trial tenants'});
-            return;
+router.delete(
+    '/clear',
+    body().custom((payload) => {
+        if (
+            payload !== undefined
+            && (
+                payload === null
+                || typeof payload !== 'object'
+                || Array.isArray(payload)
+                || Object.keys(payload).length > 0
+            )
+        ) {
+            throw new Error('Demo clear does not accept request fields');
         }
+        return true;
+    }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: {
+                        code: 'INVALID_DEMO_CLEAR_REQUEST',
+                        message: 'Demo clear does not accept request fields',
+                    },
+                });
+                return;
+            }
+            const companyId = req.user!.companyId;
+            const { affectedUserIds } = await clearDemoData(companyId, {
+                actorId: req.user!.id,
+                actorAuthorizationVersion: req.user!.authzVersion,
+                ipAddress: req.ip || null,
+                requestId: req.requestId ?? null,
+                allowNonTrialTenant: process.env.ALLOW_DEMO_CLEAR === 'true',
+            });
+            await propagateDemoClearAuthorization(companyId, affectedUserIds);
 
-        const { affectedUserIds } = await clearDemoData(companyId);
-        for (const userId of affectedUserIds) invalidateUserCache(userId);
-        disconnectPersonnelSockets(
-            companyId,
-            affectedUserIds,
-            'demo-assignments-cleared',
-        );
-
-        res.json({
-            success: true,
-            message: 'All demo data cleared.'});
-    } catch (error) {
-        logger.error('Demo clear error', { error, companyId: req.user?.companyId });
-        res.status(500).json({ success: false, error: 'Failed to clear demo data.' });
-    }
-});
+            res.json({
+                success: true,
+                message: 'All demo data cleared.'});
+        } catch (error: any) {
+            logger.error('Demo clear error', { error, companyId: req.user?.companyId });
+            const statusCode = error?.statusCode ?? 500;
+            const code = error?.code ?? 'DEMO_CLEAR_FAILED';
+            const message = error?.statusCode
+                ? error.message
+                : 'Failed to clear demo data.';
+            res.status(statusCode).json({ error: { code, message } });
+        }
+    },
+);
 
 // ============================================
 // ONBOARDING COMPLETE

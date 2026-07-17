@@ -1,9 +1,25 @@
 import { prisma } from '../config/database';
-import { CriticalLevel, Sector, NotificationType, Prisma } from '@prisma/client';
+import {
+    CriticalLevel,
+    LogAction,
+    NotificationType,
+    Prisma,
+    Sector,
+    UserRole,
+    UserStatus,
+} from '@prisma/client';
 import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import {
+    buildUserAuthorizationVersion,
+    COMPANY_AUTHENTICATION_STATE_SELECT,
+    isCompanyAuthenticationEligible,
+    nextAuthorizationUpdatedAt,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
 import { seedInventoryItemWithOpeningBalance } from './seedInventoryLedger';
+import { runUsersAuthorizationMutation } from './authorizationBarrierService';
+import { HttpError } from '../utils/errors';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -588,69 +604,378 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     };
 }
 
+const DEMO_CLEAR_MAX_ATTEMPTS = 3;
+
+export interface DemoClearContext {
+    actorId: string;
+    actorAuthorizationVersion?: string;
+    ipAddress?: string | null;
+    requestId?: string | null;
+    allowNonTrialTenant?: boolean;
+}
+
+interface DemoClearCandidateUser {
+    id: string;
+    rankId: string | null;
+    updatedAt: Date;
+    facilityAssignments: { id: string }[];
+    partAssignments: { id: string }[];
+}
+
+interface DemoClearCandidates {
+    users: DemoClearCandidateUser[];
+    affectedUserIds: string[];
+    rankIds: string[];
+    facilityIds: string[];
+    partIds: string[];
+    systemIds: string[];
+}
+
+function sortedUniqueIds(ids: string[]): string[] {
+    return [...new Set(ids)].sort();
+}
+
+function sameIds(left: string[], right: string[]): boolean {
+    return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+function sameCandidateUsers(
+    left: DemoClearCandidateUser[],
+    right: DemoClearCandidateUser[],
+): boolean {
+    if (left.length !== right.length) return false;
+    return left.every((user, index) => {
+        const candidate = right[index];
+        return user.id === candidate.id
+            && user.rankId === candidate.rankId
+            && user.updatedAt.getTime() === candidate.updatedAt.getTime()
+            && sameIds(
+                sortedUniqueIds(user.facilityAssignments.map(({ id }) => id)),
+                sortedUniqueIds(candidate.facilityAssignments.map(({ id }) => id)),
+            )
+            && sameIds(
+                sortedUniqueIds(user.partAssignments.map(({ id }) => id)),
+                sortedUniqueIds(candidate.partAssignments.map(({ id }) => id)),
+            );
+    });
+}
+
+async function collectDemoClearCandidates(
+    db: any,
+    companyId: string,
+    actorId: string,
+): Promise<DemoClearCandidates> {
+    const users: DemoClearCandidateUser[] = await db.user.findMany({
+        where: {
+            companyId,
+            OR: [
+                { id: actorId },
+                { facilityAssignments: { some: {} } },
+                { partAssignments: { some: {} } },
+            ],
+        },
+        select: {
+            id: true,
+            rankId: true,
+            updatedAt: true,
+            facilityAssignments: { select: { id: true }, orderBy: { id: 'asc' } },
+            partAssignments: { select: { id: true }, orderBy: { id: 'asc' } },
+        },
+        orderBy: { id: 'asc' },
+    });
+    const facilities = await db.facility.findMany({
+        where: { companyId },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+    });
+    const parts = await db.part.findMany({
+        where: { companyId },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+    });
+    const systems = await db.system.findMany({
+        where: { companyId },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+    });
+
+    const affectedUserIds = users
+        .filter((user) => user.facilityAssignments.length > 0 || user.partAssignments.length > 0)
+        .map(({ id }) => id);
+    return {
+        users,
+        affectedUserIds: sortedUniqueIds(affectedUserIds),
+        rankIds: sortedUniqueIds(users.flatMap(({ rankId }) => rankId ? [rankId] : [])),
+        facilityIds: facilities.map(({ id }: { id: string }) => id),
+        partIds: parts.map(({ id }: { id: string }) => id),
+        systemIds: systems.map(({ id }: { id: string }) => id),
+    };
+}
+
+async function lockDemoClearCandidates(
+    tx: any,
+    companyId: string,
+    candidates: DemoClearCandidates,
+): Promise<void> {
+    const userIds = candidates.users.map(({ id }) => id);
+    if (userIds.length > 0) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "users"
+            WHERE "companyId" = ${companyId}
+              AND "id" IN (${Prisma.join(userIds)})
+            ORDER BY "id" FOR UPDATE
+        `);
+    }
+    if (candidates.rankIds.length > 0) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "ranks"
+            WHERE "companyId" = ${companyId}
+              AND "id" IN (${Prisma.join(candidates.rankIds)})
+            ORDER BY "id" FOR UPDATE
+        `);
+    }
+    if (candidates.facilityIds.length > 0) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "facilities"
+            WHERE "companyId" = ${companyId}
+              AND "id" IN (${Prisma.join(candidates.facilityIds)})
+            ORDER BY "id" FOR UPDATE
+        `);
+    }
+    if (candidates.partIds.length > 0) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "parts"
+            WHERE "companyId" = ${companyId}
+              AND "id" IN (${Prisma.join(candidates.partIds)})
+            ORDER BY "id" FOR UPDATE
+        `);
+    }
+    if (candidates.systemIds.length > 0) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "systems"
+            WHERE "companyId" = ${companyId}
+              AND "id" IN (${Prisma.join(candidates.systemIds)})
+            ORDER BY "id" FOR UPDATE
+        `);
+    }
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "companies"
+        WHERE "id" = ${companyId}
+        FOR UPDATE
+    `);
+}
+
+function sameDemoClearCandidates(
+    left: DemoClearCandidates,
+    right: DemoClearCandidates,
+): boolean {
+    return sameCandidateUsers(left.users, right.users)
+        && sameIds(left.affectedUserIds, right.affectedUserIds)
+        && sameIds(left.rankIds, right.rankIds)
+        && sameIds(left.facilityIds, right.facilityIds)
+        && sameIds(left.partIds, right.partIds)
+        && sameIds(left.systemIds, right.systemIds);
+}
+
+function demoClearCandidatesChanged(): HttpError {
+    return Object.assign(
+        new HttpError(
+            409,
+            'DEMO_CLEAR_CONCURRENT_CHANGE',
+            'Demo data changed while the clear was starting; retry the request',
+        ),
+        { retryDemoClear: true },
+    );
+}
+
+function isRetryableDemoClear(error: unknown): boolean {
+    return (error as { retryDemoClear?: boolean })?.retryDemoClear === true;
+}
+
 /**
- * Clears all demo/generated data for a company, keeping the company, admin user, and defaults.
+ * Clears demo/generated tenant data while preserving the company, personnel,
+ * defaults, and the complete security audit history.
  */
-export async function clearDemoData(companyId: string): Promise<{ affectedUserIds: string[] }> {
+export async function clearDemoData(
+    companyId: string,
+    context: DemoClearContext,
+): Promise<{ affectedUserIds: string[] }> {
     const db = getTenantPrisma(companyId);
-    const affectedUserIds = await db.$transaction(async (tx: any) => {
-        const affectedUsers = await tx.user.findMany({
-            where: {
-                OR: [
-                    { facilityAssignments: { some: {} } },
-                    { partAssignments: { some: {} } },
-                ],
-            },
-            select: { id: true, updatedAt: true },
-            orderBy: { id: 'asc' },
-        });
-        if (affectedUsers.length > 0) {
-            await tx.$queryRaw(Prisma.sql`
-                SELECT "id"
-                FROM "users"
-                WHERE "companyId" = ${companyId}
-                  AND "id" IN (${Prisma.join(affectedUsers.map(({ id }: { id: string }) => id))})
-                ORDER BY "id"
-                FOR UPDATE
-            `);
-        }
 
-        // Delete in dependency order (most dependent first). Assignment
-        // deletion and authorization-revision bumps share this transaction,
-        // so a demo clear cannot leave an active stale scope token behind.
-        await tx.stockMovement.deleteMany({ where: { companyId } });
-        await tx.inventoryCommand.deleteMany({ where: { companyId } });
-        await tx.notification.deleteMany({ where: { companyId } });
-        await tx.activityLog.deleteMany({ where: { companyId } });
-        await tx.workOrderChecklist.deleteMany({ where: { companyId } });
-        await tx.workOrder.deleteMany({ where: { companyId } });
-        await tx.maintenanceRecord.deleteMany({ where: { companyId } });
-        await tx.runningHoursLog.deleteMany({ where: { companyId } });
-        await tx.billOfMaterial.deleteMany({ where: { companyId } });
-        await tx.partAssignment.deleteMany({ where: { companyId } });
-        await tx.facilityAssignment.deleteMany({ where: { companyId } });
-        await tx.certificate.deleteMany({ where: { companyId } });
-        await tx.survey.deleteMany({ where: { companyId } });
-        await tx.photo.deleteMany({ where: { companyId } });
-        await tx.document.deleteMany({ where: { companyId } });
-        await tx.inventoryItem.deleteMany({ where: { companyId } });
-        await tx.supplier.deleteMany({ where: { companyId } });
-        await tx.part.deleteMany({ where: { companyId } });
-        await tx.system.deleteMany({ where: { companyId } });
-        await tx.facility.deleteMany({ where: { companyId } });
+    for (let attempt = 1; attempt <= DEMO_CLEAR_MAX_ATTEMPTS; attempt += 1) {
+        const candidates = await collectDemoClearCandidates(db, companyId, context.actorId);
+        try {
+            const affectedUserIds = await runUsersAuthorizationMutation(
+                db,
+                companyId,
+                async (tx, beginBarriers) => {
+                    await lockDemoClearCandidates(tx, companyId, candidates);
+                    const stableCandidates = await collectDemoClearCandidates(
+                        tx,
+                        companyId,
+                        context.actorId,
+                    );
+                    if (!sameDemoClearCandidates(candidates, stableCandidates)) {
+                        throw demoClearCandidatesChanged();
+                    }
 
-        for (const user of affectedUsers) {
-            const touched = await tx.user.updateMany({
-                where: { id: user.id, updatedAt: user.updatedAt },
-                data: { updatedAt: nextAuthorizationUpdatedAt(user.updatedAt) },
+                    const actor = await tx.user.findFirst({
+                        where: { id: context.actorId, _includeDeleted: true },
+                        select: { ...USER_AUTHORIZATION_STATE_SELECT, name: true },
+                    });
+                    const company = await tx.company.findFirst({
+                        where: { id: companyId },
+                        select: COMPANY_AUTHENTICATION_STATE_SELECT,
+                    });
+                    if (
+                        !actor
+                        || actor.companyId !== companyId
+                        || actor.deletedAt !== null
+                        || !actor.isActive
+                        || actor.status !== UserStatus.APPROVED
+                        || !actor.emailVerified
+                        || ![UserRole.ADMIN, UserRole.SUPER_ADMIN].includes(actor.role)
+                    ) {
+                        throw new HttpError(
+                            403,
+                            'DEMO_CLEAR_ACTOR_FORBIDDEN',
+                            'An active approved administrator is required to clear demo data',
+                        );
+                    }
+                    if (!context.actorAuthorizationVersion) {
+                        throw new HttpError(
+                            403,
+                            'DEMO_CLEAR_ACTOR_VERSION_REQUIRED',
+                            'A current administrator authorization version is required',
+                        );
+                    }
+                    if (buildUserAuthorizationVersion(actor) !== context.actorAuthorizationVersion) {
+                        throw new HttpError(
+                            409,
+                            'DEMO_CLEAR_ACTOR_AUTHORIZATION_STALE',
+                            'Administrator authorization changed; authenticate again before clearing demo data',
+                        );
+                    }
+                    if (
+                        !company
+                        || !isCompanyAuthenticationEligible(company)
+                        || (company.status !== 'trial' && !context.allowNonTrialTenant)
+                    ) {
+                        throw new HttpError(
+                            403,
+                            'DEMO_CLEAR_TENANT_FORBIDDEN',
+                            'Demo clear is only allowed on an eligible trial tenant',
+                        );
+                    }
+
+                    if (stableCandidates.affectedUserIds.length > 0) {
+                        await beginBarriers(stableCandidates.affectedUserIds);
+                    }
+
+                    // Delete in dependency order. Assignment deletion, user
+                    // revision bumps, and the durable audit record commit together.
+                    await tx.stockMovement.deleteMany({ where: { companyId } });
+                    await tx.inventoryCommand.deleteMany({ where: { companyId } });
+                    await tx.notification.deleteMany({ where: { companyId } });
+                    await tx.workOrderChecklist.deleteMany({ where: { companyId } });
+                    await tx.workOrder.deleteMany({ where: { companyId } });
+                    await tx.maintenanceRecord.deleteMany({ where: { companyId } });
+                    await tx.runningHoursLog.deleteMany({ where: { companyId } });
+                    await tx.billOfMaterial.deleteMany({ where: { companyId } });
+                    await tx.partAssignment.deleteMany({ where: { companyId } });
+                    await tx.facilityAssignment.deleteMany({ where: { companyId } });
+                    await tx.certificate.deleteMany({ where: { companyId } });
+                    await tx.survey.deleteMany({ where: { companyId } });
+                    await tx.photo.deleteMany({ where: { companyId } });
+                    await tx.document.deleteMany({ where: { companyId } });
+                    await tx.inventoryItem.deleteMany({ where: { companyId } });
+                    await tx.supplier.deleteMany({ where: { companyId } });
+                    await tx.part.deleteMany({ where: { companyId } });
+                    await tx.system.deleteMany({ where: { companyId } });
+                    await tx.facility.deleteMany({ where: { companyId } });
+
+                    const affectedUserIdSet = new Set(stableCandidates.affectedUserIds);
+                    const affectedUsers = stableCandidates.users.filter(({ id }) => (
+                        affectedUserIdSet.has(id)
+                    ));
+                    for (const user of affectedUsers) {
+                        const touched = await tx.user.updateMany({
+                            where: { id: user.id, updatedAt: user.updatedAt },
+                            data: { updatedAt: nextAuthorizationUpdatedAt(user.updatedAt) },
+                        });
+                        if (touched.count !== 1) {
+                            throw new HttpError(
+                                409,
+                                'DEMO_CLEAR_AUTHORIZATION_CHANGED',
+                                'Personnel authorization changed during demo clear',
+                            );
+                        }
+                    }
+                    const revokedAt = new Date();
+                    if (stableCandidates.affectedUserIds.length > 0) {
+                        await tx.refreshToken.updateMany({
+                            where: {
+                                companyId,
+                                userId: { in: stableCandidates.affectedUserIds },
+                                revokedAt: null,
+                            },
+                            data: { revokedAt },
+                        });
+                        await tx.deviceSession.updateMany({
+                            where: {
+                                companyId,
+                                userId: { in: stableCandidates.affectedUserIds },
+                                isActive: true,
+                            },
+                            data: { isActive: false },
+                        });
+                    }
+
+                    // This must remain the final write in the transaction. Never
+                    // delete tenant-wide activity history during a demo clear.
+                    await tx.activityLog.create({
+                        data: {
+                            action: LogAction.DELETE,
+                            entityType: 'CompanyDemoData',
+                            entityId: companyId,
+                            description: 'Demo tenant data cleared',
+                            metadata: {
+                                affectedUserCount: stableCandidates.affectedUserIds.length,
+                                facilityCount: stableCandidates.facilityIds.length,
+                                partCount: stableCandidates.partIds.length,
+                                systemCount: stableCandidates.systemIds.length,
+                                overrideUsed: company.status !== 'trial'
+                                    && context.allowNonTrialTenant === true,
+                            },
+                            userId: actor.id,
+                            userNameSnapshot: actor.name,
+                            companyId,
+                            ipAddress: context.ipAddress ?? null,
+                            requestId: context.requestId ?? null,
+                            eventCode: 'DEMO_DATA_CLEARED',
+                            category: 'AUTHORIZATION',
+                            outcome: 'committed',
+                        },
+                    });
+
+                    return {
+                        changedUserIds: stableCandidates.affectedUserIds,
+                        value: stableCandidates.affectedUserIds,
+                    };
+                },
+                { transactionOptions: { timeout: 30_000 } },
+            );
+
+            logger.info('Demo data cleared', {
+                companyId,
+                affectedUserCount: affectedUserIds.length,
             });
-            if (touched.count !== 1) {
-                throw new Error(`Personnel authorization changed during demo clear: ${user.id}`);
-            }
+            return { affectedUserIds };
+        } catch (error) {
+            if (isRetryableDemoClear(error) && attempt < DEMO_CLEAR_MAX_ATTEMPTS) continue;
+            throw error;
         }
-        return affectedUsers.map(({ id }: { id: string }) => id);
-    }, { timeout: 30_000 });
+    }
 
-    logger.info('Demo data cleared', { companyId });
-    return { affectedUserIds };
+    throw demoClearCandidatesChanged();
 }

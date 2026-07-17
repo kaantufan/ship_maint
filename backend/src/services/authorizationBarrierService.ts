@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { HttpError } from '../utils/errors';
 import {
     buildUserAuthorizationVersion,
@@ -13,7 +14,16 @@ export interface AuthorizationBarrierDb {
     user: {
         findFirst(args: unknown): Promise<any>;
     };
-    $transaction<T>(callback: (tx: any) => Promise<T>): Promise<T>;
+    $transaction<T>(
+        callback: (tx: any) => Promise<T>,
+        options?: AuthorizationTransactionOptions,
+    ): Promise<T>;
+}
+
+export interface AuthorizationTransactionOptions {
+    maxWait?: number;
+    timeout?: number;
+    isolationLevel?: Prisma.TransactionIsolationLevel;
 }
 
 export interface AuthorizationBatchBarrierDb extends AuthorizationBarrierDb {
@@ -43,6 +53,7 @@ interface AuthorizationBarrierOptions {
 
 interface AuthorizationBatchBarrierOptions {
     onFinalizationOutcome?: (outcome: 'accepted' | 'failed') => Promise<void>;
+    transactionOptions?: AuthorizationTransactionOptions;
     readCurrentVersions?: (
         db: Pick<AuthorizationBatchBarrierDb, 'user'>,
         companyId: string,
@@ -329,7 +340,7 @@ export async function runUsersAuthorizationMutation<T>(
     let nextVersions = new Map<string, string>();
 
     try {
-        committedResult = await db.$transaction(async (tx: any) => {
+        const executeMutation = async (tx: any) => {
             const beginBarriers = async (userIds: string[]) => {
                 if (preparedUserIds !== null) {
                     throw new Error('Authorization barriers already prepared');
@@ -378,7 +389,10 @@ export async function runUsersAuthorizationMutation<T>(
                 throw new Error('Authorization state set changed during bulk read');
             }
             return { ...result, changedUserIds };
-        });
+        };
+        committedResult = options.transactionOptions
+            ? await db.$transaction(executeMutation, options.transactionOptions)
+            : await db.$transaction(executeMutation);
     } catch (error) {
         const ownedHandles = [...handles.values()].sort((left, right) => (
             left.userId.localeCompare(right.userId)

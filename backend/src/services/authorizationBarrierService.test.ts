@@ -599,6 +599,25 @@ describe('multi-user authorization barrier transaction reconciliation', () => {
         expect(barrierMocks.finalize).not.toHaveBeenCalled();
     });
 
+    it('forwards explicit interactive transaction options for long-running batch mutations', async () => {
+        const db: any = {
+            user: { findFirst: vi.fn() },
+            $transaction: vi.fn(async (callback) => callback(db)),
+        };
+
+        await expect(runUsersAuthorizationMutation(
+            db,
+            'company-1',
+            async () => ({ changedUserIds: [], value: 'cleared' }),
+            { transactionOptions: { maxWait: 4_000, timeout: 30_000 } },
+        )).resolves.toBe('cleared');
+
+        expect(db.$transaction).toHaveBeenCalledWith(
+            expect.any(Function),
+            { maxWait: 4_000, timeout: 30_000 },
+        );
+    });
+
     it('rejects a non-empty changed set when no barrier was prepared', async () => {
         const db: any = {
             user: { findFirst: vi.fn() },
