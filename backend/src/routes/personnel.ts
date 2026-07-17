@@ -119,6 +119,24 @@ function personnelError(
     return res.status(500).json(buildErrorResponse(fallbackCode, fallbackMessage));
 }
 
+function personnelMutationError(
+    res: Response,
+    error: unknown,
+    fallbackCode: string,
+    fallbackMessage: string,
+): Response {
+    if (error instanceof HttpError) {
+        return res.status(error.statusCode).json({
+            error: {
+                code: error.code,
+                message: error.message,
+            },
+        });
+    }
+
+    return personnelError(res, error, fallbackCode, fallbackMessage);
+}
+
 async function updateActivePersonnelRow(
     tx: any,
     id: string,
@@ -807,7 +825,7 @@ router.put('/:id',
 
             res.json({ success: true, data: updatedUser });
         } catch (error) {
-            personnelError(res, error, 'PERSONNEL_UPDATE_FAILED', 'Failed to update personnel');
+            personnelMutationError(res, error, 'PERSONNEL_UPDATE_FAILED', 'Failed to update personnel');
         }
     }
 );

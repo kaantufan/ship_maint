@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Request, Response } from 'express';
 
 // ─── Mocks ────────────────────────────────────────────────────────────
 vi.mock('../config/tenantPrisma', () => ({
@@ -12,36 +11,13 @@ vi.mock('../middleware', () => ({
     canManagePersonnelMiddleware: (_req: any, _res: any, next: any) => next(),
     checkUserLimit: (_req: any, _res: any, next: any) => next(),
     hasPermission: () => (_req: any, _res: any, next: any) => next()}));
-// Create a chainable mock that is also a valid Express middleware (callable)
-function createValidatorChain(): any {
-    const fn: any = (_req: any, _res: any, next: any) => next();
-    fn.trim = () => createValidatorChain();
-    fn.isLength = () => createValidatorChain();
-    fn.isEmail = () => createValidatorChain();
-    fn.normalizeEmail = () => createValidatorChain();
-    fn.optional = () => createValidatorChain();
-    fn.isUUID = () => createValidatorChain();
-    fn.isArray = () => createValidatorChain();
-    fn.isBoolean = () => createValidatorChain();
-    fn.isInt = () => createValidatorChain();
-    fn.isIn = () => createValidatorChain();
-    fn.isFloat = () => createValidatorChain();
-    fn.isISO8601 = () => createValidatorChain();
-    fn.isURL = () => createValidatorChain();
-    fn.matches = () => createValidatorChain();
-    fn.isString = () => createValidatorChain();
-    fn.notEmpty = () => createValidatorChain();
-    fn.toInt = () => createValidatorChain();
-    fn.toFloat = () => createValidatorChain();
-    fn.withMessage = () => createValidatorChain();
-    fn.custom = () => createValidatorChain();
-    fn.run = vi.fn();
-    return fn;
-}
-
-vi.mock('express-validator', () => ({
-    validationResult: vi.fn(),
-    body: () => createValidatorChain()}));
+vi.mock('express-validator', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('express-validator')>();
+    return {
+        ...actual,
+        validationResult: vi.fn(actual.validationResult),
+    };
+});
 vi.mock('bcryptjs', () => ({
     default: { hash: vi.fn().mockResolvedValue('hashed-password') }}));
 vi.mock('../utils/password', () => ({
@@ -67,7 +43,7 @@ import { validationResult } from 'express-validator';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { runUserAuthorizationMutation } from '../services/authorizationBarrierService';
 import { HttpError } from '../utils/errors';
-import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildUser, buildPersonnel } from '../__tests__/helpers/factories';
 
@@ -84,12 +60,45 @@ function getRouteHandler(r: any, method: string, path: string) {
     throw new Error(`Route ${method} ${path} not found`);
 }
 
+function getRouteStack(r: any, method: string, path: string) {
+    for (const layer of r.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack.map((entry: any) => entry.handle);
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
+async function runRouteStack(
+    stack: Array<(req: any, res: any, next: (error?: unknown) => unknown) => unknown>,
+    req: any,
+    res: any,
+): Promise<void> {
+    const dispatch = async (index: number): Promise<void> => {
+        if (index >= stack.length) return;
+        let nextPromise: Promise<void> | undefined;
+        const next = (error?: unknown) => {
+            if (error) throw error;
+            nextPromise = dispatch(index + 1);
+            return nextPromise;
+        };
+        await stack[index](req, res, next);
+        if (nextPromise) await nextPromise;
+    };
+    await dispatch(0);
+}
+
 // ─── Shared state ─────────────────────────────────────────────────────
 let mockPrisma: ReturnType<typeof createMockPrisma>;
 const beginAuthorizationBarrier = vi.fn().mockResolvedValue(undefined);
 
 function validRequest() {
     (validationResult as any).mockReturnValue({ isEmpty: () => true, array: () => [] });
+}
+
+async function useRealRequestValidation(): Promise<void> {
+    const actual = await vi.importActual<typeof import('express-validator')>('express-validator');
+    (validationResult as any).mockImplementation(actual.validationResult);
 }
 
 function invalidRequest(errors: any[] = [{ msg: 'Invalid', path: 'name' }]) {
@@ -888,6 +897,7 @@ describe('POST / - create personnel', () => {
 // =====================================================================
 describe('PUT /:id - update personnel', () => {
     const handler = getRouteHandler(router, 'put', '/:id');
+    const stack = getRouteStack(router, 'put', '/:id');
 
     it('should update personnel name successfully', async () => {
         const existing = buildPersonnel({ id: 'p1' });
@@ -940,8 +950,30 @@ describe('PUT /:id - update personnel', () => {
         expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
 
+    it('stops a malformed facility assignment in the real validator stack before the barrier wrapper', async () => {
+        await useRealRequestValidation();
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+            body: { facilityIds: ['not-a-uuid'] },
+        });
+        const res = createMockRes();
+
+        await runRouteStack(stack, req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect(runUserAuthorizationMutation).not.toHaveBeenCalled();
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+    });
+
     it('should replace facility assignments when facilityIds provided', async () => {
-        const existing = buildPersonnel({ id: 'p1' });
+        const targetId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const facilityIds = [
+            '44444444-4444-4444-8444-444444444444',
+            '55555555-5555-4555-8555-555555555555',
+        ];
+        const existing = buildPersonnel({ id: targetId });
         mockPrisma.user.findFirst
             .mockResolvedValueOnce(existing)
             .mockResolvedValueOnce({ ...existing, facilityAssignments: [] });
@@ -960,7 +992,7 @@ describe('PUT /:id - update personnel', () => {
                     findMany: vi.fn().mockResolvedValue([lockedActorRecord(), existing]),
                     updateMany: txUserUpdateMany,
                 },
-                facility: { findMany: vi.fn().mockResolvedValue([{ id: 'f1' }, { id: 'f2' }]) },
+                facility: { findMany: vi.fn().mockResolvedValue(facilityIds.map((id) => ({ id }))) },
                 part: { findMany: vi.fn().mockResolvedValue([]) },
                 facilityAssignment: { deleteMany: txDeleteMany, createMany: txCreateMany },
                 partAssignment: { deleteMany: vi.fn(), createMany: vi.fn() },
@@ -972,26 +1004,26 @@ describe('PUT /:id - update personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'p1' },
-            body: { facilityIds: ['f1', 'f2'] }});
+            params: { id: targetId },
+            body: { facilityIds }});
         const res = createMockRes();
 
         await handler(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(txDeleteMany).toHaveBeenCalledWith({ where: { userId: 'p1' } });
+        expect(txDeleteMany).toHaveBeenCalledWith({ where: { userId: targetId } });
         expect(txCreateMany).toHaveBeenCalledTimes(1);
         expect(disconnectPersonnelSockets).toHaveBeenCalledWith(
             expect.any(String),
-            ['p1'],
+            [targetId],
             'authorization-changed',
         );
         expect(txRefreshTokenUpdateMany).toHaveBeenCalledWith({
-            where: { userId: { in: ['p1'] }, revokedAt: null },
+            where: { userId: { in: [targetId] }, revokedAt: null },
             data: { revokedAt: expect.any(Date) },
         });
         expect(txDeviceSessionUpdateMany).toHaveBeenCalledWith({
-            where: { userId: { in: ['p1'] }, isActive: true },
+            where: { userId: { in: [targetId] }, isActive: true },
             data: { isActive: false },
         });
         expect(txRefreshTokenUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1000,12 +1032,19 @@ describe('PUT /:id - update personnel', () => {
         expect(txDeviceSessionUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
             txActivityLogCreate.mock.invocationCallOrder[0],
         );
+        expect(beginAuthorizationBarrier.mock.invocationCallOrder[0]).toBeLessThan(
+            txUserUpdateMany.mock.invocationCallOrder[0],
+        );
     });
 
     it('should replace part assignments when partIds provided', async () => {
+        const targetId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const facilityId = '44444444-4444-4444-8444-444444444444';
+        const partId = '66666666-6666-4666-8666-666666666666';
+        const systemId = '77777777-7777-4777-8777-777777777777';
         const existing = buildPersonnel({
-            id: 'p1',
-            facilityAssignments: [{ facilityId: 'f1' }],
+            id: targetId,
+            facilityAssignments: [{ facilityId }],
         });
         mockPrisma.user.findFirst
             .mockResolvedValueOnce(existing)
@@ -1025,16 +1064,16 @@ describe('PUT /:id - update personnel', () => {
                     findMany: vi.fn().mockResolvedValue([lockedActorRecord(), existing]),
                     updateMany: txUserUpdateMany,
                 },
-                facility: { findMany: vi.fn().mockResolvedValue([{ id: 'f1' }]) },
+                facility: { findMany: vi.fn().mockResolvedValue([{ id: facilityId }]) },
                 part: {
                     findMany: vi.fn().mockResolvedValue([
                         {
-                            id: 'part-1',
-                            systemId: 'system-1',
+                            id: partId,
+                            systemId,
                             system: {
-                                id: 'system-1',
+                                id: systemId,
                                 companyId: 'company-1',
-                                facilityId: 'f1',
+                                facilityId,
                                 deletedAt: null,
                             },
                         },
@@ -1050,21 +1089,21 @@ describe('PUT /:id - update personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'p1' },
-            body: { partIds: ['part-1'] }});
+            params: { id: targetId },
+            body: { partIds: [partId] }});
         const res = createMockRes();
 
         await handler(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(txPartDeleteMany).toHaveBeenCalledWith({ where: { userId: 'p1' } });
+        expect(txPartDeleteMany).toHaveBeenCalledWith({ where: { userId: targetId } });
         expect(txPartCreateMany).toHaveBeenCalledTimes(1);
         expect(txRefreshTokenUpdateMany).toHaveBeenCalledWith({
-            where: { userId: { in: ['p1'] }, revokedAt: null },
+            where: { userId: { in: [targetId] }, revokedAt: null },
             data: { revokedAt: expect.any(Date) },
         });
         expect(txDeviceSessionUpdateMany).toHaveBeenCalledWith({
-            where: { userId: { in: ['p1'] }, isActive: true },
+            where: { userId: { in: [targetId] }, isActive: true },
             data: { isActive: false },
         });
         expect(txRefreshTokenUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1073,31 +1112,77 @@ describe('PUT /:id - update personnel', () => {
         expect(txDeviceSessionUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
             txActivityLogCreate.mock.invocationCallOrder[0],
         );
+        expect(beginAuthorizationBarrier.mock.invocationCallOrder[0]).toBeLessThan(
+            txUserUpdateMany.mock.invocationCallOrder[0],
+        );
     });
 
     it.each([
-        ['AUTHORIZATION_BARRIER_PREPARATION_FAILED', 'The access change could not be safely started'],
-        ['AUTHORIZATION_BARRIER_FINALIZATION_FAILED', 'The access change committed but authorization remains blocked'],
-        ['AUTHORIZATION_BARRIER_RECONCILIATION_FAILED', 'The access change outcome was read but authorization remains blocked'],
-    ])('returns the typed %s failure as canonical 503', async (code, message) => {
-        const existing = buildPersonnel({ id: 'p1' });
+        [
+            'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+            'The access change could not be safely started',
+            false,
+        ],
+        [
+            'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+            'The access change committed but authorization remains blocked',
+            true,
+        ],
+        [
+            'AUTHORIZATION_MUTATION_OUTCOME_UNRESOLVED',
+            'The access change outcome is uncertain and authorization remains blocked',
+            true,
+        ],
+        [
+            'AUTHORIZATION_BARRIER_RECONCILIATION_FAILED',
+            'The access change outcome was read but authorization remains blocked',
+            true,
+        ],
+    ])('returns the phase-faithful typed %s failure as exact canonical 503', async (code, message, writesReachedCommitBoundary) => {
+        const targetId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const facilityId = '44444444-4444-4444-8444-444444444444';
+        const actor = createMockUser();
+        const existing = buildPersonnel({ id: targetId });
         mockPrisma.user.findFirst.mockResolvedValueOnce(existing);
-        (runUserAuthorizationMutation as any).mockRejectedValueOnce(
-            new HttpError(503, code, message),
+        mockLockedTargetsFor(actor, [existing]);
+        mockPrisma.facility.findMany.mockResolvedValue([{ id: facilityId }]);
+        (runUserAuthorizationMutation as any).mockImplementationOnce(
+            async (db: ReturnType<typeof createMockPrisma>, _companyId: string, _userId: string, mutation: any) => {
+                await db.$transaction((tx: any) => mutation(tx, async () => {
+                    if (!writesReachedCommitBoundary) {
+                        throw new HttpError(503, code, message);
+                    }
+                }));
+                throw new HttpError(503, code, message);
+            },
         );
+        await useRealRequestValidation();
 
         const req = createMockReq({
-            user: createMockUser(),
-            params: { id: 'p1' },
-            body: { facilityIds: ['facility-1'] },
+            user: actor,
+            params: { id: targetId },
+            body: { facilityIds: [facilityId] },
         });
         const res = createMockRes();
 
-        await handler(req, res);
+        await runRouteStack(stack, req, res);
 
         expect(res.statusCode).toBe(503);
-        expect(res.body.error).toEqual({ code, message });
-        expect(mockPrisma.facilityAssignment.deleteMany).not.toHaveBeenCalled();
+        expect(res.body).toEqual({ error: { code, message } });
+        if (writesReachedCommitBoundary) {
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.facilityAssignment.deleteMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.facilityAssignment.createMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledTimes(1);
+            expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalledTimes(1);
+            expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
+        } else {
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.facilityAssignment.deleteMany).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+            expect((mockPrisma as any).deviceSession.updateMany).not.toHaveBeenCalled();
+            expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
+        }
         expect(disconnectPersonnelSockets).not.toHaveBeenCalled();
     });
 

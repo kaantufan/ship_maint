@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMockReq, createMockRes, createMockNext, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
-import { buildFacility, buildPart, buildSystem, buildMaintenanceRecord } from '../__tests__/helpers/factories';
+import { buildFacility, buildPart, buildMaintenanceRecord } from '../__tests__/helpers/factories';
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
@@ -42,63 +42,58 @@ vi.mock('../config/cache', () => {
             invalidate: vi.fn((key: string) => store.delete(key))}};
 });
 
-vi.mock('../middleware', () => ({
-    authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
-    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    // V7.2 Phase 2.5b: supplier routes now require ADMIN role explicitly
-    requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
-    // V7.2 hotfix: cover the rest of middleware/index.ts exports so transitive
-    // route imports (dashboard, etc.) don't fail at module-load time
-    checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
-    checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
-    checkFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    checkUserLimit: vi.fn((_req: any, _res: any, next: any) => next()),
-    checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    facilityResolver: vi.fn((_req: any, _res: any, next: any) => next()),
-    hasPermission: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    canManagePersonnelMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
-    authenticateAdmin: vi.fn((_req: any, _res: any, next: any) => next()),
-    sanitizeInput: vi.fn((_req: any, _res: any, next: any) => next()),
-    enforceJsonContentType: vi.fn((_req: any, _res: any, next: any) => next()),
-    validatePayloadStructure: vi.fn((_req: any, _res: any, next: any) => next()),
-    auditMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
-    logActivity: vi.fn((_req: any, _res: any, next: any) => next()),
-    errorHandler: vi.fn(),
-    notFoundHandler: vi.fn(),
-    errorTracker: vi.fn(),
-    trackError: vi.fn(),
-    resolveTenant: vi.fn((_req: any, _res: any, next: any) => next()),
-    validateFacilityCreate: [] as any[],
-    validateFacilityUpdate: [] as any[],
-    validateSupplierCreate: [] as any[],
-    validateSupplierUpdate: [] as any[]}));
+vi.mock('../middleware', async () => {
+    const validators = await vi.importActual<typeof import('../middleware/validators')>(
+        '../middleware/validators',
+    );
+    return {
+        authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
+        authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+        // V7.2 Phase 2.5b: supplier routes now require ADMIN role explicitly
+        requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+        checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+        // V7.2 hotfix: cover the rest of middleware/index.ts exports so transitive
+        // route imports (dashboard, etc.) don't fail at module-load time
+        checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
+        checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
+        checkFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+        checkUserLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+        checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+        facilityResolver: vi.fn((_req: any, _res: any, next: any) => next()),
+        hasPermission: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+        canManagePersonnelMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
+        authenticateAdmin: vi.fn((_req: any, _res: any, next: any) => next()),
+        sanitizeInput: vi.fn((_req: any, _res: any, next: any) => next()),
+        enforceJsonContentType: vi.fn((_req: any, _res: any, next: any) => next()),
+        validatePayloadStructure: vi.fn((_req: any, _res: any, next: any) => next()),
+        auditMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
+        logActivity: vi.fn((_req: any, _res: any, next: any) => next()),
+        errorHandler: vi.fn(),
+        notFoundHandler: vi.fn(),
+        errorTracker: vi.fn(),
+        trackError: vi.fn(),
+        resolveTenant: vi.fn((_req: any, _res: any, next: any) => next()),
+        validateFacilityCreate: validators.validateFacilityCreate,
+        validateFacilityUpdate: validators.validateFacilityUpdate,
+        validateSupplierCreate: [] as any[],
+        validateSupplierUpdate: [] as any[],
+    };
+});
 
-vi.mock('express-validator', () => ({
-    validationResult: vi.fn(() => ({
-        isEmpty: () => true,
-        array: () => []})),
-    body: vi.fn(() => ({
-        trim: vi.fn().mockReturnThis(),
-        notEmpty: vi.fn().mockReturnThis(),
-        isLength: vi.fn().mockReturnThis(),
-        isUUID: vi.fn().mockReturnThis(),
-        isEmail: vi.fn().mockReturnThis(),
-        isBoolean: vi.fn().mockReturnThis(),
-        optional: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis()})),
-    param: vi.fn(() => ({
-        isUUID: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis()})),
-    query: vi.fn(() => ({
-        optional: vi.fn().mockReturnThis(),
-        isInt: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis(),
-        toInt: vi.fn().mockReturnThis()}))}));
+vi.mock('express-validator', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('express-validator')>();
+    return {
+        ...actual,
+        validationResult: vi.fn(actual.validationResult),
+    };
+});
 
 vi.mock('@prisma/client', () => ({
     Prisma: {
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
+        Decimal: class MockDecimal {
+            constructor(readonly value: unknown) {}
+        },
     },
     UserRole: {
         SUPER_ADMIN: 'SUPER_ADMIN',
@@ -168,6 +163,25 @@ function getRouteStack(router: any, method: string, path: string) {
         }
     }
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+}
+
+async function runRouteStack(
+    stack: Array<(req: any, res: any, next: (error?: unknown) => unknown) => unknown>,
+    req: any,
+    res: any,
+): Promise<void> {
+    const dispatch = async (index: number): Promise<void> => {
+        if (index >= stack.length) return;
+        let nextPromise: Promise<void> | undefined;
+        const next = (error?: unknown) => {
+            if (error) throw error;
+            nextPromise = dispatch(index + 1);
+            return nextPromise;
+        };
+        await stack[index](req, res, next);
+        if (nextPromise) await nextPromise;
+    };
+    await dispatch(0);
 }
 
 function activeSystemScope(facilityIds: string[]) {
@@ -590,6 +604,7 @@ describe('Facilities Routes', () => {
     // ── POST / ──────────────────────────────────────────────────────────
     describe('POST /', () => {
         const handler = getRouteHandler(facilitiesRouter, 'post', '/');
+        const stack = getRouteStack(facilitiesRouter, 'post', '/');
 
         it('creates a facility successfully', async () => {
             const newFacility = buildFacility({ name: 'New Vessel' });
@@ -630,10 +645,13 @@ describe('Facilities Routes', () => {
             expect((mockPrisma as any).deviceSession.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
                 mockPrisma.activityLog.create.mock.invocationCallOrder[0],
             );
+            expect(beginAuthorizationBarrier.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.facilityAssignment.create.mock.invocationCallOrder[0],
+            );
         });
 
         it('locks and binds an explicitly selected facility type to the creator tenant', async () => {
-            const facilityTypeId = 'owned-type';
+            const facilityTypeId = '11111111-1111-4111-8111-111111111111';
             const newFacility = buildFacility({ name: 'Typed Vessel', facilityTypeId } as any);
             mockPrisma.facility.create.mockResolvedValue(newFacility);
             mockPrisma.$queryRaw
@@ -647,7 +665,7 @@ describe('Facilities Routes', () => {
             });
             const res = createMockRes();
 
-            await handler(req, res);
+            await runRouteStack(stack, req, res);
 
             expect(res.statusCode).toBe(201);
             expect(mockPrisma.$queryRaw).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -662,9 +680,24 @@ describe('Facilities Routes', () => {
             expect(beginAuthorizationBarrier).toHaveBeenCalledTimes(1);
         });
 
+        it('stops a malformed facility type in the real validator stack before the transaction', async () => {
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Rejected Before Transaction', facilityTypeId: 'not-a-uuid' },
+            });
+            const res = createMockRes();
+
+            await runRouteStack(stack, req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Validation failed');
+            expect(runUserAuthorizationMutation).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+        });
+
         it.each([
-            ['missing', 'missing-type'],
-            ['foreign', 'foreign-type'],
+            ['missing', '22222222-2222-4222-8222-222222222222'],
+            ['foreign', '33333333-3333-4333-8333-333333333333'],
         ])('rejects a %s facility type under the tenant row lock without writing', async (_label, facilityTypeId) => {
             mockPrisma.$queryRaw
                 .mockResolvedValueOnce([])
@@ -677,7 +710,7 @@ describe('Facilities Routes', () => {
             });
             const res = createMockRes();
 
-            await handler(req, res);
+            await runRouteStack(stack, req, res);
 
             expect(res.statusCode).toBe(400);
             expect(res.body).toEqual({
@@ -700,12 +733,36 @@ describe('Facilities Routes', () => {
         });
 
         it.each([
-            ['AUTHORIZATION_BARRIER_PREPARATION_FAILED', 'The access change could not be safely started'],
-            ['AUTHORIZATION_BARRIER_FINALIZATION_FAILED', 'The access change committed but authorization remains blocked'],
-            ['AUTHORIZATION_BARRIER_RECONCILIATION_FAILED', 'The access change outcome was read but authorization remains blocked'],
-        ])('returns the typed %s failure as canonical 503', async (code, message) => {
-            (runUserAuthorizationMutation as any).mockRejectedValueOnce(
-                new HttpError(503, code, message),
+            [
+                'AUTHORIZATION_BARRIER_PREPARATION_FAILED',
+                'The access change could not be safely started',
+                false,
+            ],
+            [
+                'AUTHORIZATION_BARRIER_FINALIZATION_FAILED',
+                'The access change committed but authorization remains blocked',
+                true,
+            ],
+            [
+                'AUTHORIZATION_MUTATION_OUTCOME_UNRESOLVED',
+                'The access change outcome is uncertain and authorization remains blocked',
+                true,
+            ],
+            [
+                'AUTHORIZATION_BARRIER_RECONCILIATION_FAILED',
+                'The access change outcome was read but authorization remains blocked',
+                true,
+            ],
+        ])('returns the phase-faithful typed %s failure as canonical 503', async (code, message, writesReachedCommitBoundary) => {
+            (runUserAuthorizationMutation as any).mockImplementationOnce(
+                async (db: MockPrismaClient, _companyId: string, _userId: string, mutation: any) => {
+                    await db.$transaction((tx: any) => mutation(tx, async () => {
+                        if (!writesReachedCommitBoundary) {
+                            throw new HttpError(503, code, message);
+                        }
+                    }));
+                    throw new HttpError(503, code, message);
+                },
             );
             const req = createMockReq({
                 user: createMockUser(),
@@ -713,11 +770,24 @@ describe('Facilities Routes', () => {
             });
             const res = createMockRes();
 
-            await handler(req, res);
+            await runRouteStack(stack, req, res);
 
             expect(res.statusCode).toBe(503);
             expect(res.body).toEqual({ error: { code, message } });
-            expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+            if (writesReachedCommitBoundary) {
+                expect(mockPrisma.facility.create).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.facilityAssignment.create).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledTimes(1);
+                expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.activityLog.create).toHaveBeenCalledTimes(1);
+            } else {
+                expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+                expect(mockPrisma.facilityAssignment.create).not.toHaveBeenCalled();
+                expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+                expect((mockPrisma as any).deviceSession.updateMany).not.toHaveBeenCalled();
+                expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+            }
+            expect(res.body.success).toBeUndefined();
         });
 
         it('re-checks the facility quota under the company lock before creating', async () => {
