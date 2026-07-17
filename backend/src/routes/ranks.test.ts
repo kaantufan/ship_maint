@@ -3,8 +3,10 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 const mocks = vi.hoisted(() => ({
     getTenantPrisma: vi.fn(),
-    invalidateUserCache: vi.fn(),
-    disconnectPersonnelSockets: vi.fn(),
+    invalidateUserCacheAcrossInstances: vi.fn(),
+    disconnectPersonnelSocketsAcrossInstances: vi.fn(),
+    runUsersAuthorizationMutation: vi.fn(),
+    beginBarriers: vi.fn(),
     validationResult: vi.fn(() => ({ isEmpty: () => true, array: () => [] })),
 }));
 
@@ -12,10 +14,13 @@ vi.mock('../config/tenantPrisma', () => ({
     getTenantPrisma: mocks.getTenantPrisma,
 }));
 vi.mock('../middleware/auth', () => ({
-    invalidateUserCache: mocks.invalidateUserCache,
+    invalidateUserCacheAcrossInstances: mocks.invalidateUserCacheAcrossInstances,
 }));
 vi.mock('../socket/socketServer', () => ({
-    disconnectPersonnelSockets: mocks.disconnectPersonnelSockets,
+    disconnectPersonnelSocketsAcrossInstances: mocks.disconnectPersonnelSocketsAcrossInstances,
+}));
+vi.mock('../services/authorizationBarrierService', () => ({
+    runUsersAuthorizationMutation: mocks.runUsersAuthorizationMutation,
 }));
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
@@ -64,6 +69,18 @@ function createDb() {
     };
     db.$transaction.mockImplementation((callback: (tx: any) => unknown) => callback(db));
     return db;
+}
+
+function installBatchBarrierMock() {
+    mocks.beginBarriers.mockReset().mockResolvedValue(undefined);
+    mocks.runUsersAuthorizationMutation.mockReset().mockImplementation(
+        async (db: any, _companyId: string, mutation: any) => db.$transaction(async (tx: any) => {
+            const result = await mutation(tx, mocks.beginBarriers);
+            return result.value;
+        }),
+    );
+    mocks.invalidateUserCacheAcrossInstances.mockReset().mockResolvedValue(undefined);
+    mocks.disconnectPersonnelSocketsAcrossInstances.mockReset().mockResolvedValue(0);
 }
 
 function currentActor(overrides: Record<string, unknown> = {}): any {
@@ -115,6 +132,7 @@ describe('rank role and capability matrix', () => {
         vi.clearAllMocks();
         db = createDb();
         mocks.getTenantPrisma.mockReturnValue(db);
+        installBatchBarrierMock();
     });
 
     it.each([
@@ -260,6 +278,7 @@ describe('rank mutation authorization locking', () => {
         vi.clearAllMocks();
         db = createDb();
         mocks.getTenantPrisma.mockReturnValue(db);
+        installBatchBarrierMock();
     });
 
     it('denies update when canCreateRanks was revoked after middleware authorization', async () => {
@@ -305,11 +324,13 @@ describe('rank mutation authorization locking', () => {
         await getHandler('put', '/:id')(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(mocks.invalidateUserCache).toHaveBeenCalledTimes(2);
-        expect(mocks.disconnectPersonnelSockets).toHaveBeenCalledWith(
-            'company-1',
-            ['user-a', 'user-b'],
-            'rank-authorization-changed',
+        expect(mocks.invalidateUserCacheAcrossInstances).toHaveBeenCalledTimes(2);
+        expect(mocks.disconnectPersonnelSocketsAcrossInstances).toHaveBeenCalledTimes(2);
+        expect(mocks.disconnectPersonnelSocketsAcrossInstances).toHaveBeenNthCalledWith(
+            1, 'company-1', ['user-a'], 'rank-authorization-changed',
+        );
+        expect(mocks.disconnectPersonnelSocketsAcrossInstances).toHaveBeenNthCalledWith(
+            2, 'company-1', ['user-b'], 'rank-authorization-changed',
         );
     });
 
@@ -334,7 +355,30 @@ describe('rank mutation authorization locking', () => {
             where: { id: 'rank-target' },
             data: { name: 'Renamed', updatedAt },
         });
-        expect(mocks.disconnectPersonnelSockets).not.toHaveBeenCalled();
+        expect(mocks.beginBarriers).not.toHaveBeenCalled();
+        expect(mocks.disconnectPersonnelSocketsAcrossInstances).not.toHaveBeenCalled();
+    });
+
+    it('does not inspect or barrier assigned users for a name-only update', async () => {
+        const updatedAt = new Date('2026-07-14T00:00:00Z');
+        const target = { id: 'rank-target', level: 5, updatedAt };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.rank.update.mockResolvedValue({ ...target, name: 'Renamed' });
+        db.user.findMany.mockResolvedValue([{ id: 'assigned-user' }]);
+        seedLockedActor(db);
+        const req = createMockReq({
+            user: currentActor(),
+            params: { id: 'rank-target' },
+            body: { name: 'Renamed' },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(db.user.findMany).not.toHaveBeenCalled();
+        expect(mocks.beginBarriers).not.toHaveBeenCalled();
+        expect(mocks.invalidateUserCacheAcrossInstances).not.toHaveBeenCalled();
     });
 
     it('denies delete after an ADMIN actor is concurrently demoted', async () => {
@@ -378,5 +422,186 @@ describe('rank mutation authorization locking', () => {
         expect(res.statusCode).toBe(403);
         expect(db.rank.create).not.toHaveBeenCalled();
         expect(db.$queryRaw).toHaveBeenCalledTimes(2);
+    });
+
+    it('locks sorted users then ranks then company and prepares barriers before the policy write', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.rank.update.mockResolvedValue({ ...target, level: 6 });
+        db.user.findMany.mockResolvedValue([
+            { id: 'user-b' }, { id: 'user-a' },
+        ]);
+        seedLockedActor(db);
+        const req = createMockReq({
+            user: currentActor(),
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        const lockSql = db.$queryRaw.mock.calls.map(([query]: any[]) => query.strings.join(' '));
+        expect(lockSql[0]).toContain('FROM "users"');
+        expect(lockSql[1]).toContain('FROM "ranks"');
+        expect(lockSql[2]).toContain('FROM "companies"');
+        expect(mocks.beginBarriers).toHaveBeenCalledWith(['user-a', 'user-b']);
+        expect(mocks.beginBarriers.mock.invocationCallOrder[0])
+            .toBeLessThan(db.rank.update.mock.invocationCallOrder[0]);
+        expect(db.rank.update.mock.invocationCallOrder[0])
+            .toBeLessThan(db.activityLog.create.mock.invocationCallOrder[0]);
+    });
+
+    it('retries a changed rank membership only before preparing barriers', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.rank.update.mockResolvedValue({ ...target, level: 6 });
+        db.user.findMany
+            .mockResolvedValueOnce([{ id: 'user-a' }])
+            .mockResolvedValueOnce([{ id: 'user-b' }])
+            .mockResolvedValueOnce([{ id: 'user-a' }])
+            .mockResolvedValueOnce([{ id: 'user-a' }]);
+        const actor = currentActor();
+        db.user.findFirst
+            .mockResolvedValueOnce({ rankId: actor.rankId })
+            .mockResolvedValueOnce(actor)
+            .mockResolvedValueOnce({ rankId: actor.rankId })
+            .mockResolvedValueOnce(actor);
+        const req = createMockReq({
+            user: actor,
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.runUsersAuthorizationMutation).toHaveBeenCalledTimes(2);
+        expect(mocks.beginBarriers).toHaveBeenCalledOnce();
+        expect(db.rank.update).toHaveBeenCalledOnce();
+    });
+
+    it('stops after three pre-barrier membership changes without writing', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.user.findMany
+            .mockResolvedValueOnce([{ id: 'user-a' }])
+            .mockResolvedValueOnce([{ id: 'user-b' }])
+            .mockResolvedValueOnce([{ id: 'user-a' }])
+            .mockResolvedValueOnce([{ id: 'user-b' }])
+            .mockResolvedValueOnce([{ id: 'user-a' }])
+            .mockResolvedValueOnce([{ id: 'user-b' }]);
+        const actor = currentActor();
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            db.user.findFirst
+                .mockResolvedValueOnce({ rankId: actor.rankId })
+                .mockResolvedValueOnce(actor);
+        }
+        const req = createMockReq({
+            user: actor,
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body).toEqual({
+            error: {
+                code: 'RANK_MEMBERSHIP_CHANGED',
+                message: 'Rank membership changed; retry the update',
+            },
+        });
+        expect(mocks.beginBarriers).not.toHaveBeenCalled();
+        expect(db.rank.update).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('updates an unassigned rank policy without preparing a barrier', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.rank.update.mockResolvedValue({ ...target, level: 6 });
+        db.user.findMany.mockResolvedValue([]);
+        seedLockedActor(db);
+        const req = createMockReq({
+            user: currentActor(),
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.beginBarriers).not.toHaveBeenCalled();
+        expect(db.rank.update).toHaveBeenCalledOnce();
+        expect(db.activityLog.create).toHaveBeenCalledOnce();
+    });
+
+    it('does not write when barrier preparation fails', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.user.findMany.mockResolvedValue([{ id: 'user-a' }]);
+        seedLockedActor(db);
+        mocks.beginBarriers.mockRejectedValueOnce(Object.assign(
+            new Error('The access change could not be safely started'),
+            { statusCode: 503, code: 'AUTHORIZATION_BARRIER_PREPARATION_FAILED' },
+        ));
+        const req = createMockReq({
+            user: currentActor(),
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(503);
+        expect(db.rank.update).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('attempts cross-instance propagation for every user and reports a committed failure truthfully', async () => {
+        const target = {
+            id: 'rank-target', level: 5, updatedAt: new Date('2026-07-14T00:00:00Z'),
+        };
+        db.rank.findFirst.mockResolvedValue(target);
+        db.rank.update.mockResolvedValue({ ...target, level: 6 });
+        db.user.findMany.mockResolvedValue([{ id: 'user-a' }, { id: 'user-b' }]);
+        seedLockedActor(db);
+        mocks.invalidateUserCacheAcrossInstances.mockImplementation(async (userId: string) => {
+            if (userId === 'user-a') throw new Error('publisher unavailable');
+        });
+        const req = createMockReq({
+            user: currentActor(),
+            params: { id: 'rank-target' },
+            body: { level: 6 },
+        });
+        const res = createMockRes();
+
+        await getHandler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body).toEqual({
+            error: {
+                code: 'RANK_AUTHORIZATION_PROPAGATION_FAILED',
+                message: 'The rank update committed but realtime authorization propagation is incomplete',
+            },
+        });
+        expect(mocks.invalidateUserCacheAcrossInstances).toHaveBeenCalledTimes(2);
+        expect(mocks.disconnectPersonnelSocketsAcrossInstances).toHaveBeenCalledTimes(2);
     });
 });
