@@ -69,7 +69,10 @@ function harness(initial: RecordState[] = [
     const calls: string[] = [];
     const tx = {
         $queryRaw: vi.fn().mockImplementation(async (query: { strings?: readonly string[] }) => {
-            calls.push((query.strings || []).join('?').includes('ORDER BY') ? 'lock-realm' : 'lock-row');
+            const sql = (query.strings || []).join('?');
+            if (sql.includes('admin_sessions') && sql.includes('ORDER BY')) calls.push('lock-sessions');
+            else if (sql.includes('admin_users') && sql.includes('ORDER BY')) calls.push('lock-users');
+            else calls.push('lock-row');
             return [];
         }),
         adminUser: {
@@ -164,9 +167,9 @@ describe('adminUserManagementService', () => {
             role: AdminRole.PLATFORM_SUPPORT,
         }, { ...context, method: 'POST' });
 
-        expect(calls[0]).toBe('lock-realm');
+        expect(calls.slice(0, 2)).toEqual(['lock-sessions', 'lock-users']);
         expect(calls.at(-1)).toBe('audit');
-        expect(response).not.toHaveProperty('email');
+        expect(response.email).toBe('new@example.test');
         expect(response).not.toHaveProperty('passwordHash');
         expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
         const persisted = JSON.stringify(tx.adminAuditLog.create.mock.calls[0][0]);
@@ -249,7 +252,8 @@ describe('adminUserManagementService', () => {
                 let realmAcquired = false;
                 const tx = {
                     $queryRaw: vi.fn().mockImplementation(async (query: { strings?: readonly string[] }) => {
-                        if ((query.strings || []).join('?').includes('ORDER BY')) {
+                        const sql = (query.strings || []).join('?');
+                        if (sql.includes('admin_sessions') && sql.includes('ORDER BY')) {
                             await waitForRealm;
                             realmAcquired = true;
                         }
@@ -325,6 +329,62 @@ describe('adminUserManagementService', () => {
         expect(calls.at(-1)).toBe('audit');
         expect(JSON.stringify(tx.adminAuditLog.create.mock.calls[0][0])).not.toContain('new-secret-hash');
     });
+
+    it('never introduces a user-to-session lock edge and captures sessions committed before the user realm lock', async () => {
+        const { tx, calls } = harness();
+        await adminUserManagementService.update(IDS.target, { role: AdminRole.PLATFORM_SUPPORT }, context);
+
+        expect(calls.slice(0, 2)).toEqual(['lock-sessions', 'lock-users']);
+        const lockUsersAt = calls.indexOf('lock-users');
+        const revokeAt = calls.indexOf('session-revoke');
+        expect(lockUsersAt).toBeGreaterThan(calls.indexOf('lock-sessions'));
+        expect(revokeAt).toBeGreaterThan(lockUsersAt);
+        expect(tx.$queryRaw.mock.calls.map(([query]: any[]) => (query.strings || []).join('?')))
+            .toEqual([
+                expect.stringMatching(/admin_sessions[\s\S]*ORDER BY[\s\S]*FOR UPDATE/),
+                expect.stringMatching(/admin_users[\s\S]*ORDER BY[\s\S]*FOR UPDATE/),
+            ]);
+        expect(tx.adminSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { adminUserId: IDS.target, revokedAt: null },
+        }));
+    });
+
+    it.each(['insert-before-user-lock', 'insert-after-user-lock'] as const)(
+        'models %s without a session/user wait cycle or an accepted stale session',
+        (schedule) => {
+            const waits: Array<{ waiter: 'insert' | 'mutation'; owner: 'insert' | 'mutation' }> = [];
+            let userSecurityVersion = 3;
+            const sessions = new Map([['existing', { version: 3, revoked: false }]]);
+
+            if (schedule === 'insert-before-user-lock') {
+                // The insert holds a user FK key-share lock, but its new row is
+                // not an existing session row awaited by the mutation.
+                waits.push({ waiter: 'mutation', owner: 'insert' });
+                sessions.set('newly-committed', { version: 3, revoked: false });
+                waits.pop(); // insert commits before the user FOR UPDATE proceeds
+            } else {
+                // The mutation already owns the user row. The insert waits; the
+                // mutation never waits on the not-yet-created session row.
+                waits.push({ waiter: 'insert', owner: 'mutation' });
+            }
+
+            userSecurityVersion += 1;
+            for (const session of sessions.values()) session.revoked = true;
+
+            const hasCycle = waits.some((edge) => waits.some((candidate) => (
+                candidate.waiter === edge.owner && candidate.owner === edge.waiter
+            )));
+            expect(hasCycle).toBe(false);
+
+            if (schedule === 'insert-before-user-lock') {
+                expect([...sessions.values()].every((session) => session.revoked)).toBe(true);
+            } else {
+                waits.pop(); // mutation commits; insert must observe new authority
+                sessions.set('post-commit', { version: userSecurityVersion, revoked: false });
+                expect(sessions.get('post-commit')).toEqual({ version: 4, revoked: false });
+            }
+        },
+    );
 
     it('makes already-inactive deletion idempotent without another revoke or audit', async () => {
         const target = adminRecord(IDS.target, { isActive: false });

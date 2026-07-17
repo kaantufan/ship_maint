@@ -1244,6 +1244,26 @@ router.get('/users', requireAdminPermission('adminUser.read'), async (req: Reque
 });
 
 const ADMIN_USER_ROLES = Object.values(AdminRole);
+const ADMIN_CREDENTIAL_MUTATION_MAX = process.env.NODE_ENV === 'test' ? 100 : 10;
+const adminCredentialMutationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: ADMIN_CREDENTIAL_MUTATION_MAX,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: false,
+    keyGenerator: (req) => crypto.createHash('sha256')
+        .update(`${req.adminUser?.id ?? 'missing'}\0${req.adminSessionId ?? 'missing'}`, 'utf8')
+        .digest('hex'),
+    handler: (_req, res) => {
+        res.status(429).json({
+            success: false,
+            error: {
+                code: 'ADMIN_CREDENTIAL_RATE_LIMITED',
+                message: 'Too many administrator credential changes; try again later',
+            },
+        });
+    },
+});
 
 // POST /admin/users — create a platform administrator (SUPER_ADMIN only).
 router.post('/users',
@@ -1256,9 +1276,12 @@ router.post('/users',
         .custom((value) => hasBoundedUtf8(value, 2, 100, 256)),
     body('password').custom(isValidAdminPassword),
     body('role').isIn(ADMIN_USER_ROLES),
+    enforceValidRequest,
+    adminCredentialMutationLimiter,
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         try {
+            await adminUserManagementService.preflight(adminUserMutationContext(req, 'POST'));
             const passwordHash = await bcrypt.hash(req.body.password, 12);
             const created = await adminUserManagementService.create({
                 email: req.body.email,
@@ -1305,9 +1328,12 @@ router.post('/users/:id/reset-password',
     param('id').isUUID(),
     exactBodyKeys(['newPassword']),
     body('newPassword').custom(isValidAdminPassword),
+    enforceValidRequest,
+    adminCredentialMutationLimiter,
     async (req: Request, res: Response) => {
         if (rejectInvalidRequest(req, res)) return;
         try {
+            await adminUserManagementService.preflight(adminUserMutationContext(req, 'POST'));
             const passwordHash = await bcrypt.hash(req.body.newPassword, 12);
             await adminUserManagementService.resetPassword(
                 req.params.id,

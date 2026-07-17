@@ -1,6 +1,10 @@
 import { AdminAuthLevel, AdminRole } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { lockAndRevalidateAdminMutationActor } from './adminMutationAuthorizationService';
+import {
+    lockAndRevalidateAdminMutationActor,
+    preflightAdminMutationActor,
+    revalidateLockedAdminMutationActor,
+} from './adminMutationAuthorizationService';
 
 const IDS = {
     actor: '00000000-0000-4000-8000-000000000101',
@@ -39,6 +43,10 @@ describe('lockAndRevalidateAdminMutationActor', () => {
             securityVersion: 7,
         }, 'tenant.manage')).resolves.toMatchObject({ id: IDS.actor, role, authLevel: 'PASSWORD_WEBAUTHN' });
         expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+        expect(tx.$queryRaw.mock.calls.map(([query]: any[]) => (query.strings || []).join('?'))).toEqual([
+            expect.stringMatching(/admin_sessions[\s\S]*FOR UPDATE/),
+            expect.stringMatching(/admin_users[\s\S]*FOR UPDATE/),
+        ]);
         expect(tx.adminUser.findUnique.mock.invocationCallOrder[0])
             .toBeLessThan(tx.adminSession.findFirst.mock.invocationCallOrder[0]);
     });
@@ -73,5 +81,44 @@ describe('lockAndRevalidateAdminMutationActor', () => {
             sessionId: IDS.session,
             securityVersion: 7,
         }, 'tenant.manage')).rejects.toMatchObject({ statusCode: 403, code: 'ADMIN_MUTATION_SESSION_INVALID' });
+    });
+});
+
+describe('preflight and caller-locked admin mutation authorization', () => {
+    it('performs the cheap preflight without acquiring row locks', async () => {
+        const db = harness();
+        await expect(preflightAdminMutationActor(db, {
+            actorId: IDS.actor,
+            sessionId: IDS.session,
+            securityVersion: 7,
+        }, 'adminUser.manage')).resolves.toMatchObject({ id: IDS.actor, role: AdminRole.SUPER_ADMIN });
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('revalidates caller-held locks without adding a user-to-session lock path', async () => {
+        const tx = harness();
+        await expect(revalidateLockedAdminMutationActor(tx, {
+            actorId: IDS.actor,
+            sessionId: IDS.session,
+            securityVersion: 7,
+        }, 'adminUser.manage')).resolves.toMatchObject({ authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN });
+        expect(tx.$queryRaw).not.toHaveBeenCalled();
+        expect(tx.adminUser.findUnique.mock.invocationCallOrder[0])
+            .toBeLessThan(tx.adminSession.findFirst.mock.invocationCallOrder[0]);
+    });
+
+    it.each([
+        ['stale actor', { actor: { securityVersion: 8 } }],
+        ['demoted actor', { actor: { role: AdminRole.PLATFORM_ADMIN } }],
+        ['deactivated actor', { actor: { isActive: false } }],
+        ['revoked session', { session: { revokedAt: new Date() } }],
+    ])('fails the credential preflight for a %s', async (_case, overrides) => {
+        const db = harness(overrides as any);
+        await expect(preflightAdminMutationActor(db, {
+            actorId: IDS.actor,
+            sessionId: IDS.session,
+            securityVersion: 7,
+        }, 'adminUser.manage')).rejects.toMatchObject({ statusCode: 403 });
+        expect(db.$queryRaw).not.toHaveBeenCalled();
     });
 });

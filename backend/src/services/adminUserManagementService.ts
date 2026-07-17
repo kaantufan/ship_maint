@@ -2,13 +2,15 @@ import { AdminAuthLevel, AdminRole, Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { writeAdminAudit, type AdminAuditAction } from './adminAuditService';
 import {
-    lockAndRevalidateAdminMutationActor,
+    preflightAdminMutationActor,
+    revalidateLockedAdminMutationActor,
     type AdminMutationAuthorizationContext,
 } from './adminMutationAuthorizationService';
 import { HttpError } from '../utils/errors';
 
 const ADMIN_USER_RESPONSE_SELECT = {
     id: true,
+    email: true,
     name: true,
     role: true,
     isActive: true,
@@ -18,7 +20,6 @@ const ADMIN_USER_RESPONSE_SELECT = {
 
 const ADMIN_USER_MUTATION_SELECT = {
     ...ADMIN_USER_RESPONSE_SELECT,
-    email: true,
     securityVersion: true,
     updatedAt: true,
 } as const;
@@ -55,8 +56,16 @@ type AdminUserTransaction = Prisma.TransactionClient;
 
 async function lockAdminUserRealm(tx: AdminUserTransaction): Promise<void> {
     // The platform control plane is intentionally low-cardinality. Locking the
-    // complete realm in stable order makes peer-demotion and last-admin checks
-    // serializable without introducing A->B / B->A deadlocks.
+    // complete session realm first aligns this writer with session rotation and
+    // audit-FK paths. The subsequent user locks serialize peer-demotion and
+    // last-admin checks. A concurrent new-session insert either commits before
+    // these user locks (and is captured by updateMany) or waits on its user FK.
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id"
+        FROM "admin_sessions"
+        ORDER BY "id"
+        FOR UPDATE
+    `);
     await tx.$queryRaw(Prisma.sql`
         SELECT "id"
         FROM "admin_users"
@@ -70,7 +79,7 @@ async function authorize(
     context: AdminUserManagementContext,
 ) {
     await lockAdminUserRealm(tx);
-    return lockAndRevalidateAdminMutationActor(tx, context, 'adminUser.manage');
+    return revalidateLockedAdminMutationActor(tx, context, 'adminUser.manage');
 }
 
 function auditInput(
@@ -177,6 +186,7 @@ async function casAdminUserUpdate(
 function safeResponse(record: AdminUserMutationRecord): AdminUserResponse {
     return {
         id: record.id,
+        email: record.email,
         name: record.name,
         role: record.role,
         isActive: record.isActive,
@@ -186,6 +196,10 @@ function safeResponse(record: AdminUserMutationRecord): AdminUserResponse {
 }
 
 export const adminUserManagementService = {
+    async preflight(context: AdminUserManagementContext): Promise<void> {
+        await preflightAdminMutationActor(prisma, context, 'adminUser.manage');
+    },
+
     async create(input: CreateAdminUserInput, context: AdminUserManagementContext): Promise<AdminUserResponse> {
         return prisma.$transaction(async (tx) => {
             const actor = await authorize(tx, context);

@@ -22,22 +22,12 @@ const ADMIN_MUTATION_ACTOR_SELECT = {
     securityVersion: true,
 } as const;
 
-/**
- * Serialize a platform mutation against the current admin identity and session.
- * Middleware authorization is only a fast pre-check; this locked revalidation is
- * the authority used by the mutation transaction.
- */
-export async function lockAndRevalidateAdminMutationActor(
-    tx: any,
+async function readAndValidateAdminMutationActor(
+    db: any,
     context: AdminMutationAuthorizationContext,
     permission: AdminPermission,
 ): Promise<RevalidatedAdminMutationActor> {
-    await tx.$queryRaw(Prisma.sql`
-        SELECT "id" FROM "admin_users"
-        WHERE "id" = ${context.actorId}
-        FOR UPDATE
-    `);
-    const actor = await tx.adminUser.findUnique({
+    const actor = await db.adminUser.findUnique({
         where: { id: context.actorId },
         select: ADMIN_MUTATION_ACTOR_SELECT,
     });
@@ -55,13 +45,7 @@ export async function lockAndRevalidateAdminMutationActor(
     if (!context.sessionId) {
         throw new HttpError(403, 'ADMIN_MUTATION_SESSION_INVALID', 'Platform administrator session changed');
     }
-    await tx.$queryRaw(Prisma.sql`
-        SELECT "id" FROM "admin_sessions"
-        WHERE "id" = ${context.sessionId}
-          AND "adminUserId" = ${context.actorId}
-        FOR UPDATE
-    `);
-    const session = await tx.adminSession.findFirst({
+    const session = await db.adminSession.findFirst({
         where: { id: context.sessionId, adminUserId: context.actorId },
         select: {
             authLevel: true,
@@ -92,4 +76,55 @@ export async function lockAndRevalidateAdminMutationActor(
         role: actor.role,
         authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN,
     };
+}
+
+/**
+ * Cheap, non-authoritative check used before expensive credential hashing.
+ * Callers must still perform locked revalidation inside the mutation.
+ */
+export async function preflightAdminMutationActor(
+    db: any,
+    context: AdminMutationAuthorizationContext,
+    permission: AdminPermission,
+): Promise<RevalidatedAdminMutationActor> {
+    return readAndValidateAdminMutationActor(db, context, permission);
+}
+
+/**
+ * Revalidate after the caller has already acquired its reviewed realm locks.
+ * This function intentionally performs no row locks of its own.
+ */
+export async function revalidateLockedAdminMutationActor(
+    tx: any,
+    context: AdminMutationAuthorizationContext,
+    permission: AdminPermission,
+): Promise<RevalidatedAdminMutationActor> {
+    return readAndValidateAdminMutationActor(tx, context, permission);
+}
+
+/**
+ * Serialize a platform mutation against the current admin identity and session.
+ * Middleware authorization is only a fast pre-check; this locked revalidation is
+ * the authority used by the mutation transaction.
+ */
+export async function lockAndRevalidateAdminMutationActor(
+    tx: any,
+    context: AdminMutationAuthorizationContext,
+    permission: AdminPermission,
+): Promise<RevalidatedAdminMutationActor> {
+    if (!context.sessionId) {
+        throw new HttpError(403, 'ADMIN_MUTATION_SESSION_INVALID', 'Platform administrator session changed');
+    }
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "admin_sessions"
+        WHERE "id" = ${context.sessionId}
+          AND "adminUserId" = ${context.actorId}
+        FOR UPDATE
+    `);
+    await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "admin_users"
+        WHERE "id" = ${context.actorId}
+        FOR UPDATE
+    `);
+    return readAndValidateAdminMutationActor(tx, context, permission);
 }

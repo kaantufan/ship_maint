@@ -90,6 +90,7 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockDnsResolveCname, mockCo
 
 const { mockAdminUserManagementService } = vi.hoisted(() => ({
     mockAdminUserManagementService: {
+        preflight: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
         resetPassword: vi.fn(),
@@ -301,12 +302,14 @@ describe('Admin Routes', () => {
         });
         mockAdminUserManagementService.create.mockResolvedValue({
             id: '00000000-0000-4000-8000-000000000201',
+            email: 'created.admin@example.test',
             name: 'Created Admin',
             role: AdminRole.PLATFORM_SUPPORT,
             isActive: true,
         });
         mockAdminUserManagementService.update.mockResolvedValue({
             id: '00000000-0000-4000-8000-000000000201',
+            email: 'updated.admin@example.test',
             name: 'Updated Admin',
             role: AdminRole.PLATFORM_ADMIN,
             isActive: true,
@@ -314,10 +317,12 @@ describe('Admin Routes', () => {
         mockAdminUserManagementService.resetPassword.mockResolvedValue(undefined);
         mockAdminUserManagementService.deactivate.mockResolvedValue({
             id: '00000000-0000-4000-8000-000000000201',
+            email: 'inactive.admin@example.test',
             name: 'Inactive Admin',
             role: AdminRole.PLATFORM_ADMIN,
             isActive: false,
         });
+        mockAdminUserManagementService.preflight.mockResolvedValue(undefined);
         mockPrisma.$transaction.mockImplementation(async (callback: Function) => callback(mockPrisma));
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
         mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
@@ -345,7 +350,15 @@ describe('Admin Routes', () => {
             await runExpressRoute('post', '/users', req, res);
 
             expect(res.statusCode).toBe(201);
+            expect(res.body.data.email).toBe('created.admin@example.test');
+            expect(mockAdminUserManagementService.preflight).toHaveBeenCalledWith(expect.objectContaining({
+                actorId: MOCK_ADMIN_USER.id,
+                sessionId: '00000000-0000-4000-8000-000000000102',
+                securityVersion: 7,
+            }));
             expect(mockBcrypt.hash).toHaveBeenCalledWith('StrongPassword123', 12);
+            expect(mockAdminUserManagementService.preflight.mock.invocationCallOrder[0])
+                .toBeLessThan(mockBcrypt.hash.mock.invocationCallOrder[0]);
             expect(mockAdminUserManagementService.create).toHaveBeenCalledWith({
                 email: 'new.admin@example.test',
                 name: 'New Admin',
@@ -414,6 +427,7 @@ describe('Admin Routes', () => {
                 { name: 'Renamed Admin', isActive: true },
                 expect.objectContaining({ method: 'PATCH' }),
             );
+            expect(res.body.data.email).toBe('updated.admin@example.test');
         });
 
         it.each([
@@ -470,6 +484,64 @@ describe('Admin Routes', () => {
                 TARGET_ID,
                 expect.objectContaining({ method: 'DELETE' }),
             );
+            expect(res.body.data.email).toBe('inactive.admin@example.test');
+        });
+
+        it.each([
+            ['stale actor', 'ADMIN_MUTATION_ACTOR_FORBIDDEN'],
+            ['demoted actor', 'ADMIN_MUTATION_ACTOR_FORBIDDEN'],
+            ['revoked session', 'ADMIN_MUTATION_SESSION_INVALID'],
+        ])('rejects credential hashing when the cheap preflight sees a %s', async (_case, code) => {
+            mockAdminUserManagementService.preflight.mockRejectedValueOnce(
+                new HttpError(403, code, 'Platform administrator authorization changed'),
+            );
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: TARGET_ID },
+                body: { newPassword: 'AnotherStrong123' },
+                adminSessionId: '00000000-0000-4000-8000-000000000403',
+            });
+            const res = createMockRes();
+            await runExpressRoute('post', '/users/:id/reset-password', req, res);
+            expect(res.statusCode).toBe(403);
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+            expect(mockAdminUserManagementService.resetPassword).not.toHaveBeenCalled();
+        });
+
+        it('rate-limits valid credential mutations per opaque actor/session key before extra hashes', async () => {
+            const actorId = '00000000-0000-4000-8000-000000000401';
+            const sessionId = '00000000-0000-4000-8000-000000000402';
+            const request = (body: Record<string, unknown>) => buildAdminReq({
+                method: 'POST',
+                body,
+                adminUser: { ...MOCK_ADMIN_USER, id: actorId },
+                adminSessionId: sessionId,
+            });
+
+            const malformedRes = createMockRes();
+            await runExpressRoute('post', '/users', request({ ...validCreate, password: 'weak' }), malformedRes);
+            expect(malformedRes.statusCode).toBe(400);
+
+            for (let attempt = 0; attempt < 100; attempt += 1) {
+                const res = createMockRes();
+                await runExpressRoute('post', '/users', request(validCreate), res);
+                expect(res.statusCode).toBe(201);
+            }
+            const limitedRes = createMockRes();
+            await runExpressRoute('post', '/users', request(validCreate), limitedRes);
+
+            expect(limitedRes.statusCode).toBe(429);
+            expect(limitedRes.body).toEqual({
+                success: false,
+                error: {
+                    code: 'ADMIN_CREDENTIAL_RATE_LIMITED',
+                    message: 'Too many administrator credential changes; try again later',
+                },
+            });
+            expect(mockBcrypt.hash).toHaveBeenCalledTimes(100);
+            expect(mockAdminUserManagementService.create).toHaveBeenCalledTimes(100);
+            expect(JSON.stringify(limitedRes.body)).not.toContain(actorId);
+            expect(JSON.stringify(limitedRes.body)).not.toContain(sessionId);
         });
 
         it('trusts a genuine bounded HttpError but ignores a duck-typed secret-bearing error', async () => {
