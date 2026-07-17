@@ -38,6 +38,70 @@ function routeBy(inventory, method, routePath) {
   return inventory.routes.find((route) => route.method === method && route.path === routePath);
 }
 
+const FIXTURE_REVIEWED_VALIDATORS = Object.freeze([
+  'validateAliasCallInResponse',
+  'validateAsiUnreachableStatus',
+  'validateAssignmentInResponse',
+  'validateAuditWrite',
+  'validateAwaitInResponse',
+  'validateBigIntInResponse',
+  'validateCallInResponse',
+  'validateCompoundCondition',
+  'validateConditionalHelper',
+  'validateCustomUpdate',
+  'validateDirectInline',
+  'validateDirectReturnResponse',
+  'validateDoubleNegation',
+  'validateDoubleReturnUnreachable',
+  'validateEqualityInline',
+  'validateFiveHundred',
+  'validateGetterInResponse',
+  'validateIdentifierInResponse',
+  'validateIgnored',
+  'validateIgnoredHelperResult',
+  'validateImportedHelper',
+  'validateInlineSideEffect',
+  'validateIsEmptyOnly',
+  'validateLocalArrow',
+  'validateLocalHelper',
+  'validateLocalShadowHelper',
+  'validateLogin',
+  'validateMemberMutatedAlias',
+  'validateMutableAlias',
+  'validateNamespacedHelper',
+  'validateNestedCallbackReturn',
+  'validateNestedCondition',
+  'validateNewInResponse',
+  'validateNonTerminalResponse',
+  'validateObjectAssignAlias',
+  'validateParameterShadowHelper',
+  'validateParameterShadowedAlias',
+  'validatePayloadEnd',
+  'validatePersonnelCreate',
+  'validateReassignedAlias',
+  'validateReassignedHandlerParameters',
+  'validateReassignedHelper',
+  'validateRoleMutation',
+  'validateSafeEmptyEnd',
+  'validateSafeLiteralPayload',
+  'validateShadowedAlias',
+  'validateShortCircuitStatus',
+  'validateSideEffectHelper',
+  'validateSimilarHelper',
+  'validateSpreadInResponse',
+  'validateUUID',
+  'validateUnreachableStatus',
+  'validateUnrelatedHandlerParameters',
+  'validateUnrelatedHelperParameters',
+]);
+
+function buildFixtureInventory(options) {
+  return buildInventory({
+    ...options,
+    reviewedValidationMiddleware: FIXTURE_REVIEWED_VALIDATORS,
+  });
+}
+
 const FIXTURE_FILES = {
   'backend/src/index.ts': `
     import routes from './routes';
@@ -67,6 +131,7 @@ const FIXTURE_FILES = {
     export default router;
   `,
   'backend/src/routes/personnel.ts': `
+    import { body, validationResult } from 'express-validator';
     const router = Router();
     function rejectInvalidRequest(req, res) {
       const errors = validationResult(req);
@@ -151,6 +216,12 @@ const FIXTURE_FILES = {
     router.post('/validation/payload-end', authenticate, validatePayloadEnd, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).end(payload); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/member-mutated-alias', authenticate, validateMemberMutatedAlias, async (req, res) => { const errors = validationResult(req); errors.isEmpty = () => false; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/object-assign-alias', authenticate, validateObjectAssignAlias, async (req, res) => { const errors = validationResult(req); Object.assign(errors, { isEmpty: () => false }); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/exact-express-chain', authenticate, body('name').isString().isLength({ min: 1 }), async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/unreviewed-lookalike', authenticate, validateLooksReviewed, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/request-member-logical-assignment', authenticate, validateUUID('id'), async (req, res) => { const errors = validationResult(req); req.user ||= fakeUser; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/response-member-logical-assignment', authenticate, validateUUID('id'), async (req, res) => { const errors = validationResult(req); res.locals ??= {}; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/object-assign-request', authenticate, validateUUID('id'), async (req, res) => { const errors = validationResult(req); Object.assign(req, fakeRequest); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/destructured-request-reassignment', authenticate, validateUUID('id'), async (req, res) => { const errors = validationResult(req); ({ req } = fakeBindings); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/local-helper', authenticate, validateLocalHelper, async (req, res) => { if (rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/local-arrow', authenticate, validateLocalArrow, async (req, res) => { if (rejectInvalidArrow(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/imported-helper', authenticate, validateImportedHelper, async (req, res) => { if (importedRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
@@ -218,6 +289,22 @@ const FIXTURE_FILES = {
   `,
 };
 
+function bindingFixture(routeSource) {
+  return {
+    'backend/src/index.ts': `
+      import routes from './routes';
+      app.use('/api', routes);
+    `,
+    'backend/src/routes/index.ts': `
+      import bindingRoutes from './binding';
+      const router = Router();
+      router.use('/binding', bindingRoutes);
+      export default router;
+    `,
+    'backend/src/routes/binding.ts': routeSource,
+  };
+}
+
 test('normalizes legacy and v1 aliases to one canonical API path', () => {
   assert.equal(normalizeApiPath('/api/v1/personnel'), '/api/personnel');
   assert.equal(normalizeApiPath('/api/personnel'), '/api/personnel');
@@ -259,7 +346,7 @@ test('combines route, router mount, direct app endpoint, limiter and audit evide
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 
-  const inventory = buildInventory({
+  const inventory = buildFixtureInventory({
     rootDir,
     publicRoutes: [
       'GET /api/health',
@@ -386,7 +473,7 @@ test('recognizes only reviewed exact audit callsites in handlers', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 
-  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  const inventory = buildFixtureInventory({ rootDir, publicRoutes: [] });
   for (const routePath of [
     '/api/personnel/audit/admin-log',
     '/api/personnel/audit/god-log',
@@ -414,7 +501,7 @@ test('requires fail-closed validationResult consumption after route validators',
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 
-  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  const inventory = buildFixtureInventory({ rootDir, publicRoutes: [] });
 
   for (const routePath of [
     '/api/personnel',
@@ -424,6 +511,7 @@ test('requires fail-closed validationResult consumption after route validators',
     '/api/personnel/validation/safe-literal-payload',
     '/api/personnel/validation/safe-empty-end',
     '/api/personnel/validation/equality-inline',
+    '/api/personnel/validation/exact-express-chain',
     '/api/personnel/validation/local-helper',
     '/api/personnel/validation/local-arrow',
   ]) {
@@ -453,7 +541,7 @@ test('rejects adversarial conditional validation consumption patterns', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 
-  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  const inventory = buildFixtureInventory({ rootDir, publicRoutes: [] });
   for (const routePath of [
     '/api/personnel/validation/compound-condition',
     '/api/personnel/validation/double-negation',
@@ -481,6 +569,10 @@ test('rejects adversarial conditional validation consumption patterns', (t) => {
     '/api/personnel/validation/payload-end',
     '/api/personnel/validation/member-mutated-alias',
     '/api/personnel/validation/object-assign-alias',
+    '/api/personnel/validation/request-member-logical-assignment',
+    '/api/personnel/validation/response-member-logical-assignment',
+    '/api/personnel/validation/object-assign-request',
+    '/api/personnel/validation/destructured-request-reassignment',
     '/api/personnel/validation/conditional-helper',
     '/api/personnel/validation/side-effect-helper',
     '/api/personnel/validation/reassigned-helper',
@@ -495,13 +587,76 @@ test('rejects adversarial conditional validation consumption patterns', (t) => {
     assert.equal(route.securityStatus, 'FAIL');
     assert.match(route.evidence.reasons.join(' '), /validationResult consumption/);
   }
+
+  const lookalike = routeBy(inventory, 'POST', '/api/personnel/validation/unreviewed-lookalike');
+  assert.equal(lookalike.validated, false);
+  assert.equal(lookalike.securityStatus, 'FAIL');
+  assert.match(lookalike.evidence.reasons.join(' '), /no provable route-level validation/);
+});
+
+test('requires stable express-validator bindings and rejects helper destructuring reassignment', (t) => {
+  const safeHandler = `
+    const router = Router();
+    router.post('/check', authenticate, validateUUID('id'), async (req, res) => {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+      await writeActivityEvent({});
+      res.json({ success: true });
+    });
+    export default router;
+  `;
+  const cases = [
+    safeHandler,
+    `import { validationResult as importedValidationResult } from 'express-validator'; ${safeHandler}`,
+    `import { validationResult } from 'express-validator'; ${safeHandler.replace('const errors', 'const validationResult = fakeValidationResult; const errors')}`,
+    `import { validationResult } from 'express-validator'; ${safeHandler.replace('(req, res)', '(req, res, validationResult)')}`,
+    `import { validationResult } from 'express-validator'; ${safeHandler.replace('const errors', 'validationResult = fakeValidationResult; const errors')}`,
+    `
+      import { validationResult } from 'express-validator';
+      const router = Router();
+      function rejectInvalidRequest(req, res) {
+        const errors = validationResult(req);
+        if (errors.isEmpty()) return false;
+        res.status(400).json({ error: 'invalid' });
+        return true;
+      }
+      ({ rejectInvalidRequest } = replacementHelpers);
+      router.post('/check', authenticate, validateUUID('id'), async (req, res) => {
+        if (rejectInvalidRequest(req, res)) return;
+        await writeActivityEvent({});
+        res.json({ success: true });
+      });
+      export default router;
+    `,
+    `
+      import { validationResult } from 'express-validator';
+      const router = Router();
+      const body = fakeBody;
+      router.post('/check', authenticate, body('name').isString(), async (req, res) => {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; }
+        await writeActivityEvent({});
+        res.json({ success: true });
+      });
+      export default router;
+    `,
+  ];
+
+  for (const routeSource of cases) {
+    const rootDir = writeFixture(bindingFixture(routeSource));
+    t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+    const inventory = buildInventory({ rootDir, publicRoutes: [] });
+    const route = routeBy(inventory, 'POST', '/api/binding/check');
+    assert.equal(route.validated, false, routeSource);
+    assert.equal(route.securityStatus, 'FAIL');
+  }
 });
 
 test('fails closed for unallowlisted public routes and mutation guard gaps', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 
-  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  const inventory = buildFixtureInventory({ rootDir, publicRoutes: [] });
 
   assert.equal(routeBy(inventory, 'GET', '/api/health').securityStatus, 'FAIL');
   assert.match(routeBy(inventory, 'GET', '/api/health').evidence.reasons.join(' '), /PUBLIC_ROUTE/);
@@ -515,7 +670,7 @@ test('marks unresolved dynamic route paths UNKNOWN', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 
-  const inventory = buildInventory({ rootDir, publicRoutes: [] });
+  const inventory = buildFixtureInventory({ rootDir, publicRoutes: [] });
   const dynamic = inventory.routes.find((route) => route.securityStatus === 'UNKNOWN');
 
   assert.ok(dynamic);
@@ -525,7 +680,11 @@ test('marks unresolved dynamic route paths UNKNOWN', (t) => {
 test('is deterministic across repeated scans', (t) => {
   const rootDir = writeFixture(FIXTURE_FILES);
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-  const options = { rootDir, publicRoutes: ['GET /api/health'] };
+  const options = {
+    rootDir,
+    publicRoutes: ['GET /api/health'],
+    reviewedValidationMiddleware: FIXTURE_REVIEWED_VALIDATORS,
+  };
 
   assert.equal(JSON.stringify(buildInventory(options)), JSON.stringify(buildInventory(options)));
 });

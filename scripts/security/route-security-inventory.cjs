@@ -88,6 +88,66 @@ const GENERIC_STRUCTURE_VALIDATORS = new Set([
   'validatePayloadStructure',
 ]);
 
+// Custom validators are security evidence only after their implementation has
+// been reviewed. Similar names must not gain validation capability implicitly.
+const REVIEWED_VALIDATION_MIDDLEWARE = Object.freeze([
+  'validateApiKeyCreate',
+  'validateAttachBody',
+  'validateBomCreate',
+  'validateBomUpdate',
+  'validateBrandingUploadContent',
+  'validateCertificateCreate',
+  'validateCertificateUpdate',
+  'validateChecklistItem',
+  'validateDocumentUploadContent',
+  'validateFacilityCreate',
+  'validateFacilityTypeCreate',
+  'validateFacilityTypeUpdate',
+  'validateFacilityUpdate',
+  'validateInventoryAdjustment',
+  'validateInventoryDelete',
+  'validateInventoryFacilityAssignment',
+  'validateInventoryItemCreate',
+  'validateInventoryItemUpdate',
+  'validateMaintenanceCreate',
+  'validateMaintenanceReview',
+  'validateMaintenanceTypeCreate',
+  'validateMaintenanceTypeUpdate',
+  'validateMaintenanceUpdate',
+  'validateManualUploadContent',
+  'validatePOStatusChange',
+  'validatePartCreate',
+  'validatePartUpdate',
+  'validatePredictionFacilitySelector',
+  'validateRankCreate',
+  'validateRankUpdate',
+  'validateRepeatCheck',
+  'validateRunningHoursLog',
+  'validateStatusUpdate',
+  'validateSupplierCreate',
+  'validateSupplierUpdate',
+  'validateSurveyCreate',
+  'validateSurveyUpdate',
+  'validateSystemCreate',
+  'validateSystemUpdate',
+  'validateUUID',
+  'validateWaitingReason',
+  'validateWebhookCreate',
+  'validateWorkOrderAssign',
+  'validateWorkOrderComplete',
+  'validateWorkOrderCreate',
+  'validateWorkOrderStatusChange',
+  'validateWorkOrderUpdate',
+]);
+
+const EXPRESS_VALIDATOR_MIDDLEWARE_FACTORIES = new Set([
+  'body',
+  'check',
+  'oneOf',
+  'param',
+  'query',
+]);
+
 function normalizeSlashes(value) {
   const normalized = value.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
   if (normalized === '/') return '/';
@@ -279,18 +339,91 @@ function parameterBindingIndexes(tokens) {
   return bindings;
 }
 
-function isIdentifierMutation(tokens, index) {
-  if (tokens[index + 1]?.value === '=') return true;
-  return (
-    ['+', '-', '*', '/', '%', '&', '|', '^'].includes(tokens[index + 1]?.value)
+function assignmentOperatorLength(tokens, index) {
+  const value = tokens[index]?.value;
+  if (
+    value === '='
+    && tokens[index - 1]?.value !== '='
+    && tokens[index + 1]?.value !== '='
+    && tokens[index + 1]?.value !== '>'
+    && !['!', '<', '>'].includes(tokens[index - 1]?.value)
+  ) return 1;
+  if (
+    ['+', '-', '*', '/', '%', '^'].includes(value)
+    && tokens[index + 1]?.value === '='
+  ) return 2;
+  if (
+    ['&', '|', '?'].includes(value)
+    && tokens[index + 1]?.value === value
     && tokens[index + 2]?.value === '='
-  ) || (
-    ['+', '-'].includes(tokens[index + 1]?.value)
-    && tokens[index + 2]?.value === tokens[index + 1]?.value
-  ) || (
+  ) return 3;
+  if (value === '*' && tokens[index + 1]?.value === '*' && tokens[index + 2]?.value === '=') return 3;
+  if (['&', '|'].includes(value) && tokens[index + 1]?.value === '=') return 2;
+  return 0;
+}
+
+function isDestructuringAssignmentTarget(tokens, index) {
+  for (let openIndex = index - 1; openIndex >= 0; openIndex -= 1) {
+    const open = tokens[openIndex]?.value;
+    if (!['{', '['].includes(open)) continue;
+    const close = open === '{' ? '}' : ']';
+    const closeIndex = matchingTokenIndex(tokens, openIndex, open, close);
+    if (closeIndex > index && assignmentOperatorLength(tokens, closeIndex + 1) > 0) return true;
+  }
+  return false;
+}
+
+function isObjectMutationTarget(tokens, index) {
+  for (let callIndex = 0; callIndex < tokens.length - 4; callIndex += 1) {
+    const isMutator = (
+      tokens[callIndex]?.value === 'Object'
+      && tokens[callIndex + 1]?.value === '.'
+      && ['assign', 'defineProperty', 'defineProperties'].includes(tokens[callIndex + 2]?.value)
+    ) || (
+      tokens[callIndex]?.value === 'Reflect'
+      && tokens[callIndex + 1]?.value === '.'
+      && ['set', 'defineProperty', 'deleteProperty'].includes(tokens[callIndex + 2]?.value)
+    );
+    if (!isMutator || tokens[callIndex + 3]?.value !== '(') continue;
+    const parsed = splitCallArguments(tokens, callIndex + 3);
+    const firstArgument = parsed.args[0];
+    if (firstArgument && index >= firstArgument[0] && index <= firstArgument[1]) return true;
+  }
+  return false;
+}
+
+function memberExpressionEnd(tokens, index) {
+  let cursor = index + 1;
+  while (cursor < tokens.length) {
+    if (tokens[cursor]?.value === '.' && tokens[cursor + 1]?.type === 'identifier') {
+      cursor += 2;
+      continue;
+    }
+    if (tokens[cursor]?.value === '[') {
+      const close = matchingTokenIndex(tokens, cursor, '[', ']');
+      if (close === -1) return cursor;
+      cursor = close + 1;
+      continue;
+    }
+    break;
+  }
+  return cursor;
+}
+
+function isIdentifierMutation(tokens, index) {
+  const memberEnd = memberExpressionEnd(tokens, index);
+  if (assignmentOperatorLength(tokens, memberEnd) > 0) return true;
+  if (
+    ['+', '-'].includes(tokens[memberEnd]?.value)
+    && tokens[memberEnd + 1]?.value === tokens[memberEnd]?.value
+  ) return true;
+  if (
     ['+', '-'].includes(tokens[index - 1]?.value)
     && tokens[index - 2]?.value === tokens[index - 1]?.value
-  );
+  ) return true;
+  if (tokens[index - 1]?.value === 'delete') return true;
+  return isDestructuringAssignmentTarget(tokens, index)
+    || isObjectMutationTarget(tokens, index);
 }
 
 function isExactAliasIsEmptyUse(tokens, index) {
@@ -384,6 +517,50 @@ function topLevelTokenIndexes(tokens) {
   }
 
   return indexes;
+}
+
+function hasStableImportedBinding(tokens, name, importIndex) {
+  const parameterBindings = parameterBindingIndexes(tokens);
+  return !tokens.some((token, index) => {
+    if (token.type !== 'identifier' || token.value !== name || index === importIndex) return false;
+    if (parameterBindings.has(index)) return true;
+    if (['const', 'let', 'var', 'function', 'class'].includes(tokens[index - 1]?.value)) return true;
+    return isIdentifierMutation(tokens, index);
+  });
+}
+
+function stableExpressValidatorBindings(tokens) {
+  const candidates = new Map();
+  const topLevel = new Set(topLevelTokenIndexes(tokens));
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (!topLevel.has(index) || tokens[index]?.value !== 'import' || tokens[index + 1]?.value !== '{') continue;
+    const close = matchingTokenIndex(tokens, index + 1, '{', '}');
+    if (
+      close === -1
+      || tokens[close + 1]?.value !== 'from'
+      || tokens[close + 2]?.type !== 'string'
+      || tokens[close + 2].value !== 'express-validator'
+    ) continue;
+
+    for (let bindingIndex = index + 2; bindingIndex < close; bindingIndex += 1) {
+      const binding = tokens[bindingIndex];
+      if (
+        binding?.type !== 'identifier'
+        || !['{', ','].includes(tokens[bindingIndex - 1]?.value)
+        || ![',', '}'].includes(tokens[bindingIndex + 1]?.value)
+      ) continue;
+      if (!candidates.has(binding.value)) candidates.set(binding.value, []);
+      candidates.get(binding.value).push(bindingIndex);
+    }
+  }
+
+  return new Set([...candidates]
+    .filter(([name, declarationIndexes]) => (
+      declarationIndexes.length === 1
+      && hasStableImportedBinding(tokens, name, declarationIndexes[0])
+    ))
+    .map(([name]) => name));
 }
 
 function parameterNames(tokens, openParen) {
@@ -623,7 +800,8 @@ function consequentRange(tokens, startIndex) {
   return { start: startIndex, end, next: Math.min(end + 1, tokens.length) };
 }
 
-function hasInlineValidationConsumption(source, unwrapRootFunction = true) {
+function hasInlineValidationConsumption(source, unwrapRootFunction = true, hasValidationResultBinding = false) {
+  if (!hasValidationResultBinding) return false;
   const sourceTokens = tokenize(source);
   const root = unwrapRootFunction ? rootFunctionInfo(sourceTokens) : null;
   if (unwrapRootFunction && (!root?.wrapped || !hasRequestResponseParameters(root.names))) return false;
@@ -663,15 +841,16 @@ function hasInlineValidationConsumption(source, unwrapRootFunction = true) {
 function stableModuleConsumerBinding(tokens, name, declarationIndex) {
   const topLevel = new Set(topLevelTokenIndexes(tokens));
   return !tokens.some((token, index) => {
-    if (!topLevel.has(index) || token.type !== 'identifier' || token.value !== name || index === declarationIndex) {
+    if (token.type !== 'identifier' || token.value !== name || index === declarationIndex) {
       return false;
     }
-    if (['const', 'let', 'var', 'function', 'class'].includes(tokens[index - 1]?.value)) return true;
+    const declaration = ['const', 'let', 'var', 'function', 'class'].includes(tokens[index - 1]?.value);
+    if (declaration) return topLevel.has(index);
     return isIdentifierMutation(tokens, index);
   });
 }
 
-function localValidationConsumers(source, tokens) {
+function localValidationConsumers(source, tokens, hasValidationResultBinding) {
   const candidates = new Map();
   let braceDepth = 0;
 
@@ -696,7 +875,14 @@ function localValidationConsumers(source, tokens) {
       while (openBrace < tokens.length && tokens[openBrace].value !== '{') openBrace += 1;
       if (openBrace < tokens.length && hasRequestResponseParameters(names)) {
         const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
-        if (closeBrace !== -1 && hasInlineValidationConsumption(source.slice(tokens[openBrace].end, tokens[closeBrace].start), false)) {
+        if (
+          closeBrace !== -1
+          && hasInlineValidationConsumption(
+            source.slice(tokens[openBrace].end, tokens[closeBrace].start),
+            false,
+            hasValidationResultBinding,
+          )
+        ) {
           addCandidate(name, index + 1);
         }
       }
@@ -727,7 +913,14 @@ function localValidationConsumers(source, tokens) {
       while (openBrace < tokens.length && tokens[openBrace].value !== '{' && tokens[openBrace].value !== ';') openBrace += 1;
       if (tokens[openBrace]?.value === '{' && hasRequestResponseParameters(names)) {
         const closeBrace = matchingTokenIndex(tokens, openBrace, '{', '}');
-        if (closeBrace !== -1 && hasInlineValidationConsumption(source.slice(tokens[openBrace].end, tokens[closeBrace].start), false)) {
+        if (
+          closeBrace !== -1
+          && hasInlineValidationConsumption(
+            source.slice(tokens[openBrace].end, tokens[closeBrace].start),
+            false,
+            hasValidationResultBinding,
+          )
+        ) {
           addCandidate(name, index + 1);
         }
       }
@@ -783,8 +976,8 @@ function handlerCallsValidationConsumer(handler, consumerNames) {
   return false;
 }
 
-function handlerConsumesValidation(handler, consumerNames) {
-  return hasInlineValidationConsumption(handler)
+function handlerConsumesValidation(handler, consumerNames, hasValidationResultBinding) {
+  return hasInlineValidationConsumption(handler, true, hasValidationResultBinding)
     || handlerCallsValidationConsumer(handler, consumerNames);
 }
 
@@ -869,6 +1062,8 @@ function defaultImports(source, filePath) {
 function parseSourceFile(rootDir, filePath, includeApp = false) {
   const source = fs.readFileSync(filePath, 'utf8');
   const tokens = tokenize(source);
+  const expressValidatorBindings = stableExpressValidatorBindings(tokens);
+  const hasValidationResultBinding = expressValidatorBindings.has('validationResult');
   const routers = routerVariables(tokens);
   if (includeApp) routers.add('app');
   const operations = new Map([...routers].map((router) => [router, []]));
@@ -902,7 +1097,9 @@ function parseSourceFile(rootDir, filePath, includeApp = false) {
     source,
     tokens,
     imports: defaultImports(source, filePath),
-    validationConsumers: localValidationConsumers(source, tokens),
+    expressValidatorBindings,
+    hasValidationResultBinding,
+    validationConsumers: localValidationConsumers(source, tokens, hasValidationResultBinding),
     routers,
     defaultExport: defaultExportIdentifier(tokens),
     operations,
@@ -962,12 +1159,39 @@ function isFacilityMiddleware(expression) {
   return capabilitiesForExpression(expression)?.facility === true;
 }
 
-function isValidationMiddleware(expression) {
+function isExactExpressValidatorCallChain(expression, expressValidatorBindings) {
+  const tokens = tokenize(expression.trim());
+  if (
+    tokens[0]?.type !== 'identifier'
+    || !EXPRESS_VALIDATOR_MIDDLEWARE_FACTORIES.has(tokens[0].value)
+    || !expressValidatorBindings?.has(tokens[0].value)
+    || tokens[1]?.value !== '('
+  ) return false;
+
+  let cursor = matchingTokenIndex(tokens, 1, '(', ')');
+  if (cursor === -1) return false;
+  cursor += 1;
+
+  while (cursor < tokens.length) {
+    if (
+      tokens[cursor]?.value !== '.'
+      || tokens[cursor + 1]?.type !== 'identifier'
+      || tokens[cursor + 2]?.value !== '('
+    ) return false;
+    const close = matchingTokenIndex(tokens, cursor + 2, '(', ')');
+    if (close === -1) return false;
+    cursor = close + 1;
+  }
+
+  return true;
+}
+
+function isValidationMiddleware(expression, reviewedValidationMiddleware, expressValidatorBindings) {
   const name = expressionName(expression);
   if (!name || GENERIC_STRUCTURE_VALIDATORS.has(name)) return false;
   if (capabilitiesForExpression(expression)?.validation === true) return true;
-  return name.startsWith('validate')
-    || ['body', 'param', 'query', 'check', 'oneOf', 'matchedData'].includes(name);
+  if (reviewedValidationMiddleware.has(name)) return true;
+  return isExactExpressValidatorCallChain(expression, expressValidatorBindings);
 }
 
 function isRateLimitMiddleware(expression) {
@@ -1009,7 +1233,7 @@ function pathHasPrefix(routePath, prefix) {
     || normalizedRoute.startsWith(`${normalizedPrefix}/`);
 }
 
-function securityForVariant(variant, publicRoutes) {
+function securityForVariant(variant, publicRoutes, reviewedValidationMiddleware) {
   const method = variant.method.toUpperCase();
   const canonicalPath = normalizeApiPath(variant.path);
   const key = `${method} ${canonicalPath}`;
@@ -1019,9 +1243,19 @@ function securityForVariant(variant, publicRoutes) {
   const roles = middleware.map(roleFromMiddleware).filter(Boolean);
   const minimumRole = roles.length === 0 ? null : roles[roles.length - 1];
   const facilityGuard = middleware.some(isFacilityMiddleware);
-  const hasRouteValidation = middleware.some(isValidationMiddleware);
+  const hasRouteValidation = middleware.some((expression) => (
+    isValidationMiddleware(
+      expression,
+      reviewedValidationMiddleware,
+      variant.expressValidatorBindings,
+    )
+  ));
   const validated = hasRouteValidation
-    && handlerConsumesValidation(variant.handler, variant.validationConsumers || []);
+    && handlerConsumesValidation(
+      variant.handler,
+      variant.validationConsumers || [],
+      variant.hasValidationResultBinding === true,
+    );
   const rateLimited = middleware.some(isRateLimitMiddleware);
   const hasGlobalAudit = middleware.some((expression) => expressionName(expression) === 'auditMiddleware');
   const hasUserAuthentication = middleware.some((expression) => expressionName(expression) === 'authenticate');
@@ -1119,7 +1353,11 @@ function mergeVariants(variants) {
   };
 }
 
-function buildInventory({ rootDir = process.cwd(), publicRoutes = PUBLIC_ROUTES } = {}) {
+function buildInventory({
+  rootDir = process.cwd(),
+  publicRoutes = PUBLIC_ROUTES,
+  reviewedValidationMiddleware = REVIEWED_VALIDATION_MIDDLEWARE,
+} = {}) {
   const absoluteRoot = path.resolve(rootDir);
   const indexFile = path.join(absoluteRoot, 'backend/src/index.ts');
   if (!fs.existsSync(indexFile)) throw new Error(`Missing backend entrypoint: ${indexFile}`);
@@ -1136,6 +1374,7 @@ function buildInventory({ rootDir = process.cwd(), publicRoutes = PUBLIC_ROUTES 
   const variants = [];
   const visitedOperations = new Set();
   const publicRouteSet = new Set(publicRoutes);
+  const reviewedValidatorSet = new Set(reviewedValidationMiddleware);
 
   const visit = (filePath, routerName, prefix, inheritedRules, mountMiddleware, stack) => {
     const parsed = parsedFiles.get(filePath);
@@ -1207,6 +1446,8 @@ function buildInventory({ rootDir = process.cwd(), publicRoutes = PUBLIC_ROUTES 
         path: routePath,
         middleware: [...applicable, ...mountMiddleware, ...routeMiddleware],
         handler: expressions.at(-1) || '',
+        expressValidatorBindings: parsed.expressValidatorBindings,
+        hasValidationResultBinding: parsed.hasValidationResultBinding,
         validationConsumers: parsed.validationConsumers,
         source: parsed.relativePath,
         line: operation.line,
@@ -1258,7 +1499,9 @@ function buildInventory({ rootDir = process.cwd(), publicRoutes = PUBLIC_ROUTES 
     });
   }
 
-  const securedVariants = variants.map((variant) => securityForVariant(variant, publicRouteSet));
+  const securedVariants = variants.map((variant) => (
+    securityForVariant(variant, publicRouteSet, reviewedValidatorSet)
+  ));
   const groups = new Map();
   for (const variant of securedVariants) {
     const key = `${variant.method} ${variant.canonicalPath}`;
