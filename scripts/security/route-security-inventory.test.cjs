@@ -86,6 +86,13 @@ const FIXTURE_FILES = {
       if (featureFlag) { res.status(400).json({ error: 'conditional rejection' }); return true; }
       return false;
     }
+    function sideEffectRejectInvalidRequest(req, res) {
+      const errors = validationResult(req);
+      if (errors.isEmpty()) return false;
+      res.status(400).json({ error: 'invalid' });
+      sideEffect();
+      return true;
+    }
     const rejectInvalidArrow = (req, res) => {
       const errors = validationResult(req);
       if (errors.isEmpty()) return false;
@@ -100,6 +107,7 @@ const FIXTURE_FILES = {
     router.post('/validation/is-empty-only', authenticate, validateIsEmptyOnly, async (req, res) => { const errors = validationResult(req); errors.isEmpty(); await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/five-hundred', authenticate, validateFiveHundred, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(500).json({ error: 'wrong status family' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/direct-inline', authenticate, validateDirectInline, async (req, res) => { if (!validationResult(req).isEmpty()) { res.status(409).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/direct-return-response', authenticate, validateDirectReturnResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) return res.status(422).send('invalid'); await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/equality-inline', authenticate, validateEqualityInline, async (req, res) => { const errors = validationResult(req); if (errors.isEmpty() === false) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/compound-condition', authenticate, validateCompoundCondition, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty() && featureFlag) { res.status(400).json({ error: 'conditional rejection' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/double-negation', authenticate, validateDoubleNegation, async (req, res) => { const errors = validationResult(req); if (!!errors.isEmpty()) { res.status(400).json({ error: 'rejects valid input' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
@@ -109,12 +117,25 @@ const FIXTURE_FILES = {
     router.post('/validation/unreachable-status', authenticate, validateUnreachableStatus, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { return; res.status(400).json({ error: 'unreachable' }); } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/asi-unreachable-status', authenticate, validateAsiUnreachableStatus, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { return
       res.status(400).json({ error: 'unreachable after ASI' }); } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/reassigned-alias', authenticate, validateReassignedAlias, async (req, res) => { let errors = validationResult(req); errors = fakeErrors; if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/mutable-alias', authenticate, validateMutableAlias, async (req, res) => { let errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/shadowed-alias', authenticate, validateShadowedAlias, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } { const errors = fakeErrors; consume(errors); } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/parameter-shadowed-alias', authenticate, validateParameterShadowedAlias, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); return; } const inspect = (errors) => consume(errors); inspect(fakeErrors); await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/inline-side-effect', authenticate, validateInlineSideEffect, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ error: 'invalid' }); await sideEffect(); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/double-return-unreachable', authenticate, validateDoubleReturnUnreachable, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { return; res.status(400).json({ error: 'unreachable' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/non-terminal-response', authenticate, validateNonTerminalResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).render('invalid'); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/call-in-response', authenticate, validateCallInResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json(makePayload()); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/alias-call-in-response', authenticate, validateAliasCallInResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ details: errors.array() }); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/await-in-response', authenticate, validateAwaitInResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json(await makePayload()); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/new-in-response', authenticate, validateNewInResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json(new ErrorPayload()); return; } await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/assignment-in-response', authenticate, validateAssignmentInResponse, async (req, res) => { const errors = validationResult(req); if (!errors.isEmpty()) { res.status(400).json({ code: errorCode = 'INVALID' }); return; } await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/local-helper', authenticate, validateLocalHelper, async (req, res) => { if (rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/local-arrow', authenticate, validateLocalArrow, async (req, res) => { if (rejectInvalidArrow(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/imported-helper', authenticate, validateImportedHelper, async (req, res) => { if (importedRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/namespaced-helper', authenticate, validateNamespacedHelper, async (req, res) => { if (validators.rejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/similar-helper', authenticate, validateSimilarHelper, async (req, res) => { if (similarRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/conditional-helper', authenticate, validateConditionalHelper, async (req, res) => { if (conditionalRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
+    router.post('/validation/side-effect-helper', authenticate, validateSideEffectHelper, async (req, res) => { if (sideEffectRejectInvalidRequest(req, res)) return; await writeActivityEvent({}); res.json({ success: true }); });
     router.post('/validation/helper-result-ignored', authenticate, validateIgnoredHelperResult, async (req, res) => { rejectInvalidRequest(req, res); await writeActivityEvent({}); res.json({ success: true }); });
     router.put('/:id/custom', authenticate, canManagePersonnelMiddleware, validateCustomUpdate, auditLog('PERSONNEL_CUSTOM'), updatePersonnel);
     router.get('/guard/purchase', authenticate, requirePurchaseOrderAccess, guardedHandler);
@@ -371,6 +392,7 @@ test('requires fail-closed validationResult consumption after route validators',
     '/api/personnel',
     '/api/personnel/:id',
     '/api/personnel/validation/direct-inline',
+    '/api/personnel/validation/direct-return-response',
     '/api/personnel/validation/equality-inline',
     '/api/personnel/validation/local-helper',
     '/api/personnel/validation/local-arrow',
@@ -410,7 +432,20 @@ test('rejects adversarial conditional validation consumption patterns', (t) => {
     '/api/personnel/validation/short-circuit-status',
     '/api/personnel/validation/unreachable-status',
     '/api/personnel/validation/asi-unreachable-status',
+    '/api/personnel/validation/reassigned-alias',
+    '/api/personnel/validation/mutable-alias',
+    '/api/personnel/validation/shadowed-alias',
+    '/api/personnel/validation/parameter-shadowed-alias',
+    '/api/personnel/validation/inline-side-effect',
+    '/api/personnel/validation/double-return-unreachable',
+    '/api/personnel/validation/non-terminal-response',
+    '/api/personnel/validation/call-in-response',
+    '/api/personnel/validation/alias-call-in-response',
+    '/api/personnel/validation/await-in-response',
+    '/api/personnel/validation/new-in-response',
+    '/api/personnel/validation/assignment-in-response',
     '/api/personnel/validation/conditional-helper',
+    '/api/personnel/validation/side-effect-helper',
   ]) {
     const route = routeBy(inventory, 'POST', routePath);
     assert.equal(route.validated, false, `${routePath} has a conditional validation bypass`);
