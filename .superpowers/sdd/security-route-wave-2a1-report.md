@@ -130,3 +130,45 @@ The next barrier batch must still migrate:
 - demo-clear scope deletion, which also needs a deterministic multi-user barrier.
 
 Legacy personnel handlers that are permanently stopped by moved-endpoint middleware are cleanup candidates rather than active barrier migrations. Until the B-gap above is closed, the global gate must not be described as writer-complete.
+
+## Final authorization-writer closure
+
+The B-gap and its independent-review findings are now closed on reviewed HEAD
+`e7c3201da83a9b3c011e4975730656f4de456feb`.
+
+- `e48455a`, `702772b`, `7f09bd4` — facility and personnel authorization
+  writers use canonical locks, locked scope revalidation, durable user barriers,
+  same-transaction session revocation and phase-faithful error tests.
+- `00043bc`, `89c9f3d`, `58a452c` — platform-admin and recovery writers use
+  fresh step-up, actor/target revalidation, canonical lock order, last-admin
+  serialization and same-transaction durable audit.
+- `79c8e6a`, `a2d3ea3` — rank-policy updates use the bounded multi-user barrier,
+  company-bound bulk fingerprints, partial-result reconciliation and bounded
+  cache/socket propagation.
+- `dfb85c7`, `115aa98` — destructive demo clear locks and revalidates its full
+  authorization candidate set, prepares the batch barrier before deletion,
+  revokes sessions, preserves audit history and contains unexpected errors.
+- `ed2368b`, `4cf4533` — rank route errors preserve trusted barrier phases and
+  genuine Prisma duplicate-name conflicts while containing duck-typed details.
+- `e33cc1e`, `801b433`, `e7c3201` — auth/device routes preserve trusted barrier
+  phases, add same-transaction device audits, truthful email outcome evidence,
+  exact runtime validators and a canonical real rate-limit response.
+
+### Final evidence
+
+- Independent final decision: Spec Compliance Approved; Task Quality Approved;
+  0 Critical and 0 Important findings.
+- Unified focused suite: 22 files / 856 tests passed.
+- Dedicated auth/device suite: 266/266 passed; real validator and limiter suite
+  18/18 passed.
+- Backend TypeScript and changed production-source ESLint passed.
+- Parser adversarial suite: 27/27 passed.
+- Raw-SQL tenant scope: 349 TypeScript files, 14 calls, 7 reviewed exemptions.
+- Upsert tenant scope: 349 TypeScript files, 6 calls, 0 exemptions.
+- Final inventory: 385 total / 204 PASS / 105 FAIL / 76 UNKNOWN. Tenant access
+  is 9/9 PASS and devices are 4/4 PASS.
+- Repo-wide review found no remaining reachable unbarriered
+  authorization-fingerprint writer in Wave 2A1 scope.
+
+The global route gate remains intentionally red for the 181 rows assigned to
+later waves. This report does not claim those routes are secure or complete.

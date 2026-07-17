@@ -33,3 +33,20 @@ after reload. Procurement and work-order mutations lock and revalidate live
 authorization rows inside their transactions. The remaining release gate is
 the externally blocked live HTTP security probe and the separately authorized
 production boundary.
+
+## Security route closure — `security_test_16_tem`
+
+Base: `b3d542f`.
+
+- [x] Wave 1: `adminAuth.ts` + `auth.ts` (33/33 PASS; commits `cfa06c5..a4eb92a`; independent spec and quality review Approved)
+- [x] Wave 2A1: authorization writers, tenant access, facility/personnel,
+  recovery/platform, rank batch and demo clear (204 PASS / 105 FAIL / 76
+  UNKNOWN; independent spec/quality review Approved; 856/856 unified tests)
+- [ ] Wave 2A2: platform admin tenant/domain/user routes (11 owned FAIL rows)
+- [ ] Wave 2B: remaining personnel/facility access routes
+- [ ] Wave 3: work-order/maintenance routes
+- [ ] Wave 4: inventory/procurement routes
+- [ ] Wave 5: reports/AI/integrations and remaining route files
+- [ ] Wave 6: unresolved custom guards and dynamic mounts
+- [ ] Final route gate: zero FAIL and zero UNKNOWN
+- [ ] Final whole-branch security review and full gates
