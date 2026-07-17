@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import FleetDashboard from './FleetDashboard';
+import { queryKeys } from '../services/queryKeys';
 import { useFacilityStore, type FacilityInfo } from '../store/facilityStore';
 
 const api = vi.hoisted(() => ({
@@ -92,23 +93,38 @@ const contaminatedPortfolioFixture = {
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>((resolvePromise) => {
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
         resolve = resolvePromise;
+        reject = rejectPromise;
     });
-    return { promise, resolve };
+    return { promise, reject, resolve };
 }
 
-function renderPage() {
-    const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
+function createQueryClient(staleTime = 0) {
+    return new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime } },
     });
-    return render(
+}
+
+function renderPage(client = createQueryClient()) {
+    const view = render(
         <QueryClientProvider client={client}>
             <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <FleetDashboard />
             </MemoryRouter>
         </QueryClientProvider>,
     );
+    return { client, view };
+}
+
+function FacilityDetailCacheConsumer({ facilityId }: { facilityId: string }) {
+    const { data } = useQuery({
+        queryKey: queryKeys.facilities.detail(facilityId),
+        queryFn: () => api.getById(facilityId),
+        staleTime: Infinity,
+    });
+    return <output>{data?.data?.name ?? 'Missing canonical facility envelope'}</output>;
 }
 
 describe('FleetDashboard selected-facility asset hierarchy', () => {
@@ -157,6 +173,76 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
         expect(api.getComparison).not.toHaveBeenCalled();
     });
 
+    it('consumes a fresh canonical detail envelope without rewriting the shared FacilityDetail cache shape', async () => {
+        const client = createQueryClient(Infinity);
+        const canonicalEnvelope = {
+            success: true,
+            data: {
+                ...alphaDetail,
+                systems: [...alphaDetail.systems, ...betaDetail.systems],
+            },
+            requestId: 'request-a',
+        };
+        client.setQueryData(queryKeys.facilities.detail(facilityA.id), canonicalEnvelope);
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+
+        const { view } = renderPage(client);
+
+        expect(await screen.findByText('Alpha Line')).toBeInTheDocument();
+        expect(screen.getByText('Alpha Machine')).toBeInTheDocument();
+        expect(screen.queryByText('Beta Line')).not.toBeInTheDocument();
+        expect(api.getById).not.toHaveBeenCalled();
+        expect(client.getQueryData(queryKeys.facilities.detail(facilityA.id))).toBe(canonicalEnvelope);
+
+        view.unmount();
+        render(
+            <QueryClientProvider client={client}>
+                <FacilityDetailCacheConsumer facilityId={facilityA.id} />
+            </QueryClientProvider>,
+        );
+
+        expect(await screen.findByText(facilityA.name)).toBeInTheDocument();
+        expect(api.getById).not.toHaveBeenCalled();
+    });
+
+    it('applies selected-id validation to a fresh canonical envelope produced by another observer', async () => {
+        const client = createQueryClient(Infinity);
+        const mismatchedEnvelope = { success: true, data: betaDetail };
+        client.setQueryData(queryKeys.facilities.detail(facilityA.id), mismatchedEnvelope);
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+
+        renderPage(client);
+
+        expect(await screen.findByText('The selected Plant data could not be verified.')).toBeInTheDocument();
+        expect(screen.queryByText('Beta Line')).not.toBeInTheDocument();
+        expect(api.getById).not.toHaveBeenCalled();
+        expect(client.getQueryData(queryKeys.facilities.detail(facilityA.id))).toBe(mismatchedEnvelope);
+    });
+
+    it('keeps legitimate systems and parts whose optional scope ids are omitted', async () => {
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+        api.getById.mockResolvedValue({
+            data: {
+                id: facilityA.id,
+                systems: [{
+                    id: 'system-without-facility-id',
+                    name: 'Legacy Alpha Line',
+                    parts: [
+                        { id: 'part-without-system-id', name: 'Legacy Alpha Machine' },
+                        { id: 'wrong-part', systemId: 'system-b', name: 'Wrong Beta Machine' },
+                    ],
+                }, betaDetail.systems[0]],
+            },
+        });
+
+        renderPage();
+
+        expect(await screen.findByText('Legacy Alpha Line')).toBeInTheDocument();
+        expect(screen.getByText('Legacy Alpha Machine')).toBeInTheDocument();
+        expect(screen.queryByText('Wrong Beta Machine')).not.toBeInTheDocument();
+        expect(screen.queryByText('Beta Line')).not.toBeInTheDocument();
+    });
+
     it('requires a selected facility without making local or portfolio requests', () => {
         renderPage();
 
@@ -169,7 +255,48 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
         expect(api.getComparison).not.toHaveBeenCalled();
     });
 
-    it('removes A immediately on A -> B switch and never renders a late A response', async () => {
+    it('removes rendered A immediately during B loading and keeps it absent after B fails', async () => {
+        const client = createQueryClient(Infinity);
+        const betaRequest = deferred<{ data: typeof betaDetail }>();
+        api.getById.mockImplementation((facilityId: string) => (
+            facilityId === facilityA.id
+                ? Promise.resolve({ data: alphaDetail })
+                : betaRequest.promise
+        ));
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+        renderPage(client);
+
+        expect(await screen.findByText('Alpha Line')).toBeInTheDocument();
+
+        act(() => {
+            useFacilityStore.setState({ currentFacilityId: facilityB.id, currentFacility: facilityB });
+        });
+
+        expect(screen.queryByText('Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Alpha Machine')).not.toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Loading Production Lines and Machines...');
+        await waitFor(() => expect(api.getById).toHaveBeenCalledWith(facilityB.id));
+
+        act(() => {
+            client.setQueryData(queryKeys.facilities.detail(facilityA.id), {
+                data: {
+                    ...alphaDetail,
+                    systems: [{ ...alphaDetail.systems[0], name: 'Late Alpha Line' }],
+                },
+            });
+        });
+        expect(screen.queryByText('Late Alpha Line')).not.toBeInTheDocument();
+
+        await act(async () => {
+            betaRequest.reject(new Error('beta unavailable'));
+        });
+
+        expect(await screen.findByText('The selected Plant assets could not be loaded.')).toBeInTheDocument();
+        expect(screen.queryByText('Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Late Alpha Line')).not.toBeInTheDocument();
+    });
+
+    it('never renders a late A network response after switching to B', async () => {
         const alphaRequest = deferred<{ data: typeof alphaDetail }>();
         const betaRequest = deferred<{ data: typeof betaDetail }>();
         api.getById.mockImplementation((facilityId: string) => (

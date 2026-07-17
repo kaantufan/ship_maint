@@ -27,6 +27,10 @@ interface FacilityAssetDetail {
     systems?: FacilitySystem[];
 }
 
+interface FacilityDetailEnvelope {
+    data?: FacilityAssetDetail;
+}
+
 class FacilitySelectionMismatchError extends Error {
     constructor() {
         super('Selected facility response id mismatch');
@@ -80,12 +84,14 @@ export default function FleetDashboard() {
         isLoading,
     } = useQuery({
         queryKey: queryKeys.facilities.detail(capturedFacilityId ?? ''),
-        queryFn: async (): Promise<FacilityAssetDetail> => {
+        queryFn: async (): Promise<FacilityDetailEnvelope> => {
             if (!capturedFacilityId) {
                 throw new Error('A selected facility is required');
             }
 
-            const response = await facilitiesAPI.getById(capturedFacilityId);
+            return facilitiesAPI.getById(capturedFacilityId);
+        },
+        select: (response): FacilityAssetDetail => {
             const selectedFacility = response?.data as FacilityAssetDetail | undefined;
             if (!selectedFacility || selectedFacility.id !== capturedFacilityId) {
                 throw new FacilitySelectionMismatchError();
