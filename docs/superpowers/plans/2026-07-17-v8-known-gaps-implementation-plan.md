@@ -91,10 +91,12 @@ npm run check:i18n-leak
 **Files:**
 
 - `backend/src/config/email.ts`
-- new `backend/src/config/email.test.ts`
+- extend `backend/src/config/email.test.ts`
 - `backend/src/services/emailService.ts`
 - `backend/src/workers/emailWorker.ts`
-- relevant worker/service tests
+- new `backend/src/workers/emailWorker.test.ts`
+- directly affected worker/service/dispatcher/outbox tests and call sites
+- non-secret sender-policy entries in `backend/.env.example` and `.env.production.example`
 
 **Requirements:**
 
@@ -103,6 +105,9 @@ npm run check:i18n-leak
 - Apply `EMAIL_FROM`, `EMAIL_FROM_NAME`, Reply-To and envelope sender policy through one canonical config.
 - Render exactly once and submit exactly once per worker attempt; built-in template rendering may not send mail.
 - A false/bounce result may not produce a successful/completed delivery record.
+- Permanent failures do not retry, partial acceptance does not duplicate accepted recipients, and bounded retry exhaustion throws a typed terminal failure.
+- Worker transport performs one SMTP submission per BullMQ attempt so transport retries and queue retries cannot multiply each other.
+- Update all direct `sendMail` consumers so a typed result object is never treated as a boolean.
 - Logs contain internal IDs/domain-safe metadata only, never tokens, bodies, passwords, raw provider responses or clear recipient addresses.
 
 **Focused verification:**
