@@ -25,7 +25,7 @@ describe('writeAdminAudit', () => {
         }));
     });
 
-    it('stores request, session, auth, result, and beforeAfter context with redaction applied', async () => {
+    it('stores allowlisted context while excluding payloads and redacting free-form secrets', async () => {
         const result = await writeAdminAudit({
             actor: {
                 id: 'admin-1',
@@ -73,6 +73,7 @@ describe('writeAdminAudit', () => {
             result: {
                 outcome: 'success',
                 refreshToken: 'refresh-me-not',
+                diagnostic: 'Authorization=Bearer abcdefghijklmnopqrstuvwxyz',
                 error: new Error('boom'),
             },
         });
@@ -102,21 +103,13 @@ describe('writeAdminAudit', () => {
                 ipAddress: '203.0.113.10',
                 userAgent: 'Mozilla/5.0',
                 params: { companyId: 'company-1' },
-                query: { force: true },
-                body: {
-                    reason: 'manual enforcement',
-                    apiToken: '[REDACTED]',
-                    nested: {
-                        promptTemplate: '[REDACTED]',
-                    },
-                },
             },
             session: {
                 id: 'session-1',
             },
             auth: {
                 actorId: 'admin-1',
-                actorEmail: 'admin@neryth.com',
+                actorEmail: 'ad***@neryth.com',
                 actorRole: 'SUPER_ADMIN',
                 authLevel: 'PASSWORD_WEBAUTHN',
             },
@@ -129,6 +122,8 @@ describe('writeAdminAudit', () => {
                 },
             },
         });
+        expect((data.metadata as any).request).not.toHaveProperty('query');
+        expect((data.metadata as any).request).not.toHaveProperty('body');
 
         expect(data.beforeAfter).toEqual({
             before: {
@@ -146,6 +141,7 @@ describe('writeAdminAudit', () => {
         expect(data.result).toEqual({
             outcome: 'success',
             refreshToken: '[REDACTED]',
+            diagnostic: 'Authorization=Bearer [redacted]',
             error: {
                 name: 'Error',
                 message: 'boom',

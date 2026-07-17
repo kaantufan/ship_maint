@@ -1,8 +1,9 @@
 import { AdminAuditLog, AdminAuthLevel, AdminRole, Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
+import { redactFreeForm } from '../config/logger';
 
 const REDACTED_VALUE = '[REDACTED]';
-const FORBIDDEN_KEY = /(secret|token|password|prompt|stack)/i;
+const FORBIDDEN_KEY = /(authorization|cookie|credential|csrf|otp|totp|recovery|secret|token|password|prompt|stack|api[-_]?key|private[-_]?key)/i;
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {
@@ -57,8 +58,8 @@ export async function writeAdminAudit(
             ipAddress: input.request?.ipAddress ?? input.actor.ipAddress ?? null,
             userAgent: input.request?.userAgent ?? input.actor.userAgent ?? null,
             params: input.request?.params ?? undefined,
-            query: input.request?.query ?? undefined,
-            body: input.request?.body ?? undefined,
+            // Query strings and request bodies are intentionally excluded.
+            // Key-name redaction can never prove arbitrary payloads secret-free.
         }),
         session: compactObject({
             id: input.sessionId ?? null,
@@ -170,7 +171,11 @@ function sanitizeNestedJsonValue(value: unknown): Prisma.InputJsonValue | null {
         return value.map((entry) => sanitizeNestedJsonValue(entry));
     }
 
-    if (typeof value === 'string' || typeof value === 'boolean') {
+    if (typeof value === 'string') {
+        return redactFreeForm(value);
+    }
+
+    if (typeof value === 'boolean') {
         return value;
     }
 
