@@ -276,9 +276,11 @@ function InvitationDetails({
         {
             key: 'lastAttempt',
             label: t('accessManagement.invitation.lastAttempt', { defaultValue: 'Last attempt' }),
-            value: renderTimestamp(invitation.lastAttemptAt, t('accessManagement.invitation.noAttemptRecorded', {
-                defaultValue: 'No attempt recorded yet',
-            })),
+            value: invitation.status === 'UNAVAILABLE'
+                ? t('accessManagement.invitation.timestampUnavailable', { defaultValue: 'Unavailable' })
+                : renderTimestamp(invitation.lastAttemptAt, t('accessManagement.invitation.noAttemptRecorded', {
+                    defaultValue: 'No attempt recorded yet',
+                })),
         },
         ...(invitation.submittedAt !== null ? [{
             key: 'submittedAt',

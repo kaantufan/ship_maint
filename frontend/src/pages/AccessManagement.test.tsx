@@ -607,6 +607,8 @@ describe('Access Management', () => {
         expect(screen.queryByText(/legacy account/i)).not.toBeInTheDocument();
         expect(screen.queryByText(/secret-provider-payload/i)).not.toBeInTheDocument();
         const unavailableRegion = screen.getByText('Status unavailable').closest('section');
+        expect(unavailableRegion).toHaveTextContent('Last attemptUnavailable');
+        expect(unavailableRegion).not.toHaveTextContent('No attempt recorded yet');
         expect(unavailableRegion).not.toHaveTextContent('Resending does not guarantee inbox delivery.');
         expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
         unknown.unmount();
