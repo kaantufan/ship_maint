@@ -27,7 +27,7 @@ const DNS_MAX_SEGMENTS_PER_RECORD = 16;
 const DNS_MAX_SEGMENT_BYTES = 255;
 const DNS_MAX_TOTAL_BYTES = 1_024;
 // Domain registration is a low-frequency platform-admin path. A complete,
-// cursor-paginated legacy reconciliation is intentionally preferred over a
+// keyset-paginated legacy reconciliation is intentionally preferred over a
 // false-negative identity match; memory remains bounded to one page.
 const LEGACY_SCAN_PAGE_SIZE = 250;
 const LEGACY_SCAN_MAX_ROWS_PER_TABLE = 50_000;
@@ -240,7 +240,7 @@ async function scanLegacyDomainIdentities(
         select: Record<string, boolean>,
         where?: Record<string, unknown>,
     ): Promise<boolean> => {
-        let cursor: string | undefined;
+        let lastSeenId: string | undefined;
         let scanned = 0;
         while (true) {
             const remaining = maxRowsPerTable - scanned;
@@ -252,12 +252,16 @@ async function scanLegacyDomainIdentities(
                 );
             }
             const capacity = Math.min(LEGACY_SCAN_PAGE_SIZE, remaining);
+            const pageWhere = lastSeenId
+                ? (where
+                    ? { AND: [where, { id: { gt: lastSeenId } }] }
+                    : { id: { gt: lastSeenId } })
+                : where;
             const rows = await model.findMany({
-                ...(where ? { where } : {}),
+                ...(pageWhere ? { where: pageWhere } : {}),
                 select,
                 orderBy: { id: 'asc' },
                 take: capacity + 1,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
             });
             const page = rows.slice(0, capacity);
             if (page.some((row) => lenientLegacyCanonicalDomain(row[valueField]) === canonicalCandidate)) {
@@ -272,7 +276,7 @@ async function scanLegacyDomainIdentities(
                     'Custom domain identity reconciliation is temporarily unavailable',
                 );
             }
-            cursor = page[page.length - 1].id;
+            lastSeenId = page[page.length - 1].id;
         }
     };
 
@@ -493,6 +497,11 @@ export function createAdminDomainService(dependencies: AdminDomainServiceDepende
                 tx,
             );
             return domain;
+        }, {
+            // Supported writers share the canonical advisory key. Repeatable
+            // read additionally gives the legacy keyset scan a stable snapshot;
+            // direct database writes that bypass this service are unsupported.
+            isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
         });
 
         return {

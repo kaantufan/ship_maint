@@ -39,6 +39,10 @@ interface DomainRow {
 }
 
 function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) {
+    let legacyCompanyRows = legacyDomains.map((customDomain, index) => ({
+        id: `legacy-company-${String(index).padStart(6, '0')}`,
+        customDomain,
+    }));
     const state = {
         domains: structuredClone(initialDomains),
         audits: [] as any[],
@@ -48,13 +52,20 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
         ]),
     };
     const events: string[] = [];
+    const scanArgs: Array<{ model: 'company' | 'tenant'; args: any }> = [];
     let failAuditAction: string | undefined;
     let forceCasFailure = false;
+    let deleteTenantBoundaryAfterFirstScan = false;
+    let deleteCompanyBoundaryAfterFirstScan = false;
+    let tenantScanCount = 0;
+    let companyScanCount = 0;
     const paginate = (rows: any[], args: any) => {
-        const ordered = [...rows].sort((left, right) => left.id.localeCompare(right.id));
-        const cursorIndex = args.cursor ? ordered.findIndex((row) => row.id === args.cursor.id) : -1;
-        const start = cursorIndex >= 0 ? cursorIndex + (args.skip ?? 0) : 0;
-        return ordered.slice(start, start + args.take);
+        const predicates = args.where?.AND ?? (args.where ? [args.where] : []);
+        const lastSeenId = predicates.find((predicate: any) => predicate.id?.gt)?.id.gt;
+        return [...rows]
+            .filter((row) => !lastSeenId || row.id > lastSeenId)
+            .sort((left, right) => left.id.localeCompare(right.id))
+            .slice(0, args.take);
     };
 
     const clientFor = (working: typeof state) => ({
@@ -90,15 +101,18 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
                 const expected = (where.OR ?? [])
                     .map((entry: any) => entry.customDomain?.equals?.toLowerCase())
                     .filter(Boolean);
-                return legacyDomains.some((domain) => expected.includes(domain.toLowerCase())) ? { id: 'legacy' } : null;
+                return legacyCompanyRows.some((row) => expected.includes(row.customDomain.toLowerCase())) ? { id: 'legacy' } : null;
             }),
             findMany: vi.fn(async (args: any) => {
                 events.push('scan:company');
-                const rows = legacyDomains.map((customDomain, index) => ({
-                    id: `legacy-company-${String(index).padStart(6, '0')}`,
-                    customDomain,
-                }));
-                return paginate(rows, args);
+                scanArgs.push({ model: 'company', args });
+                companyScanCount += 1;
+                const rows = paginate(legacyCompanyRows, args);
+                if (deleteCompanyBoundaryAfterFirstScan && companyScanCount === 1 && rows.length >= 250) {
+                    const boundaryId = rows[249].id;
+                    legacyCompanyRows = legacyCompanyRows.filter((row) => row.id !== boundaryId);
+                }
+                return rows;
             }),
         },
         tenantDomain: {
@@ -113,7 +127,14 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
             }),
             findMany: vi.fn(async (args: any) => {
                 events.push('scan:tenant');
-                return paginate(working.domains, args);
+                scanArgs.push({ model: 'tenant', args });
+                tenantScanCount += 1;
+                const rows = paginate(working.domains, args);
+                if (deleteTenantBoundaryAfterFirstScan && tenantScanCount === 1 && rows.length >= 250) {
+                    const boundaryId = rows[249].id;
+                    working.domains = working.domains.filter((row) => row.id !== boundaryId);
+                }
+                return rows;
             }),
             create: vi.fn(async ({ data }: any) => {
                 events.push('mutation:create');
@@ -190,8 +211,11 @@ function makeDb(initialDomains: DomainRow[] = [], legacyDomains: string[] = []) 
         db,
         state,
         events,
+        scanArgs,
         failAudit(action?: string) { failAuditAction = action; },
         failCas() { forceCasFailure = true; },
+        deleteFirstTenantPageBoundary() { deleteTenantBoundaryAfterFirstScan = true; },
+        deleteFirstCompanyPageBoundary() { deleteCompanyBoundaryAfterFirstScan = true; },
     };
 }
 
@@ -268,6 +292,9 @@ describe('admin domain mutation service', () => {
             'scan:tenant', 'scan:company',
             'mutation:create', 'audit:DOMAIN_ADD:committed',
         ]);
+        expect(harness.db.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+            isolationLevel: 'RepeatableRead',
+        });
         const audit = JSON.stringify(harness.state.audits);
         expect(audit).toContain(IDS.domain);
         expect(audit).not.toContain('portal.acme.dev');
@@ -300,6 +327,9 @@ describe('admin domain mutation service', () => {
         expect(rejected?.reason).toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
         expect(harness.state.domains).toHaveLength(1);
         expect(harness.state.domains[0].domain).toBe('xn--bcher-kva.de');
+        expect(harness.db.$transaction.mock.calls.every((call: any[]) => (
+            call[1]?.isolationLevel === 'RepeatableRead'
+        ))).toBe(true);
     });
 
     it.each([
@@ -361,6 +391,50 @@ describe('admin domain mutation service', () => {
         expect(harness.state.audits).toEqual([]);
         expect(harness.events.filter((event) => event === 'scan:tenant')).toHaveLength(1);
         expect(harness.events).not.toContain('scan:company');
+    });
+
+    it('uses deletion-safe keyset pagination and still finds a later legacy identity', async () => {
+        const rows = Array.from({ length: 252 }, (_, index) => domain({
+            id: `legacy-domain-${String(index).padStart(6, '0')}`,
+            domain: index === 251 ? '\u200Bff.com' : `legacy-${index}.acme.dev`,
+        }));
+        const harness = makeDb(rows);
+        harness.deleteFirstTenantPageBoundary();
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+
+        await expect(service.addDomain(IDS.company, 'ff.com', 'app.neryth.com', context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+
+        const tenantScans = harness.scanArgs.filter((entry) => entry.model === 'tenant');
+        expect(tenantScans).toHaveLength(2);
+        expect(tenantScans[0].args).not.toHaveProperty('cursor');
+        expect(tenantScans[0].args).not.toHaveProperty('skip');
+        expect(tenantScans[1].args.where).toEqual({ id: { gt: 'legacy-domain-000249' } });
+        expect(harness.state.audits).toEqual([]);
+    });
+
+    it('uses the same deletion-safe keyset for legacy Company.customDomain pages', async () => {
+        const legacyCompanies = Array.from({ length: 252 }, (_, index) => (
+            index === 251 ? '\u200Bff.com' : `legacy-company-${index}.acme.dev`
+        ));
+        const harness = makeDb([], legacyCompanies);
+        harness.deleteFirstCompanyPageBoundary();
+        const service = createAdminDomainService({ db: harness.db, randomChallenge: () => 'x'.repeat(32) });
+
+        await expect(service.addDomain(IDS.company, 'ff.com', 'app.neryth.com', context))
+            .rejects.toMatchObject({ statusCode: 409, code: 'CUSTOM_DOMAIN_CONFLICT' });
+
+        const companyScans = harness.scanArgs.filter((entry) => entry.model === 'company');
+        expect(companyScans).toHaveLength(2);
+        expect(companyScans[0].args).not.toHaveProperty('cursor');
+        expect(companyScans[0].args).not.toHaveProperty('skip');
+        expect(companyScans[1].args.where).toEqual({
+            AND: [
+                { customDomain: { not: null } },
+                { id: { gt: 'legacy-company-000249' } },
+            ],
+        });
+        expect(harness.state.audits).toEqual([]);
     });
 
     it('rolls back creation when the mandatory final audit fails', async () => {
