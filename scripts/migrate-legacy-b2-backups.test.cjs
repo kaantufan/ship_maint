@@ -16,7 +16,13 @@ const recipientFingerprint = 'A'.repeat(40);
 const recipientSubkeyFingerprint = 'D'.repeat(40);
 const signingFingerprint = 'B'.repeat(40);
 const realTar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).stdout.trim();
-const realPython = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
+const discoveredPython = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
+// Prefer Apple's system-signed interpreter for the flock shim. Under parallel
+// test load, macOS can terminate framework-installed Python executables from a
+// temporary harness via AppleSystemPolicy before the shim acquires its lock.
+const realPython = process.platform === 'darwin' && fs.existsSync('/usr/bin/python3')
+  ? '/usr/bin/python3'
+  : discoveredPython;
 const realNode = process.execPath;
 
 const policyRelevantB2RcloneContractOverrides = [
