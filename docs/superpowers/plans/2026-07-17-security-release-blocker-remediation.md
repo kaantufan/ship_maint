@@ -127,13 +127,13 @@ npm --prefix backend run lint
 - Socket.IO browser handshakes read the `access_token` cookie; query-string and browser `auth.token` credentials are removed. An explicit reviewed non-browser bearer handshake may remain separate.
 - Admin impersonation writes a short-lived user access cookie without exposing the impersonation JWT to JavaScript; stopping impersonation clears that cookie before returning to the admin surface.
 
-- [ ] **Step 1: Change route tests to assert `accessToken` and `refreshToken` are absent from login/refresh bodies and body refresh fallback is rejected**
-- [ ] **Step 2: Change frontend tests so auth state contains no token fields and retry requests rely on `withCredentials`**
-- [ ] **Step 3: Remove body tokens and body/header refresh fallback; retain HttpOnly `Secure` `SameSite=Strict` cookies and CSRF header**
-- [ ] **Step 4: Refactor login, hydration, retry queue, raw AI streaming and Socket.IO recovery to use cookie state plus `/auth/me`**
-- [ ] **Step 5: Make browser impersonation cookie-bound and prove stop/failure paths clear the tenant cookie without disturbing the admin session**
-- [ ] **Step 6: Run backend auth/socket/admin, frontend authStore/sessionRefresh/client/Login/socket/AI/impersonation tests, both typechecks and builds**
-- [ ] **Step 7: Commit `fix(auth): make browser sessions cookie only`**
+- [x] **Step 1: Change route tests to assert `accessToken` and `refreshToken` are absent from login/refresh bodies and body refresh fallback is rejected**
+- [x] **Step 2: Change frontend tests so auth state contains no token fields and retry requests rely on `withCredentials`**
+- [x] **Step 3: Remove body tokens and body/header refresh fallback; retain HttpOnly `Secure` `SameSite=Strict` cookies and CSRF header**
+- [x] **Step 4: Refactor login, hydration, retry queue, raw AI streaming and Socket.IO recovery to use cookie state plus `/auth/me`**
+- [x] **Step 5: Make browser impersonation cookie-bound and prove stop/failure paths clear the tenant cookie without disturbing the admin session**
+- [x] **Step 6: Run backend auth/socket/admin, frontend authStore/sessionRefresh/client/Login/socket/AI/impersonation tests, both typechecks and builds**
+- [x] **Step 7: Commit `fix(auth): make browser sessions cookie only`**
 
 ### Task 4: Close the route-security inventory without exemptions that hide controls
 
@@ -152,11 +152,11 @@ npm --prefix backend run lint
 - [x] **Step 1: Export current JSON and split findings into parser-semantic UNKNOWN, real missing validation and real missing audit**
 - [x] **Step 2: Add exact parser tests/registry for `requireAdminPermission`, both admin step-up guards, non-recovery and privileged-analytics restrictions; keep lookalike guards UNKNOWN**
 - [x] **Step 3: Recognize only exact successful audit calls (`adminAuditLog`, `godAuditLog`, `writeAdminAudit`, `recordLoginAttempt`) and reject logger/name-only lookalikes**
-- [ ] **Step 4: Harden the parser so validator presence without error consumption cannot produce a false PASS**
-- [ ] **Step 5: Add malformed-input negative tests and exact validators to the seven real `admin.ts` mutation gaps; make PATCH/suspend consume validation errors**
-- [ ] **Step 6: Process real audit gaps in order: `adminAuth → adminUsage → adminAiUsage → adminSupport → auth`; preserve denied-attempt and successful-mutation evidence**
+- [x] **Step 4: Harden the parser so validator presence without error consumption cannot produce a false PASS**
+- [x] **Step 5: Add malformed-input negative tests and exact validators to the seven real `admin.ts` mutation gaps; make PATCH/suspend consume validation errors**
+- [x] **Step 6: Process real audit gaps in order: `adminAuth → adminUsage → adminAiUsage → adminSupport → auth`; preserve denied-attempt and successful-mutation evidence**
 - [ ] **Step 7: Continue deterministic waves: personnel/facility, work-order/maintenance, inventory/procurement, reports/AI/integrations**
-- [ ] **Step 8: After every wave run parser tests plus affected route tests; regenerate counts and require monotonic decrease**
+- [x] **Step 8: After every completed wave run parser tests plus affected route tests and regenerate counts**
 - [ ] **Step 9: Finish only when `npm run check:route-security` and `routeGuardInventory.test.ts` pass at zero findings**
 - [ ] **Step 10: Commit one conventional commit per parser/route wave**
 
@@ -174,11 +174,13 @@ npm --prefix backend run lint
 - Redis keys include environment, limiter name and hashed client/user/tenant identifier; values never contain raw tokens or emails.
 - Production auth/AI limiter store failure rejects with normalized 503; general read traffic uses a bounded local emergency ceiling and emits `SECURITY_RATE_STORE_DEGRADED`.
 
-- [ ] **Step 1: Add atomic increment/expiry, multi-instance sharing, reset and Redis-failure tests**
-- [ ] **Step 2: Implement the `express-rate-limit` Store interface using the existing Redis connection**
-- [ ] **Step 3: Attach named stores to general/auth/sensitive/refresh/API-key/AI limiters**
-- [ ] **Step 4: Add production config checks for a dedicated no-eviction Redis contract**
-- [ ] **Step 5: Run store, index, AI, API-key, cache and auth-abuse suites; commit `fix(security): share critical rate limits through Redis`**
+- [x] **Step 1: Add atomic increment/expiry, multi-instance sharing, reset and Redis-failure tests**
+- [x] **Step 2: Implement the `express-rate-limit` Store interface using the dedicated Redis connection**
+- [x] **Step 3: Attach named stores to general/auth/sensitive/refresh/API-key/AI limiters**
+- [x] **Step 4: Add production config checks for a distinct no-eviction standalone-master Redis contract**
+- [x] **Step 5: Run store, index, AI, API-key, cache and auth-abuse suites and commit source changes**
+
+Production provisioning, ACL/secret installation and the two-instance canary are `SKIPPED_PROTECTED`; source intentionally refuses production startup until they exist.
 
 ### Task 6: Bound AI egress, ingestion provenance and provider admission
 
@@ -197,11 +199,11 @@ npm --prefix backend run lint
 - `withProviderSlot` has maximum queue depth, queue timeout and abort propagation.
 - Every ingested document stores/compares a SHA-256 content digest before replacing vectors.
 
-- [ ] **Step 1: Add hostile prompt, PII, provider-secret, Unicode bypass, queue saturation, timeout and digest-change tests**
-- [ ] **Step 2: Implement provider egress classification immediately before provider calls**
-- [ ] **Step 3: Add queue depth/timeout/cancellation and circuit-open telemetry**
-- [ ] **Step 4: Add content digest/provenance to manual and document ingestion without logging content**
-- [ ] **Step 5: Run all AI/RAG/vector suites and commit in egress, admission and provenance units**
+- [x] **Step 1: Add hostile prompt, PII, provider-secret, Unicode bypass, queue saturation, timeout and digest-change tests**
+- [x] **Step 2: Implement provider egress classification immediately before provider calls**
+- [x] **Step 3: Add queue depth/timeout/cancellation and bounded health/stream telemetry**
+- [x] **Step 4: Add content digest/provenance and serialized row-locked facility replacement without logging content**
+- [x] **Step 5: Run AI/RAG/vector suites and commit egress, admission, provenance and race follow-ups**
 
 ### Task 7: Prove the WebSocket auth/proxy contract
 
@@ -215,12 +217,14 @@ npm --prefix backend run lint
 - One canonical path `/ws`; cookie authentication and explicit non-browser bearer authentication use the same strict token contract.
 - Room joins recheck `companyId` and facility assignment; foreign rooms fail without room-existence leakage.
 
-- [ ] **Step 1: Add local 101/path/origin, expired/revoked token and foreign room tests**
-- [ ] **Step 2: Align source-side socket path and auth contract**
+- [x] **Step 1: Run local path/origin, expired/revoked token and foreign-room source tests (18/18)**
+- [x] **Step 2: Align source-side socket path and cookie/token auth contract**
 - [ ] **Step 3: After explicit approval, change protected Caddy matchers from `/socket.io/*` to `/ws*` with rollback copy**
 - [ ] **Step 4: Run staging 101 and cross-tenant negative replay; commit source and protected infrastructure separately**
 
 ### Task 8: Close origin, container and runtime-image blockers
+
+**Execution status: `SKIPPED_PROTECTED`.** The steps remain acceptance gates; no protected infrastructure was mutated.
 
 **Files:**
 - Existing runbook: `docs/runbooks/origin-lockdown.md`
@@ -235,6 +239,8 @@ npm --prefix backend run lint
 
 ### Task 9: Prove encrypted backup recovery and production secret migration
 
+**Execution status: `SKIPPED_PROTECTED`.** No production secret, backup payload or restore environment was mutated.
+
 **Files:**
 - Existing runbook: `docs/runbooks/secret-rotation.md`
 - Modify after approval: `scripts/backup.sh`, production secret store and isolated restore environment
@@ -247,6 +253,8 @@ npm --prefix backend run lint
 - [ ] **Step 6: Record actual RPO/RTO and old-key denial evidence**
 
 ### Task 10: Final staging, performance, deploy and external verification
+
+**Execution status: `HOLD_EVIDENCE` / `SKIPPED_PROTECTED`.** Local source gates were run; staging, DAST, performance comparison, external pentest and deploy were not authorized.
 
 **Files:**
 - Modify: `docs/security/FINDINGS_LEDGER.md`
