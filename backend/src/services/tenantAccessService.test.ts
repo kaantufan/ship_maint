@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LogAction, UserRole, UserStatus } from '@prisma/client';
+import { LogAction, Prisma, UserRole, UserStatus } from '@prisma/client';
 import { ConflictError } from '../utils/errors';
 
 const {
@@ -952,7 +952,7 @@ describe('tenant access email and account lifecycle mutations', () => {
             data: expect.objectContaining({
                 eventType: 'TENANT_ACCESS_INVITATION',
                 recipientId: 'new-user',
-                payload: null,
+                payload: Prisma.DbNull,
                 deliveryStatus: 'QUEUED',
             }),
         }));
