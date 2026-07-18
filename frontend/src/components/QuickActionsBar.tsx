@@ -3,9 +3,9 @@ import { Plus, Wrench, Buildings, UserPlus } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useTerminology } from "../hooks/useTerminology";
 import {
-    canManagePersonnel,
     canWriteWithPermission,
     isAdmin,
+    isTenantAdmin,
     useAuthStore,
 } from "../store/authStore";
 
@@ -26,7 +26,7 @@ export default function QuickActionsBar() {
         ...(canCreateWorkOrder ? [{ to: "/work-orders?create=true", icon: Plus, label: t("dashboard.quickActions.newWO", "New Work Order"), color: "text-n-accent" }] : []),
         ...(canCreateMaintenance ? [{ to: "/maintenance?create=true", icon: Wrench, label: t("dashboard.quickActions.newMaintenance", "New Maintenance"), color: "text-n-ok" }] : []),
         ...(isAdmin(user) ? [{ to: "/facilities?create=true", icon: Buildings, label: t("dashboard.quickActions.newFacility", { defaultValue: "New {{facility}}", facility: term.facility }), color: "text-n-warn" }] : []),
-        ...(canManagePersonnel(user) ? [{ to: "/personnel?create=true", icon: UserPlus, label: t("dashboard.quickActions.newPersonnel", "New Personnel"), color: "text-n-crit" }] : []),
+        ...(isTenantAdmin(user) ? [{ to: "/access-management?create=true", icon: UserPlus, label: t("accessManagement.create", "Create user"), color: "text-n-crit" }] : []),
     ];
 
     if (actions.length === 0) return null;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
     mockTenantAccessAPI: {
@@ -58,6 +58,7 @@ vi.mock('react-i18next', () => ({
             'accessManagement.invitation.explanation.deferredNerythProcessing': 'Neryth is retrying the temporarily delayed delivery.',
             'roles.TECHNICIAN': 'Technician',
             'roles.VIEWER': 'Viewer',
+            'common.close': 'Close',
             'common.retry': 'Retry',
             } as Record<string, string>)[key]
             ?? (typeof fallback === 'string' ? fallback : fallback?.defaultValue)
@@ -135,7 +136,20 @@ function capabilitiesFor(role: User['role']): CapabilityMap {
     return capabilities;
 }
 
-function renderPage(role: User['role'] = 'ADMIN') {
+function LocationProbe() {
+    const location = useLocation();
+    return (
+        <div
+            data-testid="location"
+            data-pathname={location.pathname}
+            data-search={location.search}
+        >
+            {location.pathname}{location.search}
+        </div>
+    );
+}
+
+function renderPage(role: User['role'] = 'ADMIN', initialEntry = '/access-management') {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -148,9 +162,10 @@ function renderPage(role: User['role'] = 'ADMIN') {
     return render(
         <QueryClientProvider client={client}>
             <MemoryRouter
-                initialEntries={['/access-management']}
+                initialEntries={[initialEntry]}
                 future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
+                <LocationProbe />
                 <Routes>
                     <Route path="/access-management" element={<AccessManagement />} />
                     <Route path="/" element={<div data-testid="home-route">Home</div>} />
@@ -293,6 +308,74 @@ describe('Access Management', () => {
             accessRole: 'TECHNICIAN',
         }));
         expect(mockToast.success).toHaveBeenCalledWith('Invitation request queued. Current status: Queued. Inbox placement is not confirmed.');
+    });
+
+    it('opens the deep-linked create dialog with initial focus inside its first form control', async () => {
+        renderPage('ADMIN', '/access-management?create=true');
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Create tenant user' })).toBeInTheDocument();
+        await waitFor(() => expect(screen.getByLabelText('Name')).toHaveFocus());
+    });
+
+    it('closes a deep-linked create dialog on Escape and clears the create query without reopening', async () => {
+        renderPage('ADMIN', '/access-management?create=true');
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        fireEvent.keyDown(document, { key: 'Escape' });
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.getByTestId('location')).toHaveTextContent('/access-management');
+        expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('clears the create query and draft on cancel, then restores focus after a local reopen', async () => {
+        renderPage('ADMIN', '/access-management?create=true');
+
+        const name = await screen.findByLabelText('Name');
+        fireEvent.change(name, { target: { value: 'Draft Name' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'draft@example.com' } });
+        fireEvent.change(screen.getByLabelText('Access role'), { target: { value: 'VIEWER' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.getByTestId('location')).toHaveAttribute('data-pathname', '/access-management');
+        expect(screen.getByTestId('location')).toHaveAttribute('data-search', '');
+        expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
+
+        const createButton = screen.getByRole('button', { name: 'Create user' });
+        createButton.focus();
+        fireEvent.click(createButton);
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(screen.getByLabelText('Name')).toHaveValue('');
+        expect(screen.getByLabelText('Email')).toHaveValue('');
+        expect(screen.getByLabelText('Access role')).toHaveValue('TECHNICIAN');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(createButton).toHaveFocus());
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('clears the create query and draft after success without a modal reopen loop', async () => {
+        mockTenantAccessAPI.create.mockResolvedValue({ data: accessUser });
+        renderPage('ADMIN', '/access-management?create=true');
+
+        fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+        fireEvent.change(screen.getByLabelText('Access role'), { target: { value: 'VIEWER' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockTenantAccessAPI.create).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.getByTestId('location')).toHaveTextContent('/access-management');
+        expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
+        expect(await screen.findByLabelText('Name')).toHaveValue('');
+        expect(screen.getByLabelText('Email')).toHaveValue('');
+        expect(screen.getByLabelText('Access role')).toHaveValue('TECHNICIAN');
     });
 
     it.each([
@@ -878,6 +961,6 @@ describe('Access Management', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
         expect(screen.getByRole('dialog')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
 });

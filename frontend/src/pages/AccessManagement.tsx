@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,6 @@ import {
     Plus,
     Shield,
     UserCircle,
-    X,
 } from '@phosphor-icons/react';
 import {
     tenantAccessAPI,
@@ -26,6 +25,8 @@ import {
 import { queryKeys } from '../services/queryKeys';
 import { isTenantAdmin, useAuthStore } from '../store/authStore';
 import { formatDateTime } from '../lib/format';
+import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
+import Modal from '../components/Modal';
 
 const TENANT_ASSIGNABLE_ROLES: TenantAssignableRole[] = [
     'ADMIN',
@@ -381,12 +382,19 @@ function AccessManagementContent() {
     const { t } = useTranslation();
     const translate = (key: string, fallback?: string) => t(key, { defaultValue: fallback });
     const queryClient = useQueryClient();
-    const [isCreateOpen, setCreateOpen] = useState(false);
     const [draft, setDraft] = useState<CreateDraft>({
         name: '',
         email: '',
         accessRole: 'TECHNICIAN',
     });
+    const resetCreateDraft = useCallback(() => {
+        setDraft({ name: '', email: '', accessRole: 'TECHNICIAN' });
+    }, []);
+    const {
+        isOpen: isCreateOpen,
+        open: openCreate,
+        close: closeCreate,
+    } = useCreateQueryModal({ onClose: resetCreateDraft });
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [mutationFeedback, setMutationFeedback] = useState<MutationFeedback | null>(null);
 
@@ -518,8 +526,7 @@ function AccessManagementContent() {
         onMutate: () => setMutationFeedback(null),
         onSuccess: (response) => {
             void refreshUsers();
-            setCreateOpen(false);
-            setDraft({ name: '', email: '', accessRole: 'TECHNICIAN' });
+            closeCreate();
             reportSuccess(invitationQueuedMessage(response, t));
         },
         onError: (error: unknown) => {
@@ -619,7 +626,7 @@ function AccessManagementContent() {
                     <Link to="/personnel" className="btn-secondary min-h-11">
                         {t('accessManagement.operationalLink', 'Manage operational responsibilities')}
                     </Link>
-                    <button type="button" className="btn-primary min-h-11" onClick={() => setCreateOpen(true)}>
+                    <button type="button" className="btn-primary min-h-11" onClick={openCreate}>
                         <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
                         {t('accessManagement.create', 'Create user')}
                     </button>
@@ -871,43 +878,36 @@ function AccessManagementContent() {
                 </div>
             )}
 
-            {isCreateOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
-                    <div className="card w-full max-w-lg" role="dialog" aria-modal="true" aria-labelledby="create-access-title">
-                        <div className="flex items-center justify-between gap-4">
-                            <h2 id="create-access-title" className="text-lg font-semibold text-n-text">
-                                {t('accessManagement.createTitle', 'Create tenant user')}
-                            </h2>
-                            <button type="button" className="btn-icon min-h-11 min-w-11" onClick={() => setCreateOpen(false)} aria-label={t('common.close', 'Close')}>
-                                <X className="h-5 w-5" aria-hidden="true" />
-                            </button>
-                        </div>
-                        <form className="mt-5 space-y-4" onSubmit={submitCreate}>
-                            <div>
-                                <label className="label" htmlFor="access-name">{t('accessManagement.name', 'Name')}</label>
-                                <input id="access-name" className="input" required value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
-                            </div>
-                            <div>
-                                <label className="label" htmlFor="access-email">{t('accessManagement.email', 'Email')}</label>
-                                <input id="access-email" type="email" className="input" required value={draft.email} onChange={(event) => setDraft((current) => ({ ...current, email: event.target.value }))} />
-                            </div>
-                            <div>
-                                <label className="label" htmlFor="access-role">{t('accessManagement.accessRole', 'Access role')}</label>
-                                <select id="access-role" className="input" value={draft.accessRole} onChange={(event) => setDraft((current) => ({ ...current, accessRole: event.target.value as TenantAssignableRole }))}>
-                                    {TENANT_ASSIGNABLE_ROLES.map((role) => <option key={role} value={role}>{roleLabel(role, translate)}</option>)}
-                                </select>
-                            </div>
-                            <div className="flex justify-end gap-3 pt-2">
-                                <button type="button" className="btn-secondary min-h-11" onClick={() => setCreateOpen(false)}>{t('common.cancel', 'Cancel')}</button>
-                                <button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending}>
-                                    {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
-                                    {t('accessManagement.create', 'Create user')}
-                                </button>
-                            </div>
-                        </form>
+            <Modal
+                isOpen={isCreateOpen}
+                onClose={closeCreate}
+                title={t('accessManagement.createTitle', 'Create tenant user')}
+                size="lg"
+            >
+                <form className="space-y-4" onSubmit={submitCreate}>
+                    <div>
+                        <label className="label" htmlFor="access-name">{t('accessManagement.name', 'Name')}</label>
+                        <input id="access-name" className="input" required value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
                     </div>
-                </div>
-            )}
+                    <div>
+                        <label className="label" htmlFor="access-email">{t('accessManagement.email', 'Email')}</label>
+                        <input id="access-email" type="email" className="input" required value={draft.email} onChange={(event) => setDraft((current) => ({ ...current, email: event.target.value }))} />
+                    </div>
+                    <div>
+                        <label className="label" htmlFor="access-role">{t('accessManagement.accessRole', 'Access role')}</label>
+                        <select id="access-role" className="input" value={draft.accessRole} onChange={(event) => setDraft((current) => ({ ...current, accessRole: event.target.value as TenantAssignableRole }))}>
+                            {TENANT_ASSIGNABLE_ROLES.map((role) => <option key={role} value={role}>{roleLabel(role, translate)}</option>)}
+                        </select>
+                    </div>
+                    <div className="flex justify-end gap-3 pt-2">
+                        <button type="button" className="btn-secondary min-h-11" onClick={closeCreate}>{t('common.cancel', 'Cancel')}</button>
+                        <button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending}>
+                            {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+                            {t('accessManagement.create', 'Create user')}
+                        </button>
+                    </div>
+                </form>
+            </Modal>
         </div>
     );
 }

@@ -436,6 +436,25 @@ describe('email transport submission contract', () => {
         }));
     });
 
+    it('passes mutable mailbox copies to transports that normalize address fields', async () => {
+        mocks.transportSendMail.mockImplementation(async (message) => {
+            message.from.address = message.from.address.toLowerCase();
+            message.replyTo.address = message.replyTo.address.toLowerCase();
+            return { accepted: ['recipient@example.test'], rejected: [] };
+        });
+        const { emailSenderPolicy, sendMail } = await import('./email');
+
+        await expect(sendMail(
+            { to: 'recipient@example.test', subject: 'Subject', html: 'Body' },
+            { maxAttempts: 1 },
+        )).resolves.toMatchObject({ state: 'accepted' });
+        expect(emailSenderPolicy).toEqual({
+            from: { name: 'Neryth Operations', address: 'sender@example.test' },
+            replyTo: { name: '', address: 'support@example.test' },
+            envelopeFrom: 'bounces@example.test',
+        });
+    });
+
     it.each([
         ['EMAIL_FROM', 'first@example.test, second@example.test'],
         ['EMAIL_FROM', 'sender@example.test\r\nBcc: victim@example.test'],

@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, selectAuditFacility } from './fixtures';
 
 test.describe('Tenant / Facility Isolation (A-05)', () => {
     test('X-Facility-ID header sent on API calls after facility switch', async ({ loggedInAdmin }) => {
@@ -6,18 +6,7 @@ test.describe('Tenant / Facility Isolation (A-05)', () => {
         // cover the global facility switcher. Those overlays are unrelated to
         // the facility-scoping contract this test exercises.
         await loggedInAdmin.goto('/work-orders');
-        await loggedInAdmin.getByRole('button', { name: /select facility/i }).click();
-
-        const facilityOption = loggedInAdmin.locator('[data-facility-id]').first();
-        await expect(facilityOption).toBeVisible();
-        await facilityOption.click();
-
-        const selectedFacilityId = await loggedInAdmin.evaluate(() => {
-            const stored = localStorage.getItem('facility-storage');
-            if (!stored) return null;
-            return JSON.parse(stored).state?.currentFacilityId as string | null;
-        });
-        expect(selectedFacilityId).toBeTruthy();
+        const selectedFacilityId = await selectAuditFacility(loggedInAdmin, 'MARITIME');
 
         const scopedRequestPromise = loggedInAdmin.waitForRequest((request) => (
             request.url().includes('/api/work-orders')

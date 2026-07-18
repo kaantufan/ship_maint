@@ -360,8 +360,11 @@ export async function sendMail(
                 html: options.html,
                 ...(options.text !== undefined ? { text: options.text } : {}),
                 ...(correlationMessageId ? { messageId: correlationMessageId } : {}),
-                from: senderPolicy.from,
-                ...(senderPolicy.replyTo ? { replyTo: senderPolicy.replyTo } : {}),
+                // Nodemailer normalizes mailbox objects in place. Keep the
+                // immutable internal sender policy private and give each
+                // transport submission fresh, mutable address structures.
+                from: { ...senderPolicy.from },
+                ...(senderPolicy.replyTo ? { replyTo: { ...senderPolicy.replyTo } } : {}),
                 envelope: {
                     from: senderPolicy.envelopeFrom,
                     to: recipients,

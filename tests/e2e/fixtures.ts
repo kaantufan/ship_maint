@@ -80,6 +80,30 @@ export async function login(page: Page, user: TestUser) {
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
 }
 
+export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
+    const trigger = page.locator('button[aria-haspopup="listbox"]').first();
+    await expect(trigger).toBeVisible();
+    // The authoritative facility query can hydrate the switcher immediately
+    // after the shell becomes visible. If that hydration replaces the trigger
+    // during the first click, retry only until its semantic open state sticks.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (await trigger.getAttribute('aria-expanded') === 'true') break;
+        await trigger.click();
+    }
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const listbox = page.getByRole('listbox');
+    await expect(listbox).toBeVisible();
+
+    const fixtureName = `Audit ${sector.replace(/_/g, ' ')}`;
+    const option = listbox.locator('[data-facility-id]').filter({ hasText: fixtureName }).first();
+    await expect(option).toBeVisible();
+    const facilityId = await option.getAttribute('data-facility-id');
+    expect(facilityId).toBeTruthy();
+    await option.click();
+    await expect(trigger).toContainText(fixtureName);
+    return facilityId!;
+}
+
 export const test = base.extend<{ loggedInAdmin: Page }>({
     loggedInAdmin: async ({ page }, use) => {
         await login(page, TEST_USERS.admin);

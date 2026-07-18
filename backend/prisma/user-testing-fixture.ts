@@ -154,6 +154,7 @@ async function create() {
             name: `Audit ${sector.replace(/_/g, ' ')}`,
             identifier: `AUD-${String(index + 1).padStart(2, '0')}`,
             sector,
+            slaEnabled: sector === Sector.DEFAULT,
             companyId: COMPANY_ID,
             facilityTypeId: facilityType.id,
         },
