@@ -118,3 +118,18 @@ Targeted Playwright was not run: no disposable local app fixture was active,
 the root Playwright configuration has no `webServer`, and starting the full app
 would require the separately authorized integration database/runtime boundary.
 No production credentials or live endpoints were used as a fallback.
+
+# Local runtime and external deliverability validation
+
+- [x] Task 1: isolated root dependencies and baseline integrity — no source commit; `npm ci` green, root lint reproduced three tracked follow-up findings; independent review APPROVED with zero remaining findings.
+- [x] Task 1A: repair root lint gate — commit `7b53808`; focused lint, full root lint, and 178 landing unit tests green; independent review APPROVED with zero findings.
+- [x] Task 2: install Docker Compose and Playwright Chromium — Compose 5.3.1, Colima engine 29.5.2, Playwright 1.60.0/Chromium 1223 launch-close green; independent review PASS (two non-blocking evidence-detail Minors carried to final review).
+- [x] Task 3: disposable PostgreSQL/pgvector and Redis data plane — PG16/pgvector 0.8.2 on loopback 5433, 35 migrations applied/failed 0; pre-existing Redis 6379 preserved and isolated Redis placed on loopback 6380; independent review APPROVED (evidence-detail Minors carried).
+- [x] Task 4: opt-in PostgreSQL integration contracts — initial real-DB run exposed PG `23514` SQL-null mismatch and fixture `42804` enum mismatch; CP3 metadata contract green; intentional beta/prod skips classified.
+- [x] Task 4A: repair real-PostgreSQL integration failures — commit `b207e80`; invitation PG 6/6, webhook PG 6/6, related units 93/93, leftovers zero; sanitized diagnostics hardened through two review loops; independent review APPROVED with zero findings.
+- [x] Task 5: API contract gate diagnosis and repair — commit `fc2a825`; delimiter-aware mount scanner, black-box 4/4, actual contract 308/382, full lint green; two review loops closed cross-mount and cleanup findings; independent review APPROVED with zero findings.
+- [x] Task 6: guarded local fixture and Playwright E2E 01-06 — commit `5881883`; email frozen-mailbox crash and admin account-creation deep link/a11y fixed; final unique-output Chromium 15/15, frontend 2296/2296, cleanup company0; source review APPROVED with zero findings.
+- [x] Task 6B: exact pre-fix failure artifact reproduction — detached `fc2a825`, known 7 functional failures plus crash/origin diagnostics preserved; 47/47 media hash/mode verified, cleanup receipt count0; independent artifact review PASS, blocker CLOSED.
+- [x] Task 7: read-only external email deliverability evidence — commit `da8d4b7`; live Gmail/DNS/production evidence yields calibrated NO-GO, parsed SMTP identity corrected, callback FAIL vs external UNKNOWN split; independent review APPROVED with zero findings.
+- [x] Task 8: local full quality gate, guarded E2E, cleanup, and final review — source fix `a1b5fb8`; backend 3,272 passed / 36 intentional skips, frontend 2,296/2,296, security 59/59, E2E 15/15, company0 and owned ports/containers clean.
+- [ ] Original checkout historical integrity baseline — external drift needs user review or acknowledgement (Task 1: 91 / `ae9d6b...`; Task 8 before+after: 97 / `d9771f...`; branch/HEAD exact and no Task 8 writes).
