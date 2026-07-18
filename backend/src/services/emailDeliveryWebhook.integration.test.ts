@@ -53,7 +53,7 @@ integrationDescribe('email delivery webhook PostgreSQL transaction contract (opt
                     "deliveryStatus","deliveryStatusAt","submittedAt","invitationId","invitationExpiresAt"
                 ) VALUES ($1,$2,$1,'TENANT_ACCESS_INVITATION','template:tenant-access-invitation',
                     'EMAIL','/verify-email','TENANT_ACCESS_INVITATION','TENANT_ACCESS_INVITATION','SENT',
-                    CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$3,CURRENT_TIMESTAMP - INTERVAL '1 minute',
+                    CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$3::"NotificationDeliveryStatus",CURRENT_TIMESTAMP - INTERVAL '1 minute',
                     CURRENT_TIMESTAMP - INTERVAL '1 minute',$1,CURRENT_TIMESTAMP + INTERVAL '1 day')
             `, id, companyId, deliveryStatus);
         };
@@ -66,7 +66,10 @@ integrationDescribe('email delivery webhook PostgreSQL transaction contract (opt
         await insertOutbox(outboxConcurrentDifferent, companyA);
         await client.$executeRawUnsafe(
             `UPDATE "notification_outbox"
-                SET "status" = 'PROCESSING', "submittedAt" = NULL, "updatedAt" = CURRENT_TIMESTAMP
+                SET "status" = 'PROCESSING',
+                    "lockExpiresAt" = CURRENT_TIMESTAMP + INTERVAL '1 minute',
+                    "submittedAt" = NULL,
+                    "updatedAt" = CURRENT_TIMESTAMP
               WHERE "id" = $1 AND "companyId" = $2`,
             outboxNotReady,
             companyA,

@@ -305,7 +305,7 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
       actionUrl: '/verify-email',
       title: 'TENANT_ACCESS_INVITATION',
       message: 'TENANT_ACCESS_INVITATION',
-      payload: null,
+      payload: Prisma.DbNull,
       status: NotificationOutboxStatus.PENDING,
       deliveryStatus: NotificationDeliveryStatus.QUEUED,
       deliveryStatusAt: now,

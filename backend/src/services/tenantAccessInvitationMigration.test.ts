@@ -11,6 +11,26 @@ const root = path.resolve(__dirname, '../..');
 const migrationDir = path.join(root, 'prisma/migrations/20260717120000_tenant_access_invitation_delivery');
 const migrationRoot = path.join(root, 'prisma/migrations');
 const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const SAFE_PRODUCER_ERROR_NAMES = new Set(['HttpError', 'ConflictError']);
+const SAFE_PRODUCER_ERROR_CODES = new Set(['INVITATION_ALREADY_QUEUED']);
+
+function sanitizeProducerRejections(results: PromiseSettledResult<unknown>[]) {
+  return results
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map((result) => {
+      const reason = result.reason && typeof result.reason === 'object'
+        ? result.reason as { name?: unknown; code?: unknown }
+        : null;
+      return {
+        name: typeof reason?.name === 'string' && SAFE_PRODUCER_ERROR_NAMES.has(reason.name)
+          ? reason.name
+          : 'UnknownError',
+        code: typeof reason?.code === 'string' && SAFE_PRODUCER_ERROR_CODES.has(reason.code)
+          ? reason.code
+          : null,
+      };
+    });
+}
 
 describe('tenant access invitation migration contract', () => {
   it('is one additive forward migration with nullable lifecycle columns and active-intent uniqueness', () => {
@@ -42,6 +62,41 @@ describe('tenant access invitation migration contract', () => {
     const task4 = fs.readdirSync(migrationRoot)
       .filter((name) => name.endsWith('_tenant_access_invitation_delivery'));
     expect(task4).toEqual(['20260717120000_tenant_access_invitation_delivery']);
+  });
+
+  it('redacts secrets, SQL, payloads, and failing rows from producer rejection diagnostics', () => {
+    const markers = [
+      'password=review-secret',
+      'token=review-token',
+      'payload={"private":true}',
+      'SELECT * FROM users',
+      'Failing row contains',
+    ];
+    const reason = Object.assign(new Error(markers.join(' | ')), {
+      name: 'ConflictError',
+      code: 'INVITATION_ALREADY_QUEUED',
+      meta: { password: markers[0], payload: markers[2] },
+      cause: new Error(markers[3]),
+      stack: markers[4],
+    });
+    const safeDiagnostics = sanitizeProducerRejections([
+      { status: 'rejected', reason },
+      {
+        status: 'rejected',
+        reason: { name: `Error:${markers[0]}`, code: `CODE:${markers[1]}` },
+      },
+    ]);
+    expect(safeDiagnostics).toEqual([
+      { name: 'ConflictError', code: 'INVITATION_ALREADY_QUEUED' },
+      { name: 'UnknownError', code: null },
+    ]);
+    const exposesRawReason = safeDiagnostics.some((diagnostic) => (
+      Object.values(diagnostic).some((value: unknown) => value === reason)
+    ));
+    expect(exposesRawReason).toBe(false);
+    const diagnostics = JSON.stringify(safeDiagnostics);
+
+    for (const marker of markers) expect(diagnostics).not.toContain(marker);
   });
 });
 
@@ -147,8 +202,12 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
     });
 
     const results = await Promise.allSettled([runProducer(), runProducer()]);
-    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+    const rejectionDetails = sanitizeProducerRejections(results);
+    expect(fulfilled, `producer rejections: ${JSON.stringify(rejectionDetails)}`).toHaveLength(1);
+    expect(rejected, `producer rejections: ${JSON.stringify(rejectionDetails)}`).toHaveLength(1);
+    expect(rejectionDetails[0]?.code).toBe('INVITATION_ALREADY_QUEUED');
     const active = await client.notificationOutbox.count({
       where: {
         companyId,

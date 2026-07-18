@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 
 const { sendMailMock, renderMock } = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
@@ -91,7 +92,7 @@ describe('tenant access invitation lifecycle', () => {
     const data = db.notificationOutbox.create.mock.calls[0][0].data;
     expect(data).toMatchObject({
       companyId: 'company-1', recipientId: 'user-1', eventType: 'TENANT_ACCESS_INVITATION',
-      channel: 'EMAIL', payload: null, actionUrl: '/verify-email', deliveryStatus: 'QUEUED',
+      channel: 'EMAIL', payload: Prisma.DbNull, actionUrl: '/verify-email', deliveryStatus: 'QUEUED',
     });
     const persistedToken = db.user.updateMany.mock.calls[0][0].data.emailVerificationToken;
     expect(JSON.stringify(data)).not.toContain(persistedToken);
