@@ -111,7 +111,7 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
 
 test('home hero voyage uses an approved vessel photograph and bilingual static fallback', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
-  const result = await buildLanding({ outDir, publish: false });
+  await buildLanding({ outDir, publish: false });
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
   for (const locale of ['tr', 'en']) {
     const html = await readFile(path.join(outDir, outputPath(homeRoute, locale)), 'utf8');
