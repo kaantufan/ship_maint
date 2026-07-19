@@ -1,5 +1,7 @@
-import { prisma } from '../../config/database';
+import type { TenantPrismaClient } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+
+export type CostForecastDatabase = Pick<TenantPrismaClient, '$queryRaw'>;
 
 interface CostForecastResult {
   forecastedCost: number;
@@ -29,13 +31,14 @@ const REQUIRED_MONTHS = 12;
  * model, and projects forward for the requested horizon.
  */
 export async function forecastCosts(
+  db: CostForecastDatabase,
   companyId: string,
   facilityId: string,
   horizonMonths: number = 3
 ): Promise<CostForecastResult | InsufficientDataResult> {
   try {
     // Aggregate monthly costs via raw SQL
-    const monthlyCosts = await prisma.$queryRaw<
+    const monthlyCosts = await db.$queryRaw<
       Array<{ month: Date; total: number }>
     >`
       SELECT

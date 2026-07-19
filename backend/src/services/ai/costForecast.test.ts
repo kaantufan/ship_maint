@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { queryRaw, logger } = vi.hoisted(() => ({
@@ -5,13 +7,14 @@ const { queryRaw, logger } = vi.hoisted(() => ({
   logger: { error: vi.fn() },
 }));
 
-vi.mock('../../config/database', () => ({
-  prisma: { $queryRaw: queryRaw },
-}));
-
 vi.mock('../../config/logger', () => ({ default: logger }));
 
-import { forecastCosts } from './costForecast';
+import {
+  forecastCosts,
+  type CostForecastDatabase,
+} from './costForecast';
+
+const db = { $queryRaw: queryRaw } as unknown as CostForecastDatabase;
 
 function queryContract(call: unknown[]): { sql: string; values: unknown[] } {
   const [strings, ...values] = call as [TemplateStringsArray, ...unknown[]];
@@ -25,7 +28,7 @@ describe('forecastCosts SQL contract', () => {
   });
 
   it('uses the baseline camelCase columns and mandatory tenant/facility predicates', async () => {
-    const result = await forecastCosts('company-a', 'facility-a', 3);
+    const result = await forecastCosts(db, 'company-a', 'facility-a', 3);
 
     expect(result).toMatchObject({ prediction: null, isSufficient: false });
     expect(queryRaw).toHaveBeenCalledTimes(1);
@@ -45,10 +48,17 @@ describe('forecastCosts SQL contract', () => {
     const databaseError = new Error('column contract failure');
     queryRaw.mockRejectedValue(databaseError);
 
-    await expect(forecastCosts('company-a', 'facility-a', 3)).rejects.toBe(databaseError);
+    await expect(forecastCosts(db, 'company-a', 'facility-a', 3)).rejects.toBe(databaseError);
     expect(logger.error).toHaveBeenCalledWith(
       'Cost forecast error',
       expect.objectContaining({ error: databaseError, companyId: 'company-a', facilityId: 'facility-a' })
     );
+  });
+
+  it('requires a caller-injected query client and never imports the global database client', () => {
+    const source = readFileSync(resolve(__dirname, 'costForecast.ts'), 'utf8');
+
+    expect(source).toMatch(/forecastCosts\(\s*db:\s*CostForecastDatabase/);
+    expect(source).not.toMatch(/from\s+['"]\.\.\/\.\.\/config\/database['"]/);
   });
 });

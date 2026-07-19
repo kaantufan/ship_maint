@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
     db,
     authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
     facilityResolver: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+    getTenantPrisma: vi.fn(() => db),
     getAccessiblePartFacilityId: vi.fn(),
     assertWorkOrderAccess: vi.fn(),
     predictFailure: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock('../config/cache', () => ({
   cache: { get: mocks.cacheGet, set: mocks.cacheSet },
 }));
 
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mocks.db) }));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mocks.getTenantPrisma }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 
 import router, {
@@ -229,8 +230,10 @@ describe('prediction route facility isolation', () => {
     await handler(request(), response());
     await handler(request({ facility: { id: 'facility-b' } }), response());
 
-    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(1, 'company-a', 'facility-a', 3);
-    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(2, 'company-a', 'facility-b', 3);
+    expect(mocks.getTenantPrisma).toHaveBeenNthCalledWith(1, 'company-a');
+    expect(mocks.getTenantPrisma).toHaveBeenNthCalledWith(2, 'company-a');
+    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(1, mocks.db, 'company-a', 'facility-a', 3);
+    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(2, mocks.db, 'company-a', 'facility-b', 3);
     expect(mocks.cacheSet).toHaveBeenNthCalledWith(
       1,
       'prediction:cost:company-a:facility-a:3',
@@ -421,7 +424,7 @@ describe('prediction route facility isolation', () => {
       expect.objectContaining({ where: expect.objectContaining({ system: { facilityId: 'facility-a' } }) })
     );
     expect(mocks.predictFailure).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
-    expect(mocks.forecastCosts).toHaveBeenCalledWith('company-a', 'facility-a', 3);
+    expect(mocks.forecastCosts).toHaveBeenCalledWith(mocks.db, 'company-a', 'facility-a', 3);
     expect(mocks.optimizePMInterval).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
     expect(res.body.data.highRiskParts[0]).toMatchObject({
       confidence: 80,
