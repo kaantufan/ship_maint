@@ -56,6 +56,7 @@ function finalPlaywrightStatus(test) {
 function sanitizeFailureMessage(message) {
   if (typeof message !== 'string' || message.length === 0) return null;
   return message
+    .replace(/\u001b\[[0-9;]*m/g, '')
     .replace(/postgresql:\/\/\S+/gi, '[database-url]')
     .replace(/https?:\/\/\S+/gi, '[url]')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+/gi, '[email]')
@@ -87,7 +88,7 @@ function extractPlaywright(raw, phase, repoRoot) {
           fullTitlePath: [...nextAncestors, spec.title].filter(Boolean).join(' > '),
           status: finalPlaywrightStatus(test),
           skipReason: typeof skip?.description === 'string' ? skip.description : null,
-          failureMessage: sanitizeFailureMessage(finalResult?.error?.message),
+          failureMessage: sanitizeFailureMessage(finalResult?.error?.stack || finalResult?.error?.message),
         });
       }
     }
