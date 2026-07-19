@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -8,8 +8,10 @@ const test = require('node:test');
 const repoRoot = path.resolve(__dirname, '..');
 const rehearsalSource = path.join(repoRoot, 'scripts/rehearse-release.sh');
 const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
+const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
+const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
 async function createHarness({ dirty = false, merge = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-rehearsal-test-'));
@@ -75,6 +77,41 @@ function runHarness(harness, args, extraEnv = {}) {
   });
 }
 
+function runPreload(environment) {
+  return spawnSync(process.execPath, ['-r', loopbackPreload, '-e', 'process.stdout.write("loaded\\n")'], {
+    cwd: repoRoot,
+    env: { PATH: process.env.PATH, HOME: os.homedir(), ...environment },
+    encoding: 'utf8',
+  });
+}
+
+async function createReleasePreloadControl(overrides = {}) {
+  const runDir = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-preload-test-'));
+  await chmod(runDir, overrides.parentMode ?? 0o700);
+  const controlPath = path.join(runDir, 'loopback-preload-control.json');
+  const sentinel = 'c'.repeat(64);
+  await writeFile(controlPath, `${JSON.stringify({
+    schemaVersion: 1,
+    expectedSha: HEAD_SHA,
+    runSentinel: sentinel,
+    backendPort: 41234,
+    repoRoot,
+  })}\n`, { mode: overrides.fileMode ?? 0o600 });
+  await chmod(controlPath, overrides.fileMode ?? 0o600);
+  return {
+    runDir,
+    controlPath,
+    environment: {
+      NODE_ENV: 'production',
+      ALLOW_RELEASE_REHEARSAL_FIXTURE: 'NERYTH_DISPOSABLE_RELEASE',
+      NERYTH_RELEASE_EXPECTED_SHA: HEAD_SHA,
+      NERYTH_RELEASE_RUN_SENTINEL: sentinel,
+      NERYTH_RELEASE_CONTROL_FILE: controlPath,
+      GUARDED_BACKEND_PORT: '41234',
+    },
+  };
+}
+
 test('delegates exactly once with the exact SHA, suite, and no-load profile', async (t) => {
   const harness = await createHarness();
   t.after(() => rm(harness.root, { recursive: true, force: true }));
@@ -124,6 +161,7 @@ test('rejects caller runtime/provider injection and the reserved Task 2C load pr
     { OPENAI_API_KEY: 'forbidden' },
     { SMTP_PASS: 'forbidden' },
     { NERYTH_TASK5_INTEGRATION_DATABASE_URL: 'postgresql://forbidden' },
+    { NERYTH_RELEASE_CONTROL_FILE: '/tmp/forbidden' },
   ]) {
     const harness = await createHarness();
     t.after(() => rm(harness.root, { recursive: true, force: true }));
@@ -141,6 +179,69 @@ test('rejects caller runtime/provider injection and the reserved Task 2C load pr
   ]);
   assert.notEqual(load.status, 0);
   assert.match(load.stderr, /Task 2C|not implemented/i);
+});
+
+test('loopback preload preserves the disposable development audit gate', () => {
+  const accepted = runPreload({
+    NODE_ENV: 'development',
+    ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT',
+    GUARDED_BACKEND_PORT: '41234',
+  });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(accepted.stdout, 'loaded\n');
+
+  for (const environment of [
+    { NODE_ENV: 'development', GUARDED_BACKEND_PORT: '41234' },
+    { NODE_ENV: 'production', ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT', GUARDED_BACKEND_PORT: '41234' },
+  ]) {
+    assert.notEqual(runPreload(environment).status, 0);
+  }
+});
+
+test('loopback preload requires and consumes one owner-only release attestation', async (t) => {
+  const accepted = await createReleasePreloadControl();
+  t.after(() => rm(accepted.runDir, { recursive: true, force: true }));
+  const first = runPreload(accepted.environment);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stdout, 'loaded\n');
+  assert.notEqual(runPreload(accepted.environment).status, 0, 'consumed control file must not be reusable');
+
+  const cases = [
+    async () => {
+      const value = await createReleasePreloadControl();
+      delete value.environment.NERYTH_RELEASE_RUN_SENTINEL;
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.NERYTH_RELEASE_EXPECTED_SHA = 'abc';
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.NERYTH_RELEASE_EXPECTED_SHA = 'd'.repeat(40);
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.NERYTH_RELEASE_RUN_SENTINEL = 'e'.repeat(64);
+      return value;
+    },
+    () => createReleasePreloadControl({ fileMode: 0o644 }),
+    () => createReleasePreloadControl({ parentMode: 0o755 }),
+    async () => {
+      const value = await createReleasePreloadControl();
+      const symlinkPath = path.join(value.runDir, 'control-link.json');
+      await symlink(value.controlPath, symlinkPath);
+      value.environment.NERYTH_RELEASE_CONTROL_FILE = symlinkPath;
+      return value;
+    },
+  ];
+  for (const createCase of cases) {
+    const value = await createCase();
+    t.after(() => rm(value.runDir, { recursive: true, force: true }));
+    assert.notEqual(runPreload(value.environment).status, 0);
+  }
 });
 
 test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {

@@ -28,6 +28,7 @@ fi
 BOOTSTRAP_PATH="$RUN_DIR/runtime-bootstrap.json"
 MANIFEST_PATH="$RUN_DIR/audit-launch.json"
 FIXTURE_MANIFEST_PATH="$RUN_DIR/fixture-manifest.json"
+PRELOAD_CONTROL_PATH="$RUN_DIR/loopback-preload-control.json"
 BACKEND_LOG="$RUN_DIR/backend.log"
 SIDECAR_LOG="$RUN_DIR/sidecar.log"
 POSTGRES_ID=""
@@ -55,6 +56,7 @@ JWT_SECRET="$(openssl rand -hex 32)"
 ADMIN_JWT_SECRET="$(openssl rand -hex 32)"
 ADMIN_SESSION_HMAC_SECRET="$(openssl rand -hex 32)"
 TURNSTILE_SECRET_KEY="$(openssl rand -hex 32)"
+PRELOAD_RUN_SENTINEL="$(openssl rand -hex 32)"
 
 random_loopback_port() {
   env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const n=require("node:net");const s=n.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
@@ -232,11 +234,24 @@ mkdir "$EMPTY_CWD"
 chmod 700 "$EMPTY_CWD"
 
 echo "Release rehearsal: start production backend and built SPA"
+env -i \
+  PATH="$PATH" HOME="${HOME:-}" CONTROL_PATH="$PRELOAD_CONTROL_PATH" \
+  EXPECTED_SHA="$EXPECTED_SHA" RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
+  BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
+  node -e '
+const fs=require("node:fs");
+const control={schemaVersion:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT)};
+fs.writeFileSync(process.env.CONTROL_PATH,`${JSON.stringify(control)}\n`,{flag:"wx",mode:0o600});
+'
+chmod 600 "$PRELOAD_CONTROL_PATH"
 (
   cd "$EMPTY_CWD"
   exec env -i \
     PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
     NODE_ENV=production PORT="$BACKEND_PORT" \
+    ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
+    NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" NERYTH_RELEASE_RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
+    NERYTH_RELEASE_CONTROL_FILE="$PRELOAD_CONTROL_PATH" \
     DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
     REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
     JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
