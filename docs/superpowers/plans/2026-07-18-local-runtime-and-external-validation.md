@@ -242,6 +242,17 @@
 - [ ] Repeat the controlled placement matrix after DNS propagation and the immutable deploy. Release acceptance is authenticated mail, matching provider events, no silent non-delivery, truthful in-product status/warning, and documented placement results. It is not a promise that every future mailbox will avoid Spam/Junk.
 - [ ] Keep this task open while the production origin is unreachable or the provider account/domain/DNS/callback configuration is incomplete; a provider “sent” screen by itself does not close the incident.
 
+### Task 7C: Close the provider-isolation decision and continue with SendGrid
+
+**Read-only evidence:** The authenticated Brevo account is an existing Piscary account with an active unrelated `supabase-auth` SMTP key, no Neryth domain, no Neryth API key, disabled 2FA and disabled API/SMTP IP restrictions. Brevo's official transactional webhook API is account-wide; its `domain` field applies only to inbound webhooks and cannot isolate Neryth outbound events from Piscary. Connecting this account would route another product's transactional event/PII stream to Neryth.
+
+- [x] Reject the shared Brevo account for Neryth production. Do not reuse its SMTP key, rename/repurpose the account, attach an account-wide webhook or make DNS/provider mutations there.
+- [x] Stop the proposed Brevo adapter before any source/config/Compose implementation. Evidence: the worktree contained only this plan edit when the implementer was interrupted; no Brevo source, credential, DNS or provider state was created.
+- [x] Retain the already implemented and independently reviewed SendGrid SMTP + ECDSA-signed Event Webhook adapter as the release provider. Keep both SendGrid enable flags false until a dedicated account/domain/credential/callback set is ready.
+- [ ] Create a new Neryth-only SendGrid account or isolated invitation Subuser, enable MFA, authenticate the approved Neryth sending subdomain, create least-privilege invitation SMTP credentials, and configure the signed non-mixed Event Webhook exactly as `docs/runbooks/sendgrid-invitation-provider.md` specifies.
+- [ ] Store one-time secrets directly in the approved production secret store, never chat/browser snapshots/reports/shell history. Run credential-gated SMTP + signed callback smoke tests with sending disabled before the immutable deploy.
+- [ ] Continue Task 7B's DNS, controlled mailbox placement, complaint monitoring and truthful-warning acceptance matrix. Brevo may be reconsidered only with a dedicated Neryth account/sub-account and a separately reviewed provider adapter; that future option is not part of this release.
+
 ### Task 8: Full quality gate, cleanup, and independent review
 
 **Files:**
