@@ -49,6 +49,27 @@ type AuthenticatedSession = {
 // API responses.  A fresh test process always performs one real login per
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
+let facilityFlowSequence = 0;
+
+export function markFacilityFlow(
+    event: string,
+    page: Page,
+    requestedFacility: string | null = null,
+): void {
+    if (
+        !/^(fixture-login-complete|[a-z-]+-(start|success|failure))$/.test(event)
+        || !(requestedFacility === null || /^Audit (DEFAULT|MARITIME|MANUFACTURING)$/.test(requestedFacility))
+    ) {
+        throw new Error('Facility flow marker rejected an unbounded value.');
+    }
+    facilityFlowSequence += 1;
+    console.log('FACILITY_FLOW_MARKER', JSON.stringify({
+        event,
+        sequence: facilityFlowSequence,
+        pathname: new URL(page.url()).pathname,
+        requestedFacility,
+    }));
+}
 
 type GuardedReleaseTurnstile = {
     siteKey: string;
@@ -276,6 +297,7 @@ export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Pag
         await attestGuardedAuditRuntime(page);
         const { principal, accessToken } = await login(page, TEST_USERS.admin);
         await attestAuthenticatedAuditSession(page, principal, accessToken);
+        markFacilityFlow('fixture-login-complete', page);
         await use(page);
     },
 });

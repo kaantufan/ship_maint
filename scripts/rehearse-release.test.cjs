@@ -343,13 +343,19 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
 
 test('focused facility selector failure diagnostics stay bounded and non-sensitive', async () => {
   const source = await readFile(selectedFacilityAssets, 'utf8');
+  const fixtureSource = await readFile(e2eFixtures, 'utf8');
   assert.match(source, /FACILITY_SELECTOR_DIAGNOSTIC/);
+  assert.match(fixtureSource, /FACILITY_FLOW_MARKER/);
+  assert.match(source, /test\.step/);
   for (const field of ['pathname', 'selectorCount', 'ariaExpanded', 'listboxCount', 'optionCount', 'selectorText']) {
     assert.match(source, new RegExp(field));
   }
   assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*localStorage/);
   assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*cookies\(/);
   assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*innerHTML/);
+  const verifierSource = await readFile(verifier, 'utf8');
+  assert.match(verifierSource, /extractFacilityFlowMarkers/);
+  assert.match(verifierSource, /FLOW_MARKER_PREFIX/);
 });
 
 test('machine-readable verifier synthetic adversarial matrix passes', () => {

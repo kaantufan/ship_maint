@@ -10,6 +10,7 @@ const VALID_RUNNERS = new Set(['playwright', 'vitest']);
 const VALID_PHASES = new Set(['focused', 'full', 'isolation', 'ai-rag']);
 const VALID_SUITES = new Set(['focused', 'full', 'isolation', 'ai-rag', 'all']);
 const CRITICAL_TAGS = new Set(['cp4', 'tenant', 'facility', 'rbac', 'provider']);
+const FLOW_MARKER_PREFIX = 'FACILITY_FLOW_MARKER ';
 
 function parseArgs(argv) {
   const parsed = {};
@@ -65,6 +66,40 @@ function sanitizeFailureMessage(message) {
     .slice(0, 2_000);
 }
 
+function extractFacilityFlowMarkers(stdout) {
+  const records = Array.isArray(stdout) ? stdout : [];
+  const markers = [];
+  for (const record of records) {
+    const text = typeof record === 'string' ? record : record?.text;
+    if (typeof text !== 'string') continue;
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.startsWith(FLOW_MARKER_PREFIX)) continue;
+      const payload = line.slice(FLOW_MARKER_PREFIX.length);
+      let marker;
+      try {
+        marker = JSON.parse(payload);
+      } catch {
+        throw new Error('Malformed facility flow marker.');
+      }
+      const keys = Object.keys(marker).sort();
+      const expectedKeys = ['event', 'pathname', 'requestedFacility', 'sequence'];
+      if (
+        keys.join(',') !== expectedKeys.sort().join(',')
+        || !/^(fixture-login-complete|[a-z-]+-(start|success|failure))$/.test(marker.event)
+        || !Number.isInteger(marker.sequence)
+        || marker.sequence < 1
+        || marker.sequence > 10_000
+        || !/^\/[a-zA-Z0-9/_-]{0,160}$/.test(marker.pathname)
+        || !(marker.requestedFacility === null || /^Audit (DEFAULT|MARITIME|MANUFACTURING)$/.test(marker.requestedFacility))
+      ) {
+        throw new Error('Invalid facility flow marker.');
+      }
+      markers.push(marker);
+    }
+  }
+  return markers.slice(-40);
+}
+
 function extractPlaywright(raw, phase, repoRoot) {
   const tests = [];
   const reporterRoot = typeof raw.config?.rootDir === 'string' ? raw.config.rootDir : repoRoot;
@@ -89,6 +124,7 @@ function extractPlaywright(raw, phase, repoRoot) {
           status: finalPlaywrightStatus(test),
           skipReason: typeof skip?.description === 'string' ? skip.description : null,
           failureMessage: sanitizeFailureMessage(finalResult?.error?.stack || finalResult?.error?.message),
+          flowMarkers: extractFacilityFlowMarkers(finalResult?.stdout),
         });
       }
     }
@@ -173,7 +209,8 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
   for (const [id, expectedTest] of expectedMap) {
     const actualTest = actualMap.get(id);
     const normalizedStatus = actualTest.status === 'pending' ? 'skipped' : actualTest.status;
-    assert.ok(!['unknown', 'interrupted', 'timedOut'].includes(normalizedStatus), `Non-terminal release test status for ${id}: ${normalizedStatus}`);
+    const markerDetail = actualTest.flowMarkers?.length ? ` markers=${JSON.stringify(actualTest.flowMarkers)}` : '';
+    assert.ok(!['unknown', 'interrupted', 'timedOut'].includes(normalizedStatus), `Non-terminal release test status for ${id}: ${normalizedStatus}${markerDetail}`);
     const tags = Array.isArray(expectedTest.criticalTags) ? expectedTest.criticalTags : [];
     if (normalizedStatus === 'skipped' && tags.some((tag) => CRITICAL_TAGS.has(String(tag).toLowerCase()))) {
       throw new Error(`Security-critical release test skipped: ${id}`);
@@ -183,7 +220,7 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
       assert.equal(actualTest.skipReason, expectedTest.allowedSkipReason, `Release skip reason mismatch: ${id}`);
     }
     const failureDetail = actualTest.failureMessage ? ` failure=${actualTest.failureMessage}` : '';
-    assert.equal(normalizedStatus, expectedTest.expectedStatus, `Release test status mismatch for ${id}${failureDetail}`);
+    assert.equal(normalizedStatus, expectedTest.expectedStatus, `Release test status mismatch for ${id}${failureDetail}${markerDetail}`);
   }
 
   return { expected: expectedMap.size, observed: actualMap.size, skipped: actual.filter((entry) => ['pending', 'skipped'].includes(entry.status)).length };
@@ -277,8 +314,19 @@ function selfTest() {
   extra.result.suites[0].suites[0].specs.push({ title: 'extra', file: 'tests/e2e/example.spec.ts', tests: [{ projectName: 'chromium', annotations: [], results: [{ status: 'passed' }] }] });
   mutations.push(extra);
   const timedOut = clone(good);
-  timedOut.result.suites[0].suites[0].specs[0].tests[0].results[0].status = 'timedOut';
-  mutations.push(timedOut);
+  const timedOutResult = timedOut.result.suites[0].suites[0].specs[0].tests[0].results[0];
+  timedOutResult.status = 'timedOut';
+  timedOutResult.stdout = [
+    { text: 'untrusted bearer secret-value\n' },
+    { text: `${FLOW_MARKER_PREFIX}{"event":"open-selector-start","sequence":2,"pathname":"/assets","requestedFacility":"Audit MARITIME"}\n` },
+  ];
+  assert.throws(
+    () => verify({ ...parameters, envelope: timedOut }),
+    (error) => error instanceof Error
+      && error.message.includes('open-selector-start')
+      && !error.message.includes('secret-value')
+      && !error.message.includes('untrusted bearer'),
+  );
   const unknown = clone(good);
   unknown.result.suites[0].suites[0].specs[0].tests[0].results = [];
   mutations.push(unknown);
