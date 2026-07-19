@@ -1,7 +1,7 @@
 # Production origin reachability incident
 
 Local date: 2026-07-19 (Europe/Istanbul)
-Latest evidence time: 2026-07-19T00:13:33Z
+Latest evidence time: 2026-07-19T02:13:56Z
 Mode: read-only recovery audit; no restart, deploy, DNS change, firewall change, queue mutation, or provider power action
 
 ## Status
@@ -25,6 +25,7 @@ The origin recovered without a Codex-initiated provider or host action. At `2026
 - No `Başlat`, restart, stop, console, firewall, or network action was invoked. The host recovered independently before any provider action was taken.
 - Recovery audit: host `86-105-4-3.datahost.net.tr`, production branch `landing_page_write_sec`, clean working tree, HEAD `5a52853eb41e8d3f01e58e10cf32f4fee42f6b69`; all five Compose containers were Up after the reboot.
 - Public recovery probes: `https://neryth.com/` and `https://neryth.com/api/health` both returned HTTP 200 within approximately 0.33 seconds.
+- Continuation recheck at `2026-07-19T02:13:56Z`: the public root returned 200; `/api/health` redirected once to `https://app.neryth.com/api/health` and then returned 200. Production remained at `5a52853eb41e8d3f01e58e10cf32f4fee42f6b69`; all five Compose services were running, and backend, database, Redis, and worker reported healthy. Prisma contained zero unresolved failed rows (`finished_at IS NULL AND rolled_back_at IS NULL`) and three historical rows explicitly resolved as rolled back. No service or database mutation occurred.
 - A fresh SSH negotiation with multiplexing disabled and password/keyboard-interactive requested reported only `publickey`; password authentication was not offered.
 - Read-only production database audit: zero Systems without a Facility, zero Systems whose Facility belongs to another tenant, zero Parts without a System, zero Parts whose System belongs to another tenant, and zero failed Prisma migrations. The production schema currently contains 55 migration records and predates the new email-delivery quarantine fields.
 - Production `notification_outbox` currently has zero rows. The retired BullMQ `email-notification` queue has zero waiting, active, paused, delayed, completed, failed, or prioritized jobs; only its `meta` and `stalled-check` infrastructure keys exist. No key or job was deleted, retried, paused, or purged.
