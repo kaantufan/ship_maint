@@ -9,6 +9,7 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const helper = path.join(root, 'scripts/lib/deploy-rollback.sh');
+const deploySource = fs.readFileSync(path.join(root, 'scripts/deploy.sh'), 'utf8');
 
 test('rollback override maps distinct immutable tags when mutable service refs collide', (t) => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-rollback-test-'));
@@ -109,4 +110,36 @@ fi
   );
 
   assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('maintenance rollback is exact before migration and fail-forward after migration starts', () => {
+  const rollback = deploySource.slice(
+    deploySource.indexOf('deployment_failed()'),
+    deploySource.indexOf("\ntrap 'deployment_failed"),
+  );
+  const exactRestart = deploySource.slice(
+    deploySource.indexOf('restore_exact_old_writers()'),
+    deploySource.indexOf('\nstop_current_writers_best_effort()', deploySource.indexOf('restore_exact_old_writers()')),
+  );
+  const postBoundary = rollback.slice(
+    rollback.indexOf('if [ "$MIGRATION_STARTED" = true ]'),
+    rollback.indexOf('elif [ "$OLD_WRITERS_STOPPED" = true ]'),
+  );
+  assert.match(rollback, /MAINTENANCE_MODE/);
+  assert.match(rollback, /MIGRATION_STARTED/);
+  assert.match(exactRestart, /docker start[^\n]*OLD_BACKEND_CONTAINER_ID[^\n]*OLD_WORKER_CONTAINER_ID/);
+  assert.match(exactRestart, /verify_old_writer_tuple/);
+  assert.match(rollback, /stop_current_writers_best_effort/);
+  assert.doesNotMatch(postBoundary, /docker start/);
+});
+
+test('maintenance rollback never recreates or stops the old frontend', () => {
+  const exactRollback = deploySource.slice(
+    deploySource.indexOf('restore_exact_old_writers()'),
+    deploySource.indexOf('\nstop_current_writers_best_effort()', deploySource.indexOf('restore_exact_old_writers()')),
+  );
+  assert.match(exactRollback, /OLD_BACKEND_CONTAINER_ID/);
+  assert.match(exactRollback, /OLD_WORKER_CONTAINER_ID/);
+  assert.doesNotMatch(exactRollback, /docker (?:start|stop)[^\n]*OLD_FRONTEND_CONTAINER_ID/);
+  assert.doesNotMatch(exactRollback, /force-recreate/);
 });

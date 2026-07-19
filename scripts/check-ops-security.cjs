@@ -119,7 +119,7 @@ const buildCachePruneCalls = [...deploy.matchAll(/^\s*prune_unused_build_cache\s
 const buildIndex = deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache');
 const healthIndex = deploy.indexOf('if ! wait_for_health "Application" 12; then');
 const imageCleanupIndex = deploy.indexOf('\nprune_old_rollback_images\n', healthIndex);
-const deployedMarkerIndex = deploy.indexOf('printf \'%s\\n\' "$NEW_SHA"', healthIndex);
+const deployedMarkerIndex = deploy.indexOf('write_deployed_marker "$NEW_SHA"', healthIndex);
 requireMatch(
   buildCachePruneCalls.length === 2 &&
     buildCachePruneCalls[0] < buildIndex &&
@@ -130,6 +130,73 @@ requireMatch(
 );
 requireMatch(/DIRECT_URL="\$MIGRATION_DATABASE_URL"[\s\S]{0,160}?-e DIRECT_URL/.test(deploy), 'Migration owner URL must be passed through environment, not argv');
 requireMatch(!/-e\s+["']DIRECT_URL=/.test(deploy), 'Migration database credentials must not appear in process argv');
+requireMatch(
+  deploy.includes('EMAIL_MIGRATION_ONE="20260719120000_email_submission_quarantine"') &&
+    deploy.includes('EMAIL_MIGRATION_TWO="20260719123000_email_submission_quarantine_hardening"'),
+  'Deploy must pin both email quarantine migration names',
+);
+requireMatch(
+  deploy.includes('sleep 120') && !/EMAIL_QUIESCENCE|QUIESCENCE_SECONDS|sleep\s+"?\$\{?[^\n]*QUIESC/i.test(deploy),
+  'Email migration quiescence must use a fixed non-overridable 120-second wait',
+);
+requireMatch(
+  deploy.includes('neryth:migration-history') &&
+    deploy.includes('neryth:app-sessions') &&
+    deploy.includes('neryth:active-email-leases') &&
+    deploy.includes('neryth:expired-email-leases'),
+  'Deploy must classify migration history and gate app sessions plus active and expired leases through owner psql',
+);
+requireMatch(
+  deploy.includes('history.checksum IS DISTINCT FROM expected.expected_checksum') &&
+    /history\.finished_at IS NOT NULL[\s\S]{0,120}?history\.rolled_back_at IS NULL[\s\S]{0,120}?\) = 1/.test(deploy) &&
+    /history\.rolled_back_at IS NULL[\s\S]{0,120}?history\.finished_at IS NULL[\s\S]{0,120}?\) = 0/.test(deploy),
+  'Migration classifier must require exact checksums, exactly one success, and no unresolved history',
+);
+requireMatch(
+  deploy.includes("WHERE usename = :'app_user'") && deploy.includes('pid <> pg_backend_pid()'),
+  'Application-session gate must count only the app role and exclude its owner query',
+);
+requireMatch(
+  deploy.includes('bull:email-notification:wait') &&
+    deploy.includes('bull:email-notification:active') &&
+    deploy.includes('bull:email-notification:delayed') &&
+    deploy.includes('bull:email-notification:prioritized') &&
+    deploy.includes('bull:email-notification:waiting-children') &&
+    deploy.includes('bull:email-notification:paused'),
+  'Deploy must aggregate every retired BullMQ runnable state without reading payloads',
+);
+requireMatch(
+  deploy.includes('RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"') &&
+    deploy.includes('--resume-forward') &&
+    deploy.includes('MIGRATION_STARTED=true'),
+  'Deploy must persist an owner-only recovery manifest and expose explicit forward recovery',
+);
+const maintenanceStart = deploy.indexOf('if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]');
+const maintenanceBlock = deploy.slice(maintenanceStart, deploy.indexOf('\nelse\n    # Both exact migrations', maintenanceStart));
+const replacementAttemptIndex = maintenanceBlock.indexOf('APP_REPLACEMENT_ATTEMPTED=true');
+const exactStopIndex = maintenanceBlock.indexOf('docker stop "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID"');
+const manifestIndex = maintenanceBlock.indexOf('write_recovery_manifest');
+const sessionGateIndexes = [...maintenanceBlock.matchAll(/^\s*require_zero_app_sessions \|\| false$/gm)].map((match) => match.index);
+const boundaryIndex = maintenanceBlock.indexOf('MIGRATION_STARTED=true');
+const prismaIndex = maintenanceBlock.indexOf('backend npx prisma migrate deploy');
+requireMatch(
+  maintenanceStart >= 0 && replacementAttemptIndex >= 0 && replacementAttemptIndex < exactStopIndex,
+  'Maintenance deploy must mark replacement attempted before stopping exact old writers',
+);
+requireMatch(
+  sessionGateIndexes.length === 2 && manifestIndex < sessionGateIndexes[1] && sessionGateIndexes[1] < boundaryIndex && boundaryIndex < prismaIndex,
+  'Maintenance deploy must persist recovery state and recheck app sessions immediately before the migration boundary',
+);
+requireMatch(
+  deploy.includes("trap 'deployment_failed 130' INT") &&
+    deploy.includes("trap 'deployment_failed 143' TERM") &&
+    deploy.includes("trap 'deployment_failed 129' HUP"),
+  'Deploy must route operational signals through the boundary-aware failure handler',
+);
+requireMatch(
+  !/psql[^\n]*(?:postgresql:\/\/|POSTGRES_PASSWORD|DATABASE_URL)/.test(deploy),
+  'Owner psql checks must not place a database URL or password in argv',
+);
 requireMatch(deploy.indexOf('if [ -f "$DEPLOYED_SHA_FILE" ]') < deploy.indexOf('elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]'), 'Durable deployed marker must take precedence over bootstrap environment state');
 requireMatch(deploy.includes('purge_cloudflare_service_worker_cache'), 'Deploy must purge fixed service-worker URLs from Cloudflare');
 requireMatch(deploy.includes('--header "@${CLOUDFLARE_AUTH_FILE}"'), 'Cloudflare bearer credentials must be passed from an owner-only file, not process argv');
