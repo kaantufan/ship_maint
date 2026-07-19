@@ -200,19 +200,21 @@ verify_recorded_writer_absent_or_stopped() {
     local container_id="$1"
     local image_id="$2"
     local config_hash="$3"
-    if docker inspect "$container_id" >/dev/null 2>&1; then
-        verify_container_tuple "$container_id" "$image_id" "$config_hash" false
-    else
+    local remaining
+    if verify_container_tuple "$container_id" "$image_id" "$config_hash" false; then
         return 0
     fi
+    remaining="$(docker container ls -a -q --no-trunc --filter "id=${container_id}" 2>/dev/null)" || return 1
+    [ -z "$remaining" ]
 }
 
 require_no_running_writers() {
-    local backend_id
-    local worker_id
-    backend_id="$(docker compose -f "$COMPOSE_FILE" ps -q backend 2>/dev/null || true)"
-    worker_id="$(docker compose -f "$COMPOSE_FILE" ps -q worker 2>/dev/null || true)"
-    [ -z "$backend_id" ] && [ -z "$worker_id" ]
+    local backend_ids
+    local worker_ids
+    backend_ids="$(collect_service_container_ids backend)" || return 1
+    worker_ids="$(collect_service_container_ids worker)" || return 1
+    verify_collected_containers_stopped "$backend_ids" || return 1
+    verify_collected_containers_stopped "$worker_ids"
 }
 
 restore_exact_old_writers() {
@@ -246,12 +248,13 @@ verify_collected_containers_stopped() {
     local ids="$1"
     local container_id
     local running
+    local remaining
     [ -n "$ids" ] || return 0
     while IFS= read -r container_id; do
         if running="$(docker inspect --format '{{.State.Running}}' "$container_id" 2>/dev/null)"; then
             [ "$running" = false ] || return 1
         else
-            remaining="$(docker container ls -a -q --filter "id=${container_id}" 2>/dev/null)" || return 1
+            remaining="$(docker container ls -a -q --no-trunc --filter "id=${container_id}" 2>/dev/null)" || return 1
             [ -z "$remaining" ] || return 1
         fi
     done <<<"$ids"
@@ -286,7 +289,7 @@ classify_email_migrations() {
     local line
     local name checksum started_at finished rolled_back extra separators
     local one_rows=0 one_successes=0 one_success_at=0 one_max_rollback_at=0 one_invalid=false
-    local two_rows=0 two_successes=0 two_success_at=0 two_max_rollback_at=0 two_invalid=false
+    local two_rows=0 two_successes=0 two_success_at=0 two_min_started_at="" two_max_rollback_at=0 two_invalid=false
 
     output="$(owner_psql \
         -v migration_one="$EMAIL_MIGRATION_ONE" \
@@ -334,6 +337,9 @@ SQL
                 ;;
             "$EMAIL_MIGRATION_TWO")
                 two_rows=$((two_rows + 1))
+                if [ -z "$two_min_started_at" ] || [ "$started_at" -lt "$two_min_started_at" ]; then
+                    two_min_started_at="$started_at"
+                fi
                 [ "$checksum" = "$EMAIL_MIGRATION_TWO_CHECKSUM" ] || two_invalid=true
                 if [ "$rolled_back" = 1 ]; then
                     [ "$started_at" -le "$two_max_rollback_at" ] || two_max_rollback_at="$started_at"
@@ -357,7 +363,8 @@ SQL
     fi
     if [ "$two_rows" -eq 0 ]; then
         EMAIL_MIGRATION_TWO_STATE=pending
-    elif [ "$two_invalid" = true ] || [ "$two_successes" -ne 1 ] || [ "$two_max_rollback_at" -ge "$two_success_at" ]; then
+    elif [ "$two_invalid" = true ] || [ "$two_successes" -ne 1 ] || [ "$two_max_rollback_at" -ge "$two_success_at" ] || \
+        [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$one_success_at" -ge "$two_min_started_at" ]; then
         EMAIL_MIGRATION_TWO_STATE=invalid
     else
         EMAIL_MIGRATION_TWO_STATE=applied

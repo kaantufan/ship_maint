@@ -78,6 +78,7 @@ function createFixture(t, scenario = {}) {
     },
     imageTags: {},
     sessionIndex: 0,
+    postBoundaryPsCount: 0,
   }));
 
   const fakeDocker = String.raw`#!/usr/bin/env node
@@ -104,7 +105,8 @@ if (args[0] === 'inspect') {
   if (scenario.identityDriftAfterStop && !service.running && id === scenario.identityDriftAfterStop) {
     service.configHash = 'drifted-config';
   }
-    if (scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) process.exit(1);
+    if ((scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) ||
+        scenario.resumeInspectFail === id) process.exit(1);
     if (format === '{{.State.Running}}') {
       process.stdout.write(String(service.running) + '\n');
     } else if (format.includes('.Id') && format.includes('config-hash') && format.includes('.State.Running')) {
@@ -120,7 +122,7 @@ if (args[0] === 'inspect') {
   process.exit(0);
 }
 if (args[0] === 'container' && args[1] === 'ls') {
-  if (scenario.postStopInspectFail) process.exit(1);
+  if (scenario.containerLsFail || scenario.postStopInspectFail) process.exit(1);
   const filter = args[args.indexOf('--filter') + 1] || '';
   const id = filter.replace(/^id=/, '');
   if (serviceForId(id)) process.stdout.write(id + '\n');
@@ -147,7 +149,13 @@ if (args[0] === 'image' && args[1] === 'inspect') {
 }
 if (args[0] === 'image' || args[0] === 'builder') process.exit(0);
 if (action === 'ps') {
-  if (scenario.postBoundaryPsFail && runtime.appReplaced) process.exit(1);
+  if (runtime.appReplaced) {
+    runtime.postBoundaryPsCount += 1;
+    save();
+    if (scenario.postBoundaryPsFail ||
+        (scenario.postBoundaryPsFailAfter && runtime.postBoundaryPsCount > scenario.postBoundaryPsFailAfter)) process.exit(1);
+  }
+  if (scenario.resumeComposePsFail && !runtime.appReplaced) process.exit(1);
   const service = tail.at(-1);
   if (runtime.services[service] && (runtime.services[service].running || tail.includes('-a'))) process.stdout.write(runtime.services[service].id + '\n');
   process.exit(0);
@@ -288,7 +296,30 @@ function runDeploy(fixture, extraArgs = [], extraEnv = {}) {
   });
 }
 
-function runDeployWithSignal(fixture, signal) {
+function killOwnedProcessGroup(child, signal) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
+
+function waitForChildClose(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    let timer;
+    const done = () => {
+      clearTimeout(timer);
+      child.off('close', done);
+      resolve();
+    };
+    timer = setTimeout(done, timeoutMs);
+    child.once('close', done);
+  });
+}
+
+function runDeployWithSignal(fixture, signal, t) {
   return new Promise((resolve, reject) => {
     const child = spawn('bash', [path.join(fixture.dir, 'scripts', 'deploy.sh'), '--branch', 'release-test', '--expected-sha', expectedSha, '--skip-backup'], {
       cwd: fixture.dir,
@@ -309,27 +340,81 @@ function runDeployWithSignal(fixture, signal) {
     let stdout = '';
     let stderr = '';
     let settled = false;
+    let closed = false;
+    let failure;
+    let pollTimer;
+    let postSignalTimer;
+    let killCloseTimer;
     child.stdout?.on('data', (data) => { stdout += data; });
     child.stderr?.on('data', (data) => { stderr += data; });
     const deadline = Date.now() + 15000;
+    const clearHarnessTimers = () => {
+      clearTimeout(pollTimer);
+      clearTimeout(postSignalTimer);
+      clearTimeout(killCloseTimer);
+    };
+    const forceKillAndWait = (error) => {
+      failure ||= error;
+      try {
+        killOwnedProcessGroup(child, 'SIGKILL');
+      } catch (killError) {
+        failure ||= killError;
+      }
+      killCloseTimer = setTimeout(() => {
+        if (!settled && !closed) {
+          settled = true;
+          clearHarnessTimers();
+          reject(failure);
+        }
+      }, 2000);
+    };
+    t.after(async () => {
+      clearHarnessTimers();
+      if (!closed) {
+        try {
+          killOwnedProcessGroup(child, 'SIGKILL');
+        } catch {
+          // Best-effort cleanup; the bounded close wait below still prevents teardown hangs.
+        }
+        await waitForChildClose(child, 2000);
+      }
+    });
     const poll = () => {
       const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
       if (runtime.sleeping) {
-        process.kill(-child.pid, signal);
+        try {
+          killOwnedProcessGroup(child, signal);
+        } catch (error) {
+          forceKillAndWait(error);
+          return;
+        }
+        postSignalTimer = setTimeout(() => {
+          forceKillAndWait(new Error(`deploy did not close after ${signal}\nstdout=${stdout}\nstderr=${stderr}`));
+        }, 5000);
         return;
       }
       if (Date.now() > deadline) {
-        process.kill(-child.pid, 'SIGKILL');
-        settled = true;
-        reject(new Error(`deploy did not reach sleep before ${signal}\nstdout=${stdout}\nstderr=${stderr}`));
+        forceKillAndWait(new Error(`deploy did not reach sleep before ${signal}\nstdout=${stdout}\nstderr=${stderr}`));
         return;
       }
-      setTimeout(poll, 20);
+      pollTimer = setTimeout(poll, 20);
     };
     poll();
-    child.on('error', (error) => { if (!settled) { settled = true; reject(error); } });
+    child.on('error', (error) => {
+      if (!settled) {
+        settled = true;
+        clearHarnessTimers();
+        reject(error);
+      }
+    });
     child.on('close', (status, childSignal) => {
-      if (!settled) { settled = true; resolve({ status, signal: childSignal, stdout, stderr }); }
+      closed = true;
+      clearHarnessTimers();
+      if (!settled) {
+        settled = true;
+        if (failure) reject(failure);
+        else resolve({ status, signal: childSignal, stdout, stderr });
+      }
     });
   });
 }
@@ -377,6 +462,9 @@ function registerTests() {
     ['first applied second pending', `${migrationOne}|${migrationOneChecksum}|100|1|0\n`, true],
     ['clean successes', appliedRows, true],
     ['older rolled back then successful history', `${migrationOne}|${migrationOneChecksum}|100|0|1\n${migrationOne}|${migrationOneChecksum}|200|1|0\n${migrationTwo}|${migrationTwoChecksum}|300|1|0\n`, true],
+    ['reversed migration successes', `${migrationOne}|${migrationOneChecksum}|300|1|0\n${migrationTwo}|${migrationTwoChecksum}|200|1|0\n`, false],
+    ['migration successes at the same timestamp', `${migrationOne}|${migrationOneChecksum}|300|1|0\n${migrationTwo}|${migrationTwoChecksum}|300|1|0\n`, false],
+    ['hardening attempt before prerequisite success', `${migrationOne}|${migrationOneChecksum}|300|1|0\n${migrationTwo}|${migrationTwoChecksum}|100|0|1\n${migrationTwo}|${migrationTwoChecksum}|400|1|0\n`, false],
     ['rolled back row newer than success', `${migrationOne}|${migrationOneChecksum}|200|1|0\n${migrationOne}|${migrationOneChecksum}|300|0|1\n${migrationTwo}|${migrationTwoChecksum}|400|1|0\n`, false],
     ['multiple successes', `${migrationOne}|${migrationOneChecksum}|100|1|0\n${migrationOne}|${migrationOneChecksum}|200|1|0\n`, false],
     ['unresolved failure', `${migrationOne}|${migrationOneChecksum}|100|0|0\n`, false],
@@ -460,7 +548,7 @@ function registerTests() {
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     test(`${signal} during real fixed sleep restores exact old writers and never touches frontend`, async (t) => {
       const fixture = createFixture(t);
-      const result = await runDeployWithSignal(fixture, signal);
+      const result = await runDeployWithSignal(fixture, signal, t);
       assert.notEqual(result.status, 0);
       const entries = commands(fixture);
       assert.deepEqual(entries.find((entry) => entry[0] === 'docker' && entry[1] === 'start')?.slice(2), ['old-backend-id', 'old-worker-id']);
@@ -498,6 +586,7 @@ function registerTests() {
     ['docker stop failure', { postStopFail: true }],
     ['running-state verification failure', { postStopStillRunning: 'new-backend-id' }],
     ['inspect failure', { postStopInspectFail: 'new-backend-id' }],
+    ['collect success then final enumeration failure', { postBoundaryPsFailAfter: 2 }],
   ]) {
     test(`post-boundary ${name} reports CRITICAL unresolved writer state`, (t) => {
       const fixture = createFixture(t, scenario);

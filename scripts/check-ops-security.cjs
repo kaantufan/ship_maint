@@ -150,6 +150,7 @@ requireMatch(
   deploy.includes("[ \"$checksum\" = \"$EMAIL_MIGRATION_ONE_CHECKSUM\" ] || one_invalid=true") &&
     deploy.includes('one_successes=$((one_successes + 1))') &&
     deploy.includes('[ "$one_max_rollback_at" -ge "$one_success_at" ]') &&
+    deploy.includes('[ "$one_success_at" -ge "$two_min_started_at" ]') &&
     deploy.includes("history.migration_name || '|' || history.checksum") &&
     deploy.includes('ORDER BY expected.ordinal, history.started_at, history.id'),
   'Migration classifier must consume raw rows and require exact checksum, one success, no unresolved row, and older rollback history',
@@ -205,8 +206,20 @@ requireMatch(
   deploy.includes('stop_current_writers_fail_closed()') &&
     deploy.includes('docker compose -f "$COMPOSE_FILE" ps -a -q "$service"') &&
     deploy.includes("docker inspect --format '{{.State.Running}}'") &&
+    deploy.includes('docker container ls -a -q --no-trunc --filter "id=${container_id}"') &&
     deploy.includes('CRITICAL: application writer stop state is unresolved'),
   'Post-boundary failure handler must exact-collect, stop, and verify every current writer fail-closed',
+);
+const noRunningWritersFunction = deploy.slice(
+  deploy.indexOf('require_no_running_writers()'),
+  deploy.indexOf('\nrestore_exact_old_writers()', deploy.indexOf('require_no_running_writers()')),
+);
+requireMatch(
+  noRunningWritersFunction.includes('collect_service_container_ids backend') &&
+    noRunningWritersFunction.includes('collect_service_container_ids worker') &&
+    noRunningWritersFunction.includes('verify_collected_containers_stopped') &&
+    !noRunningWritersFunction.includes('|| true'),
+  'Recovery writer gate must enumerate all Compose containers and prove each stopped or absent without swallowing errors',
 );
 requireMatch(
   !/psql[^\n]*(?:postgresql:\/\/|POSTGRES_PASSWORD|DATABASE_URL)/.test(deploy),

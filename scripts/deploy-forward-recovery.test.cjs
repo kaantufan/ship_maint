@@ -170,6 +170,20 @@ test('resume-forward rejects a missing recorded image', (t) => {
   assert.notEqual(result.status, 0);
 });
 
+for (const [name, scenario] of [
+  ['recorded writer inspect ambiguity', { resumeInspectFail: 'old-backend-id' }],
+  ['recorded writer absence-enumeration failure', { resumeInspectFail: 'old-backend-id', containerLsFail: true }],
+  ['Compose writer enumeration failure', { resumeComposePsFail: true }],
+]) {
+  test(`resume-forward rejects ${name}`, (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, ...scenario });
+    writeManifest(fixture);
+    const result = runResume(fixture);
+    assert.notEqual(result.status, 0);
+    assert.equal(commands(fixture).some((entry) => entry.includes('up') && entry.includes('backend')), false);
+  });
+}
+
 test('resume-forward starts only recorded images without build, migrate, fetch, or old rollback', (t) => {
   const fixture = createFixture(t, { migrationRows: appliedRows });
   writeManifest(fixture);
