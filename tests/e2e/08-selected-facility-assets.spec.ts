@@ -116,27 +116,31 @@ async function expectAssetTerminology(
 ): Promise<void> {
     await withFacilityFlowStep(page, 'expect-terminology', terminology.facilityName, async () => {
         const main = page.getByRole('main');
-        await expect(main.getByRole('heading', { level: 1, name: terminology.systems, exact: true })).toBeVisible();
-        await expect(main.getByText(
-            `${terminology.systems} and their ${terminology.parts} in the selected ${terminology.facility}.`,
-            { exact: true },
-        )).toBeVisible();
-        await expect(main.getByRole('region', { name: terminology.systems, exact: true })).toBeVisible();
-        await expect(main.getByRole('list', { name: terminology.parts, exact: true })).toBeVisible();
-        await expect(main.getByText(`1 ${terminology.parts}`, { exact: true })).toBeVisible();
-
-        // The shell header remains the sole portfolio-wide selector. The Assets
-        // body renders only the selected facility's system card, never a second
-        // selector or sibling top-level facility card.
-        await expect(page.locator('button[aria-haspopup="listbox"]')).toHaveCount(1);
-        await expect(main.locator('button[aria-haspopup="listbox"]')).toHaveCount(0);
-        await expect(main.locator('[data-facility-id]')).toHaveCount(0);
-        await expect(main.locator('article')).toHaveCount(1);
+        const assertions = [
+            expect(main.getByRole('heading', { level: 1, name: terminology.systems, exact: true })).toBeVisible(),
+            expect(main.getByText(
+                `${terminology.systems} and their ${terminology.parts} in the selected ${terminology.facility}.`,
+                { exact: true },
+            )).toBeVisible(),
+            expect(main.getByRole('region', { name: terminology.systems, exact: true })).toBeVisible(),
+            expect(main.getByRole('list', { name: terminology.parts, exact: true })).toBeVisible(),
+            expect(main.getByText(`1 ${terminology.parts}`, { exact: true })).toBeVisible(),
+            // The shell header remains the sole portfolio-wide selector. The
+            // Assets body renders only the selected facility's system card,
+            // never a second selector or sibling top-level facility card.
+            expect(page.locator('button[aria-haspopup="listbox"]')).toHaveCount(1),
+            expect(main.locator('button[aria-haspopup="listbox"]')).toHaveCount(0),
+            expect(main.locator('[data-facility-id]')).toHaveCount(0),
+            expect(main.locator('article')).toHaveCount(1),
+        ];
         for (const candidate of ASSET_TERMINOLOGY) {
             if (candidate.facilityName === terminology.facilityName) continue;
-            await expect(main.getByText(`${candidate.facilityName} Core System`, { exact: true })).toHaveCount(0);
-            await expect(main.getByText(`${candidate.facilityName} Audit Asset`, { exact: true })).toHaveCount(0);
+            assertions.push(
+                expect(main.getByText(`${candidate.facilityName} Core System`, { exact: true })).toHaveCount(0),
+                expect(main.getByText(`${candidate.facilityName} Audit Asset`, { exact: true })).toHaveCount(0),
+            );
         }
+        await Promise.all(assertions);
     });
 }
 

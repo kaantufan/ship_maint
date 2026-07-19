@@ -352,6 +352,13 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   assert.doesNotMatch(source, /getRegistrations\(|\.unregister\(/);
   assert.doesNotMatch(source, /await\s+[A-Za-z][A-Za-z0-9]*\.promise/);
   assert.doesNotMatch(source, /FACILITY_(FLOW_MARKER|SELECTOR_DIAGNOSTIC)/);
+  const terminologyHelper = source.slice(
+    source.indexOf('async function expectAssetTerminology'),
+    source.indexOf('function deferred'),
+  );
+  assert.equal((terminologyHelper.match(/expect\(/g) ?? []).length, 11);
+  assert.equal((terminologyHelper.match(/Promise\.all\(/g) ?? []).length, 1);
+  assert.match(terminologyHelper, /for \(const candidate of ASSET_TERMINOLOGY\)/);
   const configSource = await readFile(playwrightConfig, 'utf8');
   assert.match(configSource, /timeout:\s*30_000/);
   assert.doesNotMatch(configSource, /serviceWorkers:\s*['"]block['"]/);
