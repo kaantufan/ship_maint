@@ -1,5 +1,10 @@
 // Shared test fixtures: login helper, tenant seed
 import { test as base, Page, expect, type BrowserContext } from '@playwright/test';
+import {
+    attestAuthenticatedAuditSession,
+    attestGuardedAuditRuntime,
+    type AuthenticatedPrincipal,
+} from './guardedAuditRuntime';
 
 export type TestUser = {
     email: string;
@@ -23,6 +28,7 @@ export const TEST_USERS: Record<string, TestUser> = {
 type CachedSession = {
     cookies: Awaited<ReturnType<BrowserContext['cookies']>>;
     persistedAuth: string | null;
+    principal: AuthenticatedPrincipal;
 };
 
 // The hostile CP4 suite runs serially but creates a fresh browser context for
@@ -35,7 +41,7 @@ type CachedSession = {
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
 
-export async function login(page: Page, user: TestUser) {
+export async function login(page: Page, user: TestUser): Promise<AuthenticatedPrincipal> {
     if (!user.email || !user.password) {
         throw new Error(
             'E2E credentials are not configured. Set the required E2E_*_EMAIL and E2E_*_PASSWORD variables; no fallback account is permitted.',
@@ -51,7 +57,7 @@ export async function login(page: Page, user: TestUser) {
         }
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
-        return;
+        return cached.principal;
     }
 
     await page.goto('/login');
@@ -72,12 +78,22 @@ export async function login(page: Page, user: TestUser) {
     ));
     await submit.click();
     const response = await loginResponse;
-    expect(response.ok(), await response.text()).toBe(true);
+    const responseBody = await response.json() as {
+        data?: { user?: Partial<AuthenticatedPrincipal> };
+    };
+    expect(response.ok()).toBe(true);
+    const principal = responseBody.data?.user;
+    expect(principal).toEqual(expect.objectContaining({
+        email: user.email,
+        role: user.role,
+    }));
     cachedSessions.set(user.email, {
         cookies: await page.context().cookies(),
         persistedAuth: await page.evaluate(() => window.localStorage.getItem('auth-storage')),
+        principal: principal as AuthenticatedPrincipal,
     });
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
+    return principal as AuthenticatedPrincipal;
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
@@ -104,9 +120,18 @@ export async function selectAuditFacility(page: Page, sector: string): Promise<s
     return facilityId!;
 }
 
-export const test = base.extend<{ loggedInAdmin: Page }>({
+export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Page }>({
     loggedInAdmin: async ({ page }, use) => {
         await login(page, TEST_USERS.admin);
+        await use(page);
+    },
+    guardedLoggedInAdmin: async ({ page }, use) => {
+        // This request is deliberately the first browser-runtime operation:
+        // the contacted backend must prove DB ownership and provider disablement
+        // before login can navigate or mutate anything.
+        await attestGuardedAuditRuntime(page);
+        const principal = await login(page, TEST_USERS.admin);
+        await attestAuthenticatedAuditSession(page, principal);
         await use(page);
     },
 });

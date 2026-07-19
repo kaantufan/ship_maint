@@ -26,38 +26,8 @@ function isTenantAccessList(request: Request): boolean {
     return request.method() === 'GET' && /^\/api(?:\/v1)?\/tenant-access\/?$/.test(pathname);
 }
 
-function assertDisposableInvitationEnvironment(): void {
-    const baseUrl = new URL(process.env.E2E_BASE_URL ?? 'http://localhost:5173');
-    const loopbackHosts = new Set(['localhost', '127.0.0.1', '::1']);
-    if (!loopbackHosts.has(baseUrl.hostname)) {
-        throw new Error('Personnel invitation acceptance requires a disposable loopback runtime.');
-    }
-    if (process.env.NODE_ENV !== 'development') {
-        throw new Error('Personnel invitation acceptance requires NODE_ENV=development.');
-    }
-    if (process.env.ALLOW_AUDIT_FIXTURE !== 'NERYTH_DISPOSABLE_AUDIT') {
-        throw new Error('Personnel invitation acceptance requires the guarded disposable audit fixture.');
-    }
-    if (!process.env.AUDIT_COMPANY_ID?.startsWith('codex-audit-')) {
-        throw new Error('Personnel invitation acceptance requires an owned codex-audit tenant.');
-    }
-    if (!/^[a-z0-9-]+$/.test(process.env.AUDIT_EMAIL_SUFFIX ?? '')) {
-        throw new Error('Personnel invitation acceptance requires the fixture-owned email suffix.');
-    }
-    const expectedAdminEmail = `audit.admin.${process.env.AUDIT_EMAIL_SUFFIX}@neryth.test`;
-    if (process.env.E2E_ADMIN_EMAIL !== expectedAdminEmail) {
-        throw new Error('Personnel invitation acceptance requires the fixture-owned admin account.');
-    }
-    if (process.env.SENDGRID_INVITATION_SMTP_ENABLED === 'true'
-        || process.env.SENDGRID_EVENT_WEBHOOK_ENABLED === 'true') {
-        throw new Error('Personnel invitation acceptance must run with the invitation provider disabled.');
-    }
-}
-
 test.describe('Provider-disabled personnel invitation acceptance', () => {
-    test.beforeAll(() => assertDisposableInvitationEnvironment());
-
-    test('persists one queued invitation and keeps delivery guidance truthful after refresh', async ({ loggedInAdmin }) => {
+    test('persists one queued invitation and keeps delivery guidance truthful after refresh', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         const invitationEmail = `audit.invitee.${process.env.AUDIT_EMAIL_SUFFIX}@neryth.test`;
         const createRequests: string[] = [];
         loggedInAdmin.on('request', (request) => {

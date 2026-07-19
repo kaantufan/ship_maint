@@ -123,7 +123,7 @@ function deferred() {
 }
 
 test.describe('Selected-facility Assets acceptance (A -> B)', () => {
-    test('uses selected-facility terminology without duplicating the portfolio selector or facility cards', async ({ loggedInAdmin }) => {
+    test('uses selected-facility terminology without duplicating the portfolio selector or facility cards', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         await loggedInAdmin.goto('/assets');
 
         for (const terminology of ASSET_TERMINOLOGY) {
@@ -134,7 +134,7 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         }
     });
 
-    test('uses the top selector and only the selected facility detail across normal and cache-bypass reloads', async ({ loggedInAdmin }) => {
+    test('uses the top selector and only the selected facility detail across normal and cache-bypass reloads', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         // Hydration intentionally selects the first assigned facility when no
         // persisted selection exists. Select Default in the shell first so
         // the request observation below starts with a known facility context.
@@ -193,7 +193,7 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         expect(detailRequests.every((pathname) => isFacilityDetailPath(pathname, defaultFacilityId!))).toBe(true);
     });
 
-    test('keeps A cleared while B fails once, retries, and recovers before late A resolves', async ({ loggedInAdmin }) => {
+    test('keeps A cleared while B fails once, retries, and recovers before late A resolves', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         await loggedInAdmin.goto('/assets');
         const defaultFacilityId = await selectFacilityFromTopSelector(loggedInAdmin, DEFAULT_FACILITY);
         await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
