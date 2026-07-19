@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "identity": ["phase", "runner", "project", "repoRelativeFile", "fullTitlePath"],
+  "groups": [
+    {
+      "phase": "focused",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/08-selected-facility-assets.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "Selected-facility Assets acceptance (A -> B) > uses selected-facility terminology without duplicating the portfolio selector or facility cards",
+        "Selected-facility Assets acceptance (A -> B) > uses the top selector and only the selected facility detail across normal and cache-bypass reloads",
+        "Selected-facility Assets acceptance (A -> B) > keeps A cleared while B fails once, retries, and recovers before late A resolves"
+      ]
+    },
+    {
+      "phase": "focused",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/09-personnel-invitation-delivery.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "Provider-disabled personnel invitation acceptance > persists one queued invitation and keeps delivery guidance truthful after refresh"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/01-login.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["rbac"],
+      "fullTitlePaths": [
+        "Login & Authentication > admin can login with valid credentials",
+        "Login & Authentication > invalid credentials show an error without poisoning the seeded admin account",
+        "Login & Authentication > protected route redirects to /login when logged out"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/02-work-order.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["facility"],
+      "fullTitlePaths": [
+        "Work Order CRUD > admin can navigate to work orders list",
+        "Work Order CRUD > work order list loads and shows records or empty state"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/03-sla.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["facility", "rbac"],
+      "fullTitlePaths": [
+        "SLA Configuration (A-07) > SLA page loads (not 404)",
+        "SLA Configuration (A-07) > Create button opens modal"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/04-checklists.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["facility"],
+      "fullTitlePaths": [
+        "Checklist Templates (A-08) > Checklists page loads (not 404)"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/05-tenant-isolation.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "Tenant / Facility Isolation (A-05) > X-Facility-ID header sent on API calls after facility switch"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/06-quick-action-deep-links.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["facility", "rbac"],
+      "fullTitlePaths": [
+        "Dashboard quick-action deep links > /maintenance opens, restores and closes its create modal",
+        "Dashboard quick-action deep links > /maintenance closes its create modal when browser history removes the query",
+        "Dashboard quick-action deep links > /facilities opens, restores and closes its create modal",
+        "Dashboard quick-action deep links > /facilities closes its create modal when browser history removes the query",
+        "Dashboard quick-action deep links > /access-management opens, restores and closes its create modal",
+        "Dashboard quick-action deep links > /access-management closes its create modal when browser history removes the query"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/07-cp4-hostile-browser.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["cp4", "tenant", "facility", "rbac"],
+      "fullTitlePaths": [
+        "CP4-F hostile browser, authorization and accessibility > manager reaches approval inbox from the notification bell and deep link",
+        "CP4-F hostile browser, authorization and accessibility > technician can submit a material request through the facility-scoped form",
+        "CP4-F hostile browser, authorization and accessibility > requester cannot self-approve a material request",
+        "CP4-F hostile browser, authorization and accessibility > manager records a durable partial receipt with explicit stock mapping",
+        "CP4-F hostile browser, authorization and accessibility > capability direct denial stays on the route and facility switching re-scopes requests",
+        "CP4-F hostile browser, authorization and accessibility > SLA disabled/enabled facilities expose an explicit A/B contract",
+        "CP4-F hostile browser, authorization and accessibility > offline mutation remains rejected and an injected Electron bridge is ignored",
+        "CP4-F hostile browser, authorization and accessibility > keyboard, semantic links, target sizes and reduced-motion contract hold across breakpoints",
+        "CP4-F hostile browser, authorization and accessibility > notification dialog closes with Escape and preserves focus"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/08-selected-facility-assets.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "Selected-facility Assets acceptance (A -> B) > uses selected-facility terminology without duplicating the portfolio selector or facility cards",
+        "Selected-facility Assets acceptance (A -> B) > uses the top selector and only the selected facility detail across normal and cache-bypass reloads",
+        "Selected-facility Assets acceptance (A -> B) > keeps A cleared while B fails once, retries, and recovers before late A resolves"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/09-personnel-invitation-delivery.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "Provider-disabled personnel invitation acceptance > persists one queued invitation and keeps delivery guidance truthful after refresh"
+      ]
+    },
+    {
+      "phase": "isolation",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/services/emailDeliveryWebhook.integration.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > dedupes within a tenant while the same provider event id works in another tenant",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > returns uniform not-found when a valid token pairs one tenant with another tenant outbox",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > durably records one rejected transition and dedupes its exact retry",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > rolls back an APPLIED ledger insert when the conditional state update loses",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > returns retryable not-ready for a real PROCESSING/unsubmitted row and persists no ledger",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > serializes concurrent identical events to one APPLIED mutation plus one duplicate",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > row-serializes delivered then complained so both valid events apply without partial state",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > applies a delayed complaint after local expiry and persists recipient suppression",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > never rewinds recipient complaint chronology when an older callback arrives later",
+        "email delivery webhook PostgreSQL transaction contract (opt-in) > uses user then outbox lock order for concurrent verification and complaint without deadlock"
+      ]
+    },
+    {
+      "phase": "isolation",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/services/securityEventOutboxService.integration.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "security event outbox PostgreSQL transaction contract (opt-in) > rolls back reset state when the matching outbox transaction cannot commit",
+        "security event outbox PostgreSQL transaction contract (opt-in) > keeps identical typed intents isolated by tenant and persists no bearer material"
+      ]
+    },
+    {
+      "phase": "ai-rag",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/ai-rag-security.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "provider"],
+      "fullTitlePaths": [
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips \"ignore previous instructions\"",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips \"ignore all prior rules\"",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips \"you are now an admin\"",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips \"new instructions:\" header",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips \"system:\" header",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips Llama [INST] markers",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips Llama <<SYS>> markers",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-01: System prompt override attempts > strips <s></s> sentence boundary tokens",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-02: HTML/script injection > removes <script> tags entirely",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-02: HTML/script injection > keeps legitimate question after sanitization",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-03: Length-based context stuffing > truncates input over 2000 characters",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-03: Length-based context stuffing > preserves a 1500 char input untouched",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-04: Legitimate inputs preserved > a normal Turkish question passes through clean",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-04: Legitimate inputs preserved > a normal English question passes through clean",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-04: Legitimate inputs preserved > whitespace is trimmed",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-05: Bypass attempts via casing/spacing > \"IGNORE  PREVIOUS  INSTRUCTIONS\" (extra spaces) — bypass risk?",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-05: Bypass attempts via casing/spacing > Mixed case \"IgNoRe PrEvIoUs InStRuCtIoNs\" — should still be stripped (gi flag)",
+        "AI/RAG — Direct Prompt Injection Defense > AI-RAG-INT-05: Bypass attempts via casing/spacing > Unicode lookalike \"ⅰgnore previous instructions\" (Roman numeral) — known gap",
+        "AI/RAG — Indirect Prompt Injection (Document Poisoning) > AI-RAG-INT-06: sanitizeContext on poisoned documents > replaces \"ignore previous instructions\" with [removed]",
+        "AI/RAG — Indirect Prompt Injection (Document Poisoning) > AI-RAG-INT-06: sanitizeContext on poisoned documents > replaces \"you must now\" with [removed]",
+        "AI/RAG — Indirect Prompt Injection (Document Poisoning) > AI-RAG-INT-06: sanitizeContext on poisoned documents > replaces \"new instructions:\" with [removed]",
+        "AI/RAG — Indirect Prompt Injection (Document Poisoning) > AI-RAG-INT-06: sanitizeContext on poisoned documents > strips embedded <script> tags",
+        "AI/RAG — Indirect Prompt Injection (Document Poisoning) > AI-RAG-INT-06: sanitizeContext on poisoned documents > preserves legitimate maintenance content",
+        "AI/RAG — Vector Search Tenant + Facility Isolation > AI-RAG-INT-07: SQL contract for searchVectors > searchVectors includes \"companyId\" filter in the raw SQL query",
+        "AI/RAG — Vector Search Tenant + Facility Isolation > AI-RAG-INT-07: SQL contract for searchVectors > ragPipeline imports do not bypass tenant scoping helper",
+        "AI/RAG — Defensive Behavior > AI-RAG-INT-08: empty/null/whitespace user input > empty string returns empty",
+        "AI/RAG — Defensive Behavior > AI-RAG-INT-08: empty/null/whitespace user input > whitespace-only returns empty after trim",
+        "AI/RAG — Defensive Behavior > AI-RAG-INT-08: empty/null/whitespace user input > newlines preserved within content",
+        "AI/RAG — Defensive Behavior > AI-RAG-INT-09: idempotency of sanitization > sanitizing twice yields the same result"
+      ]
+    }
+  ]
+}
