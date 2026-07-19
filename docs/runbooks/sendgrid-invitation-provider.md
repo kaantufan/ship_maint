@@ -66,6 +66,37 @@ Official references, rechecked 2026-07-19:
 - [Event Webhook setup and rolling 24-hour retry](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-started-event-webhook)
 - [Subuser plan availability](https://www.twilio.com/docs/sendgrid/api-reference/account-provisioning-api)
 
+## Initial plan decision
+
+For Neryth's current low-volume invitation stream, start with SendGrid's
+60-day trial and reserve the whole account for invitations. The current trial
+allows 100 messages per day, requires no card, includes one Event Webhook, and
+uses a shared IP. Shared pools have third-party reputation risk, but SendGrid
+also notes that they are advantageous at low volume because the IPs are already
+warm. This gives the controlled placement matrix real provider evidence without
+buying a cold dedicated IP prematurely.
+
+Before the trial expires, the default recommendation is Essentials, currently
+starting at USD 19.95/month, while keeping the whole account invitation-only.
+Use Pro, currently starting at USD 89.95/month, only when a separately isolated
+Subuser, EU regional sending, a dedicated IP, or another independently approved
+mailstream makes that architecture necessary. A dedicated IP requires an
+explicit warm-up and reputation-monitoring plan; Pro is not an automatic
+deliverability upgrade for a sparse invitation stream.
+
+The retired perpetual Free Plan and the newer pay-as-you-go Twilio Email product
+are not substitutes for this release. Twilio Email is a separate API and does
+not satisfy the implemented SendGrid SMTP plus signed Event Webhook contract.
+Any paid upgrade remains a billing action requiring the owner's action-time
+approval.
+
+Current commercial references:
+
+- [SendGrid Email API pricing and trial](https://www.twilio.com/en-us/products/email-api/pricing)
+- [Shared versus dedicated IP guidance](https://help.twilio.com/articles/47358989916315)
+- [Dedicated IP allocation and warm-up](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/dedicated-ip-addresses)
+- [Free Plan retirement](https://www.twilio.com/en-us/changelog/sendgrid-free-plan)
+
 When credentials are unavailable, the real-provider release test is `SKIP /
 BLOCKED_EXTERNAL_CREDENTIALS`; local fixture tests remain authoritative only for
 signature and adapter behavior, not live provider delivery.
