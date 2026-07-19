@@ -3,6 +3,28 @@ import { expect, test } from './fixtures';
 
 const DEFAULT_FACILITY = 'Audit DEFAULT';
 const MARITIME_FACILITY = 'Audit MARITIME';
+const MANUFACTURING_FACILITY = 'Audit MANUFACTURING';
+
+const ASSET_TERMINOLOGY = [
+    {
+        facilityName: MARITIME_FACILITY,
+        facility: 'Vessel',
+        systems: 'Systems',
+        parts: 'Equipment',
+    },
+    {
+        facilityName: MANUFACTURING_FACILITY,
+        facility: 'Plant',
+        systems: 'Production Lines',
+        parts: 'Machines',
+    },
+    {
+        facilityName: DEFAULT_FACILITY,
+        facility: 'Facility',
+        systems: 'Systems',
+        parts: 'Parts',
+    },
+] as const;
 
 function facilityDetailPath(facilityId: string): string {
     return `/api/facilities/${facilityId}`;
@@ -64,6 +86,34 @@ async function expectOnlyFacilityAssets(page: Page, selectedFacility: string, ot
     await expect(page.getByRole('listbox')).toHaveCount(0);
 }
 
+async function expectAssetTerminology(
+    page: Page,
+    terminology: (typeof ASSET_TERMINOLOGY)[number],
+): Promise<void> {
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 1, name: terminology.systems, exact: true })).toBeVisible();
+    await expect(main.getByText(
+        `${terminology.systems} and their ${terminology.parts} in the selected ${terminology.facility}.`,
+        { exact: true },
+    )).toBeVisible();
+    await expect(main.getByRole('region', { name: terminology.systems, exact: true })).toBeVisible();
+    await expect(main.getByRole('list', { name: terminology.parts, exact: true })).toBeVisible();
+    await expect(main.getByText(`1 ${terminology.parts}`, { exact: true })).toBeVisible();
+
+    // The shell header remains the sole portfolio-wide selector. The Assets
+    // body renders only the selected facility's system card, never a second
+    // selector or sibling top-level facility card.
+    await expect(page.locator('button[aria-haspopup="listbox"]')).toHaveCount(1);
+    await expect(main.locator('button[aria-haspopup="listbox"]')).toHaveCount(0);
+    await expect(main.locator('[data-facility-id]')).toHaveCount(0);
+    await expect(main.locator('article')).toHaveCount(1);
+    for (const candidate of ASSET_TERMINOLOGY) {
+        if (candidate.facilityName === terminology.facilityName) continue;
+        await expect(main.getByText(`${candidate.facilityName} Core System`, { exact: true })).toHaveCount(0);
+        await expect(main.getByText(`${candidate.facilityName} Audit Asset`, { exact: true })).toHaveCount(0);
+    }
+}
+
 function deferred() {
     let resolve!: () => void;
     const promise = new Promise<void>((resolvePromise) => {
@@ -73,6 +123,17 @@ function deferred() {
 }
 
 test.describe('Selected-facility Assets acceptance (A -> B)', () => {
+    test('uses selected-facility terminology without duplicating the portfolio selector or facility cards', async ({ loggedInAdmin }) => {
+        await loggedInAdmin.goto('/assets');
+
+        for (const terminology of ASSET_TERMINOLOGY) {
+            await selectFacilityFromTopSelector(loggedInAdmin, terminology.facilityName);
+            await expect(loggedInAdmin.getByText(`${terminology.facilityName} Core System`, { exact: true })).toBeVisible();
+            await expect(loggedInAdmin.getByText(`${terminology.facilityName} Audit Asset`, { exact: true })).toBeVisible();
+            await expectAssetTerminology(loggedInAdmin, terminology);
+        }
+    });
+
     test('uses the top selector and only the selected facility detail across normal and cache-bypass reloads', async ({ loggedInAdmin }) => {
         // Hydration intentionally selects the first assigned facility when no
         // persisted selection exists. Select Default in the shell first so
@@ -132,20 +193,51 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         expect(detailRequests.every((pathname) => isFacilityDetailPath(pathname, defaultFacilityId!))).toBe(true);
     });
 
-    test('clears A immediately on an A -> B switch and ignores a late A detail response', async ({ loggedInAdmin }) => {
+    test('keeps A cleared while B fails once, retries, and recovers before late A resolves', async ({ loggedInAdmin }) => {
         await loggedInAdmin.goto('/assets');
         const defaultFacilityId = await selectFacilityFromTopSelector(loggedInAdmin, DEFAULT_FACILITY);
         await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
 
+        const { selector, listbox } = await openTopFacilitySelector(loggedInAdmin);
+        const maritimeOption = listbox.locator('[data-facility-id]').filter({ hasText: MARITIME_FACILITY });
+        const maritimeFacilityId = await maritimeOption.getAttribute('data-facility-id');
+        expect(maritimeFacilityId).toBeTruthy();
+        await selector.click();
+        await expect(listbox).toBeHidden();
+
         const lateAStarted = deferred();
         const releaseLateA = deferred();
+        const firstBFailed = deferred();
+        const bRetryStarted = deferred();
         const aDetailPattern = facilityDetailUrlPattern(defaultFacilityId);
+        const bDetailPattern = facilityDetailUrlPattern(maritimeFacilityId!);
+        let bAttemptCount = 0;
         const holdLateA = async (route: Route): Promise<void> => {
             lateAStarted.resolve();
             await releaseLateA.promise;
             await route.continue();
         };
+        const failFirstB = async (route: Route): Promise<void> => {
+            bAttemptCount += 1;
+            if (bAttemptCount === 1) {
+                await route.fulfill({
+                    status: 503,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        error: {
+                            code: 'E2E_TRANSIENT_FACILITY_FAILURE',
+                            message: 'Transient selected-facility failure',
+                        },
+                    }),
+                });
+                firstBFailed.resolve();
+                return;
+            }
+            bRetryStarted.resolve();
+            await route.continue();
+        };
         await loggedInAdmin.route(aDetailPattern, holdLateA);
+        await loggedInAdmin.route(bDetailPattern, failFirstB);
 
         try {
             // A reload deterministically starts a new A detail request without
@@ -156,9 +248,20 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
             expect(await loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true }).count()).toBe(0);
             expect(await loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true }).count()).toBe(0);
 
+            const recoveredBResponse = loggedInAdmin.waitForResponse((response) => (
+                response.ok() && isFacilityDetailRequest(response.request(), maritimeFacilityId!)
+            ));
             await selectFacilityFromTopSelector(loggedInAdmin, MARITIME_FACILITY);
-            expect(await loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true }).count()).toBe(0);
-            expect(await loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true }).count()).toBe(0);
+            await firstBFailed.promise;
+            await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true })).toHaveCount(0);
+            await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true })).toHaveCount(0);
+            await expect(loggedInAdmin.getByText(`${MARITIME_FACILITY} Core System`, { exact: true })).toHaveCount(0);
+
+            await bRetryStarted.promise;
+            await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true })).toHaveCount(0);
+            await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true })).toHaveCount(0);
+            expect((await recoveredBResponse).ok()).toBe(true);
+            await expectOnlyFacilityAssets(loggedInAdmin, MARITIME_FACILITY, DEFAULT_FACILITY);
 
             const lateAResponse = loggedInAdmin.waitForResponse((response) => (
                 isFacilityDetailRequest(response.request(), defaultFacilityId)
@@ -166,9 +269,11 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
             releaseLateA.resolve();
             expect((await lateAResponse).ok()).toBe(true);
             await expectOnlyFacilityAssets(loggedInAdmin, MARITIME_FACILITY, DEFAULT_FACILITY);
+            expect(bAttemptCount).toBe(2);
         } finally {
             releaseLateA.resolve();
             await loggedInAdmin.unroute(aDetailPattern, holdLateA);
+            await loggedInAdmin.unroute(bDetailPattern, failFirstB);
         }
     });
 });
