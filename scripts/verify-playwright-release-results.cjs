@@ -53,6 +53,17 @@ function finalPlaywrightStatus(test) {
   return typeof status === 'string' ? status : 'unknown';
 }
 
+function sanitizeFailureMessage(message) {
+  if (typeof message !== 'string' || message.length === 0) return null;
+  return message
+    .replace(/postgresql:\/\/\S+/gi, '[database-url]')
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+/gi, '[email]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b[0-9a-f]{32,}\b/gi, '[redacted]')
+    .slice(0, 2_000);
+}
+
 function extractPlaywright(raw, phase, repoRoot) {
   const tests = [];
   const reporterRoot = typeof raw.config?.rootDir === 'string' ? raw.config.rootDir : repoRoot;
@@ -66,6 +77,8 @@ function extractPlaywright(raw, phase, repoRoot) {
       for (const test of spec.tests || []) {
         const annotations = Array.isArray(test.annotations) ? test.annotations : [];
         const skip = annotations.find((entry) => entry?.type === 'skip');
+        const results = Array.isArray(test.results) ? test.results : [];
+        const finalResult = results.at(-1);
         tests.push({
           phase,
           runner: 'playwright',
@@ -74,6 +87,7 @@ function extractPlaywright(raw, phase, repoRoot) {
           fullTitlePath: [...nextAncestors, spec.title].filter(Boolean).join(' > '),
           status: finalPlaywrightStatus(test),
           skipReason: typeof skip?.description === 'string' ? skip.description : null,
+          failureMessage: sanitizeFailureMessage(finalResult?.error?.message),
         });
       }
     }
@@ -167,7 +181,8 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
       assert.ok(expectedTest.allowedSkipReason, `Unexpected release test skip: ${id}`);
       assert.equal(actualTest.skipReason, expectedTest.allowedSkipReason, `Release skip reason mismatch: ${id}`);
     }
-    assert.equal(normalizedStatus, expectedTest.expectedStatus, `Release test status mismatch for ${id}`);
+    const failureDetail = actualTest.failureMessage ? ` failure=${actualTest.failureMessage}` : '';
+    assert.equal(normalizedStatus, expectedTest.expectedStatus, `Release test status mismatch for ${id}${failureDetail}`);
   }
 
   return { expected: expectedMap.size, observed: actualMap.size, skipped: actual.filter((entry) => ['pending', 'skipped'].includes(entry.status)).length };
@@ -237,6 +252,19 @@ function selfTest() {
   basenameEnvelope.result.suites[0].suites[0].specs[0].file = 'example.spec.ts';
   assert.deepEqual(verify({ ...parameters, envelope: basenameEnvelope }), { expected: 1, observed: 1, skipped: 0 });
 
+  const diagnosticEnvelope = clone(good);
+  const diagnosticResult = diagnosticEnvelope.result.suites[0].suites[0].specs[0].tests[0].results[0];
+  diagnosticResult.status = 'failed';
+  diagnosticResult.error = { message: `visible assertion https://private.invalid user@example.test ${'f'.repeat(64)}` };
+  assert.throws(
+    () => verify({ ...parameters, envelope: diagnosticEnvelope }),
+    (error) => error instanceof Error
+      && error.message.includes('failure=visible assertion [url] [email] [redacted]')
+      && !error.message.includes('private.invalid')
+      && !error.message.includes('user@example.test')
+      && !error.message.includes('f'.repeat(64)),
+  );
+
   const mutations = [];
   const duplicate = clone(good);
   duplicate.result.suites[0].suites.push(clone(duplicate.result.suites[0].suites[0]));
@@ -272,7 +300,7 @@ function selfTest() {
     result: { success: true, testResults: [{ name: path.join(repoRoot, 'backend/src/example.test.ts'), assertionResults: [{ ancestorTitles: ['AI'], title: 'passes', status: 'passed', meta: {} }] }] },
   };
   assert.deepEqual(verify({ manifest: vitestManifest, envelope: vitestEnvelope, expectedSha: 'a'.repeat(40), suite: 'ai-rag', phase: 'ai-rag', repoRoot }), { expected: 1, observed: 1, skipped: 0 });
-  console.log('SELF_TEST PASS cases=10');
+  console.log('SELF_TEST PASS cases=11');
 }
 
 function main() {
