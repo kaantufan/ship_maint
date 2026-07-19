@@ -66,7 +66,24 @@ async function openTopFacilitySelector(page: Page) {
     }
     await expect(selector).toHaveAttribute('aria-expanded', 'true');
     const listbox = page.getByRole('listbox');
-    await expect(listbox).toBeVisible();
+    try {
+        await expect(listbox).toBeVisible();
+    } catch (error) {
+        const selectorText = ((await selector.first().textContent().catch(() => null)) ?? '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120);
+        const diagnostic = {
+            pathname: new URL(page.url()).pathname,
+            selectorCount: await selector.count(),
+            ariaExpanded: await selector.first().getAttribute('aria-expanded').catch(() => null),
+            listboxCount: await listbox.count(),
+            optionCount: await page.getByRole('option').count(),
+            selectorText,
+        };
+        console.error('FACILITY_SELECTOR_DIAGNOSTIC', JSON.stringify(diagnostic));
+        throw error;
+    }
     return { selector, listbox };
 }
 

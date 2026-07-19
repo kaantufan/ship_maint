@@ -11,6 +11,7 @@ const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-accepta
 const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
 const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
 const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.ts');
+const selectedFacilityAssets = path.join(repoRoot, 'tests/e2e/08-selected-facility-assets.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -338,6 +339,17 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /kill -KILL/);
   assert.match(source, /verify-zero/);
   assert.match(source, /status --porcelain --untracked-files=all/);
+});
+
+test('focused facility selector failure diagnostics stay bounded and non-sensitive', async () => {
+  const source = await readFile(selectedFacilityAssets, 'utf8');
+  assert.match(source, /FACILITY_SELECTOR_DIAGNOSTIC/);
+  for (const field of ['pathname', 'selectorCount', 'ariaExpanded', 'listboxCount', 'optionCount', 'selectorText']) {
+    assert.match(source, new RegExp(field));
+  }
+  assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*localStorage/);
+  assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*cookies\(/);
+  assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*innerHTML/);
 });
 
 test('machine-readable verifier synthetic adversarial matrix passes', () => {
