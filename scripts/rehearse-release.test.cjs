@@ -352,6 +352,19 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   assert.doesNotMatch(source, /getRegistrations\(|\.unregister\(/);
   assert.doesNotMatch(source, /await\s+[A-Za-z][A-Za-z0-9]*\.promise/);
   assert.doesNotMatch(source, /FACILITY_(FLOW_MARKER|SELECTOR_DIAGNOSTIC)/);
+  const selectorHelper = source.slice(
+    source.indexOf('async function openTopFacilitySelector'),
+    source.indexOf('async function selectFacilityFromTopSelector'),
+  );
+  assert.match(selectorHelper, /expect\.poll/);
+  assert.match(selectorHelper, /aria-expanded.*false/s);
+  assert.match(selectorHelper, /ASSET_TERMINOLOGY\.map/);
+  assert.ok(
+    selectorHelper.indexOf('expect.poll') < selectorHelper.indexOf('selector.click()'),
+    'facility/principal readiness must be proven before the first selector click',
+  );
+  assert.equal((selectorHelper.match(/selector\.click\(\)/g) ?? []).length, 1);
+  assert.doesNotMatch(selectorHelper, /for \(let attempt|setTimeout/);
   const terminologyHelper = source.slice(
     source.indexOf('async function expectAssetTerminology'),
     source.indexOf('function deferred'),

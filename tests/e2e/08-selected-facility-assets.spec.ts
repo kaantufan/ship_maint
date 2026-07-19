@@ -66,16 +66,20 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
         const selector = page.locator('button[aria-haspopup="listbox"]');
         await expect(selector).toHaveCount(1);
         await expect(selector).toBeVisible();
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-            if (await selector.getAttribute('aria-expanded') === 'true') break;
-            await selector.click();
-            try {
-                await expect(selector).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
-            } catch {
-                // Facility hydration can replace the trigger once. Retry only the
-                // semantic open action; never bypass the real selector behavior.
-            }
-        }
+        const knownAssignedFacilityNames = ASSET_TERMINOLOGY.map(({ facilityName }) => facilityName);
+        await expect.poll(async () => {
+            const [expanded, text] = await Promise.all([
+                selector.getAttribute('aria-expanded'),
+                selector.textContent(),
+            ]);
+            return expanded === 'false'
+                && knownAssignedFacilityNames.some((facilityName) => text?.includes(facilityName));
+        }, {
+            message: 'The sole facility selector must finish principal/facility hydration before opening.',
+            timeout: DEFERRED_DEADLINE_MS,
+        }).toBe(true);
+
+        await selector.click();
         await expect(selector).toHaveAttribute('aria-expanded', 'true');
         const listbox = page.getByRole('listbox');
         await expect(listbox).toBeVisible();
