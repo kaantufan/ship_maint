@@ -2,17 +2,28 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+for forbidden in DATABASE_URL DIRECT_URL REDIS_URL AUDIT_DB_FINGERPRINT AUDIT_COMPANY_ID AUDIT_EMAIL_SUFFIX AUDIT_RUN_NONCE AUDIT_USER_PASSWORD AUDIT_RUN_ID JWT_SECRET DOCKER_HOST DOCKER_CONTEXT GUARDED_POSTGRES_CONTAINER GUARDED_REDIS_CONTAINER GUARDED_POSTGRES_PORT GUARDED_REDIS_PORT; do
+  if env | grep -q "^${forbidden}="; then
+    echo "Caller-supplied runtime target/configuration is forbidden: $forbidden" >&2
+    exit 1
+  fi
+done
 BACKEND_PID=""
 FRONTEND_PID=""
 SIDECAR_PID=""
 MANIFEST_PATH=""
+BOOTSTRAP_PATH=""
+POSTGRES_ID=""
+REDIS_ID=""
+POSTGRES_PORT=""
+REDIS_PORT=""
 FIXTURE_CREATED=0
-AUDIT_USER_PASSWORD="${AUDIT_USER_PASSWORD:-$(openssl rand -hex 24)}"
-AUDIT_RUN_ID="${AUDIT_RUN_ID:-$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)}"
+AUDIT_USER_PASSWORD="$(openssl rand -hex 24)"
+AUDIT_RUN_ID="$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)"
 AUDIT_COMPANY_ID="codex-audit-${AUDIT_RUN_ID}"
 AUDIT_EMAIL_SUFFIX="$AUDIT_RUN_ID"
 AUDIT_RUN_NONCE="$(openssl rand -hex 32)"
-JWT_SECRET="${JWT_SECRET:-$(openssl rand -hex 32)}"
+JWT_SECRET="$(openssl rand -hex 32)"
 export AUDIT_USER_PASSWORD AUDIT_COMPANY_ID AUDIT_EMAIL_SUFFIX AUDIT_RUN_NONCE JWT_SECRET
 
 random_loopback_port() {
@@ -44,7 +55,14 @@ is_process_descendant() {
 
 cleanup() {
   local exit_code=$?
+  local company_count="unknown"
+  local outbox_count="unknown"
   set +e
+  if [[ -n "$BOOTSTRAP_PATH" && -s "$BOOTSTRAP_PATH" && ( -z "$POSTGRES_ID" || -z "$REDIS_ID" ) ]]; then
+    IFS=$'\t' read -r POSTGRES_ID POSTGRES_PORT REDIS_ID REDIS_PORT < <(
+      node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));console.log([p.postgresId,p.postgresPort,p.redisId,p.redisPort].join("\t"))' "$BOOTSTRAP_PATH" 2>/dev/null
+    )
+  fi
   kill_tree "$SIDECAR_PID"
   kill_tree "$FRONTEND_PID"
   kill_tree "$BACKEND_PID"
@@ -52,9 +70,28 @@ cleanup() {
     (
       cd "$ROOT_DIR/backend"
       npm run -s test:fixture:cleanup
-    ) >/dev/null 2>&1
+    ) >/dev/null 2>&1 || exit_code=91
+    if [[ -n "$POSTGRES_ID" ]]; then
+      company_count="$(docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$POSTGRES_ID" psql -U "$POSTGRES_USER" -d "$POSTGRES_DATABASE" -Atc "SELECT count(*) FROM companies WHERE id='${AUDIT_COMPANY_ID}'" 2>/dev/null)"
+      outbox_count="$(docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$POSTGRES_ID" psql -U "$POSTGRES_USER" -d "$POSTGRES_DATABASE" -Atc "SELECT count(*) FROM notification_outbox WHERE \"companyId\"='${AUDIT_COMPANY_ID}'" 2>/dev/null)"
+      [[ "$company_count" == 0 && "$outbox_count" == 0 ]] || exit_code=91
+    fi
   fi
   [[ -n "$MANIFEST_PATH" ]] && rm -f "$MANIFEST_PATH"
+  [[ -n "$BOOTSTRAP_PATH" ]] && rm -f "$BOOTSTRAP_PATH"
+  [[ -n "$REDIS_ID" ]] && docker rm -f "$REDIS_ID" >/dev/null 2>&1
+  [[ -n "$POSTGRES_ID" ]] && docker rm -f "$POSTGRES_ID" >/dev/null 2>&1
+  for id in "$POSTGRES_ID" "$REDIS_ID"; do
+    [[ -z "$id" ]] || ! docker inspect "$id" >/dev/null 2>&1 || exit_code=91
+  done
+  for port in "$POSTGRES_PORT" "$REDIS_PORT"; do
+    [[ -z "$port" ]] || ! lsof -nP -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1 || exit_code=91
+  done
+  [[ -z "$MANIFEST_PATH" || ! -e "$MANIFEST_PATH" ]] || exit_code=91
+  [[ -z "$BOOTSTRAP_PATH" || ! -e "$BOOTSTRAP_PATH" ]] || exit_code=91
+  if [[ "$company_count" != unknown ]]; then
+    printf 'GUARDED_CLEANUP company=%s outbox=%s containers=0 owned_ports=0 temp_secrets=0\n' "$company_count" "$outbox_count"
+  fi
   exit "$exit_code"
 }
 trap cleanup EXIT
@@ -68,21 +105,21 @@ if [[ "${ALLOW_AUDIT_FIXTURE:-}" != "NERYTH_DISPOSABLE_AUDIT" ]]; then
   echo "Set ALLOW_AUDIT_FIXTURE=NERYTH_DISPOSABLE_AUDIT explicitly." >&2
   exit 1
 fi
-if [[ ! "${AUDIT_DB_FINGERPRINT:-}" =~ ^[a-f0-9]{64}$ ]]; then
-  echo "AUDIT_DB_FINGERPRINT must be the live disposable DB fingerprint." >&2
-  exit 1
-fi
-if [[ -z "${DATABASE_URL:-}" || -z "${DIRECT_URL:-}" ]]; then
-  echo "DATABASE_URL and DIRECT_URL are required." >&2
-  exit 1
-fi
+BOOTSTRAP_PATH="$(mktemp "${TMPDIR:-/tmp}/neryth-audit-bootstrap.XXXXXX")"
+chmod 600 "$BOOTSTRAP_PATH"
+node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" create "$BOOTSTRAP_PATH"
+IFS=$'\t' read -r POSTGRES_ID POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DATABASE REDIS_ID REDIS_PORT < <(
+  node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));console.log([p.postgresId,p.postgresPort,p.postgresUser,p.postgresPassword,p.postgresDatabase,p.redisId,p.redisPort].join("\t"))' "$BOOTSTRAP_PATH"
+)
+DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
+DIRECT_URL="$DATABASE_URL"
+REDIS_URL="redis://127.0.0.1:${REDIS_PORT}"
+export DATABASE_URL DIRECT_URL REDIS_URL
 
-node -e '
-const allowed = new Set(["localhost", "127.0.0.1", "::1"]);
-const database = new URL(process.env.DATABASE_URL);
-const direct = new URL(process.env.DIRECT_URL);
-if (!allowed.has(database.hostname) || !allowed.has(direct.hostname) || database.href !== direct.href) process.exit(1);
-' || { echo "Guarded acceptance requires one identical loopback disposable DATABASE_URL/DIRECT_URL." >&2; exit 1; }
+cd "$ROOT_DIR/backend"
+npx prisma migrate deploy
+AUDIT_DB_FINGERPRINT="$(npm run -s test:fixture:fingerprint | tail -1)"
+export AUDIT_DB_FINGERPRINT
 
 BACKEND_PORT="$(random_loopback_port)"
 FRONTEND_PORT="$(random_loopback_port)"
