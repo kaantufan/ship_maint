@@ -105,8 +105,16 @@ export async function attestGuardedAuditRuntime(page: Page): Promise<void> {
 export async function attestAuthenticatedAuditSession(
     page: Page,
     principal: AuthenticatedPrincipal,
+    accessToken: string,
 ): Promise<void> {
     const environment = requireGuardedAuditEnvironment();
+    if (
+        accessToken.length < 32
+        || accessToken.length > 4096
+        || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(accessToken)
+    ) {
+        throw new Error('Guarded audit acceptance requires a bounded login-response access token.');
+    }
     expect(principal).toEqual(expect.objectContaining({
         companyId: environment.companyId,
         email: environment.expectedAdminEmail,
@@ -118,7 +126,10 @@ export async function attestAuthenticatedAuditSession(
     // authenticated read proves the same session remains accepted and is
     // scoped to the nonce-owned fixture data before any test mutation.
     const response = await page.request.get(`${environment.backendApiUrl}/facilities`, {
-        headers: { 'cache-control': 'no-cache' },
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'cache-control': 'no-cache',
+        },
     });
     expect(response.status(), 'The contacted backend did not accept the guarded audit session.').toBe(200);
     const body = await response.json() as { data?: Array<{ name?: string }> };

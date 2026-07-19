@@ -10,6 +10,7 @@ const rehearsalSource = path.join(repoRoot, 'scripts/rehearse-release.sh');
 const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
 const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
 const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
+const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -307,6 +308,7 @@ test('attested preload answers only the exact local Turnstile contract without l
 
 test('guarded browser fixture keeps local Turnstile injection behind release manifest attestation', async () => {
   const source = await readFile(e2eFixtures, 'utf8');
+  const auditSource = await readFile(guardedAuditRuntime, 'utf8');
   assert.match(source, /E2E_GUARDED_TURNSTILE_TOKEN/);
   assert.match(source, /E2E_GUARDED_TURNSTILE_SITE_KEY/);
   assert.match(source, /AUDIT_LAUNCH_MANIFEST/);
@@ -315,6 +317,11 @@ test('guarded browser fixture keeps local Turnstile injection behind release man
   assert.match(source, /mode.*0o600/s);
   assert.match(source, /window as any.*turnstile/s);
   assert.doesNotMatch(source, /challenges\.cloudflare\.com/);
+  assert.match(source, /accessToken.*cachedSessions/s);
+  assert.match(source, /attestAuthenticatedAuditSession\(page, principal, accessToken\)/);
+  assert.match(auditSource, /Authorization: `Bearer \$\{accessToken\}`/);
+  assert.doesNotMatch(source, /setExtraHTTPHeaders/);
+  assert.doesNotMatch(auditSource, /setExtraHTTPHeaders/);
 });
 
 test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {

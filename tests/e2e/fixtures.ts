@@ -32,6 +32,12 @@ type CachedSession = {
     cookies: Awaited<ReturnType<BrowserContext['cookies']>>;
     persistedAuth: string | null;
     principal: AuthenticatedPrincipal;
+    accessToken: string;
+};
+
+type AuthenticatedSession = {
+    principal: AuthenticatedPrincipal;
+    accessToken: string;
 };
 
 // The hostile CP4 suite runs serially but creates a fresh browser context for
@@ -168,7 +174,14 @@ async function installGuardedReleaseTurnstile(page: Page): Promise<void> {
     }, { expectedSiteKey: guarded.siteKey, responseToken: guarded.token });
 }
 
-export async function login(page: Page, user: TestUser): Promise<AuthenticatedPrincipal> {
+function isBoundedJwt(token: unknown): token is string {
+    return typeof token === 'string'
+        && token.length >= 32
+        && token.length <= 4096
+        && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
+}
+
+export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
     if (!user.email || !user.password) {
         throw new Error(
             'E2E credentials are not configured. Set the required E2E_*_EMAIL and E2E_*_PASSWORD variables; no fallback account is permitted.',
@@ -184,7 +197,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedPr
         }
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
-        return cached.principal;
+        return { principal: cached.principal, accessToken: cached.accessToken };
     }
 
     await installGuardedReleaseTurnstile(page);
@@ -207,7 +220,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedPr
     await submit.click();
     const response = await loginResponse;
     const responseBody = await response.json() as {
-        data?: { user?: Partial<AuthenticatedPrincipal> };
+        data?: { user?: Partial<AuthenticatedPrincipal>; accessToken?: string };
     };
     expect(response.ok()).toBe(true);
     const principal = responseBody.data?.user;
@@ -215,13 +228,16 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedPr
         email: user.email,
         role: user.role,
     }));
+    const accessToken = responseBody.data?.accessToken;
+    expect(isBoundedJwt(accessToken)).toBe(true);
     cachedSessions.set(user.email, {
         cookies: await page.context().cookies(),
         persistedAuth: await page.evaluate(() => window.localStorage.getItem('auth-storage')),
         principal: principal as AuthenticatedPrincipal,
+        accessToken: accessToken as string,
     });
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
-    return principal as AuthenticatedPrincipal;
+    return { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
@@ -258,8 +274,8 @@ export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Pag
         // the contacted backend must prove DB ownership and provider disablement
         // before login can navigate or mutate anything.
         await attestGuardedAuditRuntime(page);
-        const principal = await login(page, TEST_USERS.admin);
-        await attestAuthenticatedAuditSession(page, principal);
+        const { principal, accessToken } = await login(page, TEST_USERS.admin);
+        await attestAuthenticatedAuditSession(page, principal, accessToken);
         await use(page);
     },
 });
