@@ -365,14 +365,89 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
 });
 
-test('focused invitation acceptance consumes each response body only once', async () => {
+test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
+  const probe = `
+const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');
+if (typeof guardedTenantAccessList !== 'function') {
+  throw new Error('guardedTenantAccessList export is missing');
+}
+const baseEnvironment = {
+  NODE_ENV: 'development',
+  ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT',
+  E2E_BASE_URL: 'http://127.0.0.1:4173',
+  AUDIT_COMPANY_ID: 'codex-audit-runtime-reader',
+  AUDIT_EMAIL_SUFFIX: 'runtime-reader',
+  AUDIT_RUN_NONCE: 'a'.repeat(64),
+  AUDIT_DB_FINGERPRINT: 'b'.repeat(64),
+  E2E_ADMIN_EMAIL: 'audit.admin.runtime-reader@neryth.test',
+  SENDGRID_INVITATION_SMTP_ENABLED: 'false',
+  SENDGRID_EVENT_WEBHOOK_ENABLED: 'false',
+  EMAIL_DELIVERY_WEBHOOK_ENABLED: 'false',
+  AUDIT_ATTESTATION_URL: 'http://127.0.0.1:4174/attest',
+  AUDIT_BACKEND_API_URL: 'http://127.0.0.1:4173/api',
+};
+const page = {
+  request: { get: async () => { throw new Error('request must not run'); } },
+};
+async function rejected(overrides) {
+  Object.assign(process.env, baseEnvironment, overrides);
+  try {
+    await guardedTenantAccessList(page);
+    return 'accepted';
+  } catch (error) {
+    return error instanceof Error ? error.message : 'non-error rejection';
+  }
+}
+(async () => {
+  const result = {
+    missingToken: await rejected({}),
+    remoteHost: await rejected({ AUDIT_BACKEND_API_URL: 'http://example.test/api' }),
+    wrongPath: await rejected({ AUDIT_BACKEND_API_URL: 'http://127.0.0.1:4173/api/tenant-access' }),
+  };
+  process.stdout.write(JSON.stringify(result));
+})().catch(() => { process.exitCode = 1; });
+`;
+  const runner = path.join(repoRoot, 'backend/node_modules/.bin/ts-node');
+  const result = spawnSync(runner, [
+    '--transpile-only',
+    '--compiler-options',
+    JSON.stringify({ module: 'commonjs', moduleResolution: 'node', esModuleInterop: true }),
+    '-e',
+    probe,
+  ], {
+    cwd: repoRoot,
+    env: { PATH: process.env.PATH, HOME: os.homedir() },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const observed = JSON.parse(result.stdout);
+  assert.match(observed.missingToken, /this page's attested login-response token/);
+  assert.match(observed.remoteHost, /refused an unowned or provider-enabled runtime/);
+  assert.match(observed.wrongPath, /refused an unowned or provider-enabled runtime/);
+});
+
+test('guarded tenant-access reader confines the bearer token to one exact request without leakage', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  assert.match(source, /const guardedPageAccessTokens = new WeakMap<Page, string>\(\)/);
+  assert.match(source, /guardedPageAccessTokens\.set\(page, accessToken\)/);
+  assert.match(source, /guardedPageAccessTokens\.delete\(page\)/);
+  assert.match(source, /page\.request\.get\(`\$\{environment\.backendApiUrl\}\/tenant-access`,\s*\{\s*headers:/s);
+  assert.match(source, /Authorization: `Bearer \$\{accessToken\}`/);
+  assert.doesNotMatch(source, /setExtraHTTPHeaders/);
+  assert.doesNotMatch(source, /console\.(?:log|info|warn|error|debug)\([^)]*accessToken/s);
+  assert.doesNotMatch(source, /return\s+accessToken/);
+});
+
+test('focused invitation acceptance leaves browser bodies untouched and reads durable state twice', async () => {
   const source = await readFile(personnelInvitationDelivery, 'utf8');
   assert.match(source, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
   assert.match(source, /navigator\.serviceWorker\.controller === null/);
-  assert.doesNotMatch(source, /expect\([^\n]*await\s+[A-Za-z][A-Za-z0-9]*Response\.text\(\)/);
-  assert.equal((source.match(/createResponse\.json\(\)/g) ?? []).length, 1);
-  assert.equal((source.match(/listResponse\.json\(\)/g) ?? []).length, 1);
-  assert.doesNotMatch(source, /createResponse\.text\(\)|listResponse\.text\(\)/);
+  assert.doesNotMatch(source, /createResponse\.(?:json|text|body)\(\)/);
+  assert.doesNotMatch(source, /listResponse\.(?:json|text|body)\(\)/);
+  assert.equal((source.match(/guardedTenantAccessList\(loggedInAdmin\)/g) ?? []).length, 2);
+  assert.equal((source.match(/guardedListResponse\.json\(\)/g) ?? []).length, 1);
+  assert.equal((source.match(/guardedReloadResponse\.json\(\)/g) ?? []).length, 1);
+  assert.match(source, /outboxId: durableOutboxId/);
 
   const scoped = spawnSync('rg', [
     '-l',

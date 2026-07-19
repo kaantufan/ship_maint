@@ -1,5 +1,5 @@
 import type { Request } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, guardedTenantAccessList, test } from './fixtures';
 
 interface InvitationSummary {
     outboxId: string;
@@ -13,7 +13,7 @@ interface TenantAccessUser {
 }
 
 interface TenantAccessEnvelope {
-    data?: TenantAccessUser | TenantAccessUser[];
+    data?: TenantAccessUser[];
 }
 
 function isTenantAccessCreate(request: Request): boolean {
@@ -53,16 +53,18 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         const createResponse = await createResponsePromise;
         expect(createResponse.status()).toBe(201);
 
-        const created = await createResponse.json() as TenantAccessEnvelope;
-        expect(Array.isArray(created.data)).toBe(false);
-        const createdUser = created.data as TenantAccessUser;
-        expect(createdUser.email).toBe(invitationEmail);
-        expect(createdUser.invitation).toMatchObject({
+        const guardedListResponse = await guardedTenantAccessList(loggedInAdmin);
+        expect(guardedListResponse.status()).toBe(200);
+        const guardedList = await guardedListResponse.json() as TenantAccessEnvelope;
+        expect(Array.isArray(guardedList.data)).toBe(true);
+        const createdMatches = (guardedList.data ?? []).filter((user) => user.email === invitationEmail);
+        expect(createdMatches).toHaveLength(1);
+        expect(createdMatches[0].invitation).toMatchObject({
             status: 'QUEUED',
             executionStatus: 'PENDING',
         });
-        expect(createdUser.invitation?.outboxId).toBeTruthy();
-        const durableOutboxId = createdUser.invitation!.outboxId;
+        expect(createdMatches[0].invitation?.outboxId).toBeTruthy();
+        const durableOutboxId = createdMatches[0].invitation!.outboxId;
 
         await expect(loggedInAdmin.getByText(
             'Invitation request queued. Current status: Queued. Inbox placement is not confirmed.',
@@ -74,9 +76,11 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         const listResponse = await listResponsePromise;
         expect(listResponse.ok()).toBe(true);
 
-        const listed = await listResponse.json() as TenantAccessEnvelope;
-        expect(Array.isArray(listed.data)).toBe(true);
-        const matchingUsers = (listed.data as TenantAccessUser[]).filter((user) => user.email === invitationEmail);
+        const guardedReloadResponse = await guardedTenantAccessList(loggedInAdmin);
+        expect(guardedReloadResponse.status()).toBe(200);
+        const guardedReload = await guardedReloadResponse.json() as TenantAccessEnvelope;
+        expect(Array.isArray(guardedReload.data)).toBe(true);
+        const matchingUsers = (guardedReload.data ?? []).filter((user) => user.email === invitationEmail);
         expect(matchingUsers).toHaveLength(1);
         expect(matchingUsers[0].invitation).toMatchObject({
             outboxId: durableOutboxId,

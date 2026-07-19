@@ -9,7 +9,7 @@ export type AuthenticatedPrincipal = {
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
-interface GuardedAuditEnvironment {
+export interface GuardedAuditEnvironment {
     runNonce: string;
     databaseFingerprint: string;
     companyId: string;
@@ -18,7 +18,7 @@ interface GuardedAuditEnvironment {
     backendApiUrl: string;
 }
 
-function requireGuardedAuditEnvironment(): GuardedAuditEnvironment {
+export function requireGuardedAuditEnvironment(): GuardedAuditEnvironment {
     const rawBaseUrl = process.env.E2E_BASE_URL ?? 'http://localhost:5173';
     let baseUrl: URL;
     try {

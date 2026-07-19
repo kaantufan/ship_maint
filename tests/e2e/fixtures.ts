@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { test as base, Page, expect, type BrowserContext } from '@playwright/test';
+import { test as base, Page, expect, type APIResponse, type BrowserContext } from '@playwright/test';
 import {
     attestAuthenticatedAuditSession,
     attestGuardedAuditRuntime,
+    requireGuardedAuditEnvironment,
     type AuthenticatedPrincipal,
 } from './guardedAuditRuntime';
 
@@ -49,6 +50,7 @@ type AuthenticatedSession = {
 // API responses.  A fresh test process always performs one real login per
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
+const guardedPageAccessTokens = new WeakMap<Page, string>();
 
 type GuardedReleaseTurnstile = {
     siteKey: string;
@@ -181,6 +183,27 @@ function isBoundedJwt(token: unknown): token is string {
         && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
 }
 
+/**
+ * Reads tenant-access state only after this exact Page has completed the
+ * guarded runtime, login-response and authenticated-session attestations.
+ * The bearer credential remains process-local and is attached to this single
+ * loopback request; it is never installed on the browser context.
+ */
+export async function guardedTenantAccessList(page: Page): Promise<APIResponse> {
+    const environment = requireGuardedAuditEnvironment();
+    const accessToken = guardedPageAccessTokens.get(page);
+    if (!isBoundedJwt(accessToken)) {
+        throw new Error('Guarded tenant-access read requires this page\'s attested login-response token.');
+    }
+
+    return page.request.get(`${environment.backendApiUrl}/tenant-access`, {
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'cache-control': 'no-cache',
+        },
+    });
+}
+
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
     if (!user.email || !user.password) {
         throw new Error(
@@ -276,7 +299,12 @@ export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Pag
         await attestGuardedAuditRuntime(page);
         const { principal, accessToken } = await login(page, TEST_USERS.admin);
         await attestAuthenticatedAuditSession(page, principal, accessToken);
-        await use(page);
+        guardedPageAccessTokens.set(page, accessToken);
+        try {
+            await use(page);
+        } finally {
+            guardedPageAccessTokens.delete(page);
+        }
     },
 });
 
