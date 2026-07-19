@@ -1,5 +1,5 @@
 import type { Page, Request, Route } from '@playwright/test';
-import { expect, markFacilityFlow, test } from './fixtures';
+import { expect, test } from './fixtures';
 
 const DEFAULT_FACILITY = 'Audit DEFAULT';
 const MARITIME_FACILITY = 'Audit MARITIME';
@@ -52,22 +52,13 @@ function facilityDetailUrlPattern(facilityId: string): RegExp {
 }
 
 async function withFacilityFlowStep<T>(
-    page: Page,
+    _page: Page,
     helper: string,
     requestedFacility: string | null,
     operation: () => Promise<T>,
 ): Promise<T> {
-    return test.step(helper, async () => {
-        markFacilityFlow(`${helper}-start`, page, requestedFacility);
-        try {
-            const result = await operation();
-            markFacilityFlow(`${helper}-success`, page, requestedFacility);
-            return result;
-        } catch (error) {
-            markFacilityFlow(`${helper}-failure`, page, requestedFacility);
-            throw error;
-        }
-    });
+    const requested = requestedFacility ? `: ${requestedFacility}` : '';
+    return test.step(`${helper}${requested}`, operation);
 }
 
 async function openTopFacilitySelector(page: Page, requestedFacility: string | null = null) {
@@ -87,24 +78,7 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
         }
         await expect(selector).toHaveAttribute('aria-expanded', 'true');
         const listbox = page.getByRole('listbox');
-        try {
-            await expect(listbox).toBeVisible();
-        } catch (error) {
-            const selectorText = ((await selector.first().textContent().catch(() => null)) ?? '')
-                .replace(/\s+/g, ' ')
-                .trim()
-                .slice(0, 120);
-            const diagnostic = {
-                pathname: new URL(page.url()).pathname,
-                selectorCount: await selector.count(),
-                ariaExpanded: await selector.first().getAttribute('aria-expanded').catch(() => null),
-                listboxCount: await listbox.count(),
-                optionCount: await page.getByRole('option').count(),
-                selectorText,
-            };
-            console.error('FACILITY_SELECTOR_DIAGNOSTIC', JSON.stringify(diagnostic));
-            throw error;
-        }
+        await expect(listbox).toBeVisible();
         return { selector, listbox };
     });
 }
@@ -174,9 +148,8 @@ function deferred() {
     return { promise, resolve };
 }
 
-async function awaitBounded<T>(page: Page, promise: Promise<T>, phase: string): Promise<T> {
+async function awaitBounded<T>(_page: Page, promise: Promise<T>, phase: string): Promise<T> {
     return test.step(`bounded wait: ${phase}`, async () => {
-        markFacilityFlow(`wait-${phase}-start`, page);
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
             const result = await Promise.race([
@@ -188,11 +161,7 @@ async function awaitBounded<T>(page: Page, promise: Promise<T>, phase: string): 
                     );
                 }),
             ]);
-            markFacilityFlow(`wait-${phase}-success`, page);
             return result;
-        } catch (error) {
-            markFacilityFlow(`wait-${phase}-failure`, page);
-            throw error;
         } finally {
             if (timeout) clearTimeout(timeout);
         }

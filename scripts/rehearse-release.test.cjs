@@ -13,6 +13,7 @@ const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
 const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.ts');
 const selectedFacilityAssets = path.join(repoRoot, 'tests/e2e/08-selected-facility-assets.spec.ts');
 const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
+const personnelInvitationDelivery = path.join(repoRoot, 'tests/e2e/09-personnel-invitation-delivery.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -342,30 +343,27 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /status --porcelain --untracked-files=all/);
 });
 
-test('focused facility selector failure diagnostics stay bounded and non-sensitive', async () => {
+test('focused facility flow stays bounded and service-worker routing is spec-scoped', async () => {
   const source = await readFile(selectedFacilityAssets, 'utf8');
-  const fixtureSource = await readFile(e2eFixtures, 'utf8');
-  assert.match(source, /FACILITY_SELECTOR_DIAGNOSTIC/);
-  assert.match(fixtureSource, /FACILITY_FLOW_MARKER/);
   assert.match(source, /test\.step/);
   assert.match(source, /DEFERRED_DEADLINE_MS = 5_000/);
   assert.match(source, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
   assert.match(source, /navigator\.serviceWorker\.controller === null/);
   assert.doesNotMatch(source, /getRegistrations\(|\.unregister\(/);
   assert.doesNotMatch(source, /await\s+[A-Za-z][A-Za-z0-9]*\.promise/);
-  for (const field of ['pathname', 'selectorCount', 'ariaExpanded', 'listboxCount', 'optionCount', 'selectorText']) {
-    assert.match(source, new RegExp(field));
-  }
-  assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*localStorage/);
-  assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*cookies\(/);
-  assert.doesNotMatch(source, /FACILITY_SELECTOR_DIAGNOSTIC[\s\S]*innerHTML/);
-  const verifierSource = await readFile(verifier, 'utf8');
-  assert.match(verifierSource, /extractFacilityFlowMarkers/);
-  assert.match(verifierSource, /FLOW_MARKER_PREFIX/);
+  assert.doesNotMatch(source, /FACILITY_(FLOW_MARKER|SELECTOR_DIAGNOSTIC)/);
   const configSource = await readFile(playwrightConfig, 'utf8');
   assert.match(configSource, /timeout:\s*30_000/);
   assert.doesNotMatch(configSource, /serviceWorkers:\s*['"]block['"]/);
   assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
+});
+
+test('focused invitation acceptance consumes each response body only once', async () => {
+  const source = await readFile(personnelInvitationDelivery, 'utf8');
+  assert.doesNotMatch(source, /expect\([^\n]*await\s+[A-Za-z][A-Za-z0-9]*Response\.text\(\)/);
+  assert.equal((source.match(/createResponse\.json\(\)/g) ?? []).length, 1);
+  assert.equal((source.match(/listResponse\.json\(\)/g) ?? []).length, 1);
+  assert.doesNotMatch(source, /createResponse\.text\(\)|listResponse\.text\(\)/);
 });
 
 test('machine-readable verifier synthetic adversarial matrix passes', () => {
