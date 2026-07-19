@@ -7,6 +7,7 @@ import {
     initializeRedisConnection,
     QUEUE_NAMES,
     isRedisAvailable,
+    type QueueName,
 } from '../queues';
 import { createDocumentWorker } from './documentWorker';
 import { createPredictionWorker } from './predictionWorker';
@@ -16,6 +17,30 @@ import logger from '../config/logger';
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
 export const WORKER_READY_FILE = '/tmp/neryth-worker-ready';
+
+interface ActiveWorkerDefinition {
+    queueName: QueueName;
+    createWorker: () => Worker<any>;
+}
+
+const ACTIVE_WORKER_DEFINITIONS: readonly ActiveWorkerDefinition[] = [
+    {
+        queueName: QUEUE_NAMES.DOCUMENT_PROCESSING,
+        createWorker: createDocumentWorker,
+    },
+    {
+        queueName: QUEUE_NAMES.PREDICTION_CALCULATION,
+        createWorker: createPredictionWorker,
+    },
+    {
+        queueName: QUEUE_NAMES.PDF_GENERATION,
+        createWorker: createPDFWorker,
+    },
+];
+
+export const ACTIVE_WORKER_QUEUE_NAMES: readonly QueueName[] = Object.freeze(
+    ACTIVE_WORKER_DEFINITIONS.map(({ queueName }) => queueName),
+);
 
 export function clearWorkerReadiness(
     unlinkFile: (path: string) => void = (path) => fs.unlinkSync(path)
@@ -39,15 +64,9 @@ export async function initializeWorkers(): Promise<void> {
     logger.info('Initializing BullMQ workers...');
 
     try {
-        // Create and register workers
-        const documentWorker = createDocumentWorker();
-        workers.set(QUEUE_NAMES.DOCUMENT_PROCESSING, documentWorker);
-
-        const predictionWorker = createPredictionWorker();
-        workers.set(QUEUE_NAMES.PREDICTION_CALCULATION, predictionWorker);
-
-        const pdfWorker = createPDFWorker();
-        workers.set(QUEUE_NAMES.PDF_GENERATION, pdfWorker);
+        for (const { queueName, createWorker } of ACTIVE_WORKER_DEFINITIONS) {
+            workers.set(queueName, createWorker());
+        }
 
         // Start all workers
         for (const [name, worker] of workers.entries()) {

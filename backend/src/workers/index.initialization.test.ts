@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { QUEUE_NAMES } from '../queues';
 
 const mocks = vi.hoisted(() => ({
     redisAvailable: vi.fn(),
@@ -31,7 +30,7 @@ vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentW
 vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
 vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
 
-import { gracefulShutdown, initializeWorkers } from './index';
+import { ACTIVE_WORKER_QUEUE_NAMES, gracefulShutdown, initializeWorkers } from './index';
 
 describe('worker registry initialization', () => {
     beforeEach(() => {
@@ -52,6 +51,7 @@ describe('worker registry initialization', () => {
     });
 
     it('starts and stops every active worker exactly once when Redis is available', async () => {
+        const actualQueues = await vi.importActual<typeof import('../queues')>('../queues');
         const documentWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
         const predictionWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
         const pdfWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
@@ -62,10 +62,10 @@ describe('worker registry initialization', () => {
 
         await initializeWorkers();
 
-        expect(Object.values(QUEUE_NAMES)).toEqual([
-            'document-processing',
-            'prediction-calculation',
-            'pdf-generation',
+        expect(ACTIVE_WORKER_QUEUE_NAMES).toEqual([
+            actualQueues.QUEUE_NAMES.DOCUMENT_PROCESSING,
+            actualQueues.QUEUE_NAMES.PREDICTION_CALCULATION,
+            actualQueues.QUEUE_NAMES.PDF_GENERATION,
         ]);
         expect(mocks.createDocumentWorker).toHaveBeenCalledTimes(1);
         expect(mocks.createPredictionWorker).toHaveBeenCalledTimes(1);
