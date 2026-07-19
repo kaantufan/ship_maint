@@ -4,6 +4,7 @@ import { expect, markFacilityFlow, test } from './fixtures';
 const DEFAULT_FACILITY = 'Audit DEFAULT';
 const MARITIME_FACILITY = 'Audit MARITIME';
 const MANUFACTURING_FACILITY = 'Audit MANUFACTURING';
+const DEFERRED_DEADLINE_MS = 5_000;
 
 const ASSET_TERMINOLOGY = [
     {
@@ -173,6 +174,31 @@ function deferred() {
     return { promise, resolve };
 }
 
+async function awaitBounded<T>(page: Page, promise: Promise<T>, phase: string): Promise<T> {
+    return test.step(`bounded wait: ${phase}`, async () => {
+        markFacilityFlow(`wait-${phase}-start`, page);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const result = await Promise.race([
+                promise,
+                new Promise<never>((_, reject) => {
+                    timeout = setTimeout(
+                        () => reject(new Error(`Focused facility flow did not reach ${phase} within its bounded deadline.`)),
+                        DEFERRED_DEADLINE_MS,
+                    );
+                }),
+            ]);
+            markFacilityFlow(`wait-${phase}-success`, page);
+            return result;
+        } catch (error) {
+            markFacilityFlow(`wait-${phase}-failure`, page);
+            throw error;
+        } finally {
+            if (timeout) clearTimeout(timeout);
+        }
+    });
+}
+
 test.describe('Selected-facility Assets acceptance (A -> B)', () => {
     test('uses selected-facility terminology without duplicating the portfolio selector or facility cards', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         await loggedInAdmin.goto('/assets');
@@ -265,7 +291,7 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         let bAttemptCount = 0;
         const holdLateA = async (route: Route): Promise<void> => {
             lateAStarted.resolve();
-            await releaseLateA.promise;
+            await awaitBounded(loggedInAdmin, releaseLateA.promise, 'release-late-a');
             await route.continue();
         };
         const failFirstB = async (route: Route): Promise<void> => {
@@ -294,8 +320,10 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
             // A reload deterministically starts a new A detail request without
             // inventing API data or relying on React Query's stale-time. Hold
             // that real response while switching the portfolio selector to B.
-            await loggedInAdmin.reload();
-            await lateAStarted.promise;
+            const reloadPromise = loggedInAdmin.reload();
+            void reloadPromise.catch(() => undefined);
+            await awaitBounded(loggedInAdmin, lateAStarted.promise, 'late-a-started');
+            await expect(loggedInAdmin.locator('button[aria-haspopup="listbox"]')).toBeVisible();
             expect(await loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true }).count()).toBe(0);
             expect(await loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true }).count()).toBe(0);
 
@@ -303,12 +331,12 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
                 response.ok() && isFacilityDetailRequest(response.request(), maritimeFacilityId!)
             ));
             await selectFacilityFromTopSelector(loggedInAdmin, MARITIME_FACILITY);
-            await firstBFailed.promise;
+            await awaitBounded(loggedInAdmin, firstBFailed.promise, 'first-b-failed');
             await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true })).toHaveCount(0);
             await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true })).toHaveCount(0);
             await expect(loggedInAdmin.getByText(`${MARITIME_FACILITY} Core System`, { exact: true })).toHaveCount(0);
 
-            await bRetryStarted.promise;
+            await awaitBounded(loggedInAdmin, bRetryStarted.promise, 'b-retry-started');
             await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Core System`, { exact: true })).toHaveCount(0);
             await expect(loggedInAdmin.getByText(`${DEFAULT_FACILITY} Audit Asset`, { exact: true })).toHaveCount(0);
             expect((await recoveredBResponse).ok()).toBe(true);
@@ -318,7 +346,8 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
                 isFacilityDetailRequest(response.request(), defaultFacilityId)
             ));
             releaseLateA.resolve();
-            expect((await lateAResponse).ok()).toBe(true);
+            expect((await awaitBounded(loggedInAdmin, lateAResponse, 'late-a-response')).ok()).toBe(true);
+            await awaitBounded(loggedInAdmin, reloadPromise, 'reload-complete');
             await expectOnlyFacilityAssets(loggedInAdmin, MARITIME_FACILITY, DEFAULT_FACILITY);
             expect(bAttemptCount).toBe(2);
         } finally {

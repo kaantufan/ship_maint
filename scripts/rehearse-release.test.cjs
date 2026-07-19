@@ -12,6 +12,7 @@ const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-list
 const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
 const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.ts');
 const selectedFacilityAssets = path.join(repoRoot, 'tests/e2e/08-selected-facility-assets.spec.ts');
+const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -347,6 +348,8 @@ test('focused facility selector failure diagnostics stay bounded and non-sensiti
   assert.match(source, /FACILITY_SELECTOR_DIAGNOSTIC/);
   assert.match(fixtureSource, /FACILITY_FLOW_MARKER/);
   assert.match(source, /test\.step/);
+  assert.match(source, /DEFERRED_DEADLINE_MS = 5_000/);
+  assert.doesNotMatch(source, /await\s+[A-Za-z][A-Za-z0-9]*\.promise/);
   for (const field of ['pathname', 'selectorCount', 'ariaExpanded', 'listboxCount', 'optionCount', 'selectorText']) {
     assert.match(source, new RegExp(field));
   }
@@ -356,6 +359,9 @@ test('focused facility selector failure diagnostics stay bounded and non-sensiti
   const verifierSource = await readFile(verifier, 'utf8');
   assert.match(verifierSource, /extractFacilityFlowMarkers/);
   assert.match(verifierSource, /FLOW_MARKER_PREFIX/);
+  const configSource = await readFile(playwrightConfig, 'utf8');
+  assert.match(configSource, /timeout:\s*30_000/);
+  assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
 });
 
 test('machine-readable verifier synthetic adversarial matrix passes', () => {
