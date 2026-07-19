@@ -55,6 +55,8 @@ function finalPlaywrightStatus(test) {
 
 function extractPlaywright(raw, phase, repoRoot) {
   const tests = [];
+  const reporterRoot = typeof raw.config?.rootDir === 'string' ? raw.config.rootDir : repoRoot;
+  const normalizePlaywrightFile = (file) => normalizeFile(repoRoot, path.isAbsolute(file) ? file : path.resolve(reporterRoot, file));
   const walk = (suite, ancestors = [], inheritedFile = '') => {
     const file = suite.file || inheritedFile;
     const title = typeof suite.title === 'string' ? suite.title : '';
@@ -68,7 +70,7 @@ function extractPlaywright(raw, phase, repoRoot) {
           phase,
           runner: 'playwright',
           project: test.projectName || 'unknown',
-          repoRelativeFile: normalizeFile(repoRoot, spec.file || file),
+          repoRelativeFile: normalizePlaywrightFile(spec.file || file),
           fullTitlePath: [...nextAncestors, spec.title].filter(Boolean).join(' > '),
           status: finalPlaywrightStatus(test),
           skipReason: typeof skip?.description === 'string' ? skip.description : null,
@@ -228,6 +230,13 @@ function selfTest() {
   const parameters = { manifest, envelope: good, expectedSha: 'a'.repeat(40), suite: 'focused', phase: 'focused', repoRoot };
   assert.deepEqual(verify(parameters), { expected: 1, observed: 1, skipped: 0 });
 
+  const basenameEnvelope = clone(good);
+  basenameEnvelope.result.config = { rootDir: path.join(repoRoot, 'tests/e2e') };
+  basenameEnvelope.result.suites[0].file = 'example.spec.ts';
+  basenameEnvelope.result.suites[0].suites[0].file = 'example.spec.ts';
+  basenameEnvelope.result.suites[0].suites[0].specs[0].file = 'example.spec.ts';
+  assert.deepEqual(verify({ ...parameters, envelope: basenameEnvelope }), { expected: 1, observed: 1, skipped: 0 });
+
   const mutations = [];
   const duplicate = clone(good);
   duplicate.result.suites[0].suites.push(clone(duplicate.result.suites[0].suites[0]));
@@ -263,7 +272,7 @@ function selfTest() {
     result: { success: true, testResults: [{ name: path.join(repoRoot, 'backend/src/example.test.ts'), assertionResults: [{ ancestorTitles: ['AI'], title: 'passes', status: 'passed', meta: {} }] }] },
   };
   assert.deepEqual(verify({ manifest: vitestManifest, envelope: vitestEnvelope, expectedSha: 'a'.repeat(40), suite: 'ai-rag', phase: 'ai-rag', repoRoot }), { expected: 1, observed: 1, skipped: 0 });
-  console.log('SELF_TEST PASS cases=9');
+  console.log('SELF_TEST PASS cases=10');
 }
 
 function main() {
