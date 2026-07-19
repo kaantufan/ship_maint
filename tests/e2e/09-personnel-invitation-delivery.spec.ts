@@ -48,7 +48,7 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         const createResponsePromise = loggedInAdmin.waitForResponse((response) => isTenantAccessCreate(response.request()));
         await loggedInAdmin.getByRole('button', { name: 'Create user', exact: true }).last().click();
         const createResponse = await createResponsePromise;
-        expect(createResponse.status(), await createResponse.text()).toBe(201);
+        expect(createResponse.status()).toBe(201);
 
         const created = await createResponse.json() as TenantAccessEnvelope;
         expect(Array.isArray(created.data)).toBe(false);
@@ -69,7 +69,7 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         const listResponsePromise = loggedInAdmin.waitForResponse((response) => isTenantAccessList(response.request()));
         await loggedInAdmin.reload();
         const listResponse = await listResponsePromise;
-        expect(listResponse.ok(), await listResponse.text()).toBe(true);
+        expect(listResponse.ok()).toBe(true);
 
         const listed = await listResponse.json() as TenantAccessEnvelope;
         expect(Array.isArray(listed.data)).toBe(true);
