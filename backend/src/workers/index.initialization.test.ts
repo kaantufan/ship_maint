@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QUEUE_NAMES } from '../queues';
 
 const mocks = vi.hoisted(() => ({
     redisAvailable: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentW
 vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
 vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
 
-import { initializeWorkers } from './index';
+import { gracefulShutdown, initializeWorkers } from './index';
 
 describe('worker registry initialization', () => {
     beforeEach(() => {
@@ -48,5 +49,35 @@ describe('worker registry initialization', () => {
         expect(mocks.createPredictionWorker).not.toHaveBeenCalled();
         expect(mocks.createPDFWorker).not.toHaveBeenCalled();
         expect(mocks.logger.info).not.toHaveBeenCalled();
+    });
+
+    it('starts and stops every active worker exactly once when Redis is available', async () => {
+        const documentWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        const predictionWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        const pdfWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        mocks.redisAvailable.mockReturnValue(true);
+        mocks.createDocumentWorker.mockReturnValue(documentWorker);
+        mocks.createPredictionWorker.mockReturnValue(predictionWorker);
+        mocks.createPDFWorker.mockReturnValue(pdfWorker);
+
+        await initializeWorkers();
+
+        expect(Object.values(QUEUE_NAMES)).toEqual([
+            'document-processing',
+            'prediction-calculation',
+            'pdf-generation',
+        ]);
+        expect(mocks.createDocumentWorker).toHaveBeenCalledTimes(1);
+        expect(mocks.createPredictionWorker).toHaveBeenCalledTimes(1);
+        expect(mocks.createPDFWorker).toHaveBeenCalledTimes(1);
+        expect(documentWorker.run).toHaveBeenCalledTimes(1);
+        expect(predictionWorker.run).toHaveBeenCalledTimes(1);
+        expect(pdfWorker.run).toHaveBeenCalledTimes(1);
+
+        await gracefulShutdown(100);
+
+        expect(documentWorker.close).toHaveBeenCalledTimes(1);
+        expect(predictionWorker.close).toHaveBeenCalledTimes(1);
+        expect(pdfWorker.close).toHaveBeenCalledTimes(1);
     });
 });

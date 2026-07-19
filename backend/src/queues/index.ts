@@ -1,7 +1,6 @@
 import { Queue, QueueOptions, Job } from 'bullmq';
 import Redis from 'ioredis';
 import logger from '../config/logger';
-import { safeEmailDomain, safeEmailErrorMetadata } from '../utils/emailSafety';
 
 // Redis connection configuration
 const redisConfig = {
@@ -124,32 +123,6 @@ export interface PredictionJobData {
     triggeredBy?: string; // User ID or 'system'
 }
 
-export interface EmailJobData {
-    to: string;
-    templateName: string;
-    templateData: Record<string, any>;
-    subject?: string;
-    priority?: 'high' | 'normal' | 'low';
-    attachments?: Array<{
-        filename: string;
-        content: Buffer | string;
-        contentType?: string;
-    }>;
-    metadata?: {
-        companyId?: string;
-        facilityId?: string;
-        userId?: string;
-        notificationId?: string;
-    };
-}
-
-interface EmailQueueSubmissionResult {
-    state?: 'accepted' | 'partially_accepted';
-    acceptedRecipientCount?: number;
-    rejectedRecipientCount?: number;
-    messageId?: string;
-}
-
 export interface PDFJobData {
     reportType: 'work-order' | 'maintenance' | 'inventory' | 'custom';
     companyId: string;
@@ -173,7 +146,7 @@ export interface PDFJobData {
 }
 
 // Union type for all job data types
-export type JobData = DocumentJobData | PredictionJobData | EmailJobData | PDFJobData;
+export type JobData = DocumentJobData | PredictionJobData | PDFJobData;
 
 // ============================================
 // Queue Instances (lazily initialized)
@@ -344,13 +317,6 @@ export async function schedulePrediction(
     });
 }
 
-export async function scheduleEmail(
-    _data: EmailJobData,
-    _options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<EmailJobData> | null> {
-    throw new Error('LEGACY_EMAIL_QUEUE_RETIRED');
-}
-
 export async function schedulePDFGeneration(
     data: PDFJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
@@ -449,41 +415,6 @@ export async function closeQueues(): Promise<void> {
         _redisConnection.disconnect();
     }
     logger.info('BullMQ queues closed');
-}
-
-// ============================================
-// Event Listeners for Monitoring (set up after queues are created)
-// ============================================
-
-export function logEmailQueueCompleted(
-    job: Pick<Job<EmailJobData>, 'id' | 'data'>,
-    result?: EmailQueueSubmissionResult,
-): void {
-    logger.info('Email submission job completed', {
-        jobId: job.id,
-        templateName: job.data.templateName,
-        notificationId: job.data.metadata?.notificationId,
-        companyId: job.data.metadata?.companyId,
-        recipientDomain: safeEmailDomain(job.data.to),
-        state: result?.state,
-        acceptedRecipientCount: result?.acceptedRecipientCount,
-        rejectedRecipientCount: result?.rejectedRecipientCount,
-    });
-}
-
-export function logEmailQueueFailed(
-    job: Pick<Job<EmailJobData>, 'id' | 'data' | 'attemptsMade'> | undefined,
-    error: unknown,
-): void {
-    logger.error('Email submission job failed', {
-        jobId: job?.id,
-        templateName: job?.data.templateName,
-        notificationId: job?.data.metadata?.notificationId,
-        companyId: job?.data.metadata?.companyId,
-        recipientDomain: job ? safeEmailDomain(job.data.to) : undefined,
-        attemptsMade: job?.attemptsMade,
-        ...safeEmailErrorMetadata(error),
-    });
 }
 
 function setupQueueEvents(): void {
