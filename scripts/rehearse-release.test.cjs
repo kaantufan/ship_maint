@@ -151,6 +151,7 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /NODE_ENV=production/);
   assert.match(source, /env -i/);
   assert.match(source, /backend\/dist\/index\.js/);
+  assert.match(source, /EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth\.test>"/);
   assert.doesNotMatch(source, /ts-node\/register|npm run dev -- --host/);
   assert.match(source, /TERM_GRACE_SECONDS/);
   assert.match(source, /kill -KILL/);
