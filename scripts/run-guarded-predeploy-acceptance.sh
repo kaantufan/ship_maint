@@ -56,6 +56,8 @@ JWT_SECRET="$(openssl rand -hex 32)"
 ADMIN_JWT_SECRET="$(openssl rand -hex 32)"
 ADMIN_SESSION_HMAC_SECRET="$(openssl rand -hex 32)"
 TURNSTILE_SECRET_KEY="$(openssl rand -hex 32)"
+TURNSTILE_USER_TOKEN="$(openssl rand -hex 32)"
+TURNSTILE_SITE_KEY="local-$(openssl rand -hex 16)"
 PRELOAD_RUN_SENTINEL="$(openssl rand -hex 32)"
 
 random_loopback_port() {
@@ -186,7 +188,8 @@ done
 echo "Release rehearsal: build (one invocation)"
 (
   cd "$ROOT_DIR"
-  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" npm run build
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+    VITE_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" npm run build
 )
 
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
@@ -238,9 +241,10 @@ env -i \
   PATH="$PATH" HOME="${HOME:-}" CONTROL_PATH="$PRELOAD_CONTROL_PATH" \
   EXPECTED_SHA="$EXPECTED_SHA" RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
   BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
+  TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
   node -e '
 const fs=require("node:fs");
-const control={schemaVersion:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT)};
+const control={schemaVersion:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN};
 fs.writeFileSync(process.env.CONTROL_PATH,`${JSON.stringify(control)}\n`,{flag:"wx",mode:0o600});
 '
 chmod 600 "$PRELOAD_CONTROL_PATH"
@@ -251,11 +255,12 @@ chmod 600 "$PRELOAD_CONTROL_PATH"
     NODE_ENV=production PORT="$BACKEND_PORT" \
     ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
     NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" NERYTH_RELEASE_RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
+    NERYTH_RELEASE_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
     NERYTH_RELEASE_CONTROL_FILE="$PRELOAD_CONTROL_PATH" \
     DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
     REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
     JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
-    TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=admin-login \
+    TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=user-login \
     APP_URL="http://127.0.0.1:${BACKEND_PORT}" ALLOWED_ORIGINS="http://127.0.0.1:${BACKEND_PORT}" \
     APP_DOMAIN=127.0.0.1 RUN_BULLMQ_WORKERS=false \
     EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth.test>" \
@@ -279,11 +284,12 @@ BACKEND_PID_MARKER="$(pid_marker "$BACKEND_PID")"
 
 env -i \
   PATH="$PATH" HOME="${HOME:-}" MANIFEST_PATH="$MANIFEST_PATH" \
+  EXPECTED_SHA="$EXPECTED_SHA" \
   BACKEND_PID="$BACKEND_PID" BACKEND_PORT="$BACKEND_PORT" \
   AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID" AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT" \
   node -e '
 const fs=require("node:fs");
-const manifest={version:1,backendHost:"127.0.0.1",backendPort:Number(process.env.BACKEND_PORT),frontendHost:"127.0.0.1",frontendPort:Number(process.env.BACKEND_PORT),backendPid:Number(process.env.BACKEND_PID),companyId:process.env.AUDIT_COMPANY_ID,emailSuffix:process.env.AUDIT_EMAIL_SUFFIX,runNonce:process.env.AUDIT_RUN_NONCE,databaseFingerprint:process.env.AUDIT_DB_FINGERPRINT,providerFlags:{SENDGRID_INVITATION_SMTP_ENABLED:"false",SENDGRID_EVENT_WEBHOOK_ENABLED:"false",EMAIL_DELIVERY_WEBHOOK_ENABLED:"false"},createdAt:Date.now()};
+const manifest={version:1,expectedSha:process.env.EXPECTED_SHA,backendHost:"127.0.0.1",backendPort:Number(process.env.BACKEND_PORT),frontendHost:"127.0.0.1",frontendPort:Number(process.env.BACKEND_PORT),backendPid:Number(process.env.BACKEND_PID),companyId:process.env.AUDIT_COMPANY_ID,emailSuffix:process.env.AUDIT_EMAIL_SUFFIX,runNonce:process.env.AUDIT_RUN_NONCE,databaseFingerprint:process.env.AUDIT_DB_FINGERPRINT,providerFlags:{SENDGRID_INVITATION_SMTP_ENABLED:"false",SENDGRID_EVENT_WEBHOOK_ENABLED:"false",EMAIL_DELIVERY_WEBHOOK_ENABLED:"false"},createdAt:Date.now()};
 fs.writeFileSync(process.env.MANIFEST_PATH,JSON.stringify(manifest),{mode:0o600});
 '
 chmod 600 "$MANIFEST_PATH"
@@ -318,6 +324,9 @@ run_playwright_phase() {
     env -i \
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
       NODE_ENV=development ALLOW_AUDIT_FIXTURE=NERYTH_DISPOSABLE_AUDIT \
+      ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
+      NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" AUDIT_LAUNCH_MANIFEST="$MANIFEST_PATH" \
+      E2E_GUARDED_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" E2E_GUARDED_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" \
       AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT" AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID" AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" \
       AUDIT_ATTESTATION_URL="http://127.0.0.1:${SIDECAR_PORT}/attest" AUDIT_BACKEND_API_URL="http://127.0.0.1:${BACKEND_PORT}/api" \
       E2E_BASE_URL="http://127.0.0.1:${BACKEND_PORT}" \

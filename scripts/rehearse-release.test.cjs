@@ -9,6 +9,7 @@ const repoRoot = path.resolve(__dirname, '..');
 const rehearsalSource = path.join(repoRoot, 'scripts/rehearse-release.sh');
 const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
 const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
+const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -77,8 +78,8 @@ function runHarness(harness, args, extraEnv = {}) {
   });
 }
 
-function runPreload(environment) {
-  return spawnSync(process.execPath, ['-r', loopbackPreload, '-e', 'process.stdout.write("loaded\\n")'], {
+function runPreload(environment, source = 'process.stdout.write("loaded\\n")') {
+  return spawnSync(process.execPath, ['-r', loopbackPreload, '-e', source], {
     cwd: repoRoot,
     env: { PATH: process.env.PATH, HOME: os.homedir(), ...environment },
     encoding: 'utf8',
@@ -90,12 +91,18 @@ async function createReleasePreloadControl(overrides = {}) {
   await chmod(runDir, overrides.parentMode ?? 0o700);
   const controlPath = path.join(runDir, 'loopback-preload-control.json');
   const sentinel = 'c'.repeat(64);
+  const turnstileSecret = '1'.repeat(64);
+  const turnstileToken = '2'.repeat(64);
   await writeFile(controlPath, `${JSON.stringify({
     schemaVersion: 1,
     expectedSha: HEAD_SHA,
     runSentinel: sentinel,
     backendPort: 41234,
     repoRoot,
+    turnstileAction: 'user-login',
+    turnstileHostname: '127.0.0.1',
+    turnstileSecret,
+    turnstileToken,
   })}\n`, { mode: overrides.fileMode ?? 0o600 });
   await chmod(controlPath, overrides.fileMode ?? 0o600);
   return {
@@ -108,6 +115,11 @@ async function createReleasePreloadControl(overrides = {}) {
       NERYTH_RELEASE_RUN_SENTINEL: sentinel,
       NERYTH_RELEASE_CONTROL_FILE: controlPath,
       GUARDED_BACKEND_PORT: '41234',
+      TURNSTILE_SECRET_KEY: turnstileSecret,
+      TURNSTILE_EXPECTED_HOSTNAME: '127.0.0.1',
+      TURNSTILE_EXPECTED_ACTION: 'user-login',
+      NERYTH_RELEASE_TURNSTILE_TOKEN: turnstileToken,
+      E2E_GUARDED_TURNSTILE_TOKEN: turnstileToken,
     },
   };
 }
@@ -227,6 +239,21 @@ test('loopback preload requires and consumes one owner-only release attestation'
       value.environment.NERYTH_RELEASE_RUN_SENTINEL = 'e'.repeat(64);
       return value;
     },
+    async () => {
+      const value = await createReleasePreloadControl();
+      delete value.environment.NERYTH_RELEASE_TURNSTILE_TOKEN;
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.TURNSTILE_SECRET_KEY = '3'.repeat(64);
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+      return value;
+    },
     () => createReleasePreloadControl({ fileMode: 0o644 }),
     () => createReleasePreloadControl({ parentMode: 0o755 }),
     async () => {
@@ -242,6 +269,52 @@ test('loopback preload requires and consumes one owner-only release attestation'
     t.after(() => rm(value.runDir, { recursive: true, force: true }));
     assert.notEqual(runPreload(value.environment).status, 0);
   }
+});
+
+test('attested preload answers only the exact local Turnstile contract without leaking credentials', async (t) => {
+  const value = await createReleasePreloadControl();
+  t.after(() => rm(value.runDir, { recursive: true, force: true }));
+  const probe = `
+(async () => {
+  const endpoint = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+  const verify = async (method, secret, response) => {
+    const body = new URLSearchParams({ secret, response, remoteip: '127.0.0.1' });
+    const result = await fetch(endpoint, { method, body, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+    return { status: result.status, body: await result.json() };
+  };
+  const output = {
+    accepted: await verify('POST', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    wrongToken: await verify('POST', process.env.TURNSTILE_SECRET_KEY, '9'.repeat(64)),
+    wrongSecret: await verify('POST', '8'.repeat(64), process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    wrongMethod: await verify('GET', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    delegated: await (await fetch('data:text/plain,delegated')).text(),
+  };
+  process.stdout.write(JSON.stringify(output));
+})().catch((error) => { console.error(error.message); process.exitCode = 1; });
+`;
+  const result = runPreload(value.environment, probe);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, new RegExp(value.environment.TURNSTILE_SECRET_KEY));
+  assert.doesNotMatch(result.stdout, new RegExp(value.environment.E2E_GUARDED_TURNSTILE_TOKEN));
+  assert.deepEqual(JSON.parse(result.stdout), {
+    accepted: { status: 200, body: { success: true, hostname: '127.0.0.1', action: 'user-login' } },
+    wrongToken: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
+    wrongSecret: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
+    wrongMethod: { status: 405, body: { success: false, 'error-codes': ['invalid-request-method'] } },
+    delegated: 'delegated',
+  });
+});
+
+test('guarded browser fixture keeps local Turnstile injection behind release manifest attestation', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  assert.match(source, /E2E_GUARDED_TURNSTILE_TOKEN/);
+  assert.match(source, /E2E_GUARDED_TURNSTILE_SITE_KEY/);
+  assert.match(source, /AUDIT_LAUNCH_MANIFEST/);
+  assert.match(source, /ALLOW_RELEASE_REHEARSAL_FIXTURE.*NERYTH_DISPOSABLE_RELEASE/s);
+  assert.match(source, /lstatSync/);
+  assert.match(source, /mode.*0o600/s);
+  assert.match(source, /window as any.*turnstile/s);
+  assert.doesNotMatch(source, /challenges\.cloudflare\.com/);
 });
 
 test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {

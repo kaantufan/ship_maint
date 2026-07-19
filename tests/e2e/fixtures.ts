@@ -1,4 +1,7 @@
 // Shared test fixtures: login helper, tenant seed
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { test as base, Page, expect, type BrowserContext } from '@playwright/test';
 import {
     attestAuthenticatedAuditSession,
@@ -41,6 +44,130 @@ type CachedSession = {
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
 
+type GuardedReleaseTurnstile = {
+    siteKey: string;
+    token: string;
+};
+
+function readGuardedReleaseTurnstile(): GuardedReleaseTurnstile | null {
+    const token = process.env.E2E_GUARDED_TURNSTILE_TOKEN ?? '';
+    const siteKey = process.env.E2E_GUARDED_TURNSTILE_SITE_KEY ?? '';
+    if (!token && !siteKey) return null;
+
+    const expectedSha = process.env.NERYTH_RELEASE_EXPECTED_SHA ?? '';
+    const manifestPath = process.env.AUDIT_LAUNCH_MANIFEST ?? '';
+    if (
+        process.env.NODE_ENV !== 'development'
+        || process.env.ALLOW_AUDIT_FIXTURE !== 'NERYTH_DISPOSABLE_AUDIT'
+        || process.env.ALLOW_RELEASE_REHEARSAL_FIXTURE !== 'NERYTH_DISPOSABLE_RELEASE'
+        || !/^[0-9a-f]{40}$/.test(expectedSha)
+        || !/^[0-9a-f]{64}$/.test(token)
+        || !/^local-[0-9a-f]{32}$/.test(siteKey)
+        || !path.isAbsolute(manifestPath)
+        || path.basename(manifestPath) !== 'audit-launch.json'
+    ) {
+        throw new Error('Guarded release Turnstile refused an unattested runtime.');
+    }
+
+    const parentPath = path.dirname(manifestPath);
+    let descriptor: number | undefined;
+    try {
+        const parentStat = fs.lstatSync(parentPath);
+        const manifestStat = fs.lstatSync(manifestPath);
+        const parentMode = parentStat.mode & 0o777;
+        const mode = manifestStat.mode & 0o777;
+        const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+        if (
+            !parentStat.isDirectory()
+            || parentStat.isSymbolicLink()
+            || parentMode !== 0o700
+            || !manifestStat.isFile()
+            || manifestStat.isSymbolicLink()
+            || mode !== 0o600
+            || (currentUid !== null && (parentStat.uid !== currentUid || manifestStat.uid !== currentUid))
+        ) {
+            throw new Error('Guarded release Turnstile refused an unattested runtime.');
+        }
+
+        descriptor = fs.openSync(manifestPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        const openedStat = fs.fstatSync(descriptor);
+        if (openedStat.dev !== manifestStat.dev || openedStat.ino !== manifestStat.ino) {
+            throw new Error('Guarded release Turnstile refused an unattested runtime.');
+        }
+        const manifest = JSON.parse(fs.readFileSync(descriptor, 'utf8')) as {
+            version?: number;
+            expectedSha?: string;
+            backendHost?: string;
+            backendPort?: number;
+            frontendHost?: string;
+            frontendPort?: number;
+            backendPid?: number;
+            companyId?: string;
+            emailSuffix?: string;
+            runNonce?: string;
+            databaseFingerprint?: string;
+            providerFlags?: Record<string, string>;
+            createdAt?: number;
+        };
+        const finalStat = fs.lstatSync(manifestPath);
+        const currentHead = execFileSync('git', ['-C', process.cwd(), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+        const providers = manifest.providerFlags ?? {};
+        const now = Date.now();
+        if (
+            finalStat.dev !== openedStat.dev
+            || finalStat.ino !== openedStat.ino
+            || manifest.version !== 1
+            || manifest.expectedSha !== expectedSha
+            || currentHead !== expectedSha
+            || manifest.backendHost !== '127.0.0.1'
+            || manifest.frontendHost !== '127.0.0.1'
+            || !Number.isInteger(manifest.backendPort)
+            || (manifest.backendPort ?? 0) < 1024
+            || (manifest.backendPort ?? 0) > 65535
+            || manifest.backendPort !== manifest.frontendPort
+            || !Number.isInteger(manifest.backendPid)
+            || (manifest.backendPid ?? 0) <= 1
+            || manifest.companyId !== process.env.AUDIT_COMPANY_ID
+            || manifest.emailSuffix !== process.env.AUDIT_EMAIL_SUFFIX
+            || manifest.runNonce !== process.env.AUDIT_RUN_NONCE
+            || manifest.databaseFingerprint !== process.env.AUDIT_DB_FINGERPRINT
+            || providers.SENDGRID_INVITATION_SMTP_ENABLED !== 'false'
+            || providers.SENDGRID_EVENT_WEBHOOK_ENABLED !== 'false'
+            || providers.EMAIL_DELIVERY_WEBHOOK_ENABLED !== 'false'
+            || !Number.isInteger(manifest.createdAt)
+            || (manifest.createdAt ?? 0) > now
+            || now - (manifest.createdAt ?? 0) > 2 * 60 * 60 * 1000
+        ) {
+            throw new Error('Guarded release Turnstile refused an unattested runtime.');
+        }
+    } catch {
+        throw new Error('Guarded release Turnstile refused an unattested runtime.');
+    } finally {
+        if (descriptor !== undefined) fs.closeSync(descriptor);
+    }
+
+    return { siteKey, token };
+}
+
+async function installGuardedReleaseTurnstile(page: Page): Promise<void> {
+    const guarded = readGuardedReleaseTurnstile();
+    if (!guarded) return;
+    await page.addInitScript(({ expectedSiteKey, responseToken }) => {
+        (window as any).turnstile = {
+            render: (_container: string | HTMLElement, options: any) => {
+                if (options.sitekey !== expectedSiteKey || options.action !== 'user-login') {
+                    options['error-callback']?.();
+                    return 'guarded-release-rejected';
+                }
+                options.callback(responseToken);
+                return 'guarded-release-turnstile';
+            },
+            reset: () => undefined,
+            getResponse: () => responseToken,
+        };
+    }, { expectedSiteKey: guarded.siteKey, responseToken: guarded.token });
+}
+
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedPrincipal> {
     if (!user.email || !user.password) {
         throw new Error(
@@ -60,6 +187,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedPr
         return cached.principal;
     }
 
+    await installGuardedReleaseTurnstile(page);
     await page.goto('/login');
     const identifier = page.getByLabel(/email/i);
     const password = page.getByLabel(/password|şifre/i);
