@@ -162,6 +162,8 @@
 
 ### Task 6D: Close the user-reported cross-facility Assets regression in the release environment
 
+**User-reported scope contract:** The top selector represents portfolio-level `Facility` rows and may show every facility assigned to the actor. The Assets body is not another facility portfolio: the user's “selected facility's smaller facilities” maps to the selected `Facility -> System -> Part` hierarchy in the current data model. Sector labels such as `Fleet`, `Plant`, `Production Line`, and `Equipment` may change the copy, but may not change this entity boundary or cause sibling facilities to appear in the page body. Do not introduce recursive/nested `Facility` rows to mask a scope bug.
+
 **Files/runtime:**
 - `frontend/src/pages/FleetDashboard.tsx`
 - `frontend/src/pages/FleetDashboard.test.tsx`
@@ -171,6 +173,7 @@
 
 - [x] Create a deterministic two-facility fixture in the approved test tenant: Facility A and Facility B must each have uniquely named Systems and Parts so a cross-facility leak is unambiguous. Do not use or modify unrelated production customer rows. Completed in a guarded disposable local tenant; no production customer row was read or changed.
 - [x] On `/assets`, select Facility A from the top facility selector and capture the browser network/DOM evidence. Acceptance: the selector may list the user's assigned facilities, but the Assets content area must render only Facility A's `System -> Part` hierarchy and must not request or render the company's portfolio/fleet overview as page content. Local Chromium acceptance passed with trace evidence.
+- [ ] Verify sector terminology independently for Maritime (`Vessel -> System -> Equipment`), Manufacturing (`Plant -> Production Line -> Machine`), and Default (`Facility -> System -> Part`). Acceptance: switching terminology changes labels only; sibling top-level facilities never become children and no second portfolio selector/list appears inside Assets.
 - [x] Switch A -> B while the A response is delayed. Acceptance: A's hierarchy disappears immediately; B's loading/error/empty state never retains A; a late or cached A response cannot overwrite B. Local Chromium acceptance passed against a held and then released real A detail response.
 - [x] Prove the detail API is scoped at every level: root `Facility.companyId`, nested `System.companyId + facilityId`, and nested `Part.companyId + systemId`. Any missing or mismatched scope identifier must reject the entire payload; partial filtering/rendering is forbidden. Backend, frontend, migration, and browser contracts are green.
 - [ ] Compare the running frontend asset/version marker and deployed SHA with the immutable release candidate. If local tests pass but the reported behavior remains, classify it explicitly as stale deployment, stale service-worker/cache, unexpected endpoint usage, or fixture/data contamination before changing source again.
@@ -216,6 +219,10 @@
 
 ### Task 7B: Close the user-reported missing invitation and Spam/Junk placement flow
 
+**User-reported evidence contract:** Seeing the message in `support.neryth@gmail.com` Sent or a provider console's “sent/processed” view proves only that submission was accepted. It does not prove recipient-mail-system delivery and says nothing about Inbox versus Spam/Junk placement. The target is to reduce and monitor spam placement through authenticated branded sending and reputation controls; zero future Spam/Junk placement is not a technically honest acceptance criterion.
+
+**Provider decision gate:** The committed release candidate currently implements a SendGrid-specific SMTP profile and signed Event Webhook contract. An authenticated Brevo console session is not interchangeable with that adapter. Before creating credentials, DNS records, or callbacks, record exactly one provider decision. The SendGrid path must reuse the reviewed adapter; choosing Brevo requires a separate provider adapter, authenticated webhook boundary, event normalization, replay/idempotency proof, configuration/runbook changes, and the same PostgreSQL concurrency/security gates. Never enable both invitation providers simultaneously during migration.
+
 **Files/runtime:**
 - `backend/src/config/email.ts`
 - `backend/src/services/tenantAccessInvitationDelivery.ts`
@@ -225,11 +232,13 @@
 - Controlled mailbox/provider/DNS evidence under `docs/reports/`
 
 - [ ] Reproduce one invitation to each team-controlled Gmail, Microsoft, and custom-domain mailbox. For each recipient record UTC submit time, redacted Message-ID/correlation hash, SMTP acceptance, provider processed/delivered/deferred/bounce/drop/complaint event, and Inbox versus Spam/Junk placement; never store the message body or full recipient address in the report.
+- [ ] Reproduce the owner's exact personnel-registration path, not only a synthetic transport send. Acceptance: the personnel/account transaction creates one durable invitation intent; the worker records submission truth; the matching provider callback advances only that attempt; the Access Management row shows the same safe state and warning after refresh.
 - [ ] Treat `SMTP_ACCEPTED` and provider `processed` only as submission evidence. UI and operator logs must not display “delivered” or imply Inbox placement until the provider emits the matching delivered event; even a delivered event must remain neutral about Inbox versus Spam/Junk.
 - [ ] Keep a persistent localized warning next to invitation status and resend actions: the recipient should check Spam/Junk and allowlist the approved sender; resending may create another message and does not guarantee Inbox placement. The warning must be visible without opening a hidden diagnostic panel and pass all 11-locale parity/semantic checks.
 - [ ] Move production sending to the approved Neryth-controlled branded sender/provider, then publish only the provider-generated SPF/DKIM/return-path records and an aligned DMARC policy. Verify redacted received headers show SPF pass, DKIM pass, and aligned DMARC pass before claiming authentication is fixed.
 - [ ] Enable signed, replay-safe provider callbacks and aggregate monitoring for delivered, deferred, bounced, dropped, and spam-complaint events. Ambiguous SMTP submissions must remain quarantined until provider evidence or an audited ADMIN retry/cancel decision resolves them; automatic resend is forbidden.
 - [ ] Define alert and rollback thresholds for provider rejection, bounce, complaint, and Spam/Junk placement before the first production campaign. Register the sending domain with Google Postmaster Tools when volume makes its data available; lack of Postmaster data is not evidence of good placement.
+- [ ] Add a release smoke assertion for the visible warning beside the personnel invitation state: “Spam/Junk klasörünü kontrol edin ve göndereni güvenilir olarak işaretleyin”; keep the wording localized and neutral, and never tell the administrator that allowlisting or resending guarantees Inbox delivery.
 - [ ] Repeat the controlled placement matrix after DNS propagation and the immutable deploy. Release acceptance is authenticated mail, matching provider events, no silent non-delivery, truthful in-product status/warning, and documented placement results. It is not a promise that every future mailbox will avoid Spam/Junk.
 - [ ] Keep this task open while the production origin is unreachable or the provider account/domain/DNS/callback configuration is incomplete; a provider “sent” screen by itself does not close the incident.
 
