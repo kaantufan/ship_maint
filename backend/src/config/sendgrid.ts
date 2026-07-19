@@ -23,6 +23,16 @@ export interface SendGridInvitationSmtpConfig {
 let cachedProcessWebhookSignature: string | undefined;
 let cachedProcessWebhookConfig: SendGridWebhookConfig | undefined;
 
+const forbiddenSecretRoles = [
+    'SMTP_PASS',
+    'JWT_SECRET',
+    'ADMIN_JWT_SECRET',
+    'ADMIN_SESSION_HMAC_SECRET',
+    'EMAIL_DELIVERY_WEBHOOK_SECRET',
+    'EMAIL_DELIVERY_CORRELATION_SECRET',
+    'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS',
+] as const;
+
 function parseBoundedAge(value: string | undefined): number {
     const raw = value ?? String(SENDGRID_WEBHOOK_MAX_AGE_DEFAULT_SECONDS);
     if (!/^\d+$/.test(raw)) throw new Error('SENDGRID_EVENT_WEBHOOK_MAX_AGE_SECONDS must be an integer from 1 to 300.');
@@ -160,12 +170,26 @@ function assertVerificationKeyIsolation(env: NodeJS.ProcessEnv): void {
     }
 }
 
+function assertInvitationApiKeyIsolation(env: NodeJS.ProcessEnv): void {
+    const invitationApiKey = env.SENDGRID_INVITATION_SMTP_API_KEY;
+    if (!invitationApiKey) return;
+
+    const reusedRole = forbiddenSecretRoles.find((role) => {
+        const roleSecret = env[role];
+        return Boolean(roleSecret) && roleSecret === invitationApiKey;
+    });
+    if (reusedRole) {
+        throw new Error(`SENDGRID_INVITATION_SMTP_API_KEY must not reuse ${reusedRole}.`);
+    }
+}
+
 export function validateSendGridStartup(env: NodeJS.ProcessEnv = process.env): void {
     const webhook = loadSendGridWebhookConfig(env);
     const smtp = loadSendGridInvitationSmtpConfig(env);
     if (webhook.enabled && !smtp.enabled) throw new Error('SENDGRID_EVENT_WEBHOOK_ENABLED requires SENDGRID_INVITATION_SMTP_ENABLED.');
     if (smtp.enabled && !webhook.enabled) throw new Error('SENDGRID_INVITATION_SMTP_ENABLED requires SENDGRID_EVENT_WEBHOOK_ENABLED.');
     if (webhook.enabled || smtp.enabled) {
+        assertInvitationApiKeyIsolation(env);
         assertVerificationKeyIsolation(env);
         assertStrongCorrelationSecret(env, [
             env.SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_CURRENT || '',

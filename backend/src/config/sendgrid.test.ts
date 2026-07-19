@@ -39,6 +39,33 @@ describe('SendGrid startup configuration', () => {
     });
 
     it.each([
+        'SMTP_PASS',
+        'JWT_SECRET',
+        'ADMIN_JWT_SECRET',
+        'ADMIN_SESSION_HMAC_SECRET',
+        'EMAIL_DELIVERY_WEBHOOK_SECRET',
+        'EMAIL_DELIVERY_CORRELATION_SECRET',
+        'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS',
+    ])('rejects an invitation API key reused as %s without exposing the secret', (variable) => {
+        const reusedSecret = `reused-sendgrid-secret-for-${variable}`;
+        const env = {
+            ...enabledEnv(),
+            SENDGRID_INVITATION_SMTP_API_KEY: reusedSecret,
+            [variable]: reusedSecret,
+        };
+
+        let message = '';
+        try {
+            validateSendGridStartup(env);
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+
+        expect(message).toContain(variable);
+        expect(message).not.toContain(reusedSecret);
+    });
+
+    it.each([
         'JWT_SECRET',
         'ADMIN_JWT_SECRET',
         'ADMIN_SESSION_HMAC_SECRET',
