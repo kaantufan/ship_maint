@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Request, Response } from 'express';
 
 // ─── Mocks ────────────────────────────────────────────────────────────
 vi.mock('../config/tenantPrisma', () => ({
@@ -60,9 +59,10 @@ vi.mock('../socket/socketServer', () => ({
 }));
 
 import { getTenantPrisma } from '../config/tenantPrisma';
+import logger from '../config/logger';
 import { validationResult } from 'express-validator';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
-import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildUser, buildPersonnel } from '../__tests__/helpers/factories';
 
@@ -1395,6 +1395,33 @@ describe('POST /:id/reset-password - reset password', () => {
             'User',
         );
         expect(sendPasswordEmail).not.toHaveBeenCalled();
+    });
+
+    it('redacts provider failure details from asynchronous reset-submission logs', async () => {
+        const { sendPasswordResetEmail } = await import('../services/emailService');
+        const secret = 'SMTP response password=not-for-logs';
+        (sendPasswordResetEmail as any).mockRejectedValueOnce(Object.assign(new Error(secret), {
+            name: 'EmailSubmissionError',
+            code: 'EMAIL_SUBMISSION_EXHAUSTED',
+        }));
+        const user = buildUser({ id: 'p1', email: 'user@test.com', name: 'User' });
+        const actor = createMockUser({ id: 'admin-1', role: 'ADMIN' as any });
+        mockPrisma.user.findFirst.mockResolvedValue(user);
+        mockLockedTargetsFor(actor, [user]);
+        const req = createMockReq({ user: actor, params: { id: 'p1' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+
+        expect(res.statusCode).toBe(200);
+        expect((logger.error as any)).toHaveBeenCalledWith('Personnel password reset email submission failed', {
+            userId: 'p1',
+            companyId: actor.companyId,
+            errorCode: 'EMAIL_SUBMISSION_EXHAUSTED',
+            errorType: 'EmailSubmissionError',
+        });
+        expect(JSON.stringify((logger.error as any).mock.calls)).not.toContain(secret);
     });
 });
 

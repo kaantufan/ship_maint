@@ -1,5 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Request, Response } from 'express';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 
 // ============================================
@@ -228,11 +227,15 @@ vi.mock('../middleware', () => ({
 import router from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    buildSecurityActionToken,
+    digestSecurityActionToken,
+} from '../services/securityEventOutboxService';
 
 // ============================================
 // Helper: extract a route handler from the Express router
 // ============================================
-function getHandler(method: string, path: string): Function {
+function getHandler(method: string, path: string): (...args: unknown[]) => unknown {
     const layer = (router as any).stack.find((l: any) =>
         l.route?.path === path && l.route?.methods[method]
     );
@@ -257,17 +260,6 @@ function buildRes(): any {
 // ============================================
 // Shared test data
 // ============================================
-const MOCK_COMPANY = {
-    id: 'company-1',
-    name: 'Test Corp',
-    isActive: true,
-    logoUrl: null,
-    terminology: {},
-    subdomain: 'testcorp',
-    status: 'active',
-    plan: 'PROFESSIONAL',
-    trialEndsAt: null};
-
 function buildMockDbUser(overrides: Record<string, any> = {}) {
     return {
         id: 'user-1',
@@ -2205,6 +2197,67 @@ describe('Auth Routes', () => {
                     payload: expect.anything(),
                 }),
             }));
+            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
+        });
+
+        it('reuses one still-valid durable reset intent without mutating or duplicating outbox state', async () => {
+            const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+            const intentId = 'existing-reset-intent';
+            const token = buildSecurityActionToken({
+                purpose: 'password-reset',
+                companyId: 'company-1',
+                userId: 'user-1',
+                subjectId: 'user-1',
+                intentId,
+                expiresAt,
+            });
+            const existingUser = {
+                id: 'user-1',
+                email: 'existing@example.com',
+                name: 'Existing User',
+                isActive: true,
+                deletedAt: null,
+                companyId: 'company-1',
+                updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+            };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(existingUser)
+                .mockResolvedValueOnce({
+                    isActive: true,
+                    deletedAt: null,
+                    emailDeliveryComplaintAt: null,
+                    passwordResetToken: digestSecurityActionToken(token),
+                    passwordResetExpires: expiresAt,
+                    updatedAt: existingUser.updatedAt,
+                });
+            mockPrisma.notificationOutbox.findFirst.mockResolvedValue({ invitationId: intentId });
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { email: existingUser.email },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual(expect.objectContaining({
+                success: true,
+                message: expect.stringContaining('has been queued'),
+            }));
+            expect(mockPrisma.notificationOutbox.findFirst).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    companyId: 'company-1',
+                    recipientId: 'user-1',
+                    eventType: 'SECURITY_PASSWORD_RESET',
+                    invitationExpiresAt: expiresAt,
+                }),
+                select: { invitationId: true },
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            });
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.notificationOutbox.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
             expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
