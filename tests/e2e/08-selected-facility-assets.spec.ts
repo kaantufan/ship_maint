@@ -200,6 +200,8 @@ async function awaitBounded<T>(page: Page, promise: Promise<T>, phase: string): 
 }
 
 test.describe('Selected-facility Assets acceptance (A -> B)', () => {
+    test.use({ serviceWorkers: 'block' });
+
     test('uses selected-facility terminology without duplicating the portfolio selector or facility cards', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         await loggedInAdmin.goto('/assets');
 
@@ -313,6 +315,7 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
             bRetryStarted.resolve();
             await route.continue();
         };
+        expect(await loggedInAdmin.evaluate(() => navigator.serviceWorker.controller === null)).toBe(true);
         await loggedInAdmin.route(aDetailPattern, holdLateA);
         await loggedInAdmin.route(bDetailPattern, failFirstB);
 

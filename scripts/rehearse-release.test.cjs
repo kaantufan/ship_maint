@@ -349,6 +349,9 @@ test('focused facility selector failure diagnostics stay bounded and non-sensiti
   assert.match(fixtureSource, /FACILITY_FLOW_MARKER/);
   assert.match(source, /test\.step/);
   assert.match(source, /DEFERRED_DEADLINE_MS = 5_000/);
+  assert.match(source, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
+  assert.match(source, /navigator\.serviceWorker\.controller === null/);
+  assert.doesNotMatch(source, /getRegistrations\(|\.unregister\(/);
   assert.doesNotMatch(source, /await\s+[A-Za-z][A-Za-z0-9]*\.promise/);
   for (const field of ['pathname', 'selectorCount', 'ariaExpanded', 'listboxCount', 'optionCount', 'selectorText']) {
     assert.match(source, new RegExp(field));
@@ -361,6 +364,7 @@ test('focused facility selector failure diagnostics stay bounded and non-sensiti
   assert.match(verifierSource, /FLOW_MARKER_PREFIX/);
   const configSource = await readFile(playwrightConfig, 'utf8');
   assert.match(configSource, /timeout:\s*30_000/);
+  assert.doesNotMatch(configSource, /serviceWorkers:\s*['"]block['"]/);
   assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
 });
 
