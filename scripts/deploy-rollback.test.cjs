@@ -119,7 +119,7 @@ test('maintenance rollback is exact before migration and fail-forward after migr
   );
   const exactRestart = deploySource.slice(
     deploySource.indexOf('restore_exact_old_writers()'),
-    deploySource.indexOf('\nstop_current_writers_best_effort()', deploySource.indexOf('restore_exact_old_writers()')),
+    deploySource.indexOf('\ncollect_service_container_ids()', deploySource.indexOf('restore_exact_old_writers()')),
   );
   const postBoundary = rollback.slice(
     rollback.indexOf('if [ "$MIGRATION_STARTED" = true ]'),
@@ -129,14 +129,15 @@ test('maintenance rollback is exact before migration and fail-forward after migr
   assert.match(rollback, /MIGRATION_STARTED/);
   assert.match(exactRestart, /docker start[^\n]*OLD_BACKEND_CONTAINER_ID[^\n]*OLD_WORKER_CONTAINER_ID/);
   assert.match(exactRestart, /verify_old_writer_tuple/);
-  assert.match(rollback, /stop_current_writers_best_effort/);
+  assert.match(rollback, /stop_current_writers_fail_closed/);
+  assert.match(rollback, /CRITICAL: application writer stop state is unresolved/);
   assert.doesNotMatch(postBoundary, /docker start/);
 });
 
 test('maintenance rollback never recreates or stops the old frontend', () => {
   const exactRollback = deploySource.slice(
     deploySource.indexOf('restore_exact_old_writers()'),
-    deploySource.indexOf('\nstop_current_writers_best_effort()', deploySource.indexOf('restore_exact_old_writers()')),
+    deploySource.indexOf('\ncollect_service_container_ids()', deploySource.indexOf('restore_exact_old_writers()')),
   );
   assert.match(exactRollback, /OLD_BACKEND_CONTAINER_ID/);
   assert.match(exactRollback, /OLD_WORKER_CONTAINER_ID/);

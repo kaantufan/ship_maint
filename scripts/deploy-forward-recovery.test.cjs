@@ -8,11 +8,13 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const {
   createFixture,
+  runDeploy,
   commands,
   expectedSha,
   runningSha,
   migrationOne,
   migrationTwo,
+  appliedRows,
 } = require('./deploy-email-quiesce.test.cjs');
 
 function checksum(file) {
@@ -79,11 +81,36 @@ function runResume(fixture, extraEnv = {}, args = ['--resume-forward', '--expect
 }
 
 test('resume-forward requires the owner-only manifest', (t) => {
-  const fixture = createFixture(t, { migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+  const fixture = createFixture(t, { migrationRows: appliedRows });
   const result = runResume(fixture);
   assert.notEqual(result.status, 0);
   assert.equal(commands(fixture).some((entry) => entry.includes('build') || entry.includes('migrate')), false);
 });
+
+test('resume-forward never synthesizes a missing marker from PREVIOUS_RELEASE_SHA', (t) => {
+  const fixture = createFixture(t, { migrationRows: appliedRows });
+  writeManifest(fixture);
+  fs.rmSync(path.join(fixture.dir, 'state', 'deployed-sha'));
+  const result = runResume(fixture, { PREVIOUS_RELEASE_SHA: runningSha });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.existsSync(path.join(fixture.dir, 'state', 'deployed-sha')), false);
+});
+
+for (const [name, mutate, extraEnv = {}] of [
+  ['symlink marker', (fixture) => { fs.rmSync(path.join(fixture.dir, 'state', 'deployed-sha')); fs.symlinkSync('marker-target', path.join(fixture.dir, 'state', 'deployed-sha')); }],
+  ['wrong-mode marker', (fixture) => fs.chmodSync(path.join(fixture.dir, 'state', 'deployed-sha'), 0o644)],
+  ['wrong-owner marker', () => {}, { HARNESS_MARKER_WRONG_OWNER: 'true' }],
+  ['malformed marker', (fixture) => fs.writeFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), 'not-a-sha\n', { mode: 0o600 })],
+]) {
+  test(`resume-forward rejects ${name}`, (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    writeManifest(fixture);
+    mutate(fixture);
+    const result = runResume(fixture, extraEnv);
+    assert.notEqual(result.status, 0);
+    assert.equal(commands(fixture).some((entry) => entry.includes('up') && entry.includes('backend')), false);
+  });
+}
 
 for (const [name, mutate] of [
   ['wrong schema', (manifest) => { manifest.version = 2; }],
@@ -95,7 +122,7 @@ for (const [name, mutate] of [
   ['extra untrusted field', (manifest) => { manifest.environment = { DATABASE_URL: 'forbidden' }; }],
 ]) {
   test(`resume-forward rejects ${name}`, (t) => {
-    const fixture = createFixture(t, { migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+    const fixture = createFixture(t, { migrationRows: appliedRows });
     const manifest = validManifest(fixture);
     mutate(manifest);
     writeManifest(fixture, manifest);
@@ -106,26 +133,26 @@ for (const [name, mutate] of [
 }
 
 test('resume-forward rejects a dirty checkout', (t) => {
-  const fixture = createFixture(t, { dirty: true, migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+  const fixture = createFixture(t, { dirty: true, migrationRows: appliedRows });
   writeManifest(fixture);
   const result = runResume(fixture);
   assert.notEqual(result.status, 0);
 });
 
 test('resume-forward rejects a checkout at the wrong SHA', (t) => {
-  const fixture = createFixture(t, { migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+  const fixture = createFixture(t, { migrationRows: appliedRows });
   writeManifest(fixture);
   const result = runResume(fixture, { HARNESS_EXPECTED_SHA: 'dddddddddddddddddddddddddddddddddddddddd' });
   assert.notEqual(result.status, 0);
 });
 
-for (const [name, migrationOutput] of [
-  ['pending migration', `${migrationOne}|applied\n${migrationTwo}|pending\n`],
-  ['invalid migration history', `${migrationOne}|invalid\n${migrationTwo}|applied\n`],
+for (const [name, migrationRows] of [
+  ['pending migration', `${migrationOne}|a7f658442bea90c4e99c3c883e73fc8a2de1ad8eac84ed37a51dcb4417d55b50|100|1|0\n`],
+  ['invalid migration history', `${migrationOne}|a7f658442bea90c4e99c3c883e73fc8a2de1ad8eac84ed37a51dcb4417d55b50|100|0|0\n`],
   ['malformed migration output', 'garbage\n'],
 ]) {
   test(`resume-forward rejects ${name}`, (t) => {
-    const fixture = createFixture(t, { migrationOutput });
+    const fixture = createFixture(t, { migrationRows });
     writeManifest(fixture);
     const result = runResume(fixture);
     assert.notEqual(result.status, 0);
@@ -135,7 +162,7 @@ for (const [name, migrationOutput] of [
 
 test('resume-forward rejects a missing recorded image', (t) => {
   const fixture = createFixture(t, {
-    migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n`,
+    migrationRows: appliedRows,
     missingImage: 'sha256:new-app',
   });
   writeManifest(fixture);
@@ -144,7 +171,7 @@ test('resume-forward rejects a missing recorded image', (t) => {
 });
 
 test('resume-forward starts only recorded images without build, migrate, fetch, or old rollback', (t) => {
-  const fixture = createFixture(t, { migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+  const fixture = createFixture(t, { migrationRows: appliedRows });
   writeManifest(fixture);
   const result = runResume(fixture);
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -160,7 +187,7 @@ test('resume-forward starts only recorded images without build, migrate, fetch, 
 });
 
 test('resume-forward health failure stops new writers and retains old marker and manifest', (t) => {
-  const fixture = createFixture(t, { migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+  const fixture = createFixture(t, { migrationRows: appliedRows });
   writeManifest(fixture);
   const result = runResume(fixture, { HARNESS_HEALTH_FAIL: 'true' });
   assert.notEqual(result.status, 0);
@@ -191,7 +218,7 @@ test('resume-forward recovers after normal deploy replaced containers and failed
   });
   assert.notEqual(failedDeploy.status, 0);
   const scenario = JSON.parse(fs.readFileSync(fixture.scenarioFile, 'utf8'));
-  scenario.migrationOutput = `${migrationOne}|applied\n${migrationTwo}|applied\n`;
+  scenario.migrationRows = appliedRows;
   fs.writeFileSync(fixture.scenarioFile, JSON.stringify(scenario));
   const recovered = runResume(fixture);
   assert.equal(recovered.status, 0, recovered.stderr || recovered.stdout);
@@ -200,8 +227,50 @@ test('resume-forward recovers after normal deploy replaced containers and failed
 });
 
 test('resume-forward rejects normal-deploy arguments', (t) => {
-  const fixture = createFixture(t, { migrationOutput: `${migrationOne}|applied\n${migrationTwo}|applied\n` });
+  const fixture = createFixture(t, { migrationRows: appliedRows });
   writeManifest(fixture);
   const result = runResume(fixture, {}, ['--resume-forward', '--expected-sha', expectedSha, '--branch', 'release-test']);
   assert.notEqual(result.status, 0);
 });
+
+for (const mode of ['normal', 'resume']) {
+  test(`${mode} command idempotently removes a matching manifest after committed marker`, (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    writeManifest(fixture);
+    fs.writeFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), `${expectedSha}\n`, { mode: 0o600 });
+    const result = mode === 'normal' ? runDeploy(fixture) : runResume(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.existsSync(manifestPath(fixture)), false);
+    assert.equal(commands(fixture).some((entry) => entry.includes('build') || entry.includes('migrate')), false);
+  });
+}
+
+test('committed marker refuses a stale manifest instead of unlinking it', (t) => {
+  const fixture = createFixture(t, { migrationRows: appliedRows });
+  const manifest = validManifest(fixture);
+  manifest.expectedSha = 'c'.repeat(40);
+  writeManifest(fixture, manifest);
+  fs.writeFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), `${expectedSha}\n`, { mode: 0o600 });
+  const result = runResume(fixture);
+  assert.notEqual(result.status, 0);
+  assert.ok(fs.existsSync(manifestPath(fixture)));
+});
+
+for (const [name, failureEnv, rerun] of [
+  ['signal after marker commit', { HARNESS_SIGNAL_AFTER_MARKER: 'SIGTERM' }, 'normal'],
+  ['signal after manifest removal', { HARNESS_SIGNAL_AFTER_MANIFEST_REMOVE: 'SIGINT' }, 'resume'],
+  ['manifest unlink failure', { HARNESS_MANIFEST_RM_FAIL: 'true' }, 'resume'],
+]) {
+  test(`${name} remains retryable without rebuild or migration`, (t) => {
+    const fixture = createFixture(t);
+    const first = runDeploy(fixture, [], failureEnv);
+    assert.notEqual(first.status, 0);
+    assert.equal(fs.readFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), 'utf8').trim(), expectedSha);
+    const before = commands(fixture).length;
+    const second = rerun === 'normal' ? runDeploy(fixture) : runResume(fixture);
+    assert.equal(second.status, 0, second.stderr || second.stdout);
+    const retryCommands = commands(fixture).slice(before);
+    assert.equal(retryCommands.some((entry) => entry.includes('build') || entry.includes('migrate')), false);
+    assert.equal(fs.existsSync(manifestPath(fixture)), false);
+  });
+}

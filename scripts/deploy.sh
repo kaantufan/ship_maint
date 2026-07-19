@@ -60,6 +60,7 @@ RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"
 RECOVERY_MANIFEST_STAGING=""
 RECOVERY_COMPOSE_OVERRIDE=""
 RECOVERY_COMPOSE_OVERRIDE_STAGING=""
+MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
 
 cleanup_rollback_compose_override() {
@@ -229,18 +230,47 @@ restore_exact_old_writers() {
     echo "✅ Exact pre-boundary writers restored; frontend was untouched."
 }
 
-stop_current_writers_best_effort() {
-    local backend_id
-    local worker_id
-    backend_id="$(docker compose -f "$COMPOSE_FILE" ps -q backend 2>/dev/null || true)"
-    worker_id="$(docker compose -f "$COMPOSE_FILE" ps -q worker 2>/dev/null || true)"
-    if [ -n "$backend_id" ] && [ -n "$worker_id" ]; then
-        docker stop "$backend_id" "$worker_id" >/dev/null 2>&1 || true
-    elif [ -n "$backend_id" ]; then
-        docker stop "$backend_id" >/dev/null 2>&1 || true
-    elif [ -n "$worker_id" ]; then
-        docker stop "$worker_id" >/dev/null 2>&1 || true
+collect_service_container_ids() {
+    local service="$1"
+    local output
+    output="$(docker compose -f "$COMPOSE_FILE" ps -a -q "$service" 2>/dev/null)" || return 1
+    if [ -n "$output" ] && ! while IFS= read -r container_id; do
+        [[ "$container_id" =~ ^[A-Za-z0-9_.:-]+$ ]] || exit 1
+    done <<<"$output"; then
+        return 1
     fi
+    printf '%s' "$output"
+}
+
+verify_collected_containers_stopped() {
+    local ids="$1"
+    local container_id
+    local running
+    [ -n "$ids" ] || return 0
+    while IFS= read -r container_id; do
+        if running="$(docker inspect --format '{{.State.Running}}' "$container_id" 2>/dev/null)"; then
+            [ "$running" = false ] || return 1
+        else
+            remaining="$(docker container ls -a -q --filter "id=${container_id}" 2>/dev/null)" || return 1
+            [ -z "$remaining" ] || return 1
+        fi
+    done <<<"$ids"
+}
+
+stop_current_writers_fail_closed() {
+    local backend_ids
+    local worker_ids
+    local combined_ids
+    backend_ids="$(collect_service_container_ids backend)" || return 1
+    worker_ids="$(collect_service_container_ids worker)" || return 1
+    combined_ids="$(printf '%s\n%s\n' "$backend_ids" "$worker_ids" | sed '/^$/d')"
+    if [ -n "$combined_ids" ]; then
+        # shellcheck disable=SC2086 -- IDs are syntax-validated and intentionally expanded.
+        docker stop $combined_ids >/dev/null 2>&1 || return 1
+    fi
+    verify_collected_containers_stopped "$backend_ids" || return 1
+    verify_collected_containers_stopped "$worker_ids" || return 1
+    require_no_running_writers
 }
 
 owner_psql() {
@@ -254,10 +284,9 @@ owner_psql() {
 classify_email_migrations() {
     local output
     local line
-    local name
-    local state
-    local seen_one=false
-    local seen_two=false
+    local name checksum started_at finished rolled_back extra separators
+    local one_rows=0 one_successes=0 one_success_at=0 one_max_rollback_at=0 one_invalid=false
+    local two_rows=0 two_successes=0 two_success_at=0 two_max_rollback_at=0 two_invalid=false
 
     output="$(owner_psql \
         -v migration_one="$EMAIL_MIGRATION_ONE" \
@@ -270,29 +299,13 @@ WITH expected(migration_name, expected_checksum, ordinal) AS (
     (:'migration_one'::text, :'checksum_one'::text, 1),
     (:'migration_two'::text, :'checksum_two'::text, 2)
 )
-SELECT expected.migration_name || '|' ||
-       CASE
-         WHEN count(history.id) = 0 THEN 'pending'
-         WHEN count(*) FILTER (
-                WHERE history.id IS NOT NULL
-                  AND history.checksum IS DISTINCT FROM expected.expected_checksum
-              ) > 0 THEN 'invalid'
-         WHEN count(*) FILTER (
-                WHERE history.finished_at IS NOT NULL
-                  AND history.rolled_back_at IS NULL
-              ) = 1
-          AND count(*) FILTER (
-                WHERE history.rolled_back_at IS NULL
-                  AND history.finished_at IS NULL
-              ) = 0
-           THEN 'applied'
-         ELSE 'invalid'
-       END
-  FROM expected
-  LEFT JOIN "_prisma_migrations" AS history
-    ON history.migration_name = expected.migration_name
- GROUP BY expected.migration_name, expected.expected_checksum, expected.ordinal
- ORDER BY expected.ordinal;
+SELECT history.migration_name || '|' || history.checksum || '|' ||
+       ((extract(epoch FROM history.started_at) * 1000000)::bigint)::text || '|' ||
+       CASE WHEN history.finished_at IS NULL THEN '0' ELSE '1' END || '|' ||
+       CASE WHEN history.rolled_back_at IS NULL THEN '0' ELSE '1' END
+  FROM "_prisma_migrations" AS history
+  JOIN expected ON expected.migration_name = history.migration_name
+ ORDER BY expected.ordinal, history.started_at, history.id;
 SQL
     )" || return 1
 
@@ -300,27 +313,55 @@ SQL
     EMAIL_MIGRATION_TWO_STATE=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        if [[ "$line" != *"|"* ]] || [[ "${line#*|}" == *"|"* ]]; then
-            return 1
-        fi
-        name="${line%%|*}"
-        state="${line#*|}"
-        case "$state" in pending|applied|invalid) ;; *) return 1 ;; esac
+        separators="${line//[^|]/}"
+        [ "${#separators}" -eq 4 ] || return 1
+        IFS='|' read -r name checksum started_at finished rolled_back extra <<<"$line"
+        [ -z "$extra" ] && [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] &&
+            [[ "$started_at" =~ ^[0-9]+$ ]] && [[ "$finished" =~ ^[01]$ ]] &&
+            [[ "$rolled_back" =~ ^[01]$ ]] || return 1
         case "$name" in
             "$EMAIL_MIGRATION_ONE")
-                [ "$seen_one" = false ] || return 1
-                EMAIL_MIGRATION_ONE_STATE="$state"
-                seen_one=true
+                one_rows=$((one_rows + 1))
+                [ "$checksum" = "$EMAIL_MIGRATION_ONE_CHECKSUM" ] || one_invalid=true
+                if [ "$rolled_back" = 1 ]; then
+                    [ "$started_at" -le "$one_max_rollback_at" ] || one_max_rollback_at="$started_at"
+                elif [ "$finished" = 1 ]; then
+                    one_successes=$((one_successes + 1))
+                    one_success_at="$started_at"
+                else
+                    one_invalid=true
+                fi
                 ;;
             "$EMAIL_MIGRATION_TWO")
-                [ "$seen_two" = false ] || return 1
-                EMAIL_MIGRATION_TWO_STATE="$state"
-                seen_two=true
+                two_rows=$((two_rows + 1))
+                [ "$checksum" = "$EMAIL_MIGRATION_TWO_CHECKSUM" ] || two_invalid=true
+                if [ "$rolled_back" = 1 ]; then
+                    [ "$started_at" -le "$two_max_rollback_at" ] || two_max_rollback_at="$started_at"
+                elif [ "$finished" = 1 ]; then
+                    two_successes=$((two_successes + 1))
+                    two_success_at="$started_at"
+                else
+                    two_invalid=true
+                fi
                 ;;
             *) return 1 ;;
         esac
     done <<<"$output"
-    [ "$seen_one" = true ] && [ "$seen_two" = true ]
+
+    if [ "$one_rows" -eq 0 ]; then
+        EMAIL_MIGRATION_ONE_STATE=pending
+    elif [ "$one_invalid" = true ] || [ "$one_successes" -ne 1 ] || [ "$one_max_rollback_at" -ge "$one_success_at" ]; then
+        EMAIL_MIGRATION_ONE_STATE=invalid
+    else
+        EMAIL_MIGRATION_ONE_STATE=applied
+    fi
+    if [ "$two_rows" -eq 0 ]; then
+        EMAIL_MIGRATION_TWO_STATE=pending
+    elif [ "$two_invalid" = true ] || [ "$two_successes" -ne 1 ] || [ "$two_max_rollback_at" -ge "$two_success_at" ]; then
+        EMAIL_MIGRATION_TWO_STATE=invalid
+    else
+        EMAIL_MIGRATION_TWO_STATE=applied
+    fi
 }
 
 require_nonnegative_count() {
@@ -349,8 +390,10 @@ require_zero_app_sessions() {
 }
 
 retired_email_queue_runnable_count() {
-    docker compose -f "$COMPOSE_FILE" exec -T redis redis-cli --raw EVAL \
-        'return redis.call("LLEN", KEYS[1]) + redis.call("LLEN", KEYS[2]) + redis.call("ZCARD", KEYS[3]) + redis.call("ZCARD", KEYS[4]) + redis.call("ZCARD", KEYS[5]) + redis.call("LLEN", KEYS[6])' \
+    docker compose -f "$COMPOSE_FILE" exec -T redis sh -eu -c '
+      export REDISCLI_AUTH="$REDIS_PASSWORD"
+      exec redis-cli --no-auth-warning --raw EVAL \
+        '\''return redis.call("LLEN", KEYS[1]) + redis.call("LLEN", KEYS[2]) + redis.call("ZCARD", KEYS[3]) + redis.call("ZCARD", KEYS[4]) + redis.call("ZCARD", KEYS[5]) + redis.call("LLEN", KEYS[6])'\'' \
         6 \
         bull:email-notification:wait \
         bull:email-notification:active \
@@ -358,6 +401,7 @@ retired_email_queue_runnable_count() {
         bull:email-notification:prioritized \
         bull:email-notification:waiting-children \
         bull:email-notification:paused
+    '
 }
 
 active_email_lease_count() {
@@ -455,6 +499,31 @@ write_deployed_marker() {
     )
     mv -f -- "${DEPLOYED_SHA_FILE}.tmp" "$DEPLOYED_SHA_FILE"
     chmod 600 "$DEPLOYED_SHA_FILE"
+    [ "$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE")" = "$1" ]
+}
+
+remove_recovery_manifest() {
+    rm -f -- "$RECOVERY_MANIFEST" || return 1
+    [ ! -e "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ]
+}
+
+read_deployed_marker() {
+    local require_owner_only="$1"
+    local mode
+    local owner
+    local value
+    [ -f "$DEPLOYED_SHA_FILE" ] && [ ! -L "$DEPLOYED_SHA_FILE" ] || return 1
+    owner="$(stat -c '%u' "$DEPLOYED_SHA_FILE" 2>/dev/null || stat -f '%u' "$DEPLOYED_SHA_FILE")" || return 1
+    [ "$owner" = "$(id -u)" ] || return 1
+    mode="$(stat -c '%a' "$DEPLOYED_SHA_FILE" 2>/dev/null || stat -f '%Lp' "$DEPLOYED_SHA_FILE")" || return 1
+    if [ "$require_owner_only" = true ]; then
+        [ "$mode" = 600 ] || return 1
+    else
+        chmod 600 "$DEPLOYED_SHA_FILE" || return 1
+    fi
+    value="$(tr -d '\n' < "$DEPLOYED_SHA_FILE")"
+    [[ "$value" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
+    printf '%s' "$value" | tr '[:upper:]' '[:lower:]'
 }
 
 verify_image_ref_id() {
@@ -687,7 +756,6 @@ prune_old_rollback_images() {
 load_and_validate_recovery_manifest() {
     local mode
     local owner
-    local marker_sha
 
     [ -f "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ] || return 1
     mode="$(stat -c '%a' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%Lp' "$RECOVERY_MANIFEST")" || return 1
@@ -718,9 +786,8 @@ load_and_validate_recovery_manifest() {
     ' "$RECOVERY_MANIFEST" >/dev/null || return 1
 
     [ "$(jq -r '.expectedSha' "$RECOVERY_MANIFEST")" = "$EXPECTED_SHA" ] || return 1
-    [ "$(jq -r '.runningReleaseSha' "$RECOVERY_MANIFEST")" = "$RUNNING_RELEASE_SHA" ] || return 1
-    marker_sha="$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE" | tr '[:upper:]' '[:lower:]')"
-    [ "$marker_sha" = "$RUNNING_RELEASE_SHA" ] || return 1
+    MANIFEST_RUNNING_RELEASE_SHA="$(jq -r '.runningReleaseSha' "$RECOVERY_MANIFEST")"
+    [[ "$MANIFEST_RUNNING_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || return 1
     [ "$(jq -r '.migrations[0].name' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_ONE" ] || return 1
     [ "$(jq -r '.migrations[0].checksum' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_ONE_CHECKSUM" ] || return 1
     [ "$(jq -r '.migrations[1].name' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_TWO" ] || return 1
@@ -770,6 +837,10 @@ resume_forward_deployment() {
         echo "❌ Recovery manifest is missing, stale, malformed, or does not match this exact release."
         return 1
     }
+    [ "$MANIFEST_RUNNING_RELEASE_SHA" = "$RUNNING_RELEASE_SHA" ] || {
+        echo "❌ Recovery manifest does not match the exact deployed marker."
+        return 1
+    }
     verify_recorded_writer_absent_or_stopped "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" &&
         verify_recorded_writer_absent_or_stopped "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" &&
         require_no_running_writers || {
@@ -813,7 +884,10 @@ resume_forward_deployment() {
     fi
     write_deployed_marker "$EXPECTED_SHA"
     DEPLOY_COMMITTED=true
-    rm -f -- "$RECOVERY_MANIFEST"
+    remove_recovery_manifest || {
+        echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
+        return 1
+    }
     cleanup_deploy_temp_files
     trap - ERR INT TERM HUP
     echo "✅ Forward recovery completed at ${EXPECTED_SHA}."
@@ -848,12 +922,15 @@ deployment_failed() {
     if [ "$MAINTENANCE_MODE" = true ]; then
         if [ "$MIGRATION_STARTED" = true ]; then
             echo "⛔ Migration boundary was crossed; old application writers will not be restarted."
-            stop_current_writers_best_effort
+            if ! stop_current_writers_fail_closed; then
+                echo "❌ CRITICAL: application writer stop state is unresolved; keep the deployment locked and investigate exact container state."
+            fi
             echo "   Forward-recovery manifest retained: ${RECOVERY_MANIFEST}"
             echo "   Prove terminal migration success, then use --resume-forward with the exact expected SHA."
         elif [ "$OLD_WRITERS_STOPPED" = true ]; then
             if restore_exact_old_writers; then
-                rm -f -- "$RECOVERY_MANIFEST"
+                remove_recovery_manifest || \
+                    echo "❌ CRITICAL: pre-boundary manifest cleanup failed; remove it only after confirming old writers are healthy."
             else
                 echo "❌ CRITICAL: exact pre-boundary application restart needs operator attention."
             fi
@@ -985,24 +1062,51 @@ if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || stat -f '%u' "$STATE_DIR")" != 
 fi
 chmod 700 "$STATE_DIR"
 
-if [ -f "$DEPLOYED_SHA_FILE" ]; then
-    RUNNING_RELEASE_SHA="$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE" | tr '[:upper:]' '[:lower:]')"
+if [ "$RESUME_FORWARD" = true ]; then
+    RUNNING_RELEASE_SHA="$(read_deployed_marker true)" || {
+        echo "❌ Forward recovery requires an existing owner-only valid deployed marker."
+        exit 2
+    }
+elif [ -e "$DEPLOYED_SHA_FILE" ] || [ -L "$DEPLOYED_SHA_FILE" ]; then
+    RUNNING_RELEASE_SHA="$(read_deployed_marker false)" || {
+        echo "❌ Existing deployed marker is unsafe or malformed."
+        exit 2
+    }
 elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]; then
     RUNNING_RELEASE_SHA="$(printf '%s' "$PREVIOUS_RELEASE_SHA" | tr '[:upper:]' '[:lower:]')"
+    [[ "$RUNNING_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+        echo "❌ Previous deployed release SHA is invalid."
+        exit 2
+    }
+    write_deployed_marker "$RUNNING_RELEASE_SHA"
 else
-    echo "❌ No deployed-release marker exists. Set PREVIOUS_RELEASE_SHA to the currently running full SHA."
+    echo "❌ No deployed-release marker exists. Set PREVIOUS_RELEASE_SHA only for a normal bootstrap deploy."
     exit 2
 fi
 
-if [[ ! "$RUNNING_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "❌ Previous deployed release SHA is invalid."
-    exit 2
+# A durable expected marker is the commit point. If a signal or unlink failure
+# left the matching recovery manifest behind, either command mode may finish
+# that one idempotent cleanup without rebuilding, migrating, or restarting.
+if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then
+    [ "$OLD_SHA" = "$EXPECTED_SHA" ] || {
+        echo "❌ Deployed marker matches expected SHA but the checkout does not."
+        exit 1
+    }
+    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
+    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+    if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
+        load_and_validate_recovery_manifest || {
+            echo "❌ Committed marker has a stale or unsafe recovery manifest; refusing cleanup."
+            exit 1
+        }
+        remove_recovery_manifest || {
+            echo "❌ Recovery-manifest cleanup remains incomplete; rerun this exact command."
+            exit 1
+        }
+    fi
+    echo "✅ Deployment state is already committed and finalized at ${EXPECTED_SHA}."
+    exit 0
 fi
-
-# Establish the durable state marker before any mutation. This is especially
-# important for the first bootstrap, where the script itself may already have
-# been fast-forwarded while the running containers still use an older release.
-write_deployed_marker "$RUNNING_RELEASE_SHA"
 
 if [ "$RESUME_FORWARD" = true ]; then
     if [ "$OLD_SHA" != "$EXPECTED_SHA" ]; then
@@ -1273,7 +1377,10 @@ prune_old_rollback_images
 write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
 if [ "$MAINTENANCE_MODE" = true ]; then
-    rm -f -- "$RECOVERY_MANIFEST"
+    remove_recovery_manifest || {
+        echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
+        false
+    }
 fi
 trap - ERR INT TERM HUP
 

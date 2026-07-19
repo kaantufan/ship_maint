@@ -147,10 +147,12 @@ requireMatch(
   'Deploy must classify migration history and gate app sessions plus active and expired leases through owner psql',
 );
 requireMatch(
-  deploy.includes('history.checksum IS DISTINCT FROM expected.expected_checksum') &&
-    /history\.finished_at IS NOT NULL[\s\S]{0,120}?history\.rolled_back_at IS NULL[\s\S]{0,120}?\) = 1/.test(deploy) &&
-    /history\.rolled_back_at IS NULL[\s\S]{0,120}?history\.finished_at IS NULL[\s\S]{0,120}?\) = 0/.test(deploy),
-  'Migration classifier must require exact checksums, exactly one success, and no unresolved history',
+  deploy.includes("[ \"$checksum\" = \"$EMAIL_MIGRATION_ONE_CHECKSUM\" ] || one_invalid=true") &&
+    deploy.includes('one_successes=$((one_successes + 1))') &&
+    deploy.includes('[ "$one_max_rollback_at" -ge "$one_success_at" ]') &&
+    deploy.includes("history.migration_name || '|' || history.checksum") &&
+    deploy.includes('ORDER BY expected.ordinal, history.started_at, history.id'),
+  'Migration classifier must consume raw rows and require exact checksum, one success, no unresolved row, and older rollback history',
 );
 requireMatch(
   deploy.includes("WHERE usename = :'app_user'") && deploy.includes('pid <> pg_backend_pid()'),
@@ -164,6 +166,12 @@ requireMatch(
     deploy.includes('bull:email-notification:waiting-children') &&
     deploy.includes('bull:email-notification:paused'),
   'Deploy must aggregate every retired BullMQ runnable state without reading payloads',
+);
+requireMatch(
+  deploy.includes('export REDISCLI_AUTH="$REDIS_PASSWORD"') &&
+    deploy.includes('redis-cli --no-auth-warning --raw EVAL') &&
+    !/redis-cli[^\n]*(?:-a|--pass)\s/.test(deploy),
+  'Retired Redis queue gate must authenticate from container environment without secret argv',
 );
 requireMatch(
   deploy.includes('RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"') &&
@@ -194,10 +202,33 @@ requireMatch(
   'Deploy must route operational signals through the boundary-aware failure handler',
 );
 requireMatch(
+  deploy.includes('stop_current_writers_fail_closed()') &&
+    deploy.includes('docker compose -f "$COMPOSE_FILE" ps -a -q "$service"') &&
+    deploy.includes("docker inspect --format '{{.State.Running}}'") &&
+    deploy.includes('CRITICAL: application writer stop state is unresolved'),
+  'Post-boundary failure handler must exact-collect, stop, and verify every current writer fail-closed',
+);
+requireMatch(
   !/psql[^\n]*(?:postgresql:\/\/|POSTGRES_PASSWORD|DATABASE_URL)/.test(deploy),
   'Owner psql checks must not place a database URL or password in argv',
 );
-requireMatch(deploy.indexOf('if [ -f "$DEPLOYED_SHA_FILE" ]') < deploy.indexOf('elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]'), 'Durable deployed marker must take precedence over bootstrap environment state');
+requireMatch(
+  deploy.includes('RUNNING_RELEASE_SHA="$(read_deployed_marker true)"') &&
+    deploy.indexOf('RUNNING_RELEASE_SHA="$(read_deployed_marker true)"') < deploy.indexOf('elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]'),
+  'Forward recovery must require the existing strict marker before any bootstrap fallback',
+);
+requireMatch(
+  deploy.includes('if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]') &&
+    deploy.includes('remove_recovery_manifest') &&
+    deploy.includes('Deployment state is already committed and finalized'),
+  'Deploy must idempotently finish marker/manifest state after an interrupted commit',
+);
+const quarantineRunbook = read('docs/runbooks/email-submission-quarantine-migration-recovery.md');
+requireMatch(
+  (quarantineRunbook.match(/"deliveryStatus" IS DISTINCT FROM 'SUBMISSION_UNKNOWN'/g) || []).length === 2 &&
+    !/(^|\s)deliveryStatus IS DISTINCT FROM 'SUBMISSION_UNKNOWN'/.test(quarantineRunbook),
+  'Runbook fingerprint SQL must quote both camelCase deliveryStatus references',
+);
 requireMatch(deploy.includes('purge_cloudflare_service_worker_cache'), 'Deploy must purge fixed service-worker URLs from Cloudflare');
 requireMatch(deploy.includes('--header "@${CLOUDFLARE_AUTH_FILE}"'), 'Cloudflare bearer credentials must be passed from an owner-only file, not process argv');
 requireMatch(!/--header\s+["']Authorization: Bearer/.test(deploy), 'Cloudflare bearer credentials must not appear in process argv');

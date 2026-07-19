@@ -108,7 +108,7 @@ SELECT count(*)
  WHERE status = 'QUARANTINED'
    AND (
      channel <> 'EMAIL'
-     OR deliveryStatus IS DISTINCT FROM 'SUBMISSION_UNKNOWN'
+     OR "deliveryStatus" IS DISTINCT FROM 'SUBMISSION_UNKNOWN'
      OR "lockExpiresAt" IS NOT NULL
      OR "lockToken" IS NOT NULL
      OR "quarantinedAt" IS NULL
@@ -136,7 +136,7 @@ SELECT count(*)
  WHERE status = 'QUARANTINED'
    AND (
      channel <> 'EMAIL'
-     OR deliveryStatus IS DISTINCT FROM 'SUBMISSION_UNKNOWN'
+     OR "deliveryStatus" IS DISTINCT FROM 'SUBMISSION_UNKNOWN'
      OR "lockExpiresAt" IS NOT NULL
      OR "lockToken" IS NOT NULL
      OR "quarantinedAt" IS NULL
