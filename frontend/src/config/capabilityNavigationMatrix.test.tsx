@@ -118,16 +118,30 @@ describe('capability navigation surface matrix', () => {
         },
     );
 
-    it('denies a sector-disabled fleet definition on every surface', () => {
+    it.each(sectors)('allows selected-facility assets on every surface for %s', (sector) => {
         const item = getNavigationItem('fleet')!;
-        const capabilities = actorCapabilities('ADMIN', 'DEFAULT');
-        capabilities[CAPABILITY_KEYS.FLEET_READ] = false;
+        const capabilities = actorCapabilities('ADMIN', sector);
         const facilityId = 'facility-current';
 
-        expect(desktopDecision(item, 'DEFAULT', capabilities, facilityId)).toBe(false);
+        expect(item.capability).toBe(CAPABILITY_KEYS.FACILITIES_READ);
+        expect(item.href).toBe('/assets');
+        expect(desktopDecision(item, sector, capabilities, facilityId)).toBe(true);
+        expect(mobileDecision(item, capabilities, facilityId, sector)).toBe(true);
+        expect(paletteDecision(item, capabilities, facilityId, sector)).toBe(true);
+        expect(directRouteDecision(item, capabilities, facilityId, 'ready')).toBe(true);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('rejects legacy fleet.read when authoritative facilities.read is denied', () => {
+        const item = getNavigationItem('fleet')!;
+        const capabilities = emptyCapabilities();
+        capabilities[CAPABILITY_KEYS.FLEET_READ] = true;
+        const facilityId = 'facility-current';
+
+        expect(desktopDecision(item, 'MARITIME', capabilities, facilityId)).toBe(false);
         expect(mobileDecision(item, capabilities, facilityId, 'MARITIME')).toBe(false);
-        expect(paletteDecision(item, capabilities, facilityId, 'DEFAULT')).toBe(false);
-        expect(directRouteDecision(item, capabilities, facilityId, 'sector-disabled')).toBe(false);
+        expect(paletteDecision(item, capabilities, facilityId, 'MARITIME')).toBe(false);
+        expect(directRouteDecision(item, capabilities, facilityId, 'ready')).toBe(false);
         expect(screen.getByRole('alert')).toBeInTheDocument();
     });
 

@@ -74,9 +74,10 @@ const MAX_QUEUED_REQUESTS_HARD_LIMIT = 10000;
 function readPositiveInteger(
     environmentName: string,
     defaultValue: number,
-    maximum: number = Number.MAX_SAFE_INTEGER
+    maximum: number = Number.MAX_SAFE_INTEGER,
+    env: NodeJS.ProcessEnv = process.env
 ): number {
-    const rawValue = process.env[environmentName];
+    const rawValue = env[environmentName];
     const value = rawValue === undefined ? defaultValue : Number(rawValue);
 
     if (!Number.isSafeInteger(value) || value <= 0 || value > maximum) {
@@ -88,7 +89,7 @@ function readPositiveInteger(
     return value;
 }
 
-function readAIQueueConfigEnvironment(): Pick<
+function readAIQueueConfigEnvironment(env: NodeJS.ProcessEnv = process.env): Pick<
     AIConfig['rateLimit'],
     'maxQueuedRequests' | 'maxQueueWaitMs'
 > {
@@ -96,12 +97,14 @@ function readAIQueueConfigEnvironment(): Pick<
         maxQueuedRequests: readPositiveInteger(
             'AI_MAX_QUEUED_REQUESTS',
             DEFAULTS.MAX_QUEUED_REQUESTS,
-            MAX_QUEUED_REQUESTS_HARD_LIMIT
+            MAX_QUEUED_REQUESTS_HARD_LIMIT,
+            env
         ),
         maxQueueWaitMs: readPositiveInteger(
             'AI_MAX_QUEUE_WAIT_MS',
             DEFAULTS.MAX_QUEUE_WAIT_MS,
-            MAX_TIMER_DELAY_MS
+            MAX_TIMER_DELAY_MS,
+            env
         ),
     };
 }
@@ -111,8 +114,8 @@ function readAIQueueConfigEnvironment(): Pick<
  * Provider credentials intentionally remain lazy and are still checked only
  * when the AI configuration is first requested.
  */
-export function validateAIQueueConfigEnvironment(): void {
-    readAIQueueConfigEnvironment();
+export function validateAIQueueConfigEnvironment(env: NodeJS.ProcessEnv = process.env): void {
+    readAIQueueConfigEnvironment(env);
 }
 
 /**

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LogAction, UserRole, UserStatus } from '@prisma/client';
+import {
+    LogAction,
+    NotificationReconciliationDecision,
+    Prisma,
+    UserRole,
+    UserStatus,
+} from '@prisma/client';
 import { ConflictError } from '../utils/errors';
 
 const {
@@ -36,7 +42,7 @@ vi.mock('./emailService', () => ({
     sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
     sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
+vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import {
     assertExactTenantAdmin,
@@ -50,6 +56,7 @@ import {
     listTenantAccess,
     rejectLegacyTenantAccessPayload,
     rejectMovedTenantAccessEndpoint,
+    reconcileTenantAccessInvitation,
     requireExactTenantAdmin,
     resetTenantAccessPassword,
     resendTenantAccessConfirmation,
@@ -106,6 +113,11 @@ function dbWith(targetRow = target()) {
         refreshToken: { updateMany: vi.fn() },
         deviceSession: { updateMany: vi.fn() },
         activityLog: { create: vi.fn() },
+        notificationOutbox: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: vi.fn().mockImplementation(async ({ data }: any) => ({ id: data.id, ...data })),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
         $queryRaw: vi.fn().mockResolvedValue([]),
     };
     db.$transaction = vi.fn().mockImplementation((callback: (tx: any) => unknown) => callback(db));
@@ -160,8 +172,133 @@ describe('tenant access contract', () => {
         expect(row).not.toHaveProperty('rank.level');
         expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ role: { not: UserRole.SUPER_ADMIN }, _includeDeleted: true }),
+            select: expect.objectContaining({
+                notificationOutbox: expect.objectContaining({
+                    select: expect.objectContaining({ providerNextRetryAt: true }),
+                }),
+            }),
         }));
     });
+
+    it('serializes invitation resend eligibility from the full user snapshot', async () => {
+        const db = dbWith(target({
+            status: UserStatus.PENDING,
+            emailVerified: true,
+            emailVerificationResendAvailableAt: null,
+            notificationOutbox: [{
+                status: 'SENT',
+                deliveryStatus: 'CONFIRMED',
+                invitationExpiresAt: new Date('2026-07-18T10:00:00.000Z'),
+                lastAttemptAt: updatedAt,
+                submittedAt: updatedAt,
+                availableAt: updatedAt,
+                providerNextRetryAt: new Date('2026-07-18T09:30:00.000Z'),
+            }],
+        }));
+
+        const [row] = await listTenantAccess(db, actor);
+
+        expect(row.invitation).toMatchObject({ status: 'CONFIRMED', resendAllowed: false });
+        expect(Object.keys(row.invitation ?? {}).sort()).toEqual([
+            'executionStatus',
+            'lastAttemptAt',
+            'nextRetryAt',
+            'outboxId',
+            'quarantinedAt',
+            'reconciliationDecision',
+            'resendAllowed',
+            'resendAvailableAt',
+            'status',
+            'submittedAt',
+            'version',
+        ]);
+        expect(row.invitation).not.toHaveProperty('providerNextRetryAt');
+        expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+    });
+
+    it('denies resend capability after the latest invitation complaint', async () => {
+        const db = dbWith(target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-complained',
+            notificationOutbox: [{
+                invitationId: 'invitation-complained',
+                status: 'SENT',
+                deliveryStatus: 'COMPLAINED',
+                invitationExpiresAt: new Date('2099-07-18T10:00:00.000Z'),
+                lastAttemptAt: updatedAt,
+                submittedAt: updatedAt,
+                availableAt: updatedAt,
+                providerNextRetryAt: null,
+            }],
+        }));
+
+        const [row] = await listTenantAccess(db, actor);
+
+        expect(row.invitation).toMatchObject({ status: 'COMPLAINED', resendAllowed: false });
+        expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        expect(row.allowedActions).not.toContain('APPROVE');
+        expect(row.denialReasons.RESEND_CONFIRMATION).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+        expect(row.denialReasons.APPROVE).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+    });
+
+    it('preserves complaint capability suppression after lifecycle identifiers are cleared', async () => {
+        const db = dbWith(target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: null,
+            emailVerificationResendAvailableAt: null,
+            notificationOutbox: [{
+                invitationId: 'invitation-prior-complaint',
+                status: 'SENT',
+                deliveryStatus: 'COMPLAINED',
+                invitationExpiresAt: new Date('2099-07-18T10:00:00.000Z'),
+                lastAttemptAt: updatedAt,
+                submittedAt: updatedAt,
+                availableAt: updatedAt,
+                providerNextRetryAt: null,
+            }],
+        }));
+
+        const [row] = await listTenantAccess(db, actor);
+
+        expect(row.allowedActions).not.toContain('APPROVE');
+        expect(row.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        expect(row.denialReasons.APPROVE).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+        expect(row.denialReasons.RESEND_CONFIRMATION).toBe('INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+    });
+
+    it.each([
+        ['eligible terminal', 'SENT', 'SMTP_ACCEPTED', null, true],
+        ['active intent', 'PENDING', 'QUEUED', null, false],
+        ['cooldown', 'SENT', 'SMTP_ACCEPTED', new Date('2099-07-18T10:00:00.000Z'), false],
+    ] as const)(
+        'suppresses approve while exposing separate resend capability and availability for a %s current invitation',
+        async (_label, executionStatus, deliveryStatus, resendAvailableAt, resendAllowed) => {
+            const db = dbWith(target({
+                status: UserStatus.PENDING,
+                emailVerified: false,
+                emailVerificationInvitationId: 'invitation-current',
+                emailVerificationResendAvailableAt: resendAvailableAt,
+                notificationOutbox: [{
+                    invitationId: 'invitation-current',
+                    status: executionStatus,
+                    deliveryStatus,
+                    invitationExpiresAt: new Date('2099-07-18T10:00:00.000Z'),
+                    lastAttemptAt: updatedAt,
+                    submittedAt: updatedAt,
+                    availableAt: updatedAt,
+                    providerNextRetryAt: null,
+                }],
+            }));
+
+            const [row] = await listTenantAccess(db, actor);
+
+            expect(row.allowedActions).not.toContain('APPROVE');
+            expect(row.allowedActions).toContain('RESEND_CONFIRMATION');
+            expect(row.invitation?.resendAllowed).toBe(resendAllowed);
+        },
+    );
 
     it('exposes only server-computed actions and never offers SUPER_ADMIN assignment', async () => {
         const db = dbWith(target({ id: actor.id, role: UserRole.ADMIN }));
@@ -339,8 +476,9 @@ describe('tenant access helper and DTO edge cases', () => {
     it('maps deleted, inactive, pending, and active-admin users to safe capabilities', async () => {
         const rows = [
             target({ id: 'deleted', deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }),
-            target({ id: 'inactive', isActive: false, status: UserStatus.PENDING }),
-            target({ id: 'pending', status: UserStatus.PENDING }),
+            target({ id: 'inactive', isActive: false, status: UserStatus.PENDING, emailVerified: false }),
+            target({ id: 'pending', status: UserStatus.PENDING, emailVerified: false }),
+            target({ id: 'verified-pending', status: UserStatus.PENDING, emailVerified: true }),
             target({ id: 'active-admin', role: UserRole.ADMIN }),
             target({ id: 'no-session', deviceSessions: [], rank: null, updatedAt: 'legacy-version' }),
         ];
@@ -360,7 +498,11 @@ describe('tenant access helper and DTO edge cases', () => {
         expect(inactive.denialReasons.DEACTIVATE).toBe('PERSONNEL_ALREADY_INACTIVE');
         const pending = mapped.find((row) => row.id === 'pending')!;
         expect(pending.allowedActions).toContain('APPROVE');
-        expect(pending.allowedActions).toContain('RESEND_CONFIRMATION');
+        expect(pending.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        const verifiedPending = mapped.find((row) => row.id === 'verified-pending')!;
+        expect(verifiedPending.allowedActions).not.toContain('APPROVE');
+        expect(verifiedPending.allowedActions).not.toContain('RESEND_CONFIRMATION');
+        expect(verifiedPending.denialReasons.APPROVE).toBe('INVITATION_ALREADY_VERIFIED');
         const activeAdmin = mapped.find((row) => row.id === 'active-admin')!;
         expect(activeAdmin.denialReasons.DEACTIVATE).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
         expect(activeAdmin.denialReasons.CHANGE_ROLE).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
@@ -420,41 +562,45 @@ describe('tenant access role mutations', () => {
 });
 
 describe('tenant access state, scope, and rank mutations', () => {
-    it('supports activate, deactivate, approve, restore, and explicit patch state changes', async () => {
-        const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any }> = [
-            { action: 'ACTIVATE', row: target({ isActive: false }) },
-            { action: 'DEACTIVATE', row: target() },
-            { action: 'APPROVE', row: target({ status: UserStatus.PENDING }) },
-            { action: 'RESTORE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }) },
+    it('supports only named activate, deactivate, approve, and restore actions', async () => {
+        const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; queued: boolean }> = [
+            { action: 'ACTIVATE', row: target({ isActive: false }), queued: false },
+            { action: 'DEACTIVATE', row: target(), queued: false },
+            { action: 'APPROVE', row: target({ status: UserStatus.PENDING, emailVerified: false }), queued: true },
+            { action: 'RESTORE', row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }), queued: false },
+            { action: 'RESTORE', row: target({
+                deletedAt: new Date('2026-07-13T00:00:00.000Z'),
+                isActive: false,
+                status: UserStatus.PENDING,
+                emailVerified: false,
+            }), queued: true },
         ];
         for (const entry of cases) {
             const db = dbWith();
             lockFor(entry.row);
-            await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { action: entry.action }))
-                .resolves.toMatchObject({ id: 'user-2' });
+            const result = await changeTenantAccessState(
+                db, actor, 'user-2', updatedAt.toISOString(), { action: entry.action },
+            );
+            expect(result).toMatchObject({ data: { id: 'user-2' } });
+            expect(result.invitationQueued).toBe(entry.queued);
             expect(db.user.updateMany).toHaveBeenCalledOnce();
             expect(revokePersonnelSessions).toHaveBeenCalledWith(db, ['user-2']);
         }
-
-        const db = dbWith();
-        lockFor(target());
-        await changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {
-            isActive: true,
-            status: UserStatus.APPROVED,
-        });
-        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ isActive: true, status: UserStatus.APPROVED }),
-        }));
     });
 
     it('rejects invalid state payloads and state transitions before writes', async () => {
         const db = dbWith();
-        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), {}))
-            .rejects.toMatchObject({ code: 'NO_ACCESS_CHANGES' });
-        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { isActive: 'yes' as any }))
-            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
-        await expect(changeTenantAccessState(db, actor, 'user-2', updatedAt.toISOString(), { status: 'NOT_A_STATUS' as any }))
-            .rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE' });
+        lockFor(target());
+        for (const payload of [
+            {},
+            { isActive: true },
+            { status: UserStatus.APPROVED },
+            { action: 'ACTIVATE', isActive: true },
+        ]) {
+            await expect(changeTenantAccessState(
+                db, actor, 'user-2', updatedAt.toISOString(), payload as any,
+            )).rejects.toMatchObject({ code: 'INVALID_ACCESS_STATE_PAYLOAD' });
+        }
 
         const transitions: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; code: string }> = [
             { action: 'RESTORE', row: target(), code: 'INVALID_ACCESS_STATE' },
@@ -469,6 +615,206 @@ describe('tenant access state, scope, and rank mutations', () => {
                 .rejects.toMatchObject({ code: entry.code });
             expect(stateDb.user.updateMany).not.toHaveBeenCalled();
         }
+        const verifiedPendingDb = dbWith();
+        lockFor(target({ status: UserStatus.PENDING, emailVerified: true }));
+        await expect(changeTenantAccessState(
+            verifiedPendingDb, actor, 'user-2', updatedAt.toISOString(), { action: 'APPROVE' },
+        )).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
+        expect(verifiedPendingDb.user.updateMany).not.toHaveBeenCalled();
+        expect(verifiedPendingDb.notificationOutbox.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['APPROVE', null],
+        ['RESTORE', new Date('2026-07-13T00:00:00.000Z')],
+    ] as const)('enforces invitation cooldown for direct %s without side effects', async (action, deletedAt) => {
+        const cooling = target({
+            status: UserStatus.PENDING,
+            isActive: deletedAt === null,
+            deletedAt,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-current',
+            emailVerificationResendAvailableAt: new Date('2099-07-18T10:00:00.000Z'),
+        });
+        const db = dbWith(cooling);
+        lockFor(cooling);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            cooling.id,
+            updatedAt.toISOString(),
+            { action },
+        )).rejects.toMatchObject({ code: 'INVITATION_RESEND_COOLDOWN' });
+
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(revokePersonnelSessions).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('rejects direct approve for a complained invitation without user, outbox, or audit mutations', async () => {
+        const complained = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-complained',
+        });
+        const db = dbWith(complained);
+        db.notificationOutbox.findFirst.mockResolvedValueOnce({ id: 'outbox-complained' });
+        lockFor(complained);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            complained.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+        expect(revokePersonnelSessions).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('keeps legacy pending personnel with no current invitation approvable', async () => {
+        const legacyPending = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: null,
+            emailVerificationResendAvailableAt: null,
+        });
+        const db = dbWith(legacyPending);
+        lockFor(legacyPending);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            legacyPending.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).resolves.toMatchObject({ invitationQueued: true });
+
+        expect(db.user.updateMany).toHaveBeenCalledOnce();
+        expect(db.notificationOutbox.create).toHaveBeenCalledOnce();
+        expect(writePersonnelAudit).toHaveBeenCalledOnce();
+    });
+
+    it('queues direct approve for a current lifecycle only after its cooldown has elapsed', async () => {
+        const elapsed = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationToken: 'valid-current-token',
+            emailVerificationExpires: new Date('2099-07-18T10:00:00.000Z'),
+            emailVerificationInvitationId: 'invitation-current',
+            emailVerificationResendAvailableAt: new Date('2020-07-18T10:00:00.000Z'),
+        });
+        const db = dbWith(elapsed);
+        lockFor(elapsed);
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            elapsed.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).resolves.toMatchObject({ invitationQueued: true });
+
+        expect(db.user.updateMany).toHaveBeenCalledOnce();
+        expect(db.notificationOutbox.create).toHaveBeenCalledOnce();
+        expect(writePersonnelAudit).toHaveBeenCalledOnce();
+    });
+
+    it('blocks approve after complaint history survives deactivate and lifecycle clearing', async () => {
+        const complained = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationToken: 'current-token',
+            emailVerificationExpires: new Date('2099-07-18T10:00:00.000Z'),
+            emailVerificationInvitationId: 'invitation-complained',
+            emailVerificationResendAvailableAt: new Date('2020-07-18T10:00:00.000Z'),
+        });
+        const db = dbWith(complained);
+        lockFor(complained);
+
+        await changeTenantAccessState(
+            db,
+            actor,
+            complained.id,
+            updatedAt.toISOString(),
+            { action: 'DEACTIVATE' },
+        );
+        expect(db.user.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                emailVerificationToken: null,
+                emailVerificationInvitationId: null,
+                emailVerificationResendAvailableAt: null,
+            }),
+        }));
+
+        vi.clearAllMocks();
+        const inactiveCleared = target({
+            status: UserStatus.PENDING,
+            isActive: false,
+            deletedAt: null,
+            emailVerified: false,
+            emailVerificationToken: null,
+            emailVerificationExpires: null,
+            emailVerificationInvitationId: null,
+            emailVerificationResendAvailableAt: null,
+        });
+        lockFor(inactiveCleared);
+        await changeTenantAccessState(
+            db,
+            actor,
+            inactiveCleared.id,
+            updatedAt.toISOString(),
+            { action: 'ACTIVATE' },
+        );
+
+        vi.clearAllMocks();
+        const activeCleared = { ...inactiveCleared, isActive: true };
+        lockFor(activeCleared);
+        db.notificationOutbox.findFirst.mockResolvedValueOnce({ id: 'outbox-prior-complaint' });
+
+        await expect(changeTenantAccessState(
+            db,
+            actor,
+            activeCleared.id,
+            updatedAt.toISOString(),
+            { action: 'APPROVE' },
+        )).rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+        expect(revokePersonnelSessions).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('invalidates pending and processing invitation rows without stealing a processing lease', async () => {
+        const row = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-1',
+        });
+        const db = dbWith(row);
+        lockFor(row);
+
+        await changeTenantAccessState(db, actor, row.id, updatedAt.toISOString(), { action: 'DEACTIVATE' });
+
+        expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(2);
+        expect(db.notificationOutbox.updateMany.mock.calls[0][0]).toMatchObject({
+            where: { status: { in: ['PENDING', 'QUARANTINED'] }, invitationId: 'invitation-1' },
+            data: { status: 'DEAD_LETTER', deliveryStatus: 'EXPIRED' },
+        });
+        const processing = db.notificationOutbox.updateMany.mock.calls[1][0];
+        expect(processing.where).toMatchObject({ status: 'PROCESSING', invitationId: 'invitation-1' });
+        expect(processing.data).toMatchObject({ deliveryStatus: 'EXPIRED' });
+        expect(processing.data).not.toHaveProperty('status');
+        expect(processing.data).not.toHaveProperty('lockToken');
+        expect(processing.data).not.toHaveProperty('lockExpiresAt');
     });
 
     it('replaces facility scope with tenant-scoped assignments and validates inputs', async () => {
@@ -528,14 +874,28 @@ describe('tenant access email and account lifecycle mutations', () => {
         expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ passwordResetToken: expect.any(String), passwordResetExpires: expect.any(Date) }),
         }));
+        const storedDigest = db.user.updateMany.mock.calls[0][0].data.passwordResetToken;
+        expect(storedDigest).toMatch(/^[0-9a-f]{64}$/);
+        expect(db.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                eventType: 'SECURITY_PASSWORD_RESET',
+                recipientId: 'user-2',
+                recipientEmailSnapshot: null,
+                payload: Prisma.DbNull,
+            }),
+        }));
 
-        const pendingDb = dbWith(target({ status: UserStatus.PENDING }));
-        lockFor(target({ status: UserStatus.PENDING }));
+        const pendingDb = dbWith(target({ status: UserStatus.PENDING, emailVerified: false }));
+        lockFor(target({ status: UserStatus.PENDING, emailVerified: false }));
         await expect(resendTenantAccessConfirmation(pendingDb, actor, 'user-2', updatedAt.toISOString()))
             .resolves.toMatchObject({ id: 'user-2' });
         expect(pendingDb.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ emailVerificationToken: expect.any(String), emailVerificationExpires: expect.any(Date) }),
         }));
+        expect(writePersonnelAudit.mock.calls.at(-1)?.[5]).toEqual(expect.objectContaining({
+            expiresAt: expect.any(Date),
+        }));
+        expect(writePersonnelAudit.mock.calls.at(-1)?.[5]).not.toHaveProperty('invitationId');
 
         const inactiveDb = dbWith(target({ isActive: false }));
         lockFor(target({ isActive: false }));
@@ -545,11 +905,74 @@ describe('tenant access email and account lifecycle mutations', () => {
         lockFor(target({ status: UserStatus.APPROVED }));
         await expect(resendTenantAccessConfirmation(nonPendingDb, actor, 'user-2', updatedAt.toISOString()))
             .rejects.toMatchObject({ code: 'INVALID_PERSONNEL_STATUS' });
+
+        const verifiedPendingDb = dbWith(target({ status: UserStatus.PENDING, emailVerified: true }));
+        lockFor(target({ status: UserStatus.PENDING, emailVerified: true }));
+        await expect(resendTenantAccessConfirmation(
+            verifiedPendingDb, actor, 'user-2', updatedAt.toISOString(),
+        )).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
+        expect(verifiedPendingDb.user.updateMany).not.toHaveBeenCalled();
+        expect(verifiedPendingDb.notificationOutbox.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects tenant-admin reset suppression before token, session, audit, or outbox mutation', async () => {
+        const complained = target({ emailDeliveryComplaintAt: new Date('2026-07-19T08:00:00.000Z') });
+        const db = dbWith(complained);
+        lockFor(complained);
+
+        await expect(resetTenantAccessPassword(db, actor, complained.id, updatedAt.toISOString()))
+            .rejects.toMatchObject({ code: 'SECURITY_EMAIL_COMPLAINT_SUPPRESSED' });
+
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(revokePersonnelSessions).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('propagates outbox failure so the enclosing reset transaction can roll back', async () => {
+        const db = dbWith();
+        db.notificationOutbox.create.mockRejectedValueOnce(new Error('outbox unavailable'));
+        lockFor();
+
+        await expect(resetTenantAccessPassword(db, actor, 'user-2', updatedAt.toISOString()))
+            .rejects.toThrow('outbox unavailable');
+        expect(db.user.updateMany).toHaveBeenCalledOnce();
+        expect(revokePersonnelSessions).toHaveBeenCalledOnce();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('rejects a direct resend bypass for the current complained invitation without mutations', async () => {
+        const complained = target({
+            status: UserStatus.PENDING,
+            emailVerified: false,
+            emailVerificationInvitationId: 'invitation-complained',
+        });
+        const db = dbWith(complained);
+        db.notificationOutbox.findFirst.mockResolvedValueOnce({ id: 'outbox-complained' });
+        lockFor(complained);
+
+        await expect(resendTenantAccessConfirmation(db, actor, complained.id, updatedAt.toISOString()))
+            .rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+        expect(db.notificationOutbox.findFirst).toHaveBeenCalledWith({
+            where: {
+                companyId: actor.companyId,
+                recipientId: complained.id,
+                eventType: 'TENANT_ACCESS_INVITATION',
+                channel: 'EMAIL',
+                deliveryStatus: 'COMPLAINED',
+            },
+            select: { id: true },
+        });
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(db.user.updateMany).not.toHaveBeenCalled();
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
     });
 
     it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {
         const db = dbWith();
-        const newUser = target({ id: 'new-user', status: UserStatus.PENDING });
+        const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
         db.user.findFirst.mockReset();
         db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
         db.user.create.mockResolvedValue(newUser);
@@ -573,6 +996,14 @@ describe('tenant access email and account lifecycle mutations', () => {
         }));
         expect(db.facilityAssignment.createMany).toHaveBeenCalled();
         expect(db.partAssignment.createMany).toHaveBeenCalled();
+        expect(db.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                eventType: 'TENANT_ACCESS_INVITATION',
+                recipientId: 'new-user',
+                payload: Prisma.DbNull,
+                deliveryStatus: 'QUEUED',
+            }),
+        }));
 
         const duplicate = dbWith();
         await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com' }))
@@ -594,8 +1025,186 @@ describe('tenant access email and account lifecycle mutations', () => {
             .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
     });
 
+    it('fails the account transaction when durable invitation intent cannot be persisted', async () => {
+        const db = dbWith();
+        const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
+        db.user.findFirst.mockReset();
+        db.user.findFirst.mockResolvedValueOnce(null);
+        db.user.create.mockResolvedValue(newUser);
+        db.notificationOutbox.create.mockRejectedValue(new Error('outbox unavailable'));
+        lockForCreate();
+
+        await expect(createTenantAccess(db, actor, {
+            name: 'New Technician',
+            email: 'new@example.com',
+        })).rejects.toThrow('outbox unavailable');
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+    });
+
     it('returns the tenant-scoped Prisma client for request handlers', () => {
         expect(tenantAccessDbForRequest(actor.companyId)).toEqual({ tenant: true });
         expect(getTenantPrisma).toHaveBeenCalledWith(actor.companyId);
+    });
+});
+
+describe('invitation submission reconciliation', () => {
+    const outboxUpdatedAt = new Date('2026-07-19T10:00:00.000Z');
+    const eligibleTarget = () => target({
+        status: UserStatus.PENDING,
+        isActive: true,
+        deletedAt: null,
+        emailVerified: false,
+        emailDeliveryComplaintAt: null,
+        emailVerificationInvitationId: 'invitation-1',
+        emailVerificationToken: 'never-audit-this-token',
+        emailVerificationExpires: new Date('2026-07-20T10:00:00.000Z'),
+        notificationOutbox: [],
+    });
+    const ambiguousOutbox = (overrides: Record<string, unknown> = {}) => ({
+        id: 'outbox-1',
+        companyId: actor.companyId,
+        recipientId: 'user-2',
+        status: 'QUARANTINED',
+        deliveryStatus: 'SUBMISSION_UNKNOWN',
+        invitationId: 'invitation-1',
+        invitationExpiresAt: new Date('2026-07-20T10:00:00.000Z'),
+        updatedAt: outboxUpdatedAt,
+        ...overrides,
+    });
+    const input = (overrides: Record<string, unknown> = {}) => ({
+        outboxId: 'outbox-1',
+        expectedVersion: updatedAt.toISOString(),
+        expectedOutboxVersion: outboxUpdatedAt.toISOString(),
+        decision: NotificationReconciliationDecision.RETRY_APPROVED,
+        reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+        ...overrides,
+    });
+
+    it.each([
+        UserRole.MANAGER,
+        UserRole.TECHNICIAN,
+        UserRole.VIEWER,
+        UserRole.REQUESTER,
+        UserRole.SUPER_ADMIN,
+    ])('rejects non-exact ADMIN role %s before tenant reads', async (role) => {
+        const db = dbWith(eligibleTarget());
+        await expect(reconcileTenantAccessInvitation(
+            db,
+            { ...actor, role },
+            'user-2',
+            input(),
+        )).rejects.toMatchObject({ code: 'TENANT_ACCESS_ADMIN_REQUIRED' });
+        expect(db.user.findFirst).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('requeues the same row once and writes only secret-free audit metadata in the transaction', async () => {
+        const recipient = eligibleTarget();
+        const outbox = ambiguousOutbox();
+        const db = dbWith(recipient);
+        db.notificationOutbox.findFirst.mockResolvedValue(outbox);
+        lockFor(recipient);
+
+        await expect(reconcileTenantAccessInvitation(db, actor, recipient.id, input()))
+            .resolves.toMatchObject({ id: recipient.id });
+        expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: outbox.id,
+                companyId: actor.companyId,
+                recipientId: recipient.id,
+                status: 'QUARANTINED',
+                deliveryStatus: 'SUBMISSION_UNKNOWN',
+                updatedAt: outboxUpdatedAt,
+            }),
+            data: expect.objectContaining({
+                status: 'PENDING',
+                deliveryStatus: 'QUEUED',
+                submissionAttemptId: null,
+                reconciledById: actor.id,
+                reconciliationDecision: 'RETRY_APPROVED',
+                reconciliationReasonCode: input().reasonCode,
+            }),
+        }));
+        expect(writePersonnelAudit).toHaveBeenCalledTimes(1);
+        const auditArguments = writePersonnelAudit.mock.calls[0];
+        expect(auditArguments[0]).toBe(db);
+        const serializedAudit = JSON.stringify(auditArguments.slice(1));
+        expect(serializedAudit).not.toContain(recipient.email);
+        expect(serializedAudit).not.toContain((recipient as any).emailVerificationToken);
+        expect(serializedAudit).not.toContain('Body');
+        expect(serializedAudit).not.toContain('<correlation@example.test>');
+        expect(serializedAudit).not.toContain('secret');
+    });
+
+    it('cancels without pretending SMTP rejection', async () => {
+        const recipient = eligibleTarget();
+        const db = dbWith(recipient);
+        db.notificationOutbox.findFirst.mockResolvedValue(ambiguousOutbox());
+        lockFor(recipient);
+        await reconcileTenantAccessInvitation(db, actor, recipient.id, input({
+            decision: NotificationReconciliationDecision.CANCELLED,
+            reasonCode: 'RECIPIENT_REQUEST',
+        }));
+        expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: 'DEAD_LETTER',
+                deliveryStatus: 'SUBMISSION_UNKNOWN',
+                lastError: 'EMAIL_SUBMISSION_CANCELLED',
+                reconciliationDecision: 'CANCELLED',
+            }),
+        }));
+    });
+
+    it('returns tenant-safe not-found for a foreign outbox id', async () => {
+        const recipient = eligibleTarget();
+        const db = dbWith(recipient);
+        db.notificationOutbox.findFirst.mockResolvedValue(null);
+        await expect(reconcileTenantAccessInvitation(db, actor, recipient.id, input({ outboxId: 'foreign-outbox' })))
+            .rejects.toMatchObject({ code: 'INVITATION_RECONCILIATION_NOT_FOUND', statusCode: 404 });
+        expect(lockContext).not.toHaveBeenCalled();
+    });
+
+    it('rejects stale outbox evidence and a reason code outside the decision allowlist', async () => {
+        const recipient = eligibleTarget();
+        const db = dbWith(recipient);
+        db.notificationOutbox.findFirst.mockResolvedValue(ambiguousOutbox());
+        lockFor(recipient);
+        await expect(reconcileTenantAccessInvitation(db, actor, recipient.id, input({
+            expectedOutboxVersion: '2026-07-19T09:59:59.000Z',
+        }))).rejects.toMatchObject({ code: 'INVITATION_RECONCILIATION_STALE' });
+        await expect(reconcileTenantAccessInvitation(db, actor, recipient.id, input({
+            reasonCode: 'EVIDENCE_UNAVAILABLE',
+        }))).rejects.toMatchObject({ code: 'INVITATION_RECONCILIATION_REASON_CODE_INVALID' });
+    });
+
+    it.each([
+        ['complained', { emailDeliveryComplaintAt: new Date('2026-07-19T09:00:00.000Z') }, {}],
+        ['expired', { emailVerificationExpires: new Date('2026-07-18T09:00:00.000Z') }, {}],
+        ['verified', { emailVerified: true }, {}],
+        ['deactivated', { isActive: false }, {}],
+        ['superseded', { emailVerificationInvitationId: 'other-invitation' }, {}],
+        ['not quarantined', {}, { status: 'DEAD_LETTER' }],
+    ])('fails closed for %s recipient/outbox state', async (_label, targetOverrides, outboxOverrides) => {
+        const recipient = eligibleTarget();
+        Object.assign(recipient, targetOverrides);
+        const db = dbWith(recipient);
+        db.notificationOutbox.findFirst.mockResolvedValue(ambiguousOutbox(outboxOverrides));
+        lockFor(recipient);
+        await expect(reconcileTenantAccessInvitation(db, actor, recipient.id, input()))
+            .rejects.toMatchObject({ code: 'INVITATION_RECONCILIATION_INELIGIBLE' });
+        expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('propagates audit failure so mutation and append-only event share one rollback boundary', async () => {
+        const recipient = eligibleTarget();
+        const db = dbWith(recipient);
+        db.notificationOutbox.findFirst.mockResolvedValue(ambiguousOutbox());
+        lockFor(recipient);
+        writePersonnelAudit.mockRejectedValueOnce(new Error('audit unavailable'));
+        await expect(reconcileTenantAccessInvitation(db, actor, recipient.id, input()))
+            .rejects.toThrow('audit unavailable');
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(1);
+        expect(writePersonnelAudit).toHaveBeenCalledTimes(1);
     });
 });

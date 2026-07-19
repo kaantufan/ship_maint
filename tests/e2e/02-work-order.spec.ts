@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 test.describe('Work Order CRUD', () => {
     test('admin can navigate to work orders list', async ({ loggedInAdmin }) => {
         await loggedInAdmin.goto('/work-orders');
-        await expect(loggedInAdmin.getByRole('heading', { name: /work orders|iş emirleri/i })).toBeVisible();
+        await expect(loggedInAdmin.getByRole('heading', { level: 1, name: /work orders|iş emirleri/i })).toBeVisible();
     });
 
     test('work order list loads and shows records or empty state', async ({ loggedInAdmin }) => {

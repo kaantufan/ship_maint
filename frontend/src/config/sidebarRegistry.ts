@@ -17,7 +17,7 @@ import {
     BookOpenText as BookOpen,
     FileText,
     Buildings as Building2,
-    Boat as Ship,
+    TreeStructure,
     Package,
     Truck,
     ChartBar as BarChart3,
@@ -39,16 +39,12 @@ import {
     type NavigationItemDef,
 } from './capabilityRegistry';
 
-// Kept as a compatibility export for presentation consumers.  The scope is
-// owned by capabilityRegistry; no sidebar/mobile/palette copy may diverge.
-export { FLEET_SECTORS } from './capabilityRegistry';
-
 export type SidebarGroup =
     | 'OPERATIONS'      // Ana operasyon: Panel, İş Emirleri, Bakım, SLA, Kontrol Listeleri
-    | 'ASSETS'          // Varlıklar: Filo/Tesisler, Envanter, Tedarikçiler, Satın Alma
+    | 'ASSETS'          // Varlıklar: seçili tesis sistemleri, Envanter, Tedarikçiler, Satın Alma
     | 'REFERENCE'       // Referans: Sertifikalar, Anketler, Uyumluluk
     | 'INSIGHTS'        // Analiz: Raporlar
-    | 'MANAGEMENT';     // Yönetim: Personel, Ayarlar
+    | 'MANAGEMENT';     // Yönetim: tesis portföyü, Personel, Ayarlar
 
 export interface SidebarItemDef {
     id: string;
@@ -56,7 +52,7 @@ export interface SidebarItemDef {
     icon: any;
     /** "facilities" gibi useTerminology key'i, ya da i18n path "sla.title" */
     labelSource:
-        | { type: 'term'; key: 'dashboard' | 'workOrders' | 'maintenance' | 'fleet' | 'facilities' | 'inventory' | 'suppliers' | 'manuals' | 'certificates' | 'personnel' | 'settings' }
+        | { type: 'term'; key: 'dashboard' | 'workOrders' | 'maintenance' | 'systems' | 'facilities' | 'inventory' | 'suppliers' | 'manuals' | 'certificates' | 'personnel' | 'settings' }
         | { type: 'i18n'; key: string; fallback: string };
     /** Bu sektörlerde üste alınır (pinned) — sıralamada öne çekilir */
     pinnedFor?: Sector[];
@@ -123,23 +119,12 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
         requiresPersonnelManagement: true,
     },
 
-    // ASSETS — Filo (sadece fleet sektörleri)
+    // ASSETS — selected-facility System -> Part hierarchy.
     {
         id: 'fleet',
-        icon: Ship,
-        labelSource: { type: 'term', key: 'fleet' },
-        pinnedFor: ['MARITIME', 'AVIATION', 'TRANSPORTATION'],
+        icon: TreeStructure,
+        labelSource: { type: 'term', key: 'systems' },
         group: 'ASSETS',
-    },
-    // ASSETS — Tesisler.  Facilities is a tenant-level entry point and is
-    // intentionally available in every sector; the canonical registry owns
-    // any future sector gate.
-    {
-        id: 'facilities',
-        icon: Building2,
-        labelSource: { type: 'term', key: 'facilities' },
-        group: 'ASSETS',
-        dataTour: 'facilities-nav',
     },
     {
         id: 'inventory',
@@ -206,6 +191,15 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     },
 
     // MANAGEMENT
+    // Facilities is the tenant-wide portfolio entry point. Its canonical
+    // route remains universally available; only its presentation group moves.
+    {
+        id: 'facilities',
+        icon: Building2,
+        labelSource: { type: 'term', key: 'facilities' },
+        group: 'MANAGEMENT',
+        dataTour: 'facilities-nav',
+    },
     {
         id: 'personnel',
         icon: Users,

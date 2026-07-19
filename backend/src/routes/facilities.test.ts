@@ -132,6 +132,7 @@ vi.mock('@prisma/client', () => ({
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
 import cache, { cacheKey } from '../config/cache';
+import logger from '../config/logger';
 
 import facilitiesRouter from './facilities';
 import dashboardRouter from './dashboard';
@@ -499,6 +500,42 @@ describe('Facilities Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.id).toBe('fac-1');
+            expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith({
+                where: {
+                    id: 'fac-1',
+                    companyId: 'company-1',
+                    deletedAt: null,
+                },
+                include: {
+                    facilityType: true,
+                    systems: {
+                        where: {
+                            companyId: 'company-1',
+                            facilityId: 'fac-1',
+                            deletedAt: null,
+                        },
+                        include: {
+                            parts: {
+                                where: {
+                                    companyId: 'company-1',
+                                    deletedAt: null,
+                                },
+                                select: {
+                                    id: true,
+                                    name: true,
+                                    criticality: true,
+                                    nextMaintenanceDate: true,
+                                    warningDaysBefore: true,
+                                    maintenanceIntervalDays: true,
+                                    partNumber: true,
+                                    companyId: true,
+                                    systemId: true,
+                                },
+                            },
+                        },
+                    },
+                },
+            });
         });
 
         it('returns 404 when facility not found', async () => {
@@ -513,7 +550,9 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Facility not found');
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
         });
 
         it('returns 403 when personnel has no assignment to facility', async () => {
@@ -530,7 +569,12 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('No access to this facility');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FACILITY_ACCESS_DENIED',
+                    message: 'No access to this facility',
+                },
+            });
         });
 
         it('returns facility when personnel IS assigned', async () => {
@@ -565,7 +609,20 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch facility');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FACILITY_DETAIL_FETCH_FAILED',
+                    message: 'Failed to fetch facility',
+                },
+            });
+            expect(logger.error).toHaveBeenCalledWith(
+                'Failed to fetch facility detail',
+                expect.objectContaining({
+                    facilityId: 'fac-1',
+                    companyId: 'company-1',
+                    error: expect.any(Error),
+                }),
+            );
         });
     });
 

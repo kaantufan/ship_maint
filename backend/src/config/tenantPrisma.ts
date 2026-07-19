@@ -26,6 +26,7 @@ const TENANT_SCOPED_MODELS = new Set([
     'procurementCommand',
     'procurementAudit',
     'notificationOutbox',
+    'emailDeliveryEvent',
     'purchaseReceipt',
     'purchaseReceiptLine',
     'purchaseOrderItem',

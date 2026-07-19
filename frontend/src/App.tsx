@@ -138,6 +138,17 @@ function DashboardRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="dashboard">{children}</RequireNavigation>;
 }
 
+/** Preserve legacy asset deep links without maintaining a second UI route. */
+export function LegacyFleetRedirect() {
+    const location = useLocation();
+    return (
+        <Navigate
+            to={{ pathname: '/assets', search: location.search, hash: location.hash }}
+            replace
+        />
+    );
+}
+
 // Admin-only Route component
 function AdminRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="settings">{children}</RequireNavigation>;
@@ -157,7 +168,7 @@ function TechnicianRoute({ children }: { children: React.ReactNode }) {
     return <RequireCapability navigationId="purchase-orders" capability={CAPABILITY_KEYS.PROCUREMENT_CREATE}>{children}</RequireCapability>;
 }
 
-function TenantRoutes() {
+export function TenantRoutes() {
     const location = useLocation();
     return (
         <Routes location={location}>
@@ -181,7 +192,8 @@ function TenantRoutes() {
             >
                 <Route index element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
                 <Route path="dashboard" element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
-                <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
+                <Route path="assets" element={<RequireNavigation navigationId="fleet"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireNavigation>} />
+                <Route path="fleet" element={<LegacyFleetRedirect />} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
@@ -259,7 +271,7 @@ function AdminRoutes() {
     );
 }
 
-function FullRoutes() {
+export function FullRoutes() {
     // Dev/localhost only — combines both tenant and admin surfaces in a single Routes
     const location = useLocation();
     return (
@@ -284,7 +296,8 @@ function FullRoutes() {
             >
                 <Route index element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
                 <Route path="dashboard" element={<DashboardRoute><AnimatedPage><Dashboard /></AnimatedPage></DashboardRoute>} />
-                <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
+                <Route path="assets" element={<RequireNavigation navigationId="fleet"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireNavigation>} />
+                <Route path="fleet" element={<LegacyFleetRedirect />} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />

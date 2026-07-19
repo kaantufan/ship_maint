@@ -11,6 +11,7 @@ const {
     changeTenantOperationalRank,
     resetTenantAccessPassword,
     resendTenantAccessConfirmation,
+    reconcileTenantAccessInvitation,
     listTenantAccess,
     getTenantAccessUser,
 } = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const {
     changeTenantOperationalRank: vi.fn(),
     resetTenantAccessPassword: vi.fn(),
     resendTenantAccessConfirmation: vi.fn(),
+    reconcileTenantAccessInvitation: vi.fn(),
     listTenantAccess: vi.fn(),
     getTenantAccessUser: vi.fn(),
 }));
@@ -39,11 +41,12 @@ vi.mock('../services/tenantAccessService', () => ({
     changeTenantOperationalRank,
     resetTenantAccessPassword,
     resendTenantAccessConfirmation,
+    reconcileTenantAccessInvitation,
     listTenantAccess,
     getTenantAccessUser,
     requireExactTenantAdmin: (_req: any, _res: any, next: any) => next(),
     findLegacyTenantAccessFields: (body: Record<string, unknown>) => Object.keys(body)
-        .filter((key) => ['role', 'rankId', 'password', 'delete', 'restore'].includes(key)),
+        .filter((key) => ['role', 'rankId', 'password', 'delete', 'restore', 'status', 'isActive'].includes(key)),
 }));
 
 import router from './tenantAccess';
@@ -105,6 +108,57 @@ describe('tenant access route contract', () => {
         expect(changeTenantAccessState).not.toHaveBeenCalled();
     });
 
+    it('rejects raw and mixed lifecycle fields before the named-action service', async () => {
+        for (const body of [
+            { expectedVersion: 'v1', status: UserStatus.APPROVED },
+            { expectedVersion: 'v1', isActive: true },
+            { expectedVersion: 'v1', action: 'APPROVE', status: UserStatus.PENDING },
+        ]) {
+            const res = response();
+            await handler('patch', '/:id/state')({
+                user: reqUser,
+                params: { id: 'target-1' },
+                body,
+            } as any, res);
+            expect(res.status).toHaveBeenCalledWith(400);
+        }
+        expect(changeTenantAccessState).not.toHaveBeenCalled();
+    });
+
+    it('only claims invitation delivery when the service actually queued one', async () => {
+        changeTenantAccessState.mockResolvedValue({
+            data: { id: 'target-1', status: UserStatus.APPROVED },
+            invitationQueued: false,
+        });
+        const res = response();
+        await handler('patch', '/:id/state')({
+            user: reqUser,
+            params: { id: 'target-1' },
+            body: { expectedVersion: 'v1', action: 'RESTORE' },
+        } as any, res);
+
+        expect(res.json).toHaveBeenCalledWith({
+            success: true,
+            data: { id: 'target-1', status: UserStatus.APPROVED },
+        });
+
+        changeTenantAccessState.mockResolvedValueOnce({
+            data: { id: 'target-1', status: UserStatus.PENDING },
+            invitationQueued: true,
+        });
+        const pendingRestore = response();
+        await handler('patch', '/:id/state')({
+            user: reqUser,
+            params: { id: 'target-1' },
+            body: { expectedVersion: 'v2', action: 'RESTORE' },
+        } as any, pendingRestore);
+        expect(pendingRestore.json).toHaveBeenCalledWith({
+            success: true,
+            message: 'Invitation queued',
+            data: { id: 'target-1', status: UserStatus.PENDING },
+        });
+    });
+
     it('passes role mutation through the server-side access service', async () => {
         const data = { id: 'target-1', accessRole: UserRole.MANAGER };
         changeTenantAccessRole.mockResolvedValue(data);
@@ -129,11 +183,15 @@ describe('tenant access route contract', () => {
         listTenantAccess.mockResolvedValue([{ id: 'target-1' }]);
         getTenantAccessUser.mockResolvedValue({ id: 'target-1', accessRole: UserRole.TECHNICIAN });
         createTenantAccess.mockResolvedValue({ id: 'created-1' });
-        changeTenantAccessState.mockResolvedValue({ id: 'target-1', status: UserStatus.PENDING });
+        changeTenantAccessState.mockResolvedValue({
+            data: { id: 'target-1', status: UserStatus.PENDING },
+            invitationQueued: true,
+        });
         changeTenantAccessFacilities.mockResolvedValue({ id: 'target-1', facilityIds: ['facility-1'] });
         changeTenantOperationalRank.mockResolvedValue({ id: 'target-1', operationalRankId: 'rank-1' });
         resetTenantAccessPassword.mockResolvedValue({ id: 'target-1' });
         resendTenantAccessConfirmation.mockResolvedValue({ id: 'target-1' });
+        reconcileTenantAccessInvitation.mockResolvedValue({ id: 'target-1' });
 
         const listRes = response();
         await handler('get', '/')({ user: reqUser, body: {}, params: {} } as any, listRes);
@@ -149,17 +207,27 @@ describe('tenant access route contract', () => {
             operationalRankId: 'rank-1', facilityIds: ['facility-1'], partIds: ['part-1'],
         } } as any, createRes);
         expect(createRes.status).toHaveBeenCalledWith(201);
+        expect(createRes.json).toHaveBeenCalledWith({
+            success: true,
+            message: 'Invitation queued',
+            data: { id: 'created-1' },
+        });
         expect(createTenantAccess).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'admin-1' }), expect.objectContaining({ email: 'new@example.com' }));
 
         const stateRes = response();
         await handler('patch', '/:id/state')({ user: reqUser, params: { id: 'target-1' }, body: {
-            expectedVersion: 'v1', action: 'APPROVE', isActive: true, status: UserStatus.PENDING,
+            expectedVersion: 'v1', action: 'APPROVE',
         } } as any, stateRes);
         expect(changeTenantAccessState).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v1', expect.objectContaining({ action: 'APPROVE' }));
+        expect(stateRes.json).toHaveBeenCalledWith(expect.objectContaining({ message: 'Invitation queued' }));
 
         const facilitiesRes = response();
         await handler('patch', '/:id/facilities')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v2', facilityIds: ['facility-1'] } } as any, facilitiesRes);
         expect(changeTenantAccessFacilities).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v2', ['facility-1']);
+        expect(facilitiesRes.json).toHaveBeenCalledWith({
+            success: true,
+            data: { id: 'target-1', facilityIds: ['facility-1'] },
+        });
 
         const rankRes = response();
         await handler('patch', '/:id/operational-rank')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v3', operationalRankId: null } } as any, rankRes);
@@ -169,9 +237,40 @@ describe('tenant access route contract', () => {
         await handler('post', '/:id/reset-password')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v4' } } as any, resetRes);
         expect(resetTenantAccessPassword).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v4');
 
+        const reconciliationRes = response();
+        await handler('post', '/:id/invitation-reconciliation')({
+            user: reqUser,
+            params: { id: 'target-1' },
+            body: {
+                outboxId: 'outbox-1',
+                expectedVersion: 'v5',
+                expectedOutboxVersion: '2026-07-19T10:00:00.000Z',
+                decision: 'RETRY_APPROVED',
+                reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+            },
+        } as any, reconciliationRes);
+        expect(reconcileTenantAccessInvitation).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ role: UserRole.ADMIN, companyId: 'company-1' }),
+            'target-1',
+            {
+                outboxId: 'outbox-1',
+                expectedVersion: 'v5',
+                expectedOutboxVersion: '2026-07-19T10:00:00.000Z',
+                decision: 'RETRY_APPROVED',
+                reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+            },
+        );
+        expect(reconciliationRes.json).toHaveBeenCalledWith({ success: true, data: { id: 'target-1' } });
+
         const resendRes = response();
         await handler('post', '/:id/resend-confirmation')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v5' } } as any, resendRes);
         expect(resendTenantAccessConfirmation).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v5');
+        expect(resendRes.json).toHaveBeenCalledWith({
+            success: true,
+            message: 'Invitation queued',
+            data: { id: 'target-1' },
+        });
     });
 
     it('rejects malformed bodies, target ids, versions, and operational ranks before services', async () => {
@@ -207,5 +306,29 @@ describe('tenant access route contract', () => {
         await handler('get', '/')({ user: reqUser, body: {}, params: {} } as any, failed);
         expect(failed.status).toHaveBeenCalledWith(500);
         expect(failed.json).toHaveBeenCalledWith(expect.objectContaining({ error: { code: 'TENANT_ACCESS_LIST_FAILED', message: 'Failed to list tenant access' } }));
+    });
+
+    it('returns cooldown retryAt without provider or invitation secrets', async () => {
+        resendTenantAccessConfirmation.mockRejectedValueOnce(new HttpError(
+            409,
+            'INVITATION_RESEND_COOLDOWN',
+            'Invitation resend is temporarily unavailable',
+            { retryAt: '2026-07-17T11:00:00.000Z' },
+        ));
+        const res = response();
+        await handler('post', '/:id/resend-confirmation')({
+            user: reqUser,
+            params: { id: 'target-1' },
+            body: { expectedVersion: 'v1' },
+        } as any, res);
+        expect(res.status).toHaveBeenCalledWith(409);
+        const body = res.json.mock.calls[0][0];
+        expect(body).toEqual(expect.objectContaining({
+            error: expect.objectContaining({
+                code: 'INVITATION_RESEND_COOLDOWN',
+            }),
+            details: { retryAt: '2026-07-17T11:00:00.000Z' },
+        }));
+        expect(JSON.stringify(body)).not.toMatch(/providerMessageId|emailVerificationToken|payload|headers|body|lastError/);
     });
 });

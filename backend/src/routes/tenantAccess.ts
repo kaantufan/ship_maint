@@ -1,5 +1,4 @@
 import { Router, Request, Response } from 'express';
-import { UserStatus } from '@prisma/client';
 import { authenticate } from '../middleware/auth';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { BadRequestError, buildErrorResponse, HttpError } from '../utils/errors';
@@ -15,6 +14,7 @@ import {
     listTenantAccess,
     requireExactTenantAdmin,
     resetTenantAccessPassword,
+    reconcileTenantAccessInvitation,
     resendTenantAccessConfirmation,
     TenantAccessActor,
     TenantAccessStateInput,
@@ -44,7 +44,9 @@ function routeError(
         res.status(error.statusCode).json(buildErrorResponse(error.code, error.message, error.details));
         return;
     }
-    logger.error(fallbackMessage, { error });
+    logger.error(fallbackMessage, {
+        errorType: error instanceof Error ? error.name : typeof error,
+    });
     res.status(500).json(buildErrorResponse(fallbackCode, fallbackMessage));
 }
 
@@ -127,7 +129,7 @@ router.post('/', async (req: Request, res: Response) => {
             facilityIds: body.facilityIds as string[] | undefined,
             partIds: body.partIds as string[] | undefined,
         });
-        res.status(201).json({ success: true, data });
+        res.status(201).json({ success: true, message: 'Invitation queued', data });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_CREATE_FAILED', 'Failed to create tenant access');
     }
@@ -155,22 +157,24 @@ router.patch('/:id/role', async (req: Request, res: Response) => {
 router.patch('/:id/state', async (req: Request, res: Response) => {
     try {
         const body = bodyObject(req);
-        rejectDisallowedBodyFields(body, ['expectedVersion', 'action', 'isActive', 'status']);
+        rejectDisallowedBodyFields(body, ['expectedVersion', 'action']);
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const input: TenantAccessStateInput = {
             action: body.action as TenantAccessStateInput['action'],
-            isActive: body.isActive as boolean | undefined,
-            status: body.status as UserStatus | undefined,
         };
-        const data = await changeTenantAccessState(
+        const result = await changeTenantAccessState(
             db,
             actor,
             requiredTargetId(req),
             expectedVersion(body),
             input,
         );
-        res.json({ success: true, data });
+        res.json({
+            success: true,
+            ...(result.invitationQueued ? { message: 'Invitation queued' } : {}),
+            data: result.data,
+        });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_STATE_UPDATE_FAILED', 'Failed to update tenant access state');
     }
@@ -240,9 +244,39 @@ router.post('/:id/resend-confirmation', async (req: Request, res: Response) => {
         const actor = actorFromRequest(req);
         const db = getTenantPrisma(actor.companyId) as any;
         const data = await resendTenantAccessConfirmation(db, actor, requiredTargetId(req), expectedVersion(body));
+        res.json({ success: true, message: 'Invitation queued', data });
+    } catch (error) {
+        routeError(res, error, 'TENANT_ACCESS_CONFIRMATION_FAILED', 'Failed to queue confirmation invitation');
+    }
+});
+
+router.post('/:id/invitation-reconciliation', async (req: Request, res: Response) => {
+    try {
+        const body = bodyObject(req);
+        rejectDisallowedBodyFields(body, [
+            'outboxId',
+            'expectedVersion',
+            'expectedOutboxVersion',
+            'decision',
+            'reasonCode',
+        ]);
+        const actor = actorFromRequest(req);
+        const db = getTenantPrisma(actor.companyId) as any;
+        const data = await reconcileTenantAccessInvitation(db, actor, requiredTargetId(req), {
+            outboxId: body.outboxId,
+            expectedVersion: body.expectedVersion,
+            expectedOutboxVersion: body.expectedOutboxVersion,
+            decision: body.decision,
+            reasonCode: body.reasonCode,
+        });
         res.json({ success: true, data });
     } catch (error) {
-        routeError(res, error, 'TENANT_ACCESS_CONFIRMATION_FAILED', 'Failed to resend confirmation email');
+        routeError(
+            res,
+            error,
+            'INVITATION_RECONCILIATION_FAILED',
+            'Failed to reconcile invitation submission',
+        );
     }
 });
 

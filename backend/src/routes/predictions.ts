@@ -131,7 +131,8 @@ router.get('/cost-forecast', requireRole('MANAGER'), async (req: Request, res: R
       return res.json({ success: true, data: cached });
     }
 
-    const result = await forecastCosts(companyId, facilityId, horizonMonths);
+    const db = getTenantPrisma(companyId);
+    const result = await forecastCosts(db, companyId, facilityId, horizonMonths);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
@@ -287,7 +288,7 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
 
     const [failureSettled, costSettled, pmSettled, workloadGroups] = await Promise.all([
       Promise.allSettled(candidatePartIds.map((partId) => predictFailure(companyId, facilityId, partId))),
-      Promise.allSettled([forecastCosts(companyId, facilityId, 3)]),
+      Promise.allSettled([forecastCosts(db, companyId, facilityId, 3)]),
       Promise.allSettled(candidatePartIds.map((partId) => optimizePMInterval(companyId, facilityId, partId))),
       workloadGroupsPromise,
     ]);

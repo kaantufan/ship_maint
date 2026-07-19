@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ─── Hoisted mocks ─────────────────────────────────────────────────────
@@ -117,6 +118,85 @@ describe('validateConfig', () => {
         delete process.env.OPENAI_API_KEY;
         process.env.AI_MAX_QUEUED_REQUESTS = '100';
         process.env.AI_MAX_QUEUE_WAIT_MS = '30000';
+
+        const { validateConfig } = await import('./index');
+
+        expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('fails closed when the email delivery webhook is enabled without a dedicated strong secret', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = process.env.JWT_SECRET;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('EMAIL_DELIVERY_WEBHOOK_SECRET');
+    });
+
+    it('accepts an enabled email delivery webhook with a dedicated strong secret', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-server-only-correlation-secret-32-bytes';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('rejects reuse of the provider-adapter webhook key for correlation tokens', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = process.env.EMAIL_DELIVERY_WEBHOOK_SECRET;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('EMAIL_DELIVERY_CORRELATION_SECRET');
+    });
+
+    it('accepts a distinct previous correlation key for bounded rotation overlap', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-current-correlation-secret-at-least-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS = 'a-previous-correlation-secret-at-least-32-bytes';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('rejects a reused or weak previous correlation key', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-current-correlation-secret-at-least-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS = process.env.EMAIL_DELIVERY_CORRELATION_SECRET;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS');
+    });
+
+    it('accepts valid AI queue, email correlation, and SendGrid startup settings together', async () => {
+        process.env.NODE_ENV = 'test';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.AI_MAX_QUEUED_REQUESTS = '100';
+        process.env.AI_MAX_QUEUE_WAIT_MS = '30000';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-server-only-correlation-secret-32-bytes';
+        process.env.SENDGRID_EVENT_WEBHOOK_ENABLED = 'true';
+        process.env.SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_CURRENT = generateKeyPairSync(
+            'ec',
+            { namedCurve: 'prime256v1' }
+        ).publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+        process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
+        process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only-api-key';
+        process.env.SENDGRID_INVITATION_FROM_EMAIL = 'invites@example.com';
 
         const { validateConfig } = await import('./index');
 

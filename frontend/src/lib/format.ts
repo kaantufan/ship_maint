@@ -29,6 +29,15 @@ export function formatPercent(value: number, fractionDigits: number = 0): string
     }).format(value / 100);
 }
 
+export function formatDateTime(value: string | Date): string {
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) return '—';
+    return new Intl.DateTimeFormat(activeLocale(), {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+    }).format(date);
+}
+
 const FILE_SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
 export function formatFileSize(bytes: number): string {

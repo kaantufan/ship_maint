@@ -195,7 +195,7 @@ async function main() {
     // ============================================
     // MAINTENANCE TYPES
     // ============================================
-    const periodicType = await prisma.maintenanceType.upsert({
+    await prisma.maintenanceType.upsert({
         where: { name_companyId: { name: 'Periodic Maintenance', companyId: company.id } },
         update: {},
         create: { name: 'Periodic Maintenance', description: 'Planned periodic maintenance', color: '#3B82F6', companyId: company.id }

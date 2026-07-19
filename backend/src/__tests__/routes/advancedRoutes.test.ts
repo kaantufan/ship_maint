@@ -297,11 +297,52 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Fleet Routes', () => {
+    const selectedFacility = {
+        id: 'f-1',
+        name: 'Ship A',
+        sector: 'MARITIME' as any,
+        companyId: 'company-1',
+        isActive: true,
+        slaEnabled: false,
+    };
+
+    function createFleetReq(
+        overrides: Parameters<typeof createMockReq>[0] = {},
+    ) {
+        return createMockReq({
+            user: createMockUser(),
+            facility: selectedFacility,
+            headers: { 'x-facility-id': selectedFacility.id },
+            params: {},
+            query: {},
+            ...overrides,
+        });
+    }
+
+    it.each(['/overview', '/health-scores', '/alerts', '/comparison'])(
+        'returns FACILITY_CONTEXT_REQUIRED for GET %s without a resolved facility',
+        async (path) => {
+            const handler = getRouteHandler(fleetRouter, 'get', path);
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FACILITY_CONTEXT_REQUIRED',
+                    message: expect.any(String),
+                },
+            });
+        },
+    );
+
     describe('GET /overview', () => {
         const handler = getRouteHandler(fleetRouter, 'get', '/overview');
 
-        it('returns fleet overview with aggregated counts and health score', async () => {
-            mockPrisma.facility.count.mockResolvedValue(5);
+        it('returns the selected-facility overview with aggregated counts and health score', async () => {
+            mockPrisma.facility.count.mockResolvedValue(1);
             mockPrisma.system.count.mockResolvedValue(20);
             mockPrisma.part.count
                 .mockResolvedValueOnce(100)  // totalParts
@@ -313,7 +354,7 @@ describe('Fleet Routes', () => {
             mockPrisma.survey.count.mockResolvedValue(0);   // overdueSurveys
             mockPrisma.workOrder.count.mockResolvedValue(7); // openWorkOrders
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
@@ -324,7 +365,7 @@ describe('Fleet Routes', () => {
             expect(res.body.data).toHaveProperty('totalParts');
             expect(res.body.data).toHaveProperty('overallHealth');
             expect(res.body.data).toHaveProperty('healthStatus');
-            expect(res.body.data.totalFacilities).toBe(5);
+            expect(res.body.data.totalFacilities).toBe(1);
             expect(res.body.data.openWorkOrders).toBe(7);
         });
 
@@ -343,7 +384,7 @@ describe('Fleet Routes', () => {
             mockPrisma.survey.count.mockResolvedValue(0);
             mockPrisma.workOrder.count.mockResolvedValue(0);
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
@@ -356,14 +397,14 @@ describe('Fleet Routes', () => {
 
         it('returns good health status when score > 80', async () => {
             // All zeros => score = 100
-            mockPrisma.facility.count.mockResolvedValue(3);
+            mockPrisma.facility.count.mockResolvedValue(1);
             mockPrisma.system.count.mockResolvedValue(5);
             mockPrisma.part.count.mockResolvedValue(0);
             mockPrisma.certificate.count.mockResolvedValue(0);
             mockPrisma.survey.count.mockResolvedValue(0);
             mockPrisma.workOrder.count.mockResolvedValue(0);
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
@@ -375,30 +416,30 @@ describe('Fleet Routes', () => {
         it('returns 500 on database error', async () => {
             mockPrisma.facility.count.mockRejectedValue(new Error('DB down'));
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.success).toBe(false);
-            expect(res.body.error).toBe('Could not load fleet overview');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FLEET_OVERVIEW_ERROR',
+                    message: 'Could not load fleet overview',
+                },
+            });
         });
     });
 
     describe('GET /health-scores', () => {
         const handler = getRouteHandler(fleetRouter, 'get', '/health-scores');
 
-        it('returns health scores per facility sorted worst first', async () => {
+        it('returns the selected facility health score', async () => {
             mockPrisma.facility.findMany.mockResolvedValue([
                 {
                     id: 'f-1', name: 'Ship A', identifier: 'SA-001', isActive: true,
                     facilityType: { name: 'Cargo' },
                     systems: [{ id: 's-1' }, { id: 's-2' }]},
-                {
-                    id: 'f-2', name: 'Ship B', identifier: 'SB-002', isActive: true,
-                    facilityType: { name: 'Tanker' },
-                    systems: []},
             ]);
             // For Ship A: overdue=0, upcoming=0, expiredCert=0, expiringCert=0, overdueSurvey=0, totalParts=5, openWO=0
             mockPrisma.part.count.mockResolvedValue(0);
@@ -406,14 +447,14 @@ describe('Fleet Routes', () => {
             mockPrisma.survey.count.mockResolvedValue(0);
             mockPrisma.workOrder.count.mockResolvedValue(0);
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
             expect(Array.isArray(res.body.data)).toBe(true);
-            expect(res.body.data.length).toBe(2);
+            expect(res.body.data.length).toBe(1);
             expect(res.body.data[0]).toHaveProperty('facilityId');
             expect(res.body.data[0]).toHaveProperty('healthScore');
             expect(res.body.data[0]).toHaveProperty('healthStatus');
@@ -422,13 +463,18 @@ describe('Fleet Routes', () => {
         it('returns 500 on database error', async () => {
             mockPrisma.facility.findMany.mockRejectedValue(new Error('DB error'));
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not load health scores');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FLEET_HEALTH_SCORES_ERROR',
+                    message: 'Could not load health scores',
+                },
+            });
         });
     });
 
@@ -448,7 +494,7 @@ describe('Fleet Routes', () => {
             mockPrisma.certificate.findMany.mockResolvedValue([]);
             mockPrisma.survey.findMany.mockResolvedValue([]);
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
@@ -465,10 +511,7 @@ describe('Fleet Routes', () => {
             mockPrisma.certificate.findMany.mockResolvedValue([]);
             mockPrisma.survey.findMany.mockResolvedValue([]);
 
-            const req = createMockReq({
-                user: createMockUser(),
-                params: {},
-                query: { limit: '5' }});
+            const req = createFleetReq({ query: { limit: '5' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -493,7 +536,7 @@ describe('Fleet Routes', () => {
             ]);
             mockPrisma.survey.findMany.mockResolvedValue([]);
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
@@ -507,20 +550,25 @@ describe('Fleet Routes', () => {
         it('returns 500 on database error', async () => {
             mockPrisma.part.findMany.mockRejectedValue(new Error('DB error'));
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not load fleet alerts');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FLEET_ALERTS_ERROR',
+                    message: 'Could not load fleet alerts',
+                },
+            });
         });
     });
 
     describe('GET /comparison', () => {
         const handler = getRouteHandler(fleetRouter, 'get', '/comparison');
 
-        it('returns comparison data for all facilities', async () => {
+        it('returns comparison data for the selected facility', async () => {
             mockPrisma.facility.findMany.mockResolvedValue([
                 {
                     id: 'f-1', name: 'Ship A',
@@ -530,7 +578,7 @@ describe('Fleet Routes', () => {
             mockPrisma.part.count.mockResolvedValue(10);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(5);
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
@@ -546,13 +594,18 @@ describe('Fleet Routes', () => {
         it('returns 500 on database error', async () => {
             mockPrisma.facility.findMany.mockRejectedValue(new Error('DB error'));
 
-            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const req = createFleetReq();
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not load fleet comparison data');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FLEET_COMPARISON_ERROR',
+                    message: 'Could not load fleet comparison data',
+                },
+            });
         });
     });
 });

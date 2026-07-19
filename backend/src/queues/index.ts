@@ -88,8 +88,12 @@ export function initializeRedisConnection(): void {
 export const QUEUE_NAMES = {
     DOCUMENT_PROCESSING: 'document-processing',
     PREDICTION_CALCULATION: 'prediction-calculation',
-    EMAIL_NOTIFICATION: 'email-notification',
     PDF_GENERATION: 'pdf-generation',
+} as const;
+
+/** Historical queue identifier retained only for read-only production inventory. */
+export const RETIRED_QUEUE_NAMES = {
+    EMAIL_NOTIFICATION: 'email-notification',
 } as const;
 
 export type QueueName = typeof QUEUE_NAMES[keyof typeof QUEUE_NAMES];
@@ -119,26 +123,6 @@ export interface PredictionJobData {
     triggeredBy?: string; // User ID or 'system'
 }
 
-export interface EmailJobData {
-    to: string;
-    templateName: string;
-    templateData: Record<string, any>;
-    subject?: string;
-    from?: string;
-    priority?: 'high' | 'normal' | 'low';
-    attachments?: Array<{
-        filename: string;
-        content: Buffer | string;
-        contentType?: string;
-    }>;
-    metadata?: {
-        companyId?: string;
-        facilityId?: string;
-        userId?: string;
-        notificationId?: string;
-    };
-}
-
 export interface PDFJobData {
     reportType: 'work-order' | 'maintenance' | 'inventory' | 'custom';
     companyId: string;
@@ -162,7 +146,7 @@ export interface PDFJobData {
 }
 
 // Union type for all job data types
-export type JobData = DocumentJobData | PredictionJobData | EmailJobData | PDFJobData;
+export type JobData = DocumentJobData | PredictionJobData | PDFJobData;
 
 // ============================================
 // Queue Instances (lazily initialized)
@@ -187,7 +171,6 @@ const defaultQueueOptions: Partial<QueueOptions> = {
 // Queues are created only when Redis is available
 let documentQueue: Queue<DocumentJobData> | null = null;
 let predictionQueue: Queue<PredictionJobData> | null = null;
-let emailQueue: Queue<EmailJobData> | null = null;
 let pdfQueue: Queue<PDFJobData> | null = null;
 let queues: Record<QueueName, Queue<any>> | null = null;
 
@@ -226,19 +209,6 @@ export function initializeQueues(): void {
         },
     });
 
-    emailQueue = new Queue<EmailJobData>(QUEUE_NAMES.EMAIL_NOTIFICATION, {
-        ...defaultQueueOptions,
-        connection: queueConnection,
-        defaultJobOptions: {
-            ...defaultQueueOptions.defaultJobOptions,
-            attempts: 5,
-            backoff: {
-                type: 'exponential',
-                delay: 60000,
-            },
-        },
-    });
-
     pdfQueue = new Queue<PDFJobData>(QUEUE_NAMES.PDF_GENERATION, {
         ...defaultQueueOptions,
         connection: queueConnection,
@@ -255,7 +225,6 @@ export function initializeQueues(): void {
     queues = {
         [QUEUE_NAMES.DOCUMENT_PROCESSING]: documentQueue,
         [QUEUE_NAMES.PREDICTION_CALCULATION]: predictionQueue,
-        [QUEUE_NAMES.EMAIL_NOTIFICATION]: emailQueue,
         [QUEUE_NAMES.PDF_GENERATION]: pdfQueue,
     };
 
@@ -265,7 +234,7 @@ export function initializeQueues(): void {
     logger.info('BullMQ queues initialized successfully');
 }
 
-export { documentQueue, predictionQueue, emailQueue, pdfQueue, queues };
+export { documentQueue, predictionQueue, pdfQueue, queues };
 
 // ============================================
 // Job Scheduling Helpers
@@ -345,22 +314,6 @@ export async function schedulePrediction(
         delay: options?.delay,
         priority: options?.priority,
         jobId: options?.jobId || `pred-${data.partId}-${Date.now()}`,
-    });
-}
-
-export async function scheduleEmail(
-    data: EmailJobData,
-    options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<EmailJobData> | null> {
-    if (!emailQueue) {
-        logger.warn('Email queue not available — Redis is offline. Job skipped.');
-        return null;
-    }
-    const priority = data.priority === 'high' ? 1 : data.priority === 'low' ? 10 : 5;
-    return emailQueue.add('send-email', data, {
-        delay: options?.delay,
-        priority: options?.priority ?? priority,
-        jobId: options?.jobId || `email-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
     });
 }
 
@@ -454,7 +407,6 @@ export async function closeQueues(): Promise<void> {
     const closePromises: Promise<void>[] = [];
     if (documentQueue) closePromises.push(documentQueue.close());
     if (predictionQueue) closePromises.push(predictionQueue.close());
-    if (emailQueue) closePromises.push(emailQueue.close());
     if (pdfQueue) closePromises.push(pdfQueue.close());
 
     await Promise.all(closePromises);
@@ -465,12 +417,8 @@ export async function closeQueues(): Promise<void> {
     logger.info('BullMQ queues closed');
 }
 
-// ============================================
-// Event Listeners for Monitoring (set up after queues are created)
-// ============================================
-
 function setupQueueEvents(): void {
-    if (!documentQueue || !predictionQueue || !emailQueue || !pdfQueue) return;
+    if (!documentQueue || !predictionQueue || !pdfQueue) return;
 
     // Document queue events
     documentQueue.on('completed' as any, (job: Job<DocumentJobData>) => {
@@ -503,23 +451,6 @@ function setupQueueEvents(): void {
         logger.error('Prediction calculation failed', {
             jobId: job?.id,
             partId: job?.data.partId,
-            error: err.message,
-        });
-    });
-
-    // Email queue events
-    emailQueue.on('completed' as any, (job: Job<EmailJobData>) => {
-        logger.info('Email sent successfully', {
-            jobId: job.id,
-            to: job.data.to,
-            template: job.data.templateName,
-        });
-    });
-
-    emailQueue.on('failed' as any, (job: Job<EmailJobData> | undefined, err: Error) => {
-        logger.error('Email sending failed', {
-            jobId: job?.id,
-            to: job?.data.to,
             error: err.message,
         });
     });

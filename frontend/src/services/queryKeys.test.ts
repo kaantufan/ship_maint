@@ -194,7 +194,7 @@ describe('queryKeys.certificates', () => {
 describe('queryKeys — domain coverage', () => {
     it('has all expected top-level domains', () => {
         const expected = [
-            'auth', 'dashboard', 'fleet', 'facilities', 'systems', 'parts',
+            'auth', 'dashboard', 'facilities', 'systems', 'parts',
             'maintenance', 'workOrders', 'inventory', 'bom', 'suppliers',
             'personnel', 'ranks', 'notifications', 'manuals', 'branding',
             'myAccount', 'qr', 'integrations', 'certificates', 'surveys',

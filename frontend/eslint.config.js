@@ -12,6 +12,7 @@ module.exports = [
             'node_modules/**',
             'dist/**',
             'build/**',
+            'coverage/**',
             '**/*.test.ts',
             '**/*.test.tsx',
         ],

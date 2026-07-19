@@ -1,5 +1,13 @@
-import crypto from 'crypto';
-import { LogAction, UserRole, UserStatus } from '@prisma/client';
+import {
+    LogAction,
+    NotificationDeliveryStatus,
+    NotificationOutboxChannel,
+    NotificationOutboxStatus,
+    NotificationReconciliationDecision,
+    Prisma,
+    UserRole,
+    UserStatus,
+} from '@prisma/client';
 import { Request, Response, NextFunction } from 'express';
 import {
     BadRequestError,
@@ -22,9 +30,23 @@ import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
-import { sendPasswordResetEmail, sendVerificationEmail } from './emailService';
-import logger from '../config/logger';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
+import {
+    getInvitationSummary,
+    InvitationSummary,
+    queueInvitationIntent,
+    TENANT_ACCESS_INVITATION_EVENT,
+} from './tenantAccessInvitationDelivery';
+import {
+    EMAIL_RECONCILIATION_REASON_CODES,
+    isEmailReconciliationReasonCodeAllowed,
+} from './emailReconciliationPolicy';
+import {
+    prepareSecurityAction,
+    queuePasswordResetSecurityEvent,
+    SecurityEmailSuppressedError,
+    SECURITY_PASSWORD_RESET,
+} from './securityEventOutboxService';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
 export const TENANT_ASSIGNABLE_ROLES = [
@@ -45,6 +67,7 @@ export const TENANT_ACCESS_ACTIONS = [
     'RESTORE',
     'RESET_PASSWORD',
     'RESEND_CONFIRMATION',
+    'RECONCILE_INVITATION',
 ] as const;
 
 export type TenantAccessAction = typeof TENANT_ACCESS_ACTIONS[number];
@@ -64,6 +87,7 @@ export interface TenantAccessUser {
     allowedActions: TenantAccessAction[];
     assignableRoles: TenantAssignableRole[];
     denialReasons: Partial<Record<TenantAccessAction, string>>;
+    invitation: InvitationSummary | null;
 }
 
 export interface TenantAccessActor {
@@ -83,10 +107,23 @@ export interface TenantAccessCreateInput {
 }
 
 export interface TenantAccessStateInput {
-    action?: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
-    isActive?: boolean;
-    status?: UserStatus;
+    action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
 }
+
+export interface TenantAccessStateResult {
+    data: TenantAccessUser;
+    invitationQueued: boolean;
+}
+
+export interface InvitationReconciliationInput {
+    outboxId: unknown;
+    expectedVersion: unknown;
+    expectedOutboxVersion: unknown;
+    decision: unknown;
+    reasonCode: unknown;
+}
+
+export const INVITATION_RECONCILIATION_REASON_CODES = EMAIL_RECONCILIATION_REASON_CODES;
 
 export interface TenantAccessDb {
     user: any;
@@ -97,6 +134,7 @@ export interface TenantAccessDb {
     refreshToken: any;
     deviceSession: any;
     activityLog: any;
+    notificationOutbox: any;
     $transaction: any;
     $queryRaw: any;
 }
@@ -217,6 +255,27 @@ const USER_ACCESS_SELECT = {
         take: 1,
         select: { lastActiveAt: true },
     },
+    emailVerificationInvitationId: true,
+    emailVerificationResendAvailableAt: true,
+    emailDeliveryComplaintAt: true,
+    notificationOutbox: {
+        where: { eventType: TENANT_ACCESS_INVITATION_EVENT },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: {
+            id: true,
+            status: true,
+            deliveryStatus: true,
+            invitationExpiresAt: true,
+            lastAttemptAt: true,
+            submittedAt: true,
+            availableAt: true,
+            providerNextRetryAt: true,
+            updatedAt: true,
+            quarantinedAt: true,
+            reconciliationDecision: true,
+        },
+    },
 } as const;
 
 function isTenantRole(value: unknown): value is TenantAssignableRole {
@@ -280,6 +339,15 @@ function buildCapabilities(
         denialReasons[action] = reason;
     };
     const allow = (action: TenantAccessAction) => allowedActions.push(action);
+    const suppress = (action: TenantAccessAction) => {
+        const index = allowedActions.indexOf(action);
+        if (index !== -1) allowedActions.splice(index, 1);
+    };
+    const latestInvitation = Array.isArray(user.notificationOutbox)
+        ? user.notificationOutbox[0] ?? null
+        : null;
+    const hasCurrentInvitation = typeof user.emailVerificationInvitationId === 'string'
+        && user.emailVerificationInvitationId.length > 0;
 
     if (isSelf) {
         deny('CHANGE_ROLE', 'SELF_ACCOUNT_CHANGE_FORBIDDEN');
@@ -305,9 +373,22 @@ function buildCapabilities(
             deny('DEACTIVATE', 'PERSONNEL_ALREADY_INACTIVE');
         }
 
-        if (user.status === UserStatus.PENDING && user.deletedAt === null) {
-            allow('APPROVE');
-            allow('RESEND_CONFIRMATION');
+        if (user.status === UserStatus.PENDING && user.deletedAt === null && !user.emailVerified) {
+            if (hasCurrentInvitation) {
+                deny('APPROVE', 'INVITATION_ALREADY_EXISTS');
+            } else {
+                allow('APPROVE');
+            }
+            if (user.isActive && hasCurrentInvitation) {
+                allow('RESEND_CONFIRMATION');
+            } else if (!user.isActive) {
+                deny('RESEND_CONFIRMATION', 'PERSONNEL_INACTIVE');
+            } else {
+                deny('RESEND_CONFIRMATION', 'INVITATION_RESEND_UNAVAILABLE');
+            }
+        } else if (user.status === UserStatus.PENDING && user.emailVerified) {
+            deny('APPROVE', 'INVITATION_ALREADY_VERIFIED');
+            deny('RESEND_CONFIRMATION', 'INVITATION_ALREADY_VERIFIED');
         } else {
             deny('APPROVE', 'PERSONNEL_NOT_PENDING');
             deny('RESEND_CONFIRMATION', 'PERSONNEL_NOT_PENDING');
@@ -328,6 +409,33 @@ function buildCapabilities(
     // capability response as well as enforced again inside each transaction.
     if (targetIsActiveAdmin(user) && activeAdminCount <= 1) {
         deny('CHANGE_ROLE', 'LAST_ACTIVE_ADMIN_REQUIRED');
+    }
+
+    if (latestInvitation?.deliveryStatus === NotificationDeliveryStatus.COMPLAINED) {
+        suppress('APPROVE');
+        suppress('RESEND_CONFIRMATION');
+        deny('APPROVE', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+        deny('RESEND_CONFIRMATION', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+    }
+
+
+    if (latestInvitation?.deliveryStatus === NotificationDeliveryStatus.SUBMISSION_UNKNOWN) {
+        suppress('RESEND_CONFIRMATION');
+        deny('RESEND_CONFIRMATION', 'INVITATION_SUBMISSION_UNKNOWN');
+        if (
+            latestInvitation.status === NotificationOutboxStatus.QUARANTINED
+            && user.status === UserStatus.PENDING
+            && user.isActive
+            && user.deletedAt === null
+            && !user.emailVerified
+            && !user.emailDeliveryComplaintAt
+        ) {
+            allow('RECONCILE_INVITATION');
+        } else {
+            deny('RECONCILE_INVITATION', 'INVITATION_RECONCILIATION_UNAVAILABLE');
+        }
+    } else {
+        deny('RECONCILE_INVITATION', 'INVITATION_RECONCILIATION_UNAVAILABLE');
     }
 
     return {
@@ -363,6 +471,10 @@ function toTenantAccessUser(
         twoFactorEnabled: user.twoFactorEnabled,
         lastActiveAt: toLastActiveAt(user),
         version: user.updatedAt instanceof Date ? user.updatedAt.toISOString() : String(user.updatedAt),
+        invitation: getInvitationSummary(
+            user,
+            Array.isArray(user.notificationOutbox) ? user.notificationOutbox[0] ?? null : null,
+        ),
         ...capabilities,
     };
 }
@@ -562,10 +674,16 @@ export async function changeTenantAccessRole(
     return getTenantAccessUser(db, actor, targetId);
 }
 
-function resolveStateChange(target: any, input: TenantAccessStateInput): Record<string, unknown> {
+function resolveStateChange(input: TenantAccessStateInput): Record<string, unknown> {
     const changes: Record<string, unknown> = {};
-    if (input.action) {
-        switch (input.action) {
+    const keys = Object.keys(input as unknown as Record<string, unknown>);
+    if (keys.length !== 1 || keys[0] !== 'action') {
+        throw new BadRequestError(
+            'Tenant access state changes accept exactly one named action',
+            'INVALID_ACCESS_STATE_PAYLOAD',
+        );
+    }
+    switch (input.action) {
             case 'ACTIVATE':
                 changes.isActive = true;
                 break;
@@ -585,24 +703,8 @@ function resolveStateChange(target: any, input: TenantAccessStateInput): Record<
                 changes.isActive = true;
                 changes.deletedAt = null;
                 break;
-            default:
-                throw new BadRequestError('Invalid tenant access state action', 'INVALID_ACCESS_ACTION');
-        }
-    }
-    if (input.isActive !== undefined) {
-        if (typeof input.isActive !== 'boolean') {
-            throw new BadRequestError('isActive must be boolean', 'INVALID_ACCESS_STATE');
-        }
-        changes.isActive = input.isActive;
-    }
-    if (input.status !== undefined) {
-        if (!Object.values(UserStatus).includes(input.status)) {
-            throw new BadRequestError('Invalid user status', 'INVALID_ACCESS_STATE');
-        }
-        changes.status = input.status;
-    }
-    if (Object.keys(changes).length === 0) {
-        throw new BadRequestError('A state change is required', 'NO_ACCESS_CHANGES');
+        default:
+            throw new BadRequestError('Invalid tenant access state action', 'INVALID_ACCESS_ACTION');
     }
     return changes;
 }
@@ -613,21 +715,14 @@ export async function changeTenantAccessState(
     targetId: string,
     expectedVersion: unknown,
     input: TenantAccessStateInput,
-): Promise<TenantAccessUser> {
+): Promise<TenantAccessStateResult> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
-    const approvalToken = input.action === 'APPROVE'
-        ? crypto.randomBytes(32).toString('hex')
-        : null;
-    const approvalExpires = approvalToken
-        ? new Date(Date.now() + 24 * 60 * 60 * 1000)
-        : null;
-    let approvalEmail = '';
-    let approvalName = '';
+    let invitationQueued = false;
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
-        const changes = resolveStateChange(target, input);
+        const changes = resolveStateChange(input);
 
         if (input.action === 'RESTORE' && target.deletedAt === null) {
             throw new ConflictError('Personnel account is not deleted', 'INVALID_ACCESS_STATE');
@@ -644,15 +739,17 @@ export async function changeTenantAccessState(
                 'INVALID_PERSONNEL_STATUS',
             );
         }
+        if (input.action === 'APPROVE' && target.emailVerified) {
+            throw new ConflictError(
+                'A verified pending account cannot be invited again',
+                'INVITATION_TARGET_INELIGIBLE',
+            );
+        }
 
         await ensureActiveAdminRemains(tx, currentActor.companyId, [target.id], changes as any);
         const updateData = { ...changes };
-        if (input.action === 'APPROVE' && approvalToken && approvalExpires) {
-            approvalEmail = target.email;
-            approvalName = target.name;
+        if (input.action === 'APPROVE') {
             updateData.emailVerified = false;
-            updateData.emailVerificationToken = approvalToken;
-            updateData.emailVerificationExpires = approvalExpires;
             updateData.passwordResetToken = null;
             updateData.passwordResetExpires = null;
         }
@@ -661,8 +758,57 @@ export async function changeTenantAccessState(
             updateData.passwordResetExpires = null;
             updateData.emailVerificationToken = null;
             updateData.emailVerificationExpires = null;
+            updateData.emailVerificationInvitationId = null;
+            updateData.emailVerificationResendAvailableAt = null;
         }
-        await updateUserCas(tx, target, updateData);
+        const shouldQueueInvitation = input.action === 'APPROVE'
+            || (input.action === 'RESTORE' && target.status === UserStatus.PENDING && !target.emailVerified);
+        if (shouldQueueInvitation) {
+            await queueInvitationIntent(tx, {
+                companyId: currentActor.companyId,
+                user: target,
+                mutation: updateData,
+                enforceCooldown: true,
+                reason: input.action === 'APPROVE' ? 'APPROVE' : 'RESTORE',
+            });
+            invitationQueued = true;
+        } else {
+            await updateUserCas(tx, target, updateData);
+        }
+        if (updateData.isActive === false && target.emailVerificationInvitationId) {
+            const invalidatedAt = new Date();
+            await tx.notificationOutbox.updateMany({
+                where: {
+                    companyId: currentActor.companyId,
+                    recipientId: target.id,
+                    eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    invitationId: target.emailVerificationInvitationId,
+                    status: { in: ['PENDING', 'QUARANTINED'] },
+                },
+                data: {
+                    status: 'DEAD_LETTER',
+                    deliveryStatus: 'EXPIRED',
+                    deliveryStatusAt: invalidatedAt,
+                    processedAt: invalidatedAt,
+                    lastError: 'INVITATION_LIFECYCLE_INVALIDATED',
+                },
+            });
+            await tx.notificationOutbox.updateMany({
+                where: {
+                    companyId: currentActor.companyId,
+                    recipientId: target.id,
+                    eventType: TENANT_ACCESS_INVITATION_EVENT,
+                    invitationId: target.emailVerificationInvitationId,
+                    status: 'PROCESSING',
+                    deliveryStatus: { notIn: ['CONFIRMED', 'EXPIRED'] },
+                },
+                data: {
+                    deliveryStatus: 'EXPIRED',
+                    deliveryStatusAt: invalidatedAt,
+                    lastError: 'INVITATION_LIFECYCLE_INVALIDATED',
+                },
+            });
+        }
         await revokePersonnelSessions(tx, [target.id]);
         const action = input.action === 'DEACTIVATE' ? LogAction.DELETE
             : input.action === 'APPROVE' ? LogAction.APPROVE
@@ -673,17 +819,12 @@ export async function changeTenantAccessState(
             action,
             target.id,
             'Tenant access state changed',
-            { action: input.action ?? 'PATCH', before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes },
+            { action: input.action, before: { status: target.status, isActive: target.isActive, deletedAt: target.deletedAt }, after: changes },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'authorization-changed');
-    if (approvalToken && approvalEmail) {
-        sendVerificationEmail(approvalEmail, approvalToken, approvalName).catch((error) => {
-            logger.error('Failed to send tenant access activation email', { userId: targetId, error });
-        });
-    }
-    return getTenantAccessUser(db, actor, targetId);
+    return { data: await getTenantAccessUser(db, actor, targetId), invitationQueued };
 }
 
 export async function changeTenantAccessFacilities(
@@ -776,32 +917,267 @@ export async function resetTenantAccessPassword(
 ): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-    let targetEmail = '';
-    let targetName = '';
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         if (target.deletedAt !== null || !target.isActive) {
             throw new ConflictError('Cannot reset an inactive personnel account', 'PERSONNEL_INACTIVE');
         }
-        targetEmail = target.email;
-        targetName = target.name;
-        await updateUserCas(tx, target, { passwordResetToken: token, passwordResetExpires: expiresAt });
+        if (target.emailDeliveryComplaintAt) throw new SecurityEmailSuppressedError();
+        const complained = await tx.notificationOutbox.findFirst({
+            where: {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventType: SECURITY_PASSWORD_RESET,
+                deliveryStatus: NotificationDeliveryStatus.COMPLAINED,
+            },
+            select: { id: true },
+        });
+        if (complained) throw new SecurityEmailSuppressedError();
+
+        const now = new Date();
+        const reset = prepareSecurityAction({
+            purpose: 'password-reset',
+            companyId: currentActor.companyId,
+            userId: target.id,
+            subjectId: target.id,
+            now,
+        });
+        await updateUserCas(tx, target, {
+            passwordResetToken: reset.tokenDigest,
+            passwordResetExpires: reset.expiresAt,
+        });
         await revokePersonnelSessions(tx, [target.id]);
+        await tx.notificationOutbox.updateMany({
+            where: {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventType: SECURITY_PASSWORD_RESET,
+                status: { in: [NotificationOutboxStatus.PENDING, NotificationOutboxStatus.QUARANTINED] },
+            },
+            data: {
+                status: NotificationOutboxStatus.DEAD_LETTER,
+                deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+                deliveryStatusAt: now,
+                processedAt: now,
+                lastError: 'SECURITY_ACTION_SUPERSEDED',
+            },
+        });
+        await queuePasswordResetSecurityEvent(tx, {
+            companyId: currentActor.companyId,
+            recipientId: target.id,
+            intentId: reset.intentId,
+            expiresAt: reset.expiresAt,
+            now,
+        });
         await writePersonnelAudit(
             tx,
             currentActor,
             LogAction.UPDATE,
             target.id,
             'Tenant password reset initiated',
-            { flow: 'one-time-reset-link', expiresAt },
+            { flow: 'durable-one-time-reset-link', expiresAt: reset.expiresAt },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'password-reset-required');
-    sendPasswordResetEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Failed to send tenant password reset email', { userId: targetId, error });
+    return getTenantAccessUser(db, actor, targetId);
+}
+
+function normalizeInvitationReconciliationInput(input: InvitationReconciliationInput): {
+    outboxId: string;
+    expectedVersion: string;
+    expectedOutboxVersion: string;
+    decision: NotificationReconciliationDecision;
+    reasonCode: string;
+} {
+    if (typeof input.outboxId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.outboxId)) {
+        throw new BadRequestError('outboxId is invalid', 'INVALID_INVITATION_RECONCILIATION');
+    }
+    if (typeof input.expectedVersion !== 'string' || input.expectedVersion.trim().length === 0) {
+        throw new BadRequestError('expectedVersion is required', 'EXPECTED_VERSION_REQUIRED');
+    }
+    if (typeof input.expectedOutboxVersion !== 'string') {
+        throw new BadRequestError('expectedOutboxVersion is required', 'EXPECTED_OUTBOX_VERSION_REQUIRED');
+    }
+    const expectedOutboxVersion = new Date(input.expectedOutboxVersion);
+    if (
+        !Number.isFinite(expectedOutboxVersion.getTime())
+        || expectedOutboxVersion.toISOString() !== input.expectedOutboxVersion
+    ) {
+        throw new BadRequestError('expectedOutboxVersion is invalid', 'EXPECTED_OUTBOX_VERSION_REQUIRED');
+    }
+    if (
+        input.decision !== NotificationReconciliationDecision.RETRY_APPROVED
+        && input.decision !== NotificationReconciliationDecision.CANCELLED
+    ) {
+        throw new BadRequestError('decision is invalid', 'INVALID_INVITATION_RECONCILIATION');
+    }
+    if (!isEmailReconciliationReasonCodeAllowed(input.decision, input.reasonCode)) {
+        throw new BadRequestError(
+            'reasonCode is invalid for this reconciliation decision',
+            'INVITATION_RECONCILIATION_REASON_CODE_INVALID',
+        );
+    }
+    return {
+        outboxId: input.outboxId,
+        expectedVersion: input.expectedVersion,
+        expectedOutboxVersion: input.expectedOutboxVersion,
+        decision: input.decision,
+        reasonCode: input.reasonCode,
+    };
+}
+
+export async function reconcileTenantAccessInvitation(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    targetId: string,
+    input: InvitationReconciliationInput,
+): Promise<TenantAccessUser> {
+    assertExactTenantAdmin(actor);
+    const normalized = normalizeInvitationReconciliationInput(input);
+    await assertTargetExistsForTenant(db, targetId);
+    const candidate = await db.notificationOutbox.findFirst({
+        where: {
+            id: normalized.outboxId,
+            companyId: actor.companyId,
+            recipientId: targetId,
+            eventType: TENANT_ACCESS_INVITATION_EVENT,
+            channel: NotificationOutboxChannel.EMAIL,
+        },
+        select: { id: true },
+    });
+    if (!candidate) {
+        throw new NotFoundError('Invitation reconciliation target not found', 'INVITATION_RECONCILIATION_NOT_FOUND');
+    }
+
+    await db.$transaction(async (tx: any) => {
+        const { actor: currentActor, target } = await lockTarget(
+            tx,
+            actor,
+            targetId,
+            normalized.expectedVersion,
+        );
+        const lockedRows = typeof tx.$queryRaw === 'function'
+            ? await tx.$queryRaw(Prisma.sql`
+                SELECT "id", "companyId", "recipientId", "status", "deliveryStatus",
+                       "invitationId", "invitationExpiresAt", "updatedAt"
+                  FROM "notification_outbox"
+                 WHERE "id" = ${normalized.outboxId}
+                   AND "companyId" = ${currentActor.companyId}
+                   AND "recipientId" = ${target.id}
+                   AND "eventType" = ${TENANT_ACCESS_INVITATION_EVENT}
+                   AND "channel" = 'EMAIL'
+                 FOR UPDATE
+              `) as any[]
+            : [];
+        const outbox = lockedRows[0] ?? await tx.notificationOutbox.findFirst({
+            where: {
+                id: normalized.outboxId,
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventType: TENANT_ACCESS_INVITATION_EVENT,
+                channel: NotificationOutboxChannel.EMAIL,
+            },
+            select: {
+                id: true,
+                companyId: true,
+                recipientId: true,
+                status: true,
+                deliveryStatus: true,
+                invitationId: true,
+                invitationExpiresAt: true,
+                updatedAt: true,
+            },
+        });
+        if (!outbox) {
+            throw new NotFoundError('Invitation reconciliation target not found', 'INVITATION_RECONCILIATION_NOT_FOUND');
+        }
+        if (outbox.updatedAt.toISOString() !== normalized.expectedOutboxVersion) {
+            throw new ConflictError(
+                'Invitation delivery state changed; reload and retry',
+                'INVITATION_RECONCILIATION_STALE',
+            );
+        }
+        const now = new Date();
+        const eligibleRecipient = target.deletedAt === null
+            && target.isActive
+            && target.status === UserStatus.PENDING
+            && !target.emailVerified
+            && !target.emailDeliveryComplaintAt
+            && target.emailVerificationInvitationId === outbox.invitationId
+            && target.emailVerificationExpires instanceof Date
+            && target.emailVerificationExpires > now
+            && outbox.invitationExpiresAt instanceof Date
+            && outbox.invitationExpiresAt > now;
+        if (
+            !eligibleRecipient
+            || outbox.status !== NotificationOutboxStatus.QUARANTINED
+            || outbox.deliveryStatus !== NotificationDeliveryStatus.SUBMISSION_UNKNOWN
+        ) {
+            throw new ConflictError(
+                'Invitation is not eligible for reconciliation',
+                'INVITATION_RECONCILIATION_INELIGIBLE',
+            );
+        }
+
+        const retryApproved = normalized.decision === NotificationReconciliationDecision.RETRY_APPROVED;
+        const updated = await tx.notificationOutbox.updateMany({
+            where: {
+                id: outbox.id,
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                status: NotificationOutboxStatus.QUARANTINED,
+                deliveryStatus: NotificationDeliveryStatus.SUBMISSION_UNKNOWN,
+                updatedAt: outbox.updatedAt,
+            },
+            data: {
+                status: retryApproved
+                    ? NotificationOutboxStatus.PENDING
+                    : NotificationOutboxStatus.DEAD_LETTER,
+                deliveryStatus: retryApproved
+                    ? NotificationDeliveryStatus.QUEUED
+                    : NotificationDeliveryStatus.SUBMISSION_UNKNOWN,
+                deliveryStatusAt: now,
+                availableAt: retryApproved ? now : outbox.invitationExpiresAt,
+                processedAt: retryApproved ? null : now,
+                lockExpiresAt: null,
+                lockToken: null,
+                lastError: retryApproved ? null : 'EMAIL_SUBMISSION_CANCELLED',
+                submissionAttemptId: null,
+                submissionStartedAt: null,
+                submissionDeadlineAt: null,
+                transportMessageId: null,
+                quarantinedAt: null,
+                quarantineReason: null,
+                submittedAt: null,
+                acceptedRecipientCount: null,
+                rejectedRecipientCount: null,
+                providerMessageId: null,
+                providerNextRetryAt: null,
+                reconciledAt: now,
+                reconciledById: currentActor.id,
+                reconciliationDecision: normalized.decision,
+                reconciliationReasonCode: normalized.reasonCode,
+            },
+        });
+        if (updated.count !== 1) {
+            throw new ConflictError(
+                'Invitation delivery state changed; reload and retry',
+                'INVITATION_RECONCILIATION_STALE',
+            );
+        }
+        await writePersonnelAudit(
+            tx,
+            currentActor,
+            LogAction.UPDATE,
+            target.id,
+            'Invitation submission ambiguity reconciled',
+            {
+                decision: normalized.decision,
+                outboxId: outbox.id,
+                reasonCode: normalized.reasonCode,
+            },
+        );
     });
     return getTenantAccessUser(db, actor, targetId);
 }
@@ -814,10 +1190,6 @@ export async function resendTenantAccessConfirmation(
 ): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    let targetEmail = '';
-    let targetName = '';
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         if (target.deletedAt !== null || target.status !== UserStatus.PENDING) {
@@ -826,26 +1198,30 @@ export async function resendTenantAccessConfirmation(
                 'INVALID_PERSONNEL_STATUS',
             );
         }
-        targetEmail = target.email;
-        targetName = target.name;
-        await updateUserCas(tx, target, {
-            emailVerificationToken: token,
-            emailVerificationExpires: expiresAt,
+        if (!target.isActive || target.emailVerified) {
+            throw new ConflictError(
+                'Confirmation can only be resent to an active unverified pending account',
+                'INVITATION_TARGET_INELIGIBLE',
+            );
+        }
+        const invitation = await queueInvitationIntent(tx, {
+            companyId: currentActor.companyId,
+            user: target,
+            mutation: {},
+            enforceCooldown: true,
+            reason: 'RESEND',
         });
         await writePersonnelAudit(
             tx,
             currentActor,
             LogAction.UPDATE,
             target.id,
-            'Tenant confirmation email resent',
-            { expiresAt },
+            'Tenant confirmation invitation queued',
+            { expiresAt: invitation.expiresAt },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'verification-restarted');
-    sendVerificationEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Failed to send tenant confirmation email', { userId: targetId, error });
-    });
     return getTenantAccessUser(db, actor, targetId);
 }
 
@@ -877,8 +1253,6 @@ export async function createTenantAccess(
     }
 
     const username = await generateUsername(input.name.trim(), actor.companyId, db as any);
-    const verificationToken = crypto.randomBytes(32).toString('hex');
-    const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     let targetId = '';
 
     await db.$transaction(async (tx: any) => {
@@ -919,14 +1293,19 @@ export async function createTenantAccess(
                 status: UserStatus.PENDING,
                 isActive: true,
                 emailVerified: false,
-                emailVerificationToken: verificationToken,
-                emailVerificationExpires: verificationExpires,
                 rankId: input.operationalRankId ?? null,
                 invitedById: currentActor.id,
                 companyId: currentActor.companyId,
             },
         });
         targetId = created.id;
+        await queueInvitationIntent(tx, {
+            companyId: currentActor.companyId,
+            user: created,
+            mutation: {},
+            enforceCooldown: false,
+            reason: 'CREATE',
+        });
         if (facilityIds.length > 0) {
             await tx.facilityAssignment.createMany({
                 data: facilityIds.map((facilityId) => ({
@@ -955,9 +1334,6 @@ export async function createTenantAccess(
         );
     });
 
-    sendVerificationEmail(email, verificationToken, input.name.trim()).catch((error) => {
-        logger.error('Failed to send tenant access verification email', { userId: targetId, error });
-    });
     return getTenantAccessUser(db, actor, targetId);
 }
 

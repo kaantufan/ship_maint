@@ -1,4 +1,4 @@
-import { sendMail } from '../config/email';
+import { sendMail, type EmailSubmissionResult } from '../config/email';
 import { escapeHtml as e } from '../utils/htmlEscape';
 
 const APP_NAME = process.env.APP_NAME || 'Neryth';
@@ -51,7 +51,7 @@ export async function sendVerificationEmail(
     to: string,
     token: string,
     name: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const verifyUrl = `${APP_URL}/verify-email?token=${token}`;
     const html = wrapHtml('Verify Your Email', `
         <p>Hi <strong>${e(name)}</strong>,</p>
@@ -80,7 +80,7 @@ export async function sendWelcomeEmail(
     username: string,
     password: string,
     name: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const loginUrl = `${APP_URL}/login`;
     const html = wrapHtml('Welcome to ' + APP_NAME, `
         <p>Hi <strong>${e(name)}</strong>,</p>
@@ -119,7 +119,7 @@ export async function sendWelcomeEmailWithDetails(
     companyName: string,
     invitedByName: string,
     registeredAt: Date
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const loginUrl = `${APP_URL}/login`;
     const formattedDate = new Date(registeredAt).toLocaleDateString('en-US', {
         year: 'numeric',
@@ -166,7 +166,7 @@ export async function sendPasswordEmail(
     username: string,
     password: string,
     name: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const loginUrl = `${APP_URL}/login`;
     const html = wrapHtml('Your Login Credentials', `
         <p>Hi <strong>${e(name)}</strong>,</p>
@@ -203,7 +203,7 @@ export async function sendNewDeviceAlert(
     deviceInfo: { browser?: string; os?: string; deviceType?: string },
     ipAddress: string,
     name: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const deviceDesc = [deviceInfo.browser, deviceInfo.os].filter(Boolean).join(' on ') || 'Unknown device';
     const html = wrapHtml('New Device Login', `
         <p>Hi <strong>${e(name)}</strong>,</p>
@@ -235,7 +235,7 @@ export async function sendDeviceDeletionConfirmation(
     deviceInfo: { browser?: string; os?: string; deviceType?: string },
     confirmToken: string,
     name: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const confirmUrl = `${APP_URL}/devices/confirm-delete?token=${confirmToken}`;
     const deviceDesc = [deviceInfo.browser, deviceInfo.os].filter(Boolean).join(' on ') || 'Unknown device';
     const html = wrapHtml('Confirm Device Removal', `
@@ -268,7 +268,7 @@ export async function sendPasswordResetEmail(
     to: string,
     resetToken: string,
     name: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const resetUrl = `${APP_URL}/reset-password?token=${resetToken}`;
     const html = wrapHtml('Reset Your Password', `
         <p>Hi <strong>${e(name)}</strong>,</p>
@@ -302,7 +302,7 @@ export async function sendWorkOrderAssignedEmail(
     dueDate?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Work Order Assigned', `
         <p>Hi <strong>${e(name)}</strong>,</p>
         <p>A work order has been assigned to you:</p>
@@ -330,7 +330,7 @@ export async function sendWorkOrderCompletedEmail(
     woTitle: string,
     completedBy: string,
     facilityName?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Work Order Completed', `
         <p>Work order <strong>#${woNumber}</strong> has been completed.</p>
         <div class="info-box">
@@ -358,7 +358,7 @@ export async function sendWorkOrderOverdueEmail(
     priority?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Work Order Overdue', `
         <p class="warning"><strong>URGENT:</strong> A work order has exceeded its due date.</p>
         <div class="info-box">
@@ -388,7 +388,7 @@ export async function sendSLAWarningEmail(
     timeRemaining: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('SLA Warning', `
         <p>Work order <strong>#${woNumber}</strong> is approaching its SLA deadline.</p>
         <div class="info-box">
@@ -417,7 +417,7 @@ export async function sendSLABreachEmail(
     escalationLevel?: number,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('SLA Breach', `
         <p class="warning"><strong>CRITICAL:</strong> SLA target has been exceeded.</p>
         <div class="info-box">
@@ -447,7 +447,7 @@ export async function sendCertificateExpiringEmail(
     certNumber?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Certificate Expiring Soon', `
         <p>The following certificate is approaching its expiry date:</p>
         <div class="info-box">
@@ -477,7 +477,7 @@ export async function sendCertificateExpiredEmail(
     certNumber?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Certificate Expired', `
         <p class="warning"><strong>CRITICAL:</strong> A certificate has expired and requires immediate renewal.</p>
         <div class="info-box">
@@ -510,7 +510,7 @@ export async function sendLowStockEmail(
     partNumber?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Low Stock Alert', `
         <p>Inventory is below the minimum threshold:</p>
         <div class="info-box">
@@ -540,7 +540,7 @@ export async function sendStockOutEmail(
     partNumber?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Out of Stock Alert', `
         <p class="warning"><strong>CRITICAL:</strong> A part is completely out of stock.</p>
         <div class="info-box">
@@ -570,7 +570,7 @@ export async function sendMaintenanceReminderEmail(
     facilityName?: string,
     reason?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Maintenance Reminder', `
         <p>A maintenance task requires attention:</p>
         <div class="info-box">
@@ -599,7 +599,7 @@ export async function sendMaintenanceOverdueEmail(
     daysOverdue: number,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Maintenance Overdue', `
         <p class="warning"><strong>URGENT:</strong> Maintenance is past due.</p>
         <div class="info-box">
@@ -629,7 +629,7 @@ export async function sendMaintenanceApprovedEmail(
     approvedBy: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Maintenance Approved', `
         <p>A maintenance record has been approved:</p>
         <div class="info-box">
@@ -660,7 +660,7 @@ export async function sendMaintenanceRejectedEmail(
     reason?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Maintenance Rejected', `
         <p class="warning">A maintenance record has been rejected and requires correction.</p>
         <div class="info-box">
@@ -694,7 +694,7 @@ export async function sendRunningHoursDueEmail(
     unit: string = 'hours',
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Running Hours Maintenance Due', `
         <p>Maintenance is approaching based on running hours:</p>
         <div class="info-box">
@@ -728,7 +728,7 @@ export async function sendRunningHoursOverdueEmail(
     unit: string = 'hours',
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Running Hours Maintenance Overdue', `
         <p class="warning"><strong>URGENT:</strong> Maintenance is overdue based on running hours.</p>
         <div class="info-box">
@@ -762,7 +762,7 @@ export async function sendSurveyDueEmail(
     surveyorName?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Survey Due Soon', `
         <p>A survey is approaching its due date:</p>
         <div class="info-box">
@@ -794,7 +794,7 @@ export async function sendSurveyOverdueEmail(
     surveyorName?: string,
     facilityName?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const html = wrapHtml('Survey Overdue', `
         <p class="warning"><strong>URGENT:</strong> A survey has passed its due date.</p>
         <div class="info-box">
@@ -826,7 +826,7 @@ export async function sendSystemAlertEmail(
     severity: 'info' | 'warning' | 'error' | 'critical' = 'info',
     details?: string,
     actionUrl?: string
-): Promise<boolean> {
+): Promise<EmailSubmissionResult> {
     const colors: Record<string, string> = {
         info: '#3b82f6',
         warning: '#d97706',
