@@ -3,9 +3,11 @@
 ## Scope and safety boundary
 
 This integration is restricted to tenant-access invitations. Use a dedicated
-SendGrid subuser and authenticated domain/stream whose Event Webhook contains
-only that invitation traffic. Account-wide or mixed-stream event delivery is
-not approved because it would expose unrelated provider events to this adapter.
+SendGrid isolation boundary: preferably a Subuser, or an entire invitation-only
+account when the selected plan has no Subusers. Its authenticated domain/stream
+and Event Webhook must contain only invitation traffic. Mixed-stream event
+delivery is not approved because it would expose unrelated provider events to
+this adapter.
 The adapter also enforces this boundary in code: a correctly signed callback
 for any non-`TENANT_ACCESS_INVITATION` outbox row is rejected without a ledger
 or delivery-state mutation.
@@ -17,23 +19,52 @@ is provider delivery evidence and still does not prove Inbox versus Spam/Junk.
 
 ## Configuration and activation
 
-1. Create the dedicated subuser, verified sender domain, invitation API key,
-   and signed Event Webhook in SendGrid.
-2. Configure the callback URL and obtain its base64 DER SPKI P-256 public key.
-3. Set the `SENDGRID_INVITATION_SMTP_*` and `SENDGRID_EVENT_WEBHOOK_*` variables
+1. Choose the isolation model before purchasing a plan. SendGrid documents
+   Subusers as a Pro/Premier feature. Prefer a dedicated invitation Subuser on
+   those plans. If the selected plan has no Subusers, the entire Neryth-owned
+   SendGrid account must be reserved for invitation traffic; do not attach an
+   account-wide webhook to an account that carries any other mailstream.
+2. Create the dedicated Subuser/account stream, verified sender domain,
+   invitation SMTP API key, and signed Event Webhook in SendGrid. The runtime
+   key must use Custom Access with only the permission needed to send mail; do
+   not store a Full Access setup key in Neryth. SendGrid displays a new API key
+   only once, so place it directly in the approved production secret store.
+   Never paste it into source, reports, chat, or shell history.
+3. Authenticate a dedicated transactional subdomain. With SendGrid Automated
+   Security enabled, copy the exact three provider-generated CNAME records;
+   never invent, merge, or normalize those values. Keep the sending From domain
+   aligned with the authenticated domain. Validate the provider resource after
+   DNS propagation before enabling any application sender.
+4. Configure the callback URL and obtain its base64 DER SPKI P-256 public key.
+   Enable Signed Event Webhook and test the exact production callback while
+   mail submission remains disabled. SendGrid places the signature in
+   `X-Twilio-Email-Event-Webhook-Signature`; Neryth also requires the signed
+   timestamp header and raw request bytes.
+5. Set the `SENDGRID_INVITATION_SMTP_*` and `SENDGRID_EVENT_WEBHOOK_*` variables
    documented in `.env.production.example`. Use a dedicated 32+ byte
    `EMAIL_DELIVERY_CORRELATION_SECRET` that is not any provider or auth key.
-4. Keep both enable flags false while DNS, sender authentication, and the
+6. Keep both enable flags false while DNS, sender authentication, and the
    credential-gated live acceptance/callback test are incomplete.
-5. New environment variables are not forwarded by production Compose yet.
-   Changing `docker-compose.prod.yml` requires explicit human approval. Release
-   remains blocked until that approval and exact variable-forwarding review.
-6. Enable the SMTP profile and webhook together. Startup validation rejects a
+7. Production Compose forwarding is implemented and explicitly approved:
+   all 11 SendGrid variables plus current/previous correlation secrets are
+   forwarded to the backend service only. Defaults remain disabled/empty, and
+   no credential is stored in Compose. Do not add provider variables to the
+   frontend or any public build-time environment.
+8. Enable the SMTP profile and webhook together. Startup validation rejects a
    one-sided or incomplete configuration.
-7. Before enabling, record the activation UTC timestamp, dedicated subuser,
-   authenticated domain, Event Webhook ID, current verification-key
+9. Before enabling, record the activation UTC timestamp, the dedicated Subuser
+   or invitation-only account decision, authenticated domain, Event Webhook ID,
+   current verification-key
    fingerprint, and the fact that `PREVIOUS` is empty in the private release
    evidence. Never record the raw key, API key, correlation token, or address.
+
+Official references, rechecked 2026-07-19:
+
+- [Domain authentication](https://www.twilio.com/docs/sendgrid/api-reference/domain-authentication/authenticate-a-domain)
+- [API keys and one-time display](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys)
+- [Signed Event Webhook security](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-started-event-webhook-security-features)
+- [Event Webhook setup and rolling 24-hour retry](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-started-event-webhook)
+- [Subuser plan availability](https://www.twilio.com/docs/sendgrid/api-reference/account-provisioning-api)
 
 When credentials are unavailable, the real-provider release test is `SKIP /
 BLOCKED_EXTERNAL_CREDENTIALS`; local fixture tests remain authoritative only for
