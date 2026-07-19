@@ -10,6 +10,7 @@ module.exports = [
             'node_modules/**',
             'dist/**',
             'build/**',
+            'coverage/**',
             'prisma/migrations/**',
             '**/*.test.ts',
             '**/*.test.tsx',

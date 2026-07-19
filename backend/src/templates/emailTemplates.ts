@@ -7,6 +7,9 @@ export type EmailTemplateId =
   | 'WELCOME'
   | 'EMAIL_VERIFICATION'
   | 'PASSWORD_RESET'
+  | 'SECURITY_PASSWORD_RESET'
+  | 'SECURITY_NEW_DEVICE_LOGIN'
+  | 'SECURITY_DEVICE_DELETION_CONFIRMATION'
   | 'WO_ASSIGNED'
   | 'WO_COMPLETED'
   | 'WO_OVERDUE'
@@ -178,6 +181,66 @@ function renderPasswordReset(data: Record<string, any>): EmailTemplateResult {
     subject,
     html: wrapHtml(subject, body),
     text: `Hi ${userName}, reset your password using this link: ${resetUrl}. Expires in ${expiresIn}.`,
+  };
+}
+
+function renderNewDeviceLogin(data: Record<string, any>): EmailTemplateResult {
+  const userName = String(data.userName || 'there');
+  const browser = String(data.browser || 'Unknown browser');
+  const os = String(data.os || 'Unknown operating system');
+  const deviceType = String(data.deviceType || 'Unknown device');
+  const ipAddress = String(data.ipAddress || 'Unknown');
+  const occurredAt = data.occurredAt instanceof Date
+    ? data.occurredAt.toISOString()
+    : String(data.occurredAt || 'Unknown');
+  const devicesUrl = String(data.devicesUrl || '');
+  const subject = 'New device login detected';
+  const body = `
+    ${heading('New Device Login')}
+    ${paragraph(`Hi ${escapeHtml(userName)},`)}
+    ${paragraph('A new device was used to sign in to your Neryth account.')}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:140px;">Browser</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(browser)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Operating system</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(os)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Device type</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(deviceType)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">IP address</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(ipAddress)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Time</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(occurredAt)}</td></tr>
+    </table>
+    ${devicesUrl ? actionButton(devicesUrl, 'Review Devices') : ''}
+    ${paragraph('If this was not you, reset your password immediately and contact your administrator.')}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Hi ${userName}, a new ${deviceType} login was detected using ${browser} on ${os} from ${ipAddress} at ${occurredAt}.${devicesUrl ? ` Review devices: ${devicesUrl}` : ''}`,
+  };
+}
+
+function renderDeviceDeletionConfirmation(data: Record<string, any>): EmailTemplateResult {
+  const userName = String(data.userName || 'there');
+  const browser = String(data.browser || 'Unknown browser');
+  const os = String(data.os || 'Unknown operating system');
+  const deviceType = String(data.deviceType || 'Unknown device');
+  const confirmUrl = String(data.confirmUrl || '');
+  const expiresIn = String(data.expiresIn || '1 hour');
+  const subject = 'Confirm device removal';
+  const body = `
+    ${heading('Confirm Device Removal')}
+    ${paragraph(`Hi ${escapeHtml(userName)},`)}
+    ${paragraph('You requested to remove this device from your Neryth account:')}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:140px;">Browser</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(browser)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Operating system</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(os)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Device type</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(deviceType)}</td></tr>
+    </table>
+    ${confirmUrl ? actionButton(confirmUrl, 'Confirm Device Removal') : ''}
+    ${paragraph(`This confirmation link expires in <strong>${escapeHtml(expiresIn)}</strong>.`)}
+    ${paragraph('If you did not request this, no action is needed.')}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Hi ${userName}, confirm removal of your ${deviceType} using ${browser} on ${os}: ${confirmUrl}. Expires in ${expiresIn}.`,
   };
 }
 
@@ -669,6 +732,9 @@ const templateRenderers: Record<EmailTemplateId, (data: Record<string, any>) => 
   WELCOME: renderWelcome,
   EMAIL_VERIFICATION: renderEmailVerification,
   PASSWORD_RESET: renderPasswordReset,
+  SECURITY_PASSWORD_RESET: renderPasswordReset,
+  SECURITY_NEW_DEVICE_LOGIN: renderNewDeviceLogin,
+  SECURITY_DEVICE_DELETION_CONFIRMATION: renderDeviceDeletionConfirmation,
   WO_ASSIGNED: renderWoAssigned,
   WO_COMPLETED: renderWoCompleted,
   WO_OVERDUE: renderWoOverdue,

@@ -1,6 +1,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
@@ -112,7 +113,7 @@ vi.mock('../pages/Login', () => ({ default: () => <div data-testid="login-page">
 vi.mock('../pages/Register', () => ({ default: () => <div data-testid="register-page">register</div> }));
 vi.mock('../pages/NotFound', () => ({ default: () => <div data-testid="not-found-page">not found</div> }));
 
-import App from '../App';
+import App, { FullRoutes, LegacyFleetRedirect, TenantRoutes } from '../App';
 
 /**
  * These are the tenant route-tree entry points that must never render a
@@ -124,6 +125,7 @@ import App from '../App';
 const protectedRoutePaths = [
     '/',
     '/dashboard',
+    '/assets',
     '/fleet',
     '/facilities',
     '/facilities/facility-a',
@@ -282,8 +284,38 @@ describe('App route-tree capability fidelity', () => {
         },
     );
 
+    it.each([
+        ['tenant', TenantRoutes],
+        ['full', FullRoutes],
+    ] as const)(
+        'exposes the canonical /assets page through facilities.read in the %s authenticated tree',
+        async (_tree, RouteTree) => {
+            capabilityState.capabilities = { 'facilities.read': true };
+            capabilityState.hasAuthoritativeSnapshot = true;
+            featureState.features.FLEET = false;
+            useFacilityStore.setState({
+                currentFacilityId: 'facility-a',
+                currentFacility: {
+                    id: 'facility-a',
+                    name: 'Facility A',
+                    sector: 'DEFAULT',
+                    isActive: true,
+                    isDeleted: false,
+                },
+            });
+            render(
+                <MemoryRouter initialEntries={['/assets']}>
+                    <RouteTree />
+                </MemoryRouter>,
+            );
+
+            expect(await screen.findByTestId('authorized-feature-page')).toBeInTheDocument();
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        },
+    );
+
     it.each(assetRouteSectors)(
-        'guards the /fleet compatibility route with facilities.read for %s',
+        'guards the canonical /assets route with facilities.read for %s',
         async (sector) => {
             capabilityState.capabilities = { 'facilities.read': true };
             capabilityState.hasAuthoritativeSnapshot = true;
@@ -298,7 +330,7 @@ describe('App route-tree capability fidelity', () => {
                     isDeleted: false,
                 },
             });
-            window.history.pushState({}, '', '/fleet');
+            window.history.pushState({}, '', '/assets');
             render(<App />);
 
             expect(await screen.findByTestId('authorized-feature-page')).toBeInTheDocument();
@@ -306,23 +338,65 @@ describe('App route-tree capability fidelity', () => {
         },
     );
 
-    it('does not accept legacy fleet.read for the /fleet compatibility route', async () => {
+    it('redirects /fleet to /assets with replace while preserving search and hash', async () => {
+        function LocationProbe() {
+            const location = useLocation();
+            const navigate = useNavigate();
+            return (
+                <div>
+                    <output data-testid="redirect-location">
+                        {`${location.pathname}${location.search}${location.hash}`}
+                    </output>
+                    <button type="button" onClick={() => navigate(-1)}>Back</button>
+                </div>
+            );
+        }
+
+        render(
+            <MemoryRouter initialEntries={['/sentinel', '/fleet?view=tree#part-7']} initialIndex={1}>
+                <Routes>
+                    <Route path="/fleet" element={<LegacyFleetRedirect />} />
+                    <Route path="/assets" element={<LocationProbe />} />
+                    <Route path="/sentinel" element={<div data-testid="sentinel">sentinel</div>} />
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        expect(await screen.findByTestId('redirect-location')).toHaveTextContent('/assets?view=tree#part-7');
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        expect(await screen.findByTestId('sentinel')).toBeInTheDocument();
+    });
+
+    it('never renders the hierarchy page at the legacy /fleet location', async () => {
+        capabilityState.capabilities = { 'facilities.read': true };
+        capabilityState.hasAuthoritativeSnapshot = true;
+        window.history.pushState({}, '', '/fleet?view=tree#part-7');
+        render(<App />);
+
+        expect(await screen.findByTestId('authorized-feature-page')).toBeInTheDocument();
+        await waitFor(() => {
+            expect(`${window.location.pathname}${window.location.search}${window.location.hash}`)
+                .toBe('/assets?view=tree#part-7');
+        });
+    });
+
+    it('does not accept legacy fleet.read for the canonical /assets route', async () => {
         capabilityState.capabilities = { 'fleet.read': true };
         capabilityState.hasAuthoritativeSnapshot = true;
         featureState.features.FLEET = true;
-        window.history.pushState({}, '', '/fleet');
+        window.history.pushState({}, '', '/assets');
         render(<App />);
 
         expect(await screen.findByRole('alert')).toBeInTheDocument();
         expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
     });
 
-    it('requires a selected facility before entering the /fleet compatibility route', async () => {
+    it('requires a selected facility before entering the canonical /assets route', async () => {
         capabilityState.capabilities = { 'facilities.read': true };
         capabilityState.facilityId = null;
         capabilityState.hasAuthoritativeSnapshot = true;
         useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
-        window.history.pushState({}, '', '/fleet');
+        window.history.pushState({}, '', '/assets');
         render(<App />);
 
         expect(await screen.findByRole('alert')).toBeInTheDocument();

@@ -6,6 +6,7 @@ import {
     validateEmailDisplayName,
     type ParsedMailbox,
 } from '../utils/emailSafety';
+import { loadSendGridInvitationSmtpConfig } from './sendgrid';
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
@@ -30,13 +31,15 @@ const SAFE_PROVIDER_CODES = new Set([
 ]);
 
 export type EmailRecipient = string | string[];
+export type EmailTransportProfile = 'default' | 'sendgrid_invitation';
 export type EmailSubmissionState = 'accepted' | 'partially_accepted';
-export type EmailSubmissionFailureState = 'rejected' | 'exhausted';
+export type EmailSubmissionFailureState = 'rejected' | 'exhausted' | 'unknown';
 export type EmailSubmissionErrorCode =
     | 'EMAIL_RECIPIENTS_REJECTED'
     | 'EMAIL_PROVIDER_RESPONSE_INVALID'
     | 'EMAIL_SUBMISSION_REJECTED'
-    | 'EMAIL_SUBMISSION_EXHAUSTED';
+    | 'EMAIL_SUBMISSION_EXHAUSTED'
+    | 'EMAIL_SUBMISSION_UNKNOWN';
 
 export interface EmailSubmissionResult {
     state: EmailSubmissionState;
@@ -53,11 +56,14 @@ export interface SendMailOptions {
     text?: string;
     /** Opaque internal correlation identity; sender policy owns Message-ID construction. */
     correlationId?: string;
+    /** Durable Message-ID armed before the SMTP side effect. */
+    transportMessageId?: string;
 }
 
 export interface EmailSubmissionOptions {
     maxAttempts?: number;
     retryBaseDelayMs?: number;
+    transportProfile?: EmailTransportProfile;
 }
 
 interface EmailSubmissionErrorDetails {
@@ -174,6 +180,27 @@ const transporter: nodemailer.Transporter = isDevMode
         socketTimeout: 45_000,
     });
 
+const sendGridInvitationConfig = loadSendGridInvitationSmtpConfig();
+const sendGridInvitationSenderPolicy: Readonly<EmailSenderPolicy> | undefined = sendGridInvitationConfig.enabled
+    ? Object.freeze({
+        from: Object.freeze({ ...sendGridInvitationConfig.from }),
+        envelopeFrom: sendGridInvitationConfig.from.address,
+    })
+    : undefined;
+const sendGridInvitationTransporter: nodemailer.Transporter | undefined = sendGridInvitationConfig.enabled
+    ? nodemailer.createTransport({
+        host: sendGridInvitationConfig.host,
+        port: 587,
+        secure: false,
+        requireTLS: true,
+        tls: { rejectUnauthorized: true },
+        auth: { user: 'apikey', pass: sendGridInvitationConfig.apiKey },
+        connectionTimeout: 20_000,
+        greetingTimeout: 20_000,
+        socketTimeout: 45_000,
+    })
+    : undefined;
+
 if (isDevMode) {
     logger.info('Email transport configured', { transport: 'json', submissionOnly: true });
 } else {
@@ -203,9 +230,27 @@ function recipientDomains(recipients: string[]): string[] {
     return [...new Set(recipients.map(safeEmailDomain).filter((domain): domain is string => Boolean(domain)))];
 }
 
-function messageIdForCorrelation(value: string | undefined): string | undefined {
+function transportPolicy(profile: EmailTransportProfile): Readonly<EmailSenderPolicy> {
+    if (profile === 'sendgrid_invitation') {
+        if (!sendGridInvitationSenderPolicy) throw new EmailConfigurationError('SENDGRID_INVITATION_SMTP_UNAVAILABLE');
+        return sendGridInvitationSenderPolicy;
+    }
+    return senderPolicy;
+}
+
+export function isEmailTransportProfileReady(profile: EmailTransportProfile): boolean {
+    return profile === 'default' || Boolean(sendGridInvitationTransporter && sendGridInvitationSenderPolicy);
+}
+
+export function buildEmailTransportMessageId(
+    value: string | undefined,
+    profile: EmailTransportProfile = 'default',
+): string | undefined {
     if (value === undefined) return undefined;
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(value)) {
+    const validCorrelation = profile === 'sendgrid_invitation'
+        ? /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/.test(value)
+        : /^[A-Za-z0-9._-]{1,128}$/.test(value);
+    if (!validCorrelation) {
         throw new EmailSubmissionError({
             code: 'EMAIL_SUBMISSION_REJECTED',
             state: 'rejected',
@@ -213,7 +258,7 @@ function messageIdForCorrelation(value: string | undefined): string | undefined 
             attemptCount: 0,
         });
     }
-    const senderDomain = safeEmailDomain(senderPolicy.from.address);
+    const senderDomain = safeEmailDomain(transportPolicy(profile).from.address);
     if (!senderDomain) {
         throw new EmailConfigurationError('EMAIL_FROM_INVALID');
     }
@@ -273,7 +318,7 @@ function normalizeSubmissionResult(
     ) {
         throw new EmailSubmissionError({
             code: 'EMAIL_PROVIDER_RESPONSE_INVALID',
-            state: 'rejected',
+            state: 'unknown',
             retryable: false,
             attemptCount,
         });
@@ -283,7 +328,7 @@ function normalizeSubmissionResult(
     if (acceptedFromProvider === undefined && rejectedFromProvider === undefined && !allowImplicitAcceptance) {
         throw new EmailSubmissionError({
             code: 'EMAIL_PROVIDER_RESPONSE_INVALID',
-            state: 'rejected',
+            state: 'unknown',
             retryable: false,
             attemptCount,
         });
@@ -301,7 +346,7 @@ function normalizeSubmissionResult(
     ) {
         throw new EmailSubmissionError({
             code: 'EMAIL_PROVIDER_RESPONSE_INVALID',
-            state: 'rejected',
+            state: 'unknown',
             retryable: false,
             attemptCount,
         });
@@ -343,9 +388,19 @@ export async function sendMail(
     options: SendMailOptions,
     submissionOptions: EmailSubmissionOptions = {},
 ): Promise<EmailSubmissionResult> {
+    const profile = submissionOptions.transportProfile ?? 'default';
+    const selectedPolicy = transportPolicy(profile);
+    const selectedTransporter = profile === 'sendgrid_invitation'
+        ? sendGridInvitationTransporter
+        : transporter;
+    if (!selectedTransporter) throw new EmailConfigurationError('SENDGRID_INVITATION_SMTP_UNAVAILABLE');
     const recipients = recipientsOf(options.to);
-    const correlationMessageId = messageIdForCorrelation(options.correlationId);
+    const correlationMessageId = buildEmailTransportMessageId(options.correlationId, profile);
+    if (options.transportMessageId !== undefined && options.transportMessageId !== correlationMessageId) {
+        throw new EmailConfigurationError('EMAIL_TRANSPORT_MESSAGE_ID_MISMATCH');
+    }
     const domains = recipientDomains(recipients);
+    const domainLogContext = profile === 'default' ? { recipientDomains: domains } : {};
     const maxAttempts = boundedAttempts(submissionOptions.maxAttempts, DEFAULT_MAX_ATTEMPTS);
     const retryBaseDelayMs = boundedRetryDelayMs(
         submissionOptions.retryBaseDelayMs,
@@ -354,7 +409,7 @@ export async function sendMail(
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
-            const info = await transporter.sendMail({
+            const info = await selectedTransporter.sendMail({
                 to: recipients,
                 subject: options.subject,
                 html: options.html,
@@ -363,21 +418,20 @@ export async function sendMail(
                 // Nodemailer normalizes mailbox objects in place. Keep the
                 // immutable internal sender policy private and give each
                 // transport submission fresh, mutable address structures.
-                from: { ...senderPolicy.from },
-                ...(senderPolicy.replyTo ? { replyTo: { ...senderPolicy.replyTo } } : {}),
+                from: { ...selectedPolicy.from },
+                ...(selectedPolicy.replyTo ? { replyTo: { ...selectedPolicy.replyTo } } : {}),
                 envelope: {
-                    from: senderPolicy.envelopeFrom,
+                    from: selectedPolicy.envelopeFrom,
                     to: recipients,
                 },
             });
-            const result = normalizeSubmissionResult(info, recipients.length, attempt, isDevMode);
+            const result = normalizeSubmissionResult(info, recipients.length, attempt, profile === 'default' && isDevMode);
             logger.info('Email submission accepted by transport', {
                 state: result.state,
                 attemptCount: result.attemptCount,
                 acceptedRecipientCount: result.acceptedRecipientCount,
                 rejectedRecipientCount: result.rejectedRecipientCount,
-                recipientDomains: domains,
-                messageId: result.messageId,
+                ...domainLogContext,
             });
             return result;
         } catch (error) {
@@ -389,8 +443,7 @@ export async function sendMail(
                     attemptCount: error.attemptCount,
                     acceptedRecipientCount: error.acceptedRecipientCount,
                     rejectedRecipientCount: error.rejectedRecipientCount,
-                    recipientDomains: domains,
-                    messageId: error.messageId,
+                    ...domainLogContext,
                 });
                 throw error;
             }
@@ -398,12 +451,34 @@ export async function sendMail(
             const retryable = isRetryableTransportError(error);
             const providerCode = normalizedProviderCode(error);
             const providerResponseCode = normalizedResponseCode(error);
+
+            // Once the transport call has started, a connection reset, timeout,
+            // or missing SMTP response cannot prove rejection. Retrying here can
+            // duplicate an already accepted message, so ambiguity is surfaced to
+            // the durable outbox owner and never retried inside this helper.
+            if (providerResponseCode === undefined) {
+                logger.error('Email transport submission result unknown', {
+                    retryable: false,
+                    acceptanceUnknown: true,
+                    attemptCount: attempt,
+                    recipientCount: recipients.length,
+                    ...domainLogContext,
+                    providerCode,
+                });
+                throw new EmailSubmissionError({
+                    code: 'EMAIL_SUBMISSION_UNKNOWN',
+                    state: 'unknown',
+                    retryable: false,
+                    attemptCount: attempt,
+                    providerCode,
+                });
+            }
             logger.error('Email transport submission failed', {
                 retryable,
                 attemptCount: attempt,
                 maxAttempts,
                 recipientCount: recipients.length,
-                recipientDomains: domains,
+                ...domainLogContext,
                 providerCode,
                 providerResponseCode,
             });

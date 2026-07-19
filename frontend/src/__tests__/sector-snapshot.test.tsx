@@ -147,11 +147,12 @@ describe('Sidebar — selected-facility assets and tenant portfolio placement', 
         expect(management).toContain('facilities');
     });
 
-    it('labels the /fleet compatibility entry with the local systems terminology', () => {
+    it('labels the canonical /assets entry with the local systems terminology', () => {
         const assets = getSidebarDefinitionsForSector('MANUFACTURING', 'ASSETS');
         const localAssets = assets.find((item) => item.id === 'fleet');
 
         expect(localAssets?.labelSource).toEqual({ type: 'term', key: 'systems' });
+        expect(localAssets?.href).toBe('/assets');
         expect(localAssets?.capability).toBe(CAPABILITY_KEYS.FACILITIES_READ);
         expect(localAssets?.sectorScope).toBeUndefined();
     });

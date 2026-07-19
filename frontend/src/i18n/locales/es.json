@@ -770,7 +770,7 @@
     "operationalLink": "Gestionar responsabilidades operativas",
     "roleUpdated": "Rol de acceso actualizado",
     "stateUpdated": "Estado de la cuenta actualizado",
-    "passwordReset": "Restablecimiento de contraseña solicitado",
+    "passwordReset": "Correo de restablecimiento de contraseña en cola",
     "confirmationSent": "Solicitud de confirmación en cola; entrega no confirmada",
     "created": "Usuario del inquilino creado",
     "staleVersion": "Esta cuenta cambió. Se cargaron los datos más recientes.",
@@ -816,6 +816,20 @@
       "truthGuidance": "El estado muestra lo que Neryth y el proveedor han confirmado. La aceptación o entrega informada no prueba la bandeja de entrada ni la lectura.",
       "noStatus": "No hay estado de entrega disponible. Puede ser una cuenta antigua; no se deduce ningún resultado.",
       "queueInvitation": "Poner invitación en cola",
+      "statusSubmitting": "Envío en curso", "statusSubmissionUnknown": "Resultado del envío desconocido", "statusCancelled": "Intento cancelado por el administrador",
+      "explanationSubmitting": "El envío SMTP está en curso. Espera a que cambie el estado; no envíes otra invitación.", "explanationSubmissionUnknown": "El resultado del envío es desconocido. Es posible que el destinatario ya haya recibido la invitación. No reenvíes hasta que un administrador verifique las pruebas del proveedor o del buzón.", "explanationCancelled": "Un administrador cerró este intento ambiguo sin deducir si la invitación fue entregada o falló.",
+      "quarantinedAt": "Puesto en cuarentena el",
+      "operatorDecision": "Decisión del administrador",
+      "unknownRecovery": "No reenvíes hasta que un administrador verifique las pruebas del proveedor o del buzón. Es posible que el destinatario ya haya recibido esta invitación.",
+      "decision": { "cancelled": "Cancelado", "retryApproved": "Un reintento aprobado" },
+      "reconciliation": {
+        "retryAction": "Aprobar un reintento", "cancelAction": "Cancelar este intento", "retryTitle": "Aprobar un reintento de invitación", "cancelTitle": "Cancelar intento de invitación ambiguo",
+        "retryRisk": "Es posible que el destinatario ya haya recibido la invitación. Aprobar un reintento puede enviar un duplicado; verifica primero las pruebas del proveedor o del buzón.", "cancelRisk": "Cancela solo si deseas cerrar este intento ambiguo sin afirmar que falló ni que fue entregado.",
+        "reasonLabel": "Base de evidencia", "reasonPlaceholder": "Selecciona una base de evidencia", "reasonRequired": "Selecciona una base de evidencia antes de continuar.", "keepCurrent": "Mantener el estado actual",
+        "retrySuccess": "Se aprobó un reintento de invitación. Se cargó el estado de entrega más reciente.", "cancelSuccess": "Se canceló el intento de invitación ambiguo. No se dedujo ningún resultado de entrega.",
+        "stateChanged": "El estado de la invitación cambió antes de aplicar esta decisión. Se cargó el estado más reciente; revísalo antes de volver a actuar.", "outcomeUnknown": "Neryth no pudo confirmar si se aplicó la decisión. Se cargó el estado más reciente; verifícalo antes de volver a actuar.", "rejected": "La decisión de conciliación no fue aceptada. Revisa el estado actualizado de la invitación antes de intentarlo de nuevo.",
+        "reasonCodes": { "providerConfirmedNotAccepted": "Las pruebas del proveedor confirman que el mensaje no fue aceptado", "evidenceUnavailable": "No hay pruebas fiables de entrega", "securityResponse": "Cancelado como respuesta de seguridad", "recipientRequest": "Cancelado a petición del destinatario" }
+      },
       "status": { "queued": "En cola", "smtpAccepted": "Aceptado por el servidor de correo remitente", "providerDelivered": "El proveedor informó de la entrega", "deferred": "Entrega aplazada", "bounced": "Rebotado", "dropped": "Descartado", "complained": "El destinatario informó de spam", "confirmed": "Confirmado", "expired": "Caducado", "deadLetter": "La entrega requiere atención", "unavailable": "Estado no disponible" },
       "explanation": {
         "queued": "La invitación está en cola para su procesamiento.",
@@ -894,7 +908,7 @@
     "roleTECHNICIAN": "Técnico",
     "roleVIEWER": "Visualizador",
     "roleREQUESTER": "Solicitante",
-    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir.",
+    "hint": "Gestione aquí los usuarios del sistema. Asigne un rango a cada persona para establecer su nivel de permisos y limite su ámbito de acceso mediante asignaciones de {{facility}}. Solo {{role}} puede acceder a esta página.",
     "credentials": {
       "title": "Personal Creado",
       "added": "<strong>{{name}}</strong> ha sido añadido con éxito.",

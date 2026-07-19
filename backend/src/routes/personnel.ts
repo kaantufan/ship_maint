@@ -567,7 +567,6 @@ router.put('/:id',
 router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
     rejectMovedTenantAccessEndpoint(req, res, () => undefined);
     return;
-    /* c8 ignore start -- retired tenant-access handler */
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -646,7 +645,6 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, rejectM
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_APPROVAL_FAILED', 'Failed to initiate personnel activation');
     }
-    /* c8 ignore stop */
 });
 
 // Bulk approve pending personnel
@@ -657,7 +655,6 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware, rejectM
     async (req: Request, res: Response) => {
         rejectMovedTenantAccessEndpoint(req, res, () => undefined);
         return;
-        /* c8 ignore start -- retired tenant-access handler */
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -764,7 +761,6 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware, rejectM
         } catch (error) {
             personnelError(res, error, 'PERSONNEL_BULK_APPROVAL_FAILED', 'Failed to initiate personnel activation');
         }
-        /* c8 ignore stop */
     }
 );
 
@@ -932,7 +928,6 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, r
 router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddleware, rejectMovedTenantAccessEndpoint, async (req: Request, res: Response) => {
     rejectMovedTenantAccessEndpoint(req, res, () => undefined);
     return;
-    /* c8 ignore start -- retired tenant-access handler */
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const actor = toPersonnelActor(req);
@@ -1009,7 +1004,6 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
     } catch (error) {
         personnelError(res, error, 'PERSONNEL_CONFIRMATION_FAILED', 'Failed to resend confirmation email');
     }
-    /* c8 ignore stop */
 });
 
 // Inline edit endpoint - quick field updates

@@ -5,25 +5,29 @@ import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
 interface FacilityPart {
     id: string;
+    companyId: string;
     name: string;
-    systemId?: string;
+    systemId: string;
     partNumber?: string | null;
 }
 
 interface FacilitySystem {
     id: string;
+    companyId: string;
     name: string;
-    facilityId?: string;
+    facilityId: string;
     description?: string | null;
     parts?: FacilityPart[];
 }
 
 interface FacilityAssetDetail {
     id: string;
+    companyId: string;
     systems?: FacilitySystem[];
 }
 
@@ -32,41 +36,68 @@ interface FacilityDetailEnvelope {
 }
 
 class FacilitySelectionMismatchError extends Error {
-    constructor() {
-        super('Selected facility response id mismatch');
+    constructor(reason = 'Selected facility response scope mismatch') {
+        super(reason);
         this.name = 'FacilitySelectionMismatchError';
     }
+}
+
+function isNonEmptyString(value: unknown): value is string {
+    return typeof value === 'string' && value.trim().length > 0;
 }
 
 function scopeFacilityAssets(
     selectedFacility: FacilityAssetDetail,
     capturedFacilityId: string,
+    authenticatedCompanyId: string | null,
 ): FacilityAssetDetail {
-    if (selectedFacility.systems !== undefined && !Array.isArray(selectedFacility.systems)) {
-        throw new Error('Invalid selected facility systems payload');
+    if (
+        !isNonEmptyString(selectedFacility.id)
+        || selectedFacility.id !== capturedFacilityId
+        || !isNonEmptyString(selectedFacility.companyId)
+        || !isNonEmptyString(authenticatedCompanyId)
+        || selectedFacility.companyId !== authenticatedCompanyId
+    ) {
+        throw new FacilitySelectionMismatchError('Invalid selected facility ownership payload');
     }
 
-    const systems = (selectedFacility.systems ?? [])
-        .filter((system) => system?.facilityId === undefined || system.facilityId === capturedFacilityId)
-        .map((system) => {
-            if (!system || typeof system.id !== 'string' || typeof system.name !== 'string') {
-                throw new Error('Invalid selected facility system payload');
-            }
-            if (system.parts !== undefined && !Array.isArray(system.parts)) {
-                throw new Error('Invalid selected facility parts payload');
-            }
+    if (selectedFacility.systems !== undefined && !Array.isArray(selectedFacility.systems)) {
+        throw new FacilitySelectionMismatchError('Invalid selected facility systems payload');
+    }
 
-            const parts = (system.parts ?? [])
-                .filter((part) => part?.systemId === undefined || part.systemId === system.id)
-                .map((part) => {
-                    if (!part || typeof part.id !== 'string' || typeof part.name !== 'string') {
-                        throw new Error('Invalid selected facility part payload');
-                    }
-                    return part;
-                });
+    const systems = (selectedFacility.systems ?? []).map((system) => {
+        if (
+            !system
+            || !isNonEmptyString(system.id)
+            || !isNonEmptyString(system.name)
+            || !isNonEmptyString(system.companyId)
+            || system.companyId !== selectedFacility.companyId
+            || !isNonEmptyString(system.facilityId)
+            || system.facilityId !== capturedFacilityId
+        ) {
+            throw new FacilitySelectionMismatchError('Invalid selected facility system ownership payload');
+        }
+        if (system.parts !== undefined && !Array.isArray(system.parts)) {
+            throw new FacilitySelectionMismatchError('Invalid selected facility parts payload');
+        }
 
-            return { ...system, parts };
+        const parts = (system.parts ?? []).map((part) => {
+            if (
+                !part
+                || !isNonEmptyString(part.id)
+                || !isNonEmptyString(part.name)
+                || !isNonEmptyString(part.companyId)
+                || part.companyId !== selectedFacility.companyId
+                || !isNonEmptyString(part.systemId)
+                || part.systemId !== system.id
+            ) {
+                throw new FacilitySelectionMismatchError('Invalid selected facility part ownership payload');
+            }
+            return part;
         });
+
+        return { ...system, parts };
+    });
 
     return { ...selectedFacility, systems };
 }
@@ -74,6 +105,7 @@ function scopeFacilityAssets(
 export default function FleetDashboard() {
     const { t } = useTranslation();
     const terminology = useTerminology();
+    const authenticatedCompanyId = useAuthStore((state) => state.user?.companyId ?? null);
     const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
     const capturedFacilityId = currentFacilityId;
 
@@ -93,10 +125,14 @@ export default function FleetDashboard() {
         },
         select: (response): FacilityAssetDetail => {
             const selectedFacility = response?.data as FacilityAssetDetail | undefined;
-            if (!selectedFacility || selectedFacility.id !== capturedFacilityId) {
+            if (!selectedFacility || !capturedFacilityId) {
                 throw new FacilitySelectionMismatchError();
             }
-            return scopeFacilityAssets(selectedFacility, capturedFacilityId);
+            return scopeFacilityAssets(
+                selectedFacility,
+                capturedFacilityId,
+                authenticatedCompanyId,
+            );
         },
         enabled: Boolean(capturedFacilityId),
     });

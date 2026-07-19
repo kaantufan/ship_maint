@@ -10,7 +10,6 @@ import {
 } from '../queues';
 import { createDocumentWorker } from './documentWorker';
 import { createPredictionWorker } from './predictionWorker';
-import { createEmailWorker } from './emailWorker';
 import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
 
@@ -33,7 +32,7 @@ let isShuttingDown = false;
  */
 export async function initializeWorkers(): Promise<void> {
     if (!isRedisAvailable()) {
-        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Async jobs (email, PDF, document processing, predictions) are disabled. The API will still serve requests.');
+        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Async PDF, document processing, and predictions are disabled. The API will still serve requests.');
         return;
     }
 
@@ -46,9 +45,6 @@ export async function initializeWorkers(): Promise<void> {
 
         const predictionWorker = createPredictionWorker();
         workers.set(QUEUE_NAMES.PREDICTION_CALCULATION, predictionWorker);
-
-        const emailWorker = createEmailWorker();
-        workers.set(QUEUE_NAMES.EMAIL_NOTIFICATION, emailWorker);
 
         const pdfWorker = createPDFWorker();
         workers.set(QUEUE_NAMES.PDF_GENERATION, pdfWorker);
@@ -382,7 +378,6 @@ export async function startWorkerContainerProcess(
 export {
     createDocumentWorker,
     createPredictionWorker,
-    createEmailWorker,
     createPDFWorker,
 };
 

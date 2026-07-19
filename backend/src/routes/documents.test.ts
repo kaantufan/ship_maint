@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const deviceAuthMocks = vi.hoisted(() => ({
+    requestDeviceSessionRemoval: vi.fn(),
     confirmDeviceSessionRemoval: vi.fn(),
     removeDeviceSession: vi.fn(),
 }));
@@ -229,6 +230,7 @@ beforeEach(() => {
     mockDb = buildTenantPrisma();
     (getTenantPrisma as any).mockReturnValue(mockDb);
     deviceAuthMocks.confirmDeviceSessionRemoval.mockResolvedValue(null);
+    deviceAuthMocks.requestDeviceSessionRemoval.mockResolvedValue(true);
     deviceAuthMocks.removeDeviceSession.mockResolvedValue(false);
 });
 
@@ -1400,20 +1402,7 @@ describe('Devices Routes', () => {
     describe('DELETE /:id', () => {
         const handler = getRouteHandler(devicesRouter, 'delete', '/:id');
 
-        it('sends confirmation email for device deletion', async () => {
-            const session = {
-                id: 'ds-1',
-                userId: 'user-1',
-                isActive: true,
-                browser: 'Chrome',
-                os: 'Windows',
-                deviceType: 'desktop'};
-            mockDb.deviceSession.findFirst.mockResolvedValue(session);
-            mockDb.deviceSession.updateMany.mockResolvedValue({ count: 1 });
-            mockDb.user.findFirst.mockResolvedValue({
-                email: 'test@example.com',
-                name: 'Test User'});
-
+        it('queues durable confirmation for device deletion', async () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
@@ -1422,15 +1411,17 @@ describe('Devices Routes', () => {
 
             await handler(req, res);
 
+            expect(res.statusCode).toBe(202);
             expect(res.body.success).toBe(true);
-            expect(res.body.message).toContain('Confirmation email submission initiated');
-            expect(res.body.message).toContain('Delivery is not guaranteed');
-            expect(mockDb.deviceSession.updateMany).toHaveBeenCalled();
-            expect(sendDeviceDeletionConfirmation).toHaveBeenCalled();
+            expect(res.body.message).toBe('Device removal confirmation queued.');
+            expect(deviceAuthMocks.requestDeviceSessionRemoval).toHaveBeenCalledWith(
+                'company-1', 'user-1', 'ds-1',
+            );
+            expect(sendDeviceDeletionConfirmation).not.toHaveBeenCalled();
         });
 
         it('returns 404 when device session not found', async () => {
-            mockDb.deviceSession.findFirst.mockResolvedValue(null);
+            deviceAuthMocks.requestDeviceSessionRemoval.mockResolvedValue(false);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1441,11 +1432,14 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Device session not found');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_SESSION_NOT_FOUND',
+                message: 'Device session not found',
+            });
         });
 
         it('returns 500 on error', async () => {
-            mockDb.deviceSession.findFirst.mockRejectedValue(new Error('DB error'));
+            deviceAuthMocks.requestDeviceSessionRemoval.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1456,7 +1450,10 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to request device removal');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_REMOVAL_REQUEST_FAILED',
+                message: 'Failed to request device removal',
+            });
         });
     });
 
@@ -1500,7 +1497,10 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Token is required');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_CONFIRMATION_TOKEN_REQUIRED',
+                message: 'Token is required',
+            });
         });
 
         it('returns 400 for invalid or expired token', async () => {
@@ -1515,7 +1515,10 @@ describe('Devices Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid or expired confirmation token');
+            expect(res.body.error).toEqual({
+                code: 'DEVICE_CONFIRMATION_INVALID',
+                message: 'Invalid or expired confirmation token',
+            });
         });
     });
 

@@ -28,6 +28,7 @@ import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInv
 import { startUsageMeteringFlush } from './services/usageMeteringService';
 import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
 import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
+import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
 
 // Validate configuration
 validateConfig();
@@ -143,6 +144,7 @@ app.use((_req, res, next) => {
 // This exact server-to-server endpoint must authenticate raw bytes before CORS
 // can consult tenant-domain storage. Generic security headers above still apply.
 mountEmailDeliveryWebhook(app);
+mountSendGridEventWebhook(app);
 
 // Rate limiting — per-tenant key generator
 const tenantKeyGenerator = (req: express.Request): string => {
@@ -446,6 +448,7 @@ if (config.nodeEnv === 'production') {
         /^\/db\.sql$/,
         /^\/database\.sql$/,
         /^\/package(-lock)?\.json$/,
+        /^\/config(?:\..+)?\.json$/,
         /^\/yarn\.lock$/,
         /^\/pnpm-lock\.yaml$/,
         /^\/composer\.(json|lock)$/,
@@ -454,6 +457,7 @@ if (config.nodeEnv === 'production') {
         /^\/Dockerfile$/,
         /^\/Caddyfile$/,
         /^\/Procfile$/,
+        /^\/[^/]+\.sh$/,
         // Known bot-scan attack paths that should never match an SPA route
         /^\/wp-admin(\/|$)/,                // WordPress admin
         /^\/wp-login\.php$/,

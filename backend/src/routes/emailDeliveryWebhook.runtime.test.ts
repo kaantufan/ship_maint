@@ -61,7 +61,7 @@ describe('email delivery webhook real Express runtime', () => {
     });
 
     it('preserves noncanonical raw bytes through signature verification before JSON parsing', async () => {
-        const body = '{  "status" : "delivered", "eventId":"evt_runtime", "provider":"provider_a", "version":1, "deliveryId":"delivery_1", "occurredAt":"2026-07-17T12:00:00.000Z" }';
+        const body = `{  "status" : "delivered", "eventId":"evt_runtime", "provider":"provider_a", "version":1, "deliveryId":"${'A'.repeat(43)}.${'B'.repeat(43)}", "occurredAt":"2026-07-17T12:00:00.000Z" }`;
         const response = await fetch(`${baseUrl}/api/v1/email-delivery/events`, {
             method: 'POST', headers: signedHeaders(body), body,
         });

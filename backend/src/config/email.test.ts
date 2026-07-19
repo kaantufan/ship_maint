@@ -70,6 +70,7 @@ describe('email transport submission contract', () => {
         }));
         expect(JSON.stringify(result)).not.toContain('recipient@example.test');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('recipient@example.test');
+        expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('provider-id@example.test');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('Sensitive subject');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('Secret body');
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('attacker@example.test');
@@ -89,6 +90,58 @@ describe('email transport submission contract', () => {
         expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
             messageId: '<outbox_01-safe@example.test>',
         }));
+    });
+
+    it('uses the isolated SendGrid invitation STARTTLS profile and exact durable Message-ID', async () => {
+        process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
+        process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only';
+        process.env.SENDGRID_INVITATION_FROM_EMAIL = 'invites@invitation.example';
+        process.env.SENDGRID_INVITATION_FROM_NAME = 'Neryth Invitations';
+        mocks.transportSendMail.mockResolvedValue({ accepted: ['recipient@example.test'], rejected: [] });
+        const { buildEmailTransportMessageId, sendMail } = await import('./email');
+        const token = `${'a'.repeat(43)}.${'b'.repeat(43)}`;
+        const messageId = buildEmailTransportMessageId(token, 'sendgrid_invitation');
+
+        await sendMail({
+            to: 'recipient@example.test', subject: 'Invite', html: 'Body',
+            correlationId: token, transportMessageId: messageId,
+        }, { maxAttempts: 1, transportProfile: 'sendgrid_invitation' });
+
+        expect(mocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({
+            host: 'smtp.sendgrid.net', port: 587, secure: false, requireTLS: true,
+            tls: { rejectUnauthorized: true }, auth: { user: 'apikey', pass: 'SG.test-only' },
+        }));
+        expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
+            from: { name: 'Neryth Invitations', address: 'invites@invitation.example' },
+            envelope: { from: 'invites@invitation.example', to: ['recipient@example.test'] },
+            messageId: `<${token}@invitation.example>`,
+        }));
+        expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('sender@example.test');
+        expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('bounces@example.test');
+    });
+
+    it('rejects UUID and generic opaque Message-IDs for the callback-bound invitation profile', async () => {
+        process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
+        process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only';
+        process.env.SENDGRID_INVITATION_FROM_EMAIL = 'invites@invitation.example';
+        const { buildEmailTransportMessageId } = await import('./email');
+
+        expect(() => buildEmailTransportMessageId(
+            '22222222-2222-4222-8222-222222222222',
+            'sendgrid_invitation',
+        )).toThrow('EMAIL_SUBMISSION_REJECTED');
+        expect(() => buildEmailTransportMessageId('opaque-but-not-signed', 'sendgrid_invitation'))
+            .toThrow('EMAIL_SUBMISSION_REJECTED');
+    });
+
+    it('does not fall back to the global transport when the invitation profile is disabled', async () => {
+        const { sendMail } = await import('./email');
+        await expect(sendMail({
+            to: 'recipient@example.test', subject: 'Invite', html: 'Body', correlationId: 'safe-id',
+        }, { transportProfile: 'sendgrid_invitation' })).rejects.toMatchObject({
+            name: 'EmailConfigurationError', code: 'SENDGRID_INVITATION_SMTP_UNAVAILABLE',
+        });
+        expect(mocks.transportSendMail).not.toHaveBeenCalled();
     });
 
     it('rejects correlation header injection before transport submission', async () => {
@@ -160,21 +213,22 @@ describe('email transport submission contract', () => {
         expect(mocks.transportSendMail).toHaveBeenCalledTimes(1);
     });
 
-    it('retries a retryable transport failure and returns acceptance', async () => {
-        vi.useFakeTimers();
+    it('fails closed without retry when a transport timeout has no definite SMTP response', async () => {
         mocks.transportSendMail
             .mockRejectedValueOnce(Object.assign(new Error('temporary SMTP failure'), { code: 'ETIMEDOUT' }))
             .mockResolvedValueOnce({ accepted: ['recipient@example.test'], rejected: [], messageId: 'provider-id' });
         const { sendMail } = await import('./email');
 
-        const promise = sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' }, {
+        await expect(sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' }, {
             maxAttempts: 2,
             retryBaseDelayMs: 1,
+        })).rejects.toMatchObject({
+            code: 'EMAIL_SUBMISSION_UNKNOWN',
+            state: 'unknown',
+            retryable: false,
+            attemptCount: 1,
         });
-        await vi.runAllTimersAsync();
-
-        await expect(promise).resolves.toMatchObject({ state: 'accepted', attemptCount: 2 });
-        expect(mocks.transportSendMail).toHaveBeenCalledTimes(2);
+        expect(mocks.transportSendMail).toHaveBeenCalledTimes(1);
     });
 
     it('throws a typed exhausted error after the explicit bounded attempt count', async () => {
@@ -303,7 +357,7 @@ describe('email transport submission contract', () => {
     it('honours an explicit nontrivial retry delay instead of applying the attempts cap', async () => {
         vi.useFakeTimers();
         mocks.transportSendMail
-            .mockRejectedValueOnce(Object.assign(new Error('temporary'), { code: 'ETIMEDOUT' }))
+            .mockRejectedValueOnce(Object.assign(new Error('temporary'), { code: 'ETIMEDOUT', responseCode: 421 }))
             .mockResolvedValueOnce({ accepted: ['recipient@example.test'], rejected: [] });
         const { sendMail } = await import('./email');
 

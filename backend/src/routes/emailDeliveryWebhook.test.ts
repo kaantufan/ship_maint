@@ -68,7 +68,7 @@ describe('email delivery webhook route', () => {
             version: 1,
             provider: 'provider_a',
             eventId: 'event_1',
-            deliveryId: 'delivery_1',
+            deliveryId: `${'A'.repeat(43)}.${'B'.repeat(43)}`,
             status: 'delivered',
             occurredAt: '2026-07-17T12:00:00.000Z',
         });
@@ -235,7 +235,7 @@ describe('email delivery webhook route', () => {
                 version: 1,
                 provider: 'provider_a',
                 eventId: 'event_1',
-                deliveryId: 'delivery_1',
+                deliveryId: `${'A'.repeat(43)}.${'B'.repeat(43)}`,
                 status: 'delivered',
                 occurredAt: '2026-07-17T12:00:00.000Z',
             },

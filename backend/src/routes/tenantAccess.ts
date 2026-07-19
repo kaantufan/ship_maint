@@ -14,6 +14,7 @@ import {
     listTenantAccess,
     requireExactTenantAdmin,
     resetTenantAccessPassword,
+    reconcileTenantAccessInvitation,
     resendTenantAccessConfirmation,
     TenantAccessActor,
     TenantAccessStateInput,
@@ -43,7 +44,9 @@ function routeError(
         res.status(error.statusCode).json(buildErrorResponse(error.code, error.message, error.details));
         return;
     }
-    logger.error(fallbackMessage, { error });
+    logger.error(fallbackMessage, {
+        errorType: error instanceof Error ? error.name : typeof error,
+    });
     res.status(500).json(buildErrorResponse(fallbackCode, fallbackMessage));
 }
 
@@ -244,6 +247,36 @@ router.post('/:id/resend-confirmation', async (req: Request, res: Response) => {
         res.json({ success: true, message: 'Invitation queued', data });
     } catch (error) {
         routeError(res, error, 'TENANT_ACCESS_CONFIRMATION_FAILED', 'Failed to queue confirmation invitation');
+    }
+});
+
+router.post('/:id/invitation-reconciliation', async (req: Request, res: Response) => {
+    try {
+        const body = bodyObject(req);
+        rejectDisallowedBodyFields(body, [
+            'outboxId',
+            'expectedVersion',
+            'expectedOutboxVersion',
+            'decision',
+            'reasonCode',
+        ]);
+        const actor = actorFromRequest(req);
+        const db = getTenantPrisma(actor.companyId) as any;
+        const data = await reconcileTenantAccessInvitation(db, actor, requiredTargetId(req), {
+            outboxId: body.outboxId,
+            expectedVersion: body.expectedVersion,
+            expectedOutboxVersion: body.expectedOutboxVersion,
+            decision: body.decision,
+            reasonCode: body.reasonCode,
+        });
+        res.json({ success: true, data });
+    } catch (error) {
+        routeError(
+            res,
+            error,
+            'INVITATION_RECONCILIATION_FAILED',
+            'Failed to reconcile invitation submission',
+        );
     }
 });
 

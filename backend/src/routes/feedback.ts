@@ -1,11 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { body, query, validationResult } from 'express-validator';
-import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { FeedbackType, FeedbackStatus, UserRole } from '@prisma/client';
 import {authenticate, requireRole} from '../middleware';
 import { sendMail } from '../config/email';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
+import { renderFeedbackNotificationEmail } from '../templates/feedbackNotificationEmail';
 import logger from '../config/logger';
 
 const router = Router();
@@ -232,7 +232,8 @@ router.delete('/:id',
 // ============================================
 async function notifyAdminOfFeedback(companyId: string, feedback: any, userName: string) {
     try {
-        const admins = await prisma.user.findMany({
+        const db = getTenantPrisma(companyId);
+        const admins = await db.user.findMany({
             where: { companyId, role: UserRole.ADMIN, isActive: true },
             select: { email: true, name: true }});
 
@@ -246,31 +247,21 @@ async function notifyAdminOfFeedback(companyId: string, feedback: any, userName:
         const APP_URL = process.env.APP_URL || 'http://localhost:5173';
 
         for (const admin of admins) {
+            const rendered = renderFeedbackNotificationEmail({
+                adminName: admin.name,
+                submitterName: userName,
+                feedbackType: typeLabels[feedback.type] || feedback.type,
+                title: feedback.title,
+                description: feedback.description,
+                appName: APP_NAME,
+                appUrl: APP_URL,
+            });
             await sendMail({
                 to: admin.email,
-                subject: `${APP_NAME} — New Feedback: ${feedback.title}`,
-                html: `
-                    <div style="font-family: -apple-system, sans-serif; max-width: 560px; margin: 20px auto; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
-                        <div style="background: #0f766e; padding: 20px 28px;">
-                            <h1 style="color: #fff; font-size: 18px; margin: 0;">${APP_NAME} — New Feedback</h1>
-                        </div>
-                        <div style="padding: 28px;">
-                            <p style="color: #44403c; font-size: 14px; margin: 0 0 12px;">Hi <strong>${admin.name}</strong>,</p>
-                            <p style="color: #44403c; font-size: 14px; margin: 0 0 16px;"><strong>${userName}</strong> submitted new feedback:</p>
-                            <div style="background: #f5f5f4; border-radius: 8px; padding: 16px; margin: 12px 0;">
-                                <p style="margin: 4px 0; font-size: 12px; color: #78716c; text-transform: uppercase; letter-spacing: 0.5px;">Type</p>
-                                <p style="margin: 4px 0; font-size: 15px; font-weight: 600; color: #1c1917;">${typeLabels[feedback.type] || feedback.type}</p>
-                                <p style="margin: 12px 0 4px; font-size: 12px; color: #78716c; text-transform: uppercase; letter-spacing: 0.5px;">Title</p>
-                                <p style="margin: 4px 0; font-size: 15px; font-weight: 600; color: #1c1917;">${feedback.title}</p>
-                                <p style="margin: 12px 0 4px; font-size: 12px; color: #78716c; text-transform: uppercase; letter-spacing: 0.5px;">Description</p>
-                                <p style="margin: 4px 0; font-size: 14px; color: #44403c;">${feedback.description}</p>
-                            </div>
-                            <p style="text-align: center; margin: 20px 0 0;">
-                                <a href="${APP_URL}/settings?tab=feedback" style="display: inline-block; background: #0f766e; color: #fff; text-decoration: none; padding: 10px 24px; border-radius: 8px; font-weight: 600; font-size: 14px;">View Feedback</a>
-                            </p>
-                        </div>
-                    </div>
-                `});
+                subject: rendered.subject,
+                html: rendered.html,
+                text: rendered.text,
+            });
         }
     } catch (error) {
         logger.error('Failed to submit admin feedback notification', {

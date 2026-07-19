@@ -4,6 +4,8 @@ import { authenticate } from '../middleware';
 import logger from '../config/logger';
 import { NotificationType } from '@prisma/client';
 import { errorResponse } from '../utils/errors';
+import { HttpError } from '../utils/errors';
+import { reconcileGenericEmailOutbox } from '../services/emailOutboxReconciliationService';
 
 const router = Router();
 
@@ -68,6 +70,47 @@ router.get('/unread-count', authenticate, async (req: Request, res: Response) =>
         res.json({ success: true, data: { count } });
     } catch {
         errorResponse(res, 500, 'Failed to get unread count', 'NOTIFICATIONS_UNREAD_COUNT_FAILED');
+    }
+});
+
+router.post('/outbox/:id/email-reconciliation', authenticate, async (req: Request, res: Response) => {
+    try {
+        const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+            ? req.body as Record<string, unknown>
+            : {};
+        const unknownFields = Object.keys(body).filter((field) => ![
+            'expectedOutboxVersion',
+            'decision',
+            'reasonCode',
+        ].includes(field));
+        if (unknownFields.length > 0) {
+            errorResponse(res, 400, 'Unsupported email reconciliation fields', 'EMAIL_RECONCILIATION_INVALID');
+            return;
+        }
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const data = await reconcileGenericEmailOutbox(db, {
+            id: user.id,
+            companyId: user.companyId,
+            name: user.name,
+            role: user.role,
+        }, req.params.id, {
+            expectedOutboxVersion: body.expectedOutboxVersion,
+            decision: body.decision,
+            reasonCode: body.reasonCode,
+        });
+        res.json({ success: true, data });
+    } catch (error) {
+        if (error instanceof HttpError) {
+            errorResponse(res, error.statusCode, error.message, error.code);
+            return;
+        }
+        logger.error('Email outbox reconciliation failed', {
+            companyId: req.user?.companyId,
+            outboxId: req.params.id,
+            errorType: error instanceof Error ? error.name : typeof error,
+        });
+        errorResponse(res, 500, 'Failed to reconcile email delivery', 'EMAIL_RECONCILIATION_FAILED');
     }
 });
 

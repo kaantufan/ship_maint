@@ -1,5 +1,13 @@
-import crypto from 'crypto';
-import { LogAction, NotificationDeliveryStatus, UserRole, UserStatus } from '@prisma/client';
+import {
+    LogAction,
+    NotificationDeliveryStatus,
+    NotificationOutboxChannel,
+    NotificationOutboxStatus,
+    NotificationReconciliationDecision,
+    Prisma,
+    UserRole,
+    UserStatus,
+} from '@prisma/client';
 import { Request, Response, NextFunction } from 'express';
 import {
     BadRequestError,
@@ -22,16 +30,23 @@ import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
-import { sendPasswordResetEmail } from './emailService';
-import logger from '../config/logger';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
-import { safeEmailErrorMetadata } from '../utils/emailSafety';
 import {
     getInvitationSummary,
     InvitationSummary,
     queueInvitationIntent,
     TENANT_ACCESS_INVITATION_EVENT,
 } from './tenantAccessInvitationDelivery';
+import {
+    EMAIL_RECONCILIATION_REASON_CODES,
+    isEmailReconciliationReasonCodeAllowed,
+} from './emailReconciliationPolicy';
+import {
+    prepareSecurityAction,
+    queuePasswordResetSecurityEvent,
+    SecurityEmailSuppressedError,
+    SECURITY_PASSWORD_RESET,
+} from './securityEventOutboxService';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
 export const TENANT_ASSIGNABLE_ROLES = [
@@ -52,6 +67,7 @@ export const TENANT_ACCESS_ACTIONS = [
     'RESTORE',
     'RESET_PASSWORD',
     'RESEND_CONFIRMATION',
+    'RECONCILE_INVITATION',
 ] as const;
 
 export type TenantAccessAction = typeof TENANT_ACCESS_ACTIONS[number];
@@ -98,6 +114,16 @@ export interface TenantAccessStateResult {
     data: TenantAccessUser;
     invitationQueued: boolean;
 }
+
+export interface InvitationReconciliationInput {
+    outboxId: unknown;
+    expectedVersion: unknown;
+    expectedOutboxVersion: unknown;
+    decision: unknown;
+    reasonCode: unknown;
+}
+
+export const INVITATION_RECONCILIATION_REASON_CODES = EMAIL_RECONCILIATION_REASON_CODES;
 
 export interface TenantAccessDb {
     user: any;
@@ -231,11 +257,13 @@ const USER_ACCESS_SELECT = {
     },
     emailVerificationInvitationId: true,
     emailVerificationResendAvailableAt: true,
+    emailDeliveryComplaintAt: true,
     notificationOutbox: {
         where: { eventType: TENANT_ACCESS_INVITATION_EVENT },
         orderBy: { createdAt: 'desc' },
         take: 1,
         select: {
+            id: true,
             status: true,
             deliveryStatus: true,
             invitationExpiresAt: true,
@@ -243,6 +271,9 @@ const USER_ACCESS_SELECT = {
             submittedAt: true,
             availableAt: true,
             providerNextRetryAt: true,
+            updatedAt: true,
+            quarantinedAt: true,
+            reconciliationDecision: true,
         },
     },
 } as const;
@@ -385,6 +416,26 @@ function buildCapabilities(
         suppress('RESEND_CONFIRMATION');
         deny('APPROVE', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
         deny('RESEND_CONFIRMATION', 'INVITATION_COMPLAINT_RECONSENT_REQUIRED');
+    }
+
+
+    if (latestInvitation?.deliveryStatus === NotificationDeliveryStatus.SUBMISSION_UNKNOWN) {
+        suppress('RESEND_CONFIRMATION');
+        deny('RESEND_CONFIRMATION', 'INVITATION_SUBMISSION_UNKNOWN');
+        if (
+            latestInvitation.status === NotificationOutboxStatus.QUARANTINED
+            && user.status === UserStatus.PENDING
+            && user.isActive
+            && user.deletedAt === null
+            && !user.emailVerified
+            && !user.emailDeliveryComplaintAt
+        ) {
+            allow('RECONCILE_INVITATION');
+        } else {
+            deny('RECONCILE_INVITATION', 'INVITATION_RECONCILIATION_UNAVAILABLE');
+        }
+    } else {
+        deny('RECONCILE_INVITATION', 'INVITATION_RECONCILIATION_UNAVAILABLE');
     }
 
     return {
@@ -732,7 +783,7 @@ export async function changeTenantAccessState(
                     recipientId: target.id,
                     eventType: TENANT_ACCESS_INVITATION_EVENT,
                     invitationId: target.emailVerificationInvitationId,
-                    status: 'PENDING',
+                    status: { in: ['PENDING', 'QUARANTINED'] },
                 },
                 data: {
                     status: 'DEAD_LETTER',
@@ -866,36 +917,267 @@ export async function resetTenantAccessPassword(
 ): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     await assertTargetExistsForTenant(db, targetId);
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-    let targetEmail = '';
-    let targetName = '';
     await db.$transaction(async (tx: any) => {
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         if (target.deletedAt !== null || !target.isActive) {
             throw new ConflictError('Cannot reset an inactive personnel account', 'PERSONNEL_INACTIVE');
         }
-        targetEmail = target.email;
-        targetName = target.name;
-        await updateUserCas(tx, target, { passwordResetToken: token, passwordResetExpires: expiresAt });
+        if (target.emailDeliveryComplaintAt) throw new SecurityEmailSuppressedError();
+        const complained = await tx.notificationOutbox.findFirst({
+            where: {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventType: SECURITY_PASSWORD_RESET,
+                deliveryStatus: NotificationDeliveryStatus.COMPLAINED,
+            },
+            select: { id: true },
+        });
+        if (complained) throw new SecurityEmailSuppressedError();
+
+        const now = new Date();
+        const reset = prepareSecurityAction({
+            purpose: 'password-reset',
+            companyId: currentActor.companyId,
+            userId: target.id,
+            subjectId: target.id,
+            now,
+        });
+        await updateUserCas(tx, target, {
+            passwordResetToken: reset.tokenDigest,
+            passwordResetExpires: reset.expiresAt,
+        });
         await revokePersonnelSessions(tx, [target.id]);
+        await tx.notificationOutbox.updateMany({
+            where: {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventType: SECURITY_PASSWORD_RESET,
+                status: { in: [NotificationOutboxStatus.PENDING, NotificationOutboxStatus.QUARANTINED] },
+            },
+            data: {
+                status: NotificationOutboxStatus.DEAD_LETTER,
+                deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+                deliveryStatusAt: now,
+                processedAt: now,
+                lastError: 'SECURITY_ACTION_SUPERSEDED',
+            },
+        });
+        await queuePasswordResetSecurityEvent(tx, {
+            companyId: currentActor.companyId,
+            recipientId: target.id,
+            intentId: reset.intentId,
+            expiresAt: reset.expiresAt,
+            now,
+        });
         await writePersonnelAudit(
             tx,
             currentActor,
             LogAction.UPDATE,
             target.id,
             'Tenant password reset initiated',
-            { flow: 'one-time-reset-link', expiresAt },
+            { flow: 'durable-one-time-reset-link', expiresAt: reset.expiresAt },
         );
     });
     invalidateUserCache(targetId);
     disconnectPersonnelSockets(actor.companyId, [targetId], 'password-reset-required');
-    sendPasswordResetEmail(targetEmail, token, targetName).catch((error) => {
-        logger.error('Tenant password reset email submission failed', {
-            userId: targetId,
+    return getTenantAccessUser(db, actor, targetId);
+}
+
+function normalizeInvitationReconciliationInput(input: InvitationReconciliationInput): {
+    outboxId: string;
+    expectedVersion: string;
+    expectedOutboxVersion: string;
+    decision: NotificationReconciliationDecision;
+    reasonCode: string;
+} {
+    if (typeof input.outboxId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.outboxId)) {
+        throw new BadRequestError('outboxId is invalid', 'INVALID_INVITATION_RECONCILIATION');
+    }
+    if (typeof input.expectedVersion !== 'string' || input.expectedVersion.trim().length === 0) {
+        throw new BadRequestError('expectedVersion is required', 'EXPECTED_VERSION_REQUIRED');
+    }
+    if (typeof input.expectedOutboxVersion !== 'string') {
+        throw new BadRequestError('expectedOutboxVersion is required', 'EXPECTED_OUTBOX_VERSION_REQUIRED');
+    }
+    const expectedOutboxVersion = new Date(input.expectedOutboxVersion);
+    if (
+        !Number.isFinite(expectedOutboxVersion.getTime())
+        || expectedOutboxVersion.toISOString() !== input.expectedOutboxVersion
+    ) {
+        throw new BadRequestError('expectedOutboxVersion is invalid', 'EXPECTED_OUTBOX_VERSION_REQUIRED');
+    }
+    if (
+        input.decision !== NotificationReconciliationDecision.RETRY_APPROVED
+        && input.decision !== NotificationReconciliationDecision.CANCELLED
+    ) {
+        throw new BadRequestError('decision is invalid', 'INVALID_INVITATION_RECONCILIATION');
+    }
+    if (!isEmailReconciliationReasonCodeAllowed(input.decision, input.reasonCode)) {
+        throw new BadRequestError(
+            'reasonCode is invalid for this reconciliation decision',
+            'INVITATION_RECONCILIATION_REASON_CODE_INVALID',
+        );
+    }
+    return {
+        outboxId: input.outboxId,
+        expectedVersion: input.expectedVersion,
+        expectedOutboxVersion: input.expectedOutboxVersion,
+        decision: input.decision,
+        reasonCode: input.reasonCode,
+    };
+}
+
+export async function reconcileTenantAccessInvitation(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    targetId: string,
+    input: InvitationReconciliationInput,
+): Promise<TenantAccessUser> {
+    assertExactTenantAdmin(actor);
+    const normalized = normalizeInvitationReconciliationInput(input);
+    await assertTargetExistsForTenant(db, targetId);
+    const candidate = await db.notificationOutbox.findFirst({
+        where: {
+            id: normalized.outboxId,
             companyId: actor.companyId,
-            ...safeEmailErrorMetadata(error),
+            recipientId: targetId,
+            eventType: TENANT_ACCESS_INVITATION_EVENT,
+            channel: NotificationOutboxChannel.EMAIL,
+        },
+        select: { id: true },
+    });
+    if (!candidate) {
+        throw new NotFoundError('Invitation reconciliation target not found', 'INVITATION_RECONCILIATION_NOT_FOUND');
+    }
+
+    await db.$transaction(async (tx: any) => {
+        const { actor: currentActor, target } = await lockTarget(
+            tx,
+            actor,
+            targetId,
+            normalized.expectedVersion,
+        );
+        const lockedRows = typeof tx.$queryRaw === 'function'
+            ? await tx.$queryRaw(Prisma.sql`
+                SELECT "id", "companyId", "recipientId", "status", "deliveryStatus",
+                       "invitationId", "invitationExpiresAt", "updatedAt"
+                  FROM "notification_outbox"
+                 WHERE "id" = ${normalized.outboxId}
+                   AND "companyId" = ${currentActor.companyId}
+                   AND "recipientId" = ${target.id}
+                   AND "eventType" = ${TENANT_ACCESS_INVITATION_EVENT}
+                   AND "channel" = 'EMAIL'
+                 FOR UPDATE
+              `) as any[]
+            : [];
+        const outbox = lockedRows[0] ?? await tx.notificationOutbox.findFirst({
+            where: {
+                id: normalized.outboxId,
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventType: TENANT_ACCESS_INVITATION_EVENT,
+                channel: NotificationOutboxChannel.EMAIL,
+            },
+            select: {
+                id: true,
+                companyId: true,
+                recipientId: true,
+                status: true,
+                deliveryStatus: true,
+                invitationId: true,
+                invitationExpiresAt: true,
+                updatedAt: true,
+            },
         });
+        if (!outbox) {
+            throw new NotFoundError('Invitation reconciliation target not found', 'INVITATION_RECONCILIATION_NOT_FOUND');
+        }
+        if (outbox.updatedAt.toISOString() !== normalized.expectedOutboxVersion) {
+            throw new ConflictError(
+                'Invitation delivery state changed; reload and retry',
+                'INVITATION_RECONCILIATION_STALE',
+            );
+        }
+        const now = new Date();
+        const eligibleRecipient = target.deletedAt === null
+            && target.isActive
+            && target.status === UserStatus.PENDING
+            && !target.emailVerified
+            && !target.emailDeliveryComplaintAt
+            && target.emailVerificationInvitationId === outbox.invitationId
+            && target.emailVerificationExpires instanceof Date
+            && target.emailVerificationExpires > now
+            && outbox.invitationExpiresAt instanceof Date
+            && outbox.invitationExpiresAt > now;
+        if (
+            !eligibleRecipient
+            || outbox.status !== NotificationOutboxStatus.QUARANTINED
+            || outbox.deliveryStatus !== NotificationDeliveryStatus.SUBMISSION_UNKNOWN
+        ) {
+            throw new ConflictError(
+                'Invitation is not eligible for reconciliation',
+                'INVITATION_RECONCILIATION_INELIGIBLE',
+            );
+        }
+
+        const retryApproved = normalized.decision === NotificationReconciliationDecision.RETRY_APPROVED;
+        const updated = await tx.notificationOutbox.updateMany({
+            where: {
+                id: outbox.id,
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                status: NotificationOutboxStatus.QUARANTINED,
+                deliveryStatus: NotificationDeliveryStatus.SUBMISSION_UNKNOWN,
+                updatedAt: outbox.updatedAt,
+            },
+            data: {
+                status: retryApproved
+                    ? NotificationOutboxStatus.PENDING
+                    : NotificationOutboxStatus.DEAD_LETTER,
+                deliveryStatus: retryApproved
+                    ? NotificationDeliveryStatus.QUEUED
+                    : NotificationDeliveryStatus.SUBMISSION_UNKNOWN,
+                deliveryStatusAt: now,
+                availableAt: retryApproved ? now : outbox.invitationExpiresAt,
+                processedAt: retryApproved ? null : now,
+                lockExpiresAt: null,
+                lockToken: null,
+                lastError: retryApproved ? null : 'EMAIL_SUBMISSION_CANCELLED',
+                submissionAttemptId: null,
+                submissionStartedAt: null,
+                submissionDeadlineAt: null,
+                transportMessageId: null,
+                quarantinedAt: null,
+                quarantineReason: null,
+                submittedAt: null,
+                acceptedRecipientCount: null,
+                rejectedRecipientCount: null,
+                providerMessageId: null,
+                providerNextRetryAt: null,
+                reconciledAt: now,
+                reconciledById: currentActor.id,
+                reconciliationDecision: normalized.decision,
+                reconciliationReasonCode: normalized.reasonCode,
+            },
+        });
+        if (updated.count !== 1) {
+            throw new ConflictError(
+                'Invitation delivery state changed; reload and retry',
+                'INVITATION_RECONCILIATION_STALE',
+            );
+        }
+        await writePersonnelAudit(
+            tx,
+            currentActor,
+            LogAction.UPDATE,
+            target.id,
+            'Invitation submission ambiguity reconciled',
+            {
+                decision: normalized.decision,
+                outboxId: outbox.id,
+                reasonCode: normalized.reasonCode,
+            },
+        );
     });
     return getTenantAccessUser(db, actor, targetId);
 }

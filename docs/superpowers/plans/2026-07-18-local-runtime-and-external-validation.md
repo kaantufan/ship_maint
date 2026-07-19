@@ -145,18 +145,93 @@
 - [ ] Do not change the old source merely to force failures; reproduced failures must arise from the exact pre-fix commit's own fixture/spec/product contracts.
 - [ ] Guarded-clean the fixture, verify its company count is zero, stop only owned processes, remove the detached worktree, and prove ports 3001/5173 are free.
 
+### Task 6C: Keep the Assets hierarchy inside the selected facility
+
+**Files:**
+- `frontend/src/pages/FleetDashboard.tsx`
+- `frontend/src/pages/FleetDashboard.test.tsx`
+- Verify: `backend/src/routes/facilities.ts`
+- Verify: `frontend/src/config/sidebarRegistry.ts`
+
+- [x] Treat the top-bar facility selector as the only portfolio-level facility switch on the Assets route; do not render a second list or selector containing the company's other facilities.
+- [x] Fetch only `GET /api/facilities/:selectedFacilityId` and render that facility's `System -> Part` hierarchy. Do not call portfolio/fleet overview endpoints from the selected-facility Assets route.
+- [x] Reject or filter contaminated response data whose facility/system/part scope does not match the captured selected facility, without changing the shared canonical facility-detail cache envelope.
+- [x] Clear the previous facility's assets immediately when the top-bar selection changes; a late response, cached response, loading state, or failed request must never leave assets from the prior facility visible.
+- [x] Preserve backend tenant and assignment enforcement on facility detail. Non-admin actors must not read another facility merely by changing the route identifier.
+- [x] Verify the focused suites. Evidence on 2026-07-18: `frontend/src/pages/FleetDashboard.test.tsx` passed 11/11; backend `fleet.test.ts` + `facilities.test.ts` passed 111/111, covering contaminated A+B fixtures, selection races, mismatch rejection, empty/loading/error states, portfolio endpoint absence, facility context, tenant scope, and non-admin assignment enforcement.
+
+### Task 6D: Close the user-reported cross-facility Assets regression in the release environment
+
+**Files/runtime:**
+- `frontend/src/pages/FleetDashboard.tsx`
+- `frontend/src/pages/FleetDashboard.test.tsx`
+- `backend/src/routes/facilities.ts`
+- `tests/e2e/` selected-facility acceptance coverage
+- Production verification report under `docs/reports/`
+
+- [x] Create a deterministic two-facility fixture in the approved test tenant: Facility A and Facility B must each have uniquely named Systems and Parts so a cross-facility leak is unambiguous. Do not use or modify unrelated production customer rows. Completed in a guarded disposable local tenant; no production customer row was read or changed.
+- [x] On `/assets`, select Facility A from the top facility selector and capture the browser network/DOM evidence. Acceptance: the selector may list the user's assigned facilities, but the Assets content area must render only Facility A's `System -> Part` hierarchy and must not request or render the company's portfolio/fleet overview as page content. Local Chromium acceptance passed with trace evidence.
+- [x] Switch A -> B while the A response is delayed. Acceptance: A's hierarchy disappears immediately; B's loading/error/empty state never retains A; a late or cached A response cannot overwrite B. Local Chromium acceptance passed against a held and then released real A detail response.
+- [x] Prove the detail API is scoped at every level: root `Facility.companyId`, nested `System.companyId + facilityId`, and nested `Part.companyId + systemId`. Any missing or mismatched scope identifier must reject the entire payload; partial filtering/rendering is forbidden. Backend, frontend, migration, and browser contracts are green.
+- [ ] Compare the running frontend asset/version marker and deployed SHA with the immutable release candidate. If local tests pass but the reported behavior remains, classify it explicitly as stale deployment, stale service-worker/cache, unexpected endpoint usage, or fixture/data contamination before changing source again.
+- [ ] Add the observed failure path to Playwright and run it against the guarded local fixture and, after the approved immutable deploy, the controlled release tenant. Preserve a redacted trace/screenshot and exact request list; do not call the regression closed on unit tests alone.
+- [ ] Keep this task open until the user's reported flow passes after a hard reload and a normal reload on the deployed build. The top selector remains the only place where all assigned facilities are visible; the Assets hierarchy below it is always selected-facility-local.
+
 ### Task 7: Validate email deliverability as far as current authority allows
 
 **Files:**
 - Existing packet: `docs/reports/2026-07-17-email-deliverability-external-validation-packet.md`
 - Update or add evidence report under `docs/reports/` only if new findings exist.
 
-- [ ] Resolve public MX, SPF, DKIM selector candidates documented by the application/provider configuration, and DMARC for the sending domain using read-only DNS queries.
-- [ ] Compare public records with application sender/envelope-from/provider expectations; do not infer alignment from record presence alone.
-- [ ] Inspect available non-secret email configuration and transport logs without printing credentials or message content.
-- [ ] If a connected mailbox/provider surface is already authorized, collect redacted `Authentication-Results`, spam placement, provider message ID, and complaint/bounce evidence. Otherwise record this as an external evidence gap rather than a code failure.
-- [ ] Define explicit go/no-go gates: SPF pass, DKIM pass, DMARC aligned pass, provider accepted/delivered event, Gmail placement sample, complaint rate monitoring, and a truthful in-product warning.
-- [ ] Stop before DNS changes, provider setting changes, mailbox sends, or production deploy and request explicit authorization if those actions are needed.
+- [x] Resolve public MX, SPF, documented DKIM selector candidates, and DMARC for the sending and organizational domains using read-only DNS queries. Do not guess selectors when neither configuration nor a received header identifies one.
+- [x] Compare public records with application sender/envelope-from/provider expectations; do not infer alignment from record presence alone.
+- [x] Inspect available non-secret email configuration and transport logs without printing credentials or message content.
+- [x] Record the unavailable received `Authentication-Results`, placement, provider event, and complaint/bounce evidence as external gaps rather than code failures.
+- [x] Define explicit go/no-go gates: SPF pass, DKIM pass, DMARC aligned pass, provider accepted/delivered event, Gmail placement sample, complaint-rate monitoring, and a truthful in-product warning.
+- [x] Stop before DNS changes, provider setting changes, mailbox sends, or production deploy and request explicit authorization for each mutation.
+
+### Task 7A: Diagnose the reported invitation-to-Spam case and harden delivery truth
+
+**Files:**
+- `backend/src/config/email.ts`
+- `backend/src/workers/emailWorker.ts`
+- `backend/src/services/tenantAccessInvitationDelivery.ts`
+- `backend/src/services/emailDeliveryWebhookService.ts`
+- `frontend/src/pages/AccessManagement.tsx`
+- `docs/reports/2026-07-18-email-deliverability-readonly-evidence.md`
+
+- [x] Separate submission truth from placement truth: `SMTP_ACCEPTED` means the sending server accepted the message; it must never be presented as inbox delivery. Provider-delivered also must not claim Inbox versus Spam/Junk placement.
+- [x] Add persistent, localized Access Management warnings instructing administrators to check Spam/Junk and allowlist the sender, while explicitly stating that resend does not guarantee inbox placement.
+- [x] Keep SMTP failures retry-safe, redact recipient/subject/raw provider identifiers from logs, and store canonical submission/delivery states for operator diagnosis.
+- [x] Add authenticated, replay-safe provider event ingestion for delivered/deferred/bounced/dropped/complained states. Complaint suppression must be durable; only the actually complained delivery is labelled `COMPLAINED`, while unsent sibling jobs are cancelled as `DROPPED` without rewriting sent history.
+- [x] Enforce one `user -> outbox` lock order across verification, deactivation, submission, and complaint callbacks; bound PostgreSQL recipient-lock waiting to 5 seconds, re-read token/expiry/user state after acquiring the lock, and prove concurrent verification + complaint, delayed complaint, migration backfill, and lock contention against real PostgreSQL.
+- [x] Support bounded correlation-key rotation: mint only with `EMAIL_DELIVERY_CORRELATION_SECRET`, optionally verify old Message-ID tokens with a distinct `EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS`, and reject weak/reused keys at startup.
+- [x] Verify production configuration and public DNS read-only. Current evidence: production uses matching Gmail SMTP auth/From identities, but the deployed image is older, provider callbacks are disabled, and no received message/header proves SPF, DKIM, DMARC alignment or Inbox placement.
+- [ ] With explicit authorization, choose a Neryth-controlled branded sender and transactional provider, obtain the provider's exact DKIM selector and return-path requirements, then make only evidence-backed SPF/DKIM/DMARC/return-path changes.
+- [ ] With explicit authorization, deploy an immutable green SHA, send a small placement matrix to team-controlled Gmail/Microsoft/custom-domain mailboxes, and collect redacted `Authentication-Results`, Return-Path, DKIM `d=`/`s=`, UTC placement, provider accepted/delivered events, bounce/complaint state, and rendered warning evidence.
+- [ ] Register the approved sending domain in Google Postmaster Tools (or the selected provider's equivalent), assign an owner, define complaint/spam-rate alerts and rollback thresholds, and observe a clean evidence window before tightening DMARC.
+- [ ] Define the provider's maximum delayed callback/complaint window and retain the previous correlation key for exactly that overlap during each rotation; verify old and new fixtures before removing the previous key.
+- [ ] Before enabling complaint callbacks, define and implement an audited recipient re-consent workflow. It must record who obtained consent, when, through which approved channel, and why suppression was cleared; direct database edits and silent marker clearing are forbidden.
+- [ ] Keep release status **NO-GO for inbox-placement claims** until SPF/DKIM/DMARC alignment, provider callbacks, controlled placement samples, and complaint monitoring are all evidenced. Spam placement can be reduced and monitored, never guaranteed to be zero.
+
+### Task 7B: Close the user-reported missing invitation and Spam/Junk placement flow
+
+**Files/runtime:**
+- `backend/src/config/email.ts`
+- `backend/src/services/tenantAccessInvitationDelivery.ts`
+- `backend/src/services/emailDeliveryWebhookService.ts`
+- `frontend/src/pages/AccessManagement.tsx`
+- `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json`
+- Controlled mailbox/provider/DNS evidence under `docs/reports/`
+
+- [ ] Reproduce one invitation to each team-controlled Gmail, Microsoft, and custom-domain mailbox. For each recipient record UTC submit time, redacted Message-ID/correlation hash, SMTP acceptance, provider processed/delivered/deferred/bounce/drop/complaint event, and Inbox versus Spam/Junk placement; never store the message body or full recipient address in the report.
+- [ ] Treat `SMTP_ACCEPTED` and provider `processed` only as submission evidence. UI and operator logs must not display “delivered” or imply Inbox placement until the provider emits the matching delivered event; even a delivered event must remain neutral about Inbox versus Spam/Junk.
+- [ ] Keep a persistent localized warning next to invitation status and resend actions: the recipient should check Spam/Junk and allowlist the approved sender; resending may create another message and does not guarantee Inbox placement. The warning must be visible without opening a hidden diagnostic panel and pass all 11-locale parity/semantic checks.
+- [ ] Move production sending to the approved Neryth-controlled branded sender/provider, then publish only the provider-generated SPF/DKIM/return-path records and an aligned DMARC policy. Verify redacted received headers show SPF pass, DKIM pass, and aligned DMARC pass before claiming authentication is fixed.
+- [ ] Enable signed, replay-safe provider callbacks and aggregate monitoring for delivered, deferred, bounced, dropped, and spam-complaint events. Ambiguous SMTP submissions must remain quarantined until provider evidence or an audited ADMIN retry/cancel decision resolves them; automatic resend is forbidden.
+- [ ] Define alert and rollback thresholds for provider rejection, bounce, complaint, and Spam/Junk placement before the first production campaign. Register the sending domain with Google Postmaster Tools when volume makes its data available; lack of Postmaster data is not evidence of good placement.
+- [ ] Repeat the controlled placement matrix after DNS propagation and the immutable deploy. Release acceptance is authenticated mail, matching provider events, no silent non-delivery, truthful in-product status/warning, and documented placement results. It is not a promise that every future mailbox will avoid Spam/Junk.
+- [ ] Keep this task open while the production origin is unreachable or the provider account/domain/DNS/callback configuration is incomplete; a provider “sent” screen by itself does not close the incident.
 
 ### Task 8: Full quality gate, cleanup, and independent review
 
@@ -174,6 +249,57 @@
 - [x] Record exact pass/fail/skip counts, installed tool versions, residual external limitations, and the authorization needed for each remaining action.
 - [x] Commit documentation/evidence changes separately if any: `docs(validation): close local runtime verification`.
 
+### Task 8A: Close the final working-tree runtime evidence
+
+**Files:**
+- `backend/src/index.ts`
+- `backend/src/routes/godDashboard.authorization.test.ts`
+- Evidence: `.superpowers/sdd/progress.md`
+
+- [x] Add a mounted Express-router regression through the real `/api/v1/admin/god` route proving `SUPER_ADMIN`, `PLATFORM_SUPPORT`, and a missing admin principal receive a nested-contract 403, while `PLATFORM_ADMIN` reaches the dashboard handler; focused result 4/4.
+- [x] Run the security verifier against a production-like loopback backend and fresh PostgreSQL 16/pgvector database with all 36 migrations. The first run found `/config.json` and `/deploy.sh` returning SPA HTML with status 200; add both path classes to the production deny boundary and rerun to 59/59.
+- [x] Keep the generated security JSON outside the repository and remove the owned backend/container. Verify loopback ports 3301 and 56543 are released.
+- [x] Re-run backend coverage/full tests, frontend coverage/build/lint, strict i18n parity/leak, raw-SQL/upsert, build/lint, coverage-governance unit tests, and `git diff --check`. Current working-tree measurements: backend lines 70.79%, functions 75.63%, branches 80.51%; frontend lines 52.41%, functions 54.20%, branches 77.24%. These are ratcheted baselines with a long-term 80% target; the release blocker is the immutable changed-line policy, not the current global percentage alone.
+- [ ] Approval for the protected `docker-compose.prod.yml` forwarding was received on 2026-07-19. Create an immutable commit and run `scripts/check-coverage.cjs` with exact base/head SHAs plus the complete release gate; do not treat working-tree percentages as immutable patch-policy evidence.
+
+### Task 9: Post-release asset and mail durability hardening
+
+**Files (planned; do not mutate production without a separate approved implementation):**
+- `backend/prisma/schema.prisma`
+- A new forward-only migration after `20260718132000_email_complaint_suppression`
+- `backend/src/routes/facilities.ts`
+- `backend/src/services/tenantAccessInvitationDelivery.ts`
+- Provider adapter/reconciliation tests selected after provider approval
+
+- [x] Audit the repository schema/migration history for `System(companyId, facilityId)` and `Part(companyId, systemId)` gaps. The code-level gap is confirmed; the separately authorized production row audit remains pending and must produce exact row counts/remediation choices without automatic delete or relink.
+- [x] Add the minimum composite uniqueness required by PostgreSQL, then enforce tenant-composite foreign keys so a System cannot point to another company's Facility and a Part cannot point to another company's System. Fresh, dirty-upgrade, rejection, validation, cascade, rollback-safety, and idempotency scenarios passed against disposable PostgreSQL 16/pgvector; exact-target production audit/deploy approval remains pending.
+- [x] Include `companyId`, `facilityId`, and `systemId` in the facility-detail projection needed for full fail-closed response validation. Contaminated/missing legacy fixtures prove one invalid child rejects the entire Assets payload before any partial hierarchy is rendered.
+- [ ] Decide whether `/fleet` remains a compatibility alias or migrates to `/assets`/`/systems`. Preserve old deep links and telemetry during any rename; do not silently break navigation or API clients.
+- [ ] Obtain written provider evidence for idempotency or Message-ID dedup semantics. SMTP acceptance followed by a failed database commit is an at-least-once boundary; do not claim exactly-once delivery without provider support and a replay test.
+- [ ] If provider dedup is unavailable, add a reconciliation job keyed by the deterministic internal correlation token/Message-ID, quarantine ambiguous submissions, and require an operator/provider-status decision before resubmission. Acceptance: a simulated SMTP-accepted/DB-commit-failed run cannot silently send a duplicate.
+- [ ] Raise global coverage through separately reviewed test waves toward the configured 80% long-term target without lowering baselines, adding exclusions, or confusing global debt with the mandatory 80% changed-line patch policy. Every release must still pass the immutable exact-SHA ratchet.
+
+### Task 9C: Remove residual direct/BullMQ email ambiguity and unsafe feedback rendering
+
+**Files:**
+- `backend/src/workers/index.ts`
+- `backend/src/workers/emailWorker.ts`
+- `backend/src/queues/index.ts`
+- `backend/src/services/emailService.ts`
+- `backend/src/routes/auth.ts`
+- `backend/src/routes/personnel.ts`
+- `backend/src/services/tenantAccessService.ts`
+- `backend/src/routes/feedback.ts`
+- Durable outbox services/tests selected from the existing invitation and notification-outbox patterns
+
+- [ ] Retire the dormant standalone BullMQ email submission path: repository call-graph evidence currently shows no production caller of `scheduleEmail`, while `initializeWorkers()` still starts the consumer. Stop registering the email worker and make new queue submissions impossible at compile time. Do not purge Redis or delete queued production jobs automatically; inventory the exact queue read-only after origin recovery and require an operator decision for each non-zero pending/active/delayed count.
+- [ ] Prove document, prediction, and PDF workers still start and shut down normally after email-worker retirement. Add a regression test that `initializeWorkers()` never constructs or runs `EMAIL_NOTIFICATION`, and a static call-graph contract that no production source imports `scheduleEmail`.
+- [ ] Move active password-reset and new-device/device-deletion security mail onto a durable outbox state machine with deterministic correlation, pre-submit `SUBMITTING`, ambiguous `SUBMISSION_UNKNOWN` quarantine, bounded provider reconciliation, and no automatic resend after an unknown result. Token/security state changes and outbox creation must commit atomically where the domain flow requires the mail to exist.
+- [ ] Define truthful user behavior for critical mail failures: password-reset endpoints keep anti-enumeration responses but record an operator-visible delivery state; personnel/admin reset flows expose only authorized, non-PII diagnostic state; security-alert failure never rolls back the security action and is auditable without logging address, token, subject or body.
+- [ ] Remove or migrate dead direct-email helpers only after a production-source reference scan proves they have no caller. Do not preserve unused SMTP paths merely because they compile, and do not delete a path that is reached by scheduler/plugin/runtime registration invisible to a simple import count.
+- [ ] Escape every user-controlled field in feedback-notification HTML (`admin.name`, submitter name, type fallback, title, description and URLs) or render through the registered escaping template system. Add hostile fixtures containing tags, attribute breakers, CR/LF and protocol payloads; the delivered HTML/text must contain inert text and an allowlisted HTTPS application URL.
+- [ ] Acceptance: simulated SMTP accepted + process crash cannot cause a BullMQ replay; unknown outcomes for every active critical mail become quarantined rather than retried; known pre-accept rejection follows the bounded retry policy; focused concurrency tests, full backend suite, build/lint, raw-SQL/upsert, secret/PII log scan and disposable PostgreSQL rehearsal pass.
+
 ## Completion criteria
 
-This plan is complete only when Compose and Playwright are callable, the disposable database is migrated and exercised by all three opt-in PostgreSQL suites, standard E2E 01-06 runs against the guarded local fixture, the API-contract result is truthful, full gates are green, disposable resources are cleaned, and any remaining email-deliverability uncertainty is tied to a specific unavailable external artifact or authorization—not described vaguely as “spam cannot be guaranteed.”
+This plan is complete only when Compose and Playwright are callable, the disposable database is migrated and exercised by all three opt-in PostgreSQL suites, standard E2E 01-06 runs against the guarded local fixture, the API-contract result is truthful, full gates are green, disposable resources are cleaned, the selected-facility Assets flow passes Task 6D against the immutable deployed build, and the invitation flow passes Task 7B's authentication/provider-event/truthful-warning gates. Any remaining mailbox-placement uncertainty must be tied to a specific unavailable external artifact or observation window—not described vaguely as “spam cannot be guaranteed” and not hidden behind a provider “sent” label.

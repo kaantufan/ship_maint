@@ -148,11 +148,31 @@ vi.stubGlobal('fetch', mockFetch);
 // ─────────────────────────────────────────────────────────────────────
 
 import {
+    sendCertificateExpiredEmail,
+    sendCertificateExpiringEmail,
     sendVerificationEmail,
     sendPasswordEmail,
     sendNewDeviceAlert,
     sendDeviceDeletionConfirmation,
+    sendLowStockEmail,
+    sendMaintenanceApprovedEmail,
+    sendMaintenanceOverdueEmail,
+    sendMaintenanceRejectedEmail,
+    sendMaintenanceReminderEmail,
     sendPasswordResetEmail,
+    sendRunningHoursDueEmail,
+    sendRunningHoursOverdueEmail,
+    sendSLABreachEmail,
+    sendSLAWarningEmail,
+    sendStockOutEmail,
+    sendSurveyDueEmail,
+    sendSurveyOverdueEmail,
+    sendSystemAlertEmail,
+    sendWelcomeEmail,
+    sendWelcomeEmailWithDetails,
+    sendWorkOrderAssignedEmail,
+    sendWorkOrderCompletedEmail,
+    sendWorkOrderOverdueEmail,
 } from './emailService';
 
 import {
@@ -424,6 +444,45 @@ describe('emailService', () => {
             expect(callArgs.html).toContain('Ivy');
             expect(callArgs.text).toContain('Ivy');
         });
+    });
+
+    it('submits each operational notification as a structured recipient outcome', async () => {
+        const cases: Array<{ name: string; expectedSubject: string; submit: () => Promise<unknown> }> = [
+            { name: 'welcome', expectedSubject: 'Welcome', submit: () => sendWelcomeEmail('user@test.com', 'operator', 'temporary-password', 'Taylor') },
+            { name: 'verified welcome', expectedSubject: 'Account is Active', submit: () => sendWelcomeEmailWithDetails('user@test.com', 'operator', 'temporary-password', 'Taylor', 'Acme', 'Admin', new Date('2026-07-19T00:00:00.000Z')) },
+            { name: 'work order assignment', expectedSubject: 'Assigned', submit: () => sendWorkOrderAssignedEmail('user@test.com', 'Taylor', 'WO-1', 'Inspect pump', 'Pump A', '2026-07-20', 'Plant 1', '/work-orders/1') },
+            { name: 'work order completion', expectedSubject: 'Completed', submit: () => sendWorkOrderCompletedEmail('user@test.com', 'WO-1', 'Inspect pump', 'Taylor', 'Plant 1') },
+            { name: 'work order overdue', expectedSubject: 'OVERDUE', submit: () => sendWorkOrderOverdueEmail('user@test.com', 'WO-1', 'Inspect pump', 2, 'high', 'Plant 1', '/work-orders/1') },
+            { name: 'SLA warning', expectedSubject: 'SLA Warning', submit: () => sendSLAWarningEmail('user@test.com', 'WO-1', 'Inspect pump', '2 hours', 'Plant 1', '/work-orders/1') },
+            { name: 'SLA breach', expectedSubject: 'SLA BREACH', submit: () => sendSLABreachEmail('user@test.com', 'WO-1', 'Inspect pump', '1 hour', 2, 'Plant 1', '/work-orders/1') },
+            { name: 'certificate expiring', expectedSubject: 'Certificate Expiring', submit: () => sendCertificateExpiringEmail('user@test.com', 'Safety certificate', '2026-08-01', 'CERT-1', 'Plant 1', '/certificates/1') },
+            { name: 'certificate expired', expectedSubject: 'EXPIRED', submit: () => sendCertificateExpiredEmail('user@test.com', 'Safety certificate', '2026-07-01', 18, 'CERT-1', 'Plant 1', '/certificates/1') },
+            { name: 'low stock', expectedSubject: 'Low Stock', submit: () => sendLowStockEmail('user@test.com', 'Bearing', 2, 10, 'BRG-1', 'Plant 1', '/parts/1') },
+            { name: 'stock out', expectedSubject: 'OUT OF STOCK', submit: () => sendStockOutEmail('user@test.com', 'Bearing', 'BRG-1', 'Plant 1', '/parts/1') },
+            { name: 'maintenance reminder', expectedSubject: 'Maintenance Due', submit: () => sendMaintenanceReminderEmail('user@test.com', 'Lubrication', 'Pump A', 'Plant 1', 'Weekly schedule', '/maintenance/1') },
+            { name: 'maintenance overdue', expectedSubject: 'OVERDUE', submit: () => sendMaintenanceOverdueEmail('user@test.com', 'Lubrication', 'Pump A', 3, 'Plant 1', '/maintenance/1') },
+            { name: 'maintenance approval', expectedSubject: 'Maintenance Approved', submit: () => sendMaintenanceApprovedEmail('user@test.com', 'Lubrication', 'Pump A', 'Manager', 'Plant 1', '/maintenance/1') },
+            { name: 'maintenance rejection', expectedSubject: 'Maintenance Rejected', submit: () => sendMaintenanceRejectedEmail('user@test.com', 'Lubrication', 'Pump A', 'Manager', 'Missing evidence', 'Plant 1', '/maintenance/1') },
+            { name: 'running hours due', expectedSubject: 'Running Hours Due', submit: () => sendRunningHoursDueEmail('user@test.com', 'Pump A', 900, 1000, 100, 'hours', 'Plant 1', '/maintenance/1') },
+            { name: 'running hours overdue', expectedSubject: 'OVERDUE', submit: () => sendRunningHoursOverdueEmail('user@test.com', 'Pump A', 1100, 1000, 100, 'hours', 'Plant 1', '/maintenance/1') },
+            { name: 'survey due', expectedSubject: 'Survey Due', submit: () => sendSurveyDueEmail('user@test.com', 'Hull survey', '2026-08-01', 13, 'Surveyor', 'Plant 1', '/surveys/1') },
+            { name: 'survey overdue', expectedSubject: 'OVERDUE', submit: () => sendSurveyOverdueEmail('user@test.com', 'Hull survey', '2026-07-01', 18, 'Surveyor', 'Plant 1', '/surveys/1') },
+            { name: 'system alert', expectedSubject: '[CRITICAL]', submit: () => sendSystemAlertEmail('user@test.com', 'Database', 'Read replica lagging', 'critical', 'Replication lag is 90 seconds', '/system-status') },
+        ];
+
+        for (const notification of cases) {
+            mockSendMail.mockClear();
+            const result = await notification.submit();
+
+            expect(result, notification.name).toMatchObject({ state: 'accepted', acceptedRecipientCount: 1 });
+            expect(mockSendMail, notification.name).toHaveBeenCalledTimes(1);
+            expect(mockSendMail, notification.name).toHaveBeenCalledWith(expect.objectContaining({
+                to: 'user@test.com',
+                subject: expect.stringContaining(notification.expectedSubject),
+                html: expect.any(String),
+                text: expect.any(String),
+            }));
+        }
     });
 });
 

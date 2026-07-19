@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +20,8 @@ import {
     type TenantAccessUser,
     type TenantAssignableRole,
     type TenantInvitationDeliveryStatus,
+    type TenantInvitationReconciliationDecision,
+    type TenantInvitationReconciliationReasonCode,
     type TenantInvitationSummary,
 } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -74,6 +76,16 @@ interface MutationFeedback {
     message: string;
 }
 
+interface InvitationReconciliationDraft {
+    userId: string;
+    userName: string;
+    expectedVersion: string;
+    outboxId: string;
+    expectedOutboxVersion: string;
+    decision: TenantInvitationReconciliationDecision;
+    reasonCode: TenantInvitationReconciliationReasonCode | '';
+}
+
 const MAX_TIMEOUT_MS = 2_147_000_000;
 
 const INVITATION_PRESENTATIONS: Record<TenantInvitationDeliveryStatus, InvitationPresentation> = {
@@ -82,6 +94,18 @@ const INVITATION_PRESENTATIONS: Record<TenantInvitationDeliveryStatus, Invitatio
         label: 'Queued',
         explanationKey: 'accessManagement.invitation.explanation.queued',
         explanation: 'The invitation is queued for processing.',
+    },
+    SUBMITTING: {
+        labelKey: 'accessManagement.invitation.statusSubmitting',
+        label: 'Sending in progress',
+        explanationKey: 'accessManagement.invitation.explanationSubmitting',
+        explanation: 'SMTP submission is currently in progress. Wait for a confirmed result before taking another action.',
+    },
+    SUBMISSION_UNKNOWN: {
+        labelKey: 'accessManagement.invitation.statusSubmissionUnknown',
+        label: 'Sending result unknown',
+        explanationKey: 'accessManagement.invitation.explanationSubmissionUnknown',
+        explanation: 'The sending result is unknown. The recipient may already have received the invitation. Do not resend until an administrator verifies provider or mailbox evidence.',
     },
     SMTP_ACCEPTED: {
         labelKey: 'accessManagement.invitation.status.smtpAccepted',
@@ -140,8 +164,43 @@ const INVITATION_PRESENTATIONS: Record<TenantInvitationDeliveryStatus, Invitatio
 };
 
 const RECOVERY_STATUSES = new Set<TenantInvitationDeliveryStatus>([
-    'SMTP_ACCEPTED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED',
+    'SUBMISSION_UNKNOWN', 'SMTP_ACCEPTED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED',
 ]);
+
+const RECONCILIATION_REASON_CODES: Record<
+    TenantInvitationReconciliationDecision,
+    readonly TenantInvitationReconciliationReasonCode[]
+> = {
+    RETRY_APPROVED: ['PROVIDER_CONFIRMED_NOT_ACCEPTED'],
+    CANCELLED: [
+        'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+        'EVIDENCE_UNAVAILABLE',
+        'SECURITY_RESPONSE',
+        'RECIPIENT_REQUEST',
+    ],
+};
+
+const RECONCILIATION_REASON_PRESENTATIONS: Record<
+    TenantInvitationReconciliationReasonCode,
+    { key: string; fallback: string }
+> = {
+    PROVIDER_CONFIRMED_NOT_ACCEPTED: {
+        key: 'accessManagement.invitation.reconciliation.reasonCodes.providerConfirmedNotAccepted',
+        fallback: 'Provider evidence confirms the message was not accepted',
+    },
+    EVIDENCE_UNAVAILABLE: {
+        key: 'accessManagement.invitation.reconciliation.reasonCodes.evidenceUnavailable',
+        fallback: 'Reliable delivery evidence is unavailable',
+    },
+    SECURITY_RESPONSE: {
+        key: 'accessManagement.invitation.reconciliation.reasonCodes.securityResponse',
+        fallback: 'Cancelled as a security response',
+    },
+    RECIPIENT_REQUEST: {
+        key: 'accessManagement.invitation.reconciliation.reasonCodes.recipientRequest',
+        fallback: 'Cancelled at the recipient request',
+    },
+};
 
 export function isAccessConflict(error: unknown): boolean {
     const candidate = error as ErrorEnvelope;
@@ -194,6 +253,14 @@ function statusLabel(status: TenantAccessUser['status'], translate: (key: string
 }
 
 function invitationPresentation(invitation: TenantInvitationSummary): InvitationPresentation {
+    if (invitation.reconciliationDecision === 'CANCELLED') {
+        return {
+            labelKey: 'accessManagement.invitation.statusCancelled',
+            label: 'Attempt cancelled by administrator',
+            explanationKey: 'accessManagement.invitation.explanationCancelled',
+            explanation: 'An administrator closed this ambiguous attempt without inferring whether the invitation was delivered or failed.',
+        };
+    }
     if (invitation.status === 'CONFIRMED' || invitation.status === 'EXPIRED') {
         return INVITATION_PRESENTATIONS[invitation.status];
     }
@@ -217,6 +284,8 @@ function invitationPresentation(invitation: TenantInvitationSummary): Invitation
 function invitationTone(invitation: TenantInvitationSummary): string {
     if (invitation.status === 'UNAVAILABLE' || !INVITATION_PRESENTATIONS[invitation.status]) return 'badge-neutral';
     if (invitation.status === 'CONFIRMED') return 'badge-success';
+    if (invitation.status === 'SUBMITTING') return 'badge-neutral';
+    if (invitation.status === 'SUBMISSION_UNKNOWN') return 'badge-danger';
     if (invitation.status === 'DEFERRED' || invitation.status === 'EXPIRED') return 'badge-warning';
     if (invitation.executionStatus === 'DEAD_LETTER'
         || ['BOUNCED', 'DROPPED', 'COMPLAINED'].includes(invitation.status)) return 'badge-danger';
@@ -307,14 +376,32 @@ function InvitationDetails({
             label: t('accessManagement.invitation.resendAvailable', { defaultValue: 'Resend available' }),
             value: renderTimestamp(invitation.resendAvailableAt),
         }] : []),
+        ...(invitation.quarantinedAt !== null ? [{
+            key: 'quarantinedAt',
+            label: t('accessManagement.invitation.quarantinedAt', { defaultValue: 'Quarantined at' }),
+            value: renderTimestamp(invitation.quarantinedAt),
+        }] : []),
+        ...(invitation.reconciliationDecision !== null ? [{
+            key: 'operatorDecision',
+            label: t('accessManagement.invitation.operatorDecision', { defaultValue: 'Operator decision' }),
+            value: invitation.reconciliationDecision === 'CANCELLED'
+                ? t('accessManagement.invitation.decision.cancelled', { defaultValue: 'Cancelled' })
+                : t('accessManagement.invitation.decision.retryApproved', { defaultValue: 'One retry approved' }),
+        }] : []),
     ];
     const isAttentionState = isDeadLetter
         || invitation.status === 'BOUNCED'
         || invitation.status === 'DROPPED'
-        || invitation.status === 'COMPLAINED';
+        || invitation.status === 'COMPLAINED'
+        || invitation.status === 'SUBMISSION_UNKNOWN';
 
     return (
-        <section id={id} className="mt-3 max-w-80 border-t border-n-border pt-3" aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}>
+        <section
+            id={id}
+            className="mt-3 max-w-80 border-t border-n-border pt-3"
+            aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}
+            role={invitation.status === 'SUBMISSION_UNKNOWN' ? 'alert' : undefined}
+        >
             <p className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
             <div className="mt-1 flex items-center gap-2" role="status" aria-live="polite">
                 <span className={`badge ${invitationTone(invitation)}`}>
@@ -351,9 +438,13 @@ function InvitationDetails({
             {shouldShowRecovery && (
                 <div
                     className="mt-2 space-y-1 rounded-md border border-n-border bg-n-panel-alt/40 p-2 text-n-muted"
-                    role={isAttentionState ? 'alert' : undefined}
+                    role={isAttentionState && invitation.status !== 'SUBMISSION_UNKNOWN' ? 'alert' : undefined}
                 >
-                    {invitation.status === 'COMPLAINED' ? (
+                    {invitation.status === 'SUBMISSION_UNKNOWN' ? (
+                        <p>{t('accessManagement.invitation.unknownRecovery', {
+                            defaultValue: 'Do not resend until an administrator verifies provider or mailbox evidence. The recipient may already have received this invitation.',
+                        })}</p>
+                    ) : invitation.status === 'COMPLAINED' ? (
                         <p>{t('accessManagement.invitation.complaintRecovery', {
                             defaultValue: 'Contact the recipient through another channel. If they still want the invitation, ask them to mark it as Not spam, allowlist the sender, and provide consent before another attempt.',
                         })}</p>
@@ -397,6 +488,21 @@ function AccessManagementContent() {
     } = useCreateQueryModal({ onClose: resetCreateDraft });
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [mutationFeedback, setMutationFeedback] = useState<MutationFeedback | null>(null);
+    const [reconciliationDraft, setReconciliationDraft] = useState<InvitationReconciliationDraft | null>(null);
+    const [reconciliationReasonRequired, setReconciliationReasonRequired] = useState(false);
+    const [reconciliationRefreshPending, setReconciliationRefreshPending] = useState(false);
+    const reconciliationSubmittingRef = useRef(false);
+    const reconciliationReturnFocusIdRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (reconciliationDraft !== null || !reconciliationReturnFocusIdRef.current) return undefined;
+        const focusId = reconciliationReturnFocusIdRef.current;
+        const timer = window.setTimeout(() => {
+            document.getElementById(focusId)?.focus();
+            reconciliationReturnFocusIdRef.current = null;
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [reconciliationDraft]);
 
     const usersQuery = useQuery({
         queryKey: queryKeys.tenantAccess.all(),
@@ -413,6 +519,11 @@ function AccessManagementContent() {
         setMutationFeedback({ kind: 'error', message });
         toast.error(message);
     };
+    const closeReconciliation = useCallback(() => {
+        if (reconciliationSubmittingRef.current) return;
+        setReconciliationDraft(null);
+        setReconciliationReasonRequired(false);
+    }, []);
 
     const rowMutation = useMutation({
         mutationFn: async (mutation: AccessMutation) => {
@@ -453,7 +564,7 @@ function AccessManagementContent() {
                         ? invitationQueuedMessage(response, t)
                         : t('accessManagement.stateUpdated', 'Account state updated')
                     : mutation.kind === 'reset'
-                        ? t('accessManagement.passwordReset', 'Password reset requested')
+                        ? t('accessManagement.passwordReset', 'Password reset email queued')
                         : invitationQueuedMessage(response, t);
             reportSuccess(message);
         },
@@ -506,6 +617,16 @@ function AccessManagementContent() {
                 reportError(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
                 return;
             }
+            if (
+                (mutation.kind === 'approve' || mutation.kind === 'restore')
+                && isUnknownInvitationOutcome(error)
+            ) {
+                void refreshUsers();
+                reportError(t('accessManagement.invitation.queueOutcomeUnknown', {
+                    defaultValue: 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
+                }));
+                return;
+            }
             if (mutation.kind === 'resend') {
                 void refreshUsers();
                 reportError(isUnknownInvitationOutcome(error)
@@ -518,6 +639,67 @@ function AccessManagementContent() {
                 return;
             }
             reportError(getErrorMessage(error, t('accessManagement.mutationFailed', 'Access update failed')));
+        },
+    });
+
+    const reconciliationMutation = useMutation({
+        mutationFn: (input: InvitationReconciliationDraft) => tenantAccessAPI.reconcileInvitation(
+            input.userId,
+            {
+                outboxId: input.outboxId,
+                expectedVersion: input.expectedVersion,
+                expectedOutboxVersion: input.expectedOutboxVersion,
+                decision: input.decision,
+                reasonCode: input.reasonCode as TenantInvitationReconciliationReasonCode,
+            },
+        ),
+        onMutate: () => setMutationFeedback(null),
+        onSuccess: async (_response, input) => {
+            setReconciliationRefreshPending(true);
+            try {
+                await refreshUsers();
+            } finally {
+                setReconciliationRefreshPending(false);
+                reconciliationSubmittingRef.current = false;
+                setReconciliationDraft(null);
+                setReconciliationReasonRequired(false);
+            }
+            reportSuccess(input.decision === 'RETRY_APPROVED'
+                ? t('accessManagement.invitation.reconciliation.retrySuccess', {
+                    defaultValue: 'One invitation retry was approved. The latest delivery state has been loaded.',
+                })
+                : t('accessManagement.invitation.reconciliation.cancelSuccess', {
+                    defaultValue: 'The ambiguous invitation attempt was cancelled. No delivery outcome was inferred.',
+                }));
+        },
+        onError: async (error: unknown) => {
+            setReconciliationRefreshPending(true);
+            try {
+                await refreshUsers();
+            } finally {
+                setReconciliationRefreshPending(false);
+                reconciliationSubmittingRef.current = false;
+                setReconciliationDraft(null);
+                setReconciliationReasonRequired(false);
+            }
+            const code = errorCode(error);
+            if (errorStatus(error) === 409
+                || code === 'INVITATION_RECONCILIATION_STALE'
+                || code === 'INVITATION_RECONCILIATION_INELIGIBLE') {
+                reportError(t('accessManagement.invitation.reconciliation.stateChanged', {
+                    defaultValue: 'The invitation state changed before this decision was applied. The latest state has been loaded; review it before acting again.',
+                }));
+                return;
+            }
+            if (isUnknownInvitationOutcome(error)) {
+                reportError(t('accessManagement.invitation.reconciliation.outcomeUnknown', {
+                    defaultValue: 'Neryth could not confirm whether the decision was applied. The latest state has been loaded; verify it before acting again.',
+                }));
+                return;
+            }
+            reportError(t('accessManagement.invitation.reconciliation.rejected', {
+                defaultValue: 'The reconciliation decision was not accepted. Review the refreshed invitation state before trying again.',
+            }));
         },
     });
 
@@ -584,7 +766,10 @@ function AccessManagementContent() {
             if (refreshTimeoutId !== undefined) window.clearTimeout(refreshTimeoutId);
         };
     }, [nearestCooldown, queryClient]);
-    const isRowPending = (userId: string) => rowMutation.isPending && rowMutation.variables?.userId === userId;
+    const isRowPending = (userId: string) => (
+        (rowMutation.isPending && rowMutation.variables?.userId === userId)
+        || (reconciliationMutation.isPending && reconciliationMutation.variables?.userId === userId)
+    );
     const allows = (user: TenantAccessUser, action: TenantAccessAction) => user.allowedActions.includes(action);
 
     const submitCreate = (event: React.FormEvent<HTMLFormElement>) => {
@@ -595,6 +780,39 @@ function AccessManagementContent() {
             email: draft.email.trim(),
             accessRole: draft.accessRole,
         });
+    };
+    const openReconciliation = (
+        user: TenantAccessUser,
+        decision: TenantInvitationReconciliationDecision,
+    ) => {
+        const invitation = user.invitation;
+        if (!invitation
+            || invitation.status !== 'SUBMISSION_UNKNOWN'
+            || invitation.executionStatus !== 'QUARANTINED'
+            || !allows(user, 'RECONCILE_INVITATION')
+            || reconciliationRefreshPending) return;
+        setReconciliationReasonRequired(false);
+        reconciliationReturnFocusIdRef.current = `invitation-${decision === 'RETRY_APPROVED' ? 'retry' : 'cancel'}-${user.id}`;
+        setReconciliationDraft({
+            userId: user.id,
+            userName: user.name,
+            expectedVersion: user.version,
+            outboxId: invitation.outboxId,
+            expectedOutboxVersion: invitation.version,
+            decision,
+            reasonCode: '',
+        });
+    };
+    const submitReconciliation = (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!reconciliationDraft || reconciliationSubmittingRef.current || reconciliationMutation.isPending) return;
+        const allowedReasonCodes = RECONCILIATION_REASON_CODES[reconciliationDraft.decision];
+        if (!allowedReasonCodes.includes(reconciliationDraft.reasonCode as TenantInvitationReconciliationReasonCode)) {
+            setReconciliationReasonRequired(true);
+            return;
+        }
+        reconciliationSubmittingRef.current = true;
+        reconciliationMutation.mutate(reconciliationDraft);
     };
 
     if (usersQuery.isLoading) {
@@ -682,7 +900,14 @@ function AccessManagementContent() {
                                         ? user.assignableRoles
                                         : [user.accessRole];
                                     const invitationIsActive = user.invitation?.executionStatus === 'PENDING'
-                                        || user.invitation?.executionStatus === 'PROCESSING';
+                                        || user.invitation?.executionStatus === 'PROCESSING'
+                                        || user.invitation?.executionStatus === 'QUARANTINED';
+                                    const invitationBlocksResend = user.invitation?.status === 'SUBMITTING'
+                                        || user.invitation?.status === 'SUBMISSION_UNKNOWN'
+                                        || user.invitation?.executionStatus === 'QUARANTINED';
+                                    const canReconcileInvitation = allows(user, 'RECONCILE_INVITATION')
+                                        && user.invitation?.status === 'SUBMISSION_UNKNOWN'
+                                        && user.invitation.executionStatus === 'QUARANTINED';
                                     const resendAvailableAtMs = isCanonicalIsoTimestamp(user.invitation?.resendAvailableAt)
                                         ? new Date(user.invitation.resendAvailableAt).getTime()
                                         : Number.NaN;
@@ -825,6 +1050,7 @@ function AccessManagementContent() {
                                                     )}
                                                     {allows(user, 'RESEND_CONFIRMATION')
                                                         && user.invitation?.status !== 'COMPLAINED'
+                                                        && !invitationBlocksResend
                                                         && !invitationIsActive
                                                         && (user.invitation?.resendAllowed || (!user.invitation && !user.emailVerified)) && (
                                                         <button
@@ -845,6 +1071,7 @@ function AccessManagementContent() {
                                                     {allows(user, 'RESEND_CONFIRMATION')
                                                         && user.invitation
                                                         && user.invitation.status !== 'COMPLAINED'
+                                                        && !invitationBlocksResend
                                                         && !invitationIsActive
                                                         && hasFutureCooldown && (
                                                         <button
@@ -857,6 +1084,32 @@ function AccessManagementContent() {
                                                             <Mail className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                                                             {t('accessManagement.resendConfirmation', 'Resend confirmation')}
                                                         </button>
+                                                    )}
+                                                    {canReconcileInvitation && (
+                                                        <>
+                                                            <button
+                                                                id={`invitation-retry-${user.id}`}
+                                                                type="button"
+                                                                className="btn-secondary min-h-11 text-xs"
+                                                                disabled={pending || reconciliationRefreshPending}
+                                                                aria-label={`${t('accessManagement.invitation.reconciliation.retryAction', { defaultValue: 'Approve one retry' })} ${user.name}`}
+                                                                aria-describedby={`invitation-${user.id}`}
+                                                                onClick={() => openReconciliation(user, 'RETRY_APPROVED')}
+                                                            >
+                                                                {t('accessManagement.invitation.reconciliation.retryAction', { defaultValue: 'Approve one retry' })}
+                                                            </button>
+                                                            <button
+                                                                id={`invitation-cancel-${user.id}`}
+                                                                type="button"
+                                                                className="btn-danger min-h-11 text-xs"
+                                                                disabled={pending || reconciliationRefreshPending}
+                                                                aria-label={`${t('accessManagement.invitation.reconciliation.cancelAction', { defaultValue: 'Cancel this attempt' })} ${user.name}`}
+                                                                aria-describedby={`invitation-${user.id}`}
+                                                                onClick={() => openReconciliation(user, 'CANCELLED')}
+                                                            >
+                                                                {t('accessManagement.invitation.reconciliation.cancelAction', { defaultValue: 'Cancel this attempt' })}
+                                                            </button>
+                                                        </>
                                                     )}
                                                     {pending && (
                                                         <>
@@ -907,6 +1160,108 @@ function AccessManagementContent() {
                         </button>
                     </div>
                 </form>
+            </Modal>
+
+            <Modal
+                isOpen={reconciliationDraft !== null}
+                onClose={closeReconciliation}
+                title={reconciliationDraft?.decision === 'CANCELLED'
+                    ? t('accessManagement.invitation.reconciliation.cancelTitle', {
+                        defaultValue: 'Cancel ambiguous invitation attempt',
+                    })
+                    : t('accessManagement.invitation.reconciliation.retryTitle', {
+                        defaultValue: 'Approve one invitation retry',
+                    })}
+                descriptionId="invitation-reconciliation-risk"
+                size="lg"
+            >
+                {reconciliationDraft && (
+                    <form className="space-y-4" onSubmit={submitReconciliation}>
+                        <p id="invitation-reconciliation-risk" className="rounded-md border border-n-warn/40 bg-n-warn/10 p-3 text-sm text-n-text">
+                            {reconciliationDraft.decision === 'CANCELLED'
+                                ? t('accessManagement.invitation.reconciliation.cancelRisk', {
+                                    defaultValue: 'Cancel only when you intend to close this ambiguous attempt without claiming it failed or was delivered.',
+                                })
+                                : t('accessManagement.invitation.reconciliation.retryRisk', {
+                                    defaultValue: 'The recipient may already have received the invitation. Approving a retry can send a duplicate; verify provider or mailbox evidence first.',
+                                })}
+                        </p>
+                        <div>
+                            <label className="label" htmlFor="invitation-reconciliation-reason-code">
+                                {t('accessManagement.invitation.reconciliation.reasonLabel', {
+                                    defaultValue: 'Evidence basis',
+                                })}
+                            </label>
+                            <select
+                                id="invitation-reconciliation-reason-code"
+                                className="input"
+                                value={reconciliationDraft.reasonCode}
+                                aria-describedby="invitation-reconciliation-reason-error"
+                                aria-invalid={reconciliationReasonRequired}
+                                disabled={reconciliationMutation.isPending}
+                                onChange={(event) => {
+                                    const reasonCode = event.currentTarget.value as TenantInvitationReconciliationReasonCode | '';
+                                    setReconciliationReasonRequired(false);
+                                    setReconciliationDraft((current) => current
+                                        ? {
+                                            ...current,
+                                            reasonCode,
+                                        }
+                                        : current);
+                                }}
+                            >
+                                <option value="">
+                                    {t('accessManagement.invitation.reconciliation.reasonPlaceholder', {
+                                        defaultValue: 'Select an evidence basis',
+                                    })}
+                                </option>
+                                {RECONCILIATION_REASON_CODES[reconciliationDraft.decision].map((reasonCode) => {
+                                    const presentation = RECONCILIATION_REASON_PRESENTATIONS[reasonCode];
+                                    return (
+                                        <option key={reasonCode} value={reasonCode}>
+                                            {t(presentation.key, { defaultValue: presentation.fallback })}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                            {reconciliationReasonRequired && (
+                                <p id="invitation-reconciliation-reason-error" className="mt-1 text-xs text-n-crit" role="alert">
+                                    {t('accessManagement.invitation.reconciliation.reasonRequired', {
+                                        defaultValue: 'Select an evidence basis before continuing.',
+                                    })}
+                                </p>
+                            )}
+                        </div>
+                        <div className="flex flex-wrap justify-end gap-3 pt-2">
+                            <button
+                                type="button"
+                                className="btn-secondary min-h-11"
+                                disabled={reconciliationMutation.isPending}
+                                onClick={closeReconciliation}
+                            >
+                                {t('accessManagement.invitation.reconciliation.keepCurrent', {
+                                    defaultValue: 'Keep current state',
+                                })}
+                            </button>
+                            <button
+                                type="submit"
+                                className={reconciliationDraft.decision === 'CANCELLED' ? 'btn-danger min-h-11' : 'btn-primary min-h-11'}
+                                disabled={reconciliationMutation.isPending}
+                            >
+                                {reconciliationMutation.isPending && (
+                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                                )}
+                                {reconciliationDraft.decision === 'CANCELLED'
+                                    ? t('accessManagement.invitation.reconciliation.cancelAction', {
+                                        defaultValue: 'Cancel this attempt',
+                                    })
+                                    : t('accessManagement.invitation.reconciliation.retryAction', {
+                                        defaultValue: 'Approve one retry',
+                                    })}
+                            </button>
+                        </div>
+                    </form>
+                )}
             </Modal>
         </div>
     );

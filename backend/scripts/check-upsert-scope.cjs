@@ -149,20 +149,16 @@ for (const filePath of files) {
         // Try precise block extraction first
         const upsertBlock = extractUpsertBlock(windowText);
 
-        let whereHasCompanyId  = false;
-        let createHasCompanyId = false;
-
-        if (upsertBlock) {
-            const whereBlock  = extractKey(upsertBlock, 'where');
-            const createBlock = extractKey(upsertBlock, 'create');
-            whereHasCompanyId  = whereBlock  ? COMPANY_ID_RE.test(whereBlock)  : false;
-            createHasCompanyId = createBlock ? COMPANY_ID_RE.test(createBlock) : false;
-        } else {
-            // Fallback: window-level check (less precise but avoids false negatives
-            // for callsites spread across many lines)
-            whereHasCompanyId  = COMPANY_ID_RE.test(windowText);
-            createHasCompanyId = whereHasCompanyId; // window-level can't distinguish
-        }
+        const whereBlock  = upsertBlock ? extractKey(upsertBlock, 'where') : null;
+        const createBlock = upsertBlock ? extractKey(upsertBlock, 'create') : null;
+        // The fallback is less precise, but avoids false negatives for callsites
+        // spread across many lines when a complete upsert block cannot be parsed.
+        const whereHasCompanyId = upsertBlock
+            ? Boolean(whereBlock && COMPANY_ID_RE.test(whereBlock))
+            : COMPANY_ID_RE.test(windowText);
+        const createHasCompanyId = upsertBlock
+            ? Boolean(createBlock && COMPANY_ID_RE.test(createBlock))
+            : whereHasCompanyId; // Window-level fallback cannot distinguish blocks.
 
         if (!whereHasCompanyId || !createHasCompanyId) {
             violations.push({

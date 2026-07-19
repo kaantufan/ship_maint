@@ -61,9 +61,14 @@ async function cleanup() {
     if (features.disposableAuditFixture !== true || features.runNonce !== RUN_NONCE) {
         throw new Error('Refusing cleanup: fixture ownership nonce does not match.');
     }
-    // Preserve immutable platform/login audit evidence. Company-owned business
-    // data is removed through the schema's Company cascade relations.
-    await prisma.company.delete({ where: { id: COMPANY_ID } });
+    // Delivery evidence intentionally uses RESTRICT relations in production.
+    // A disposable fixture owns its synthetic delivery rows, so remove those
+    // explicitly before relying on Company cascade relations for business data.
+    await prisma.$transaction(async (tx) => {
+        await tx.emailDeliveryEvent.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.notificationOutbox.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.company.delete({ where: { id: COMPANY_ID } });
+    });
 }
 
 async function create() {

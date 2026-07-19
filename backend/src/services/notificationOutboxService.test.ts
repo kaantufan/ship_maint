@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
+import { buildEmailDeliveryCorrelation, verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
+import { reconcileExpiredEmailSubmissions } from './emailSubmissionQuarantineService';
 
 const { sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
@@ -8,7 +10,11 @@ const { sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock } = vi.h
   getTenantPrismaMock: vi.fn(),
 }));
 
-vi.mock('../config/email', () => ({ sendMail: sendMailMock }));
+vi.mock('../config/email', () => ({
+  sendMail: sendMailMock,
+  isEmailTransportProfileReady: () => true,
+  buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
+}));
 vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../config/database', () => ({ prisma: { company: { findMany: companyFindManyMock } } }));
@@ -26,7 +32,7 @@ import {
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'outbox-1', companyId: 'company-1', facilityId: 'facility-1',
+    id: 'outbox-1', domainEventId: 'delivery-correlation', companyId: 'company-1', facilityId: 'facility-1',
     eventType: 'MATERIAL_REQUEST_APPROVED', recipientId: 'user-1',
     recipientNameSnapshot: 'Requester', recipientEmailSnapshot: 'requester@example.test',
     channel: NotificationOutboxChannel.IN_APP, actionUrl: '/material-requests/request-1',
@@ -39,7 +45,10 @@ function row(overrides: Record<string, unknown> = {}) {
 
 function db(overrides: Record<string, any> = {}) {
   return {
-    user: { findFirst: vi.fn().mockResolvedValue(null) },
+    user: { findFirst: vi.fn().mockResolvedValue({
+      id: 'user-1', companyId: 'company-1', isActive: true, deletedAt: null,
+      emailDeliveryComplaintAt: null,
+    }) },
     notificationPreference: { findFirst: vi.fn().mockResolvedValue(null) },
     notification: { upsert: vi.fn().mockResolvedValue({ id: 'notification-1', createdAt: new Date() }) },
     notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn() },
@@ -53,6 +62,10 @@ describe('notification outbox processor', () => {
     sseMock.mockReset();
     companyFindManyMock.mockReset().mockResolvedValue([]);
     getTenantPrismaMock.mockReset();
+  });
+
+  afterEach(() => {
+    delete process.env.EMAIL_DELIVERY_CORRELATION_SECRET;
   });
 
   it('upserts in-app delivery by outbox id and never duplicates the notification', async () => {
@@ -178,8 +191,153 @@ describe('notification outbox processor', () => {
     const sql = String(tx.$queryRaw.mock.calls[0][0]?.strings?.join('') ?? tx.$queryRaw.mock.calls[0][0]);
     expect(sql).toContain('FOR UPDATE SKIP LOCKED');
     expect(sql).toContain('"companyId"');
+    expect(sql).toContain("'SUBMITTING'");
+    expect(sql).toContain("'SUBMISSION_UNKNOWN'");
     expect(tx.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ companyId: 'company-1' }) }));
     expect(claimed[0].lockToken).toEqual(expect.any(String));
+  });
+
+  it('never calls SMTP when the committed pre-submit arm fails', async () => {
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('arm write failed'));
+    const tenant = db({
+      notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) },
+      notificationOutbox: { updateMany },
+    });
+
+    await expect(processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL }),
+    )).rejects.toThrow('arm write failed');
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it('does not call SMTP when a late callback replaces the armed retry before the exact-attempt lock', async () => {
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const tenant = db({
+      notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) },
+      notificationOutbox: { updateMany },
+    });
+
+    await expect(processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL }),
+    )).resolves.toBe('retry');
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(updateMany.mock.calls[2][0].where).toMatchObject({
+      status: NotificationOutboxStatus.PROCESSING,
+      deliveryStatus: 'SUBMITTING',
+      submissionAttemptId: expect.any(String),
+      transportMessageId: expect.any(String),
+    });
+  });
+
+  it('leaves accepted-but-unfinalized mail non-reclaimable and never resubmits it', async () => {
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('final update failed'));
+    const tenant = db({
+      notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) },
+      notificationOutbox: { updateMany },
+    });
+
+    await expect(processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL }),
+    )).resolves.toBe('unknown');
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(updateMany.mock.calls[1][0].data).toMatchObject({ deliveryStatus: 'SUBMITTING' });
+
+    const claimTx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      $executeRaw: vi.fn(),
+    };
+    const claimDb = { $transaction: vi.fn(async (run: any) => run(claimTx)) } as any;
+    await expect(claimNotificationOutboxRows(claimDb, 'company-1', 10)).resolves.toEqual([]);
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    const sql = claimTx.$queryRaw.mock.calls[0][0].strings.join('');
+    expect(sql).toContain("NOT IN ('SUBMITTING', 'SUBMISSION_UNKNOWN')");
+  });
+
+  it.each(['ETIMEDOUT', 'ECONNRESET'])('quarantines %s ambiguity once without automatic retry', async (providerCode) => {
+    sendMailMock.mockRejectedValue(Object.assign(new Error('unknown submission'), {
+      name: 'EmailSubmissionError',
+      code: 'EMAIL_SUBMISSION_UNKNOWN',
+      state: 'unknown',
+      retryable: false,
+      providerCode,
+    }));
+    const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+    await expect(processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL }),
+    )).resolves.toBe('unknown');
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0]).toMatchObject({
+      where: { deliveryStatus: 'SUBMITTING' },
+      data: {
+        status: 'QUARANTINED',
+        deliveryStatus: 'SUBMISSION_UNKNOWN',
+        lockExpiresAt: null,
+        lockToken: null,
+      },
+    });
+  });
+
+  it('creates a provider-callback-resolvable generic transport correlation without logging it', async () => {
+    const previousSecret = process.env.EMAIL_DELIVERY_CORRELATION_SECRET;
+    process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'test-correlation-secret-with-at-least-32-bytes';
+    try {
+      const companyId = '11111111-1111-4111-8111-111111111111';
+      const outboxId = '22222222-2222-4222-8222-222222222222';
+      const tenant = db({
+        notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) },
+        user: { findFirst: vi.fn().mockResolvedValue({
+          id: 'user-1', companyId, isActive: true, deletedAt: null, emailDeliveryComplaintAt: null,
+        }) },
+      });
+      await expect(processNotificationOutboxRow(tenant, row({
+        id: outboxId,
+        companyId,
+        channel: NotificationOutboxChannel.EMAIL,
+      }))).resolves.toBe('sent');
+      const correlationId = sendMailMock.mock.calls.at(-1)?.[0].correlationId;
+      expect(verifyEmailDeliveryCorrelation(correlationId, process.env.EMAIL_DELIVERY_CORRELATION_SECRET))
+        .toEqual({ companyId, outboxId });
+      const armed = tenant.notificationOutbox.updateMany.mock.calls[1][0].data;
+      expect(armed.transportMessageId).toBe(`<${correlationId}@example.test>`);
+      expect(armed).not.toHaveProperty('reconciledAt');
+      expect(armed).not.toHaveProperty('reconciledById');
+      expect(armed).not.toHaveProperty('reconciliationDecision');
+      expect(armed).not.toHaveProperty('reconciliationReasonCode');
+    } finally {
+      if (previousSecret === undefined) delete process.env.EMAIL_DELIVERY_CORRELATION_SECRET;
+      else process.env.EMAIL_DELIVERY_CORRELATION_SECRET = previousSecret;
+    }
+  });
+
+  it('atomically quarantines only bounded expired SUBMITTING rows', async () => {
+    const queryRaw = vi.fn()
+      .mockResolvedValueOnce([{ id: 'outbox-1' }])
+      .mockResolvedValueOnce([]);
+    const tenant = { $queryRaw: queryRaw } as any;
+    const now = new Date('2026-07-19T10:00:00.000Z');
+    await expect(reconcileExpiredEmailSubmissions(tenant, 'company-1', now, 500)).resolves.toBe(1);
+    await expect(reconcileExpiredEmailSubmissions(tenant, 'company-1', now, 500)).resolves.toBe(0);
+    const sql = queryRaw.mock.calls[0][0].strings.join('');
+    expect(sql).toContain('FOR UPDATE SKIP LOCKED');
+    expect(sql).toContain('LIMIT ');
+    expect(sql).toContain("'SUBMITTING'");
+    expect(sql).toContain("'QUARANTINED'");
+    expect(sql).toContain('"companyId"');
+    expect(queryRaw.mock.calls[0][0].values).toContain(100);
   });
 
   it('suppresses disabled preferences, delivers email, and tolerates an SSE client failure', async () => {
@@ -198,6 +356,23 @@ describe('notification outbox processor', () => {
     const inApp = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
     expect(await processNotificationOutboxRow(inApp, row())).toBe('sent');
     expect(inApp.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.status).toBe(NotificationOutboxStatus.SENT);
+  });
+
+  it('never calls SMTP for a recipient with a committed complaint marker', async () => {
+    const tenant = db({
+      notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) },
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1', companyId: 'company-1', isActive: true, deletedAt: null,
+        emailDeliveryComplaintAt: new Date('2026-07-19T10:00:00.000Z'),
+      }) },
+    });
+    await expect(processNotificationOutboxRow(
+      tenant,
+      row({ channel: NotificationOutboxChannel.EMAIL }),
+    )).resolves.toBe('dead');
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError)
+      .toBe('EMAIL_COMPLAINT_SUPPRESSED');
   });
 
   it('dead-letters malformed URLs and retries missing recipients/provider failures', async () => {
@@ -237,18 +412,35 @@ describe('notification outbox processor', () => {
     const empty = db({ notificationOutbox: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
     empty.$transaction = vi.fn(async (callback: any) => callback(empty));
     getTenantPrismaMock.mockReturnValue(empty);
-    await expect(drainNotificationOutbox('company-1', { batchSize: 1, maxBatches: 1 })).resolves.toEqual({ claimed: 0, sent: 0, retried: 0, dead: 0 });
+    await expect(drainNotificationOutbox('company-1', { batchSize: 1, maxBatches: 1 })).resolves.toEqual({
+      claimed: 0, sent: 0, retried: 0, dead: 0, quarantined: 0,
+    });
     await expect(replayNotificationOutbox(empty, 'company-1', 'outbox-1')).resolves.toBe(true);
+    expect(empty.notificationOutbox.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        eventType: { notIn: expect.arrayContaining([
+          'TENANT_ACCESS_INVITATION',
+          'SECURITY_PASSWORD_RESET',
+          'SECURITY_NEW_DEVICE_LOGIN',
+          'SECURITY_DEVICE_DELETION_CONFIRMATION',
+        ]) },
+      }),
+    }));
     empty.notificationOutbox.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(replayNotificationOutbox(empty, 'company-1', 'outbox-1')).resolves.toBe(false);
   });
 
   it('dispatches account-security invitations without procurement preferences or snapshots', async () => {
+    const companyId = '11111111-1111-4111-8111-111111111111';
+    const outboxId = '22222222-2222-4222-8222-222222222222';
+    const secret = 'notification-outbox-correlation-secret-at-least-32-bytes';
+    process.env.EMAIL_DELIVERY_CORRELATION_SECRET = secret;
+    const correlationToken = buildEmailDeliveryCorrelation(companyId, outboxId, secret);
     const preference = { findFirst: vi.fn() };
     const tenant = db({
       notificationPreference: preference,
       user: { findFirst: vi.fn().mockResolvedValue({
-        id: 'user-1', companyId: 'company-1', email: 'current@example.test', name: 'Current Name',
+        id: 'user-1', companyId, email: 'current@example.test', name: 'Current Name',
         status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
         emailVerificationToken: 'current-signed-token',
         emailVerificationExpires: new Date(Date.now() + 60_000),
@@ -256,6 +448,8 @@ describe('notification outbox processor', () => {
       }) },
     });
     const result = await processNotificationOutboxRow(tenant, row({
+      id: outboxId,
+      companyId,
       facilityId: null,
       eventType: 'TENANT_ACCESS_INVITATION',
       channel: NotificationOutboxChannel.EMAIL,
@@ -268,21 +462,27 @@ describe('notification outbox processor', () => {
     expect(result).toBe('sent');
     expect(preference.findFirst).not.toHaveBeenCalled();
     expect(sendMailMock).toHaveBeenCalledTimes(1);
-    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'current@example.test' }), { maxAttempts: 1 });
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'current@example.test',
+      transportMessageId: `<${correlationToken}@example.test>`,
+    }), { maxAttempts: 1, transportProfile: 'sendgrid_invitation' });
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0]).toMatchObject({
-      where: { id: 'outbox-1', companyId: 'company-1', status: 'PROCESSING', lockToken: 'lock-1' },
+      where: { id: outboxId, companyId, status: 'PROCESSING', lockToken: 'lock-1' },
       data: { status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED' },
     });
   });
 
   it('does not report invitation acceptance after losing the finalization lease', async () => {
+    const companyId = '11111111-1111-4111-8111-111111111111';
+    const outboxId = '22222222-2222-4222-8222-222222222222';
+    process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'notification-outbox-correlation-secret-at-least-32-bytes';
     const updateMany = vi.fn()
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
     const tenant = db({
       notificationOutbox: { updateMany },
       user: { findFirst: vi.fn().mockResolvedValue({
-        id: 'user-1', companyId: 'company-1', email: 'current@example.test', name: 'Current Name',
+        id: 'user-1', companyId, email: 'current@example.test', name: 'Current Name',
         status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
         emailVerificationToken: 'current-signed-token',
         emailVerificationExpires: new Date(Date.now() + 60_000),
@@ -290,6 +490,8 @@ describe('notification outbox processor', () => {
       }) },
     });
     await expect(processNotificationOutboxRow(tenant, row({
+      id: outboxId,
+      companyId,
       facilityId: null,
       eventType: 'TENANT_ACCESS_INVITATION', channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/verify-email', invitationId: 'invitation-1',
@@ -327,6 +529,9 @@ describe('notification outbox processor', () => {
     )).resolves.toBe(3);
     expect(expiryUpdate.mock.calls.every((call: any[]) => call[0].where.status !== NotificationOutboxStatus.PROCESSING)).toBe(true);
     expect(expiryFind).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        deliveryStatus: { notIn: ['CONFIRMED', 'EXPIRED', 'COMPLAINED'] },
+      }),
       orderBy: [{ invitationExpiresAt: 'asc' }, { id: 'asc' }],
       take: 100,
     }));
@@ -353,8 +558,8 @@ describe('notification outbox processor', () => {
     expect(findMany.mock.calls[0][0].take).toBe(100);
     expect(updateMany.mock.calls[0][0].where).toMatchObject({
       companyId: 'company-1',
-      status: NotificationOutboxStatus.PENDING,
-      deliveryStatus: { notIn: ['CONFIRMED', 'EXPIRED'] },
+      status: { in: [NotificationOutboxStatus.PENDING, NotificationOutboxStatus.QUARANTINED] },
+      deliveryStatus: { notIn: ['CONFIRMED', 'EXPIRED', 'COMPLAINED'] },
     });
   });
 });

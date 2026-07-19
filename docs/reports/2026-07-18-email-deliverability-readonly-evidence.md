@@ -277,6 +277,20 @@ valid/stale/replay/malformed fixture gates pass. Register the approved sending
 domain in Google Postmaster Tools and define an owner and alert threshold for
 spam/complaint rate. Do not claim compliance from an empty dashboard.
 
+The canonical adapter must relay the Neryth-issued opaque `deliveryId` from the
+submitted Message-ID. It must not send a plain tenant identifier. The
+server-only `EMAIL_DELIVERY_CORRELATION_SECRET` must remain distinct from the
+adapter-facing webhook HMAC key so the adapter cannot mint tenant scope.
+Rotate this key with a bounded overlap: mint only with the current key and
+temporarily verify with `EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS` for the
+provider's documented maximum delayed-event window. Removing the previous key
+too early can discard late complaints from already-sent Message-ID tokens.
+
+The forward complaint-suppression migration backfills the durable user marker
+from any existing tenant/company-matched `COMPLAINED` invitation history and
+cancels only PENDING/PROCESSING siblings as `DROPPED`; historical SENT rows keep
+their actual delivery state.
+
 ### P2 - Harden DMARC after clean evidence
 
 Keep aggregate reporting active, verify every legitimate sender, then stage

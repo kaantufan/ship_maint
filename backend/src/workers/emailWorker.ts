@@ -1,5 +1,5 @@
 import { Job, UnrecoverableError, Worker } from 'bullmq';
-import { queueConnection, type EmailJobData, QUEUE_NAMES } from '../queues';
+import { queueConnection, type EmailJobData, RETIRED_QUEUE_NAMES } from '../queues';
 import {
     EmailSubmissionError,
     sendMail,
@@ -188,7 +188,6 @@ async function processEmailJob(job: Job<EmailJobData>): Promise<EmailWorkerResul
             state: submission.state,
             acceptedRecipientCount: submission.acceptedRecipientCount,
             rejectedRecipientCount: submission.rejectedRecipientCount,
-            messageId: submission.messageId,
         });
         return {
             ...submission,
@@ -231,7 +230,7 @@ async function processEmailJob(job: Job<EmailJobData>): Promise<EmailWorkerResul
 
 export function createEmailWorker(): Worker<EmailJobData> {
     const worker = new Worker<EmailJobData>(
-        QUEUE_NAMES.EMAIL_NOTIFICATION,
+        RETIRED_QUEUE_NAMES.EMAIL_NOTIFICATION,
         processEmailJob,
         {
             connection: queueConnection,

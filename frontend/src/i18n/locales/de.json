@@ -770,7 +770,7 @@
     "operationalLink": "Operative Verantwortlichkeiten verwalten",
     "roleUpdated": "Zugriffsrolle aktualisiert",
     "stateUpdated": "Kontostatus aktualisiert",
-    "passwordReset": "Passwortzurücksetzung angefordert",
+    "passwordReset": "E-Mail zum Zurücksetzen des Passworts wurde eingereiht",
     "confirmationSent": "Bestätigungsanfrage eingereiht; Zustellung nicht bestätigt",
     "created": "Mandantenbenutzer erstellt",
     "staleVersion": "Dieses Konto wurde geändert. Die neuesten Daten wurden geladen.",
@@ -816,6 +816,20 @@
       "truthGuidance": "Der Einladungsstatus zeigt, was Neryth und der Mailanbieter bestätigt haben. Annahme oder gemeldete Zustellung beweisen weder den Posteingang noch das Lesen.",
       "noStatus": "Kein Einladungszustellstatus verfügbar. Dies kann ein Altkonto sein; es wird kein Ergebnis abgeleitet.",
       "queueInvitation": "Einladung einreihen",
+      "statusSubmitting": "Sendevorgang läuft", "statusSubmissionUnknown": "Sendeergebnis unbekannt", "statusCancelled": "Versuch durch Administrator abgebrochen",
+      "explanationSubmitting": "Die SMTP-Übermittlung läuft. Warten Sie auf eine Statusänderung und senden Sie keine weitere Einladung.", "explanationSubmissionUnknown": "Das Sendeergebnis ist unbekannt. Der Empfänger könnte die Einladung bereits erhalten haben. Nicht erneut senden, bis ein Administrator Anbieter- oder Postfachnachweise geprüft hat.", "explanationCancelled": "Ein Administrator hat diesen unklaren Versuch geschlossen, ohne abzuleiten, ob die Einladung zugestellt wurde oder fehlgeschlagen ist.",
+      "quarantinedAt": "Unter Quarantäne gestellt am",
+      "operatorDecision": "Entscheidung des Administrators",
+      "unknownRecovery": "Nicht erneut senden, bis ein Administrator Anbieter- oder Postfachnachweise geprüft hat. Der Empfänger könnte diese Einladung bereits erhalten haben.",
+      "decision": { "cancelled": "Abgebrochen", "retryApproved": "Ein erneuter Versuch genehmigt" },
+      "reconciliation": {
+        "retryAction": "Einen erneuten Versuch genehmigen", "cancelAction": "Diesen Versuch abbrechen", "retryTitle": "Einen erneuten Einladungsversuch genehmigen", "cancelTitle": "Unklaren Einladungsversuch abbrechen",
+        "retryRisk": "Der Empfänger könnte die Einladung bereits erhalten haben. Ein erneuter Versuch kann eine doppelte Nachricht senden; prüfen Sie zuerst Anbieter- oder Postfachnachweise.", "cancelRisk": "Brechen Sie nur ab, wenn Sie diesen unklaren Versuch schließen möchten, ohne ihn als fehlgeschlagen oder zugestellt zu bewerten.",
+        "reasonLabel": "Nachweisgrundlage", "reasonPlaceholder": "Nachweisgrundlage auswählen", "reasonRequired": "Wählen Sie vor dem Fortfahren eine Nachweisgrundlage aus.", "keepCurrent": "Aktuellen Zustand beibehalten",
+        "retrySuccess": "Ein erneuter Einladungsversuch wurde genehmigt. Der aktuelle Zustellstatus wurde geladen.", "cancelSuccess": "Der unklare Einladungsversuch wurde abgebrochen. Es wurde kein Zustellergebnis abgeleitet.",
+        "stateChanged": "Der Einladungsstatus hat sich vor der Anwendung dieser Entscheidung geändert. Der aktuelle Status wurde geladen; prüfen Sie ihn vor einer weiteren Aktion.", "outcomeUnknown": "Neryth konnte nicht bestätigen, ob die Entscheidung angewendet wurde. Der aktuelle Status wurde geladen; prüfen Sie ihn vor einer weiteren Aktion.", "rejected": "Die Abgleichentscheidung wurde nicht angenommen. Prüfen Sie den aktualisierten Einladungsstatus, bevor Sie es erneut versuchen.",
+        "reasonCodes": { "providerConfirmedNotAccepted": "Anbieternachweise bestätigen, dass die Nachricht nicht angenommen wurde", "evidenceUnavailable": "Verlässliche Zustellnachweise sind nicht verfügbar", "securityResponse": "Als Sicherheitsmaßnahme abgebrochen", "recipientRequest": "Auf Wunsch des Empfängers abgebrochen" }
+      },
       "status": { "queued": "Eingereiht", "smtpAccepted": "Vom sendenden Mailserver akzeptiert", "providerDelivered": "Anbieter meldet Zustellung", "deferred": "Zustellung verzögert", "bounced": "Zurückgewiesen", "dropped": "Verworfen", "complained": "Empfänger meldete Spam", "confirmed": "Bestätigt", "expired": "Abgelaufen", "deadLetter": "Zustellung erfordert Prüfung", "unavailable": "Status nicht verfügbar" },
       "explanation": {
         "queued": "Die Einladung ist zur Verarbeitung eingereiht.",
@@ -894,7 +908,7 @@
     "roleTECHNICIAN": "Techniker",
     "roleVIEWER": "Betrachter",
     "roleREQUESTER": "Anforderer",
-    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir.",
+    "hint": "Verwalten Sie hier die Systembenutzer. Weisen Sie jeder Person einen Rang zu, um ihre Berechtigungsstufe festzulegen, und begrenzen Sie ihren Zugriffsbereich durch {{facility}}-Zuweisungen. Nur {{role}} kann auf diese Seite zugreifen.",
     "credentials": {
       "title": "Personal erstellt",
       "added": "<strong>{{name}}</strong> wurde erfolgreich hinzugefügt.",

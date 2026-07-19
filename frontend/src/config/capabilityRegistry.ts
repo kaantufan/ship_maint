@@ -81,7 +81,7 @@ export const NAVIGATION_ITEMS: readonly NavigationItemDef[] = [
     { id: 'dashboard', href: '/', capability: CAPABILITY_KEYS.WORK_ORDERS_READ, facilityContext: 'optional', mobilePlacement: 'primary' },
     { id: 'work-orders', href: '/work-orders', capability: CAPABILITY_KEYS.WORK_ORDERS_READ, facilityContext: 'required', mobilePlacement: 'primary' },
     { id: 'maintenance', href: '/maintenance', capability: CAPABILITY_KEYS.MAINTENANCE_READ, facilityContext: 'required', mobilePlacement: 'primary' },
-    { id: 'fleet', href: '/fleet', capability: CAPABILITY_KEYS.FACILITIES_READ, facilityContext: 'required', mobilePlacement: 'more' },
+    { id: 'fleet', href: '/assets', capability: CAPABILITY_KEYS.FACILITIES_READ, facilityContext: 'required', mobilePlacement: 'more' },
     { id: 'facilities', href: '/facilities', capability: CAPABILITY_KEYS.FACILITIES_READ, facilityContext: 'optional', mobilePlacement: 'primary' },
     { id: 'inventory', href: '/inventory', capability: CAPABILITY_KEYS.INVENTORY_READ, facilityContext: 'required', mobilePlacement: 'more' },
     { id: 'suppliers', href: '/suppliers', capability: CAPABILITY_KEYS.SUPPLIERS_READ, facilityContext: 'optional', mobilePlacement: 'more' },

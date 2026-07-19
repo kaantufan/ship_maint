@@ -770,7 +770,7 @@
     "operationalLink": "管理运营职责",
     "roleUpdated": "访问角色已更新",
     "stateUpdated": "账户状态已更新",
-    "passwordReset": "已请求重置密码",
+    "passwordReset": "密码重置邮件已加入队列",
     "confirmationSent": "确认请求已进入队列；投递尚未确认",
     "created": "租户用户已创建",
     "staleVersion": "此账户已发生变化。已加载最新数据。",
@@ -789,6 +789,10 @@
       "complaintRecovery": "请通过其他渠道联系收件人。如仍希望收到邀请，请其标记为非垃圾邮件、允许发件人，并在再次尝试前明确同意。", "addressRecovery": "请检查地址，必要时请收件人或其邮件管理员协助。", "deferRecovery": "请等待下一次投递尝试，再请求管理员重新发送。",
       "spamGuidance": "如果未收到邮件，请让收件人检查垃圾邮件文件夹并将发件人加入允许列表。", "noGuarantee": "重新发送不能保证邮件进入收件箱。",
       "cooldownErrorWithDate": "邀请暂时无法进入队列。请在 {{date}} 后重试。", "cooldownError": "邀请暂时无法进入队列。请刷新状态并稍后重试。", "alreadyQueued": "邀请已在队列中。重试前请查看刷新的状态。", "alreadyQueuedWithDate": "邀请已在队列中。请查看刷新的状态，并在 {{date}} 后重试。", "queueFailed": "邀请无法进入队列。请刷新状态并重试。", "queueOutcomeUnknown": "Neryth 无法确认邀请是否已进入队列。重试前请查看刷新的状态。", "requestRejected": "邀请请求未被接受。重试前请查看刷新的状态。", "targetIneligible": "此账户不符合邀请条件。请查看刷新的账户状态。", "complaintConsentRequired": "请勿立即重发。先通过其他渠道联系收件人并获得同意。", "truthGuidance": "状态仅显示 Neryth 和服务商确认的阶段。接受或投递报告不能证明邮件进入收件箱或已被阅读。", "noStatus": "暂无投递状态。这可能是旧账户；不会推断任何结果。", "queueInvitation": "将邀请加入队列",
+      "statusSubmitting": "正在发送", "statusSubmissionUnknown": "发送结果未知", "statusCancelled": "管理员已取消此次尝试",
+      "explanationSubmitting": "SMTP 提交正在进行。请等待状态变化；不要发送其他邀请。", "explanationSubmissionUnknown": "发送结果未知。收件人可能已经收到邀请。在管理员核实服务商或邮箱证据前，请勿重发。", "explanationCancelled": "管理员在不推断邀请已投递或失败的情况下关闭了这次结果不明的尝试。",
+      "quarantinedAt": "隔离时间", "operatorDecision": "管理员决定", "unknownRecovery": "在管理员核实服务商或邮箱证据前，请勿重发。收件人可能已经收到此邀请。", "decision": { "cancelled": "已取消", "retryApproved": "已批准重试一次" },
+      "reconciliation": { "retryAction": "批准重试一次", "cancelAction": "取消此次尝试", "retryTitle": "批准一次邀请重试", "cancelTitle": "取消结果不明的邀请尝试", "retryRisk": "收件人可能已经收到邀请。批准重试可能会发送重复邮件；请先核实服务商或邮箱证据。", "cancelRisk": "仅当您希望在不声称失败或已投递的情况下关闭此次结果不明的尝试时，才执行取消。", "reasonLabel": "证据依据", "reasonPlaceholder": "选择证据依据", "reasonRequired": "请先选择证据依据再继续。", "keepCurrent": "保持当前状态", "retrySuccess": "已批准一次邀请重试。已加载最新投递状态。", "cancelSuccess": "已取消结果不明的邀请尝试。未推断任何投递结果。", "stateChanged": "应用此决定前，邀请状态已发生变化。已加载最新状态；再次操作前请先查看。", "outcomeUnknown": "Neryth 无法确认该决定是否已应用。已加载最新状态；再次操作前请先核实。", "rejected": "协调决定未被接受。再次尝试前，请查看刷新的邀请状态。", "reasonCodes": { "providerConfirmedNotAccepted": "服务商证据确认邮件未被接受", "evidenceUnavailable": "没有可靠的投递证据", "securityResponse": "作为安全响应而取消", "recipientRequest": "应收件人要求取消" } },
       "status": { "queued": "已排队", "smtpAccepted": "发件邮件服务器已接受", "providerDelivered": "服务商报告已投递", "deferred": "投递已延迟", "bounced": "已退信", "dropped": "已停止投递", "complained": "收件人报告为垃圾邮件", "confirmed": "已确认", "expired": "已过期", "deadLetter": "投递需要处理", "unavailable": "状态不可用" },
       "explanation": { "queued": "邀请正在等待处理。", "smtpAccepted": "发件邮件服务器已接受该邮件，但无法确认其位于收件箱还是垃圾邮件文件夹。", "providerDelivered": "服务商报告已投递到收件人的邮件系统，但这不能证明邮件进入收件箱或已被阅读。", "deferred": "服务商暂时延迟了投递，之后可能重试。", "bounced": "服务商无法将邀请投递到此地址。", "dropped": "服务商在邮件进入收件箱前停止了投递尝试。", "complained": "服务商报告了垃圾邮件投诉。未经收件人同意重发可能损害邮件可投递性。", "confirmed": "用户已确认其电子邮件地址。", "expired": "确认链接在使用前已过期。", "deadLetter": "多次尝试后投递处理已停止。重试前请检查地址并联系管理员。", "deferredNeryth": "投递尝试暂时延迟。Neryth 将自动重试。", "deferredNerythProcessing": "Neryth 正在重试暂时延迟的投递。", "unavailable": "没有可安全显示的邀请投递状态。" }
     },
@@ -853,7 +857,7 @@
     "roleTECHNICIAN": "技术员",
     "roleVIEWER": "查看者",
     "roleREQUESTER": "申请人",
-    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir.",
+    "hint": "在此管理系统用户。为每位人员分配职级以设置权限级别，并通过分配{{facility}}限制其访问范围。只有{{role}}可以访问此页面。",
     "credentials": {
       "title": "人员已创建",
       "added": "<strong>{{name}}</strong> 已成功添加。",

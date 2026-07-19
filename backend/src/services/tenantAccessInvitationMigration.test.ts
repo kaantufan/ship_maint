@@ -4,11 +4,13 @@ import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   confirmInvitationInTransaction,
+  processInvitationOutboxRow,
   queueInvitationIntent,
 } from './tenantAccessInvitationDelivery';
 
 const root = path.resolve(__dirname, '../..');
 const migrationDir = path.join(root, 'prisma/migrations/20260717120000_tenant_access_invitation_delivery');
+const complaintMigration = path.join(root, 'prisma/migrations/20260718132000_email_complaint_suppression/migration.sql');
 const migrationRoot = path.join(root, 'prisma/migrations');
 const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const SAFE_PRODUCER_ERROR_NAMES = new Set(['HttpError', 'ConflictError']);
@@ -146,10 +148,9 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
     if (!client) return;
     await client.$executeRawUnsafe('DELETE FROM "notification_outbox" WHERE "companyId" IN ($1,$2)', companyId, otherCompanyId);
     await client.$executeRawUnsafe(
-      'DELETE FROM "users" WHERE "id" IN ($1,$2,$3)',
-      userId,
-      foreignUserId,
-      confirmationUserId,
+      'DELETE FROM "users" WHERE "companyId" IN ($1,$2)',
+      companyId,
+      otherCompanyId,
     );
     await client.$executeRawUnsafe('DELETE FROM "companies" WHERE "id" IN ($1,$2)', companyId, otherCompanyId);
     await client.$disconnect();
@@ -219,6 +220,37 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
     expect(active).toBe(1);
   });
 
+  it('serializes a complaint write behind the recipient submission row lock', async () => {
+    let releaseSubmission!: () => void;
+    let notifyLocked!: () => void;
+    const holdSubmission = new Promise<void>((resolve) => { releaseSubmission = resolve; });
+    const locked = new Promise<void>((resolve) => { notifyLocked = resolve; });
+    const submission = client.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe(
+        'SELECT "id" FROM "users" WHERE "id" = $1 AND "companyId" = $2 FOR UPDATE',
+        userId,
+        companyId,
+      );
+      notifyLocked();
+      await holdSubmission;
+    });
+    await locked;
+
+    let complaintCommitted = false;
+    const complaint = client.$transaction(async (tx: any) => {
+      await tx.user.updateMany({
+        where: { id: userId, companyId },
+        data: { emailDeliveryComplaintAt: new Date() },
+      });
+      complaintCommitted = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(complaintCommitted).toBe(false);
+    releaseSubmission();
+    await Promise.all([submission, complaint]);
+    expect((await client.user.findFirst({ where: { id: userId } }))?.emailDeliveryComplaintAt).toBeInstanceOf(Date);
+  });
+
   it('rolls back lifecycle state when the outbox transaction fails', async () => {
     const before = await client.$queryRawUnsafe(
       'SELECT "emailVerificationInvitationId" AS value FROM "users" WHERE "id" = $1', userId,
@@ -284,4 +316,197 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
   it('retains the cross-tenant recipient trigger', async () => {
     await expect(insertIntent(`task4-cross-tenant-${suffix}`, foreignUserId)).rejects.toThrow();
   });
+
+  it('backfills pre-marker complaints and cancels only unsent siblings in a disposable schema', async () => {
+    const schema = `task4_complaint_${crypto.randomUUID().replace(/-/g, '')}`;
+    const migrationSql = fs.readFileSync(complaintMigration, 'utf8');
+    try {
+      await client.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await client.$executeRawUnsafe(`
+        CREATE TABLE "${schema}"."users" (
+          "id" TEXT PRIMARY KEY,
+          "companyId" TEXT NOT NULL
+        )
+      `);
+      await client.$executeRawUnsafe(`
+        CREATE TABLE "${schema}"."notification_outbox" (
+          "id" TEXT PRIMARY KEY,
+          "companyId" TEXT NOT NULL,
+          "recipientId" TEXT,
+          "eventType" TEXT NOT NULL,
+          "channel" TEXT NOT NULL,
+          "status" TEXT NOT NULL,
+          "deliveryStatus" TEXT NOT NULL,
+          "deliveryStatusAt" TIMESTAMP(3),
+          "processedAt" TIMESTAMP(3),
+          "lockExpiresAt" TIMESTAMP(3),
+          "lockToken" TEXT,
+          "lastError" TEXT,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await client.$executeRawUnsafe(`
+        CREATE TABLE "${schema}"."email_delivery_events" (
+          "companyId" TEXT NOT NULL,
+          "outboxId" TEXT NOT NULL,
+          "normalizedStatus" TEXT NOT NULL,
+          "occurredAt" TIMESTAMP(3) NOT NULL,
+          "disposition" TEXT NOT NULL
+        )
+      `);
+      await client.$executeRawUnsafe(
+        `INSERT INTO "${schema}"."users" ("id", "companyId") VALUES ('recipient', 'company')`,
+      );
+      await client.$executeRawUnsafe(`
+        INSERT INTO "${schema}"."notification_outbox" (
+          "id", "companyId", "recipientId", "eventType", "channel", "status",
+          "deliveryStatus", "deliveryStatusAt", "lockExpiresAt", "lockToken"
+        ) VALUES
+          ('complained', 'company', 'recipient', 'TENANT_ACCESS_INVITATION', 'EMAIL', 'SENT', 'COMPLAINED', TIMESTAMP '2026-07-18 09:00:00', NULL, NULL),
+          ('pending', 'company', 'recipient', 'TENANT_ACCESS_INVITATION', 'EMAIL', 'PENDING', 'QUEUED', TIMESTAMP '2026-07-18 09:01:00', TIMESTAMP '2026-07-18 10:00:00', 'pending-lock'),
+          ('processing', 'company', 'recipient', 'TENANT_ACCESS_INVITATION', 'EMAIL', 'PROCESSING', 'DEFERRED', TIMESTAMP '2026-07-18 09:02:00', TIMESTAMP '2026-07-18 10:00:00', 'processing-lock'),
+          ('sent', 'company', 'recipient', 'TENANT_ACCESS_INVITATION', 'EMAIL', 'SENT', 'SMTP_ACCEPTED', TIMESTAMP '2026-07-18 09:03:00', NULL, NULL),
+          ('overwritten-expired', 'company', 'recipient', 'TENANT_ACCESS_INVITATION', 'EMAIL', 'SENT', 'EXPIRED', TIMESTAMP '2026-07-18 10:00:00', NULL, NULL)
+      `);
+      await client.$executeRawUnsafe(`
+        INSERT INTO "${schema}"."email_delivery_events" (
+          "companyId", "outboxId", "normalizedStatus", "occurredAt", "disposition"
+        ) VALUES ('company', 'overwritten-expired', 'COMPLAINED', TIMESTAMP '2026-07-18 09:30:00', 'APPLIED')
+      `);
+
+      await client.$transaction(async (tx: any) => {
+        await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schema}"`);
+        for (const statement of migrationSql.split(/;\s*(?:\n|$)/).map((value) => value.trim()).filter(Boolean)) {
+          await tx.$executeRawUnsafe(statement);
+        }
+      });
+
+      const marker = await client.$queryRawUnsafe(
+        `SELECT "emailDeliveryComplaintAt" FROM "${schema}"."users" WHERE "id" = 'recipient'`,
+      );
+      expect(marker[0]?.emailDeliveryComplaintAt?.toISOString()).toBe('2026-07-18T09:30:00.000Z');
+      const rows = await client.$queryRawUnsafe(
+        `SELECT "id", "status", "deliveryStatus", "deliveryStatusAt", "processedAt", "lockToken", "lastError"
+           FROM "${schema}"."notification_outbox" ORDER BY "id"`,
+      );
+      expect(rows).toEqual([
+        expect.objectContaining({ id: 'complained', status: 'SENT', deliveryStatus: 'COMPLAINED' }),
+        expect.objectContaining({ id: 'overwritten-expired', status: 'SENT', deliveryStatus: 'EXPIRED' }),
+        expect.objectContaining({ id: 'pending', status: 'DEAD_LETTER', deliveryStatus: 'DROPPED', lockToken: null, lastError: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' }),
+        expect.objectContaining({ id: 'processing', status: 'DEAD_LETTER', deliveryStatus: 'DROPPED', lockToken: null, lastError: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' }),
+        expect.objectContaining({ id: 'sent', status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED' }),
+      ]);
+      const cancelled = rows.filter((row: any) => row.id === 'pending' || row.id === 'processing');
+      for (const row of cancelled) {
+        expect(row.deliveryStatusAt.getTime()).toBeGreaterThan(new Date('2026-07-18T09:30:00.000Z').getTime());
+        expect(row.processedAt.getTime()).toBe(row.deliveryStatusAt.getTime());
+      }
+    } finally {
+      await client.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
+  });
+
+  it('bounds real recipient-row contention before SMTP submission', async () => {
+    const contentionUserId = `task4-contention-user-${suffix}`;
+    const contentionOutboxId = `task4-contention-outbox-${suffix}`;
+    const expiresAt = new Date(Date.now() + 10 * 60_000);
+    await client.$executeRawUnsafe(
+      `INSERT INTO "users" (
+        "id","email","passwordHash","name","companyId","status","updatedAt",
+        "emailVerificationToken","emailVerificationExpires","emailVerificationInvitationId"
+      ) VALUES ($1,$2,'','Contention User',$3,'PENDING',CURRENT_TIMESTAMP,'contention-token',$4,$5)`,
+      contentionUserId,
+      `task4-contention-${suffix}@example.test`,
+      companyId,
+      expiresAt,
+      contentionOutboxId,
+    );
+    await client.$executeRawUnsafe(
+      `INSERT INTO "notification_outbox" (
+        "id","companyId","domainEventId","eventType","recipientId","recipientNameSnapshot",
+        "channel","actionUrl","title","message","status","attemptCount","availableAt","updatedAt",
+        "lockExpiresAt","lockToken","deliveryStatus","deliveryStatusAt","invitationId","invitationExpiresAt"
+      ) VALUES ($1,$2,$1,'TENANT_ACCESS_INVITATION',$3,'template:tenant-access-invitation',
+        'EMAIL','/verify-email','TENANT_ACCESS_INVITATION','TENANT_ACCESS_INVITATION','PROCESSING',1,
+        CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + INTERVAL '2 minutes','contention-lock',
+        'QUEUED',CURRENT_TIMESTAMP,$1,$4)`,
+      contentionOutboxId,
+      companyId,
+      contentionUserId,
+      expiresAt,
+    );
+
+    const adapt = (db: any) => ({
+      $executeRaw: db.$executeRaw?.bind(db),
+      $executeRawUnsafe: db.$executeRawUnsafe?.bind(db),
+      $queryRaw: db.$queryRaw?.bind(db),
+      user: {
+        findFirst: ({ where, ...args }: any) => {
+          const { _includeDeleted: _ignored, ...safeWhere } = where;
+          return db.user.findFirst({ ...args, where: safeWhere });
+        },
+      },
+      notificationOutbox: {
+        updateMany: db.notificationOutbox.updateMany.bind(db.notificationOutbox),
+      },
+    });
+    const serviceDb = {
+      ...adapt(client),
+      $transaction: (run: any, options: any) => client.$transaction(
+        (tx: any) => run(adapt(tx)),
+        options,
+      ),
+    };
+
+    let notifyLocked!: () => void;
+    let releaseHolder!: () => void;
+    const locked = new Promise<void>((resolve) => { notifyLocked = resolve; });
+    const release = new Promise<void>((resolve) => { releaseHolder = resolve; });
+    const holder = client.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe(
+        'SELECT "id" FROM "users" WHERE "id" = $1 AND "companyId" = $2 FOR UPDATE',
+        contentionUserId,
+        companyId,
+      );
+      notifyLocked();
+      await release;
+    }, { timeout: 15_000 });
+    await locked;
+
+    const startedAt = Date.now();
+    const outcome = await processInvitationOutboxRow(serviceDb, {
+      id: contentionOutboxId,
+      companyId,
+      domainEventId: contentionOutboxId,
+      eventType: 'TENANT_ACCESS_INVITATION',
+      recipientId: contentionUserId,
+      channel: 'EMAIL',
+      status: 'PROCESSING',
+      attemptCount: 1,
+      lockToken: 'contention-lock',
+      invitationId: contentionOutboxId,
+      invitationExpiresAt: expiresAt,
+      deliveryStatus: 'QUEUED',
+    }, new Date());
+    const elapsedMs = Date.now() - startedAt;
+    releaseHolder();
+    await holder;
+
+    // The recipient lock timed out before SMTP, so the durable SUBMITTING
+    // marker can be safely disarmed and retried with backoff.
+    expect(outcome).toBe('retry');
+    expect(elapsedMs).toBeGreaterThanOrEqual(4_500);
+    expect(elapsedMs).toBeLessThan(8_000);
+    expect((await client.notificationOutbox.findFirst({
+      where: { id: contentionOutboxId, companyId },
+    }))).toEqual(expect.objectContaining({
+      status: 'PENDING',
+      deliveryStatus: 'DEFERRED',
+      submissionDeadlineAt: null,
+      lastError: 'INVITATION_RECIPIENT_LOCK_UNAVAILABLE',
+    }));
+
+    await client.notificationOutbox.deleteMany({ where: { id: contentionOutboxId, companyId } });
+    await client.user.deleteMany({ where: { id: contentionUserId, companyId } });
+  }, 10_000);
 });

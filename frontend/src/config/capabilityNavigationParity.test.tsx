@@ -176,10 +176,12 @@ describe('capability navigation parity', () => {
         const commands = buildPaletteCommands(term, translate, sector, capabilities, 'facility-1');
 
         expect(item.capability).toBe(CAPABILITY_KEYS.FACILITIES_READ);
+        expect(item.href).toBe('/assets');
         expect(item.sectorScope).toBeUndefined();
         expect(sidebarIds).toContain('fleet');
-        expect(defs.more.some((candidate) => candidate.id === 'fleet')).toBe(true);
-        expect(commands.some((candidate) => candidate.path === '/fleet')).toBe(true);
+        expect(defs.more).toContainEqual({ id: 'fleet', href: '/assets' });
+        expect(commands.some((candidate) => candidate.path === '/assets')).toBe(true);
+        expect(commands.some((candidate) => candidate.path === '/fleet')).toBe(false);
     });
 
     it('keeps quick actions and global search record filters on the canonical capability contract', () => {

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { MemoryRouter } from 'react-router-dom';
 import FleetDashboard from './FleetDashboard';
 import { queryKeys } from '../services/queryKeys';
+import { useAuthStore, type User } from '../store/authStore';
 import { useFacilityStore, type FacilityInfo } from '../store/facilityStore';
 
 const api = vi.hoisted(() => ({
@@ -65,25 +66,51 @@ const facilityB: FacilityInfo = {
     isActive: true,
 };
 
+const companyAId = 'company-a';
+const companyBId = 'company-b';
+
+const authenticatedUser: User = {
+    id: 'user-a',
+    email: 'admin@company-a.example',
+    name: 'Admin A',
+    role: 'ADMIN',
+    companyId: companyAId,
+    companyName: 'Company A',
+};
+
 const alphaDetail = {
     id: facilityA.id,
+    companyId: companyAId,
     name: facilityA.name,
     systems: [{
         id: 'system-a',
+        companyId: companyAId,
         facilityId: facilityA.id,
         name: 'Alpha Line',
-        parts: [{ id: 'part-a', systemId: 'system-a', name: 'Alpha Machine' }],
+        parts: [{
+            id: 'part-a',
+            companyId: companyAId,
+            systemId: 'system-a',
+            name: 'Alpha Machine',
+        }],
     }],
 };
 
 const betaDetail = {
     id: facilityB.id,
+    companyId: companyAId,
     name: facilityB.name,
     systems: [{
         id: 'system-b',
+        companyId: companyAId,
         facilityId: facilityB.id,
         name: 'Beta Line',
-        parts: [{ id: 'part-b', systemId: 'system-b', name: 'Beta Machine' }],
+        parts: [{
+            id: 'part-b',
+            companyId: companyAId,
+            systemId: 'system-b',
+            name: 'Beta Machine',
+        }],
     }],
 };
 
@@ -130,6 +157,7 @@ function FacilityDetailCacheConsumer({ facilityId }: { facilityId: string }) {
 describe('FleetDashboard selected-facility asset hierarchy', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        useAuthStore.setState({ user: authenticatedUser, isAuthenticated: true });
         useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
         api.getAll.mockResolvedValue(contaminatedPortfolioFixture);
@@ -139,7 +167,7 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
         api.getComparison.mockResolvedValue(contaminatedPortfolioFixture);
     });
 
-    it('renders only selected A systems and parts despite a contaminated A+B global fixture', async () => {
+    it('fails closed instead of partially rendering a contaminated selected-facility payload', async () => {
         useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
         api.getById.mockResolvedValue({
             data: {
@@ -157,8 +185,9 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
 
         renderPage();
 
-        expect(await screen.findByText('Alpha Line')).toBeInTheDocument();
-        expect(screen.getByText('Alpha Machine')).toBeInTheDocument();
+        expect(await screen.findByText('The selected Plant data could not be verified.')).toBeInTheDocument();
+        expect(screen.queryByText('Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Alpha Machine')).not.toBeInTheDocument();
         expect(screen.queryByText('Beta Line')).not.toBeInTheDocument();
         expect(screen.queryByText('Beta Machine')).not.toBeInTheDocument();
         expect(screen.queryByText(facilityA.name)).not.toBeInTheDocument();
@@ -179,7 +208,7 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
             success: true,
             data: {
                 ...alphaDetail,
-                systems: [...alphaDetail.systems, ...betaDetail.systems],
+                systems: [...alphaDetail.systems],
             },
             requestId: 'request-a',
         };
@@ -219,11 +248,33 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
         expect(client.getQueryData(queryKeys.facilities.detail(facilityA.id))).toBe(mismatchedEnvelope);
     });
 
-    it('keeps legitimate systems and parts whose optional scope ids are omitted', async () => {
+    it('fails closed when the root facility belongs to another authenticated tenant', async () => {
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+        api.getById.mockResolvedValue({
+            data: {
+                ...alphaDetail,
+                companyId: companyBId,
+                systems: alphaDetail.systems.map((system) => ({
+                    ...system,
+                    companyId: companyBId,
+                    parts: system.parts.map((part) => ({ ...part, companyId: companyBId })),
+                })),
+            },
+        });
+
+        renderPage();
+
+        expect(await screen.findByText('The selected Plant data could not be verified.')).toBeInTheDocument();
+        expect(screen.queryByText('Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Alpha Machine')).not.toBeInTheDocument();
+    });
+
+    it('fails closed when required tenant and relation scope ids are omitted', async () => {
         useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
         api.getById.mockResolvedValue({
             data: {
                 id: facilityA.id,
+                companyId: companyAId,
                 systems: [{
                     id: 'system-without-facility-id',
                     name: 'Legacy Alpha Line',
@@ -237,10 +288,50 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
 
         renderPage();
 
-        expect(await screen.findByText('Legacy Alpha Line')).toBeInTheDocument();
-        expect(screen.getByText('Legacy Alpha Machine')).toBeInTheDocument();
+        expect(await screen.findByText('The selected Plant data could not be verified.')).toBeInTheDocument();
+        expect(screen.queryByText('Legacy Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Legacy Alpha Machine')).not.toBeInTheDocument();
         expect(screen.queryByText('Wrong Beta Machine')).not.toBeInTheDocument();
         expect(screen.queryByText('Beta Line')).not.toBeInTheDocument();
+    });
+
+    it('fails closed when a system belongs to another company', async () => {
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+        api.getById.mockResolvedValue({
+            data: {
+                ...alphaDetail,
+                systems: [{ ...alphaDetail.systems[0], companyId: companyBId }],
+            },
+        });
+
+        renderPage();
+
+        expect(await screen.findByText('The selected Plant data could not be verified.')).toBeInTheDocument();
+        expect(screen.queryByText('Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Alpha Machine')).not.toBeInTheDocument();
+    });
+
+    it('fails closed when a part belongs to another company or system', async () => {
+        useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
+        api.getById.mockResolvedValue({
+            data: {
+                ...alphaDetail,
+                systems: [{
+                    ...alphaDetail.systems[0],
+                    parts: [{
+                        ...alphaDetail.systems[0].parts[0],
+                        companyId: companyBId,
+                        systemId: betaDetail.systems[0].id,
+                    }],
+                }],
+            },
+        });
+
+        renderPage();
+
+        expect(await screen.findByText('The selected Plant data could not be verified.')).toBeInTheDocument();
+        expect(screen.queryByText('Alpha Line')).not.toBeInTheDocument();
+        expect(screen.queryByText('Alpha Machine')).not.toBeInTheDocument();
     });
 
     it('requires a selected facility without making local or portfolio requests', () => {

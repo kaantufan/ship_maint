@@ -81,18 +81,34 @@ disabled by default and accepts only Neryth's canonical signed event contract:
 - HMAC input: `neryth-email-event-v1\n` + timestamp + `\n` + exact raw body
 - HMAC algorithm: SHA-256 with a dedicated 32+ byte secret
 - accepted clock window: 300 seconds old to 60 seconds in the future
+- `deliveryId`: Neryth-issued 87-character opaque correlation token copied
+  from the submitted Message-ID; plain `companyId` is not accepted
+- correlation authenticity: a second server-only
+  `EMAIL_DELIVERY_CORRELATION_SECRET` signs the encoded tenant/outbox scope;
+  it must never be disclosed to or reused by the provider adapter
+- rotation overlap: new submissions use the current correlation key while
+  `EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS`, when set, verifies already-sent
+  Message-ID tokens. Keep the previous key only for the documented maximum
+  callback/complaint window, then remove it; it must be distinct from every
+  webhook, JWT, admin, and current correlation key
 
 Before enabling it, provide:
 
 - the chosen provider and its official event/signature documentation
 - an adapter mapping provider events to delivered, deferred, bounced, dropped,
   and complained without accepting tenant identity from the provider payload
+- proof that the adapter only relays the Neryth-issued opaque delivery token
+  and cannot mint one with its canonical-webhook signing key
 - proof that the adapter verifies the provider's native signature before it
   signs the canonical Neryth event
 - redacted signed fixtures for valid, stale, replayed, malformed, and invalid
   transition cases
 - an idempotency/replay test using the provider event ID
+- a current-to-previous correlation-key rotation rehearsal proving old delayed
+  callbacks remain verifiable and new tokens cannot be minted with the old key
 - a rollback procedure that sets `EMAIL_DELIVERY_WEBHOOK_ENABLED=false`
+- an audited re-consent policy and product workflow for clearing recipient
+  complaint suppression; manual SQL and unaudited marker clearing are forbidden
 
 Do not send a provider-native payload directly to the canonical endpoint unless
 its signature and schema exactly match this contract.

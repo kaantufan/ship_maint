@@ -11,6 +11,7 @@ const {
     changeTenantOperationalRank,
     resetTenantAccessPassword,
     resendTenantAccessConfirmation,
+    reconcileTenantAccessInvitation,
     listTenantAccess,
     getTenantAccessUser,
 } = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const {
     changeTenantOperationalRank: vi.fn(),
     resetTenantAccessPassword: vi.fn(),
     resendTenantAccessConfirmation: vi.fn(),
+    reconcileTenantAccessInvitation: vi.fn(),
     listTenantAccess: vi.fn(),
     getTenantAccessUser: vi.fn(),
 }));
@@ -39,6 +41,7 @@ vi.mock('../services/tenantAccessService', () => ({
     changeTenantOperationalRank,
     resetTenantAccessPassword,
     resendTenantAccessConfirmation,
+    reconcileTenantAccessInvitation,
     listTenantAccess,
     getTenantAccessUser,
     requireExactTenantAdmin: (_req: any, _res: any, next: any) => next(),
@@ -188,6 +191,7 @@ describe('tenant access route contract', () => {
         changeTenantOperationalRank.mockResolvedValue({ id: 'target-1', operationalRankId: 'rank-1' });
         resetTenantAccessPassword.mockResolvedValue({ id: 'target-1' });
         resendTenantAccessConfirmation.mockResolvedValue({ id: 'target-1' });
+        reconcileTenantAccessInvitation.mockResolvedValue({ id: 'target-1' });
 
         const listRes = response();
         await handler('get', '/')({ user: reqUser, body: {}, params: {} } as any, listRes);
@@ -232,6 +236,32 @@ describe('tenant access route contract', () => {
         const resetRes = response();
         await handler('post', '/:id/reset-password')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v4' } } as any, resetRes);
         expect(resetTenantAccessPassword).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'target-1', 'v4');
+
+        const reconciliationRes = response();
+        await handler('post', '/:id/invitation-reconciliation')({
+            user: reqUser,
+            params: { id: 'target-1' },
+            body: {
+                outboxId: 'outbox-1',
+                expectedVersion: 'v5',
+                expectedOutboxVersion: '2026-07-19T10:00:00.000Z',
+                decision: 'RETRY_APPROVED',
+                reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+            },
+        } as any, reconciliationRes);
+        expect(reconcileTenantAccessInvitation).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ role: UserRole.ADMIN, companyId: 'company-1' }),
+            'target-1',
+            {
+                outboxId: 'outbox-1',
+                expectedVersion: 'v5',
+                expectedOutboxVersion: '2026-07-19T10:00:00.000Z',
+                decision: 'RETRY_APPROVED',
+                reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+            },
+        );
+        expect(reconciliationRes.json).toHaveBeenCalledWith({ success: true, data: { id: 'target-1' } });
 
         const resendRes = response();
         await handler('post', '/:id/resend-confirmation')({ user: reqUser, params: { id: 'target-1' }, body: { expectedVersion: 'v5' } } as any, resendRes);

@@ -229,6 +229,7 @@ describe('email worker submission boundary', () => {
             ...mocks.logger.error.mock.calls,
         ]);
         expect(logs).not.toContain('recipient@example.test');
+        expect(logs).not.toContain('provider-id');
         expect(logs).not.toContain('secret-token');
         expect(logs).not.toContain('<p>verify</p>');
         expect(logs).not.toContain('Verify');

@@ -50,12 +50,12 @@ model AdminUser {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  auditLogs           AdminAuditLog[]
-  godAuditLogs        GodAuditLog[]             @relation("GodAuditLogs")
-  webauthnCredentials AdminWebAuthnCredential[]
-  recoveryCodes       AdminRecoveryCode[]
-  sessions            AdminSession[]
-  assignedSupportThreads SupportThread[] @relation("SupportThreadAssignment")
+  auditLogs              AdminAuditLog[]
+  godAuditLogs           GodAuditLog[]             @relation("GodAuditLogs")
+  webauthnCredentials    AdminWebAuthnCredential[]
+  recoveryCodes          AdminRecoveryCode[]
+  sessions               AdminSession[]
+  assignedSupportThreads SupportThread[]           @relation("SupportThreadAssignment")
 
   @@map("admin_users")
 }
@@ -356,54 +356,54 @@ model Company {
   updatedAt DateTime @updatedAt
 
   // Relations
-  users                User[]
-  facilities           Facility[]
-  facilityTypes        FacilityType[]
-  ranks                Rank[]
-  maintenanceTypes     MaintenanceType[]
-  inventoryItems       InventoryItem[]
-  inventoryCommands    InventoryCommand[]
-  suppliers            Supplier[]
-  documents            Document[]
-  workOrders           WorkOrder[]
-  workOrderMaterialLines WorkOrderMaterialLine[]
-  materialRequests     MaterialRequest[]
-  materialRequestItems MaterialRequestItem[]
-  tenantDomains        TenantDomain[]
-  systems              System[]
-  parts                Part[]
-  maintenanceRecords   MaintenanceRecord[]
-  notifications        Notification[]
-  activityLogs         ActivityLog[]
-  stockMovements       StockMovement[]
+  users                       User[]
+  facilities                  Facility[]
+  facilityTypes               FacilityType[]
+  ranks                       Rank[]
+  maintenanceTypes            MaintenanceType[]
+  inventoryItems              InventoryItem[]
+  inventoryCommands           InventoryCommand[]
+  suppliers                   Supplier[]
+  documents                   Document[]
+  workOrders                  WorkOrder[]
+  workOrderMaterialLines      WorkOrderMaterialLine[]
+  materialRequests            MaterialRequest[]
+  materialRequestItems        MaterialRequestItem[]
+  tenantDomains               TenantDomain[]
+  systems                     System[]
+  parts                       Part[]
+  maintenanceRecords          MaintenanceRecord[]
+  notifications               Notification[]
+  activityLogs                ActivityLog[]
+  stockMovements              StockMovement[]
   inventoryBalanceCheckpoints InventoryBalanceCheckpoint[]
-  photos               Photo[]
-  documentTemplates    DocumentTemplate[]
-  facilityAssignments  FacilityAssignment[]
-  partAssignments      PartAssignment[]
-  workOrderChecklists  WorkOrderChecklist[]
-  refreshTokens        RefreshToken[]
-  runningHoursLogs     RunningHoursLog[]
-  billOfMaterials      BillOfMaterial[]
-  certificates         Certificate[]
-  surveys              Survey[]
-  complianceFrameworks ComplianceFramework[]
-  complianceChecks     ComplianceCheck[]
-  apiKeys              ApiKey[]
-  webhookSubscriptions WebhookSubscription[]
-  deviceSessions       DeviceSession[]
-  feedback             Feedback[]
-  checklistTemplates   ChecklistTemplate[]
-  slaConfigs           SLAConfig[]
-  reports              Report[]
-  workOrderComments    WorkOrderComment[]
-  purchaseOrderItems   PurchaseOrderItem[]
-  procurementCommands  ProcurementCommand[]
-  procurementAudits    ProcurementAudit[]
-  notificationOutbox   NotificationOutbox[]
-  emailDeliveryEvents  EmailDeliveryEvent[]
-  purchaseReceipts     PurchaseReceipt[]
-  purchaseReceiptLines PurchaseReceiptLine[]
+  photos                      Photo[]
+  documentTemplates           DocumentTemplate[]
+  facilityAssignments         FacilityAssignment[]
+  partAssignments             PartAssignment[]
+  workOrderChecklists         WorkOrderChecklist[]
+  refreshTokens               RefreshToken[]
+  runningHoursLogs            RunningHoursLog[]
+  billOfMaterials             BillOfMaterial[]
+  certificates                Certificate[]
+  surveys                     Survey[]
+  complianceFrameworks        ComplianceFramework[]
+  complianceChecks            ComplianceCheck[]
+  apiKeys                     ApiKey[]
+  webhookSubscriptions        WebhookSubscription[]
+  deviceSessions              DeviceSession[]
+  feedback                    Feedback[]
+  checklistTemplates          ChecklistTemplate[]
+  slaConfigs                  SLAConfig[]
+  reports                     Report[]
+  workOrderComments           WorkOrderComment[]
+  purchaseOrderItems          PurchaseOrderItem[]
+  procurementCommands         ProcurementCommand[]
+  procurementAudits           ProcurementAudit[]
+  notificationOutbox          NotificationOutbox[]
+  emailDeliveryEvents         EmailDeliveryEvent[]
+  purchaseReceipts            PurchaseReceipt[]
+  purchaseReceiptLines        PurchaseReceiptLine[]
 
   // V7 Phase 2: Sensor & Prediction
   sensorReadings   SensorReading[]
@@ -467,10 +467,10 @@ model User {
   rank   Rank?   @relation(fields: [rankId], references: [id])
 
   // Self-referential relation for user invitations
-  invitedById String?
-  invitedBy   User?   @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
-  invitations User[]  @relation("InvitedBy")
-  supportThreadsCreated SupportThread[] @relation("SupportThreadCreatedBy")
+  invitedById           String?
+  invitedBy             User?            @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitations           User[]           @relation("InvitedBy")
+  supportThreadsCreated SupportThread[]  @relation("SupportThreadCreatedBy")
   supportMessagesSent   SupportMessage[] @relation("SupportMessageUserSender")
 
   // 2FA
@@ -478,11 +478,12 @@ model User {
   twoFactorEnabled Boolean @default(false)
 
   // Email verification
-  emailVerified            Boolean   @default(false)
-  emailVerificationToken   String?
-  emailVerificationExpires DateTime?
+  emailVerified                      Boolean   @default(false)
+  emailVerificationToken             String?
+  emailVerificationExpires           DateTime?
   emailVerificationInvitationId      String?
   emailVerificationResendAvailableAt DateTime?
+  emailDeliveryComplaintAt           DateTime?
 
   // Phone verification (WhatsApp — B-11)
   phone                    String?
@@ -500,38 +501,38 @@ model User {
   // Soft delete
   deletedAt DateTime?
 
-  facilityAssignments     FacilityAssignment[]
-  partAssignments         PartAssignment[]
-  maintenanceRecords      MaintenanceRecord[]
-  approvedRecords         MaintenanceRecord[]      @relation("ApprovedBy")
-  stockMovements          StockMovement[]
-  inventoryCommands       InventoryCommand[] @relation("InventoryCommandActor")
-  requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
-  approvedMaterialRequests  MaterialRequest[] @relation("MaterialRequestApprover")
-  convertedMaterialRequests MaterialRequest[] @relation("MaterialRequestConverter")
-  activityLogs            ActivityLog[]
-  notifications           Notification[]
-  uploadedDocuments       Document[]               @relation("UploadedDocuments")
-  assignedWorkOrders      WorkOrder[]              @relation("AssignedTo")
-  createdWorkOrders       WorkOrder[]              @relation("CreatedBy")
-  completedWorkOrders     WorkOrder[]              @relation("CompletedBy")
-  approvedWorkOrders      WorkOrder[]              @relation("WOApprovedBy")
-  completedChecklists     WorkOrderChecklist[]
-  refreshTokens           RefreshToken[]
-  runningHoursLogs        RunningHoursLog[]
-  deviceSessions          DeviceSession[]
-  feedback                Feedback[]
-  workOrderComments       WorkOrderComment[]
-  workOrderAudits         WorkOrderAudit[]
-  notificationPreferences NotificationPreference[]
-  timeEntries             TimeEntry[]
-  createdPurchaseOrders   PurchaseOrder[] @relation("PurchaseOrderCreatedBy")
-  submittedPurchaseOrders PurchaseOrder[] @relation("PurchaseOrderSubmittedBy")
-  approvedPurchaseOrders  PurchaseOrder[] @relation("PurchaseOrderApprovedBy")
-  procurementCommands     ProcurementCommand[] @relation("ProcurementCommandActor")
-  procurementAudits       ProcurementAudit[] @relation("ProcurementAuditActor")
-  purchaseReceipts        PurchaseReceipt[] @relation("PurchaseReceiptReceivedBy")
-  notificationOutbox      NotificationOutbox[] @relation("NotificationOutboxRecipient")
+  facilityAssignments       FacilityAssignment[]
+  partAssignments           PartAssignment[]
+  maintenanceRecords        MaintenanceRecord[]
+  approvedRecords           MaintenanceRecord[]      @relation("ApprovedBy")
+  stockMovements            StockMovement[]
+  inventoryCommands         InventoryCommand[]       @relation("InventoryCommandActor")
+  requestedMaterialRequests MaterialRequest[]        @relation("MaterialRequestRequester")
+  approvedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestApprover")
+  convertedMaterialRequests MaterialRequest[]        @relation("MaterialRequestConverter")
+  activityLogs              ActivityLog[]
+  notifications             Notification[]
+  uploadedDocuments         Document[]               @relation("UploadedDocuments")
+  assignedWorkOrders        WorkOrder[]              @relation("AssignedTo")
+  createdWorkOrders         WorkOrder[]              @relation("CreatedBy")
+  completedWorkOrders       WorkOrder[]              @relation("CompletedBy")
+  approvedWorkOrders        WorkOrder[]              @relation("WOApprovedBy")
+  completedChecklists       WorkOrderChecklist[]
+  refreshTokens             RefreshToken[]
+  runningHoursLogs          RunningHoursLog[]
+  deviceSessions            DeviceSession[]
+  feedback                  Feedback[]
+  workOrderComments         WorkOrderComment[]
+  workOrderAudits           WorkOrderAudit[]
+  notificationPreferences   NotificationPreference[]
+  timeEntries               TimeEntry[]
+  createdPurchaseOrders     PurchaseOrder[]          @relation("PurchaseOrderCreatedBy")
+  submittedPurchaseOrders   PurchaseOrder[]          @relation("PurchaseOrderSubmittedBy")
+  approvedPurchaseOrders    PurchaseOrder[]          @relation("PurchaseOrderApprovedBy")
+  procurementCommands       ProcurementCommand[]     @relation("ProcurementCommandActor")
+  procurementAudits         ProcurementAudit[]       @relation("ProcurementAuditActor")
+  purchaseReceipts          PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
+  notificationOutbox        NotificationOutbox[]     @relation("NotificationOutboxRecipient")
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -621,29 +622,29 @@ model Facility {
   facilityTypeId String?
   facilityType   FacilityType? @relation(fields: [facilityTypeId], references: [id])
 
-  systems          System[]
-  assignments      FacilityAssignment[]
-  documents        Document[]
-  workOrders       WorkOrder[]
-  certificates     Certificate[]
-  surveys          Survey[]
-  complianceChecks ComplianceCheck[]
-  inventoryItems   InventoryItem[]
-  stockMovements   StockMovement[]
+  systems                     System[]
+  assignments                 FacilityAssignment[]
+  documents                   Document[]
+  workOrders                  WorkOrder[]
+  certificates                Certificate[]
+  surveys                     Survey[]
+  complianceChecks            ComplianceCheck[]
+  inventoryItems              InventoryItem[]
+  stockMovements              StockMovement[]
   inventoryBalanceCheckpoints InventoryBalanceCheckpoint[]
-  workOrderMaterialLines WorkOrderMaterialLine[]
-  materialRequests MaterialRequest[]
-  slaConfigs SLAConfig[]
-  workOrderSLAs WorkOrderSLA[]
-  inventoryMappingCommands InventoryCommand[] @relation("InventoryCommandMappingFacility")
-  purchaseOrders PurchaseOrder[]
-  purchaseOrderItems PurchaseOrderItem[]
-  procurementCommands ProcurementCommand[]
-  procurementAudits ProcurementAudit[]
-  notificationOutbox NotificationOutbox[]
-  purchaseReceipts PurchaseReceipt[]
-  purchaseReceiptLines PurchaseReceiptLine[]
-  documentEmbeddings DocumentEmbedding[]
+  workOrderMaterialLines      WorkOrderMaterialLine[]
+  materialRequests            MaterialRequest[]
+  slaConfigs                  SLAConfig[]
+  workOrderSLAs               WorkOrderSLA[]
+  inventoryMappingCommands    InventoryCommand[]           @relation("InventoryCommandMappingFacility")
+  purchaseOrders              PurchaseOrder[]
+  purchaseOrderItems          PurchaseOrderItem[]
+  procurementCommands         ProcurementCommand[]
+  procurementAudits           ProcurementAudit[]
+  notificationOutbox          NotificationOutbox[]
+  purchaseReceipts            PurchaseReceipt[]
+  purchaseReceiptLines        PurchaseReceiptLine[]
+  documentEmbeddings          DocumentEmbedding[]
 
   @@unique([identifier, companyId])
   @@unique([id, companyId])
@@ -660,7 +661,7 @@ model System {
   updatedAt   DateTime  @updatedAt
 
   facilityId String
-  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "systems_facility_company_fkey")
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -669,7 +670,9 @@ model System {
   documents  Document[]
   workOrders WorkOrder[]
 
+  @@unique([id, companyId])
   @@index([companyId])
+  @@index([companyId, facilityId])
   @@index([facilityId])
   @@map("systems")
 }
@@ -686,7 +689,7 @@ model Part {
   updatedAt   DateTime      @updatedAt
 
   systemId String
-  system   System @relation(fields: [systemId], references: [id], onDelete: Cascade)
+  system   System @relation(fields: [systemId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "parts_system_company_fkey")
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -868,10 +871,10 @@ model WorkOrder {
   sla                WorkOrderSLA?
   auditTrail         WorkOrderAudit[]
   timeEntries        TimeEntry[]
-  stockMovements     StockMovement[]      @relation("WorkOrderMovements")
+  stockMovements     StockMovement[]         @relation("WorkOrderMovements")
   materialLines      WorkOrderMaterialLine[]
-  inventoryCommands  InventoryCommand[]  @relation("WorkOrderInventoryCommands")
-  documents          Document[]           @relation("WorkOrderDocuments")
+  inventoryCommands  InventoryCommand[]      @relation("WorkOrderInventoryCommands")
+  documents          Document[]              @relation("WorkOrderDocuments")
   comments           WorkOrderComment[]
 
   @@unique([workOrderNumber, companyId])
@@ -1027,14 +1030,14 @@ model InventoryItem {
   /// Displayed as "Previously from: <name>" in the UI.
   supplier             Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
-  stockMovements  StockMovement[]
-  balanceCheckpoints InventoryBalanceCheckpoint[]
-  billOfMaterials BillOfMaterial[]
-  mappingCommands InventoryCommand[] @relation("InventoryCommandMappingItem")
+  stockMovements         StockMovement[]
+  balanceCheckpoints     InventoryBalanceCheckpoint[]
+  billOfMaterials        BillOfMaterial[]
+  mappingCommands        InventoryCommand[]           @relation("InventoryCommandMappingItem")
   workOrderMaterialLines WorkOrderMaterialLine[]
-  materialRequestItems MaterialRequestItem[]
-  purchaseOrderItems PurchaseOrderItem[]
-  purchaseReceiptLines PurchaseReceiptLine[]
+  materialRequestItems   MaterialRequestItem[]
+  purchaseOrderItems     PurchaseOrderItem[]
+  purchaseReceiptLines   PurchaseReceiptLine[]
 
   @@unique([id, companyId])
   @@index([companyId])
@@ -1096,28 +1099,28 @@ enum InventoryCommandStatus {
 }
 
 model InventoryCommand {
-  id                String                 @id @default(uuid())
-  idempotencyKey    String
-  kind              InventoryCommandKind
-  payloadHash       String
-  status            InventoryCommandStatus @default(PENDING)
-  result            Json?
-  actorId           String?
-  actorNameSnapshot String
-  mappingItemId     String?
-  mappingFacilityId String?
-  workOrderId       String?
+  id                  String                 @id @default(uuid())
+  idempotencyKey      String
+  kind                InventoryCommandKind
+  payloadHash         String
+  status              InventoryCommandStatus @default(PENDING)
+  result              Json?
+  actorId             String?
+  actorNameSnapshot   String
+  mappingItemId       String?
+  mappingFacilityId   String?
+  workOrderId         String?
   workOrderFacilityId String?
-  createdAt         DateTime               @default(now())
-  completedAt       DateTime?
+  createdAt           DateTime               @default(now())
+  completedAt         DateTime?
 
-  companyId String
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  actor     User?   @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  mappingItem InventoryItem? @relation("InventoryCommandMappingItem", fields: [mappingItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  mappingFacility Facility? @relation("InventoryCommandMappingFacility", fields: [mappingFacilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  workOrder WorkOrder? @relation("WorkOrderInventoryCommands", fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  movements StockMovement[]
+  companyId       String
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor           User?           @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  mappingItem     InventoryItem?  @relation("InventoryCommandMappingItem", fields: [mappingItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  mappingFacility Facility?       @relation("InventoryCommandMappingFacility", fields: [mappingFacilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  workOrder       WorkOrder?      @relation("WorkOrderInventoryCommands", fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  movements       StockMovement[]
 
   @@unique([id, companyId])
   @@unique([companyId, idempotencyKey])
@@ -1130,14 +1133,14 @@ model InventoryCommand {
 }
 
 model StockMovement {
-  id            String            @id @default(uuid())
+  id            String              @id @default(uuid())
   type          StockMovementType
   source        StockMovementSource
-  quantity      Decimal           @db.Decimal(18, 3)
-  previousStock Decimal           @db.Decimal(18, 3)
-  newStock      Decimal           @db.Decimal(18, 3)
+  quantity      Decimal             @db.Decimal(18, 3)
+  previousStock Decimal             @db.Decimal(18, 3)
+  newStock      Decimal             @db.Decimal(18, 3)
   reason        String?
-  createdAt     DateTime          @default(now())
+  createdAt     DateTime            @default(now())
 
   inventoryItemId String
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
@@ -1163,8 +1166,8 @@ model StockMovement {
   workOrderMaterialLine   WorkOrderMaterialLine? @relation("MaterialLineMovements", fields: [workOrderMaterialLineId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   reversalOfMovementId String?
-  reversalOfMovement   StockMovement? @relation("StockMovementReversal", fields: [reversalOfMovementId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  reversals             StockMovement[] @relation("StockMovementReversal")
+  reversalOfMovement   StockMovement?  @relation("StockMovementReversal", fields: [reversalOfMovementId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  reversals            StockMovement[] @relation("StockMovementReversal")
 
   performedById           String?
   performedByNameSnapshot String?
@@ -1173,6 +1176,7 @@ model StockMovement {
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([companyId, createdAt])
   @@index([companyId, inventoryItemId, createdAt])
@@ -1181,7 +1185,6 @@ model StockMovement {
   @@index([companyId, workOrderMaterialLineId])
   @@index([companyId, reversalOfMovementId])
   @@index([companyId, procurementCommandId])
-  @@unique([id, companyId])
   @@map("stock_movements")
 }
 
@@ -1190,24 +1193,24 @@ model StockMovement {
 // ============================================
 
 model WorkOrderMaterialLine {
-  id              String   @id @default(uuid())
-  companyId       String
-  facilityId      String
-  workOrderId     String
-  inventoryItemId String
-  issuedQuantity  Decimal  @default(0) @db.Decimal(18, 3)
-  returnedQuantity Decimal @default(0) @db.Decimal(18, 3)
-  unitSnapshot    String
-  itemNameSnapshot String
+  id                 String   @id @default(uuid())
+  companyId          String
+  facilityId         String
+  workOrderId        String
+  inventoryItemId    String
+  issuedQuantity     Decimal  @default(0) @db.Decimal(18, 3)
+  returnedQuantity   Decimal  @default(0) @db.Decimal(18, 3)
+  unitSnapshot       String
+  itemNameSnapshot   String
   partNumberSnapshot String?
-  version         Int      @default(1)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  version            Int      @default(1)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility      Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  workOrder     WorkOrder     @relation(fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  inventoryItem InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  company       Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility      Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  workOrder     WorkOrder       @relation(fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem InventoryItem   @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   movements     StockMovement[] @relation("MaterialLineMovements")
 
   @@unique([companyId, workOrderId, inventoryItemId])
@@ -1231,31 +1234,31 @@ enum MaterialRequestStatus {
 }
 
 model MaterialRequest {
-  id             String               @id @default(uuid())
-  companyId      String
-  facilityId     String
-  requestedById  String
-  approvedById   String?
-  status         MaterialRequestStatus @default(DRAFT)
-  reason         String
+  id              String                @id @default(uuid())
+  companyId       String
+  facilityId      String
+  requestedById   String
+  approvedById    String?
+  status          MaterialRequestStatus @default(DRAFT)
+  reason          String
   rejectionReason String?
-  approvedAt     DateTime?
-  submittedAt    DateTime?
-  convertedAt    DateTime?
-  convertedById  String?
-  version        Int                  @default(1)
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
+  approvedAt      DateTime?
+  submittedAt     DateTime?
+  convertedAt     DateTime?
+  convertedById   String?
+  version         Int                   @default(1)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
-  company     Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility    Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  requestedBy User @relation("MaterialRequestRequester", fields: [requestedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  approvedBy  User? @relation("MaterialRequestApprover", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  convertedBy  User? @relation("MaterialRequestConverter", fields: [convertedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  items       MaterialRequestItem[]
-  purchaseOrder PurchaseOrder?
+  company             Company               @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility            Facility              @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  requestedBy         User                  @relation("MaterialRequestRequester", fields: [requestedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  approvedBy          User?                 @relation("MaterialRequestApprover", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  convertedBy         User?                 @relation("MaterialRequestConverter", fields: [convertedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  items               MaterialRequestItem[]
+  purchaseOrder       PurchaseOrder?
   procurementCommands ProcurementCommand[]
-  procurementAudits ProcurementAudit[]
+  procurementAudits   ProcurementAudit[]
 
   @@unique([id, companyId])
   @@index([companyId, facilityId, status, createdAt])
@@ -1264,19 +1267,19 @@ model MaterialRequest {
 }
 
 model MaterialRequestItem {
-  id              String   @id @default(uuid())
-  companyId       String
-  materialRequestId String
-  inventoryItemId String
-  quantity        Decimal @db.Decimal(18, 3)
-  unitSnapshot    String
-  itemNameSnapshot String
+  id                 String   @id @default(uuid())
+  companyId          String
+  materialRequestId  String
+  inventoryItemId    String
+  quantity           Decimal  @db.Decimal(18, 3)
+  unitSnapshot       String
+  itemNameSnapshot   String
   partNumberSnapshot String?
-  createdAt       DateTime @default(now())
+  createdAt          DateTime @default(now())
 
-  company        Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   materialRequest MaterialRequest @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
-  inventoryItem  InventoryItem   @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem   InventoryItem   @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([materialRequestId, inventoryItemId])
   @@index([companyId, materialRequestId])
@@ -1285,13 +1288,13 @@ model MaterialRequestItem {
 }
 
 model InventoryBalanceCheckpoint {
-  id            String   @id @default(uuid())
-  companyId     String
-  facilityId    String?
+  id              String   @id @default(uuid())
+  companyId       String
+  facilityId      String?
   inventoryItemId String
-  cutoverKey    String
-  openingStock  Decimal  @db.Decimal(18, 3)
-  capturedAt    DateTime @default(now())
+  cutoverKey      String
+  openingStock    Decimal  @db.Decimal(18, 3)
+  capturedAt      DateTime @default(now())
 
   company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   facility      Facility?     @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
@@ -1656,32 +1659,32 @@ model ChecklistResponse {
 // ============================================
 
 model SLAConfig {
-  id                String   @id @default(uuid())
-  name              String   @default("Default SLA")
-  responseTimeMin   Int      @default(120) // Response target in minutes
-  resolutionTimeMin Int      @default(1440) // Resolution target in minutes (24h)
-  escalation1Pct    Int      @default(75) // % of target for level 1
-  escalation2Pct    Int      @default(100) // % of target for level 2
-  escalation3Pct    Int      @default(150) // % of target for level 3
-  isActive          Boolean  @default(true)
+  id                   String   @id @default(uuid())
+  name                 String   @default("Default SLA")
+  responseTimeMin      Int      @default(120) // Response target in minutes
+  resolutionTimeMin    Int      @default(1440) // Resolution target in minutes (24h)
+  escalation1Pct       Int      @default(75) // % of target for level 1
+  escalation2Pct       Int      @default(100) // % of target for level 2
+  escalation3Pct       Int      @default(150) // % of target for level 3
+  isActive             Boolean  @default(true)
   legacySourceConfigId String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
-  facilityId String?
-  companyId  String
-  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  facility   Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict)
-  legacySourceConfig SLAConfig? @relation("SLALegacyClones", fields: [legacySourceConfigId, companyId], references: [id, companyId], onDelete: Restrict)
-  legacyClones SLAConfig[] @relation("SLALegacyClones")
+  facilityId         String?
+  companyId          String
+  company            Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  facility           Facility?   @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict)
+  legacySourceConfig SLAConfig?  @relation("SLALegacyClones", fields: [legacySourceConfigId, companyId], references: [id, companyId], onDelete: Restrict)
+  legacyClones       SLAConfig[] @relation("SLALegacyClones")
 
   workOrderSLAs WorkOrderSLA[]
 
+  @@unique([id, companyId])
+  @@unique([id, facilityId, companyId])
   @@index([companyId])
   @@index([facilityId])
   @@index([legacySourceConfigId, facilityId])
-  @@unique([id, companyId])
-  @@unique([id, facilityId, companyId])
   @@map("sla_configs")
 }
 
@@ -1700,15 +1703,15 @@ model WorkOrderSLA {
   slaConfigId String
   slaConfig   SLAConfig @relation(fields: [slaConfigId, facilityId, companyId], references: [id, facilityId, companyId])
 
-  companyId String
+  companyId  String
   facilityId String
-  facility Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict)
+  facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict)
 
+  @@unique([workOrderId, facilityId, companyId])
   @@index([companyId])
   @@index([facilityId])
   @@index([workOrderId])
   @@index([resolutionDeadline])
-  @@unique([workOrderId, facilityId, companyId])
   @@map("work_order_sla")
 }
 
@@ -1815,7 +1818,7 @@ model DocumentEmbedding {
   createdAt  DateTime                     @default(now())
 
   companyId  String
-  company    Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   facilityId String
   facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
@@ -1926,6 +1929,7 @@ enum NotificationOutboxChannel {
 enum NotificationOutboxStatus {
   PENDING
   PROCESSING
+  QUARANTINED
   SENT
   FAILED
   DEAD_LETTER
@@ -1933,6 +1937,8 @@ enum NotificationOutboxStatus {
 
 enum NotificationDeliveryStatus {
   QUEUED
+  SUBMITTING
+  SUBMISSION_UNKNOWN
   SMTP_ACCEPTED
   PROVIDER_DELIVERED
   DEFERRED
@@ -1941,6 +1947,11 @@ enum NotificationDeliveryStatus {
   COMPLAINED
   CONFIRMED
   EXPIRED
+}
+
+enum NotificationReconciliationDecision {
+  RETRY_APPROVED
+  CANCELLED
 }
 
 enum EmailDeliveryEventDisposition {
@@ -1964,11 +1975,11 @@ model Notification {
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
+  @@unique([companyId, outboxId])
   @@index([userId, isRead])
   @@index([createdAt])
   @@index([companyId])
   @@index([companyId, userId, isRead, createdAt])
-  @@unique([companyId, outboxId])
   @@map("notifications")
 }
 
@@ -1994,57 +2005,69 @@ model NotificationPreference {
 }
 
 model NotificationOutbox {
-  id                    String                    @id @default(uuid())
-  companyId             String
-  facilityId            String?
-  domainEventId         String
-  eventType             String
-  recipientId           String?
-  recipientNameSnapshot String
-  recipientEmailSnapshot String?
-  channel               NotificationOutboxChannel
-  actionUrl             String
-  title                 String
-  message               String
-  payload               Json?
-  status                NotificationOutboxStatus @default(PENDING)
-  attemptCount          Int                       @default(0)
-  availableAt           DateTime                  @default(now())
-  lockExpiresAt         DateTime?
-  lockToken             String?
-  processedAt           DateTime?
-  lastError             String?
-  deliveryStatus          NotificationDeliveryStatus?
-  deliveryStatusAt        DateTime?
-  invitationId            String?
-  invitationExpiresAt     DateTime?
-  lastAttemptAt           DateTime?
-  submittedAt             DateTime?
-  acceptedRecipientCount  Int?
-  rejectedRecipientCount  Int?
-  providerMessageId       String?
-  providerNextRetryAt     DateTime?
-  createdAt             DateTime                  @default(now())
-  updatedAt             DateTime                  @updatedAt
+  id                       String                              @id @default(uuid())
+  companyId                String
+  facilityId               String?
+  domainEventId            String
+  eventType                String
+  recipientId              String?
+  recipientNameSnapshot    String
+  recipientEmailSnapshot   String?
+  channel                  NotificationOutboxChannel
+  actionUrl                String
+  title                    String
+  message                  String
+  payload                  Json?
+  status                   NotificationOutboxStatus            @default(PENDING)
+  attemptCount             Int                                 @default(0)
+  availableAt              DateTime                            @default(now())
+  lockExpiresAt            DateTime?
+  lockToken                String?
+  processedAt              DateTime?
+  lastError                String?
+  deliveryStatus           NotificationDeliveryStatus?
+  deliveryStatusAt         DateTime?
+  invitationId             String?
+  invitationExpiresAt      DateTime?
+  lastAttemptAt            DateTime?
+  submittedAt              DateTime?
+  acceptedRecipientCount   Int?
+  rejectedRecipientCount   Int?
+  providerMessageId        String?
+  providerNextRetryAt      DateTime?
+  submissionAttemptId      String?
+  submissionStartedAt      DateTime?
+  submissionDeadlineAt     DateTime?
+  transportMessageId       String?
+  quarantinedAt            DateTime?
+  quarantineReason         String?
+  reconciledAt             DateTime?
+  reconciledById           String?
+  reconciliationDecision   NotificationReconciliationDecision?
+  reconciliationReasonCode String?                             @map("reconciliationNote")
+  createdAt                DateTime                            @default(now())
+  updatedAt                DateTime                            @updatedAt
 
-  company   Company   @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility  Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  recipient User?     @relation("NotificationOutboxRecipient", fields: [recipientId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility       Facility?            @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  recipient      User?                @relation("NotificationOutboxRecipient", fields: [recipientId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   deliveryEvents EmailDeliveryEvent[]
 
   @@unique([domainEventId, recipientId, channel])
+  @@unique([companyId, submissionAttemptId], map: "notification_outbox_company_submission_attempt_key")
+  @@unique([id, companyId])
   @@index([companyId, availableAt, createdAt])
   @@index([companyId, lockExpiresAt, createdAt])
   @@index([companyId, recipientId, status, createdAt])
   @@index([companyId, recipientId, eventType, createdAt])
   @@index([companyId, eventType, invitationExpiresAt, id])
   @@index([providerMessageId])
-  @@unique([id, companyId])
+  @@index([companyId, status, submissionDeadlineAt, id], map: "notification_outbox_stale_submission_idx")
   @@map("notification_outbox")
 }
 
 model EmailDeliveryEvent {
-  id               String                     @id @default(uuid())
+  id               String                        @id @default(uuid())
   companyId        String
   outboxId         String
   provider         String
@@ -2055,9 +2078,9 @@ model EmailDeliveryEvent {
   receivedAt       DateTime
   retryAt          DateTime?
   disposition      EmailDeliveryEventDisposition
-  createdAt        DateTime                   @default(now())
+  createdAt        DateTime                      @default(now())
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  company Company            @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   outbox  NotificationOutbox @relation(fields: [outboxId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([companyId, eventIdHash])
@@ -2344,19 +2367,19 @@ model Feedback {
 }
 
 model SupportThread {
-  id                 String              @id @default(uuid())
-  companyId          String
-  createdByUserId    String
-  assignedAdminId    String?
-  subject            String
-  status             SupportThreadStatus @default(OPEN)
-  lastMessageAt      DateTime            @default(now())
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  id              String              @id @default(uuid())
+  companyId       String
+  createdByUserId String
+  assignedAdminId String?
+  subject         String
+  status          SupportThreadStatus @default(OPEN)
+  lastMessageAt   DateTime            @default(now())
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
-  company       Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  createdByUser User    @relation("SupportThreadCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
-  assignedAdmin AdminUser? @relation("SupportThreadAssignment", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  company       Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdByUser User             @relation("SupportThreadCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  assignedAdmin AdminUser?       @relation("SupportThreadAssignment", fields: [assignedAdminId], references: [id], onDelete: SetNull)
   messages      SupportMessage[]
 
   @@index([companyId, status, lastMessageAt])
@@ -2366,13 +2389,13 @@ model SupportThread {
 }
 
 model SupportMessage {
-  id            String   @id @default(uuid())
+  id            String    @id @default(uuid())
   threadId      String
   companyId     String
   senderUserId  String?
   senderAdminId String?
   body          String
-  createdAt     DateTime @default(now())
+  createdAt     DateTime  @default(now())
   readAt        DateTime?
 
   thread     SupportThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
@@ -2516,41 +2539,41 @@ model TimeEntry {
 // ============================================
 
 model PurchaseOrder {
-  id           String              @id @default(uuid())
-  companyId    String
-  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  facilityId   String
-  poNumber     String
-  vendorName   String
-  vendorEmail  String?
-  vendorPhone  String?
-  status       PurchaseOrderStatus @default(DRAFT)
-  totalAmount  Float?
-  currency     String              @default("USD")
-  notes        String?
-  approvedBy   String?
-  approvedAt   DateTime?
-  expectedDate DateTime?
-  materialRequestId String?
-  createdById       String?
-  createdByNameSnapshot String?
-  submittedById     String?
+  id                      String              @id @default(uuid())
+  companyId               String
+  company                 Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  facilityId              String
+  poNumber                String
+  vendorName              String
+  vendorEmail             String?
+  vendorPhone             String?
+  status                  PurchaseOrderStatus @default(DRAFT)
+  totalAmount             Float?
+  currency                String              @default("USD")
+  notes                   String?
+  approvedBy              String?
+  approvedAt              DateTime?
+  expectedDate            DateTime?
+  materialRequestId       String?
+  createdById             String?
+  createdByNameSnapshot   String?
+  submittedById           String?
   submittedByNameSnapshot String?
-  approvedById      String?
-  approvedByNameSnapshot String?
-  version           Int               @default(1)
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
+  approvedById            String?
+  approvedByNameSnapshot  String?
+  version                 Int                 @default(1)
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
 
-  items PurchaseOrderItem[]
-  materialRequest MaterialRequest? @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  createdBy User? @relation("PurchaseOrderCreatedBy", fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  submittedBy User? @relation("PurchaseOrderSubmittedBy", fields: [submittedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  approvedByUser User? @relation("PurchaseOrderApprovedBy", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  items               PurchaseOrderItem[]
+  materialRequest     MaterialRequest?     @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  facility            Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  createdBy           User?                @relation("PurchaseOrderCreatedBy", fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  submittedBy         User?                @relation("PurchaseOrderSubmittedBy", fields: [submittedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  approvedByUser      User?                @relation("PurchaseOrderApprovedBy", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   procurementCommands ProcurementCommand[]
-  procurementAudits ProcurementAudit[]
-  receipts PurchaseReceipt[]
+  procurementAudits   ProcurementAudit[]
+  receipts            PurchaseReceipt[]
 
   @@unique([companyId, poNumber])
   @@unique([materialRequestId, companyId])
@@ -2562,43 +2585,43 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderItem {
-  id              String   @id @default(uuid())
-  purchaseOrderId String
-  partId          String?
-  description     String
+  id                      String               @id @default(uuid())
+  purchaseOrderId         String
+  partId                  String?
+  description             String
   // Legacy integer mirrors retained for old readers.  Decimal fields below
   // are authoritative; a fractional line intentionally leaves these mirrors
   // NULL instead of rounding/truncating commercial quantities.
   // DB CHECK: quantity >= 1 AND receivedQty >= 0 AND receivedQty <= quantity
   // (NULL is allowed for a non-representable legacy mirror).
-  quantity        Int?
-  unitPrice       Float
-  totalPrice      Float?
-  receivedQty     Int?
-  companyId       String
-  facilityId      String
-  quantityDecimal Decimal  @db.Decimal(18, 3)
-  unitPriceDecimal Decimal @db.Decimal(19, 4)
-  totalPriceDecimal Decimal @db.Decimal(19, 4)
-  receivedQuantityDecimal Decimal @default(0) @db.Decimal(18, 3)
-  inventoryItemId String?
-  inventoryDisposition InventoryDisposition @default(UNRESOLVED)
-  version         Int      @default(1)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  quantity                Int?
+  unitPrice               Float
+  totalPrice              Float?
+  receivedQty             Int?
+  companyId               String
+  facilityId              String
+  quantityDecimal         Decimal              @db.Decimal(18, 3)
+  unitPriceDecimal        Decimal              @db.Decimal(19, 4)
+  totalPriceDecimal       Decimal              @db.Decimal(19, 4)
+  receivedQuantityDecimal Decimal              @default(0) @db.Decimal(18, 3)
+  inventoryItemId         String?
+  inventoryDisposition    InventoryDisposition @default(UNRESOLVED)
+  version                 Int                  @default(1)
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
 
-  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  part          Part?         @relation(fields: [partId], references: [id])
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility      Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  inventoryItem InventoryItem? @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  receiptLines PurchaseReceiptLine[]
+  purchaseOrder PurchaseOrder         @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  part          Part?                 @relation(fields: [partId], references: [id])
+  company       Company               @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility      Facility              @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem InventoryItem?        @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  receiptLines  PurchaseReceiptLine[]
 
+  @@unique([id, companyId])
   @@index([purchaseOrderId])
   @@index([partId])
   @@index([companyId, facilityId, inventoryDisposition])
   @@index([companyId, inventoryItemId])
-  @@unique([id, companyId])
   @@map("purchase_order_items")
 }
 
@@ -2618,30 +2641,30 @@ enum PurchaseOrderStatus {
 }
 
 model ProcurementCommand {
-  id                    String                   @id @default(uuid())
-  companyId             String
-  facilityId            String
-  materialRequestId     String?
-  purchaseOrderId       String?
-  purchaseReceiptId     String?
-  commandType           ProcurementCommandType
-  idempotencyKey        String
-  payloadHash           String
-  status                ProcurementCommandStatus @default(PENDING)
-  result                Json?
-  errorCode             String?
-  actorId               String?
-  actorNameSnapshot     String
-  actorRoleSnapshot     UserRole
-  expectedVersion       Int?
-  createdAt             DateTime                 @default(now())
-  completedAt           DateTime?
+  id                String                   @id @default(uuid())
+  companyId         String
+  facilityId        String
+  materialRequestId String?
+  purchaseOrderId   String?
+  purchaseReceiptId String?
+  commandType       ProcurementCommandType
+  idempotencyKey    String
+  payloadHash       String
+  status            ProcurementCommandStatus @default(PENDING)
+  result            Json?
+  errorCode         String?
+  actorId           String?
+  actorNameSnapshot String
+  actorRoleSnapshot UserRole
+  expectedVersion   Int?
+  createdAt         DateTime                 @default(now())
+  completedAt       DateTime?
 
-  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility        Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility        Facility         @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   materialRequest MaterialRequest? @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  purchaseOrder   PurchaseOrder?  @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  actor           User?           @relation("ProcurementCommandActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrder   PurchaseOrder?   @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  actor           User?            @relation("ProcurementCommandActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   purchaseReceipt PurchaseReceipt?
   stockMovements  StockMovement[]
 
@@ -2654,26 +2677,26 @@ model ProcurementCommand {
 }
 
 model ProcurementAudit {
-  id                    String                 @id @default(uuid())
-  companyId             String
-  facilityId            String
-  materialRequestId     String?
-  purchaseOrderId       String?
-  action                ProcurementAuditAction
-  fromState             String?
-  toState               String?
-  reason                String?
-  metadata              Json?
-  actorId               String?
-  actorNameSnapshot     String
-  actorRoleSnapshot     UserRole
-  createdAt             DateTime               @default(now())
+  id                String                 @id @default(uuid())
+  companyId         String
+  facilityId        String
+  materialRequestId String?
+  purchaseOrderId   String?
+  action            ProcurementAuditAction
+  fromState         String?
+  toState           String?
+  reason            String?
+  metadata          Json?
+  actorId           String?
+  actorNameSnapshot String
+  actorRoleSnapshot UserRole
+  createdAt         DateTime               @default(now())
 
-  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility        Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility        Facility         @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   materialRequest MaterialRequest? @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  purchaseOrder   PurchaseOrder?  @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  actor           User?           @relation("ProcurementAuditActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrder   PurchaseOrder?   @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  actor           User?            @relation("ProcurementAuditActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([companyId, facilityId, createdAt])
   @@index([companyId, materialRequestId, createdAt])
@@ -2682,22 +2705,22 @@ model ProcurementAudit {
 }
 
 model PurchaseReceipt {
-  id                String   @id @default(uuid())
-  companyId         String
-  facilityId        String
-  purchaseOrderId   String
-  procurementCommandId String @unique
-  receivedById      String?
+  id                     String   @id @default(uuid())
+  companyId              String
+  facilityId             String
+  purchaseOrderId        String
+  procurementCommandId   String   @unique
+  receivedById           String?
   receivedByNameSnapshot String
-  receivedAt        DateTime @default(now())
-  createdAt         DateTime @default(now())
+  receivedAt             DateTime @default(now())
+  createdAt              DateTime @default(now())
 
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility      Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  receivedBy    User?         @relation("PurchaseReceiptReceivedBy", fields: [receivedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  procurementCommand ProcurementCommand @relation(fields: [procurementCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  lines         PurchaseReceiptLine[]
+  company            Company               @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility           Facility              @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrder      PurchaseOrder         @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  receivedBy         User?                 @relation("PurchaseReceiptReceivedBy", fields: [receivedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  procurementCommand ProcurementCommand    @relation(fields: [procurementCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  lines              PurchaseReceiptLine[]
 
   @@unique([id, companyId])
   @@unique([procurementCommandId, companyId])
@@ -2706,25 +2729,25 @@ model PurchaseReceipt {
 }
 
 model PurchaseReceiptLine {
-  id                String   @id @default(uuid())
-  companyId         String
-  facilityId        String
-  purchaseReceiptId String
-  purchaseOrderItemId String
-  quantity          Decimal  @db.Decimal(18, 3)
-  itemNameSnapshot  String
-  unitSnapshot      String
+  id                   String               @id @default(uuid())
+  companyId            String
+  facilityId           String
+  purchaseReceiptId    String
+  purchaseOrderItemId  String
+  quantity             Decimal              @db.Decimal(18, 3)
+  itemNameSnapshot     String
+  unitSnapshot         String
   inventoryDisposition InventoryDisposition
-  inventoryItemId   String?
-  stockMovementId   String? @unique
-  createdAt         DateTime @default(now())
+  inventoryItemId      String?
+  stockMovementId      String?              @unique
+  createdAt            DateTime             @default(now())
 
-  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility        Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  purchaseReceipt PurchaseReceipt @relation(fields: [purchaseReceiptId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility          Facility          @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseReceipt   PurchaseReceipt   @relation(fields: [purchaseReceiptId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   purchaseOrderItem PurchaseOrderItem @relation(fields: [purchaseOrderItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  inventoryItem   InventoryItem?  @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  stockMovement   StockMovement? @relation("ReceiptMovement", fields: [stockMovementId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem     InventoryItem?    @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  stockMovement     StockMovement?    @relation("ReceiptMovement", fields: [stockMovementId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([purchaseReceiptId, purchaseOrderItemId])
   @@unique([stockMovementId, companyId])
@@ -2768,11 +2791,11 @@ model AiUsageQuota {
   userId              String?
   monthlyTokenLimit   Int?
   monthlyCostLimitUsd Float?
-  hardStop             Boolean  @default(true)
-  enabled              Boolean  @default(true)
-  createdByAdminId     String?
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  hardStop            Boolean  @default(true)
+  enabled             Boolean  @default(true)
+  createdByAdminId    String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
@@ -2814,7 +2837,7 @@ model UsageMeteringBucket {
 }
 
 model UsageThreshold {
-  id               String             @id @default(uuid())
+  id               String              @id @default(uuid())
   companyId        String
   name             String
   scope            UsageThresholdScope
@@ -2824,15 +2847,15 @@ model UsageThreshold {
   userId           String?
   facilityId       String?
   routeTemplate    String?
-  severity         UsageAlertSeverity @default(WARNING)
-  cooldownSeconds  Int                @default(3600)
-  enabled          Boolean            @default(true)
+  severity         UsageAlertSeverity  @default(WARNING)
+  cooldownSeconds  Int                 @default(3600)
+  enabled          Boolean             @default(true)
   lastTriggeredAt  DateTime?
   createdByAdminId String?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
 
-  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   alerts  UsageAlert[]
 
   @@index([companyId, enabled])
@@ -2842,24 +2865,24 @@ model UsageThreshold {
 }
 
 model UsageAlert {
-  id              String             @id @default(uuid())
-  thresholdId     String
-  companyId       String
-  userId          String?
-  facilityId      String?
-  metric          UsageMetric
-  value           Float
-  limit           Float
-  windowStart     DateTime
-  windowEnd       DateTime
-  severity        UsageAlertSeverity
-  status          UsageAlertStatus   @default(OPEN)
-  dedupeKey       String             @unique
-  message         String
-  acknowledgedAt  DateTime?
-  acknowledgedBy  String?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  id             String             @id @default(uuid())
+  thresholdId    String
+  companyId      String
+  userId         String?
+  facilityId     String?
+  metric         UsageMetric
+  value          Float
+  limit          Float
+  windowStart    DateTime
+  windowEnd      DateTime
+  severity       UsageAlertSeverity
+  status         UsageAlertStatus   @default(OPEN)
+  dedupeKey      String             @unique
+  message        String
+  acknowledgedAt DateTime?
+  acknowledgedBy String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
   threshold UsageThreshold @relation(fields: [thresholdId], references: [id], onDelete: Cascade)
   company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)

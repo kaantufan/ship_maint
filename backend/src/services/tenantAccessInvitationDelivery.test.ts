@@ -1,13 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
-const { sendMailMock, renderMock } = vi.hoisted(() => ({
+const { sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock } = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
+  profileReadyMock: vi.fn(() => true),
   renderMock: vi.fn().mockReturnValue({ subject: 'Verify', html: '<p>verify</p>', text: 'verify' }),
+  buildCorrelationMock: vi.fn(() => `${'a'.repeat(43)}.${'b'.repeat(43)}`),
+  verifyCorrelationMock: vi.fn(() => ({ companyId: 'company-1', outboxId: 'outbox-1' })),
 }));
 
-vi.mock('../config/email', () => ({ sendMail: sendMailMock }));
+vi.mock('../config/email', () => ({
+  sendMail: sendMailMock,
+  isEmailTransportProfileReady: profileReadyMock,
+  buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
+}));
 vi.mock('../templates/emailTemplates', () => ({ renderEmailTemplate: renderMock }));
+vi.mock('./emailDeliveryCorrelation', () => ({
+  buildConfiguredEmailDeliveryCorrelation: buildCorrelationMock,
+  verifyEmailDeliveryCorrelation: verifyCorrelationMock,
+}));
 
 import {
   INVITATION_RESEND_COOLDOWN_MS,
@@ -69,6 +80,9 @@ describe('tenant access invitation lifecycle', () => {
       state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0,
       attemptCount: 1, messageId: 'provider-1',
     });
+    profileReadyMock.mockReturnValue(true);
+    buildCorrelationMock.mockReturnValue(`${'a'.repeat(43)}.${'b'.repeat(43)}`);
+    verifyCorrelationMock.mockReturnValue({ companyId: 'company-1', outboxId: 'outbox-1' });
   });
 
   it('issues a purpose-bound routing token and rejects altered purpose', () => {
@@ -112,6 +126,56 @@ describe('tenant access invitation lifecycle', () => {
     })).rejects.toMatchObject({ code: 'INVITATION_TARGET_INELIGIBLE' });
     expect(db.user.updateMany).not.toHaveBeenCalled();
     expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a tenant-mismatched lifecycle snapshot before any lookup or write', async () => {
+    const db = tx();
+
+    await expect(queueInvitationIntent(db, {
+      companyId: 'company-1',
+      user: user({ companyId: 'company-2' }),
+      now: NOW,
+      mutation: {},
+      enforceCooldown: false,
+    })).rejects.toMatchObject({ code: 'INVITATION_TARGET_CHANGED' });
+
+    expect(db.notificationOutbox.findFirst).not.toHaveBeenCalled();
+    expect(db.user.updateMany).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a complaint-marked recipient snapshot before querying historical delivery state', async () => {
+    const db = tx();
+
+    await expect(queueInvitationIntent(db, {
+      companyId: 'company-1',
+      user: user({ emailDeliveryComplaintAt: NOW }),
+      now: NOW,
+      mutation: {},
+      enforceCooldown: false,
+    })).rejects.toMatchObject({ code: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED' });
+
+    expect(db.notificationOutbox.findFirst).not.toHaveBeenCalled();
+    expect(db.user.updateMany).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it('fails atomically when the lifecycle optimistic version changes before intent creation', async () => {
+    const db = tx({
+      user: { updateMany: vi.fn().mockResolvedValue({ count: 0 }), findFirst: vi.fn() },
+    });
+
+    await expect(queueInvitationIntent(db, {
+      companyId: 'company-1',
+      user: user(),
+      now: NOW,
+      mutation: {},
+      enforceCooldown: false,
+    })).rejects.toMatchObject({ code: 'STALE_VERSION' });
+
+    expect(db.user.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+    expect(sendMailMock).not.toHaveBeenCalled();
   });
 
   it('propagates outbox failure so the enclosing transaction can roll back and never transports', async () => {
@@ -176,6 +240,40 @@ describe('tenant access invitation lifecycle', () => {
       mutation: {}, enforceCooldown: true,
     })).rejects.toMatchObject({ code: 'INVITATION_ALREADY_QUEUED' });
     expect(activeDb.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it('does not let ordinary resend bypass a quarantined or cancelled ambiguous invitation', async () => {
+    for (const active of [
+      { status: 'QUARANTINED', deliveryStatus: 'SUBMISSION_UNKNOWN' },
+      { status: 'DEAD_LETTER', deliveryStatus: 'SUBMISSION_UNKNOWN' },
+    ]) {
+      const db = tx({
+        notificationOutbox: {
+          findFirst: vi.fn()
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({
+              ...active,
+              availableAt: NOW,
+              lockExpiresAt: null,
+            }),
+          create: vi.fn(),
+          updateMany: vi.fn(),
+        },
+      });
+      await expect(queueInvitationIntent(db, {
+        companyId: 'company-1',
+        user: user({
+          emailVerificationToken: 'signed-token',
+          emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+          emailVerificationInvitationId: 'invitation-1',
+        }),
+        now: NOW,
+        mutation: {},
+        enforceCooldown: false,
+        reason: 'RESEND',
+      })).rejects.toMatchObject({ code: 'INVITATION_ALREADY_QUEUED' });
+      expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+    }
   });
 
   it.each(['CREATE', 'APPROVE', 'RESTORE', 'RESEND'] as const)(
@@ -298,14 +396,136 @@ describe('tenant access invitation lifecycle', () => {
     const outcome = await processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW);
     expect(outcome).toBe('sent');
     expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(renderMock).toHaveBeenCalledWith('EMAIL_VERIFICATION', expect.objectContaining({ expiresIn: '1 minute' }));
     expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
       to: 'invitee@example.test', html: expect.any(String),
-    }), { maxAttempts: 1 });
-    expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(2);
+    }), { maxAttempts: 1, transportProfile: 'sendgrid_invitation' });
+    const correlationToken = `${'a'.repeat(43)}.${'b'.repeat(43)}`;
+    expect(buildCorrelationMock).toHaveBeenCalledWith('company-1', 'outbox-1');
+    expect(verifyCorrelationMock).toHaveBeenCalledWith(correlationToken);
+    expect(sendMailMock.mock.calls[0][0].transportMessageId).toBe(`<${correlationToken}@example.test>`);
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(3);
     expect(db.notificationOutbox.updateMany).toHaveBeenLastCalledWith({
       where: expect.objectContaining({ id: 'outbox-1', companyId: 'company-1', status: 'PROCESSING', lockToken: 'lock-1' }),
       data: expect.objectContaining({ status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED', providerMessageId: 'provider-1' }),
     });
+  });
+
+  it('dead-letters a missing live recipient before rendering, arming, or SMTP', async () => {
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+      notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    });
+
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('dead');
+
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'DEAD_LETTER',
+        deliveryStatus: 'DROPPED',
+        lastError: 'INVITATION_RECIPIENT_UNAVAILABLE',
+      }),
+    }));
+    expect(renderMock).not.toHaveBeenCalled();
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it('dead-letters a complaint race before rendering, arming, or SMTP', async () => {
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailDeliveryComplaintAt: NOW,
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })), updateMany: vi.fn() },
+      notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    });
+
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('dead');
+
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'DEAD_LETTER',
+        deliveryStatus: 'DROPPED',
+        lastError: 'INVITATION_COMPLAINT_RECONSENT_REQUIRED',
+      }),
+    }));
+    expect(renderMock).not.toHaveBeenCalled();
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it('defers safely without global SMTP fallback when the dedicated profile is unavailable', async () => {
+    profileReadyMock.mockReturnValue(false);
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('retry');
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'PENDING', deliveryStatus: 'DEFERRED',
+        lastError: 'SENDGRID_INVITATION_SMTP_UNAVAILABLE',
+      }),
+    }));
+  });
+
+  it('defers before arming or SMTP when the configured correlation does not resolve to the exact row', async () => {
+    verifyCorrelationMock.mockReturnValue({ companyId: 'company-1', outboxId: 'another-outbox' });
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+
+    await expect(processInvitationOutboxRow(db, claimedRow({ domainEventId: 'legacy-uuid-value' }), NOW, () => NOW))
+      .resolves.toBe('retry');
+
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledOnce();
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'PENDING',
+        deliveryStatus: 'DEFERRED',
+        lastError: 'SENDGRID_INVITATION_CORRELATION_INVALID',
+      }),
+    }));
+  });
+
+  it('does not call SMTP when the durable SUBMITTING arm cannot commit', async () => {
+    const updateMany = vi.fn().mockRejectedValueOnce(new Error('arm failed'));
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      notificationOutbox: { updateMany },
+    });
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW))
+      .rejects.toThrow('arm failed');
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it('leaves SUBMITTING durable when accepted SMTP finalization fails', async () => {
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('finalize failed'));
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      notificationOutbox: { updateMany },
+    });
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW))
+      .rejects.toThrow('finalize failed');
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(updateMany.mock.calls[0][0].data).toMatchObject({ deliveryStatus: 'SUBMITTING' });
+    expect(updateMany.mock.calls.some((call: any[]) => call[0]?.data?.status === 'PENDING')).toBe(false);
   });
 
   it.each([
@@ -319,8 +539,8 @@ describe('tenant access invitation lifecycle', () => {
       emailVerificationInvitationId: 'invitation-1',
     })) }, notificationOutbox: { updateMany } });
     await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe(outcome);
-    expect(updateMany).toHaveBeenCalledTimes(2);
-    expect(updateMany.mock.calls[1][0].data).toMatchObject({ status: execution, deliveryStatus: delivery, lastError: code });
+    expect(updateMany).toHaveBeenCalledTimes(3);
+    expect(updateMany.mock.calls[2][0].data).toMatchObject({ status: execution, deliveryStatus: delivery, lastError: code });
   });
 
   it('reports lost lease when guarded finalization matches zero rows', async () => {
@@ -365,8 +585,110 @@ describe('tenant access invitation lifecycle', () => {
     await expect(processInvitationOutboxRow(db, row, NOW, () => clock)).resolves.toBe('sent');
 
     expect(updateMany.mock.calls[0][0].data.lockExpiresAt)
-      .toEqual(new Date(NOW.getTime() + 90_000));
-    expect(updateMany.mock.calls[1][0].data.submittedAt).toEqual(clock);
+      .toEqual(new Date(NOW.getTime() + 120_000));
+    expect(updateMany.mock.calls[2][0].data.submittedAt).toEqual(clock);
+  });
+
+  it('holds the recipient row lock through the irreversible SMTP submission', async () => {
+    let releaseSubmission!: () => void;
+    const submission = new Promise<any>((resolve) => {
+      releaseSubmission = () => resolve({
+        state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0,
+        attemptCount: 1, messageId: 'provider-1',
+      });
+    });
+    sendMailMock.mockReturnValueOnce(submission);
+    const lockedTx = tx({
+      $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'user-1' }]),
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailDeliveryComplaintAt: null,
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 10 * 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    });
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 10 * 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      $transaction: vi.fn(async (run: any, _options: any) => run(lockedTx)),
+    });
+
+    const outcome = processInvitationOutboxRow(
+      db,
+      claimedRow({ invitationExpiresAt: new Date(NOW.getTime() + 10 * 60_000) }),
+      NOW,
+      () => NOW,
+    );
+    await vi.waitFor(() => expect(lockedTx.$queryRaw).toHaveBeenCalledTimes(2));
+    expect(lockedTx.$executeRawUnsafe).toHaveBeenCalledWith("SET LOCAL lock_timeout = '5000ms'");
+    expect(db.$transaction).toHaveBeenCalledOnce();
+    expect(db.$transaction.mock.calls[0][1]).toEqual({ maxWait: 5_000, timeout: 130_000 });
+    expect(lockedTx.notificationOutbox.updateMany).not.toHaveBeenCalled();
+    releaseSubmission();
+    await expect(outcome).resolves.toBe('sent');
+    expect(lockedTx.notificationOutbox.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks expiry after waiting for the recipient lock and never submits an expired invitation', async () => {
+    let clock = NOW;
+    const lockedTx = tx({
+      $queryRaw: vi.fn().mockImplementation(async () => {
+        clock = new Date(NOW.getTime() + 2_000);
+        return [{ id: 'user-1' }];
+      }),
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 1_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    });
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 1_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      $transaction: vi.fn(async (run: any) => run(lockedTx)),
+    });
+
+    await expect(processInvitationOutboxRow(
+      db,
+      claimedRow({ invitationExpiresAt: new Date(NOW.getTime() + 1_000) }),
+      NOW,
+      () => clock,
+    )).resolves.toBe('dead');
+
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(lockedTx.notificationOutbox.updateMany).toHaveBeenCalledTimes(1);
+    expect(lockedTx.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+    }));
+  });
+
+  it('returns lost lease without SMTP when PostgreSQL bounds recipient lock contention', async () => {
+    const db = tx({
+      user: { findFirst: vi.fn().mockResolvedValue(user({
+        emailVerificationToken: 'signed-token',
+        emailVerificationExpires: new Date(NOW.getTime() + 10 * 60_000),
+        emailVerificationInvitationId: 'invitation-1',
+      })) },
+      $transaction: vi.fn().mockRejectedValue({ code: 'P2010', meta: { code: '55P03' } }),
+    });
+
+    await expect(processInvitationOutboxRow(
+      db,
+      claimedRow({ invitationExpiresAt: new Date(NOW.getTime() + 10 * 60_000) }),
+      NOW,
+      () => NOW,
+    )).resolves.toBe('retry');
+
+    expect(sendMailMock).not.toHaveBeenCalled();
   });
 
   it('settles a reclaimed terminal processing row without transport', async () => {
@@ -403,6 +725,34 @@ describe('tenant access invitation lifecycle', () => {
       where: expect.objectContaining({ companyId: 'company-1', recipientId: 'user-1', invitationId: 'invitation-1' }),
       data: expect.objectContaining({ deliveryStatus: 'CONFIRMED' }),
     }));
+  });
+
+  it('reconciles ambiguous quarantine to CONFIRMED without opening a resend', async () => {
+    const db = tx({
+      notificationOutbox: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+    const current = user({
+      emailVerificationToken: 'token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW)).resolves.toBe(true);
+    expect(db.notificationOutbox.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { deliveryStatus: { in: ['SUBMITTING', 'SUBMISSION_UNKNOWN'] } },
+      data: {
+        status: 'SENT',
+        deliveryStatus: 'CONFIRMED',
+        lockExpiresAt: null,
+        lockToken: null,
+        submissionDeadlineAt: null,
+      },
+    });
+    expect(db.notificationOutbox.updateMany.mock.calls.some((call: any[]) => (
+      call[0]?.data?.status === 'PENDING'
+    ))).toBe(false);
   });
 
   it('keeps legacy null-lifecycle token consumption valid without correlation', async () => {
@@ -525,8 +875,12 @@ describe('tenant access invitation lifecycle', () => {
       lastAttemptAt: NOW, submittedAt: NOW, availableAt: NOW, providerMessageId: 'secret-provider', lastError: 'raw', payload: { token: 'secret' },
     } as any, NOW);
     expect(summary).toEqual({
+      outboxId: undefined,
+      version: null,
       status: 'EXPIRED', executionStatus: 'SENT', lastAttemptAt: NOW.toISOString(), submittedAt: NOW.toISOString(),
       nextRetryAt: null, resendAvailableAt: new Date(NOW.getTime() - 1).toISOString(), resendAllowed: true,
+      quarantinedAt: null,
+      reconciliationDecision: null,
     });
     expect(JSON.stringify(summary)).not.toMatch(/provider|token|payload|error/i);
   });
@@ -587,6 +941,18 @@ describe('tenant access invitation lifecycle', () => {
     expect(summary).toMatchObject({ status: 'EXPIRED', nextRetryAt: null });
   });
 
+  it('shows confirmed lifecycle truth after verification while retaining the complaint suppression marker', () => {
+    const summary = getInvitationSummary(user({
+      emailVerified: true,
+      emailDeliveryComplaintAt: new Date(NOW.getTime() - 60_000),
+    }), {
+      status: 'SENT', deliveryStatus: 'CONFIRMED', invitationExpiresAt: new Date(NOW.getTime() + 60_000),
+      lastAttemptAt: NOW, submittedAt: NOW, availableAt: NOW,
+    }, NOW);
+
+    expect(summary).toMatchObject({ status: 'CONFIRMED', resendAllowed: false });
+  });
+
   it.each([
     ['verified pending', { emailVerified: true }, { status: 'SENT' }, false],
     ['inactive', { isActive: false }, { status: 'SENT' }, false],
@@ -611,14 +977,16 @@ describe('tenant access invitation lifecycle', () => {
   it('enforces the complete frozen transition matrix and event-time guard', () => {
     const matrix: Record<string, string[]> = {
       QUEUED: ['SMTP_ACCEPTED', 'DEFERRED', 'DROPPED', 'CONFIRMED', 'EXPIRED'],
+      SUBMITTING: ['SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
+      SUBMISSION_UNKNOWN: ['SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
       DEFERRED: ['SMTP_ACCEPTED', 'DEFERRED', 'PROVIDER_DELIVERED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
-      SMTP_ACCEPTED: ['PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
+      SMTP_ACCEPTED: ['SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED', 'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
       PROVIDER_DELIVERED: ['BOUNCED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED'],
       BOUNCED: ['CONFIRMED', 'EXPIRED'],
       DROPPED: ['CONFIRMED', 'EXPIRED'],
       COMPLAINED: ['CONFIRMED', 'EXPIRED'],
-      CONFIRMED: ['CONFIRMED'],
-      EXPIRED: ['EXPIRED'],
+      CONFIRMED: ['CONFIRMED', 'COMPLAINED'],
+      EXPIRED: ['EXPIRED', 'COMPLAINED'],
     };
     const states = Object.keys(matrix);
     for (const from of states) {
@@ -629,5 +997,7 @@ describe('tenant access invitation lifecycle', () => {
     }
     expect(isAllowedInvitationDeliveryTransition('CONFIRMED', 'CONFIRMED', NOW, new Date(NOW.getTime() - 1))).toBe(true);
     expect(isAllowedInvitationDeliveryTransition('SMTP_ACCEPTED', 'DEFERRED', NOW, new Date(NOW.getTime() - 1))).toBe(false);
+    expect(isAllowedInvitationDeliveryTransition('EXPIRED', 'COMPLAINED', NOW, new Date(NOW.getTime() - 1))).toBe(true);
+    expect(isAllowedInvitationDeliveryTransition('CONFIRMED', 'COMPLAINED', NOW, new Date(NOW.getTime() - 1))).toBe(true);
   });
 });

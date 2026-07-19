@@ -124,6 +124,7 @@ describe('capability navigation surface matrix', () => {
         const facilityId = 'facility-current';
 
         expect(item.capability).toBe(CAPABILITY_KEYS.FACILITIES_READ);
+        expect(item.href).toBe('/assets');
         expect(desktopDecision(item, sector, capabilities, facilityId)).toBe(true);
         expect(mobileDecision(item, capabilities, facilityId, sector)).toBe(true);
         expect(paletteDecision(item, capabilities, facilityId, sector)).toBe(true);

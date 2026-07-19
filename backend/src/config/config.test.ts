@@ -108,9 +108,45 @@ describe('validateConfig', () => {
         process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
         process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
         process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-server-only-correlation-secret-32-bytes';
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('rejects reuse of the provider-adapter webhook key for correlation tokens', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = process.env.EMAIL_DELIVERY_WEBHOOK_SECRET;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('EMAIL_DELIVERY_CORRELATION_SECRET');
+    });
+
+    it('accepts a distinct previous correlation key for bounded rotation overlap', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-current-correlation-secret-at-least-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS = 'a-previous-correlation-secret-at-least-32-bytes';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('rejects a reused or weak previous correlation key', async () => {
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-current-correlation-secret-at-least-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS = process.env.EMAIL_DELIVERY_CORRELATION_SECRET;
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS');
     });
 
     it('reads PORT from env', async () => {

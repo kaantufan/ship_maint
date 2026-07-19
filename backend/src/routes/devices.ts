@@ -1,13 +1,13 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { authenticate } from '../middleware';
-import { sendDeviceDeletionConfirmation } from '../services/emailService';
 import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authService } from '../services/authService';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
-import { safeEmailErrorMetadata } from '../utils/emailSafety';
+import { buildErrorResponse } from '../utils/errors';
+import { SecurityEmailSuppressedError } from '../services/securityEventOutboxService';
 
 const router = Router();
 
@@ -84,68 +84,26 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 // ============================================
 router.delete('/:id', authenticate, async (req: Request, res: Response) => {
     try {
-        const db = getTenantPrisma(req.user!.companyId);
-        const session = await db.deviceSession.findFirst({
-            where: {
-                id: req.params.id,
-                userId: req.user!.id,
-                companyId: req.user!.companyId,
-                isActive: true
-            }
-        });
-
-        if (!session) {
-            res.status(404).json({ success: false, error: 'Device session not found' });
+        const queued = await authService.requestDeviceSessionRemoval(
+            req.user!.companyId,
+            req.user!.id,
+            req.params.id,
+        );
+        if (!queued) {
+            res.status(404).json(buildErrorResponse('DEVICE_SESSION_NOT_FOUND', 'Device session not found'));
             return;
         }
-
-        // Generate confirmation token
-        const confirmToken = crypto.randomBytes(32).toString('hex');
-        const confirmExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
-        const confirmationStored = await db.deviceSession.updateMany({
-            where: {
-                id: session.id,
-                userId: req.user!.id,
-                companyId: req.user!.companyId,
-                isActive: true,
-            },
-            data: {
-                deleteConfirmToken: confirmToken,
-                deleteConfirmExpires: confirmExpires
-            }
-        });
-        if (confirmationStored.count !== 1) {
-            res.status(409).json({ success: false, error: 'Device session changed; retry the request' });
-            return;
-        }
-
-        // Get user info for email
-        const user = await db.user.findFirst({
-            where: { id: req.user!.id, companyId: req.user!.companyId },
-            select: { email: true, name: true }
-        });
-
-        if (user) {
-            sendDeviceDeletionConfirmation(
-                user.email,
-                { browser: session.browser || undefined, os: session.os || undefined, deviceType: session.deviceType },
-                confirmToken,
-                user.name
-            ).catch((error) => logger.warn('Device deletion email submission failed', {
-                userId: req.user!.id,
-                companyId: req.user!.companyId,
-                ...safeEmailErrorMetadata(error),
-            }));
-        }
-
-        res.json({
+        res.status(202).json({
             success: true,
-            message: 'Confirmation email submission initiated. Delivery is not guaranteed.'
+            message: 'Device removal confirmation queued.',
         });
     } catch (error) {
+        if (error instanceof SecurityEmailSuppressedError) {
+            res.status(409).json(buildErrorResponse(error.code, error.message));
+            return;
+        }
         logger.error('Error requesting device deletion', { error });
-        res.status(500).json({ success: false, error: 'Failed to request device removal' });
+        res.status(500).json(buildErrorResponse('DEVICE_REMOVAL_REQUEST_FAILED', 'Failed to request device removal'));
     }
 });
 
@@ -157,13 +115,13 @@ router.post('/confirm-delete',
         try {
             const { token } = req.body;
             if (!token) {
-                res.status(400).json({ success: false, error: 'Token is required' });
+                res.status(400).json(buildErrorResponse('DEVICE_CONFIRMATION_TOKEN_REQUIRED', 'Token is required'));
                 return;
             }
 
             const removed = await authService.confirmDeviceSessionRemoval(token);
             if (!removed) {
-                res.status(400).json({ success: false, error: 'Invalid or expired confirmation token' });
+                res.status(400).json(buildErrorResponse('DEVICE_CONFIRMATION_INVALID', 'Invalid or expired confirmation token'));
                 return;
             }
 
@@ -179,7 +137,7 @@ router.post('/confirm-delete',
             res.json({ success: true, message: 'Device has been removed and logged out.' });
         } catch (error) {
             logger.error('Error confirming device deletion', { error });
-            res.status(500).json({ success: false, error: 'Failed to remove device' });
+            res.status(500).json(buildErrorResponse('DEVICE_REMOVAL_FAILED', 'Failed to remove device'));
         }
     }
 );

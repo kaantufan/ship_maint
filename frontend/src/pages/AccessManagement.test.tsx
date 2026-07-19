@@ -11,6 +11,7 @@ const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
         changeState: vi.fn(),
         resetPassword: vi.fn(),
         resendConfirmation: vi.fn(),
+        reconcileInvitation: vi.fn(),
     },
     mockToast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -95,6 +96,8 @@ const accessUser = {
     assignableRoles: ['TECHNICIAN', 'VIEWER'] as const,
     denialReasons: {},
     invitation: {
+        outboxId: 'outbox-1',
+        version: '2026-07-19T10:00:00.000Z',
         status: 'QUEUED' as const,
         executionStatus: 'FAILED' as const,
         lastAttemptAt: null,
@@ -102,6 +105,21 @@ const accessUser = {
         nextRetryAt: '2026-07-18T10:05:00.000Z',
         resendAvailableAt: null,
         resendAllowed: true,
+        quarantinedAt: null,
+        reconciliationDecision: null,
+    },
+};
+
+const quarantinedUser = {
+    ...accessUser,
+    allowedActions: ['RECONCILE_INVITATION'] as const,
+    invitation: {
+        ...accessUser.invitation,
+        status: 'SUBMISSION_UNKNOWN' as const,
+        executionStatus: 'QUARANTINED' as const,
+        lastAttemptAt: '2026-07-19T09:59:00.000Z',
+        quarantinedAt: '2026-07-19T10:00:00.000Z',
+        resendAllowed: false,
     },
 };
 
@@ -376,6 +394,203 @@ describe('Access Management', () => {
         expect(await screen.findByLabelText('Name')).toHaveValue('');
         expect(screen.getByLabelText('Email')).toHaveValue('');
         expect(screen.getByLabelText('Access role')).toHaveValue('TECHNICIAN');
+    });
+
+    it('renders quarantined submission truth, timestamp, recovery guidance, and only reconciliation actions', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [quarantinedUser] });
+
+        renderPage('ADMIN');
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('The sending result is unknown');
+        expect(alert).toHaveTextContent('may already have received the invitation');
+        expect(screen.getByText('formatted:2026-07-19T10:00:00.000Z')).toBeInTheDocument();
+        expect(screen.getAllByText(/check Spam or Junk and allowlist the sender/i).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(/does not guarantee inbox delivery/i).length).toBeGreaterThan(0);
+        expect(screen.getByRole('button', { name: /approve one retry ada lovelace/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /cancel this attempt ada lovelace/i })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /resend confirmation/i })).not.toBeInTheDocument();
+    });
+
+    it('renders SUBMITTING as neutral progress without resend or reconciliation controls', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                allowedActions: ['RESEND_CONFIRMATION', 'RECONCILE_INVITATION'],
+                invitation: {
+                    ...accessUser.invitation,
+                    status: 'SUBMITTING',
+                    executionStatus: 'PROCESSING',
+                    resendAllowed: true,
+                },
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Sending in progress')).toBeInTheDocument();
+        expect(screen.getByText(/SMTP submission is currently in progress/i)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /resend confirmation/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /approve one retry/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /cancel this attempt/i })).not.toBeInTheDocument();
+    });
+
+    it('keeps an administrator-cancelled ambiguous outcome visible without offering another action', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...quarantinedUser,
+                allowedActions: [],
+                invitation: {
+                    ...quarantinedUser.invitation,
+                    executionStatus: 'DEAD_LETTER' as const,
+                    reconciliationDecision: 'CANCELLED' as const,
+                },
+            }],
+        });
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Attempt cancelled by administrator')).toBeInTheDocument();
+        expect(screen.getByText('Operator decision')).toBeInTheDocument();
+        expect(screen.getByText('Cancelled')).toBeInTheDocument();
+        expect(screen.getByText(/without inferring whether the invitation was delivered or failed/i)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /resend confirmation/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /approve one retry/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /cancel this attempt/i })).not.toBeInTheDocument();
+    });
+
+    it('requires a decision-compatible allowlisted reason and submits one retry with exact versions', async () => {
+        let resolveReconciliation!: (value: unknown) => void;
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [quarantinedUser] });
+        mockTenantAccessAPI.reconcileInvitation.mockReturnValue(new Promise((resolve) => {
+            resolveReconciliation = resolve;
+        }));
+        renderPage('ADMIN');
+
+        const retryTrigger = await screen.findByRole('button', { name: /approve one retry ada lovelace/i });
+        fireEvent.click(retryTrigger);
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toHaveAccessibleName('Approve one invitation retry');
+        expect(dialog).toHaveAccessibleDescription(/recipient may already have received/i);
+
+        expect(screen.getByLabelText('Evidence basis')).toHaveValue('');
+        expect(screen.getByRole('option', { name: 'Provider evidence confirms the message was not accepted' })).toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: 'Reliable delivery evidence is unavailable' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: 'Cancelled as a security response' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: 'Cancelled at the recipient request' })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Approve one retry' }));
+        expect(mockTenantAccessAPI.reconcileInvitation).not.toHaveBeenCalled();
+        expect(screen.getByText('Select an evidence basis before continuing.')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('Evidence basis'), {
+            target: { value: 'PROVIDER_CONFIRMED_NOT_ACCEPTED' },
+        });
+        await waitFor(() => expect(screen.getByLabelText('Evidence basis')).toHaveValue('PROVIDER_CONFIRMED_NOT_ACCEPTED'));
+        const confirm = screen.getByRole('button', { name: 'Approve one retry' });
+        fireEvent.click(confirm);
+        await waitFor(() => expect(mockTenantAccessAPI.reconcileInvitation).toHaveBeenCalledTimes(1));
+        fireEvent.click(confirm);
+        expect(mockTenantAccessAPI.reconcileInvitation).toHaveBeenCalledTimes(1);
+        expect(mockTenantAccessAPI.reconcileInvitation).toHaveBeenCalledWith('user-2', {
+            outboxId: 'outbox-1',
+            expectedVersion: 'v-1',
+            expectedOutboxVersion: '2026-07-19T10:00:00.000Z',
+            decision: 'RETRY_APPROVED',
+            reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
+        });
+
+        await act(async () => resolveReconciliation({ data: quarantinedUser }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(mockToast.success).toHaveBeenCalledWith('One invitation retry was approved. The latest delivery state has been loaded.');
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(retryTrigger).toHaveFocus());
+    });
+
+    it('cancels or escapes from either reconciliation modal without a request', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [quarantinedUser] });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: /approve one retry ada lovelace/i }));
+        fireEvent.click(screen.getByRole('button', { name: 'Keep current state' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole('button', { name: /cancel this attempt ada lovelace/i }));
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(mockTenantAccessAPI.reconcileInvitation).not.toHaveBeenCalled();
+    });
+
+    it('submits cancellation with exact evidence and keeps the decision truthful', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [quarantinedUser] });
+        mockTenantAccessAPI.reconcileInvitation.mockResolvedValue({
+            data: {
+                ...quarantinedUser,
+                invitation: {
+                    ...quarantinedUser.invitation,
+                    executionStatus: 'DEAD_LETTER',
+                    reconciliationDecision: 'CANCELLED',
+                },
+            },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: /cancel this attempt ada lovelace/i }));
+        expect(screen.getByRole('dialog')).toHaveAccessibleName('Cancel ambiguous invitation attempt');
+        const reason = screen.getByLabelText('Evidence basis');
+        expect(screen.getByRole('option', { name: 'Provider evidence confirms the message was not accepted' })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Reliable delivery evidence is unavailable' })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Cancelled as a security response' })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Cancelled at the recipient request' })).toBeInTheDocument();
+        fireEvent.change(reason, {
+            target: { value: 'EVIDENCE_UNAVAILABLE' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel this attempt' }));
+
+        await waitFor(() => expect(mockTenantAccessAPI.reconcileInvitation).toHaveBeenCalledWith('user-2', {
+            outboxId: 'outbox-1',
+            expectedVersion: 'v-1',
+            expectedOutboxVersion: '2026-07-19T10:00:00.000Z',
+            decision: 'CANCELLED',
+            reasonCode: 'EVIDENCE_UNAVAILABLE',
+        }));
+        expect(mockToast.success).toHaveBeenCalledWith('The ambiguous invitation attempt was cancelled. No delivery outcome was inferred.');
+    });
+
+    it.each([
+        [
+            { response: { status: 409, data: { error: { code: 'INVITATION_RECONCILIATION_STALE' } } } },
+            'The invitation state changed before this decision was applied. The latest state has been loaded; review it before acting again.',
+        ],
+        [
+            { response: { status: 503, data: { error: { code: 'SERVICE_UNAVAILABLE' } } } },
+            'Neryth could not confirm whether the decision was applied. The latest state has been loaded; verify it before acting again.',
+        ],
+    ])('refreshes after uncertain reconciliation without claiming success', async (failure, message) => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [quarantinedUser] });
+        mockTenantAccessAPI.reconcileInvitation.mockRejectedValue(failure);
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: /approve one retry ada lovelace/i }));
+        fireEvent.change(screen.getByLabelText('Evidence basis'), {
+            target: { value: 'PROVIDER_CONFIRMED_NOT_ACCEPTED' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Approve one retry' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(message));
+        expect(mockToast.success).not.toHaveBeenCalled();
+        await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it('does not expose reconciliation controls when a capability is forged or absent', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{ ...quarantinedUser, allowedActions: ['RESEND_CONFIRMATION'] }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Sending result unknown')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /approve one retry/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /cancel this attempt/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /resend confirmation/i })).not.toBeInTheDocument();
     });
 
     it.each([
@@ -735,11 +950,14 @@ describe('Access Management', () => {
     it.each([
         ['resend', new Error('network reset')],
         ['resend', { response: { status: 503, data: { error: { message: 'unsafe server text' } } } }],
+        ['approve', new Error('network reset')],
         ['create', new Error('network reset')],
         ['create', { response: { status: 500, data: { error: { message: 'unsafe server text' } } } }],
     ] as const)('treats an unknown %s outcome as uncertain and reconciles server state', async (operation, failure) => {
         if (operation === 'resend') {
             mockTenantAccessAPI.resendConfirmation.mockRejectedValue(failure);
+        } else if (operation === 'approve') {
+            mockTenantAccessAPI.changeState.mockRejectedValue(failure);
         } else {
             mockTenantAccessAPI.create.mockRejectedValue(failure);
         }
@@ -747,6 +965,8 @@ describe('Access Management', () => {
 
         if (operation === 'resend') {
             fireEvent.click(await screen.findByRole('button', { name: 'Resend confirmation Ada Lovelace' }));
+        } else if (operation === 'approve') {
+            fireEvent.click(await screen.findByRole('button', { name: 'Approve Ada Lovelace' }));
         } else {
             fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
             fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
@@ -952,11 +1172,13 @@ describe('Access Management', () => {
         await waitFor(() => expect(mockTenantAccessAPI.resendConfirmation).toHaveBeenCalledWith('user-2', 'v-1'));
     });
 
-    it('surfaces non-conflict mutation errors and supports cancelling account creation', async () => {
+    it('treats an approve 5xx as uncertain and supports cancelling account creation', async () => {
         mockTenantAccessAPI.changeState.mockRejectedValue({ response: { status: 500, data: { error: { message: 'Service unavailable' } } } });
         renderPage('ADMIN');
         fireEvent.click(await screen.findByRole('button', { name: 'Approve Ada Lovelace' }));
-        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Service unavailable'));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
+        ));
 
         fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
         expect(screen.getByRole('dialog')).toBeInTheDocument();

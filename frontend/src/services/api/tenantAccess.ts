@@ -9,7 +9,8 @@ export type TenantAccessAction =
     | 'APPROVE'
     | 'RESTORE'
     | 'RESET_PASSWORD'
-    | 'RESEND_CONFIRMATION';
+    | 'RESEND_CONFIRMATION'
+    | 'RECONCILE_INVITATION';
 
 export interface TenantOperationalRank {
     id: string;
@@ -18,6 +19,8 @@ export interface TenantOperationalRank {
 
 export type TenantInvitationDeliveryStatus =
     | 'QUEUED'
+    | 'SUBMITTING'
+    | 'SUBMISSION_UNKNOWN'
     | 'SMTP_ACCEPTED'
     | 'PROVIDER_DELIVERED'
     | 'DEFERRED'
@@ -31,11 +34,14 @@ export type TenantInvitationDeliveryStatus =
 export type TenantInvitationExecutionStatus =
     | 'PENDING'
     | 'PROCESSING'
+    | 'QUARANTINED'
     | 'SENT'
     | 'FAILED'
     | 'DEAD_LETTER';
 
 export interface TenantInvitationSummary {
+    outboxId: string;
+    version: string;
     status: TenantInvitationDeliveryStatus;
     executionStatus: TenantInvitationExecutionStatus;
     lastAttemptAt: string | null;
@@ -43,6 +49,23 @@ export interface TenantInvitationSummary {
     nextRetryAt: string | null;
     resendAvailableAt: string | null;
     resendAllowed: boolean;
+    quarantinedAt: string | null;
+    reconciliationDecision: TenantInvitationReconciliationDecision | null;
+}
+
+export type TenantInvitationReconciliationDecision = 'RETRY_APPROVED' | 'CANCELLED';
+export type TenantInvitationReconciliationReasonCode =
+    | 'PROVIDER_CONFIRMED_NOT_ACCEPTED'
+    | 'EVIDENCE_UNAVAILABLE'
+    | 'SECURITY_RESPONSE'
+    | 'RECIPIENT_REQUEST';
+
+export interface ReconcileTenantInvitationInput {
+    outboxId: string;
+    expectedVersion: string;
+    expectedOutboxVersion: string;
+    decision: TenantInvitationReconciliationDecision;
+    reasonCode: TenantInvitationReconciliationReasonCode;
 }
 
 export interface TenantAccessUser {
@@ -79,9 +102,7 @@ export interface ChangeTenantAccessRoleInput {
 }
 
 export interface ChangeTenantAccessStateInput {
-    action?: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
-    isActive?: boolean;
-    status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+    action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE';
     expectedVersion: string;
 }
 
@@ -94,16 +115,30 @@ export interface TenantAccessMutationResponse {
 type BackendTenantInvitationDeliveryStatus = Exclude<TenantInvitationDeliveryStatus, 'UNAVAILABLE'>;
 
 const invitationDeliveryStatuses = new Set<BackendTenantInvitationDeliveryStatus>([
-    'QUEUED', 'SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED',
+    'QUEUED', 'SUBMITTING', 'SUBMISSION_UNKNOWN', 'SMTP_ACCEPTED', 'PROVIDER_DELIVERED', 'DEFERRED', 'BOUNCED',
     'DROPPED', 'COMPLAINED', 'CONFIRMED', 'EXPIRED',
 ]);
 const invitationExecutionStatuses = new Set<TenantInvitationExecutionStatus>([
-    'PENDING', 'PROCESSING', 'SENT', 'FAILED', 'DEAD_LETTER',
+    'PENDING', 'PROCESSING', 'QUARANTINED', 'SENT', 'FAILED', 'DEAD_LETTER',
+]);
+const invitationReconciliationDecisions = new Set<TenantInvitationReconciliationDecision>([
+    'RETRY_APPROVED', 'CANCELLED',
 ]);
 
-function sanitizeInvitationSummary(value: unknown): TenantInvitationSummary | null {
-    if (value === null) return null;
-    const unavailableSummary = (): TenantInvitationSummary => ({
+function isCanonicalIsoTimestamp(value: unknown): value is string {
+    if (typeof value !== 'string') return false;
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString() === value;
+}
+
+function isCanonicalIsoTimestampOrNull(value: unknown): value is string | null {
+    return value === null || isCanonicalIsoTimestamp(value);
+}
+
+function unavailableInvitationSummary(): TenantInvitationSummary {
+    return {
+        outboxId: '',
+        version: '',
         status: 'UNAVAILABLE',
         executionStatus: 'FAILED',
         lastAttemptAt: null,
@@ -111,20 +146,60 @@ function sanitizeInvitationSummary(value: unknown): TenantInvitationSummary | nu
         nextRetryAt: null,
         resendAvailableAt: null,
         resendAllowed: false,
-    });
-    if (typeof value !== 'object' || Array.isArray(value)) return unavailableSummary();
+        quarantinedAt: null,
+        reconciliationDecision: null,
+    };
+}
+
+function sanitizeInvitationSummary(value: unknown): TenantInvitationSummary | null {
+    if (value === null) return null;
+    if (typeof value !== 'object' || Array.isArray(value)) return unavailableInvitationSummary();
     const invitation = value as Record<string, unknown>;
+    const reconciliationDecision = invitation.reconciliationDecision;
+    const timestampsValid = [
+        invitation.lastAttemptAt,
+        invitation.submittedAt,
+        invitation.nextRetryAt,
+        invitation.resendAvailableAt,
+        invitation.quarantinedAt,
+    ].every(isCanonicalIsoTimestampOrNull);
     if (!invitationDeliveryStatuses.has(invitation.status as BackendTenantInvitationDeliveryStatus)
         || !invitationExecutionStatuses.has(invitation.executionStatus as TenantInvitationExecutionStatus)
-        || typeof invitation.resendAllowed !== 'boolean') return unavailableSummary();
+        || typeof invitation.resendAllowed !== 'boolean'
+        || typeof invitation.outboxId !== 'string'
+        || !/^[A-Za-z0-9_-]{1,128}$/.test(invitation.outboxId)
+        || !isCanonicalIsoTimestamp(invitation.version)
+        || !timestampsValid
+        || !(reconciliationDecision === null
+            || invitationReconciliationDecisions.has(reconciliationDecision as TenantInvitationReconciliationDecision))) {
+        return unavailableInvitationSummary();
+    }
+    const status = invitation.status as BackendTenantInvitationDeliveryStatus;
+    const executionStatus = invitation.executionStatus as TenantInvitationExecutionStatus;
+    const isSubmitting = status === 'SUBMITTING';
+    const isUnknown = status === 'SUBMISSION_UNKNOWN';
+    const isQuarantined = executionStatus === 'QUARANTINED';
+    const isCancelled = reconciliationDecision === 'CANCELLED';
+    if ((isSubmitting && executionStatus !== 'PROCESSING')
+        || (!isSubmitting && executionStatus === 'PROCESSING' && status === 'SUBMISSION_UNKNOWN')
+        || (isQuarantined && (!isUnknown || invitation.quarantinedAt === null))
+        || (isUnknown && !((isQuarantined && !isCancelled)
+            || (executionStatus === 'DEAD_LETTER' && isCancelled)))
+        || ((isSubmitting || isUnknown || isQuarantined) && invitation.resendAllowed)) {
+        return unavailableInvitationSummary();
+    }
     return {
-        status: invitation.status as TenantInvitationDeliveryStatus,
-        executionStatus: invitation.executionStatus as TenantInvitationExecutionStatus,
-        lastAttemptAt: typeof invitation.lastAttemptAt === 'string' ? invitation.lastAttemptAt : null,
-        submittedAt: typeof invitation.submittedAt === 'string' ? invitation.submittedAt : null,
-        nextRetryAt: typeof invitation.nextRetryAt === 'string' ? invitation.nextRetryAt : null,
-        resendAvailableAt: typeof invitation.resendAvailableAt === 'string' ? invitation.resendAvailableAt : null,
+        outboxId: invitation.outboxId,
+        version: invitation.version,
+        status,
+        executionStatus,
+        lastAttemptAt: invitation.lastAttemptAt as string | null,
+        submittedAt: invitation.submittedAt as string | null,
+        nextRetryAt: invitation.nextRetryAt as string | null,
+        resendAvailableAt: invitation.resendAvailableAt as string | null,
         resendAllowed: invitation.resendAllowed,
+        quarantinedAt: invitation.quarantinedAt as string | null,
+        reconciliationDecision: reconciliationDecision as TenantInvitationReconciliationDecision | null,
     };
 }
 
@@ -175,6 +250,14 @@ export const tenantAccessAPI = {
         const { data } = await api.post(`/tenant-access/${id}/resend-confirmation`, {
             expectedVersion,
         });
+        return sanitizeResponse(data) as TenantAccessMutationResponse;
+    },
+
+    reconcileInvitation: async (
+        id: string,
+        input: ReconcileTenantInvitationInput,
+    ): Promise<TenantAccessMutationResponse> => {
+        const { data } = await api.post(`/tenant-access/${id}/invitation-reconciliation`, input);
         return sanitizeResponse(data) as TenantAccessMutationResponse;
     },
 };

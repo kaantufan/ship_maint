@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { validateSendGridStartup } from './sendgrid';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -59,6 +60,8 @@ export const config = {
     emailDeliveryWebhook: {
         enabled: process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED === 'true',
         secret: process.env.EMAIL_DELIVERY_WEBHOOK_SECRET || '',
+        correlationSecret: process.env.EMAIL_DELIVERY_CORRELATION_SECRET || '',
+        previousCorrelationSecret: process.env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS || '',
     },
 
     turnstile: {
@@ -127,6 +130,8 @@ export function validateConfig(): void {
 
     if (config.emailDeliveryWebhook.enabled) {
         const secret = config.emailDeliveryWebhook.secret;
+        const correlationSecret = config.emailDeliveryWebhook.correlationSecret;
+        const previousCorrelationSecret = config.emailDeliveryWebhook.previousCorrelationSecret;
         if (
             Buffer.byteLength(secret, 'utf8') < 32
             || secret === config.jwtSecret
@@ -135,7 +140,31 @@ export function validateConfig(): void {
         ) {
             throw new Error('EMAIL_DELIVERY_WEBHOOK_SECRET must be a dedicated 32+ byte secret when the webhook is enabled.');
         }
+        if (
+            Buffer.byteLength(correlationSecret, 'utf8') < 32
+            || correlationSecret === secret
+            || correlationSecret === config.jwtSecret
+            || (config.adminJwtSecret && correlationSecret === config.adminJwtSecret)
+            || (config.adminSessionHmacSecret && correlationSecret === config.adminSessionHmacSecret)
+        ) {
+            throw new Error('EMAIL_DELIVERY_CORRELATION_SECRET must be a dedicated server-only 32+ byte secret when the webhook is enabled.');
+        }
+        if (
+            previousCorrelationSecret
+            && (
+                Buffer.byteLength(previousCorrelationSecret, 'utf8') < 32
+                || previousCorrelationSecret === correlationSecret
+                || previousCorrelationSecret === secret
+                || previousCorrelationSecret === config.jwtSecret
+                || (config.adminJwtSecret && previousCorrelationSecret === config.adminJwtSecret)
+                || (config.adminSessionHmacSecret && previousCorrelationSecret === config.adminSessionHmacSecret)
+            )
+        ) {
+            throw new Error('EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS must be a distinct server-only 32+ byte secret when set.');
+        }
     }
+
+    validateSendGridStartup(process.env);
 
     if (config.nodeEnv === 'production') {
         if (config.adminJwtSecret.length < 32) {
