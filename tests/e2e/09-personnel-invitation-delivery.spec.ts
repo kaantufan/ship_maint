@@ -27,6 +27,8 @@ function isTenantAccessList(request: Request): boolean {
 }
 
 test.describe('Provider-disabled personnel invitation acceptance', () => {
+    test.use({ serviceWorkers: 'block' });
+
     test('persists one queued invitation and keeps delivery guidance truthful after refresh', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
         const invitationEmail = `audit.invitee.${process.env.AUDIT_EMAIL_SUFFIX}@neryth.test`;
         const createRequests: string[] = [];
@@ -39,6 +41,7 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         await expect(loggedInAdmin.getByText(
             /If no message arrives, ask the recipient to check Spam or Junk and allowlist the sender\./,
         ).first()).toBeVisible();
+        expect(await loggedInAdmin.evaluate(() => navigator.serviceWorker.controller === null)).toBe(true);
 
         await loggedInAdmin.getByRole('button', { name: 'Create user', exact: true }).click();
         await loggedInAdmin.getByLabel('Name', { exact: true }).fill('Audit Invitation Target');

@@ -367,10 +367,23 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
 
 test('focused invitation acceptance consumes each response body only once', async () => {
   const source = await readFile(personnelInvitationDelivery, 'utf8');
+  assert.match(source, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
+  assert.match(source, /navigator\.serviceWorker\.controller === null/);
   assert.doesNotMatch(source, /expect\([^\n]*await\s+[A-Za-z][A-Za-z0-9]*Response\.text\(\)/);
   assert.equal((source.match(/createResponse\.json\(\)/g) ?? []).length, 1);
   assert.equal((source.match(/listResponse\.json\(\)/g) ?? []).length, 1);
   assert.doesNotMatch(source, /createResponse\.text\(\)|listResponse\.text\(\)/);
+
+  const scoped = spawnSync('rg', [
+    '-l',
+    "test\\.use\\(\\{ serviceWorkers: 'block' \\}\\)",
+    'tests/e2e',
+  ], { cwd: repoRoot, encoding: 'utf8' });
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.deepEqual(scoped.stdout.trim().split('\n').sort(), [
+    'tests/e2e/08-selected-facility-assets.spec.ts',
+    'tests/e2e/09-personnel-invitation-delivery.spec.ts',
+  ]);
 });
 
 test('machine-readable verifier synthetic adversarial matrix passes', () => {
