@@ -7,6 +7,14 @@ import {
 } from './sendgridEventWebhookService';
 import { HttpError } from '../utils/errors';
 
+const webhookMocks = vi.hoisted(() => ({
+    ingestProviderEmailDeliveryEvent: vi.fn(),
+}));
+
+vi.mock('./emailDeliveryWebhookService', () => ({
+    ingestProviderEmailDeliveryEvent: webhookMocks.ingestProviderEmailDeliveryEvent,
+}));
+
 // Official @sendgrid/eventwebhook fixture, pinned from sendgrid-nodejs
 // commit 498e2329e87d804d83f4a7b519d33fa09198d0ca.
 const OFFICIAL_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE83T4O/n84iotIvIW4mdBgQ/7dAfSmpqIM8kF9mN1flpVKS3GRqe62gw+2fNNRaINXvVpiglSI8eNEc6wEA3F+g==';
@@ -183,5 +191,51 @@ describe('SendGrid batch outcome', () => {
         const result = await processSendGridBatch([spam], ingest, new Date('2026-07-20T12:00:00.000Z'), { recordImmediateSignal });
         expect(result).toMatchObject({ statusCode: 503, counts: { transientFailed: 1 } });
         expect(ingest).not.toHaveBeenCalled();
+    });
+
+    it('uses the native provider ingress and reports a mixed-stream violation through the shared monitor', async () => {
+        const receivedAt = new Date('2026-07-20T12:00:00.000Z');
+        const processed = {
+            canonical: {
+                version: 1 as const,
+                provider: 'sendgrid',
+                eventId: 'provider-event-hash',
+                deliveryId: token,
+                status: 'processed' as const,
+                occurredAt: '2026-07-20T11:59:00.000Z',
+            },
+            transportMessageId: `<${token}@mail.example>`,
+            eventIdHash: 'm'.repeat(43),
+        };
+        const recordImmediateSignal = vi.fn().mockResolvedValue(undefined);
+        webhookMocks.ingestProviderEmailDeliveryEvent.mockImplementationOnce(async (_payload, proof) => {
+            await proof.onMixedStreamViolation();
+            return { duplicate: false };
+        });
+
+        await expect(processSendGridBatch(
+            [processed],
+            undefined,
+            receivedAt,
+            { recordImmediateSignal },
+        )).resolves.toEqual({
+            statusCode: 204,
+            counts: { applied: 1, duplicate: 0, permanentRejected: 0, transientFailed: 0 },
+        });
+
+        expect(webhookMocks.ingestProviderEmailDeliveryEvent).toHaveBeenCalledWith(processed.canonical, {
+            transportMessageId: processed.transportMessageId,
+            callbackHorizonMs: 180 * 24 * 60 * 60 * 1000,
+            receivedAt,
+            allowedOutboxEventTypes: ['TENANT_ACCESS_INVITATION'],
+            providerSafetyStateId: 'sendgrid:tenant-access-invitation',
+            onMixedStreamViolation: expect.any(Function),
+        });
+        expect(recordImmediateSignal).toHaveBeenCalledWith({
+            signalType: 'MIXED_STREAM',
+            eventIdentityHash: 'm'.repeat(43),
+            occurredAt: new Date('2026-07-20T11:59:00.000Z'),
+            receivedAt,
+        });
     });
 });

@@ -188,6 +188,39 @@ describe('email delivery webhook service', () => {
             .toBeLessThan(h.eventCreate.mock.invocationCallOrder[0]);
     });
 
+    it('fails closed when the provider safety-state lock primitive is unavailable', async () => {
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const h = harness({ transportMessageId });
+        delete (h.tx as any).$queryRaw;
+
+        await expect(ingestProviderEmailDeliveryEvent(payload({ status: 'processed' }), {
+            transportMessageId,
+            providerSafetyStateId: 'sendgrid:tenant-access-invitation',
+        }, h.deps as any)).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'EMAIL_PROVIDER_SAFETY_STATE_UNAVAILABLE',
+            message: 'Email provider safety state is unavailable',
+        });
+        expect(h.eventCreate).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the provider safety-state row cannot be locked', async () => {
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const h = harness({ transportMessageId });
+        h.tx.$queryRaw.mockResolvedValueOnce([]);
+
+        await expect(ingestProviderEmailDeliveryEvent(payload({ status: 'processed' }), {
+            transportMessageId,
+            providerSafetyStateId: 'sendgrid:tenant-access-invitation',
+        }, h.deps as any)).rejects.toMatchObject({
+            statusCode: 503,
+            code: 'EMAIL_PROVIDER_SAFETY_STATE_UNAVAILABLE',
+            message: 'Email provider safety state is unavailable',
+        });
+        expect(h.tx.$queryRaw).toHaveBeenCalledOnce();
+        expect(h.eventCreate).not.toHaveBeenCalled();
+    });
+
     it('resolves an ambiguous submission to SMTP_ACCEPTED on processed evidence', async () => {
         const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
         const h = harness({

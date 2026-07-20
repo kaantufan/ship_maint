@@ -108,6 +108,54 @@ describe('admin provider incident operations', () => {
         expect(missing.json).toHaveBeenCalledWith({
             error: { code: 'PROVIDER_STATE_UNAVAILABLE', message: 'Provider safety state is unavailable.' },
         });
+
+        mocks.getState.mockRejectedValueOnce(new Error('monitor unavailable'));
+        const failed = response();
+        await get({} as any, failed);
+        expect(failed.status).toHaveBeenCalledWith(503);
+        expect(failed.json).toHaveBeenCalledWith({
+            error: { code: 'PROVIDER_STATE_UNAVAILABLE', message: 'Provider safety state is unavailable.' },
+        });
+    });
+
+    it('rejects a malformed incident id before invoking provider operations', async () => {
+        const handlers = stack('post', '/sendgrid-invitation/:incidentId/acknowledge');
+        const req = { params: { incidentId: 'not-a-uuid' }, adminUser: { id: 'admin-1' } } as any;
+        const res = response();
+        const next = vi.fn();
+
+        await handlers[2](req, res, next);
+        expect(next).toHaveBeenCalledOnce();
+        await handlers[3](req, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            error: {
+                code: 'PROVIDER_INCIDENT_REQUEST_INVALID',
+                message: 'Provider incident request is invalid.',
+            },
+        });
+        expect(mocks.acknowledge).not.toHaveBeenCalled();
+    });
+
+    it('returns a generic safe error when an acknowledgement operation fails unexpectedly', async () => {
+        mocks.acknowledge.mockRejectedValueOnce(new Error('provider secret must not escape'));
+        const acknowledge = stack('post', '/sendgrid-invitation/:incidentId/acknowledge').at(-1)!;
+        const res = response();
+
+        await acknowledge({
+            params: { incidentId: '11111111-1111-4111-8111-111111111111' },
+            adminUser: { id: 'admin-1' },
+        } as any, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith({
+            error: {
+                code: 'PROVIDER_INCIDENT_OPERATION_FAILED',
+                message: 'Provider incident operation failed.',
+            },
+        });
+        expect(JSON.stringify(res.json.mock.calls)).not.toContain('provider secret');
     });
 
     it('preserves the structured conflict contract for unsafe recovery', async () => {
