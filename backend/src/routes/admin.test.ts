@@ -1246,7 +1246,10 @@ describe('Admin Routes', () => {
                 id: targetId, email: 'target@neryth.com', role: 'PLATFORM_ADMIN', isActive: true,
             });
             mockPrisma.adminUser.update.mockResolvedValue({
-                id: targetId, email: 'target@neryth.com', role: body.role || 'PLATFORM_ADMIN', isActive: method !== 'delete',
+                id: targetId,
+                email: 'target@neryth.com',
+                role: ('role' in body ? body.role : undefined) || 'PLATFORM_ADMIN',
+                isActive: method !== 'delete',
                 name: 'Target', lastLoginAt: null, createdAt: new Date(),
             });
             const req = buildAdminReq({ method: method.toUpperCase(), params: { id: targetId }, body });
