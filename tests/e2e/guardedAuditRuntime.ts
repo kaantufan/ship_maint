@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 export type AuthenticatedPrincipal = {
+    id: string;
     email: string;
     companyId: string;
     role: string;

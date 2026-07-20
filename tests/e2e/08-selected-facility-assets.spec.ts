@@ -1,5 +1,5 @@
 import type { Page, Request, Route } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, guardedFacilitiesList, test } from './fixtures';
 
 const DEFAULT_FACILITY = 'Audit DEFAULT';
 const MARITIME_FACILITY = 'Audit MARITIME';
@@ -29,6 +29,17 @@ const ASSET_TERMINOLOGY = [
 
 function facilityDetailPath(facilityId: string): string {
     return `/api/facilities/${facilityId}`;
+}
+
+function isSelectableFacility(facility: FacilityInfo): boolean {
+    return facility.isActive === true && facility.isDeleted !== true && facility.deletedAt == null;
+}
+
+interface FacilityInfo {
+    name: string;
+    isActive?: boolean;
+    isDeleted?: boolean;
+    deletedAt?: string | null;
 }
 
 function isFacilityDetailPath(pathname: string, facilityId: string): boolean {
@@ -66,32 +77,25 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
         const selector = page.locator('button[aria-haspopup="listbox"]');
         await expect(selector).toHaveCount(1);
         await expect(selector).toBeVisible();
-        const knownAssignedFacilityNames = ASSET_TERMINOLOGY.map(({ facilityName }) => facilityName);
+        const facilitiesResponse = await guardedFacilitiesList(page);
+        expect(facilitiesResponse.status()).toBe(200);
+        const facilitiesBody = await facilitiesResponse.json() as { data?: FacilityInfo[] };
+        expect(Array.isArray(facilitiesBody.data)).toBe(true);
+        const selectableFacilityNames = (facilitiesBody.data ?? [])
+            .filter(isSelectableFacility)
+            .map((facility) => facility.name);
+        expect(selectableFacilityNames.length).toBeGreaterThan(0);
         await expect.poll(async () => {
-            const [expanded, text, authReady, queryReady, facilityCount, selectableCount, selected] = await Promise.all([
+            const [expanded, text] = await Promise.all([
                 selector.getAttribute('aria-expanded'),
                 selector.textContent(),
-                selector.getAttribute('data-audit-auth-ready'),
-                selector.getAttribute('data-audit-query-ready'),
-                selector.getAttribute('data-audit-facility-count'),
-                selector.getAttribute('data-audit-selectable-count'),
-                selector.getAttribute('data-audit-selected'),
             ]);
-            const knownText = knownAssignedFacilityNames.some((facilityName) => text?.includes(facilityName));
-            if (expanded === 'false' && knownText) return 'ready';
-            return [
-                `expanded=${expanded}`,
-                `knownText=${knownText}`,
-                `authReady=${authReady}`,
-                `queryReady=${queryReady}`,
-                `facilityCount=${facilityCount}`,
-                `selectableCount=${selectableCount}`,
-                `selected=${selected}`,
-            ].join(';');
+            return expanded === 'false'
+                && selectableFacilityNames.some((facilityName) => text?.includes(facilityName));
         }, {
             message: 'The sole facility selector must finish principal/facility hydration before opening.',
             timeout: DEFERRED_DEADLINE_MS,
-        }).toBe('ready');
+        }).toBe(true);
 
         await selector.click();
         await expect(selector).toHaveAttribute('aria-expanded', 'true');

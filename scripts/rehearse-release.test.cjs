@@ -358,9 +358,11 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   );
   assert.match(selectorHelper, /expect\.poll/);
   assert.match(selectorHelper, /aria-expanded.*false/s);
-  assert.match(selectorHelper, /ASSET_TERMINOLOGY\.map/);
+  assert.match(selectorHelper, /guardedFacilitiesList\(page\)/);
+  assert.match(selectorHelper, /isSelectableFacility/);
+  assert.doesNotMatch(selectorHelper, /knownAssignedFacilityNames|knownText/);
   assert.ok(
-    selectorHelper.indexOf('expect.poll') < selectorHelper.indexOf('selector.click()'),
+    selectorHelper.indexOf('guardedFacilitiesList(page)') < selectorHelper.indexOf('selector.click()'),
     'facility/principal readiness must be proven before the first selector click',
   );
   assert.equal((selectorHelper.match(/selector\.click\(\)/g) ?? []).length, 1);
@@ -449,6 +451,26 @@ test('guarded tenant-access reader confines the bearer token to one exact reques
   assert.doesNotMatch(source, /setExtraHTTPHeaders/);
   assert.doesNotMatch(source, /console\.(?:log|info|warn|error|debug)\([^)]*accessToken/s);
   assert.doesNotMatch(source, /return\s+accessToken/);
+  assert.match(source, /guardedFacilitiesList[\s\S]*page\.request\.get\(`\$\{environment\.backendApiUrl\}\/facilities`/);
+});
+
+test('real login cache waits for authenticated persisted principal without storing bearer tokens', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  const uncachedLogin = source.slice(
+    source.indexOf('await installGuardedReleaseTurnstile(page)'),
+    source.indexOf('export async function selectAuditFacility'),
+  );
+  assert.match(source, /readPersistedAuthenticatedPrincipal/);
+  assert.match(source, /isAuthenticated[\s\S]*state\.user\?\.id[\s\S]*state\.user\?\.companyId/);
+  assert.match(source, /['"]token['"][\s\S]*['"]refreshToken['"]/);
+  assert.ok(
+    uncachedLogin.indexOf('toHaveURL') < uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal'),
+    'post-login navigation must complete before persisted auth is snapshotted',
+  );
+  assert.ok(
+    uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal') < uncachedLogin.indexOf('cachedSessions.set'),
+    'validated persisted auth must be captured before the session is cached',
+  );
 });
 
 test('focused invitation acceptance leaves browser bodies untouched and reads durable state twice', async () => {

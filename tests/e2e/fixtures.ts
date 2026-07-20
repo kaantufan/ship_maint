@@ -31,7 +31,7 @@ export const TEST_USERS: Record<string, TestUser> = {
 
 type CachedSession = {
     cookies: Awaited<ReturnType<BrowserContext['cookies']>>;
-    persistedAuth: string | null;
+    persistedAuth: string;
     principal: AuthenticatedPrincipal;
     accessToken: string;
 };
@@ -204,6 +204,56 @@ export async function guardedTenantAccessList(page: Page): Promise<APIResponse> 
     });
 }
 
+export async function guardedFacilitiesList(page: Page): Promise<APIResponse> {
+    const environment = requireGuardedAuditEnvironment();
+    const accessToken = guardedPageAccessTokens.get(page);
+    if (!isBoundedJwt(accessToken)) {
+        throw new Error('Guarded facilities read requires this page\'s attested login-response token.');
+    }
+
+    return page.request.get(`${environment.backendApiUrl}/facilities`, {
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'cache-control': 'no-cache',
+        },
+    });
+}
+
+async function readPersistedAuthenticatedPrincipal(
+    page: Page,
+    principal: AuthenticatedPrincipal,
+): Promise<string> {
+    const persistedAuth = await page.evaluate(() => window.localStorage.getItem('auth-storage'));
+    if (!persistedAuth || persistedAuth.length > 64 * 1024) {
+        throw new Error('E2E login did not persist a bounded authenticated principal snapshot.');
+    }
+
+    try {
+        const parsed = JSON.parse(persistedAuth) as {
+            state?: {
+                isAuthenticated?: unknown;
+                user?: { id?: unknown; companyId?: unknown } | null;
+                token?: unknown;
+                refreshToken?: unknown;
+            };
+        };
+        const state = parsed.state;
+        if (
+            state?.isAuthenticated !== true
+            || state.user?.id !== principal.id
+            || state.user?.companyId !== principal.companyId
+            || Object.prototype.hasOwnProperty.call(state, 'token')
+            || Object.prototype.hasOwnProperty.call(state, 'refreshToken')
+        ) {
+            throw new Error('invalid persisted auth');
+        }
+    } catch {
+        throw new Error('E2E login did not persist the expected authenticated principal snapshot.');
+    }
+
+    return persistedAuth;
+}
+
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
     if (!user.email || !user.password) {
         throw new Error(
@@ -213,11 +263,9 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     const cached = cachedSessions.get(user.email);
     if (cached) {
         await page.context().addCookies(cached.cookies);
-        if (cached.persistedAuth) {
-            await page.addInitScript(({ key, value }) => {
-                window.localStorage.setItem(key, value);
-            }, { key: 'auth-storage', value: cached.persistedAuth });
-        }
+        await page.addInitScript(({ key, value }) => {
+            window.localStorage.setItem(key, value);
+        }, { key: 'auth-storage', value: cached.persistedAuth });
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
         return { principal: cached.principal, accessToken: cached.accessToken };
@@ -253,13 +301,17 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     }));
     const accessToken = responseBody.data?.accessToken;
     expect(isBoundedJwt(accessToken)).toBe(true);
+    await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
+    const persistedAuth = await readPersistedAuthenticatedPrincipal(
+        page,
+        principal as AuthenticatedPrincipal,
+    );
     cachedSessions.set(user.email, {
         cookies: await page.context().cookies(),
-        persistedAuth: await page.evaluate(() => window.localStorage.getItem('auth-storage')),
+        persistedAuth,
         principal: principal as AuthenticatedPrincipal,
         accessToken: accessToken as string,
     });
-    await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
     return { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
 }
 
