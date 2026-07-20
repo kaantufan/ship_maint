@@ -55,8 +55,9 @@ function finalPlaywrightStatus(test) {
 
 function sanitizeFailureMessage(message) {
   if (typeof message !== 'string' || message.length === 0) return null;
+  const ansiColorSequence = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
   return message
-    .replace(/\u001b\[[0-9;]*m/g, '')
+    .replace(ansiColorSequence, '')
     .replace(/postgresql:\/\/\S+/gi, '[database-url]')
     .replace(/https?:\/\/\S+/gi, '[url]')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+/gi, '[email]')

@@ -779,29 +779,29 @@ printf '200'
     const wrongBackend = runVerification({ config: validConfig.replace('type = b2', 'type = s3') });
     assert.equal(wrongBackend.status, 1);
 
-    const broadKey = structuredClone(validAuthorization);
+    const broadKey = globalThis.structuredClone(validAuthorization);
     broadKey.apiInfo.storageApi.allowed.capabilities.push('deleteFiles');
     const broadKeyResult = runVerification({ authorization: broadKey });
     assert.equal(broadKeyResult.status, 1);
     assert.match(broadKeyResult.stdout, /least privilege/);
 
     for (const unexpectedCapability of ['writeKeys', 'deleteKeys', 'writeFileRetentions', 'writeFileLegalHolds']) {
-      const overprivilegedKey = structuredClone(validAuthorization);
+      const overprivilegedKey = globalThis.structuredClone(validAuthorization);
       overprivilegedKey.apiInfo.storageApi.allowed.capabilities.push(unexpectedCapability);
       const overprivilegedResult = runVerification({ authorization: overprivilegedKey });
       assert.equal(overprivilegedResult.status, 1, unexpectedCapability);
       assert.match(overprivilegedResult.stdout, /least privilege/);
     }
 
-    const duplicateCapability = structuredClone(validAuthorization);
+    const duplicateCapability = globalThis.structuredClone(validAuthorization);
     duplicateCapability.apiInfo.storageApi.allowed.capabilities.push('writeFiles');
     assert.equal(runVerification({ authorization: duplicateCapability }).status, 1);
 
-    const unlockedBucket = structuredClone(validBucket);
+    const unlockedBucket = globalThis.structuredClone(validBucket);
     unlockedBucket.fileLockConfiguration.value.isFileLockEnabled = false;
     assert.equal(runVerification({ bucket: unlockedBucket }).status, 1);
 
-    const shortLifecycle = structuredClone(validBucket);
+    const shortLifecycle = globalThis.structuredClone(validBucket);
     shortLifecycle.lifecycleRules[0].daysFromUploadingToHiding = 7;
     assert.equal(runVerification({ bucket: shortLifecycle }).status, 1);
 

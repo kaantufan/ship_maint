@@ -30,6 +30,14 @@ function privateFile(pathname) {
     }
 }
 
+function unlinkTemporary(pathname) {
+    try {
+        fs.unlinkSync(pathname);
+    } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+    }
+}
+
 function atomicWriteOwner(ownerPath, value, stage) {
     privateFile(ownerPath);
     if (process.env.NODE_ENV === 'test' && process.env.NERYTH_RELEASE_SUPERVISOR_TEST_FAIL === `${stage}-write`) {
@@ -52,7 +60,7 @@ function atomicWriteOwner(ownerPath, value, stage) {
         }
     } finally {
         if (descriptor !== undefined) fs.closeSync(descriptor);
-        try { fs.unlinkSync(temporary); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        unlinkTemporary(temporary);
     }
 }
 
@@ -150,7 +158,7 @@ async function waitForEmpty(owner, deadline) {
 
 async function discoverIntentOwner(intent) {
     const deadline = Date.now() + INTENT_DISCOVERY_MS;
-    let rows = [];
+    let rows;
     do {
         rows = listTokenMembers(intent.token);
         if (rows.length > 0) break;

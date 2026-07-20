@@ -30,6 +30,14 @@ function privateRecord(outputPath) {
     }
 }
 
+function unlinkTemporary(pathname) {
+    try {
+        fs.unlinkSync(pathname);
+    } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+    }
+}
+
 function atomicWriteRecord(outputPath, payload) {
     privateRecord(outputPath);
     const temporary = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
@@ -45,7 +53,7 @@ function atomicWriteRecord(outputPath, payload) {
         try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
     } finally {
         if (descriptor !== undefined) fs.closeSync(descriptor);
-        try { fs.unlinkSync(temporary); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        unlinkTemporary(temporary);
     }
 }
 
@@ -171,7 +179,11 @@ async function bootstrap(deps) {
             }
         }
         if (cleanupErrors.length > 0) {
-            throw new AggregateError([error, ...cleanupErrors], `Bootstrap cleanup failed: ${cleanupErrors.map((entry) => entry.message).join('; ')}`);
+            throw new AggregateError(
+                [error, ...cleanupErrors],
+                `Bootstrap cleanup failed: ${cleanupErrors.map((entry) => entry.message).join('; ')}`,
+                { cause: error },
+            );
         }
         throw error;
     }

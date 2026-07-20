@@ -136,7 +136,7 @@ if (releaseAttestation) {
     });
     const siteVerifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
     const originalFetch = globalThis.fetch;
-    const jsonResponse = (status, body) => new Response(JSON.stringify(body), {
+    const jsonResponse = (status, body) => new globalThis.Response(JSON.stringify(body), {
         status,
         headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
@@ -149,10 +149,10 @@ if (releaseAttestation) {
             return jsonResponse(405, { success: false, 'error-codes': ['invalid-request-method'] });
         }
         const body = init.body;
-        if (!(body instanceof URLSearchParams) && typeof body !== 'string') {
+        if (!(body instanceof globalThis.URLSearchParams) && typeof body !== 'string') {
             return jsonResponse(200, { success: false, 'error-codes': ['invalid-input-response'] });
         }
-        const params = body instanceof URLSearchParams ? body : new URLSearchParams(body);
+        const params = body instanceof globalThis.URLSearchParams ? body : new globalThis.URLSearchParams(body);
         const keys = [...params.keys()];
         const allowedKeys = new Set(['secret', 'response', 'remoteip']);
         const exactShape = keys.every((key) => allowedKeys.has(key))

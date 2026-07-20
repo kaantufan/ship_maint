@@ -491,7 +491,7 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /containers=0 owned_volumes=0 owned_ports=0/);
   for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {
     assert.match(source, new RegExp(`${identity}_MARKER`));
-    assert.match(source, new RegExp(`terminate_recorded_pid \\\"\\$${identity}\\\"`));
+    assert.match(source, new RegExp(`terminate_recorded_pid \\"\\$${identity}\\"`));
   }
   assert.match(source, /ACTIVE_TEST_PID_MARKER/);
   assert.match(source, /terminate_recorded_tree "\$ACTIVE_TEST_PID"/);
