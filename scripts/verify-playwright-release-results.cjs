@@ -66,15 +66,18 @@ function sanitizeFailureMessage(message) {
 }
 
 function lastPlaywrightStep(steps) {
-  let last = null;
-  const visit = (entries) => {
+  let last = [];
+  const visit = (entries, ancestors = []) => {
     for (const step of Array.isArray(entries) ? entries : []) {
-      if (typeof step?.title === 'string' && step.title.length > 0) last = step.title;
-      visit(step?.steps);
+      const current = typeof step?.title === 'string' && step.title.length > 0
+        ? [...ancestors, step.title]
+        : ancestors;
+      if (current.length > 0) last = current;
+      visit(step?.steps, current);
     }
   };
   visit(steps);
-  return sanitizeFailureMessage(last)?.replace(/\s+/g, ' ') ?? null;
+  return sanitizeFailureMessage(last.join(' > '))?.replace(/\s+/g, ' ') ?? null;
 }
 
 function extractPlaywright(raw, phase, repoRoot) {
@@ -293,10 +296,14 @@ function selfTest() {
   const timedOut = clone(good);
   const timedOutResult = timedOut.result.suites[0].suites[0].specs[0].tests[0].results[0];
   timedOutResult.status = 'timedOut';
-  timedOutResult.steps = [{ title: 'selected-facility:normal-reload', duration: 5_001 }];
+  timedOutResult.steps = [{
+    title: 'selected-facility:normal-reload',
+    duration: 5_001,
+    steps: [{ title: 'open-selector:facility-list', duration: 5_000 }],
+  }];
   assert.throws(
     () => verify({ ...parameters, envelope: timedOut }),
-    /lastStep=selected-facility:normal-reload/,
+    /lastStep=selected-facility:normal-reload > open-selector:facility-list/,
   );
   const unknown = clone(good);
   unknown.result.suites[0].suites[0].specs[0].tests[0].results = [];

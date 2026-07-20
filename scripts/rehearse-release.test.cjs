@@ -382,6 +382,10 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
     source.indexOf('async function selectFacilityFromTopSelector'),
   );
   assert.match(selectorHelper, /expect\.poll/);
+  for (const phase of ['facility-list', 'selector-hydration', 'selector-open']) {
+    assert.match(selectorHelper, new RegExp(`test\\.step\\('open-selector:${phase}'`));
+  }
+  assert.match(selectorHelper, /awaitBounded\(page, guardedFacilitiesList\(page\), 'guarded-facilities-list'\)/);
   assert.match(selectorHelper, /aria-expanded.*false/s);
   assert.match(selectorHelper, /guardedFacilitiesList\(page\)/);
   assert.match(selectorHelper, /isSelectableFacility/);
