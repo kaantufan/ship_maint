@@ -416,6 +416,9 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(viteSource, /readdirSync\(resolved\)\.length !== 0/);
   assert.match(source, /recover_bootstrap_ownership/);
   assert.match(source, /attest-container/);
+  assert.match(source, /attest-volume/);
+  assert.match(source, /docker volume rm "\$name"/);
+  assert.match(source, /containers=0 owned_volumes=0 owned_ports=0/);
   for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {
     assert.match(source, new RegExp(`${identity}_MARKER`));
     assert.match(source, new RegExp(`terminate_recorded_pid \\\"\\$${identity}\\\"`));

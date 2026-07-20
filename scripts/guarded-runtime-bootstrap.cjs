@@ -33,6 +33,8 @@ function readOwnedBootstrap(outputPath) {
     }
     if (!/^neryth-audit-pg-[a-f0-9]{24}$/.test(payload.postgresName ?? '')) throw new Error('Bootstrap postgresName is invalid.');
     if (!/^neryth-audit-redis-[a-f0-9]{24}$/.test(payload.redisName ?? '')) throw new Error('Bootstrap redisName is invalid.');
+    if (!/^neryth-audit-pgdata-[a-f0-9]{24}$/.test(payload.postgresVolume ?? '')) throw new Error('Bootstrap postgresVolume is invalid.');
+    if (!/^neryth-audit-redisdata-[a-f0-9]{24}$/.test(payload.redisVolume ?? '')) throw new Error('Bootstrap redisVolume is invalid.');
     if (!/^[a-f0-9]{48}$/.test(payload.label ?? '')) throw new Error('Bootstrap label is invalid.');
     for (const key of ['postgresPort', 'redisPort']) {
         if (!Number.isInteger(payload[key]) || payload[key] < 1 || payload[key] > 65535) throw new Error(`Bootstrap ${key} is invalid.`);
@@ -50,6 +52,7 @@ function assertNoInjectedRuntime(env) {
 
 function attestContainer(inspect, expected) {
     const binding = inspect?.NetworkSettings?.Ports?.[expected.containerPort]?.[0];
+    const dataMount = inspect?.Mounts?.find((mount) => mount.Destination === expected.volumeDestination);
     return Boolean(
         inspect?.Id === expected.id
         && inspect?.Name === `/${expected.name}`
@@ -57,6 +60,16 @@ function attestContainer(inspect, expected) {
         && inspect?.Config?.Labels?.['com.neryth.guard'] === expected.label
         && binding?.HostIp === '127.0.0.1'
         && binding?.HostPort === String(expected.hostPort)
+        && dataMount?.Type === 'volume'
+        && dataMount?.Name === expected.volumeName
+    );
+}
+
+function attestVolume(inspect, expected) {
+    return Boolean(
+        inspect?.Name === expected.volumeName
+        && inspect?.Labels?.['com.neryth.guard'] === expected.label
+        && inspect?.Labels?.['com.neryth.guard-kind'] === expected.kind
     );
 }
 
@@ -66,11 +79,23 @@ async function bootstrap(deps) {
     const postgres = deps.postgresSpec();
     const redis = deps.redisSpec();
     const created = [];
+    const volumes = [
+        { volumeName: postgres.volumeName, label: postgres.label, kind: 'postgres' },
+        { volumeName: redis.volumeName, label: redis.label, kind: 'redis' },
+    ];
+    const createdVolumes = [];
     try {
         await deps.assertNameAbsent(postgres.name);
         await deps.assertNameAbsent(redis.name);
         await deps.assertPortFree(postgres.hostPort);
         await deps.assertPortFree(redis.hostPort);
+        for (const volume of volumes) {
+            await deps.assertVolumeNameAbsent(volume.volumeName);
+            await deps.createVolume(volume);
+            createdVolumes.push(volume);
+            deps.onVolumeCreated?.(volume.volumeName);
+            if (!attestVolume(await deps.inspectVolume(volume), volume)) throw new Error('Volume ownership attestation failed.');
+        }
         postgres.id = await deps.create(postgres);
         created.push(postgres.id);
         deps.onCreated?.(postgres.id);
@@ -86,6 +111,10 @@ async function bootstrap(deps) {
         for (const id of created.reverse()) {
             await deps.removeExact(id).catch(() => undefined);
             deps.onRemoved?.(id);
+        }
+        for (const volume of createdVolumes.reverse()) {
+            await deps.removeExactVolume(volume).catch(() => undefined);
+            deps.onVolumeRemoved?.(volume.volumeName);
         }
         throw error;
     }
@@ -128,6 +157,8 @@ async function realDependencies() {
         image: POSTGRES_IMAGE,
         hostPort: postgresPort,
         containerPort: '5432/tcp',
+        volumeName: `neryth-audit-pgdata-${token}`,
+        volumeDestination: '/var/lib/postgresql/data',
         password: postgresPassword,
         database,
         user: 'neryth_audit',
@@ -138,6 +169,8 @@ async function realDependencies() {
         image: REDIS_IMAGE,
         hostPort: redisPort,
         containerPort: '6379/tcp',
+        volumeName: `neryth-audit-redisdata-${token}`,
+        volumeDestination: '/data',
     };
     return {
         env: process.env,
@@ -167,9 +200,27 @@ async function realDependencies() {
                 server.listen(port, '127.0.0.1', () => server.close(resolve));
             });
         },
+        assertVolumeNameAbsent: async (name) => {
+            try {
+                await command('docker', ['volume', 'inspect', name]);
+                throw new Error('Generated volume name was already present.');
+            } catch (error) {
+                if (error.message === 'Generated volume name was already present.') throw error;
+                if (!/No such volume/i.test(error.stderr ?? '')) throw error;
+            }
+        },
+        createVolume: (spec) => command('docker', ['volume', 'create', '--name', spec.volumeName,
+            '--label', `com.neryth.guard=${spec.label}`, '--label', `com.neryth.guard-kind=${spec.kind}`]),
+        inspectVolume: async (spec) => JSON.parse((await command('docker', ['volume', 'inspect', spec.volumeName])).stdout)[0],
+        removeExactVolume: async (spec) => {
+            const inspect = JSON.parse((await command('docker', ['volume', 'inspect', spec.volumeName])).stdout)[0];
+            if (!attestVolume(inspect, spec)) throw new Error('Refusing to remove an unattested volume.');
+            await command('docker', ['volume', 'rm', spec.volumeName]);
+        },
         create: async (spec) => {
             const args = ['run', '--rm', '-d', '--name', spec.name, '--label', `com.neryth.guard=${spec.label}`,
-                '-p', `127.0.0.1:${spec.hostPort}:${spec.containerPort.split('/')[0]}`];
+                '-p', `127.0.0.1:${spec.hostPort}:${spec.containerPort.split('/')[0]}`,
+                '--mount', `type=volume,src=${spec.volumeName},dst=${spec.volumeDestination}`];
             if (spec === postgres || spec.containerPort === '5432/tcp') args.push(
                 '-e', `POSTGRES_USER=${spec.user}`, '-e', `POSTGRES_PASSWORD=${spec.password}`,
                 '-e', `POSTGRES_DB=${spec.database}`,
@@ -199,14 +250,14 @@ async function realDependencies() {
             const version = (await command('docker', ['exec', spec.id, 'redis-server', '--version'])).stdout;
             if (!/v=7\./.test(version)) throw new Error('Redis 7 is required.');
         },
-        removeExact: (id) => command('docker', ['rm', '-f', id]),
+        removeExact: (id) => command('docker', ['rm', '-fv', id]),
     };
 }
 
 async function main() {
     const operation = process.argv[2];
-    if (!['create', 'recover', 'attest-container'].includes(operation) || !process.argv[3]) {
-        throw new Error('Usage: guarded-runtime-bootstrap.cjs <create|recover|attest-container> <mode-0600-output> [postgres|redis] [id]');
+    if (!['create', 'recover', 'attest-container', 'attest-volume'].includes(operation) || !process.argv[3]) {
+        throw new Error('Usage: guarded-runtime-bootstrap.cjs <create|recover|attest-container|attest-volume> <mode-0600-output> [postgres|redis] [id]');
     }
     const outputPath = process.argv[3];
     if (operation === 'recover') {
@@ -215,6 +266,7 @@ async function main() {
             payload.postgresId, payload.postgresName, payload.postgresPort, payload.postgresUser,
             payload.postgresPassword, payload.postgresDatabase, payload.redisId, payload.redisName,
             payload.redisPort, payload.label,
+            payload.postgresVolume, payload.redisVolume,
         ].join('\t'));
         return;
     }
@@ -224,22 +276,39 @@ async function main() {
         if (!['postgres', 'redis'].includes(kind) || !/^[a-f0-9]{64}$/.test(id ?? '')) throw new Error('Container attestation arguments are invalid.');
         const payload = readOwnedBootstrap(outputPath);
         const expected = kind === 'postgres'
-            ? { id: payload.postgresId, name: payload.postgresName, image: POSTGRES_IMAGE, label: payload.label, hostPort: payload.postgresPort, containerPort: '5432/tcp' }
-            : { id: payload.redisId, name: payload.redisName, image: REDIS_IMAGE, label: payload.label, hostPort: payload.redisPort, containerPort: '6379/tcp' };
+            ? { id: payload.postgresId, name: payload.postgresName, image: POSTGRES_IMAGE, label: payload.label, hostPort: payload.postgresPort, containerPort: '5432/tcp', volumeName: payload.postgresVolume, volumeDestination: '/var/lib/postgresql/data' }
+            : { id: payload.redisId, name: payload.redisName, image: REDIS_IMAGE, label: payload.label, hostPort: payload.redisPort, containerPort: '6379/tcp', volumeName: payload.redisVolume, volumeDestination: '/data' };
         if (id !== expected.id) throw new Error('Container ID does not match the owned bootstrap record.');
         const inspect = JSON.parse((await command('docker', ['inspect', id])).stdout)[0];
         if (!attestContainer(inspect, expected)) throw new Error('Container ownership attestation failed.');
         return;
     }
+    if (operation === 'attest-volume') {
+        const kind = process.argv[4];
+        if (!['postgres', 'redis'].includes(kind)) throw new Error('Volume attestation arguments are invalid.');
+        const payload = readOwnedBootstrap(outputPath);
+        const expected = { volumeName: kind === 'postgres' ? payload.postgresVolume : payload.redisVolume, label: payload.label, kind };
+        const inspect = JSON.parse((await command('docker', ['volume', 'inspect', expected.volumeName])).stdout)[0];
+        if (!attestVolume(inspect, expected)) throw new Error('Volume ownership attestation failed.');
+        return;
+    }
     const stat = fs.lstatSync(outputPath);
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600) throw new Error('Bootstrap output must be a regular mode-0600 file.');
     const activeIds = new Set();
+    const activeVolumes = new Set();
     const deps = await realDependencies();
     deps.onCreated = (id) => activeIds.add(id);
     deps.onRemoved = (id) => activeIds.delete(id);
+    deps.onVolumeCreated = (name) => activeVolumes.add(name);
+    deps.onVolumeRemoved = (name) => activeVolumes.delete(name);
     const cleanupActive = async () => {
         for (const id of [...activeIds].reverse()) await deps.removeExact(id).catch(() => undefined);
         activeIds.clear();
+        for (const name of [...activeVolumes].reverse()) {
+            const kind = name.includes('-pgdata-') ? 'postgres' : 'redis';
+            await deps.removeExactVolume({ volumeName: name, label: deps.postgresSpec().label, kind }).catch(() => undefined);
+        }
+        activeVolumes.clear();
     };
     const signalHandler = () => { cleanupActive().finally(() => process.exit(130)); };
     process.once('SIGINT', signalHandler);
@@ -256,6 +325,8 @@ async function main() {
             redisId: result.redis.id,
             redisName: result.redis.name,
             redisPort: result.redis.hostPort,
+            postgresVolume: result.postgres.volumeName,
+            redisVolume: result.redis.volumeName,
             label: result.postgres.label,
         };
         fs.writeFileSync(outputPath, JSON.stringify(payload), { mode: 0o600, flag: 'w' });
@@ -268,5 +339,5 @@ async function main() {
     }
 }
 
-module.exports = { assertNoInjectedRuntime, attestContainer, bootstrap, readOwnedBootstrap };
+module.exports = { assertNoInjectedRuntime, attestContainer, attestVolume, bootstrap, readOwnedBootstrap };
 if (require.main === module) main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exit(1); });

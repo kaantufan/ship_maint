@@ -15,6 +15,8 @@ function spec(kind) {
         image: postgres ? 'pgvector/pgvector:0.8.2-pg16-bookworm' : 'redis:7-alpine',
         hostPort: postgres ? 45431 : 45432,
         containerPort: postgres ? '5432/tcp' : '6379/tcp',
+        volumeName: `owned-${kind}-data`,
+        volumeDestination: postgres ? '/var/lib/postgresql/data' : '/data',
         ...(postgres ? { password: 'secret', database: 'owned', user: 'audit' } : {}),
     };
 }
@@ -25,6 +27,7 @@ function inspectFor(value, id) {
         Name: `/${value.name}`,
         Config: { Image: value.image, Labels: { 'com.neryth.guard': value.label } },
         NetworkSettings: { Ports: { [value.containerPort]: [{ HostIp: '127.0.0.1', HostPort: String(value.hostPort) }] } },
+        Mounts: [{ Type: 'volume', Name: value.volumeName, Destination: value.volumeDestination }],
     };
 }
 
@@ -40,6 +43,10 @@ function harness(overrides = {}) {
         assertLocalDocker: async () => events.push('docker-local'),
         assertNameAbsent: async (name) => events.push(`name-free:${name}`),
         assertPortFree: async (port) => events.push(`port-free:${port}`),
+        assertVolumeNameAbsent: async (name) => events.push(`volume-name-free:${name}`),
+        createVolume: async (value) => events.push(`volume-create:${value.volumeName}`),
+        inspectVolume: async (value) => ({ Name: value.volumeName, Labels: { 'com.neryth.guard': value.label, 'com.neryth.guard-kind': value.kind } }),
+        removeExactVolume: async (value) => events.push(`volume-remove:${value.volumeName}`),
         create: async (value) => { events.push(`create:${value.name}`); return ids[value.name]; },
         inspect: async (id) => {
             events.push(`inspect:${id}`);
@@ -138,6 +145,27 @@ test('partial container creation failure cleans only the exact PostgreSQL ID', a
     ]);
 });
 
+test('owns named guarded volumes and removes them after a post-create failure', async () => {
+    const base = harness({ proveRedis: async () => { throw new Error('redis failed'); } });
+    await assert.rejects(bootstrap(base.deps), /redis failed/);
+    assert.deepEqual(base.events.filter((event) => event.startsWith('volume-create:')), [
+        `volume-create:${base.pg.volumeName}`, `volume-create:${base.redis.volumeName}`,
+    ]);
+    assert.deepEqual(base.events.filter((event) => event.startsWith('volume-remove:')), [
+        `volume-remove:${base.redis.volumeName}`, `volume-remove:${base.pg.volumeName}`,
+    ]);
+});
+
+test('rejects a container whose data mount is not the exact owned volume', async () => {
+    const base = harness();
+    base.deps.inspect = async (id) => {
+        const value = inspectFor(id === base.ids[base.pg.name] ? base.pg : base.redis, id);
+        value.Mounts[0].Name = 'foreign-volume';
+        return value;
+    };
+    await assert.rejects(bootstrap(base.deps), /ownership attestation failed/);
+});
+
 test('recovers only an owner-private exact bootstrap ownership record', async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-bootstrap-recover-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -147,6 +175,8 @@ test('recovers only an owner-private exact bootstrap ownership record', async (t
         postgresId: 'a'.repeat(64), postgresName: `neryth-audit-pg-${'1'.repeat(24)}`, postgresPort: 45431,
         postgresPassword: 'secret', postgresDatabase: 'owned', postgresUser: 'audit',
         redisId: 'b'.repeat(64), redisName: `neryth-audit-redis-${'1'.repeat(24)}`, redisPort: 45432,
+        postgresVolume: `neryth-audit-pgdata-${'1'.repeat(24)}`,
+        redisVolume: `neryth-audit-redisdata-${'1'.repeat(24)}`,
         label: 'c'.repeat(48),
     };
     await writeFile(file, JSON.stringify(payload), { mode: 0o600 });

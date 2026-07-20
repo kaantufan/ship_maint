@@ -44,8 +44,10 @@ SIDECAR_LOG="$RUN_DIR/sidecar.log"
 VITE_ENV_DIR="$RUN_DIR/vite-env"
 POSTGRES_ID=""
 POSTGRES_NAME=""
+POSTGRES_VOLUME=""
 REDIS_ID=""
 REDIS_NAME=""
+REDIS_VOLUME=""
 BOOTSTRAP_LABEL=""
 POSTGRES_PORT=""
 REDIS_PORT=""
@@ -231,8 +233,10 @@ recover_bootstrap_ownership() {
   recovered="$(env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" recover "$BOOTSTRAP_PATH")" || return 1
   local recovered_postgres_id recovered_postgres_name recovered_postgres_port recovered_postgres_user
   local recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label
+  local recovered_postgres_volume recovered_redis_volume
   IFS=$'\t' read -r recovered_postgres_id recovered_postgres_name recovered_postgres_port recovered_postgres_user \
-    recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label <<<"$recovered"
+    recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label \
+    recovered_postgres_volume recovered_redis_volume <<<"$recovered"
   [[ -z "$POSTGRES_ID" || "$POSTGRES_ID" == "$recovered_postgres_id" ]] || return 1
   [[ -z "$REDIS_ID" || "$REDIS_ID" == "$recovered_redis_id" ]] || return 1
   POSTGRES_ID="$recovered_postgres_id"
@@ -245,6 +249,8 @@ recover_bootstrap_ownership() {
   REDIS_NAME="$recovered_redis_name"
   REDIS_PORT="$recovered_redis_port"
   BOOTSTRAP_LABEL="$recovered_label"
+  POSTGRES_VOLUME="$recovered_postgres_volume"
+  REDIS_VOLUME="$recovered_redis_volume"
 }
 
 remove_attested_container() {
@@ -252,7 +258,15 @@ remove_attested_container() {
   local id="$2"
   [[ -n "$id" ]] || return 0
   env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" attest-container "$BOOTSTRAP_PATH" "$kind" "$id" || return 1
-  env -i PATH="$PATH" HOME="${HOME:-}" docker rm -f "$id" >/dev/null 2>&1
+  env -i PATH="$PATH" HOME="${HOME:-}" docker rm -fv "$id" >/dev/null 2>&1
+}
+
+remove_attested_volume() {
+  local kind="$1"
+  local name="$2"
+  [[ -n "$name" ]] || return 0
+  env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" attest-volume "$BOOTSTRAP_PATH" "$kind" || return 1
+  env -i PATH="$PATH" HOME="${HOME:-}" docker volume rm "$name" >/dev/null 2>&1
 }
 
 assert_recorded_pids_dead() {
@@ -337,6 +351,11 @@ cleanup() {
   for id in "$POSTGRES_ID" "$REDIS_ID"; do
     [[ -z "$id" ]] || ! docker inspect "$id" >/dev/null 2>&1 || cleanup_failed=1
   done
+  remove_attested_volume redis "$REDIS_VOLUME" || cleanup_failed=1
+  remove_attested_volume postgres "$POSTGRES_VOLUME" || cleanup_failed=1
+  for volume in "$POSTGRES_VOLUME" "$REDIS_VOLUME"; do
+    [[ -z "$volume" ]] || ! docker volume inspect "$volume" >/dev/null 2>&1 || cleanup_failed=1
+  done
   assert_recorded_pids_dead || cleanup_failed=1
   for port in "$BACKEND_PORT" "$SIDECAR_PORT" "$POSTGRES_PORT" "$REDIS_PORT"; do
     [[ -z "$port" ]] || ! lsof -nP -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1 || cleanup_failed=1
@@ -348,7 +367,7 @@ cleanup() {
   [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || cleanup_failed=1
 
   if [[ "$cleanup_failed" == 0 ]]; then
-    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_ports=0 attested_pids=0 temp_files=0 sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
+    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 temp_files=0 sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
     exit "$original_exit"
   fi
   printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91\n' "$original_exit" >&2

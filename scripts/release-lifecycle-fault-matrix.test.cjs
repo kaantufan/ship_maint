@@ -10,7 +10,7 @@ const test = require('node:test');
 const repoRoot = path.resolve(__dirname, '..');
 const launcher = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
 const expectedSha = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-const CLEAN_RECEIPT = /GUARDED_CLEANUP original_exit=\d+ global_zero=(?:unavailable|\{[^\n]+\}) containers=0 owned_ports=0 attested_pids=0 temp_files=0 sha_unchanged=1 tree_clean=1/;
+const CLEAN_RECEIPT = /GUARDED_CLEANUP original_exit=\d+ global_zero=(?:unavailable|\{[^\n]+\}) containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 temp_files=0 sha_unchanged=1 tree_clean=1/;
 
 async function controlFor(t, checkpoint, action) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-fault-'));
