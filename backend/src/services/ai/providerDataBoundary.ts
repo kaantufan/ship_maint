@@ -69,6 +69,78 @@ const INTERNATIONAL_PHONE_PATTERN = /\+[1-9]\d{0,2}(?:[\s().-]*\d){7,14}\b/g;
 const NORTH_AMERICAN_PHONE_PATTERN = /\b(?:\(\d{3}\)\s*|\d{3}[-.\s])\d{3}[-.\s]\d{4}\b/g;
 const FORMAT_CHARACTER_PATTERN = /\p{Cf}/gu;
 
+const PERSON_NAME_KEY = [
+    'full[_\\s-]?name',
+    'tam[_\\s-]?ad',
+    'ad[_\\s-]?soyad',
+    '(?:employee|personnel|personel|staff|technician|teknisyen|worker|user|çalışan|calisan)[_\\s-]?(?:full[_\\s-]?name|name|ad[ıi]|isim)',
+    '(?:assigned[_\\s-]?to|requested[_\\s-]?by|created[_\\s-]?by|completed[_\\s-]?by|performed[_\\s-]?by|approved[_\\s-]?by)(?:[_\\s-]?name)?',
+    '(?:atanan|talep[_\\s-]?eden|oluşturan|olusturan|tamamlayan|gerçekleştiren|gerceklestiren|onaylayan)(?:[_\\s-]?(?:ad[ıi]|isim))?',
+    'employee',
+    'personnel',
+    'personel',
+    'staff',
+    'technician',
+    'teknisyen',
+    'worker',
+    'çalışan',
+    'calisan',
+].join('|');
+const PERSON_IDENTIFIER_KEY = [
+    '(?:employee|personnel|personel|staff|technician|teknisyen|worker|user|çalışan|calisan)[_\\s-]?(?:id|identifier|number|no|numarası|numarasi)',
+    '(?:assigned[_\\s-]?to|requested[_\\s-]?by|created[_\\s-]?by|completed[_\\s-]?by|performed[_\\s-]?by|approved[_\\s-]?by)[_\\s-]?id',
+    '(?:atanan|talep[_\\s-]?eden|oluşturan|olusturan|tamamlayan|gerçekleştiren|gerceklestiren|onaylayan)[_\\s-]?(?:id|kimlik|no|numarası|numarasi)',
+].join('|');
+const PERSON_NAME_ASSIGNMENT_PATTERN = new RegExp(
+    `["']?\\b(${PERSON_NAME_KEY})\\b["']?\\s*[:=]\\s*`,
+    'giu',
+);
+const PERSON_IDENTIFIER_ASSIGNMENT_PATTERN = new RegExp(
+    `["']?\\b(${PERSON_IDENTIFIER_KEY})\\b["']?\\s*[:=]\\s*`,
+    'giu',
+);
+const PERSON_CONTEXT = [
+    'employee',
+    'personnel',
+    'personel',
+    'staff(?:[_\\s-]?member)?',
+    'technician',
+    'teknisyen',
+    'worker',
+    'çalışan',
+    'calisan',
+    'assigned[_\\s-]?to',
+    'requested[_\\s-]?by',
+    'created[_\\s-]?by',
+    'completed[_\\s-]?by',
+    'performed[_\\s-]?by',
+    'approved[_\\s-]?by',
+    'contact[_\\s-]?person',
+    'atanan',
+    'talep[_\\s-]?eden',
+    'oluşturan',
+    'olusturan',
+    'tamamlayan',
+    'gerçekleştiren',
+    'gerceklestiren',
+    'onaylayan',
+].join('|');
+const PERSON_NAME_TOKEN = String.raw`\p{Lu}[\p{L}\p{M}'’.-]{1,63}`;
+const PERSON_NAME_PARTICLE = String.raw`(?:al|bin|da|de|del|der|di|dos|du|el|la|le|van|von)`;
+const CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN = new RegExp(
+    `\\b(?:${PERSON_CONTEXT})\\b[ \\t]+`,
+    'giu',
+);
+const PERSON_NAME_VALUE_PATTERN = new RegExp(
+    `^(${PERSON_NAME_TOKEN}(?:[ \\t]+(?:${PERSON_NAME_PARTICLE}[ \\t]+)?${PERSON_NAME_TOKEN}){1,4})`,
+    'u',
+);
+const CONTEXTUAL_PERSON_IDENTIFIER_PATTERN = new RegExp(
+    `(\\b(?:${PERSON_CONTEXT})\\b[ _\\t-]+(?:id|identifier|number|no|numarası|numarasi|kimlik)[ \\t]+)`
+    + `([A-Za-z0-9][A-Za-z0-9._:-]{2,127})`,
+    'giu',
+);
+
 function assertKnownProvider(provider: AIProvider): void {
     if (provider !== 'openai' && provider !== 'anthropic' && provider !== 'ollama') {
         throw new Error('Unsupported AI provider boundary policy');
@@ -268,8 +340,123 @@ function maskCredentialAssignments(value: string): string {
     return output.join('');
 }
 
+function findQuotedIdentityEnd(value: string, valueStart: number, quote: string): number {
+    let cursor = valueStart + 1;
+    while (cursor < value.length) {
+        if (value[cursor] === '\n') return cursor;
+        if (value[cursor] === '\\' && cursor + 1 < value.length && value[cursor + 1] !== '\n') {
+            cursor += 2;
+            continue;
+        }
+        if (value[cursor] === quote && isCredentialValueBoundary(value, cursor)) {
+            return cursor;
+        }
+        cursor++;
+    }
+    return cursor;
+}
+
+function findUnquotedPersonNameEnd(value: string, valueStart: number): number {
+    const structuredName = PERSON_NAME_VALUE_PATTERN.exec(value.slice(valueStart));
+    if (structuredName) return valueStart + structuredName[1].length;
+
+    let cursor = valueStart;
+    while (cursor < value.length && !/[\n,;}{\]]/.test(value[cursor])) cursor++;
+    return cursor;
+}
+
+function findUnquotedPersonIdentifierEnd(value: string, valueStart: number): number {
+    let cursor = valueStart;
+    while (cursor < value.length && !/[\s,;}{\]]/.test(value[cursor])) cursor++;
+    return cursor;
+}
+
+function maskIdentityAssignments(
+    value: string,
+    assignmentPattern: RegExp,
+    findUnquotedEnd: (input: string, valueStart: number) => number,
+): string {
+    const output: string[] = [];
+    let copiedUntil = 0;
+    assignmentPattern.lastIndex = 0;
+
+    while (assignmentPattern.exec(value) !== null) {
+        const valueStart = assignmentPattern.lastIndex;
+        if (valueStart < copiedUntil) continue;
+
+        const quote = value[valueStart];
+        if (quote === '"' || quote === "'") {
+            const valueEnd = findQuotedIdentityEnd(value, valueStart, quote);
+            const identity = value.slice(valueStart + 1, valueEnd);
+            if (identity.length === 0) continue;
+
+            output.push(value.slice(copiedUntil, valueStart));
+            output.push(`${quote}${placeholderFor(identity)}${value[valueEnd] === quote ? quote : ''}`);
+            copiedUntil = value[valueEnd] === quote ? valueEnd + 1 : valueEnd;
+            assignmentPattern.lastIndex = copiedUntil;
+            continue;
+        }
+
+        const valueEnd = findUnquotedEnd(value, valueStart);
+        if (valueEnd === valueStart) continue;
+
+        output.push(value.slice(copiedUntil, valueStart));
+        output.push(placeholderFor(value.slice(valueStart, valueEnd)));
+        copiedUntil = valueEnd;
+        assignmentPattern.lastIndex = valueEnd;
+    }
+
+    assignmentPattern.lastIndex = 0;
+    output.push(value.slice(copiedUntil));
+    return output.join('');
+}
+
+function maskPersonnelIdentity(value: string): string {
+    const namesMasked = maskIdentityAssignments(
+        value,
+        PERSON_NAME_ASSIGNMENT_PATTERN,
+        findUnquotedPersonNameEnd,
+    );
+    const identifiersMasked = maskIdentityAssignments(
+        namesMasked,
+        PERSON_IDENTIFIER_ASSIGNMENT_PATTERN,
+        findUnquotedPersonIdentifierEnd,
+    );
+    const contextualIdentifiersMasked = identifiersMasked.replace(
+        CONTEXTUAL_PERSON_IDENTIFIER_PATTERN,
+        (_match, prefix: string, identifier: string) => `${prefix}${placeholderFor(identifier)}`,
+    );
+    return maskContextualPersonNames(contextualIdentifiersMasked);
+}
+
+function maskContextualPersonNames(value: string): string {
+    const output: string[] = [];
+    let copiedUntil = 0;
+    CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN.lastIndex = 0;
+
+    while (CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN.exec(value) !== null) {
+        const nameStart = CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN.lastIndex;
+        if (nameStart < copiedUntil) continue;
+
+        const nameMatch = PERSON_NAME_VALUE_PATTERN.exec(value.slice(nameStart));
+        if (!nameMatch) continue;
+
+        const name = nameMatch[1];
+        const nameEnd = nameStart + name.length;
+        output.push(value.slice(copiedUntil, nameStart));
+        output.push(placeholderFor(name));
+        copiedUntil = nameEnd;
+        CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN.lastIndex = nameEnd;
+    }
+
+    CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN.lastIndex = 0;
+    output.push(value.slice(copiedUntil));
+    return output.join('');
+}
+
 function maskExternalSensitiveData(value: string): string {
     let masked = maskCredentialAssignments(value);
+    masked = maskPersonnelIdentity(masked);
 
     masked = masked.replace(JWT_PATTERN, match => placeholderFor(match));
     masked = masked.replace(KNOWN_API_TOKEN_PATTERN, match => placeholderFor(match));

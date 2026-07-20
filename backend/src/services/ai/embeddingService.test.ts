@@ -239,13 +239,15 @@ describe('Embedding Service', () => {
         it('masks sensitive document chunks before an external embedding call', async () => {
             const sentinelEmail = 'manual-owner@example.com';
             const sentinelToken = 'sk-proj-abcdefghijklmnopqrstuvwxyz012345';
+            const sentinelName = 'Mehmet Can Kaya';
+            const sentinelEmployeeId = 'PRS-9087';
             const embedDocuments = vi.fn().mockResolvedValue([Array(1536).fill(0.1)]);
             const mockModel = {
                 embedDocuments,
             } as unknown as Parameters<typeof generateEmbeddingsBatch>[1];
 
             await generateEmbeddingsBatch(
-                [`Pump P-101 contact ${sentinelEmail}; token ${sentinelToken}`],
+                [`Pump P-101 contact ${sentinelEmail}; token ${sentinelToken}; Personnel Name: ${sentinelName}; Personel ID: ${sentinelEmployeeId}`],
                 mockModel,
             );
 
@@ -253,6 +255,8 @@ describe('Embedding Service', () => {
             expect(providerInput).toContain('Pump P-101');
             expect(providerInput).not.toContain(sentinelEmail);
             expect(providerInput).not.toContain(sentinelToken);
+            expect(providerInput).not.toContain(sentinelName);
+            expect(providerInput).not.toContain(sentinelEmployeeId);
         });
     });
 

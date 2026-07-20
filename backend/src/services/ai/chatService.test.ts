@@ -418,11 +418,13 @@ describe('Chat Service', () => {
         it('masks current text, history and RAG context before an external chat call', async () => {
             const sentinelEmail = 'engineer@example.com';
             const sentinelToken = 'sk-proj-abcdefghijklmnopqrstuvwxyz012345';
-            const input = `Inspect pump P-101 for ${sentinelEmail} using ${sentinelToken}`;
+            const sentinelName = 'Ayşe Yılmaz';
+            const sentinelEmployeeId = 'EMP-00421';
+            const input = `Inspect pump P-101 for ${sentinelEmail} using ${sentinelToken}\nAsk technician ${sentinelName} to perform the check.\nemployeeId=${sentinelEmployeeId}`;
             const invoke = vi.fn().mockResolvedValue({ content: 'Safe answer' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockRAGPipeline.retrieveContext.mockResolvedValue({
-                content: `Pump P-101 manual owner ${sentinelEmail}`,
+                content: `Pump P-101 manual owner ${sentinelEmail}\nCompleted by: ${sentinelName}`,
                 sources: [{ content: 'Pump P-101 manual', similarity: 0.9 }],
                 totalTokens: 20,
             });
@@ -449,6 +451,8 @@ describe('Chat Service', () => {
             expect(providerPayload).toContain('pump P-101');
             expect(providerPayload).not.toContain(sentinelEmail);
             expect(providerPayload).not.toContain(sentinelToken);
+            expect(providerPayload).not.toContain(sentinelName);
+            expect(providerPayload).not.toContain(sentinelEmployeeId);
             const emailPlaceholders = providerPayload.match(/\[REDACTED:[a-f0-9]{16}\]/g) ?? [];
             expect(emailPlaceholders.length).toBeGreaterThanOrEqual(4);
             expect(new Set(emailPlaceholders).size).toBeGreaterThanOrEqual(2);

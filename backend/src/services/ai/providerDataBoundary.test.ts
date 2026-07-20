@@ -47,6 +47,91 @@ describe('providerDataBoundary', () => {
         expect(result).toMatch(/Authorization: Basic \[REDACTED:[a-f0-9]{16}\]/);
     });
 
+    it('masks labeled personnel names and employee identifiers before external transmission', () => {
+        const input = [
+            'Technician: Ayşe Yılmaz',
+            'employeeId=EMP-00421',
+            'Personnel Name: Mehmet Can Kaya',
+            'assignedToId: usr_01J4Z8NQ6M5V2K7R9T3W',
+            'Completed by: Zeynep Demir',
+            'Technician Name: Elif Aksoy inspected pump P-101',
+            'full_name="John Michael Smith"',
+            'Personel ID: PRS-9087',
+            'Teknisyen: Çağrı Öztürk',
+        ].join('\n');
+
+        const result = prepareProviderData(input, externalChat);
+
+        for (const sentinel of [
+            'Ayşe Yılmaz',
+            'EMP-00421',
+            'Mehmet Can Kaya',
+            'usr_01J4Z8NQ6M5V2K7R9T3W',
+            'Zeynep Demir',
+            'Elif Aksoy',
+            'John Michael Smith',
+            'PRS-9087',
+            'Çağrı Öztürk',
+        ]) {
+            expect(result).not.toContain(sentinel);
+        }
+        expect(result.match(/\[REDACTED:[a-f0-9]{16}\]/g)).toHaveLength(9);
+        expect(result).toContain('inspected pump P-101');
+    });
+
+    it('masks personnel names and identifiers in contextual prose', () => {
+        const input = [
+            'Ask technician Ayşe Yılmaz to inspect pump P-101.',
+            'The work order was assigned to John Michael Smith for Main Engine maintenance.',
+            'Employee ID EMP-00421 completed the inspection.',
+            'Tamamlayan Çağrı Öztürk, bearing 6205-2RS değişimini kaydetti.',
+        ].join('\n');
+
+        const result = prepareProviderData(input, externalChat);
+
+        for (const sentinel of [
+            'Ayşe Yılmaz',
+            'John Michael Smith',
+            'EMP-00421',
+            'Çağrı Öztürk',
+        ]) {
+            expect(result).not.toContain(sentinel);
+        }
+        expect(result).toContain('pump P-101');
+        expect(result).toContain('Main Engine maintenance');
+        expect(result).toContain('bearing 6205-2RS');
+    });
+
+    it('preserves company, facility and technical identifiers while masking personnel identity', () => {
+        const input = [
+            'Company: Neryth Maritime',
+            'companyId=company-maritime-01',
+            'Facility: MV Bosphorus',
+            'facilityId=facility-vessel-07',
+            'System: Main Engine',
+            'Asset: Cooling Pump P-101',
+            'Part: bearing 6205-2RS',
+            'Technician ID: TECH-771',
+            'Technician Name: Elif Aksoy',
+        ].join('\n');
+
+        const result = prepareProviderData(input, externalChat);
+
+        for (const operationalContext of [
+            'Neryth Maritime',
+            'company-maritime-01',
+            'MV Bosphorus',
+            'facility-vessel-07',
+            'Main Engine',
+            'Cooling Pump P-101',
+            'bearing 6205-2RS',
+        ]) {
+            expect(result).toContain(operationalContext);
+        }
+        expect(result).not.toContain('TECH-771');
+        expect(result).not.toContain('Elif Aksoy');
+    });
+
     it('masks apostrophes inside double-quoted JSON credentials without consuming delimiters', () => {
         const input = '{"password":"don\'tsharethis","asset":"P-101"}';
         const result = prepareProviderData(input, externalChat);
