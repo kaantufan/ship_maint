@@ -68,16 +68,30 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
         await expect(selector).toBeVisible();
         const knownAssignedFacilityNames = ASSET_TERMINOLOGY.map(({ facilityName }) => facilityName);
         await expect.poll(async () => {
-            const [expanded, text] = await Promise.all([
+            const [expanded, text, authReady, queryReady, facilityCount, selectableCount, selected] = await Promise.all([
                 selector.getAttribute('aria-expanded'),
                 selector.textContent(),
+                selector.getAttribute('data-audit-auth-ready'),
+                selector.getAttribute('data-audit-query-ready'),
+                selector.getAttribute('data-audit-facility-count'),
+                selector.getAttribute('data-audit-selectable-count'),
+                selector.getAttribute('data-audit-selected'),
             ]);
-            return expanded === 'false'
-                && knownAssignedFacilityNames.some((facilityName) => text?.includes(facilityName));
+            const knownText = knownAssignedFacilityNames.some((facilityName) => text?.includes(facilityName));
+            if (expanded === 'false' && knownText) return 'ready';
+            return [
+                `expanded=${expanded}`,
+                `knownText=${knownText}`,
+                `authReady=${authReady}`,
+                `queryReady=${queryReady}`,
+                `facilityCount=${facilityCount}`,
+                `selectableCount=${selectableCount}`,
+                `selected=${selected}`,
+            ].join(';');
         }, {
             message: 'The sole facility selector must finish principal/facility hydration before opening.',
             timeout: DEFERRED_DEADLINE_MS,
-        }).toBe(true);
+        }).toBe('ready');
 
         await selector.click();
         await expect(selector).toHaveAttribute('aria-expanded', 'true');
