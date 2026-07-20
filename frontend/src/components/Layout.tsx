@@ -17,7 +17,7 @@ import {
     Shield,
     Command,
 } from '@phosphor-icons/react';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { authAPI } from '../services/api';
@@ -120,10 +120,11 @@ export default function Layout() {
     }, [meData, updateUser]);
     const companyInfo = meData?.data?.company;
 
+    useLayoutEffect(() => initialize(), [initialize]);
+
     useEffect(() => {
-        initialize();
         requestPersistentStorage();
-    }, [initialize]);
+    }, []);
 
     useEffect(() => {
         localStorage.setItem('sidebar-collapsed', String(collapsed));

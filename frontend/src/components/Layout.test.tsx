@@ -26,6 +26,8 @@ import { parseQuantityDecimalString } from '../lib/decimalString';
 
 // ─── Stub every complex dependency ───────────────────────────────────────────
 
+const network = vi.hoisted(() => ({ initialize: vi.fn(), cleanup: vi.fn() }));
+
 vi.mock('react-router-dom', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router-dom')>();
     return {
@@ -63,7 +65,7 @@ vi.mock('../store/adminStore', () => ({
 }));
 
 vi.mock('../store/networkStore', () => ({
-    useNetworkStore: () => ({ initialize: vi.fn() }),
+    useNetworkStore: () => ({ initialize: network.initialize }),
 }));
 
 vi.mock('../hooks/useBranding', () => ({
@@ -226,6 +228,9 @@ function mockViewport(isDesktop: boolean) {
 // ─── Reset ────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+    network.initialize.mockReset();
+    network.cleanup.mockReset();
+    network.initialize.mockReturnValue(network.cleanup);
     mockViewport(true);
     vi.mocked(authAPI.me).mockResolvedValue({ data: { company: null } } as never);
     clearInventoryCommandRegistry();
@@ -235,6 +240,29 @@ beforeEach(() => {
         isAuthenticated: false,
         refreshToken: null,
         sessionEpoch: 0,
+    });
+});
+
+describe('Layout — network subscription lifecycle', () => {
+    it('balances network leases across StrictMode setup and cleanup', () => {
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const user = makeUser('ADMIN');
+        useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
+        useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+        const view = render(
+            <React.StrictMode>
+                <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                    <QueryClientProvider client={qc}>
+                        <Layout />
+                    </QueryClientProvider>
+                </MemoryRouter>
+            </React.StrictMode>,
+        );
+
+        expect(network.initialize).toHaveBeenCalledTimes(2);
+        expect(network.cleanup).toHaveBeenCalledTimes(1);
+        view.unmount();
+        expect(network.cleanup).toHaveBeenCalledTimes(2);
     });
 });
 
