@@ -1,8 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { chmod, mkdtemp, rm, symlink, writeFile } = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
-const { bootstrap } = require('./guarded-runtime-bootstrap.cjs');
+const { bootstrap, readOwnedBootstrap } = require('./guarded-runtime-bootstrap.cjs');
 
 function spec(kind) {
     const postgres = kind === 'postgres';
@@ -133,4 +136,31 @@ test('partial container creation failure cleans only the exact PostgreSQL ID', a
         `track:${base.ids[base.pg.name]}`,
         `untrack:${base.ids[base.pg.name]}`,
     ]);
+});
+
+test('recovers only an owner-private exact bootstrap ownership record', async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-bootstrap-recover-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await chmod(root, 0o700);
+    const file = path.join(root, 'runtime-bootstrap.json');
+    const payload = {
+        postgresId: 'a'.repeat(64), postgresName: `neryth-audit-pg-${'1'.repeat(24)}`, postgresPort: 45431,
+        postgresPassword: 'secret', postgresDatabase: 'owned', postgresUser: 'audit',
+        redisId: 'b'.repeat(64), redisName: `neryth-audit-redis-${'1'.repeat(24)}`, redisPort: 45432,
+        label: 'c'.repeat(48),
+    };
+    await writeFile(file, JSON.stringify(payload), { mode: 0o600 });
+    assert.deepEqual(readOwnedBootstrap(file), payload);
+
+    await chmod(file, 0o644);
+    assert.throws(() => readOwnedBootstrap(file), /mode 0600/);
+    await chmod(file, 0o600);
+    await chmod(root, 0o755);
+    assert.throws(() => readOwnedBootstrap(file), /output parent must be private/);
+    await chmod(root, 0o700);
+    const link = path.join(root, 'bootstrap-link.json');
+    await symlink(file, link);
+    assert.throws(() => readOwnedBootstrap(link), /regular file/);
+    await writeFile(file, JSON.stringify({ ...payload, redisId: 'foreign' }), { mode: 0o600 });
+    assert.throws(() => readOwnedBootstrap(file), /redisId is invalid/);
 });

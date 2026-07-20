@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
-const { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
+const { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const repoRoot = path.resolve(__dirname, '..');
@@ -16,12 +16,13 @@ const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
 const personnelInvitationDelivery = path.join(repoRoot, 'tests/e2e/09-personnel-invitation-delivery.spec.ts');
 const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
 const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
+const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
-async function createHarness({ dirty = false, merge = false } = {}) {
+async function createHarness({ dirty = false, merge = false, pause = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-rehearsal-test-'));
   const scripts = path.join(root, 'scripts');
   const bin = path.join(root, 'bin');
@@ -38,12 +39,18 @@ async function createHarness({ dirty = false, merge = false } = {}) {
   const invocationLog = path.join(root, 'launcher-invocations.log');
   const phaseLog = path.join(root, 'launcher-phases.log');
   const cleanupLog = path.join(root, 'launcher-cleanup.log');
+  const readyFile = path.join(root, 'launcher-ready');
+  const pidFile = path.join(root, 'launcher-pid');
   const failPhaseFile = path.join(root, 'fail-phase');
   await writeFile(path.join(scripts, 'run-guarded-predeploy-acceptance.sh'), `#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\\t%s\\t%s\\n' "\${NERYTH_RELEASE_EXPECTED_SHA:-}" "\${NERYTH_RELEASE_SUITE:-}" "\${NERYTH_RELEASE_LOAD_PROFILE:-}" >> "${invocationLog}"
 trap 'printf "cleanup\\n" >> "${cleanupLog}"' EXIT
-fail_phase=""
+${pause ? `printf '%s\\n' "$$" > "${pidFile}"
+: > "${readyFile}"
+trap 'exit 130' INT TERM
+while true; do sleep 0.1; done
+` : ''}fail_phase=""
 [[ ! -f "${failPhaseFile}" ]] || fail_phase="$(<"${failPhaseFile}")"
 run_phase() {
   printf '%s\\n' "$1" >> "${phaseLog}"
@@ -69,7 +76,7 @@ case "$*" in
 esac
 `, { mode: 0o755 });
 
-  return { root, bin, invocationLog, phaseLog, cleanupLog, failPhaseFile };
+  return { root, bin, invocationLog, phaseLog, cleanupLog, failPhaseFile, readyFile, pidFile };
 }
 
 function runHarness(harness, args, extraEnv = {}) {
@@ -153,6 +160,33 @@ test('propagates every owned lifecycle phase failure and the underlying trap cle
     const observed = (await readFile(harness.phaseLog, 'utf8')).trim().split('\n');
     assert.equal(observed.at(-1), phase);
   }
+});
+
+test('public wrapper exec preserves the guarded launcher PID and SIGTERM cleanup ownership', async (t) => {
+  const harness = await createHarness({ pause: true });
+  t.after(() => rm(harness.root, { recursive: true, force: true }));
+  const child = spawn('bash', [path.join(harness.root, 'scripts/rehearse-release.sh'), '--expected-sha', SHA, '--suite', 'focused'], {
+    cwd: harness.root,
+    env: { PATH: `${harness.bin}:/usr/bin:/bin`, HOME: os.homedir(), TMPDIR: os.tmpdir() },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exit = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  const deadline = Date.now() + 5_000;
+  while (true) {
+    try {
+      await lstat(harness.readyFile);
+      break;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    if (Date.now() > deadline) assert.fail('guarded launcher did not reach the signal checkpoint');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(Number((await readFile(harness.pidFile, 'utf8')).trim()), child.pid);
+  assert.equal(child.kill('SIGTERM'), true);
+  assert.deepEqual(await exit, { code: 130, signal: null });
+  assert.equal(await readFile(harness.cleanupLog, 'utf8'), 'cleanup\n');
+  assert.throws(() => process.kill(child.pid, 0), { code: 'ESRCH' });
 });
 
 test('rejects invalid SHA, suite, arguments, dirty worktree, and merge state before delegation', async (t) => {
@@ -349,6 +383,8 @@ test('guarded browser fixture keeps local Turnstile injection behind release man
 
 test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {
   const source = await readFile(guardedSource, 'utf8');
+  const publicSource = await readFile(rehearsalSource, 'utf8');
+  assert.match(publicSource, /exec env -i[\s\S]*run-guarded-predeploy-acceptance\.sh/);
   assert.match(source, /mktemp -d/);
   assert.match(source, /chmod 700/);
   assert.match(source, /trap cleanup EXIT/);
@@ -366,6 +402,74 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /write_preload_control[\s\S]*flag:"wx"/);
   assert.match(source, /write_backend_manifest[\s\S]*backendPid:Number\(process\.env\.BACKEND_PID\)/);
   assert.match(source, /start_backend[\s\S]*write_preload_control[\s\S]*write_backend_manifest/);
+  assert.ok(
+    source.indexOf('trap early_cleanup EXIT') > source.indexOf('mktemp -d')
+      && source.indexOf('trap early_cleanup EXIT') < source.indexOf('chmod 700'),
+    'run-directory cleanup ownership must be installed immediately after mktemp',
+  );
+  assert.match(source, /VITE_ENV_DIR=.*RUN_DIR/);
+  assert.match(source, /mkdir.*VITE_ENV_DIR/);
+  assert.match(source, /NERYTH_RELEASE_VITE_ENV_DIR="\$VITE_ENV_DIR"/);
+  const viteSource = await readFile(viteConfig, 'utf8');
+  assert.match(viteSource, /envDir:\s*releaseEnvDir\(\)/);
+  assert.match(viteSource, /NERYTH_RELEASE_VITE_ENV_DIR/);
+  assert.match(viteSource, /readdirSync\(resolved\)\.length !== 0/);
+  assert.match(source, /recover_bootstrap_ownership/);
+  assert.match(source, /attest-container/);
+  for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {
+    assert.match(source, new RegExp(`${identity}_MARKER`));
+    assert.match(source, new RegExp(`terminate_recorded_pid \\\"\\$${identity}\\\"`));
+  }
+  assert.match(source, /ACTIVE_TEST_PID_MARKER/);
+  assert.match(source, /terminate_recorded_tree "\$ACTIVE_TEST_PID"/);
+  assert.match(source, /ps -p "\$1" -o lstart= -o command=/);
+  assert.match(source, /wait_for_pid_marker/);
+  assert.match(source, /node --title="\$process_title"/);
+  assert.match(source, /reap_recorded_pid/);
+  assert.match(source, /if process_is_alive "\$ACTIVE_TEST_PID"; then[\s\S]*runner_exit=71[\s\S]*wait "\$ACTIVE_TEST_PID"/);
+  for (const checkpoint of ['before-bootstrap-adoption', 'backend-readiness', 'sidecar-readiness', 'active-test']) {
+    assert.match(source, new RegExp(`release_test_checkpoint ${checkpoint}`));
+  }
+  assert.match(source, /assert_recorded_pids_dead/);
+});
+
+test('release frontend artifact ignores every repository-local Vite env file', { timeout: 30_000 }, async (t) => {
+  const frontendRoot = path.join(repoRoot, 'frontend');
+  const envFiles = ['.env', '.env.local', '.env.production', '.env.production.local']
+    .map((name) => path.join(frontendRoot, name));
+  for (const file of envFiles) {
+    try {
+      await lstat(file);
+      assert.fail(`Refusing to inspect or replace pre-existing ignored Vite env file: ${path.basename(file)}`);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  const envDir = await mkdtemp(path.join(os.tmpdir(), 'neryth-empty-vite-env-'));
+  await chmod(envDir, 0o700);
+  const marker = 'neryth-hostile-vite-env-marker';
+  t.after(async () => {
+    await Promise.all(envFiles.map((file) => rm(file, { force: true })));
+    await rm(envDir, { recursive: true, force: true });
+  });
+  for (const [index, file] of envFiles.entries()) {
+    await writeFile(file, `VITE_API_URL=https://${marker}-${index}.invalid/api\nVITE_REHEARSAL_SECRET=${marker}-${index}\n`, { mode: 0o600, flag: 'wx' });
+  }
+  const result = spawnSync('npm', ['run', 'build'], {
+    cwd: frontendRoot,
+    env: {
+      PATH: process.env.PATH,
+      HOME: os.homedir(),
+      TMPDIR: os.tmpdir(),
+      NERYTH_RELEASE_VITE_ENV_DIR: envDir,
+      VITE_TURNSTILE_SITE_KEY: 'local-contract-key',
+    },
+    encoding: 'utf8',
+    timeout: 25_000,
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const scan = spawnSync('rg', ['-F', '-l', marker, 'dist'], { cwd: frontendRoot, encoding: 'utf8' });
+  assert.equal(scan.status, 1, `Hostile ignored Vite env data reached the artifact: ${scan.stdout}`);
 });
 
 test('focused facility flow stays bounded and service-worker routing is spec-scoped', async () => {

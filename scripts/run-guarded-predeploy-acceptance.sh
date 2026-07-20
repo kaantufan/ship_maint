@@ -18,7 +18,17 @@ INITIAL_STATUS="$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all)"
   exit 2
 }
 
+RUN_DIR=""
+early_cleanup() {
+  local original_exit=$?
+  trap - EXIT INT TERM
+  [[ -z "$RUN_DIR" ]] || rm -rf "$RUN_DIR"
+  exit "$original_exit"
+}
+
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/neryth-release-rehearsal.XXXXXX")"
+trap early_cleanup EXIT
+trap 'exit 130' INT TERM
 chmod 700 "$RUN_DIR"
 if [[ "$(stat -f '%Lp' "$RUN_DIR" 2>/dev/null || stat -c '%a' "$RUN_DIR")" != 700 ]]; then
   echo "Release run directory is not mode 0700." >&2
@@ -31,8 +41,12 @@ FIXTURE_MANIFEST_PATH="$RUN_DIR/fixture-manifest.json"
 PRELOAD_CONTROL_PATH="$RUN_DIR/loopback-preload-control.json"
 BACKEND_LOG="$RUN_DIR/backend.log"
 SIDECAR_LOG="$RUN_DIR/sidecar.log"
+VITE_ENV_DIR="$RUN_DIR/vite-env"
 POSTGRES_ID=""
+POSTGRES_NAME=""
 REDIS_ID=""
+REDIS_NAME=""
+BOOTSTRAP_LABEL=""
 POSTGRES_PORT=""
 REDIS_PORT=""
 POSTGRES_USER=""
@@ -42,10 +56,17 @@ BACKEND_PORT=""
 SIDECAR_PORT=""
 BACKEND_PID=""
 BACKEND_PID_MARKER=""
+BACKEND_LAUNCH_PID=""
+BACKEND_LAUNCH_PID_MARKER=""
 SIDECAR_PID=""
 SIDECAR_PID_MARKER=""
+SIDECAR_LAUNCH_PID=""
+SIDECAR_LAUNCH_PID_MARKER=""
+ACTIVE_TEST_PID=""
+ACTIVE_TEST_PID_MARKER=""
 FIXTURE_CREATED=0
 CLEANUP_RUNNING=0
+RELEASE_TEST_CONTROL="${NERYTH_RELEASE_TEST_CONTROL:-}"
 
 AUDIT_USER_PASSWORD="$(openssl rand -hex 24)"
 AUDIT_RUN_ID="$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)"
@@ -78,13 +99,43 @@ is_process_descendant() {
 }
 
 pid_marker() {
-  ps -o lstart= -p "$1" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+  local identity=""
+  identity="$(ps -p "$1" -o lstart= -o command= 2>/dev/null | awk '{$1=$1;print}')" || return 1
+  [[ -n "$identity" ]] || return 1
+  printf '%s' "$identity" | openssl dgst -sha256 | awk '{print $NF}'
 }
 
 pid_matches_marker() {
   local pid="$1"
   local marker="$2"
   [[ -n "$pid" && -n "$marker" && "$(pid_marker "$pid")" == "$marker" ]]
+}
+
+wait_for_pid_marker() {
+  local pid="$1"
+  local expected_command="$2"
+  local command=""
+  local candidate_marker=""
+  for _ in $(seq 1 100); do
+    process_is_alive "$pid" || return 1
+    command="$(ps -o command= -p "$pid" 2>/dev/null)"
+    if [[ "$command" == *"$expected_command"* ]]; then
+      candidate_marker="$(pid_marker "$pid")" || return 1
+      sleep 0.05
+      if [[ "$candidate_marker" == "$(pid_marker "$pid")" ]]; then
+        printf '%s\n' "$candidate_marker"
+        return
+      fi
+    fi
+    sleep 0.02
+  done
+  return 1
+}
+
+process_is_alive() {
+  local pid="$1"
+  kill -0 "$pid" 2>/dev/null || return 1
+  [[ "$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')" != Z* ]]
 }
 
 listener_pid() {
@@ -96,7 +147,7 @@ terminate_attested_pid() {
   local marker="$2"
   local port="$3"
   [[ -n "$pid" ]] || return 0
-  kill -0 "$pid" 2>/dev/null || return 0
+  process_is_alive "$pid" || return 0
   local owned_listener
   owned_listener="$(listener_pid "$port" || true)"
   if [[ "$owned_listener" != "$pid" ]] || ! pid_matches_marker "$pid" "$marker"; then
@@ -105,8 +156,8 @@ terminate_attested_pid() {
   fi
   kill -TERM "$pid" 2>/dev/null || return 1
   local deadline=$((SECONDS + TERM_GRACE_SECONDS))
-  while kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do sleep 0.1; done
-  if kill -0 "$pid" 2>/dev/null; then
+  while process_is_alive "$pid" && (( SECONDS < deadline )); do sleep 0.1; done
+  if process_is_alive "$pid"; then
     if ! pid_matches_marker "$pid" "$marker"; then
       echo "PID identity changed during bounded shutdown; refusing KILL." >&2
       return 1
@@ -114,17 +165,127 @@ terminate_attested_pid() {
     kill -KILL "$pid" 2>/dev/null || return 1
   fi
   for _ in $(seq 1 50); do
-    kill -0 "$pid" 2>/dev/null || return 0
+    process_is_alive "$pid" || return 0
     sleep 0.1
   done
   return 1
+}
+
+terminate_recorded_pid() {
+  local pid="$1"
+  local marker="$2"
+  local actual_marker=""
+  [[ -n "$pid" ]] || return 0
+  process_is_alive "$pid" || return 0
+  if ! pid_matches_marker "$pid" "$marker"; then
+    actual_marker="$(pid_marker "$pid" 2>/dev/null || true)"
+    printf 'Refusing to signal a recorded PID whose identity changed (pid=%s expected=%s actual=%s).\n' "$pid" "$marker" "$actual_marker" >&2
+    return 1
+  fi
+  kill -TERM "$pid" 2>/dev/null || return 1
+  local deadline=$((SECONDS + TERM_GRACE_SECONDS))
+  while process_is_alive "$pid" && (( SECONDS < deadline )); do sleep 0.1; done
+  if process_is_alive "$pid"; then
+    pid_matches_marker "$pid" "$marker" || return 1
+    kill -KILL "$pid" 2>/dev/null || return 1
+  fi
+  for _ in $(seq 1 50); do
+    process_is_alive "$pid" || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+terminate_recorded_tree() {
+  local root_pid="$1"
+  local root_marker="$2"
+  [[ -n "$root_pid" ]] || return 0
+  local descendants=""
+  local candidate marker
+  while IFS= read -r candidate; do
+    candidate="$(echo "$candidate" | tr -d ' ')"
+    [[ "$candidate" =~ ^[0-9]+$ && "$candidate" != "$root_pid" ]] || continue
+    is_process_descendant "$candidate" "$root_pid" || continue
+    marker="$(pid_marker "$candidate")"
+    [[ -n "$marker" ]] || return 1
+    descendants+="${candidate}"$'\t'"${marker}"$'\n'
+  done < <(ps -axo pid=)
+  terminate_recorded_pid "$root_pid" "$root_marker" || return 1
+  while IFS=$'\t' read -r candidate marker; do
+    [[ -n "$candidate" ]] || continue
+    terminate_recorded_pid "$candidate" "$marker" || return 1
+  done <<<"$descendants"
+}
+
+reap_recorded_pid() {
+  local pid="$1"
+  [[ -n "$pid" ]] || return 0
+  process_is_alive "$pid" && return 1
+  wait "$pid" 2>/dev/null || true
+}
+
+recover_bootstrap_ownership() {
+  [[ -s "$BOOTSTRAP_PATH" ]] || return 0
+  local recovered=""
+  recovered="$(env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" recover "$BOOTSTRAP_PATH")" || return 1
+  local recovered_postgres_id recovered_postgres_name recovered_postgres_port recovered_postgres_user
+  local recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label
+  IFS=$'\t' read -r recovered_postgres_id recovered_postgres_name recovered_postgres_port recovered_postgres_user \
+    recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label <<<"$recovered"
+  [[ -z "$POSTGRES_ID" || "$POSTGRES_ID" == "$recovered_postgres_id" ]] || return 1
+  [[ -z "$REDIS_ID" || "$REDIS_ID" == "$recovered_redis_id" ]] || return 1
+  POSTGRES_ID="$recovered_postgres_id"
+  POSTGRES_NAME="$recovered_postgres_name"
+  POSTGRES_PORT="$recovered_postgres_port"
+  POSTGRES_USER="$recovered_postgres_user"
+  POSTGRES_PASSWORD="$recovered_postgres_password"
+  POSTGRES_DATABASE="$recovered_postgres_database"
+  REDIS_ID="$recovered_redis_id"
+  REDIS_NAME="$recovered_redis_name"
+  REDIS_PORT="$recovered_redis_port"
+  BOOTSTRAP_LABEL="$recovered_label"
+}
+
+remove_attested_container() {
+  local kind="$1"
+  local id="$2"
+  [[ -n "$id" ]] || return 0
+  env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" attest-container "$BOOTSTRAP_PATH" "$kind" "$id" || return 1
+  env -i PATH="$PATH" HOME="${HOME:-}" docker rm -f "$id" >/dev/null 2>&1
+}
+
+assert_recorded_pids_dead() {
+  local pid
+  for pid in "$ACTIVE_TEST_PID" "$SIDECAR_PID" "$SIDECAR_LAUNCH_PID" "$BACKEND_PID" "$BACKEND_LAUNCH_PID"; do
+    [[ -z "$pid" ]] || ! process_is_alive "$pid" || return 1
+  done
+}
+
+release_test_checkpoint() {
+  local checkpoint="$1"
+  [[ -n "$RELEASE_TEST_CONTROL" ]] || return 0
+  local action=""
+  action="$(env -i PATH="$PATH" HOME="${HOME:-}" CONTROL="$RELEASE_TEST_CONTROL" EXPECTED_SHA="$EXPECTED_SHA" CHECKPOINT="$checkpoint" node -e '
+const fs=require("node:fs");
+const stat=fs.lstatSync(process.env.CONTROL);
+if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o600||(typeof process.getuid==="function"&&stat.uid!==process.getuid())) throw new Error("Release test control must be an owner-only regular file.");
+const parent=fs.statSync(require("node:path").dirname(process.env.CONTROL));
+if((parent.mode&0o077)!==0) throw new Error("Release test control parent must be private.");
+const value=JSON.parse(fs.readFileSync(process.env.CONTROL,"utf8"));
+if(value.schemaVersion!==1||value.expectedSha!==process.env.EXPECTED_SHA||!["fail","pause"].includes(value.action)) throw new Error("Release test control is invalid.");
+if(value.checkpoint===process.env.CHECKPOINT) process.stdout.write(value.action);
+')" || return 1
+  [[ -n "$action" ]] || return 0
+  printf 'RELEASE_TEST_CHECKPOINT phase=%s action=%s\n' "$checkpoint" "$action"
+  [[ "$action" != fail ]] || return 97
+  while true; do sleep 0.2; done
 }
 
 fixture_command() {
   local mode="$1"
   (
     cd "$ROOT_DIR/backend"
-    env -i \
+    exec env -i \
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
       NODE_ENV=production \
       ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
@@ -148,19 +309,27 @@ cleanup() {
   trap - EXIT INT TERM
   set +e
 
+  terminate_recorded_tree "$ACTIVE_TEST_PID" "$ACTIVE_TEST_PID_MARKER" || cleanup_failed=1
   terminate_attested_pid "$SIDECAR_PID" "$SIDECAR_PID_MARKER" "$SIDECAR_PORT" || cleanup_failed=1
+  terminate_recorded_pid "$SIDECAR_LAUNCH_PID" "$SIDECAR_LAUNCH_PID_MARKER" || cleanup_failed=1
   terminate_attested_pid "$BACKEND_PID" "$BACKEND_PID_MARKER" "$BACKEND_PORT" || cleanup_failed=1
+  terminate_recorded_pid "$BACKEND_LAUNCH_PID" "$BACKEND_LAUNCH_PID_MARKER" || cleanup_failed=1
+  reap_recorded_pid "$ACTIVE_TEST_PID" || cleanup_failed=1
+  reap_recorded_pid "$SIDECAR_LAUNCH_PID" || cleanup_failed=1
+  reap_recorded_pid "$BACKEND_LAUNCH_PID" || cleanup_failed=1
 
   if [[ "$FIXTURE_CREATED" == 1 && -n "${DATABASE_URL:-}" && -n "${AUDIT_DB_FINGERPRINT:-}" ]]; then
     fixture_command cleanup >/dev/null 2>&1 || cleanup_failed=1
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
 
-  if [[ -n "$REDIS_ID" ]]; then docker rm -f "$REDIS_ID" >/dev/null 2>&1 || cleanup_failed=1; fi
-  if [[ -n "$POSTGRES_ID" ]]; then docker rm -f "$POSTGRES_ID" >/dev/null 2>&1 || cleanup_failed=1; fi
+  recover_bootstrap_ownership || cleanup_failed=1
+  remove_attested_container redis "$REDIS_ID" || cleanup_failed=1
+  remove_attested_container postgres "$POSTGRES_ID" || cleanup_failed=1
   for id in "$POSTGRES_ID" "$REDIS_ID"; do
     [[ -z "$id" ]] || ! docker inspect "$id" >/dev/null 2>&1 || cleanup_failed=1
   done
+  assert_recorded_pids_dead || cleanup_failed=1
   for port in "$BACKEND_PORT" "$SIDECAR_PORT" "$POSTGRES_PORT" "$REDIS_PORT"; do
     [[ -z "$port" ]] || ! lsof -nP -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1 || cleanup_failed=1
   done
@@ -184,19 +353,24 @@ for control in "$BOOTSTRAP_PATH" "$MANIFEST_PATH" "$FIXTURE_MANIFEST_PATH" "$BAC
   : > "$control"
   chmod 600 "$control"
 done
+mkdir "$VITE_ENV_DIR"
+chmod 700 "$VITE_ENV_DIR"
+[[ -z "$(find "$VITE_ENV_DIR" -mindepth 1 -print -quit)" ]] || { echo "Release Vite env directory must be empty." >&2; exit 1; }
 
-echo "Release rehearsal: build (one invocation)"
+echo "Release rehearsal: hermetic backend and frontend build"
 (
-  cd "$ROOT_DIR"
+  cd "$ROOT_DIR/backend"
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" npm run build
+  cd "$ROOT_DIR/frontend"
   env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
-    VITE_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" npm run build
+    NERYTH_RELEASE_VITE_ENV_DIR="$VITE_ENV_DIR" VITE_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" npm run build
 )
+release_test_checkpoint after-build
 
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
   node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" create "$BOOTSTRAP_PATH"
-IFS=$'\t' read -r POSTGRES_ID POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DATABASE REDIS_ID REDIS_PORT < <(
-  env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));console.log([p.postgresId,p.postgresPort,p.postgresUser,p.postgresPassword,p.postgresDatabase,p.redisId,p.redisPort].join("\t"))' "$BOOTSTRAP_PATH"
-)
+release_test_checkpoint before-bootstrap-adoption
+recover_bootstrap_ownership
 DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
 DIRECT_URL="$DATABASE_URL"
 
@@ -265,6 +439,7 @@ fs.writeFileSync(process.env.MANIFEST_PATH,JSON.stringify(manifest),{mode:0o600}
 }
 
 start_backend() {
+  local process_title="neryth-release-backend-$(openssl rand -hex 12)"
   write_preload_control
   (
     cd "$EMPTY_CWD"
@@ -285,9 +460,12 @@ start_backend() {
       SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
       AI_PROVIDER=ollama OLLAMA_BASE_URL="http://127.0.0.1:1" \
       GUARDED_BACKEND_PORT="$BACKEND_PORT" \
-      node -r "$ROOT_DIR/scripts/force-guarded-loopback-listen.cjs" "$ROOT_DIR/backend/dist/index.js"
+      node --title="$process_title" -r "$ROOT_DIR/scripts/force-guarded-loopback-listen.cjs" "$ROOT_DIR/backend/dist/index.js"
   ) >>"$BACKEND_LOG" 2>&1 &
   BACKEND_LAUNCH_PID=$!
+  BACKEND_LAUNCH_PID_MARKER="$(wait_for_pid_marker "$BACKEND_LAUNCH_PID" "$process_title")"
+  [[ -n "$BACKEND_LAUNCH_PID_MARKER" ]] || { echo "Backend launch PID identity could not be recorded." >&2; exit 1; }
+  release_test_checkpoint backend-readiness
 
   for _ in $(seq 1 90); do
     curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:${BACKEND_PORT}/" >/dev/null 2>&1 && break
@@ -299,28 +477,34 @@ start_backend() {
   [[ "$(printf '%s\n' "$BACKEND_PID" | sed '/^$/d' | wc -l | tr -d ' ')" == 1 ]] || { echo "Backend port does not have exactly one listener." >&2; exit 1; }
   is_process_descendant "$BACKEND_PID" "$BACKEND_LAUNCH_PID" || { echo "Backend listener lineage attestation failed." >&2; exit 1; }
   BACKEND_PID_MARKER="$(pid_marker "$BACKEND_PID")"
+  [[ -n "$BACKEND_PID_MARKER" ]] || { echo "Backend listener PID identity could not be recorded." >&2; exit 1; }
   write_backend_manifest
 }
 
 restart_attested_backend() {
   terminate_attested_pid "$BACKEND_PID" "$BACKEND_PID_MARKER" "$BACKEND_PORT"
-  wait "$BACKEND_LAUNCH_PID" 2>/dev/null || true
+  reap_recorded_pid "$BACKEND_LAUNCH_PID"
   BACKEND_PID=""
   BACKEND_PID_MARKER=""
   BACKEND_LAUNCH_PID=""
+  BACKEND_LAUNCH_PID_MARKER=""
   start_backend
 }
 
 echo "Release rehearsal: start production backend and built SPA"
 start_backend
 
+SIDECAR_PROCESS_TITLE="neryth-release-sidecar-$(openssl rand -hex 12)"
 (
   cd "$EMPTY_CWD"
   exec env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" DATABASE_URL="$DATABASE_URL" \
     AUDIT_LAUNCH_MANIFEST="$MANIFEST_PATH" AUDIT_SIDECAR_PORT="$SIDECAR_PORT" \
-    node "$ROOT_DIR/scripts/guarded-audit-sidecar.cjs"
+    node --title="$SIDECAR_PROCESS_TITLE" "$ROOT_DIR/scripts/guarded-audit-sidecar.cjs"
 ) >"$SIDECAR_LOG" 2>&1 &
 SIDECAR_LAUNCH_PID=$!
+SIDECAR_LAUNCH_PID_MARKER="$(wait_for_pid_marker "$SIDECAR_LAUNCH_PID" "$SIDECAR_PROCESS_TITLE")"
+[[ -n "$SIDECAR_LAUNCH_PID_MARKER" ]] || { echo "Sidecar launch PID identity could not be recorded." >&2; exit 1; }
+release_test_checkpoint sidecar-readiness
 for _ in $(seq 1 60); do
   [[ -n "$(listener_pid "$SIDECAR_PORT" || true)" ]] && break
   sleep 0.2
@@ -329,6 +513,7 @@ SIDECAR_PID="$(listener_pid "$SIDECAR_PORT")"
 [[ "$(printf '%s\n' "$SIDECAR_PID" | sed '/^$/d' | wc -l | tr -d ' ')" == 1 ]] || { echo "Sidecar port does not have exactly one listener." >&2; exit 1; }
 is_process_descendant "$SIDECAR_PID" "$SIDECAR_LAUNCH_PID" || { echo "Sidecar listener lineage attestation failed." >&2; exit 1; }
 SIDECAR_PID_MARKER="$(pid_marker "$SIDECAR_PID")"
+[[ -n "$SIDECAR_PID_MARKER" ]] || { echo "Sidecar listener PID identity could not be recorded." >&2; exit 1; }
 
 run_playwright_phase() {
   local phase="$1"
@@ -336,12 +521,13 @@ run_playwright_phase() {
   local raw="$RUN_DIR/${phase}-playwright-raw.json"
   local envelope="$RUN_DIR/${phase}-playwright-envelope.json"
   local runner_exit=0
+  local process_title="neryth-release-playwright-$(openssl rand -hex 12)"
   : > "$raw"
   chmod 600 "$raw"
   set +e
   (
     cd "$ROOT_DIR"
-    env -i \
+    exec env -i \
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
       NODE_ENV=development ALLOW_AUDIT_FIXTURE=NERYTH_DISPOSABLE_AUDIT \
       ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
@@ -359,9 +545,35 @@ run_playwright_phase() {
       E2E_CP4_DENIED_EMAIL="$CP4_REQUESTER_EMAIL" E2E_CP4_DENIED_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_CP4_SECOND_FACILITY_ID="$CP4_SECOND_FACILITY_ID" E2E_CP4_SLA_DISABLED_ID="$CP4_SLA_DISABLED_ID" E2E_CP4_SLA_ENABLED_ID="$CP4_SLA_ENABLED_ID" \
       SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
-      npx playwright test "$@" --workers=1 --retries=0 --forbid-only --reporter=json --output="$RUN_DIR/playwright-${phase}" > "$raw"
-  )
-  runner_exit=$?
+      node --title="$process_title" "$ROOT_DIR/node_modules/@playwright/test/cli.js" test "$@" --workers=1 --retries=0 --forbid-only --reporter=json --output="$RUN_DIR/playwright-${phase}" > "$raw"
+  ) &
+  ACTIVE_TEST_PID=$!
+  ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"
+  if [[ -z "$ACTIVE_TEST_PID_MARKER" ]]; then
+    if process_is_alive "$ACTIVE_TEST_PID"; then
+      runner_exit=71
+    else
+      wait "$ACTIVE_TEST_PID"
+      runner_exit=$?
+      ACTIVE_TEST_PID=""
+    fi
+  else
+    release_test_checkpoint active-test
+    runner_exit=$?
+  fi
+  if [[ -n "$ACTIVE_TEST_PID" ]]; then
+    if [[ "$runner_exit" == 0 ]]; then
+      wait "$ACTIVE_TEST_PID"
+      runner_exit=$?
+    else
+      terminate_recorded_tree "$ACTIVE_TEST_PID" "$ACTIVE_TEST_PID_MARKER" || runner_exit=91
+      reap_recorded_pid "$ACTIVE_TEST_PID" || runner_exit=91
+    fi
+  fi
+  if ! process_is_alive "$ACTIVE_TEST_PID"; then
+    ACTIVE_TEST_PID=""
+    ACTIVE_TEST_PID_MARKER=""
+  fi
   set -e
   [[ -s "$raw" ]] || { echo "Playwright did not produce machine-readable results for $phase." >&2; return 70; }
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner playwright
@@ -375,19 +587,46 @@ run_vitest_phase() {
   local raw="$RUN_DIR/${phase}-vitest-raw.json"
   local envelope="$RUN_DIR/${phase}-vitest-envelope.json"
   local runner_exit=0
+  local process_title="neryth-release-vitest-$(openssl rand -hex 12)"
   : > "$raw"
   chmod 600 "$raw"
   set +e
   (
     cd "$ROOT_DIR/backend"
-    env -i \
+    exec env -i \
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
       NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
-      npx vitest run "$@" --reporter=json --outputFile="$raw"
-  )
-  runner_exit=$?
+      node --title="$process_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
+  ) &
+  ACTIVE_TEST_PID=$!
+  ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"
+  if [[ -z "$ACTIVE_TEST_PID_MARKER" ]]; then
+    if process_is_alive "$ACTIVE_TEST_PID"; then
+      runner_exit=71
+    else
+      wait "$ACTIVE_TEST_PID"
+      runner_exit=$?
+      ACTIVE_TEST_PID=""
+    fi
+  else
+    release_test_checkpoint active-test
+    runner_exit=$?
+  fi
+  if [[ -n "$ACTIVE_TEST_PID" ]]; then
+    if [[ "$runner_exit" == 0 ]]; then
+      wait "$ACTIVE_TEST_PID"
+      runner_exit=$?
+    else
+      terminate_recorded_tree "$ACTIVE_TEST_PID" "$ACTIVE_TEST_PID_MARKER" || runner_exit=91
+      reap_recorded_pid "$ACTIVE_TEST_PID" || runner_exit=91
+    fi
+  fi
+  if ! process_is_alive "$ACTIVE_TEST_PID"; then
+    ACTIVE_TEST_PID=""
+    ACTIVE_TEST_PID_MARKER=""
+  fi
   set -e
   [[ -s "$raw" ]] || { echo "Vitest did not produce machine-readable results for $phase." >&2; return 70; }
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner vitest

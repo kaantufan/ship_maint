@@ -72,7 +72,7 @@ MERGE_HEAD_PATH="$(git rev-parse --git-path MERGE_HEAD)"
 WORKTREE_STATUS="$(git status --porcelain --untracked-files=all)"
 [[ -z "$WORKTREE_STATUS" ]] || { echo "Release rehearsal requires a clean tracked and untracked worktree." >&2; exit 2; }
 
-env -i \
+exec env -i \
   PATH="$PATH" \
   HOME="${HOME:-}" \
   TMPDIR="${TMPDIR:-/tmp}" \

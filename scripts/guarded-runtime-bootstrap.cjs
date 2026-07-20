@@ -16,6 +16,33 @@ const FORBIDDEN_INPUTS = [
     'GUARDED_POSTGRES_PORT', 'GUARDED_REDIS_PORT',
 ];
 
+function readOwnedBootstrap(outputPath) {
+    const stat = fs.lstatSync(outputPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Bootstrap output must be a regular file.');
+    if ((stat.mode & 0o777) !== 0o600) throw new Error('Bootstrap output must be mode 0600.');
+    if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
+        throw new Error('Bootstrap output must be owned by the current user.');
+    }
+    const parent = fs.statSync(require('node:path').dirname(outputPath));
+    if ((parent.mode & 0o077) !== 0 || (typeof process.getuid === 'function' && parent.uid !== process.getuid())) {
+        throw new Error('Bootstrap output parent must be private and owner-controlled.');
+    }
+    const payload = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
+    for (const key of ['postgresId', 'redisId']) {
+        if (!/^[a-f0-9]{64}$/.test(payload[key] ?? '')) throw new Error(`Bootstrap ${key} is invalid.`);
+    }
+    if (!/^neryth-audit-pg-[a-f0-9]{24}$/.test(payload.postgresName ?? '')) throw new Error('Bootstrap postgresName is invalid.');
+    if (!/^neryth-audit-redis-[a-f0-9]{24}$/.test(payload.redisName ?? '')) throw new Error('Bootstrap redisName is invalid.');
+    if (!/^[a-f0-9]{48}$/.test(payload.label ?? '')) throw new Error('Bootstrap label is invalid.');
+    for (const key of ['postgresPort', 'redisPort']) {
+        if (!Number.isInteger(payload[key]) || payload[key] < 1 || payload[key] > 65535) throw new Error(`Bootstrap ${key} is invalid.`);
+    }
+    for (const key of ['postgresPassword', 'postgresDatabase', 'postgresUser']) {
+        if (typeof payload[key] !== 'string' || payload[key].length === 0) throw new Error(`Bootstrap ${key} is invalid.`);
+    }
+    return payload;
+}
+
 function assertNoInjectedRuntime(env) {
     const supplied = FORBIDDEN_INPUTS.filter((key) => Object.hasOwn(env, key));
     if (supplied.length) throw new Error('Caller-supplied runtime targets are forbidden.');
@@ -177,10 +204,35 @@ async function realDependencies() {
 }
 
 async function main() {
-    if (process.argv[2] !== 'create' || !process.argv[3]) throw new Error('Usage: guarded-runtime-bootstrap.cjs create <mode-0600-output>');
+    const operation = process.argv[2];
+    if (!['create', 'recover', 'attest-container'].includes(operation) || !process.argv[3]) {
+        throw new Error('Usage: guarded-runtime-bootstrap.cjs <create|recover|attest-container> <mode-0600-output> [postgres|redis] [id]');
+    }
     const outputPath = process.argv[3];
-    const stat = fs.statSync(outputPath);
-    if ((stat.mode & 0o777) !== 0o600) throw new Error('Bootstrap output must be mode 0600.');
+    if (operation === 'recover') {
+        const payload = readOwnedBootstrap(outputPath);
+        process.stdout.write([
+            payload.postgresId, payload.postgresName, payload.postgresPort, payload.postgresUser,
+            payload.postgresPassword, payload.postgresDatabase, payload.redisId, payload.redisName,
+            payload.redisPort, payload.label,
+        ].join('\t'));
+        return;
+    }
+    if (operation === 'attest-container') {
+        const kind = process.argv[4];
+        const id = process.argv[5];
+        if (!['postgres', 'redis'].includes(kind) || !/^[a-f0-9]{64}$/.test(id ?? '')) throw new Error('Container attestation arguments are invalid.');
+        const payload = readOwnedBootstrap(outputPath);
+        const expected = kind === 'postgres'
+            ? { id: payload.postgresId, name: payload.postgresName, image: POSTGRES_IMAGE, label: payload.label, hostPort: payload.postgresPort, containerPort: '5432/tcp' }
+            : { id: payload.redisId, name: payload.redisName, image: REDIS_IMAGE, label: payload.label, hostPort: payload.redisPort, containerPort: '6379/tcp' };
+        if (id !== expected.id) throw new Error('Container ID does not match the owned bootstrap record.');
+        const inspect = JSON.parse((await command('docker', ['inspect', id])).stdout)[0];
+        if (!attestContainer(inspect, expected)) throw new Error('Container ownership attestation failed.');
+        return;
+    }
+    const stat = fs.lstatSync(outputPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600) throw new Error('Bootstrap output must be a regular mode-0600 file.');
     const activeIds = new Set();
     const deps = await realDependencies();
     deps.onCreated = (id) => activeIds.add(id);
@@ -216,5 +268,5 @@ async function main() {
     }
 }
 
-module.exports = { assertNoInjectedRuntime, attestContainer, bootstrap };
+module.exports = { assertNoInjectedRuntime, attestContainer, bootstrap, readOwnedBootstrap };
 if (require.main === module) main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exit(1); });
