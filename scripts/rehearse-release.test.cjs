@@ -415,9 +415,10 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(viteSource, /NERYTH_RELEASE_VITE_ENV_DIR/);
   assert.match(viteSource, /readdirSync\(resolved\)\.length !== 0/);
   assert.match(source, /recover_bootstrap_ownership/);
-  assert.match(source, /attest-container/);
-  assert.match(source, /attest-volume/);
-  assert.match(source, /docker volume rm "\$name"/);
+  assert.match(source, /cleanup_bootstrap_resources/);
+  assert.match(source, /guarded-runtime-bootstrap\.cjs" cleanup "\$BOOTSTRAP_PATH"/);
+  assert.match(source, /recovery_record=%s/);
+  assert.doesNotMatch(source, /remove_attested_(?:container|volume)/);
   assert.match(source, /containers=0 owned_volumes=0 owned_ports=0/);
   for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {
     assert.match(source, new RegExp(`${identity}_MARKER`));

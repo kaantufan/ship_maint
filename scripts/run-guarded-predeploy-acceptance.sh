@@ -253,20 +253,10 @@ recover_bootstrap_ownership() {
   REDIS_VOLUME="$recovered_redis_volume"
 }
 
-remove_attested_container() {
-  local kind="$1"
-  local id="$2"
-  [[ -n "$id" ]] || return 0
-  env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" attest-container "$BOOTSTRAP_PATH" "$kind" "$id" || return 1
-  env -i PATH="$PATH" HOME="${HOME:-}" docker rm -fv "$id" >/dev/null 2>&1
-}
-
-remove_attested_volume() {
-  local kind="$1"
-  local name="$2"
-  [[ -n "$name" ]] || return 0
-  env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" attest-volume "$BOOTSTRAP_PATH" "$kind" || return 1
-  env -i PATH="$PATH" HOME="${HOME:-}" docker volume rm "$name" >/dev/null 2>&1
+cleanup_bootstrap_resources() {
+  [[ -s "$BOOTSTRAP_PATH" ]] || return 0
+  env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" cleanup "$BOOTSTRAP_PATH" || return 1
+  [[ ! -e "$BOOTSTRAP_PATH" ]]
 }
 
 assert_recorded_pids_dead() {
@@ -345,24 +335,16 @@ cleanup() {
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
 
-  recover_bootstrap_ownership || cleanup_failed=1
-  remove_attested_container redis "$REDIS_ID" || cleanup_failed=1
-  remove_attested_container postgres "$POSTGRES_ID" || cleanup_failed=1
-  for id in "$POSTGRES_ID" "$REDIS_ID"; do
-    [[ -z "$id" ]] || ! docker inspect "$id" >/dev/null 2>&1 || cleanup_failed=1
-  done
-  remove_attested_volume redis "$REDIS_VOLUME" || cleanup_failed=1
-  remove_attested_volume postgres "$POSTGRES_VOLUME" || cleanup_failed=1
-  for volume in "$POSTGRES_VOLUME" "$REDIS_VOLUME"; do
-    [[ -z "$volume" ]] || ! docker volume inspect "$volume" >/dev/null 2>&1 || cleanup_failed=1
-  done
+  cleanup_bootstrap_resources || cleanup_failed=1
   assert_recorded_pids_dead || cleanup_failed=1
   for port in "$BACKEND_PORT" "$SIDECAR_PORT" "$POSTGRES_PORT" "$REDIS_PORT"; do
     [[ -z "$port" ]] || ! lsof -nP -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1 || cleanup_failed=1
   done
 
-  rm -rf "$RUN_DIR"
-  [[ ! -e "$RUN_DIR" ]] || cleanup_failed=1
+  if [[ "$cleanup_failed" == 0 ]]; then
+    rm -rf "$RUN_DIR"
+    [[ ! -e "$RUN_DIR" ]] || cleanup_failed=1
+  fi
   [[ "$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null)" == "$INITIAL_SHA" ]] || cleanup_failed=1
   [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || cleanup_failed=1
 
@@ -370,7 +352,7 @@ cleanup() {
     printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 temp_files=0 sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
     exit "$original_exit"
   fi
-  printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91\n' "$original_exit" >&2
+  printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s\n' "$original_exit" "$BOOTSTRAP_PATH" >&2
   exit 91
 }
 trap cleanup EXIT

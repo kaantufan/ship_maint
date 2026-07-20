@@ -1,11 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { existsSync } = require('node:fs');
 const { chmod, mkdtemp, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { bootstrap, readOwnedBootstrap } = require('./guarded-runtime-bootstrap.cjs');
+const { atomicWriteRecord, bootstrap, readOwnedBootstrap, reconcileCleanup } = require('./guarded-runtime-bootstrap.cjs');
 
 function spec(kind) {
     const postgres = kind === 'postgres';
@@ -56,6 +57,8 @@ function harness(overrides = {}) {
         proveRedis: async () => events.push('redis-ready-version'),
         onCreated: (id) => events.push(`track:${id}`),
         onRemoved: (id) => events.push(`untrack:${id}`),
+        onVolumeCreated: (name) => events.push(`volume-track:${name}`),
+        onVolumeRemoved: (name) => events.push(`volume-untrack:${name}`),
         removeExact: async (id) => events.push(`remove:${id}`),
         ...overrides,
     };
@@ -156,6 +159,31 @@ test('owns named guarded volumes and removes them after a post-create failure', 
     ]);
 });
 
+test('retains volume ownership and propagates cleanup failure until a retry succeeds', async () => {
+    let attempts = 0;
+    const base = harness({
+        proveRedis: async () => { throw new Error('trigger cleanup'); },
+        removeExactVolume: async (value) => {
+            base.events.push(`volume-remove:${value.volumeName}`);
+            if (value.kind === 'redis' && attempts++ === 0) throw new Error('transient volume remove failure');
+        },
+    });
+    await assert.rejects(bootstrap(base.deps), /transient volume remove failure/);
+    assert.equal(base.events.includes(`volume-untrack:${base.redis.volumeName}`), false);
+});
+
+test('retains container ownership when exact removal fails', async () => {
+    const base = harness({
+        proveRedis: async () => { throw new Error('trigger cleanup'); },
+        removeExact: async (id) => {
+            base.events.push(`remove:${id}`);
+            if (id === base.ids[base.redis.name]) throw new Error('container remove failure');
+        },
+    });
+    await assert.rejects(bootstrap(base.deps), /container remove failure/);
+    assert.equal(base.events.includes(`untrack:${base.ids[base.redis.name]}`), false);
+});
+
 test('rejects a container whose data mount is not the exact owned volume', async () => {
     const base = harness();
     base.deps.inspect = async (id) => {
@@ -172,9 +200,12 @@ test('recovers only an owner-private exact bootstrap ownership record', async (t
     await chmod(root, 0o700);
     const file = path.join(root, 'runtime-bootstrap.json');
     const payload = {
+        schemaVersion: 2, state: 'ready',
         postgresId: 'a'.repeat(64), postgresName: `neryth-audit-pg-${'1'.repeat(24)}`, postgresPort: 45431,
         postgresPassword: 'secret', postgresDatabase: 'owned', postgresUser: 'audit',
+        postgresContainerState: 'present', postgresVolumeState: 'present',
         redisId: 'b'.repeat(64), redisName: `neryth-audit-redis-${'1'.repeat(24)}`, redisPort: 45432,
+        redisContainerState: 'present', redisVolumeState: 'present',
         postgresVolume: `neryth-audit-pgdata-${'1'.repeat(24)}`,
         redisVolume: `neryth-audit-redisdata-${'1'.repeat(24)}`,
         label: 'c'.repeat(48),
@@ -193,4 +224,113 @@ test('recovers only an owner-private exact bootstrap ownership record', async (t
     assert.throws(() => readOwnedBootstrap(link), /regular file/);
     await writeFile(file, JSON.stringify({ ...payload, redisId: 'foreign' }), { mode: 0o600 });
     assert.throws(() => readOwnedBootstrap(file), /redisId is invalid/);
+});
+
+function cleanupJournal(token = '2'.repeat(24)) {
+    return {
+        schemaVersion: 2, state: 'partial',
+        postgresId: null, postgresName: `neryth-audit-pg-${token}`, postgresPort: 45431,
+        postgresPassword: 'secret', postgresDatabase: 'owned', postgresUser: 'audit',
+        postgresContainerState: 'absent', postgresVolumeState: 'present',
+        redisId: null, redisName: `neryth-audit-redis-${token}`, redisPort: 45432,
+        redisContainerState: 'absent', redisVolumeState: 'absent',
+        postgresVolume: `neryth-audit-pgdata-${token}`,
+        redisVolume: `neryth-audit-redisdata-${token}`,
+        label: 'd'.repeat(48),
+    };
+}
+
+async function privateJournal(t, payload) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-bootstrap-cleanup-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await chmod(root, 0o700);
+    const file = path.join(root, 'runtime-bootstrap.json');
+    await writeFile(file, '', { mode: 0o600 });
+    atomicWriteRecord(file, payload);
+    return file;
+}
+
+test('retains cleanup journal after a volume removal failure and exact retry reconciles it', async (t) => {
+    const payload = cleanupJournal();
+    const file = await privateJournal(t, payload);
+    let present = true;
+    let attempts = 0;
+    const deps = {
+        inspectContainerMaybe: async () => null,
+        inspectVolumeMaybe: async (name) => name === payload.postgresVolume && present
+            ? { Name: name, Labels: { 'com.neryth.guard': payload.label, 'com.neryth.guard-kind': 'postgres' } }
+            : null,
+        removeExact: async () => assert.fail('No container removal expected.'),
+        removeExactVolume: async () => {
+            attempts += 1;
+            if (attempts === 1) throw new Error('injected volume rm failure');
+            present = false;
+        },
+    };
+    await assert.rejects(reconcileCleanup(file, deps), /injected volume rm failure/);
+    assert.equal(existsSync(file), true);
+    await reconcileCleanup(file, deps);
+    assert.equal(existsSync(file), false);
+    assert.equal(attempts, 2);
+});
+
+test('persistent volume removal failure retains the durable cleanup journal', async (t) => {
+    const payload = cleanupJournal('3'.repeat(24));
+    const file = await privateJournal(t, payload);
+    let attempts = 0;
+    const deps = {
+        inspectContainerMaybe: async () => null,
+        inspectVolumeMaybe: async (name) => name === payload.postgresVolume
+            ? { Name: name, Labels: { 'com.neryth.guard': payload.label, 'com.neryth.guard-kind': 'postgres' } }
+            : null,
+        removeExact: async () => assert.fail('No container removal expected.'),
+        removeExactVolume: async () => { attempts += 1; throw new Error('persistent volume rm failure'); },
+    };
+    await assert.rejects(reconcileCleanup(file, deps), /persistent volume rm failure/);
+    await assert.rejects(reconcileCleanup(file, deps), /persistent volume rm failure/);
+    assert.equal(existsSync(file), true);
+    assert.equal(attempts, 2);
+});
+
+test('foreign same-name volume is never removed and the journal is retained', async (t) => {
+    const payload = cleanupJournal('4'.repeat(24));
+    const file = await privateJournal(t, payload);
+    let removeCalled = false;
+    const deps = {
+        inspectContainerMaybe: async () => null,
+        inspectVolumeMaybe: async (name) => name === payload.postgresVolume
+            ? { Name: name, Labels: { 'com.neryth.guard': 'foreign', 'com.neryth.guard-kind': 'postgres' } }
+            : null,
+        removeExact: async () => assert.fail('No container removal expected.'),
+        removeExactVolume: async () => { removeCalled = true; },
+    };
+    await assert.rejects(reconcileCleanup(file, deps), /Refusing foreign postgres volume/);
+    assert.equal(removeCalled, false);
+    assert.equal(existsSync(file), true);
+});
+
+test('foreign same-name container identity is never removed and the journal is retained', async (t) => {
+    const payload = cleanupJournal('5'.repeat(24));
+    payload.postgresId = 'a'.repeat(64);
+    payload.postgresContainerState = 'present';
+    const file = await privateJournal(t, payload);
+    let removeCalled = false;
+    const postgres = {
+        name: payload.postgresName,
+        label: payload.label,
+        image: 'pgvector/pgvector:0.8.2-pg16-bookworm',
+        hostPort: payload.postgresPort,
+        containerPort: '5432/tcp',
+        volumeName: payload.postgresVolume,
+        volumeDestination: '/var/lib/postgresql/data',
+    };
+    const deps = {
+        inspectContainerMaybe: async (name) => name === payload.postgresName ? inspectFor(postgres, 'b'.repeat(64)) : null,
+        inspectVolumeMaybe: async () => null,
+        removeExact: async () => { removeCalled = true; },
+        removeExactVolume: async () => assert.fail('No volume removal expected.'),
+    };
+    await assert.rejects(reconcileCleanup(file, deps), /Refusing foreign postgres container identity/);
+    assert.equal(removeCalled, false);
+    assert.equal(existsSync(file), true);
 });
