@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 // motion import removed — page transition disabled
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useLayoutEffect } from 'react';
 import { useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -368,9 +368,7 @@ function AnimatedRoutes() {
 }
 
 function App() {
-    useEffect(() => {
-        useNetworkStore.getState().initialize();
-    }, []);
+    useLayoutEffect(() => useNetworkStore.getState().initialize(), []);
 
     return (
         <ErrorBoundary>

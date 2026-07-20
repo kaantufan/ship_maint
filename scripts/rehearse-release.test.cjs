@@ -703,18 +703,39 @@ test('CP4 requester approval denial targets the fixture heading unambiguously', 
   assert.doesNotMatch(flow, /getByRole\('heading'\)\)/);
 });
 
-test('CP4 offline mutation waits for the page-level policy before asserting the exact disabled affordance', async () => {
+test('CP4 offline mutation captures a redacted native-event diagnostic without weakening assertions', async () => {
   const source = await readFile(cp4HostileBrowser, 'utf8');
   const flow = source.slice(
     source.indexOf("test('offline mutation"),
     source.indexOf("test('keyboard, semantic"),
   );
-  assert.match(flow, /context\.setOffline\(true\)[\s\S]*dispatchEvent\(new Event\('offline'\)\)/);
+  const probeIndex = flow.indexOf('__cp4OfflineEventProbe');
+  const offlineIndex = flow.indexOf('context.setOffline(true)');
+  assert.ok(probeIndex > 0 && probeIndex < offlineIndex);
+  assert.match(flow, /addEventListener\('offline',[\s\S]*once: true/);
+  assert.match(flow, /offlineEventObserved/);
+  assert.doesNotMatch(flow, /dispatchEvent\(new Event\('offline'\)\)/);
   assert.match(flow, /getByRole\('main'\)[\s\S]*getByRole\('status'\)/);
-  assert.match(flow, /expect\(onlineRequiredStatus\)\.toBeVisible\(\)/);
-  assert.match(flow, /expect\(create\)\.toBeDisabled\(\)/);
+  for (const field of [
+    'path', 'navigatorOnline', 'readyState', 'mainCount', 'visibleStatuses',
+    'createButton', 'globalOfflineBanner', 'routeHeading', 'offlineEventObserved',
+  ]) {
+    assert.match(flow, new RegExp(`${field}:`));
+  }
+  assert.match(flow, /const diagnosticMessage = `CP4 offline diagnostic: \$\{JSON\.stringify\(offlineDiagnostic\)\}`/);
+  assert.match(flow, /expect\(onlineRequiredStatus, diagnosticMessage\)\.toBeVisible\(\)/);
+  assert.match(flow, /expect\(create, diagnosticMessage\)\.toBeDisabled\(\)/);
   assert.doesNotMatch(flow, /getByText\(\/offline/);
   assert.doesNotMatch(flow, /expect\.poll/);
+  assert.doesNotMatch(flow, /document\.cookie|localStorage|sessionStorage|authorization|accessToken|refreshToken|innerHTML|outerHTML|location\.href/i);
+});
+
+test('CP4 network subscription has one pre-paint root owner with balanced cleanup', async () => {
+  const appSource = await readFile(path.join(repoRoot, 'frontend/src/App.tsx'), 'utf8');
+  const layoutSource = await readFile(path.join(repoRoot, 'frontend/src/components/Layout.tsx'), 'utf8');
+  assert.match(appSource, /useLayoutEffect\(\(\) => useNetworkStore\.getState\(\)\.initialize\(\), \[\]\)/);
+  assert.doesNotMatch(appSource, /useEffect\(\(\) => \{[\s\S]{0,120}useNetworkStore\.getState\(\)\.initialize\(\)/);
+  assert.doesNotMatch(layoutSource, /useNetworkStore|\binitialize\(\)/);
 });
 
 test('CP4 responsive audit reuses one authenticated dashboard across named breakpoints', async () => {

@@ -335,15 +335,82 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
         await page.goto('/material-requests');
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        await page.evaluate(() => {
+            const probeWindow = window as typeof window & { __cp4OfflineEventProbe?: Promise<boolean> };
+            probeWindow.__cp4OfflineEventProbe = new Promise<boolean>((resolve) => {
+                let settled = false;
+                const finish = (observed: boolean) => {
+                    if (settled) return;
+                    settled = true;
+                    window.clearTimeout(timer);
+                    window.removeEventListener('offline', handleOffline);
+                    resolve(observed);
+                };
+                const handleOffline = () => finish(true);
+                const timer = window.setTimeout(() => finish(false), 1_000);
+                window.addEventListener('offline', handleOffline, { once: true });
+            });
+        });
         await context.setOffline(true);
-        await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+        const offlineEventObserved = await page.evaluate(async () => {
+            const probeWindow = window as typeof window & { __cp4OfflineEventProbe?: Promise<boolean> };
+            const observed = await (probeWindow.__cp4OfflineEventProbe ?? Promise.resolve(false));
+            delete probeWindow.__cp4OfflineEventProbe;
+            return observed;
+        });
         const materialRequestsPage = page.getByRole('main');
         const onlineRequiredStatus = materialRequestsPage.getByRole('status').filter({
             hasText: /an internet connection is required to make changes|değişiklik yapmak için internet bağlantısı gerekir/i,
         });
-        await expect(onlineRequiredStatus).toBeVisible();
         const create = materialRequestsPage.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
-        await expect(create).toBeDisabled();
+        const domDiagnostic = await page.evaluate(() => {
+            const normalize = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
+            const redact = (value: string | null | undefined) => normalize(value)
+                .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+                .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+/gi, '[email]')
+                .replace(/https?:\/\/\S+/gi, '[url]')
+                .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/gi, '[id]')
+                .replace(/\b[0-9a-f]{32,}\b/gi, '[redacted]')
+                .slice(0, 240);
+            const isVisible = (element: HTMLElement) => {
+                const style = window.getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            };
+            const main = document.querySelector('main');
+            const statuses = Array.from(document.querySelectorAll<HTMLElement>('[role="status"]')).filter(isVisible);
+            const globalOffline = statuses.find((element) => (
+                !main?.contains(element)
+                && /offline|cached reads only|çevrimdışı|yalnızca önbellekteki veriler/i.test(normalize(element.textContent))
+            ));
+            return {
+                path: window.location.pathname,
+                navigatorOnline: window.navigator.onLine,
+                readyState: document.readyState,
+                mainCount: document.querySelectorAll('main').length,
+                visibleStatuses: statuses.slice(0, 10).map((element) => ({
+                    scope: main?.contains(element) ? 'main' : 'global',
+                    text: redact(element.textContent),
+                })),
+                globalOfflineBanner: globalOffline
+                    ? { visible: true, text: redact(globalOffline.textContent) }
+                    : { visible: false, text: null },
+                routeHeading: redact(main?.querySelector('h1, h2')?.textContent),
+            };
+        });
+        const createCount = await create.count();
+        const offlineDiagnostic = {
+            ...domDiagnostic,
+            offlineEventObserved,
+            createButton: {
+                count: createCount,
+                disabled: createCount > 0 ? await create.first().isDisabled() : null,
+                ariaDisabled: createCount > 0 ? await create.first().getAttribute('aria-disabled') : null,
+            },
+        };
+        const diagnosticMessage = `CP4 offline diagnostic: ${JSON.stringify(offlineDiagnostic)}`;
+        await expect(onlineRequiredStatus, diagnosticMessage).toBeVisible();
+        await expect(create, diagnosticMessage).toBeDisabled();
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
     });
 

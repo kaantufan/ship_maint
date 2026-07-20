@@ -244,25 +244,9 @@ beforeEach(() => {
 });
 
 describe('Layout — network subscription lifecycle', () => {
-    it('balances network leases across StrictMode setup and cleanup', () => {
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        const user = makeUser('ADMIN');
-        useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
-        useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
-        const view = render(
-            <React.StrictMode>
-                <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-                    <QueryClientProvider client={qc}>
-                        <Layout />
-                    </QueryClientProvider>
-                </MemoryRouter>
-            </React.StrictMode>,
-        );
-
-        expect(network.initialize).toHaveBeenCalledTimes(2);
-        expect(network.cleanup).toHaveBeenCalledTimes(1);
-        view.unmount();
-        expect(network.cleanup).toHaveBeenCalledTimes(2);
+    it('does not create a second network owner below the root App', () => {
+        renderLayout('ADMIN');
+        expect(network.initialize).not.toHaveBeenCalled();
     });
 });
 

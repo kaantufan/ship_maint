@@ -4,7 +4,6 @@ import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
-import { useNetworkStore } from '../store/networkStore';
 import { useFacilityStore } from '../store/facilityStore';
 import {
     SignOut as LogOut,
@@ -17,7 +16,7 @@ import {
     Shield,
     Command,
 } from '@phosphor-icons/react';
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { authAPI } from '../services/api';
@@ -54,7 +53,6 @@ export default function Layout() {
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const { impersonation, stopImpersonation } = useAdminStore();
-    const { initialize } = useNetworkStore();
     const { branding } = useBranding();
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
@@ -119,8 +117,6 @@ export default function Layout() {
         });
     }, [meData, updateUser]);
     const companyInfo = meData?.data?.company;
-
-    useLayoutEffect(() => initialize(), [initialize]);
 
     useEffect(() => {
         requestPersistentStorage();
