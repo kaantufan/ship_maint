@@ -417,6 +417,17 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   assert.doesNotMatch(helper, /waitForTimeout/);
 });
 
+test('CP4 manager acceptance exposes bounded semantic phase evidence', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('manager reaches approval inbox"),
+    source.indexOf("test('technician can submit"),
+  );
+  for (const phase of ['login', 'dashboard', 'tour', 'bell', 'panel', 'approval-link', 'navigation']) {
+    assert.match(flow, new RegExp(`test\\.step\\('cp4-manager:${phase}'`));
+  }
+});
+
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
   const probe = `
 const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');

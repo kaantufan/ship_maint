@@ -164,20 +164,26 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
 
     test('manager reaches approval inbox from the notification bell and deep link', async ({ page }, testInfo) => {
         requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_EXPECT_PENDING_APPROVALS === '1'), 'Requires manager credentials and a disposable pending approval fixture.');
-        await login(page, managerUser!);
-        await page.goto('/dashboard');
-        await dismissOnboardingTour(page);
+        await test.step('cp4-manager:login', () => login(page, managerUser!));
+        await test.step('cp4-manager:dashboard', () => page.goto('/dashboard'));
+        await test.step('cp4-manager:tour', () => dismissOnboardingTour(page));
 
         const bell = page.getByRole('button', { name: /notifications|bildirim/i }).first();
-        await expect(bell).toBeVisible();
-        await bell.click();
+        await test.step('cp4-manager:bell', async () => {
+            await expect(bell).toBeVisible();
+            await bell.click();
+        });
         const panel = page.getByRole('dialog', { name: /notifications|bildirim/i });
-        await expect(panel).toBeVisible();
+        await test.step('cp4-manager:panel', () => expect(panel).toBeVisible());
         const approvalLink = panel.getByRole('button', { name: /pending approvals|bekleyen onay/i });
-        await expect(approvalLink).toBeVisible();
-        await approvalLink.click();
-        await expect(page).toHaveURL(/\/material-requests\?view=pending-approvals/);
-        await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        await test.step('cp4-manager:approval-link', async () => {
+            await expect(approvalLink).toBeVisible();
+            await approvalLink.click();
+        });
+        await test.step('cp4-manager:navigation', async () => {
+            await expect(page).toHaveURL(/\/material-requests\?view=pending-approvals/);
+            await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        });
     });
 
     test('technician can submit a material request through the facility-scoped form', async ({ page }, testInfo) => {
