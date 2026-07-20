@@ -76,6 +76,19 @@ describe('mobile chrome localization', () => {
         expect(screen.queryByText('More')).not.toBeInTheDocument();
     });
 
+    it('uses the accessible accent token for the active mobile navigation label', () => {
+        render(
+            <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                <BottomNav capabilities={{ 'work-orders.read': true }} />
+            </MemoryRouter>,
+        );
+
+        const dashboard = screen.getByRole('link', { name: 'Gösterge Paneli' });
+        expect(dashboard).toHaveClass('text-n-accent');
+        expect(dashboard).not.toHaveClass('text-n-accent-light');
+        expect(screen.getByText('Gösterge Paneli')).toHaveClass('text-n-accent');
+    });
+
     it('uses the translated notification title when there are no unread items', async () => {
         mockNotificationsAPI.getUnreadCount.mockResolvedValue({ data: { count: 0 } });
         renderNotificationBell();
