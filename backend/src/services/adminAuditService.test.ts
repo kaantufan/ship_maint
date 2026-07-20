@@ -173,4 +173,17 @@ describe('writeAdminAudit', () => {
             },
         });
     });
+
+    it('uses the supplied transaction audit delegate instead of the global client', async () => {
+        const transactionCreate = vi.fn().mockResolvedValue({ id: 'audit-tx-1' });
+
+        await writeAdminAudit({
+            actor: { id: 'admin-1' },
+            action: 'ATOMIC_ADMIN_MUTATION',
+            result: { outcome: 'success' },
+        }, { adminAuditLog: { create: transactionCreate } } as any);
+
+        expect(transactionCreate).toHaveBeenCalledOnce();
+        expect(mockPrisma.adminAuditLog.create).not.toHaveBeenCalled();
+    });
 });

@@ -1,7 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
-const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
+const { mockPrisma, mockTx, mockTenantDb, mockGetTenantPrisma, mockWriteAdminAudit } = vi.hoisted(() => {
+    const mockTx = {
+        supportThread: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        supportMessage: {
+            create: vi.fn().mockResolvedValue({ id: 'message-1' }),
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        notification: { create: vi.fn().mockResolvedValue({ id: 'notification-1' }) },
+        adminUser: { findFirst: vi.fn().mockResolvedValue({ id: 'admin-2' }) },
+    };
     const mockPrisma = {
         supportThread: {
             findMany: vi.fn().mockResolvedValue([]),
@@ -9,6 +21,7 @@ const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
         },
         supportMessage: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         adminUser: { findFirst: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn(async (callback: (tx: typeof mockTx) => unknown) => callback(mockTx)),
     };
     const mockTenantDb = {
         supportMessage: {
@@ -23,14 +36,23 @@ const { mockPrisma, mockTenantDb, mockGetTenantPrisma } = vi.hoisted(() => {
             { id: 'notification-1' },
         ]),
     };
-    return { mockPrisma, mockTenantDb, mockGetTenantPrisma: vi.fn(() => mockTenantDb) };
+    return {
+        mockPrisma,
+        mockTx,
+        mockTenantDb,
+        mockGetTenantPrisma: vi.fn(() => mockTenantDb),
+        mockWriteAdminAudit: vi.fn().mockResolvedValue({ id: 'audit-1' }),
+    };
 });
 
 vi.mock('../config/database', () => ({ prisma: mockPrisma }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
+vi.mock('../services/adminAuditService', () => ({ writeAdminAudit: mockWriteAdminAudit }));
 vi.mock('../middleware/adminAuthorization', () => ({
     requireAdminPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
     requireAdminStepUp: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+    requireAuditedAdminPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+    requireAuditedAdminStepUp: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
 import router from './adminSupport';
@@ -54,6 +76,14 @@ describe('admin support authorization and tenant writes', () => {
         mockPrisma.supportThread.findMany.mockResolvedValue([]);
         mockPrisma.supportThread.findFirst.mockResolvedValue(null);
         mockPrisma.adminUser.findFirst.mockResolvedValue(null);
+        mockPrisma.$transaction.mockImplementation(async (callback: (tx: typeof mockTx) => unknown) => callback(mockTx));
+        mockTx.supportThread.findFirst.mockResolvedValue(null);
+        mockTx.supportThread.updateMany.mockResolvedValue({ count: 1 });
+        mockTx.supportMessage.create.mockResolvedValue({ id: 'message-1' });
+        mockTx.supportMessage.updateMany.mockResolvedValue({ count: 0 });
+        mockTx.notification.create.mockResolvedValue({ id: 'notification-1' });
+        mockTx.adminUser.findFirst.mockResolvedValue({ id: 'admin-2' });
+        mockWriteAdminAudit.mockResolvedValue({ id: 'audit-1' });
         mockTenantDb.$transaction.mockResolvedValue([
             { id: 'message-1' },
             { id: 'thread-1' },
@@ -80,6 +110,7 @@ describe('admin support authorization and tenant writes', () => {
             params: { id: 'thread-1' },
         });
         const res = createMockRes();
+        (res as any).send = vi.fn(() => res);
 
         await handler(req, res);
 
@@ -89,7 +120,7 @@ describe('admin support authorization and tenant writes', () => {
     });
 
     it('lets a platform admin read any thread without exposing an assignment filter', async () => {
-        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+        mockTx.supportThread.findFirst.mockResolvedValueOnce({
             id: 'thread-1',
             companyId: 'company-1',
             createdByUserId: 'user-1',
@@ -97,6 +128,7 @@ describe('admin support authorization and tenant writes', () => {
             createdByUser: { id: 'user-1', name: 'User', email: 'user@example.invalid' },
             messages: [],
         });
+        mockTx.supportMessage.updateMany.mockResolvedValueOnce({ count: 2 });
         const handler = getHandler('get', '/threads/:id');
         const req = createMockReq({
             adminUser: admin('PLATFORM_ADMIN'),
@@ -106,17 +138,19 @@ describe('admin support authorization and tenant writes', () => {
 
         await handler(req, res);
 
-        expect(mockPrisma.supportThread.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        expect(mockTx.supportThread.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: { id: 'thread-1' },
         }));
-        expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
-        expect(mockTenantDb.supportMessage.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { threadId: 'thread-1', senderAdminId: null, readAt: null },
+        expect(mockTx.supportMessage.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { threadId: 'thread-1', companyId: 'company-1', senderAdminId: null, readAt: null },
         }));
+        expect(mockWriteAdminAudit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'SUPPORT_THREAD_MARK_READ', after: { markedReadCount: 2 },
+        }), mockTx);
     });
 
-    it('writes replies and notifications through the resolved tenant client', async () => {
-        mockPrisma.supportThread.findFirst.mockResolvedValueOnce({
+    it('writes replies, notifications, and audit through one explicitly scoped transaction', async () => {
+        mockTx.supportThread.findFirst.mockResolvedValueOnce({
             id: 'thread-1',
             companyId: 'company-1',
             createdByUserId: 'user-1',
@@ -129,18 +163,45 @@ describe('admin support authorization and tenant writes', () => {
             body: { body: 'We are investigating this.' },
         });
         const res = createMockRes();
+        (res as any).send = vi.fn(() => res);
 
         await handler(req, res);
 
-        expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
-        expect(mockTenantDb.supportMessage.create).toHaveBeenCalledWith(expect.objectContaining({
+        expect(mockTx.supportMessage.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ companyId: 'company-1', threadId: 'thread-1', senderAdminId: 'admin-1' }),
         }));
-        expect(mockTenantDb.notification.create).toHaveBeenCalledWith(expect.objectContaining({
+        expect(mockTx.notification.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
         }));
-        expect(mockTenantDb.$transaction).toHaveBeenCalledTimes(1);
+        expect(mockTx.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'thread-1', companyId: 'company-1' }),
+        }));
+        expect(mockWriteAdminAudit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'SUPPORT_THREAD_REPLY',
+            target: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+            after: expect.objectContaining({ messageId: 'message-1', notificationId: 'notification-1' }),
+        }), mockTx);
+        expect(mockWriteAdminAudit.mock.calls[0][0].request.body).toBeUndefined();
+        expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(201);
+    });
+
+    it('fails the reply transaction when the durable audit write fails', async () => {
+        mockTx.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1', companyId: 'company-1', createdByUserId: 'user-1', status: 'OPEN',
+        });
+        mockWriteAdminAudit.mockRejectedValueOnce(new Error('audit unavailable'));
+        const handler = getHandler('post', '/threads/:id/reply');
+        const req = createMockReq({ adminUser: admin(), params: { id: 'thread-1' }, body: { body: 'secret support message' } });
+        const res = createMockRes();
+        (res as any).send = vi.fn(() => res);
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        expect(JSON.stringify(mockWriteAdminAudit.mock.calls)).not.toContain('secret support message');
+        expect(mockWriteAdminAudit.mock.calls[0][1]).toBe(mockTx);
     });
 
     it('does not let PLATFORM_SUPPORT change thread assignment', async () => {
@@ -158,5 +219,35 @@ describe('admin support authorization and tenant writes', () => {
         expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
         expect(mockPrisma.supportThread.findFirst).not.toHaveBeenCalled();
         expect(mockGetTenantPrisma).not.toHaveBeenCalled();
+        expect(mockWriteAdminAudit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'SUPPORT_THREAD_UPDATE', result: { outcome: 'denied', code: 'ADMIN_PERMISSION_DENIED' },
+        }), undefined);
+    });
+
+    it('atomically audits status and assignment changes with redacted before/after state', async () => {
+        mockTx.supportThread.findFirst.mockResolvedValueOnce({
+            id: 'thread-1', companyId: 'company-1', createdByUserId: 'user-1', status: 'OPEN', assignedAdminId: null,
+        });
+        const handler = getHandler('patch', '/threads/:id');
+        const req = createMockReq({
+            adminUser: admin('PLATFORM_ADMIN'),
+            params: { id: 'thread-1' },
+            body: { status: 'IN_PROGRESS', assignedAdminId: 'admin-2' },
+        });
+        const res = createMockRes();
+        (res as any).send = vi.fn(() => res);
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(204);
+        expect(mockTx.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'thread-1', companyId: 'company-1' },
+        }));
+        expect(mockWriteAdminAudit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'SUPPORT_THREAD_UPDATE',
+            before: { status: 'OPEN', assignedAdminId: null },
+            after: { status: 'IN_PROGRESS', assignedAdminId: 'admin-2' },
+            result: { outcome: 'success' },
+        }), mockTx);
     });
 });
