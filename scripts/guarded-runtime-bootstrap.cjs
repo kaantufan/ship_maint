@@ -266,6 +266,26 @@ async function waitFor(check, label) {
     throw new Error(`${label} readiness failed.`);
 }
 
+async function provePostgres(spec, dependencies = {}) {
+    const runCommand = dependencies.command ?? command;
+    const boundedWaitFor = dependencies.waitFor ?? waitFor;
+    await boundedWaitFor(async () => {
+        try {
+            const result = await runCommand('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
+                'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'SELECT 1']);
+            return result.stdout.trim() === '1';
+        } catch {
+            return false;
+        }
+    }, 'PostgreSQL');
+    const version = (await runCommand('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
+        'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'SHOW server_version_num'])).stdout.trim();
+    if (!/^16\d{4}$/.test(version)) throw new Error('PostgreSQL 16 is required.');
+    const vector = (await runCommand('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
+        'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname=\'vector\''])).stdout.trim();
+    if (!/^0\.8\./m.test(vector)) throw new Error('pgvector 0.8 is required.');
+}
+
 async function realDependencies() {
     const token = crypto.randomBytes(12).toString('hex');
     const label = crypto.randomBytes(24).toString('hex');
@@ -379,17 +399,7 @@ async function realDependencies() {
             try { return JSON.parse((await command('docker', ['volume', 'inspect', name])).stdout)[0]; }
             catch (error) { if (/No such volume/i.test(error.stderr ?? '')) return null; throw error; }
         },
-        provePostgres: async (spec) => {
-            await waitFor(async () => {
-                try { await command('docker', ['exec', spec.id, 'pg_isready', '-U', spec.user, '-d', spec.database]); return true; } catch { return false; }
-            }, 'PostgreSQL');
-            const version = (await command('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
-                'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'SHOW server_version_num'])).stdout.trim();
-            if (!/^16\d{4}$/.test(version)) throw new Error('PostgreSQL 16 is required.');
-            const vector = (await command('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
-                'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname=\'vector\''])).stdout.trim();
-            if (!/^0\.8\./m.test(vector)) throw new Error('pgvector 0.8 is required.');
-        },
+        provePostgres,
         proveRedis: async (spec) => {
             await waitFor(async () => {
                 try { return (await command('docker', ['exec', spec.id, 'redis-cli', 'ping'])).stdout.trim() === 'PONG'; } catch { return false; }
@@ -535,6 +545,6 @@ async function main() {
 
 module.exports = {
     assertNoInjectedRuntime, attestContainer, attestVolume, atomicWriteRecord,
-    bootstrap, readJournal, readOwnedBootstrap, reconcileCleanup,
+    bootstrap, provePostgres, readJournal, readOwnedBootstrap, reconcileCleanup,
 };
 if (require.main === module) main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exit(1); });

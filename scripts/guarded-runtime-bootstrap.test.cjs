@@ -6,7 +6,7 @@ const { chmod, mkdtemp, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { atomicWriteRecord, bootstrap, readOwnedBootstrap, reconcileCleanup } = require('./guarded-runtime-bootstrap.cjs');
+const { atomicWriteRecord, bootstrap, provePostgres, readOwnedBootstrap, reconcileCleanup } = require('./guarded-runtime-bootstrap.cjs');
 
 function spec(kind) {
     const postgres = kind === 'postgres';
@@ -130,6 +130,44 @@ test('fails closed on PostgreSQL readiness/version/vector or Redis readiness/ver
             `remove:${ids[redis.name]}`, `remove:${ids[pg.name]}`,
         ]);
     }
+});
+
+test('retries authenticated target-database SQL when generic PostgreSQL readiness would pass too early', async () => {
+    const postgres = { ...spec('postgres'), id: 'a'.repeat(64) };
+    const calls = [];
+    let targetDatabaseAttempts = 0;
+    let genericReadinessCalls = 0;
+    const command = async (file, args) => {
+        calls.push([file, ...args]);
+        if (args.includes('pg_isready')) {
+            genericReadinessCalls += 1;
+            return { stdout: `${postgres.database}:5432 - accepting connections\n` };
+        }
+        assert.equal(args[4], 'psql');
+        targetDatabaseAttempts += 1;
+        if (targetDatabaseAttempts === 1) throw new Error(`database "${postgres.database}" does not exist`);
+        const query = args.at(-1);
+        if (query === 'SELECT 1') return { stdout: '1\n' };
+        if (query === 'SHOW server_version_num') return { stdout: '160010\n' };
+        if (query.startsWith('CREATE EXTENSION IF NOT EXISTS vector;')) return { stdout: '0.8.2\n' };
+        assert.fail(`Unexpected PostgreSQL proof query: ${query}`);
+    };
+    const boundedWaitFor = async (check, label) => {
+        assert.equal(label, 'PostgreSQL');
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (await check()) return;
+        }
+        throw new Error(`${label} readiness failed.`);
+    };
+
+    await provePostgres(postgres, { command, waitFor: boundedWaitFor });
+
+    assert.equal(genericReadinessCalls, 0, 'pg_isready must not short-circuit target database readiness');
+    assert.equal(targetDatabaseAttempts, 4);
+    assert.deepEqual(calls.slice(0, 2).map((entry) => entry.slice(1)), [
+        ['exec', '-e', `PGPASSWORD=${postgres.password}`, postgres.id, 'psql', '-U', postgres.user, '-d', postgres.database, '-Atc', 'SELECT 1'],
+        ['exec', '-e', `PGPASSWORD=${postgres.password}`, postgres.id, 'psql', '-U', postgres.user, '-d', postgres.database, '-Atc', 'SELECT 1'],
+    ]);
 });
 
 test('partial container creation failure cleans only the exact PostgreSQL ID', async () => {

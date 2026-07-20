@@ -125,3 +125,47 @@ test('persistent exact volume removal failure exits nonzero and retains the jour
     assert.equal(await inspectMaybe('volume', checkpoint.name), null);
     assert.equal(existsSync(record), false);
 });
+
+test('fresh bootstrap publishes ready only after the exact target database accepts authenticated SQL', async (t) => {
+    await execFileAsync('docker', ['context', 'inspect']);
+    const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-bootstrap-ready-'));
+    await chmod(root, 0o700);
+    const record = path.join(root, 'runtime-bootstrap.json');
+    await writeFile(record, '', { mode: 0o600 });
+    let ownership;
+    t.after(async () => {
+        if (!ownership && existsSync(record)) {
+            try {
+                const journal = JSON.parse(await readFile(record, 'utf8'));
+                ownership = { name: journal.postgresName, label: journal.label };
+            } catch { /* incomplete journal is not an owned cleanup identity */ }
+        }
+        await removeOwnedNames(ownership);
+        await rm(root, { recursive: true, force: true });
+    });
+
+    const create = await execFileAsync(process.execPath, [SCRIPT, 'create', record], {
+        env: { PATH: process.env.PATH, HOME: process.env.HOME },
+        timeout: 60_000,
+    });
+    assert.equal(create.stderr, '');
+    const journal = JSON.parse(await readFile(record, 'utf8'));
+    ownership = { name: journal.postgresName, label: journal.label };
+    assert.equal(journal.state, 'ready');
+    const proof = await execFileAsync('docker', [
+        'exec', '-e', `PGPASSWORD=${journal.postgresPassword}`, journal.postgresId,
+        'psql', '-U', journal.postgresUser, '-d', journal.postgresDatabase, '-Atc', 'SELECT 1',
+    ]);
+    assert.equal(proof.stdout.trim(), '1');
+
+    const cleanup = await execFileAsync(process.execPath, [SCRIPT, 'cleanup', record], {
+        env: { PATH: process.env.PATH, HOME: process.env.HOME },
+        timeout: 60_000,
+    });
+    assert.equal(cleanup.stderr, '');
+    assert.equal(existsSync(record), false);
+    assert.equal(await inspectMaybe('container', journal.postgresName), null);
+    assert.equal(await inspectMaybe('container', journal.redisName), null);
+    assert.equal(await inspectMaybe('volume', journal.postgresVolume), null);
+    assert.equal(await inspectMaybe('volume', journal.redisVolume), null);
+});
