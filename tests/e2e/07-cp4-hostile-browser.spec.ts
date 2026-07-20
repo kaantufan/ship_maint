@@ -199,8 +199,17 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
     });
 
     test('technician can submit a material request through the facility-scoped form', async ({ page }, testInfo) => {
-        requireHostileFixture(testInfo, Boolean(technicianUser && process.env.E2E_CP4_MATERIAL_CREATE === '1'), 'Requires technician credentials and an explicit disposable mutation fixture.');
+        requireHostileFixture(
+            testInfo,
+            Boolean(
+                technicianUser
+                && process.env.E2E_CP4_MATERIAL_CREATE === '1'
+                && process.env.E2E_CP4_SLA_DISABLED_ID
+            ),
+            'Requires technician credentials and an explicit disposable mutation fixture.',
+        );
         await login(page, technicianUser!);
+        await selectFacility(page, process.env.E2E_CP4_SLA_DISABLED_ID!);
         await page.goto('/material-requests');
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
         const createButton = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });

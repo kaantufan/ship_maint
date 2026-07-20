@@ -430,6 +430,20 @@ test('CP4 manager acceptance exposes bounded semantic phase evidence', async () 
   }
 });
 
+test('CP4 technician selects the fixture-owned inventory facility before creating a request', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('technician can submit"),
+    source.indexOf("test('requester cannot"),
+  );
+  assert.match(flow, /E2E_CP4_SLA_DISABLED_ID/);
+  assert.match(flow, /selectFacility\(page, process\.env\.E2E_CP4_SLA_DISABLED_ID!\)/);
+  assert.ok(
+    flow.indexOf('selectFacility(page') < flow.indexOf("page.goto('/material-requests')"),
+    'fixture-owned facility selection must precede the material-request inventory query',
+  );
+});
+
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
   const probe = `
 const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');
