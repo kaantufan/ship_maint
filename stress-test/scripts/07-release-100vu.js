@@ -10,12 +10,15 @@ const MAIN_REQUEST_ITERATIONS = 30000;
 const identityManifest = JSON.parse(open(__ENV.NERYTH_RELEASE_LOAD_IDENTITIES_FILE));
 const sentinel = open(__ENV.NERYTH_RELEASE_LOAD_SENTINEL_FILE).trim();
 const resultPath = __ENV.NERYTH_RELEASE_LOAD_RESULT_FILE;
+const internalFault = __ENV.NERYTH_RELEASE_INTERNAL_LOAD_FAULT || '';
+const thresholdFault = internalFault === 'threshold-fail-owned';
 
 function fail(reason) {
   throw new Error('Guarded release load profile rejected: ' + reason);
 }
 
 if (!resultPath || resultPath[0] !== '/') fail('result path must be repository-external and absolute');
+if (internalFault !== '' && !thresholdFault) fail('internal fault mode is invalid');
 if (!/^[0-9a-f]{64}$/.test(sentinel)) fail('sentinel is invalid');
 if (
   !identityManifest
@@ -65,6 +68,7 @@ const mainFacilities = new Counter('main_facilities');
 const mainDashboard = new Counter('main_dashboard');
 const mainWorkOrders = new Counter('main_work_orders');
 const mainNotifications = new Counter('main_notifications');
+const releaseTestForcedThreshold = new Counter('release_test_forced_threshold');
 
 const thresholds = {
   warmup_iterations: ['count==500'],
@@ -84,30 +88,49 @@ const thresholds = {
 for (let identity = 0; identity < IDENTITY_COUNT; identity += 1) {
   thresholds['warmup_identity_success{identity:' + identity + '}'] = ['count==5'];
 }
+if (thresholdFault) {
+  thresholds.release_test_forced_threshold = [{
+    threshold: 'count==0',
+    abortOnFail: true,
+    delayAbortEval: '10s',
+  }];
+}
+
+const releaseScenarios = {
+  warmup: {
+    executor: 'per-vu-iterations',
+    vus: 100,
+    iterations: 5,
+    maxDuration: '20s',
+    tags: { phase: 'warmup' },
+  },
+  main: {
+    executor: 'constant-arrival-rate',
+    startTime: '30s',
+    rate: 100,
+    timeUnit: '1s',
+    // k6's duration boundary is not count-exact. A 10 ms scheduler-only pad
+    // guarantees iteration 29999 is invoked; overflow invocations do no I/O.
+    duration: '5m10ms',
+    gracefulStop: '10s',
+    preAllocatedVUs: 100,
+    maxVUs: 100,
+    tags: { phase: 'main' },
+  },
+};
+
+const thresholdFaultScenarios = {
+  threshold_fault: {
+    executor: 'per-vu-iterations',
+    vus: 100,
+    iterations: 1,
+    maxDuration: '20s',
+    tags: { phase: 'threshold-fault' },
+  },
+};
 
 export const options = {
-  scenarios: {
-    warmup: {
-      executor: 'per-vu-iterations',
-      vus: 100,
-      iterations: 5,
-      maxDuration: '20s',
-      tags: { phase: 'warmup' },
-    },
-    main: {
-      executor: 'constant-arrival-rate',
-      startTime: '30s',
-      rate: 100,
-      timeUnit: '1s',
-      // k6's duration boundary is not count-exact. A 10 ms scheduler-only pad
-      // guarantees iteration 29999 is invoked; overflow invocations do no I/O.
-      duration: '5m10ms',
-      gracefulStop: '10s',
-      preAllocatedVUs: 100,
-      maxVUs: 100,
-      tags: { phase: 'main' },
-    },
-  },
+  scenarios: thresholdFault ? thresholdFaultScenarios : releaseScenarios,
   thresholds,
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
   noConnectionReuse: false,
@@ -126,7 +149,8 @@ function endpointFor(identityIndex, iteration) {
 
 export default function () {
   const iteration = exec.scenario.iterationInTest;
-  const phase = exec.scenario.name === 'warmup' ? 'warmup' : 'main';
+  const phase = exec.scenario.name === 'main' ? 'main' : 'warmup';
+  if (thresholdFault) releaseTestForcedThreshold.add(1, { phase: 'threshold-fault' });
   if (phase === 'main' && iteration >= MAIN_REQUEST_ITERATIONS) {
     mainSchedulerPadding.add(1, { phase });
     return;

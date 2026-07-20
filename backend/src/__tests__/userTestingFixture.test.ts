@@ -53,6 +53,7 @@ describe('nonce-bound release fixture source contract', () => {
         expect(source).toContain('status: UserStatus.APPROVED');
         expect(source).toContain('isActive: true');
         expect(source).toContain('expiresIn: \'30m\'');
+        expect(source).toContain('releaseLoadFacilityId: facilities[index % facilities.length].id');
         expect(source).not.toContain('refreshToken.create');
     });
 

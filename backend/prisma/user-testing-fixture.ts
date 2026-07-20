@@ -216,6 +216,7 @@ async function createReleaseLoadFixture(
                 companyId: user.companyId,
                 type: 'user',
                 authzVersion,
+                releaseLoadFacilityId: facilities[index % facilities.length].id,
             }, jwtSecret, { algorithm: 'HS256', expiresIn: '30m' }),
         };
     });

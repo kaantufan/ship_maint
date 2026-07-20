@@ -112,6 +112,7 @@ async function createReleasePreloadControl(overrides = {}) {
   const runNonce = '4'.repeat(64);
   const databaseFingerprint = '5'.repeat(64);
   const sentinelHash = '6'.repeat(64);
+  const identityManifestHash = '8'.repeat(64);
   await writeFile(controlPath, `${JSON.stringify({
     schemaVersion: loadProfile ? 2 : 1,
     expectedSha: HEAD_SHA,
@@ -130,6 +131,7 @@ async function createReleasePreloadControl(overrides = {}) {
       databaseFingerprint,
       sentinelHash,
       loadIdentityCount: 100,
+      identityManifestHash,
     } : {}),
   })}\n`, { mode: overrides.fileMode ?? 0o600 });
   await chmod(controlPath, overrides.fileMode ?? 0o600);
@@ -154,6 +156,7 @@ async function createReleasePreloadControl(overrides = {}) {
         AUDIT_RUN_NONCE: runNonce,
         AUDIT_DB_FINGERPRINT: databaseFingerprint,
         NERYTH_RELEASE_LOAD_SENTINEL_HASH: sentinelHash,
+        NERYTH_RELEASE_LOAD_IDENTITIES_HASH: identityManifestHash,
       } : {}),
     },
   };
@@ -361,12 +364,18 @@ test('loopback preload publishes schema-v2 load attestation only after exact cro
     databaseFingerprint: accepted.environment.AUDIT_DB_FINGERPRINT,
     sentinelHash: accepted.environment.NERYTH_RELEASE_LOAD_SENTINEL_HASH,
     loadIdentityCount: 100,
+    identityManifestHash: accepted.environment.NERYTH_RELEASE_LOAD_IDENTITIES_HASH,
   });
 
   const rejected = await createReleasePreloadControl({ loadProfile: true });
   t.after(() => rm(rejected.runDir, { recursive: true, force: true }));
   rejected.environment.NERYTH_RELEASE_LOAD_SENTINEL_HASH = '7'.repeat(64);
   assert.notEqual(runPreload(rejected.environment, probe).status, 0);
+
+  const rejectedIdentityHash = await createReleasePreloadControl({ loadProfile: true });
+  t.after(() => rm(rejectedIdentityHash.runDir, { recursive: true, force: true }));
+  rejectedIdentityHash.environment.NERYTH_RELEASE_LOAD_IDENTITIES_HASH = '9'.repeat(64);
+  assert.notEqual(runPreload(rejectedIdentityHash.environment, probe).status, 0);
 });
 
 test('attested preload answers only the exact local Turnstile contract without leaking credentials', async (t) => {
@@ -508,10 +517,17 @@ test('release-load lifecycle keeps sentinel and tokens out of argv/logs and unde
   assert.match(source, /chmod 600 "\$LOAD_SENTINEL_PATH" "\$LOAD_IDENTITIES_PATH" "\$LOAD_RESULT_PATH"/);
   assert.match(source, /rm -f "\$LOAD_SENTINEL_PATH" "\$LOAD_IDENTITIES_PATH" "\$LOAD_RESULT_PATH"/);
   assert.match(source, /load_secret_files=0/);
+  assert.match(source, /process_groups=0/);
+  assert.match(source, /recovery_record=consumed/);
   assert.match(source, /run_release_load_phase[\s\S]*guarded-process-group-supervisor\.cjs[\s\S]*k6 run --quiet --no-color/);
   assert.match(source, /release_test_checkpoint active-load-test/);
+  assert.match(source, /release_test_control_action active-load-test/);
+  assert.match(source, /threshold-fail[\s\S]*active-load-test[\s\S]*release-100vu/);
+  assert.match(source, /NERYTH_RELEASE_INTERNAL_LOAD_FAULT=threshold-fail-owned/);
+  assert.match(source, /RELEASE_LOAD_THRESHOLD_FAILURE status=%s/);
   assert.match(source, /ACTIVE_LOAD_PROFILE="none"/);
   assert.match(source, /NERYTH_RELEASE_LOAD_PROFILE="\$ACTIVE_LOAD_PROFILE"/);
+  assert.match(source, /NERYTH_RELEASE_LOAD_IDENTITIES_HASH="\$RELEASE_LOAD_IDENTITIES_HASH"/);
   assert.match(source, /ACTIVE_LOAD_PROFILE=release-100vu[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_release_load_phase/);
   assert.match(source, /\[\[ "\$runner_exit" == 0 \]\] \|\| return "\$runner_exit"/);
   assert.match(source, /m\.warmupIterations!==500[\s\S]*m\.mainIterations!==30000[\s\S]*m\.main429s!==0/);

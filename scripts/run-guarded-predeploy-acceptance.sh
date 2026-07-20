@@ -90,6 +90,7 @@ TURNSTILE_USER_TOKEN="$(openssl rand -hex 32)"
 TURNSTILE_SITE_KEY="local-$(openssl rand -hex 16)"
 PRELOAD_RUN_SENTINEL="$(openssl rand -hex 32)"
 RELEASE_LOAD_SENTINEL_HASH=""
+RELEASE_LOAD_IDENTITIES_HASH=""
 RELEASE_LOAD_DIST_DIGEST=""
 RELEASE_LOAD_HOST_OS=""
 RELEASE_LOAD_HOST_ARCH=""
@@ -284,23 +285,34 @@ cleanup_active_process_group() {
   [[ ! -e "$ACTIVE_TEST_OWNER" ]]
 }
 
-release_test_checkpoint() {
+release_test_control_action() {
   local checkpoint="$1"
   [[ -n "$RELEASE_TEST_CONTROL" ]] || return 0
-  local action=""
-  action="$(env -i PATH="$PATH" HOME="${HOME:-}" CONTROL="$RELEASE_TEST_CONTROL" EXPECTED_SHA="$EXPECTED_SHA" CHECKPOINT="$checkpoint" node -e '
+  env -i PATH="$PATH" HOME="${HOME:-}" CONTROL="$RELEASE_TEST_CONTROL" EXPECTED_SHA="$EXPECTED_SHA" CHECKPOINT="$checkpoint" LOAD_PROFILE="$LOAD_PROFILE" node -e '
 const fs=require("node:fs");
 const stat=fs.lstatSync(process.env.CONTROL);
 if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o600||(typeof process.getuid==="function"&&stat.uid!==process.getuid())) throw new Error("Release test control must be an owner-only regular file.");
 const parent=fs.statSync(require("node:path").dirname(process.env.CONTROL));
 if((parent.mode&0o077)!==0) throw new Error("Release test control parent must be private.");
 const value=JSON.parse(fs.readFileSync(process.env.CONTROL,"utf8"));
-if(value.schemaVersion!==1||value.expectedSha!==process.env.EXPECTED_SHA||!["fail","pause"].includes(value.action)) throw new Error("Release test control is invalid.");
+if(value.schemaVersion!==1||value.expectedSha!==process.env.EXPECTED_SHA||!["fail","pause","threshold-fail"].includes(value.action)) throw new Error("Release test control is invalid.");
+if(value.action==="threshold-fail"&&(value.checkpoint!=="active-load-test"||process.env.LOAD_PROFILE!=="release-100vu")) throw new Error("Release load threshold fault is outside its owned checkpoint.");
 if(value.checkpoint===process.env.CHECKPOINT) process.stdout.write(value.action);
-')" || return 1
+'
+}
+
+release_test_checkpoint() {
+  local checkpoint="$1"
+  local action=""
+  if [[ "$#" -ge 2 ]]; then
+    action="$2"
+  else
+    action="$(release_test_control_action "$checkpoint")" || return 1
+  fi
   [[ -n "$action" ]] || return 0
   printf 'RELEASE_TEST_CHECKPOINT phase=%s action=%s\n' "$checkpoint" "$action"
   [[ "$action" != fail ]] || return 97
+  [[ "$action" != threshold-fail ]] || return 0
   while true; do sleep 0.2; done
 }
 
@@ -374,7 +386,7 @@ cleanup() {
   [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || cleanup_failed=1
 
   if [[ "$cleanup_failed" == 0 ]]; then
-    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 load_secret_files=0 temp_files=0 sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
+    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
     exit "$original_exit"
   fi
   printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s\n' "$original_exit" "$BOOTSTRAP_PATH" >&2
@@ -469,6 +481,8 @@ const identities=JSON.parse(fs.readFileSync(process.env.IDENTITY_PATH,"utf8"));
 const expected={identities:100,assignments:100,facilities:11,workOrders:220,notifications:500,refreshTokens:0};
 if(JSON.stringify(fixture.releaseLoad)!==JSON.stringify(expected)||JSON.stringify(identities.dataset)!==JSON.stringify(expected)||!Array.isArray(identities.identities)||identities.identities.length!==100) throw new Error("release-load fixture cardinality invalid");
 '
+    RELEASE_LOAD_IDENTITIES_HASH="$(openssl dgst -sha256 "$LOAD_IDENTITIES_PATH" | awk '{print $NF}')"
+    [[ "$RELEASE_LOAD_IDENTITIES_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "Release-load identity manifest digest failed." >&2; exit 1; }
   fi
 }
 
@@ -485,11 +499,11 @@ write_preload_control() {
     BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
     TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
     LOAD_PROFILE="$ACTIVE_LOAD_PROFILE" COMPANY_ID="$AUDIT_COMPANY_ID" RUN_NONCE="$AUDIT_RUN_NONCE" \
-    DATABASE_FINGERPRINT="$AUDIT_DB_FINGERPRINT" SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH" \
+    DATABASE_FINGERPRINT="$AUDIT_DB_FINGERPRINT" SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH" IDENTITY_MANIFEST_HASH="$RELEASE_LOAD_IDENTITIES_HASH" \
     node -e '
 const fs=require("node:fs");
 const load=process.env.LOAD_PROFILE==="release-100vu";
-const control={schemaVersion:load?2:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN,...(load?{backendHost:"127.0.0.1",loadProfile:"release-100vu",companyId:process.env.COMPANY_ID,runNonce:process.env.RUN_NONCE,databaseFingerprint:process.env.DATABASE_FINGERPRINT,sentinelHash:process.env.SENTINEL_HASH,loadIdentityCount:100}:{})};
+const control={schemaVersion:load?2:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN,...(load?{backendHost:"127.0.0.1",loadProfile:"release-100vu",companyId:process.env.COMPANY_ID,runNonce:process.env.RUN_NONCE,databaseFingerprint:process.env.DATABASE_FINGERPRINT,sentinelHash:process.env.SENTINEL_HASH,loadIdentityCount:100,identityManifestHash:process.env.IDENTITY_MANIFEST_HASH}:{})};
 fs.writeFileSync(process.env.CONTROL_PATH,`${JSON.stringify(control)}\n`,{flag:"wx",mode:0o600});
 '
   chmod 600 "$PRELOAD_CONTROL_PATH"
@@ -517,6 +531,8 @@ start_backend() {
       NERYTH_RELEASE_LOAD_PROFILE=release-100vu
       NERYTH_RELEASE_LOAD_SENTINEL_FILE="$LOAD_SENTINEL_PATH"
       NERYTH_RELEASE_LOAD_SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH"
+      NERYTH_RELEASE_LOAD_IDENTITIES_FILE="$LOAD_IDENTITIES_PATH"
+      NERYTH_RELEASE_LOAD_IDENTITIES_HASH="$RELEASE_LOAD_IDENTITIES_HASH"
       AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID"
       AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX"
       AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE"
@@ -737,6 +753,12 @@ run_release_load_phase() {
   local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
   local summary_hash=""
   local receipt=""
+  local test_action=""
+  local fault_environment=()
+  test_action="$(release_test_control_action active-load-test)" || return 1
+  if [[ "$test_action" == threshold-fail ]]; then
+    fault_environment=(NERYTH_RELEASE_INTERNAL_LOAD_FAULT=threshold-fail-owned)
+  fi
   ACTIVE_TEST_OWNER="$RUN_DIR/release-100vu-process-group.json"
   : > "$ACTIVE_TEST_OWNER"
   chmod 600 "$ACTIVE_TEST_OWNER"
@@ -750,6 +772,7 @@ run_release_load_phase() {
       NERYTH_RELEASE_LOAD_IDENTITIES_FILE="$LOAD_IDENTITIES_PATH" \
       NERYTH_RELEASE_LOAD_SENTINEL_FILE="$LOAD_SENTINEL_PATH" \
       NERYTH_RELEASE_LOAD_RESULT_FILE="$LOAD_RESULT_PATH" \
+      ${fault_environment[@]+"${fault_environment[@]}"} \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
       k6 run --quiet --no-color "$ROOT_DIR/stress-test/scripts/07-release-100vu.js"
   ) &
@@ -764,7 +787,7 @@ run_release_load_phase() {
       ACTIVE_TEST_PID=""
     fi
   else
-    release_test_checkpoint active-load-test
+    release_test_checkpoint active-load-test "$test_action"
     runner_exit=$?
   fi
   if [[ -n "$ACTIVE_TEST_PID" ]]; then
@@ -783,6 +806,14 @@ run_release_load_phase() {
   [[ ! -e "$ACTIVE_TEST_OWNER" ]] || runner_exit=91
   [[ "$runner_exit" == 91 ]] || ACTIVE_TEST_OWNER=""
   set -e
+  if [[ "$test_action" == threshold-fail ]]; then
+    if [[ "$runner_exit" == 0 ]]; then
+      echo "Release load threshold fault unexpectedly passed." >&2
+      return 72
+    fi
+    printf 'RELEASE_LOAD_THRESHOLD_FAILURE status=%s\n' "$runner_exit"
+    return "$runner_exit"
+  fi
   [[ "$runner_exit" == 0 ]] || return "$runner_exit"
   [[ -s "$LOAD_RESULT_PATH" ]] || { echo "Release load profile did not produce a sanitized result." >&2; return 70; }
   chmod 600 "$LOAD_RESULT_PATH"

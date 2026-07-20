@@ -59,7 +59,7 @@ function consumeReleaseAttestation() {
         ];
         const loadKeys = [
             'backendHost', 'companyId', 'databaseFingerprint', 'loadIdentityCount',
-            'loadProfile', 'runNonce', 'sentinelHash',
+            'loadProfile', 'runNonce', 'sentinelHash', 'identityManifestHash',
         ];
         const releaseLoadRequested = process.env.NERYTH_RELEASE_LOAD_PROFILE === 'release-100vu';
         const expectedKeys = releaseLoadRequested ? [...baseKeys, ...loadKeys] : baseKeys;
@@ -88,6 +88,8 @@ function consumeReleaseAttestation() {
                 || control.databaseFingerprint !== process.env.AUDIT_DB_FINGERPRINT
                 || control.sentinelHash !== process.env.NERYTH_RELEASE_LOAD_SENTINEL_HASH
                 || control.loadIdentityCount !== 100
+                || control.identityManifestHash !== process.env.NERYTH_RELEASE_LOAD_IDENTITIES_HASH
+                || !/^[0-9a-f]{64}$/.test(control.identityManifestHash)
             ))
         ) return null;
 
@@ -125,6 +127,7 @@ if (releaseAttestation) {
             databaseFingerprint: releaseAttestation.databaseFingerprint,
             sentinelHash: releaseAttestation.sentinelHash,
             loadIdentityCount: releaseAttestation.loadIdentityCount,
+            identityManifestHash: releaseAttestation.identityManifestHash,
         } : {
             schemaVersion: 1,
             backendPort: releaseAttestation.backendPort,

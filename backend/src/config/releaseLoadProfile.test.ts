@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import jwt from 'jsonwebtoken';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     RELEASE_LOAD_IDENTITY_COUNT,
@@ -11,27 +12,70 @@ import {
 
 const temporaryDirectories: string[] = [];
 
-function ownedSecretFile(value = 'a'.repeat(64)): string {
+function ownedSecretBundle(sentinel = 'a'.repeat(64)) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-release-load-profile-'));
     temporaryDirectories.push(directory);
     fs.chmodSync(directory, 0o700);
-    const file = path.join(directory, 'release-load-sentinel');
-    fs.writeFileSync(file, `${value}\n`, { mode: 0o600 });
-    fs.chmodSync(file, 0o600);
-    return file;
+    const sentinelPath = path.join(directory, 'release-load-sentinel');
+    const identitiesPath = path.join(directory, 'release-load-identities.json');
+    fs.writeFileSync(sentinelPath, `${sentinel}\n`, { mode: 0o600 });
+    fs.writeFileSync(identitiesPath, '', { mode: 0o600 });
+    fs.chmodSync(sentinelPath, 0o600);
+    fs.chmodSync(identitiesPath, 0o600);
+    return { sentinelPath, identitiesPath };
 }
 
 function validConfiguration() {
     const sentinel = 'a'.repeat(64);
-    const sentinelPath = ownedSecretFile(sentinel);
+    const { sentinelPath, identitiesPath } = ownedSecretBundle(sentinel);
     const sentinelHash = crypto.createHash('sha256').update(sentinel).digest('hex');
     const expectedSha = 'b'.repeat(40);
     const companyId = 'codex-audit-release-load-profile';
     const runNonce = 'c'.repeat(64);
-    const databaseFingerprint = 'd'.repeat(64);
+    const databaseIdentity = { database: 'neryth_guarded', username: 'neryth_guarded', serverAddress: '127.0.0.1', serverPort: 5432 };
+    const databaseFingerprint = crypto.createHash('sha256').update(JSON.stringify(databaseIdentity)).digest('hex');
     const backendPort = 43123;
+    const jwtSecret = 'e'.repeat(64);
+    const identities = Array.from({ length: RELEASE_LOAD_IDENTITY_COUNT }, (_, index) => {
+        const suffix = String(index).padStart(3, '0');
+        const userId = `load-user-${suffix}`;
+        const facilityId = `facility-${index % 11}`;
+        return {
+            index,
+            userId,
+            facilityId,
+            accessToken: jwt.sign({
+                userId,
+                email: `release.load.${suffix}.release-load-profile@neryth.test`,
+                role: 'VIEWER',
+                companyId,
+                type: 'user',
+                authzVersion: crypto.createHash('sha256').update(`authz-${index}`).digest('hex'),
+                releaseLoadFacilityId: facilityId,
+            }, jwtSecret, { algorithm: 'HS256', expiresIn: '30m' }),
+        };
+    });
+    const identityManifest = {
+        schemaVersion: 1,
+        profile: RELEASE_LOAD_PROFILE_NAME,
+        expectedSha,
+        companyId,
+        runNonce,
+        databaseFingerprint,
+        sentinelHash,
+        backendBaseUrl: `http://127.0.0.1:${backendPort}`,
+        dataset: { identities: 100, assignments: 100, facilities: 11, workOrders: 220, notifications: 500, refreshTokens: 0 },
+        identities,
+    };
+    const identityBytes = `${JSON.stringify(identityManifest)}\n`;
+    fs.writeFileSync(identitiesPath, identityBytes, { mode: 0o600 });
+    fs.chmodSync(identitiesPath, 0o600);
+    const identityManifestHash = crypto.createHash('sha256').update(identityBytes).digest('hex');
     return {
         sentinel,
+        identities,
+        jwtSecret,
+        databaseIdentity,
         environment: {
             NODE_ENV: 'production',
             ALLOW_RELEASE_REHEARSAL_FIXTURE: 'NERYTH_DISPOSABLE_RELEASE',
@@ -39,6 +83,9 @@ function validConfiguration() {
             NERYTH_RELEASE_LOAD_PROFILE: RELEASE_LOAD_PROFILE_NAME,
             NERYTH_RELEASE_EXPECTED_SHA: expectedSha,
             NERYTH_RELEASE_LOAD_SENTINEL_FILE: sentinelPath,
+            NERYTH_RELEASE_LOAD_IDENTITIES_FILE: identitiesPath,
+            NERYTH_RELEASE_LOAD_IDENTITIES_HASH: identityManifestHash,
+            JWT_SECRET: jwtSecret,
             AUDIT_COMPANY_ID: companyId,
             AUDIT_EMAIL_SUFFIX: 'release-load-profile',
             AUDIT_RUN_NONCE: runNonce,
@@ -55,11 +102,13 @@ function validConfiguration() {
             databaseFingerprint,
             sentinelHash,
             loadIdentityCount: RELEASE_LOAD_IDENTITY_COUNT,
+            identityManifestHash,
         },
     };
 }
 
 afterEach(() => {
+    vi.useRealTimers();
     for (const directory of temporaryDirectories.splice(0)) {
         fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -83,6 +132,8 @@ describe('release load profile', () => {
             { env: { ...valid.environment }, attestation: { ...valid.attestation, backendHost: '0.0.0.0' } },
             { env: { ...valid.environment }, attestation: { ...valid.attestation, loadIdentityCount: 99 } },
             { env: { ...valid.environment, NERYTH_RELEASE_LOAD_SENTINEL_FILE: undefined }, attestation: valid.attestation },
+            { env: { ...valid.environment, NERYTH_RELEASE_LOAD_IDENTITIES_FILE: undefined }, attestation: valid.attestation },
+            { env: { ...valid.environment }, attestation: { ...valid.attestation, identityManifestHash: 'f'.repeat(64) } },
             { env: { ...valid.environment }, attestation: undefined },
         ];
         for (const entry of cases) {
@@ -93,9 +144,7 @@ describe('release load profile', () => {
     it('activates only after exact database and dataset attestation', async () => {
         const valid = validConfiguration();
         const db = {
-            $queryRaw: vi.fn().mockResolvedValue([{
-                database: 'neryth_guarded', username: 'neryth_guarded', serverAddress: '127.0.0.1', serverPort: 5432,
-            }]),
+            $queryRaw: vi.fn().mockResolvedValue([valid.databaseIdentity]),
             company: { findFirst: vi.fn().mockResolvedValue({ features: { disposableAuditFixture: true, runNonce: valid.attestation.runNonce, releaseLoadProfile: RELEASE_LOAD_PROFILE_NAME, loadIdentityCount: 100, sentinelHash: valid.attestation.sentinelHash } }) },
             user: { count: vi.fn().mockResolvedValue(RELEASE_LOAD_IDENTITY_COUNT) },
             facilityAssignment: {
@@ -112,22 +161,15 @@ describe('release load profile', () => {
             },
             refreshToken: { count: vi.fn().mockResolvedValue(0) },
         };
-        valid.attestation.databaseFingerprint = crypto
-            .createHash('sha256')
-            .update(JSON.stringify((await db.$queryRaw())[0]))
-            .digest('hex');
-        valid.environment.AUDIT_DB_FINGERPRINT = valid.attestation.databaseFingerprint;
         const attestedProfile = createReleaseLoadProfile(valid.environment, valid.attestation);
         await attestedProfile.attestDatabase(db as never);
         expect(attestedProfile.enabled).toBe(true);
         expect(attestedProfile.dataset).toEqual({ identities: 100, assignments: 100, facilities: 11, workOrders: 220, notifications: 500, refreshTokens: 0 });
     });
 
-    it('uses a constant-time sentinel match only for locked authenticated GET endpoints', async () => {
+    it('bypasses only for each exact unexpired load token on locked authenticated GET endpoints', async () => {
         const valid = validConfiguration();
-        const identity = { database: 'db', username: 'u', serverAddress: '127.0.0.1', serverPort: 5432 };
-        valid.attestation.databaseFingerprint = crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-        valid.environment.AUDIT_DB_FINGERPRINT = valid.attestation.databaseFingerprint;
+        const identity = valid.databaseIdentity;
         const profile = createReleaseLoadProfile(valid.environment, valid.attestation);
         await profile.attestDatabase({
             $queryRaw: vi.fn().mockResolvedValue([identity]),
@@ -147,16 +189,56 @@ describe('release load profile', () => {
             },
             refreshToken: { count: vi.fn().mockResolvedValue(0) },
         } as never);
-        const accepted = { method: 'GET', path: '/api/v1/dashboard/stats', headers: { authorization: 'Bearer redacted', 'x-neryth-release-load-sentinel': valid.sentinel } };
-        expect(profile.shouldBypassGlobalLimiter(accepted)).toBe(true);
+        const accepted = { method: 'GET', path: '/api/v1/dashboard/stats', headers: { authorization: `Bearer ${valid.identities[0].accessToken}`, 'x-neryth-release-load-sentinel': valid.sentinel } };
+        for (const identityEntry of valid.identities) {
+            expect(profile.shouldBypassGlobalLimiter({
+                ...accepted,
+                headers: { ...accepted.headers, authorization: `Bearer ${identityEntry.accessToken}` },
+            })).toBe(true);
+        }
+        const otherValid = jwt.sign({
+            userId: 'other-valid-user', email: 'other@neryth.test', role: 'VIEWER',
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: 'f'.repeat(64),
+            releaseLoadFacilityId: 'facility-0',
+        }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
+        const foreignCompany = jwt.sign({
+            userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'VIEWER',
+            companyId: 'codex-audit-foreign-company', type: 'user', authzVersion: 'f'.repeat(64),
+            releaseLoadFacilityId: valid.identities[0].facilityId,
+        }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
+        const revokedAuthorization = jwt.sign({
+            userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'VIEWER',
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: '0'.repeat(64),
+            releaseLoadFacilityId: valid.identities[0].facilityId,
+        }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
+        const wrongRole = jwt.sign({
+            userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'TECHNICIAN',
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: 'f'.repeat(64),
+            releaseLoadFacilityId: valid.identities[0].facilityId,
+        }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
+        const wrongFacility = jwt.sign({
+            userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'VIEWER',
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: 'f'.repeat(64),
+            releaseLoadFacilityId: 'facility-foreign',
+        }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
         for (const request of [
             { ...accepted, method: 'POST' },
             { ...accepted, path: '/api/v1/auth/login' },
             { ...accepted, path: '/api/v1/users' },
             { ...accepted, headers: { ...accepted.headers, authorization: '' } },
+            { ...accepted, headers: { ...accepted.headers, authorization: 'Bearer redacted' } },
+            { ...accepted, headers: { ...accepted.headers, authorization: `Bearer ${otherValid}` } },
+            { ...accepted, headers: { ...accepted.headers, authorization: `Bearer ${foreignCompany}` } },
+            { ...accepted, headers: { ...accepted.headers, authorization: `Bearer ${revokedAuthorization}` } },
+            { ...accepted, headers: { ...accepted.headers, authorization: `Bearer ${wrongRole}` } },
+            { ...accepted, headers: { ...accepted.headers, authorization: `Bearer ${wrongFacility}` } },
             { ...accepted, headers: { ...accepted.headers, 'x-neryth-release-load-sentinel': 'f'.repeat(64) } },
         ]) {
             expect(profile.shouldBypassGlobalLimiter(request)).toBe(false);
         }
+
+        vi.useFakeTimers();
+        vi.setSystemTime(Date.now() + (31 * 60 * 1000));
+        expect(profile.shouldBypassGlobalLimiter(accepted)).toBe(false);
     });
 });

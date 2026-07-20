@@ -65,6 +65,20 @@ test('tokens and sentinel are read only from external files and never logged', (
   assert.doesNotMatch(source, /NERYTH_TEST_TOKEN|NERYTH_TENANT_TOKENS/);
 });
 
+test('owner-injected threshold fault exits through k6 without relaxing the production profile', () => {
+  const source = fs.readFileSync(sourcePath, 'utf8');
+  assert.match(source, /NERYTH_RELEASE_INTERNAL_LOAD_FAULT/);
+  assert.match(source, /threshold-fail-owned/);
+  assert.match(source, /release_test_forced_threshold/);
+  assert.match(source, /threshold:\s*['"]count==0['"]/);
+  assert.match(source, /abortOnFail:\s*true/);
+  assert.match(source, /delayAbortEval:\s*['"]10s['"]/);
+  assert.match(source, /releaseTestForcedThreshold\.add\(1/);
+  assert.match(source, /thresholdFault[\s\S]*vus:\s*100[\s\S]*iterations:\s*1/);
+  assert.match(source, /main_iterations[^\n]*count==30000/);
+  assert.match(source, /main_duration[^\n]*p\(95\)<500/);
+});
+
 test('installed k6 accepts the locked profile with an exact external identity set', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-release-k6-contract-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
