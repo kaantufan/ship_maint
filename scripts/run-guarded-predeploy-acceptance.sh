@@ -236,63 +236,83 @@ EMPTY_CWD="$RUN_DIR/empty-cwd"
 mkdir "$EMPTY_CWD"
 chmod 700 "$EMPTY_CWD"
 
-echo "Release rehearsal: start production backend and built SPA"
-env -i \
-  PATH="$PATH" HOME="${HOME:-}" CONTROL_PATH="$PRELOAD_CONTROL_PATH" \
-  EXPECTED_SHA="$EXPECTED_SHA" RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
-  BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
-  TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
-  node -e '
+write_preload_control() {
+  env -i \
+    PATH="$PATH" HOME="${HOME:-}" CONTROL_PATH="$PRELOAD_CONTROL_PATH" \
+    EXPECTED_SHA="$EXPECTED_SHA" RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
+    BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
+    TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
+    node -e '
 const fs=require("node:fs");
 const control={schemaVersion:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN};
 fs.writeFileSync(process.env.CONTROL_PATH,`${JSON.stringify(control)}\n`,{flag:"wx",mode:0o600});
 '
-chmod 600 "$PRELOAD_CONTROL_PATH"
-(
-  cd "$EMPTY_CWD"
-  exec env -i \
-    PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
-    NODE_ENV=production PORT="$BACKEND_PORT" \
-    ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
-    NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" NERYTH_RELEASE_RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
-    NERYTH_RELEASE_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
-    NERYTH_RELEASE_CONTROL_FILE="$PRELOAD_CONTROL_PATH" \
-    DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
-    REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
-    JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
-    TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=user-login \
-    APP_URL="http://127.0.0.1:${BACKEND_PORT}" ALLOWED_ORIGINS="http://127.0.0.1:${BACKEND_PORT}" \
-    APP_DOMAIN=127.0.0.1 RUN_BULLMQ_WORKERS=false \
-    EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth.test>" \
-    SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
-    AI_PROVIDER=ollama OLLAMA_BASE_URL="http://127.0.0.1:1" \
-    GUARDED_BACKEND_PORT="$BACKEND_PORT" \
-    node -r "$ROOT_DIR/scripts/force-guarded-loopback-listen.cjs" "$ROOT_DIR/backend/dist/index.js"
-) >"$BACKEND_LOG" 2>&1 &
-BACKEND_LAUNCH_PID=$!
+  chmod 600 "$PRELOAD_CONTROL_PATH"
+}
 
-for _ in $(seq 1 90); do
-  curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:${BACKEND_PORT}/" >/dev/null 2>&1 && break
-  sleep 1
-done
-curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null
-curl -fsS "http://127.0.0.1:${BACKEND_PORT}/" >/dev/null
-BACKEND_PID="$(listener_pid "$BACKEND_PORT")"
-[[ "$(printf '%s\n' "$BACKEND_PID" | sed '/^$/d' | wc -l | tr -d ' ')" == 1 ]] || { echo "Backend port does not have exactly one listener." >&2; exit 1; }
-is_process_descendant "$BACKEND_PID" "$BACKEND_LAUNCH_PID" || { echo "Backend listener lineage attestation failed." >&2; exit 1; }
-BACKEND_PID_MARKER="$(pid_marker "$BACKEND_PID")"
-
-env -i \
-  PATH="$PATH" HOME="${HOME:-}" MANIFEST_PATH="$MANIFEST_PATH" \
-  EXPECTED_SHA="$EXPECTED_SHA" \
-  BACKEND_PID="$BACKEND_PID" BACKEND_PORT="$BACKEND_PORT" \
-  AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID" AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT" \
-  node -e '
+write_backend_manifest() {
+  env -i \
+    PATH="$PATH" HOME="${HOME:-}" MANIFEST_PATH="$MANIFEST_PATH" \
+    EXPECTED_SHA="$EXPECTED_SHA" \
+    BACKEND_PID="$BACKEND_PID" BACKEND_PORT="$BACKEND_PORT" \
+    AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID" AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT" \
+    node -e '
 const fs=require("node:fs");
 const manifest={version:1,expectedSha:process.env.EXPECTED_SHA,backendHost:"127.0.0.1",backendPort:Number(process.env.BACKEND_PORT),frontendHost:"127.0.0.1",frontendPort:Number(process.env.BACKEND_PORT),backendPid:Number(process.env.BACKEND_PID),companyId:process.env.AUDIT_COMPANY_ID,emailSuffix:process.env.AUDIT_EMAIL_SUFFIX,runNonce:process.env.AUDIT_RUN_NONCE,databaseFingerprint:process.env.AUDIT_DB_FINGERPRINT,providerFlags:{SENDGRID_INVITATION_SMTP_ENABLED:"false",SENDGRID_EVENT_WEBHOOK_ENABLED:"false",EMAIL_DELIVERY_WEBHOOK_ENABLED:"false"},createdAt:Date.now()};
 fs.writeFileSync(process.env.MANIFEST_PATH,JSON.stringify(manifest),{mode:0o600});
 '
-chmod 600 "$MANIFEST_PATH"
+  chmod 600 "$MANIFEST_PATH"
+}
+
+start_backend() {
+  write_preload_control
+  (
+    cd "$EMPTY_CWD"
+    exec env -i \
+      PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+      NODE_ENV=production PORT="$BACKEND_PORT" \
+      ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
+      NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" NERYTH_RELEASE_RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
+      NERYTH_RELEASE_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
+      NERYTH_RELEASE_CONTROL_FILE="$PRELOAD_CONTROL_PATH" \
+      DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
+      REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
+      JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
+      TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=user-login \
+      APP_URL="http://127.0.0.1:${BACKEND_PORT}" ALLOWED_ORIGINS="http://127.0.0.1:${BACKEND_PORT}" \
+      APP_DOMAIN=127.0.0.1 RUN_BULLMQ_WORKERS=false \
+      EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth.test>" \
+      SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
+      AI_PROVIDER=ollama OLLAMA_BASE_URL="http://127.0.0.1:1" \
+      GUARDED_BACKEND_PORT="$BACKEND_PORT" \
+      node -r "$ROOT_DIR/scripts/force-guarded-loopback-listen.cjs" "$ROOT_DIR/backend/dist/index.js"
+  ) >>"$BACKEND_LOG" 2>&1 &
+  BACKEND_LAUNCH_PID=$!
+
+  for _ in $(seq 1 90); do
+    curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:${BACKEND_PORT}/" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null
+  curl -fsS "http://127.0.0.1:${BACKEND_PORT}/" >/dev/null
+  BACKEND_PID="$(listener_pid "$BACKEND_PORT")"
+  [[ "$(printf '%s\n' "$BACKEND_PID" | sed '/^$/d' | wc -l | tr -d ' ')" == 1 ]] || { echo "Backend port does not have exactly one listener." >&2; exit 1; }
+  is_process_descendant "$BACKEND_PID" "$BACKEND_LAUNCH_PID" || { echo "Backend listener lineage attestation failed." >&2; exit 1; }
+  BACKEND_PID_MARKER="$(pid_marker "$BACKEND_PID")"
+  write_backend_manifest
+}
+
+restart_attested_backend() {
+  terminate_attested_pid "$BACKEND_PID" "$BACKEND_PID_MARKER" "$BACKEND_PORT"
+  wait "$BACKEND_LAUNCH_PID" 2>/dev/null || true
+  BACKEND_PID=""
+  BACKEND_PID_MARKER=""
+  BACKEND_LAUNCH_PID=""
+  start_backend
+}
+
+echo "Release rehearsal: start production backend and built SPA"
+start_backend
 
 (
   cd "$EMPTY_CWD"
@@ -388,6 +408,8 @@ fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"
   reset_fixture
+  echo "Release rehearsal phase: backend-restart"
+  restart_attested_backend
 fi
 if [[ "$SUITE" == full || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: full"

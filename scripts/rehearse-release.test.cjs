@@ -342,6 +342,11 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /kill -KILL/);
   assert.match(source, /verify-zero/);
   assert.match(source, /status --porcelain --untracked-files=all/);
+  assert.match(source, /restart_attested_backend[\s\S]*terminate_attested_pid[\s\S]*start_backend/);
+  assert.match(source, /if \[\[ "\$SUITE" == focused \|\| "\$SUITE" == all \]\][\s\S]*run_playwright_phase focused[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_playwright_phase full/);
+  assert.match(source, /write_preload_control[\s\S]*flag:"wx"/);
+  assert.match(source, /write_backend_manifest[\s\S]*backendPid:Number\(process\.env\.BACKEND_PID\)/);
+  assert.match(source, /start_backend[\s\S]*write_preload_control[\s\S]*write_backend_manifest/);
 });
 
 test('focused facility flow stays bounded and service-worker routing is spec-scoped', async () => {
