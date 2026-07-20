@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "program": "Neryth V8 Maritime Entry",
+  "branch": "v8.0",
+  "entryVertical": "MARITIME",
+  "entryVerticalLocked": true,
+  "currentCycleId": null,
+  "currentRevisionId": null,
+  "governanceVersion": 1,
+  "intendedV8BaselineSha": "dfc62b2872fa33b614f1fd4f932335909ff56504",
+  "currentGate": "G0_REAUDIT_REQUIRED",
+  "status": "PLANNING_SCAFFOLD_READY",
+  "planningOnly": true,
+  "workflowExecutionAuthorized": false,
+  "implementationAuthorized": false,
+  "externalWritesAuthorized": false,
+  "paidResearchAuthorized": false,
+  "productionAuthorized": false,
+  "agentSlotsTotal": 4,
+  "maxConcurrentSubagents": 3,
+  "baseline": {
+    "sourceBranch": "landing_page_write_sec",
+    "sourceHead": "96562d8227da5f78b94edb8a4a9b5edc5ef86b40",
+    "preexistingDirtyEntryCount": 55,
+    "preexistingDirtyFingerprintSha256": "55abec1e6b946d77292ccb640d30817ca45d17abe5e9cf7be0918b472dff1e1d",
+    "preexistingStatusManifest": ".v8/preexisting-worktree-status.txt",
+    "fingerprintAlgorithm": "SHA-256 over the UTF-8, LF-terminated exact output lines in preexisting-worktree-status.txt",
+    "branchSwitchPreservedFingerprint": true
+  },
+  "g0Audit": {
+    "attemptCount": 1,
+    "lastAttemptAt": "2026-07-17T01:52:43+03:00",
+    "lastResult": "WAITING",
+    "lastBlockers": [
+      "CONCURRENT_STATE_WRITER",
+      "INTENDED_BASELINE_SHA_MISSING",
+      "UNCONFIRMED_V76",
+      "UNRESOLVED_PROCESS_OWNERSHIP"
+    ],
+    "lastBlockerFingerprintSha256": "8455f959af176ba313e9b9c8d6e2ccc48719f5c4a3ffb6a77d3495e47f901244",
+    "consecutiveSameBlockerCount": 1
+  },
+  "workspaceReconciliation": {
+    "completedAt": "2026-07-20T22:17:48+03:00",
+    "originalStatusEntryCount": 97,
+    "finalStatusEntryCountBeforeStateCommit": 0,
+    "releaseIntegrationHead": "9287c1928374c8dbc983f1662a625b2203353d9f",
+    "mergedBaselineHead": "dfc62b2872fa33b614f1fd4f932335909ff56504",
+    "archivePath": "/Users/kaantufan/Desktop/neryth-workspace-archive/2026-07-20-dirty97",
+    "destructiveCleanupUsed": false
+  },
+  "nextGateRequirements": [
+    "The exact merged baseline remains clean after this state commit",
+    "The three remediated HIGH findings pass independent validation on unchanged product sources",
+    "No concurrent agent owns files that V8 planning would inspect or mutate",
+    "The user explicitly requests a V8 planning run"
+  ],
+  "nextAction": "Run the V8 G0 audit only after the current release/security verification finishes and the user explicitly asks to start or resume V8 planning",
+  "updatedAt": "2026-07-20T22:17:48+03:00"
+}
