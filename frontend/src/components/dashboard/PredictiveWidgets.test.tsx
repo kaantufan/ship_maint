@@ -14,7 +14,16 @@ vi.mock('../../store/facilityStore', () => ({
 }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key === 'facilities.selectFacility' ? 'Select Facility' : key,
+    t: (key: string, values?: Record<string, number>) => {
+      if (key === 'facilities.selectFacility') return 'Select Facility';
+      if (key === 'dashboard.predictive.heuristicEvidence') {
+        return `Heuristic estimate · based on ${values?.count} data points`;
+      }
+      if (key === 'dashboard.predictive.requiredRecords') {
+        return `${values?.current} / ${values?.required} required records`;
+      }
+      return key;
+    },
   }),
 }));
 
@@ -58,13 +67,13 @@ describe('PredictiveWidgets facility scoping', () => {
 
   it('uses separate cache keys and starts a new request after a facility switch', async () => {
     const firstSummary = {
-      highRiskParts: [{ partId: 'part-a', partName: 'Facility A Pump', riskPercent: 72, confidence: 80, provenance: { method: 'WEIBULL', sampleSize: 25 } }],
+      highRiskParts: [{ partId: 'part-a', partName: 'Facility A Pump', riskPercent: 72, isSufficient: true, estimateKind: 'HEURISTIC', method: 'WEIBULL_APPROXIMATION', dataPointCount: 25 }],
       costForecast: null,
       pmRecommendations: null,
       technicianWorkload: null,
     };
     const secondSummary = {
-      highRiskParts: [{ partId: 'part-b', partName: 'Facility B Pump', riskPercent: 65, confidence: 75, provenance: { method: 'WEIBULL', sampleSize: 22 } }],
+      highRiskParts: [{ partId: 'part-b', partName: 'Facility B Pump', riskPercent: 65, isSufficient: true, estimateKind: 'HEURISTIC', method: 'WEIBULL_APPROXIMATION', dataPointCount: 22 }],
       costForecast: null,
       pmRecommendations: null,
       technicianWorkload: null,
@@ -113,7 +122,7 @@ describe('PredictiveWidgets facility scoping', () => {
       data: {
         data: {
           highRiskParts: [{ partId: 'part-a', partName: 'Untrusted Pump', riskPercent: 90 }],
-          costForecast: { forecastedCost: 1000, trend: 'up', confidence: 80 },
+          costForecast: { forecastedCost: 1000, trend: 'up' },
           pmRecommendations: [],
           technicianWorkload: [],
         },
@@ -125,5 +134,63 @@ describe('PredictiveWidgets facility scoping', () => {
     expect(await screen.findByText('dashboard.predictive.prerequisiteTitle')).toBeInTheDocument();
     expect(screen.queryByText('Untrusted Pump')).not.toBeInTheDocument();
     expect(screen.queryByText('$1,000')).not.toBeInTheDocument();
+  });
+
+  it('labels sufficient values as heuristic estimates with their exact data-point count', async () => {
+    mockFacilityState.currentFacilityId = 'facility-a';
+    mockApi.get.mockResolvedValue({
+      data: {
+        data: {
+          highRiskParts: [{
+            partId: 'part-a',
+            partName: 'Pump',
+            riskPercent: 72,
+            isSufficient: true,
+            estimateKind: 'HEURISTIC',
+            method: 'WEIBULL_APPROXIMATION',
+            dataPointCount: 20,
+          }],
+          costForecast: null,
+          pmRecommendations: null,
+          technicianWorkload: [],
+          dataSufficiency: {
+            failure: null,
+            cost: { prediction: null, isSufficient: false, currentCount: 11, requiredCount: 12 },
+            pm: { prediction: null, isSufficient: false, currentCount: 29, requiredCount: 30 },
+          },
+        },
+      },
+    });
+
+    renderWidgets(makeQueryClient());
+
+    expect(await screen.findByText('Heuristic estimate · based on 20 data points')).toBeVisible();
+    expect(screen.queryByText(/confidence|reliable/i)).not.toBeInTheDocument();
+  });
+
+  it('shows exact current and required record counts for insufficient models', async () => {
+    mockFacilityState.currentFacilityId = 'facility-a';
+    mockApi.get.mockResolvedValue({
+      data: {
+        data: {
+          highRiskParts: [],
+          costForecast: null,
+          pmRecommendations: [],
+          technicianWorkload: [],
+          dataSufficiency: {
+            failure: { prediction: null, isSufficient: false, currentCount: 19, requiredCount: 20 },
+            cost: { prediction: null, isSufficient: false, currentCount: 11, requiredCount: 12 },
+            pm: { prediction: null, isSufficient: false, currentCount: 29, requiredCount: 30 },
+          },
+        },
+      },
+    });
+
+    renderWidgets(makeQueryClient());
+
+    expect(await screen.findByText('19 / 20 required records')).toBeVisible();
+    expect(screen.getByText('11 / 12 required records')).toBeVisible();
+    expect(screen.getByText('29 / 30 required records')).toBeVisible();
+    expect(screen.queryByText(/confidence|reliable/i)).not.toBeInTheDocument();
   });
 });

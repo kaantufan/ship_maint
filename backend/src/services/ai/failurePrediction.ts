@@ -1,23 +1,18 @@
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import {
+  heuristicEstimate,
+  type HeuristicEstimateMetadata,
+  type InsufficientPredictionResult,
+} from './predictionContract';
 
-interface FailurePredictionResult {
+interface FailurePredictionResult extends HeuristicEstimateMetadata {
   failureRisk: number;      // 0-100 percent
   timeToFailure: number;    // days
-  confidence: number;       // 0-1
   mtbf: number;            // mean time between failures (days)
-  dataPoints: number;
 }
 
-interface InsufficientDataResult {
-  prediction: null;
-  isSufficient: false;
-  message: string;
-  currentCount: number;
-  requiredCount: number;
-}
-
-const REQUIRED_WO_COUNT = 20;
+export const REQUIRED_FAILURE_WORK_ORDERS = 20;
 
 /**
  * Predict failure probability for a specific part using Weibull-approximated analysis.
@@ -29,7 +24,7 @@ export async function predictFailure(
   companyId: string,
   facilityId: string,
   partId: string
-): Promise<FailurePredictionResult | InsufficientDataResult> {
+): Promise<FailurePredictionResult | InsufficientPredictionResult> {
   try {
     const db = getTenantPrisma(companyId);
 
@@ -46,13 +41,13 @@ export async function predictFailure(
       select: { completedDate: true },
     });
 
-    if (workOrders.length < REQUIRED_WO_COUNT) {
+    if (workOrders.length < REQUIRED_FAILURE_WORK_ORDERS) {
       return {
         prediction: null,
         isSufficient: false,
-        message: `Need at least ${REQUIRED_WO_COUNT} completed work orders for reliable prediction. Currently have ${workOrders.length}.`,
+        message: `Need at least ${REQUIRED_FAILURE_WORK_ORDERS} completed work orders before a heuristic estimate can be calculated. Currently have ${workOrders.length}.`,
         currentCount: workOrders.length,
-        requiredCount: REQUIRED_WO_COUNT,
+        requiredCount: REQUIRED_FAILURE_WORK_ORDERS,
       };
     }
 
@@ -105,15 +100,11 @@ export async function predictFailure(
     const medianLife = scale * Math.pow(-Math.log(0.5), 1 / shape);
     const timeToFailure = Math.max(0, medianLife - daysSinceLast);
 
-    // Confidence scales with data volume
-    const confidence = Math.min(0.95, workOrders.length / 100);
-
     return {
+      ...heuristicEstimate('WEIBULL_APPROXIMATION', workOrders.length),
       failureRisk: Math.round(failureRisk * 100) / 100,
       timeToFailure: Math.round(timeToFailure * 10) / 10,
-      confidence: Math.round(confidence * 1000) / 1000,
       mtbf: Math.round(mean * 10) / 10,
-      dataPoints: workOrders.length,
     };
   } catch (error) {
     logger.error('Failure prediction error', { error, companyId, facilityId, partId });
