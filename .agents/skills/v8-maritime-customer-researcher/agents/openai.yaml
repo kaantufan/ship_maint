@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Maritime Customer Researcher"
+  short_description: "Extract buyer and crew jobs from evidence"
+  default_prompt: "Use $v8-maritime-customer-researcher to plan and synthesize buyer and crew research for Neryth."

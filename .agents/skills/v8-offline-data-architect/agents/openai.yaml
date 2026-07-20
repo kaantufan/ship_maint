@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Offline Data Architect"
+  short_description: "Plan secure vessel-grade offline synchronization"
+  default_prompt: "Use $v8-offline-data-architect to produce a secure vessel-grade offline and sync architecture plan."

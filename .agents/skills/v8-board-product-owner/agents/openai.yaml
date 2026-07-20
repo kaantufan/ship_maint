@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Board Product Owner"
+  short_description: "Review product, technical, and operations feasibility"
+  default_prompt: "Use $v8-board-product-owner to independently review the Neryth V8 plan for product value, technical risk, operations, delivery capacity, and scope."

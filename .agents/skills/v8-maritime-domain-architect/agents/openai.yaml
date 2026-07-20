@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Maritime Domain Architect"
+  short_description: "Plan class-ready maritime maintenance workflows"
+  default_prompt: "Use $v8-maritime-domain-architect to map class, survey, and maintenance workflows into a Neryth plan."

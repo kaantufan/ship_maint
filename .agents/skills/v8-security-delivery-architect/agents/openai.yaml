@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Security Delivery Architect"
+  short_description: "Plan isolation, testing, rollout, and recovery"
+  default_prompt: "Use $v8-security-delivery-architect to define Neryth V8 security, test, rollout, and recovery gates."

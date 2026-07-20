@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Backend Integration Architect"
+  short_description: "Plan imports, APIs, telemetry, and data flows"
+  default_prompt: "Use $v8-backend-integration-architect to plan Neryth maritime imports, integrations, and safe data flows."

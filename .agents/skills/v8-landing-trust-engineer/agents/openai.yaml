@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Landing Trust Engineer"
+  short_description: "Govern claims, SEO, trust, and web proof"
+  default_prompt: "Use $v8-landing-trust-engineer to audit Neryth landing claims, trust proof, SEO, and implementation gates."
