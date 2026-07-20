@@ -444,6 +444,16 @@ test('CP4 technician selects the fixture-owned inventory facility before creatin
   );
 });
 
+test('CP4 requester approval denial targets the fixture heading unambiguously', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('requester cannot"),
+    source.indexOf("test('manager records"),
+  );
+  assert.match(flow, /getByRole\('heading', \{ name: \/CP4 hostile-browser pending approval fixture\/i \}\)/);
+  assert.doesNotMatch(flow, /getByRole\('heading'\)\)/);
+});
+
 test('CP4 offline mutation assertion is atomic across fail-closed affordance removal', async () => {
   const source = await readFile(cp4HostileBrowser, 'utf8');
   const flow = source.slice(

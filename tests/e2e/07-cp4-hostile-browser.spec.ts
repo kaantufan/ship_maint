@@ -236,7 +236,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         requireHostileFixture(testInfo, Boolean(requesterUser && process.env.E2E_CP4_REQUEST_ID), 'Requires requester credentials and a disposable request id owned by that requester.');
         await login(page, requesterUser!);
         await page.goto(`/material-requests/${process.env.E2E_CP4_REQUEST_ID}`);
-        await expect(page.getByRole('heading')).toBeVisible();
+        await expect(page.getByRole('heading', { name: /CP4 hostile-browser pending approval fixture/i })).toBeVisible();
         await expect(page.getByRole('button', { name: /approve request|talebi onayla/i })).toHaveCount(0);
         await expect(page.getByText(/no actions are available|hesabınız için işlem yok/i)).toBeVisible();
     });
