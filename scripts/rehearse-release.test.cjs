@@ -427,6 +427,8 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /node --title="\$process_title"/);
   assert.match(source, /reap_recorded_pid/);
   assert.match(source, /if process_is_alive "\$ACTIVE_TEST_PID"; then[\s\S]*runner_exit=71[\s\S]*wait "\$ACTIVE_TEST_PID"/);
+  assert.match(source, /guarded-process-group-supervisor\.cjs" run "\$ACTIVE_TEST_OWNER"/);
+  assert.match(source, /cleanup_active_process_group/);
   for (const checkpoint of ['before-bootstrap-adoption', 'backend-readiness', 'sidecar-readiness', 'active-test']) {
     assert.match(source, new RegExp(`release_test_checkpoint ${checkpoint}`));
   }

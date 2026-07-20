@@ -64,6 +64,7 @@ SIDECAR_LAUNCH_PID=""
 SIDECAR_LAUNCH_PID_MARKER=""
 ACTIVE_TEST_PID=""
 ACTIVE_TEST_PID_MARKER=""
+ACTIVE_TEST_OWNER=""
 FIXTURE_CREATED=0
 CLEANUP_RUNNING=0
 RELEASE_TEST_CONTROL="${NERYTH_RELEASE_TEST_CONTROL:-}"
@@ -261,6 +262,12 @@ assert_recorded_pids_dead() {
   done
 }
 
+cleanup_active_process_group() {
+  [[ -n "$ACTIVE_TEST_OWNER" && -e "$ACTIVE_TEST_OWNER" ]] || return 0
+  env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" cleanup "$ACTIVE_TEST_OWNER"
+  [[ ! -e "$ACTIVE_TEST_OWNER" ]]
+}
+
 release_test_checkpoint() {
   local checkpoint="$1"
   [[ -n "$RELEASE_TEST_CONTROL" ]] || return 0
@@ -317,6 +324,7 @@ cleanup() {
   reap_recorded_pid "$ACTIVE_TEST_PID" || cleanup_failed=1
   reap_recorded_pid "$SIDECAR_LAUNCH_PID" || cleanup_failed=1
   reap_recorded_pid "$BACKEND_LAUNCH_PID" || cleanup_failed=1
+  cleanup_active_process_group || cleanup_failed=1
 
   if [[ "$FIXTURE_CREATED" == 1 && -n "${DATABASE_URL:-}" && -n "${AUDIT_DB_FINGERPRINT:-}" ]]; then
     fixture_command cleanup >/dev/null 2>&1 || cleanup_failed=1
@@ -521,9 +529,13 @@ run_playwright_phase() {
   local raw="$RUN_DIR/${phase}-playwright-raw.json"
   local envelope="$RUN_DIR/${phase}-playwright-envelope.json"
   local runner_exit=0
-  local process_title="neryth-release-playwright-$(openssl rand -hex 12)"
+  local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
+  local runner_title="neryth-release-playwright-$(openssl rand -hex 12)"
   : > "$raw"
   chmod 600 "$raw"
+  ACTIVE_TEST_OWNER="$RUN_DIR/${phase}-playwright-process-group.json"
+  : > "$ACTIVE_TEST_OWNER"
+  chmod 600 "$ACTIVE_TEST_OWNER"
   set +e
   (
     cd "$ROOT_DIR"
@@ -545,7 +557,8 @@ run_playwright_phase() {
       E2E_CP4_DENIED_EMAIL="$CP4_REQUESTER_EMAIL" E2E_CP4_DENIED_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_CP4_SECOND_FACILITY_ID="$CP4_SECOND_FACILITY_ID" E2E_CP4_SLA_DISABLED_ID="$CP4_SLA_DISABLED_ID" E2E_CP4_SLA_ENABLED_ID="$CP4_SLA_ENABLED_ID" \
       SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
-      node --title="$process_title" "$ROOT_DIR/node_modules/@playwright/test/cli.js" test "$@" --workers=1 --retries=0 --forbid-only --reporter=json --output="$RUN_DIR/playwright-${phase}" > "$raw"
+      node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
+      node --title="$runner_title" "$ROOT_DIR/node_modules/@playwright/test/cli.js" test "$@" --workers=1 --retries=0 --forbid-only --reporter=json --output="$RUN_DIR/playwright-${phase}" > "$raw"
   ) &
   ACTIVE_TEST_PID=$!
   ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"
@@ -574,6 +587,8 @@ run_playwright_phase() {
     ACTIVE_TEST_PID=""
     ACTIVE_TEST_PID_MARKER=""
   fi
+  [[ ! -e "$ACTIVE_TEST_OWNER" ]] || runner_exit=91
+  [[ "$runner_exit" == 91 ]] || ACTIVE_TEST_OWNER=""
   set -e
   [[ -s "$raw" ]] || { echo "Playwright did not produce machine-readable results for $phase." >&2; return 70; }
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner playwright
@@ -587,9 +602,13 @@ run_vitest_phase() {
   local raw="$RUN_DIR/${phase}-vitest-raw.json"
   local envelope="$RUN_DIR/${phase}-vitest-envelope.json"
   local runner_exit=0
-  local process_title="neryth-release-vitest-$(openssl rand -hex 12)"
+  local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
+  local runner_title="neryth-release-vitest-$(openssl rand -hex 12)"
   : > "$raw"
   chmod 600 "$raw"
+  ACTIVE_TEST_OWNER="$RUN_DIR/${phase}-vitest-process-group.json"
+  : > "$ACTIVE_TEST_OWNER"
+  chmod 600 "$ACTIVE_TEST_OWNER"
   set +e
   (
     cd "$ROOT_DIR/backend"
@@ -598,7 +617,8 @@ run_vitest_phase() {
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
       NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
-      node --title="$process_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
+      node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
+      node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
   ) &
   ACTIVE_TEST_PID=$!
   ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"
@@ -627,6 +647,8 @@ run_vitest_phase() {
     ACTIVE_TEST_PID=""
     ACTIVE_TEST_PID_MARKER=""
   fi
+  [[ ! -e "$ACTIVE_TEST_OWNER" ]] || runner_exit=91
+  [[ "$runner_exit" == 91 ]] || ACTIVE_TEST_OWNER=""
   set -e
   [[ -s "$raw" ]] || { echo "Vitest did not produce machine-readable results for $phase." >&2; return 70; }
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner vitest
