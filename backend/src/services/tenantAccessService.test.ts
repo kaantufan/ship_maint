@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     LogAction,
     NotificationReconciliationDecision,
@@ -1048,7 +1048,19 @@ describe('tenant access email and account lifecycle mutations', () => {
 });
 
 describe('invitation submission reconciliation', () => {
-    const outboxUpdatedAt = new Date('2026-07-19T10:00:00.000Z');
+    const reconciliationNow = new Date('2026-07-19T12:00:00.000Z');
+    const validInvitationExpiry = new Date(reconciliationNow.getTime() + 22 * 60 * 60 * 1000);
+    const outboxUpdatedAt = new Date(reconciliationNow.getTime() - 2 * 60 * 60 * 1000);
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(reconciliationNow);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     const eligibleTarget = () => target({
         status: UserStatus.PENDING,
         isActive: true,
@@ -1057,7 +1069,7 @@ describe('invitation submission reconciliation', () => {
         emailDeliveryComplaintAt: null,
         emailVerificationInvitationId: 'invitation-1',
         emailVerificationToken: 'never-audit-this-token',
-        emailVerificationExpires: new Date('2026-07-20T10:00:00.000Z'),
+        emailVerificationExpires: validInvitationExpiry,
         notificationOutbox: [],
     });
     const ambiguousOutbox = (overrides: Record<string, unknown> = {}) => ({
@@ -1067,7 +1079,7 @@ describe('invitation submission reconciliation', () => {
         status: 'QUARANTINED',
         deliveryStatus: 'SUBMISSION_UNKNOWN',
         invitationId: 'invitation-1',
-        invitationExpiresAt: new Date('2026-07-20T10:00:00.000Z'),
+        invitationExpiresAt: validInvitationExpiry,
         updatedAt: outboxUpdatedAt,
         ...overrides,
     });
