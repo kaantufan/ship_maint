@@ -709,6 +709,7 @@ run_vitest_phase() {
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
       NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
+      NERYTH_TASK2D_AI_TEST_DATABASE_URL="$DATABASE_URL" \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
       node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
   ) &
@@ -864,7 +865,7 @@ if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"
-  run_vitest_phase ai-rag src/__tests__/integration/ai-rag-security.test.ts
+  run_vitest_phase ai-rag src/__tests__/integration/ai-rag-security.test.ts src/__tests__/integration/ai-rag-release-gate.test.ts
 fi
 if [[ "$LOAD_PROFILE" == release-100vu ]]; then
   ACTIVE_LOAD_PROFILE=release-100vu

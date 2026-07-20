@@ -295,7 +295,9 @@ describe('Chat Service', () => {
             expect(result.tokensUsed).toHaveProperty('total');
         });
 
-        it('should add warning for low confidence results', async () => {
+        it('should not allow evidence-bound chat to disable RAG or invoke a provider below threshold', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
             const mockModel = {
                 invoke: vi.fn().mockResolvedValue({ content: 'Uncertain answer' }),
             };
@@ -323,10 +325,24 @@ describe('Chat Service', () => {
                 'MANUAL',
                 'company-1',
                 'user-1',
-                { enableRAG: true, facilityId: 'facility-1' }
+                {
+                    enableRAG: false,
+                    facilityId: 'facility-1',
+                    quotaReservation: { release, retainUntilExpiry },
+                }
             );
 
-            expect(result.content).toContain('⚠️ Low confidence match');
+            expect(result).toMatchObject({
+                code: 'INSUFFICIENT_EVIDENCE',
+                sources: [],
+                confidence: 0,
+                tokensUsed: { prompt: 0, completion: 0, total: 0 },
+            });
+            expect(mockAIProviderService.createChatModel).not.toHaveBeenCalled();
+            expect(mockModel.invoke).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+            expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
         });
 
         it('should use existing conversation when provided', async () => {
@@ -569,6 +585,50 @@ describe('Chat Service', () => {
     // Streaming Chat Tests
     // ==========================================
     describe('streamChat', () => {
+        it('returns one machine-readable terminal abstention without opening a provider stream', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            const providerStream = vi.fn();
+            mockAIProviderService.createChatModel.mockReturnValue({ stream: providerStream });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '',
+                sources: [],
+                totalTokens: 0,
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
+
+            const chunks = [];
+            for await (const chunk of streamChat(
+                'Question?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                {
+                    facilityId: 'facility-1',
+                    quotaReservation: { release, retainUntilExpiry },
+                },
+            )) chunks.push(chunk);
+
+            expect(chunks).toEqual([expect.objectContaining({
+                code: 'INSUFFICIENT_EVIDENCE',
+                done: true,
+                sources: [],
+                tokensUsed: { prompt: 0, completion: 0, total: 0 },
+            })]);
+            expect(mockAIProviderService.createChatModel).not.toHaveBeenCalled();
+            expect(providerStream).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+            expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
+        });
+
         it('should stream chat responses', async () => {
             const mockModel = {
                 stream: vi.fn().mockResolvedValue(
@@ -799,7 +859,7 @@ describe('Chat Service', () => {
             });
             mockRAGPipeline.retrieveContext.mockResolvedValue({
                 content: 'Low similarity context',
-                sources: [{ content: 'Source', similarity: 0.1 }],
+                sources: [{ content: 'Source', similarity: 0.55 }],
                 totalTokens: 10,
             });
             mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });

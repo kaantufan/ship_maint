@@ -90,6 +90,9 @@ export interface IngestionOptions {
 /** Maximum context length for LLM (rough estimate) */
 const MAX_CONTEXT_LENGTH = 4000;
 
+/** Fixed pgvector dimension contract for the configured production embedding column. */
+const EMBEDDING_DIMENSIONS = 1536;
+
 /**
  * Enforce the active facility boundary at the service layer. HTTP routes and
  * workers also resolve this scope, but exported RAG functions must not trust a
@@ -469,6 +472,8 @@ export async function searchVectors(
         topK?: number;
         similarityThreshold?: number;
         documentIds?: string[];
+        /** Internal deterministic release-test seam; never populated from an HTTP request. */
+        queryEmbedding?: readonly number[];
     }
 ): Promise<VectorSearchResult[]> {
     const {
@@ -476,16 +481,27 @@ export async function searchVectors(
         similarityThreshold = 0.5,
         facilityId,
         documentIds,
+        queryEmbedding,
     } = options;
 
     const db = getTenantPrisma(companyId);
     await assertActiveFacility(db, companyId, facilityId);
 
+    if (queryEmbedding && (
+        queryEmbedding.length !== EMBEDDING_DIMENSIONS
+        || queryEmbedding.some(value => !Number.isFinite(value))
+    )) {
+        throw new RAGPipelineError(
+            `queryEmbedding must contain exactly ${EMBEDDING_DIMENSIONS} finite values`,
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
+
     let provider = 'unavailable';
     try {
-        provider = getModelInfo().provider;
+        provider = queryEmbedding ? 'deterministic-release-test' : getModelInfo().provider;
         // Generate query embedding
-        const embedding = await generateEmbedding(query);
+        const embedding = queryEmbedding ? Array.from(queryEmbedding) : await generateEmbedding(query);
         const vectorString = `[${embedding.join(',')}]`;
 
         // Build query with optional filters
@@ -642,6 +658,8 @@ export async function retrieveContext(
         topK?: number;
         similarityThreshold?: number;
         maxContextLength?: number;
+        /** Internal deterministic release-test seam; never populated from an HTTP request. */
+        queryEmbedding?: readonly number[];
     }
 ): Promise<RAGContext> {
     const results = await searchVectors(query, companyId, options);

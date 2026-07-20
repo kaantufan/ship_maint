@@ -60,6 +60,8 @@ export interface ChatCompletionResult {
     sources: SourceCitation[];
     confidence: number;
     conversationId: string;
+    /** Machine-readable product outcome for evidence-bound RAG chat. */
+    code?: typeof INSUFFICIENT_EVIDENCE_CODE;
     tokensUsed: {
         prompt: number;
         completion: number;
@@ -72,6 +74,9 @@ export interface StreamingChunk {
     content: string;
     done: boolean;
     sources?: SourceCitation[];
+    /** Machine-readable product outcome for evidence-bound RAG chat. */
+    code?: typeof INSUFFICIENT_EVIDENCE_CODE;
+    tokensUsed?: ChatCompletionResult['tokensUsed'];
 }
 
 /** Options for chat completion */
@@ -87,6 +92,8 @@ export interface ChatOptions {
     quotaReservation?: AiQuotaReservation;
     /** Internal request signal used to stop provider work after an SSE disconnect. */
     abortSignal?: AbortSignal;
+    /** Internal deterministic release-test seam; never populated from an HTTP request. */
+    retrievalQueryEmbedding?: readonly number[];
 }
 
 /** Conversation summary */
@@ -116,6 +123,14 @@ const MIN_CONFIDENCE_THRESHOLD = 0.5;
 
 /** Maximum characters for assembled context */
 const MAX_CONTEXT_CHARS = 6000;
+
+export const INSUFFICIENT_EVIDENCE_CODE = 'INSUFFICIENT_EVIDENCE' as const;
+const INSUFFICIENT_EVIDENCE_MESSAGE = 'There is not enough relevant facility evidence to answer this question.';
+const ZERO_TOKENS = Object.freeze({ prompt: 0, completion: 0, total: 0 });
+
+function hasSufficientEvidence(context: RAGContext): boolean {
+    return context.sources.some(source => source.similarity >= MIN_CONFIDENCE_THRESHOLD);
+}
 
 /**
  * Calculate confidence score based on RAG context.
@@ -386,8 +401,8 @@ export async function chat(
         }
 
         // Retrieve RAG context if enabled (default true for MANUAL and MAINTENANCE)
-        const enableRAG = options.enableRAG ??
-            (chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE');
+        const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE';
+        const enableRAG = evidenceBoundChat || options.enableRAG === true;
 
         let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
         if (enableRAG) {
@@ -401,7 +416,36 @@ export async function chat(
                 facilityId: options.facilityId,
                 topK: options.topK || 5,
                 maxContextLength: options.maxContextLength || MAX_CONTEXT_CHARS,
+                ...(options.retrievalQueryEmbedding
+                    ? { queryEmbedding: options.retrievalQueryEmbedding }
+                    : {}),
             });
+        }
+
+        if (enableRAG && !hasSufficientEvidence(context)) {
+            await saveConversationMessages(
+                conversationId,
+                companyId,
+                userId,
+                message,
+                INSUFFICIENT_EVIDENCE_MESSAGE,
+                [],
+            );
+            logger.info('RAG chat abstained for insufficient evidence', {
+                companyId,
+                facilityId: options.facilityId,
+                chatbotType,
+                conversationId,
+                event: 'AI_CHAT_INSUFFICIENT_EVIDENCE',
+            });
+            return {
+                content: INSUFFICIENT_EVIDENCE_MESSAGE,
+                sources: [],
+                confidence: 0,
+                conversationId,
+                code: INSUFFICIENT_EVIDENCE_CODE,
+                tokensUsed: { ...ZERO_TOKENS },
+            };
         }
 
         // Calculate confidence
@@ -586,8 +630,8 @@ export async function* streamChat(
         const history = await loadConversationHistory(conversationId, companyId, userId);
 
         // Retrieve RAG context
-        const enableRAG = options.enableRAG ??
-            (chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE');
+        const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE';
+        const enableRAG = evidenceBoundChat || options.enableRAG === true;
 
         let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
         if (enableRAG) {
@@ -601,7 +645,36 @@ export async function* streamChat(
                 facilityId: options.facilityId,
                 topK: options.topK || 5,
                 maxContextLength: options.maxContextLength || MAX_CONTEXT_CHARS,
+                ...(options.retrievalQueryEmbedding
+                    ? { queryEmbedding: options.retrievalQueryEmbedding }
+                    : {}),
             });
+        }
+
+        if (enableRAG && !hasSufficientEvidence(context)) {
+            await saveConversationMessages(
+                conversationId,
+                companyId,
+                userId,
+                message,
+                INSUFFICIENT_EVIDENCE_MESSAGE,
+                [],
+            );
+            logger.info('Streaming RAG chat abstained for insufficient evidence', {
+                companyId,
+                facilityId: options.facilityId,
+                chatbotType,
+                conversationId,
+                event: 'AI_CHAT_STREAM_INSUFFICIENT_EVIDENCE',
+            });
+            yield {
+                content: INSUFFICIENT_EVIDENCE_MESSAGE,
+                done: true,
+                sources: [],
+                code: INSUFFICIENT_EVIDENCE_CODE,
+                tokensUsed: { ...ZERO_TOKENS },
+            };
+            return;
         }
 
         // Build system prompt with context

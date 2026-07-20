@@ -366,6 +366,35 @@ describe('RAG Pipeline Service', () => {
             expect(results.every((r) => r.similarity >= 0.7)).toBe(true);
         });
 
+        it('uses the deterministic 1536d release seam without invoking an embedding provider', async () => {
+            const queryEmbedding = Array(1536).fill(0);
+            queryEmbedding[7] = 1;
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([]);
+
+            await searchVectors('release query', 'company-1', {
+                facilityId: 'facility-1',
+                queryEmbedding,
+            });
+
+            expect(mockEmbeddingService.generateEmbedding).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
+                expect.stringContaining('WHERE "companyId" = $2'),
+                `[${queryEmbedding.join(',')}]`,
+                'company-1',
+                5,
+                'facility-1',
+            );
+        });
+
+        it('rejects malformed deterministic release vectors before raw SQL', async () => {
+            await expect(searchVectors('release query', 'company-1', {
+                facilityId: 'facility-1',
+                queryEmbedding: [1, 0],
+            })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+            expect(mockEmbeddingService.generateEmbedding).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRawUnsafe).not.toHaveBeenCalled();
+        });
+
         it('should filter by facility ID', async () => {
             mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
             mockPrisma.$queryRawUnsafe.mockResolvedValue([]);

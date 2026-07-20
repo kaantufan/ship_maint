@@ -116,6 +116,7 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         content: result.content,
         sources: result.sources,
         confidence: result.confidence,
+        code: result.code,
         conversationId: result.conversationId,
         tokensUsed: result.tokensUsed}});
   } catch (error) {

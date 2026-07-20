@@ -3,15 +3,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   mockRateLimit,
+  mockChat,
   mockStreamChat,
   mockCheckChatHealth,
   mockAssertAiQuotaAvailable,
+  mockAssertFacilityAccess,
   mockLogger,
 } = vi.hoisted(() => ({
   mockRateLimit: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
+  mockChat: vi.fn(),
   mockStreamChat: vi.fn(),
   mockCheckChatHealth: vi.fn(),
   mockAssertAiQuotaAvailable: vi.fn(),
+  mockAssertFacilityAccess: vi.fn(),
   mockLogger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
@@ -21,9 +25,9 @@ vi.mock('../middleware', () => ({
 vi.mock('../middleware/requireRole', () => ({
   requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('../middleware/facilityAccess', () => ({ assertFacilityAccess: vi.fn() }));
+vi.mock('../middleware/facilityAccess', () => ({ assertFacilityAccess: mockAssertFacilityAccess }));
 vi.mock('../services/ai/chatService', () => ({
-  chat: vi.fn(),
+  chat: mockChat,
   streamChat: mockStreamChat,
   checkChatHealth: mockCheckChatHealth,
 }));
@@ -87,6 +91,7 @@ function streamResponse() {
   res.writableEnded = false;
   res.headersSent = false;
   res.statusCode = 200;
+  res.body = undefined;
   res.setHeader = vi.fn();
   res.flushHeaders = vi.fn();
   res.write = vi.fn().mockReturnValue(true);
@@ -94,7 +99,10 @@ function streamResponse() {
     res.statusCode = statusCode;
     return res;
   });
-  res.json = vi.fn().mockReturnValue(res);
+  res.json = vi.fn((body: unknown) => {
+    res.body = body;
+    return res;
+  });
   res.end = vi.fn(() => {
     res.writableEnded = true;
   });
@@ -108,8 +116,10 @@ const statusLimiterOptions = (mockRateLimit.mock.calls as unknown as Array<[any]
 describe('AI status and streaming route hardening', () => {
   beforeEach(() => {
     mockStreamChat.mockReset();
+    mockChat.mockReset();
     mockCheckChatHealth.mockReset();
     mockAssertAiQuotaAvailable.mockReset();
+    mockAssertFacilityAccess.mockReset();
     mockLogger.error.mockClear();
     mockCheckChatHealth.mockResolvedValue({
       healthy: true,
@@ -118,6 +128,7 @@ describe('AI status and streaming route hardening', () => {
       chatModel: 'gpt-4o-mini',
     });
     mockAssertAiQuotaAvailable.mockResolvedValue(null);
+    mockAssertFacilityAccess.mockResolvedValue(true);
   });
 
   it('uses an authenticated per-user limiter for status polling', () => {
@@ -174,6 +185,72 @@ describe('AI status and streaming route hardening', () => {
     expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('private upstream failure');
   });
 
+  it('propagates machine-readable insufficient evidence in non-streaming responses', async () => {
+    mockChat.mockResolvedValue({
+      content: 'There is not enough relevant facility evidence to answer this question.',
+      sources: [],
+      confidence: 0,
+      code: 'INSUFFICIENT_EVIDENCE',
+      conversationId: 'conversation-1',
+      tokensUsed: { prompt: 0, completion: 0, total: 0 },
+    });
+    const res = jsonResponse();
+
+    await routeHandler('post', '/chat')(
+      request({ message: 'Question?', chatbotType: 'MANUAL', facilityId: 'facility-1' }),
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      success: true,
+      data: {
+        code: 'INSUFFICIENT_EVIDENCE',
+        sources: [],
+        confidence: 0,
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      },
+    });
+  });
+
+  it('rejects facility-less evidence-bound chat before service or quota work', async () => {
+    for (const path of ['/chat', '/chat/stream'] as const) {
+      for (const chatbotType of ['MANUAL', 'MAINTENANCE'] as const) {
+        const res = path === '/chat' ? jsonResponse() : streamResponse();
+        await routeHandler('post', path)(request({ message: 'Question?', chatbotType }), res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({
+          error: {
+            code: 'NO_FACILITY_CONTEXT',
+            message: 'facilityId is required for facility-scoped RAG chat',
+          },
+        });
+      }
+    }
+    expect(mockChat).not.toHaveBeenCalled();
+    expect(mockStreamChat).not.toHaveBeenCalled();
+    expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+  });
+
+  it('rejects unauthorized evidence-bound facilities before service or quota work', async () => {
+    mockAssertFacilityAccess.mockResolvedValue(false);
+    for (const path of ['/chat', '/chat/stream'] as const) {
+      for (const chatbotType of ['MANUAL', 'MAINTENANCE'] as const) {
+        const res = path === '/chat' ? jsonResponse() : streamResponse();
+        await routeHandler('post', path)(request({
+          message: 'Question?', chatbotType, facilityId: 'facility-forbidden',
+        }), res);
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({
+          error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' },
+        });
+      }
+    }
+    expect(mockChat).not.toHaveBeenCalled();
+    expect(mockStreamChat).not.toHaveBeenCalled();
+    expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+  });
+
   it('breaks on done and closes the service iterator', async () => {
     const release = vi.fn().mockResolvedValue(undefined);
     const providerClosed = vi.fn();
@@ -182,7 +259,7 @@ describe('AI status and streaming route hardening', () => {
       const options = args[4];
       try {
         yield { content: 'first', done: false };
-        yield { content: '', done: true, sources: [] };
+        yield { content: '', done: true, sources: [], code: 'INSUFFICIENT_EVIDENCE' };
         yield { content: 'must not be written', done: false };
       } finally {
         providerClosed();
@@ -199,6 +276,7 @@ describe('AI status and streaming route hardening', () => {
     const output = res.write.mock.calls.flat().join('');
     expect(output).toContain('"content":"first"');
     expect(output).toContain('"done":true');
+    expect(output).toContain('"code":"INSUFFICIENT_EVIDENCE"');
     expect(output).not.toContain('must not be written');
     expect(output).toContain('event: end');
     expect(providerClosed).toHaveBeenCalledOnce();
