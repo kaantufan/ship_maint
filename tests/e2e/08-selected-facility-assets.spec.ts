@@ -221,8 +221,8 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         // Hydration intentionally selects the first assigned facility when no
         // persisted selection exists. Select Default in the shell first so
         // the request observation below starts with a known facility context.
-        const defaultFacilityId = await test.step('selected-facility:dashboard-default', async () => {
-            await loggedInAdmin.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+        const defaultFacilityId = await test.step('selected-facility:initial-assets-default', async () => {
+            await loggedInAdmin.goto('/assets', { waitUntil: 'domcontentloaded' });
             const { listbox } = await openTopFacilitySelector(loggedInAdmin, DEFAULT_FACILITY);
             await expect(listbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY })).toHaveCount(1);
             await expect(listbox.locator('[data-facility-id]').filter({ hasText: MARITIME_FACILITY })).toHaveCount(1);

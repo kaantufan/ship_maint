@@ -412,9 +412,11 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
     source.indexOf("test('uses the top selector"),
     source.indexOf("test('keeps A cleared"),
   );
-  for (const phase of ['dashboard-default', 'assets-first-load', 'selector-close', 'normal-reload', 'cache-bypass-reload']) {
+  for (const phase of ['initial-assets-default', 'assets-first-load', 'selector-close', 'normal-reload', 'cache-bypass-reload']) {
     assert.match(reloadFlow, new RegExp(`test\\.step\\('selected-facility:${phase}'`));
   }
+  assert.doesNotMatch(reloadFlow, /goto\('\/dashboard'/);
+  assert.match(reloadFlow, /selected-facility:initial-assets-default[\s\S]*goto\('\/assets', \{ waitUntil: 'domcontentloaded' \}\)/);
   assert.equal((reloadFlow.match(/awaitBounded\(/g) ?? []).length, 3);
   assert.match(reloadFlow, /reload\(\{ waitUntil: 'domcontentloaded' \}\)/);
   const configSource = await readFile(playwrightConfig, 'utf8');
