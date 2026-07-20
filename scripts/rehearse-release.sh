@@ -41,11 +41,7 @@ case "$SUITE" in
   *) echo "--suite must be focused, full, isolation, ai-rag, or all." >&2; exit 2 ;;
 esac
 case "$LOAD_PROFILE" in
-  none) ;;
-  release-100vu)
-    echo "The release-100vu load profile is reserved for Task 2C and is not implemented yet." >&2
-    exit 2
-    ;;
+  none|release-100vu) ;;
   *) echo "--load-profile must be none or release-100vu." >&2; exit 2 ;;
 esac
 

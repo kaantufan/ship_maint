@@ -53,16 +53,22 @@ function consumeReleaseAttestation() {
         const openedStat = fs.fstatSync(descriptor);
         if (openedStat.dev !== controlStat.dev || openedStat.ino !== controlStat.ino) return null;
         const control = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
-        const expectedKeys = [
+        const baseKeys = [
             'backendPort', 'expectedSha', 'repoRoot', 'runSentinel', 'schemaVersion',
             'turnstileAction', 'turnstileHostname', 'turnstileSecret', 'turnstileToken',
         ];
+        const loadKeys = [
+            'backendHost', 'companyId', 'databaseFingerprint', 'loadIdentityCount',
+            'loadProfile', 'runNonce', 'sentinelHash',
+        ];
+        const releaseLoadRequested = process.env.NERYTH_RELEASE_LOAD_PROFILE === 'release-100vu';
+        const expectedKeys = releaseLoadRequested ? [...baseKeys, ...loadKeys] : baseKeys;
         if (Object.keys(control).sort().join(',') !== expectedKeys.sort().join(',')) return null;
 
         const repoRoot = fs.realpathSync(path.resolve(__dirname, '..'));
         const currentHead = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
         if (
-            control.schemaVersion !== 1
+            control.schemaVersion !== (releaseLoadRequested ? 2 : 1)
             || control.repoRoot !== repoRoot
             || control.expectedSha !== process.env.NERYTH_RELEASE_EXPECTED_SHA
             || control.expectedSha !== currentHead
@@ -74,6 +80,15 @@ function consumeReleaseAttestation() {
             || control.turnstileAction !== process.env.TURNSTILE_EXPECTED_ACTION
             || control.turnstileHostname !== '127.0.0.1'
             || control.turnstileAction !== 'user-login'
+            || (releaseLoadRequested && (
+                control.loadProfile !== 'release-100vu'
+                || control.backendHost !== '127.0.0.1'
+                || control.companyId !== process.env.AUDIT_COMPANY_ID
+                || control.runNonce !== process.env.AUDIT_RUN_NONCE
+                || control.databaseFingerprint !== process.env.AUDIT_DB_FINGERPRINT
+                || control.sentinelHash !== process.env.NERYTH_RELEASE_LOAD_SENTINEL_HASH
+                || control.loadIdentityCount !== 100
+            ))
         ) return null;
 
         const finalStat = fs.lstatSync(controlPath);
@@ -99,7 +114,18 @@ if (releaseAttestation) {
         configurable: false,
         enumerable: false,
         writable: false,
-        value: Object.freeze({
+        value: Object.freeze(releaseAttestation.schemaVersion === 2 ? {
+            schemaVersion: 2,
+            backendHost: releaseAttestation.backendHost,
+            backendPort: releaseAttestation.backendPort,
+            expectedSha: releaseAttestation.expectedSha,
+            loadProfile: releaseAttestation.loadProfile,
+            companyId: releaseAttestation.companyId,
+            runNonce: releaseAttestation.runNonce,
+            databaseFingerprint: releaseAttestation.databaseFingerprint,
+            sentinelHash: releaseAttestation.sentinelHash,
+            loadIdentityCount: releaseAttestation.loadIdentityCount,
+        } : {
             schemaVersion: 1,
             backendPort: releaseAttestation.backendPort,
             generalRateLimitMax: 10_000,

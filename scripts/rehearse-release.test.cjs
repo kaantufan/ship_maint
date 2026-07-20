@@ -107,8 +107,13 @@ async function createReleasePreloadControl(overrides = {}) {
   const sentinel = 'c'.repeat(64);
   const turnstileSecret = '1'.repeat(64);
   const turnstileToken = '2'.repeat(64);
+  const loadProfile = overrides.loadProfile === true;
+  const companyId = 'codex-audit-release-preload';
+  const runNonce = '4'.repeat(64);
+  const databaseFingerprint = '5'.repeat(64);
+  const sentinelHash = '6'.repeat(64);
   await writeFile(controlPath, `${JSON.stringify({
-    schemaVersion: 1,
+    schemaVersion: loadProfile ? 2 : 1,
     expectedSha: HEAD_SHA,
     runSentinel: sentinel,
     backendPort: 41234,
@@ -117,6 +122,15 @@ async function createReleasePreloadControl(overrides = {}) {
     turnstileHostname: '127.0.0.1',
     turnstileSecret,
     turnstileToken,
+    ...(loadProfile ? {
+      backendHost: '127.0.0.1',
+      loadProfile: 'release-100vu',
+      companyId,
+      runNonce,
+      databaseFingerprint,
+      sentinelHash,
+      loadIdentityCount: 100,
+    } : {}),
   })}\n`, { mode: overrides.fileMode ?? 0o600 });
   await chmod(controlPath, overrides.fileMode ?? 0o600);
   return {
@@ -134,6 +148,13 @@ async function createReleasePreloadControl(overrides = {}) {
       TURNSTILE_EXPECTED_ACTION: 'user-login',
       NERYTH_RELEASE_TURNSTILE_TOKEN: turnstileToken,
       E2E_GUARDED_TURNSTILE_TOKEN: turnstileToken,
+      ...(loadProfile ? {
+        NERYTH_RELEASE_LOAD_PROFILE: 'release-100vu',
+        AUDIT_COMPANY_ID: companyId,
+        AUDIT_RUN_NONCE: runNonce,
+        AUDIT_DB_FINGERPRINT: databaseFingerprint,
+        NERYTH_RELEASE_LOAD_SENTINEL_HASH: sentinelHash,
+      } : {}),
     },
   };
 }
@@ -207,7 +228,7 @@ test('rejects invalid SHA, suite, arguments, dirty worktree, and merge state bef
   }
 });
 
-test('rejects caller runtime/provider injection and the reserved Task 2C load profile', async (t) => {
+test('rejects caller runtime/provider injection and delegates only the exact Task 2C load profile', async (t) => {
   for (const extraEnv of [
     { DATABASE_URL: 'postgresql://forbidden' },
     { E2E_ADMIN_EMAIL: 'forbidden@example.test' },
@@ -230,8 +251,18 @@ test('rejects caller runtime/provider injection and the reserved Task 2C load pr
     '--suite', 'all',
     '--load-profile', 'release-100vu',
   ]);
-  assert.notEqual(load.status, 0);
-  assert.match(load.stderr, /Task 2C|not implemented/i);
+  assert.equal(load.status, 0, load.stderr);
+  assert.equal(await readFile(loadHarness.invocationLog, 'utf8'), `${SHA}\tall\trelease-100vu\n`);
+
+  const invalidLoadHarness = await createHarness();
+  t.after(() => rm(invalidLoadHarness.root, { recursive: true, force: true }));
+  const invalidLoad = runHarness(invalidLoadHarness, [
+    '--expected-sha', SHA,
+    '--suite', 'all',
+    '--load-profile', 'release-100vu-fast',
+  ]);
+  assert.notEqual(invalidLoad.status, 0);
+  await assert.rejects(readFile(invalidLoadHarness.invocationLog, 'utf8'), { code: 'ENOENT' });
 });
 
 test('loopback preload preserves the disposable development audit gate', () => {
@@ -312,6 +343,32 @@ test('loopback preload requires and consumes one owner-only release attestation'
   }
 });
 
+test('loopback preload publishes schema-v2 load attestation only after exact cross-matches', async (t) => {
+  const accepted = await createReleasePreloadControl({ loadProfile: true });
+  t.after(() => rm(accepted.runDir, { recursive: true, force: true }));
+  const probe = 'process.stdout.write(JSON.stringify(globalThis[Symbol.for("neryth.releaseRehearsalProfile")]))';
+  const result = runPreload(accepted.environment, probe);
+  assert.equal(result.status, 0, result.stderr);
+  const profile = JSON.parse(result.stdout);
+  assert.deepEqual(profile, {
+    schemaVersion: 2,
+    backendHost: '127.0.0.1',
+    backendPort: 41234,
+    expectedSha: HEAD_SHA,
+    loadProfile: 'release-100vu',
+    companyId: accepted.environment.AUDIT_COMPANY_ID,
+    runNonce: accepted.environment.AUDIT_RUN_NONCE,
+    databaseFingerprint: accepted.environment.AUDIT_DB_FINGERPRINT,
+    sentinelHash: accepted.environment.NERYTH_RELEASE_LOAD_SENTINEL_HASH,
+    loadIdentityCount: 100,
+  });
+
+  const rejected = await createReleasePreloadControl({ loadProfile: true });
+  t.after(() => rm(rejected.runDir, { recursive: true, force: true }));
+  rejected.environment.NERYTH_RELEASE_LOAD_SENTINEL_HASH = '7'.repeat(64);
+  assert.notEqual(runPreload(rejected.environment, probe).status, 0);
+});
+
 test('attested preload answers only the exact local Turnstile contract without leaking credentials', async (t) => {
   const value = await createReleasePreloadControl();
   t.after(() => rm(value.runDir, { recursive: true, force: true }));
@@ -352,14 +409,17 @@ test('attested preload answers only the exact local Turnstile contract without l
   });
 });
 
-test('ordinary production rate ceiling changes only inside the consumed release preload process', async () => {
+test('ordinary production and schema-v2 load ceilings stay fixed while the existing schema-v1 browser rehearsal remains bounded', async () => {
   const preloadSource = await readFile(loopbackPreload, 'utf8');
   const backendSource = await readFile(backendIndex, 'utf8');
   assert.match(preloadSource, /Symbol\.for\('neryth\.releaseRehearsalProfile'\)/);
-  assert.match(preloadSource, /generalRateLimitMax:\s*10_000/);
-  assert.match(backendSource, /Symbol\.for\('neryth\.releaseRehearsalProfile'\)/);
-  assert.match(backendSource, /releaseGeneralRateLimitMax[\s\S]*generalRateLimitMax === 10_000[\s\S]*\? 10_000[\s\S]*: 500/);
-  assert.match(backendSource, /config\.nodeEnv === 'production' \? releaseGeneralRateLimitMax : 10_000/);
+  assert.match(preloadSource, /schemaVersion:\s*1,[\s\S]*generalRateLimitMax:\s*10_000/);
+  assert.match(backendSource, /releaseProfile\?\.schemaVersion === 1[\s\S]*releaseProfile\.generalRateLimitMax === 10_000/);
+  assert.match(backendSource, /max:\s*config\.nodeEnv === 'production' \? releaseGeneralRateLimitMax : 10_000/);
+  assert.match(backendSource, /releaseLoadProfile\.shouldBypassGlobalLimiter/);
+  assert.match(backendSource, /path:\s*req\.originalUrl/);
+  assert.doesNotMatch(backendSource, /path:\s*req\.path/);
+  assert.match(backendSource, /isDedicatedAuthRateLimitPath\(req\.originalUrl\)/);
   assert.doesNotMatch(backendSource, /NERYTH_RELEASE_GENERAL_RATE_LIMIT_MAX/);
 });
 
@@ -439,10 +499,53 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /assert_recorded_pids_dead/);
 });
 
+test('release-load lifecycle keeps sentinel and tokens out of argv/logs and under the existing signal cleanup owner', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  const trapIndex = source.indexOf('trap cleanup EXIT');
+  const sentinelWriteIndex = source.indexOf('> "$LOAD_SENTINEL_PATH"');
+  assert.ok(trapIndex >= 0 && sentinelWriteIndex > trapIndex, 'cleanup ownership must precede sentinel creation');
+  assert.match(source, /openssl rand -hex 32 \| tr -d '\\n' > "\$LOAD_SENTINEL_PATH"/);
+  assert.match(source, /chmod 600 "\$LOAD_SENTINEL_PATH" "\$LOAD_IDENTITIES_PATH" "\$LOAD_RESULT_PATH"/);
+  assert.match(source, /rm -f "\$LOAD_SENTINEL_PATH" "\$LOAD_IDENTITIES_PATH" "\$LOAD_RESULT_PATH"/);
+  assert.match(source, /load_secret_files=0/);
+  assert.match(source, /run_release_load_phase[\s\S]*guarded-process-group-supervisor\.cjs[\s\S]*k6 run --quiet --no-color/);
+  assert.match(source, /release_test_checkpoint active-load-test/);
+  assert.match(source, /ACTIVE_LOAD_PROFILE="none"/);
+  assert.match(source, /NERYTH_RELEASE_LOAD_PROFILE="\$ACTIVE_LOAD_PROFILE"/);
+  assert.match(source, /ACTIVE_LOAD_PROFILE=release-100vu[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_release_load_phase/);
+  assert.match(source, /\[\[ "\$runner_exit" == 0 \]\] \|\| return "\$runner_exit"/);
+  assert.match(source, /m\.warmupIterations!==500[\s\S]*m\.mainIterations!==30000[\s\S]*m\.main429s!==0/);
+  assert.match(source, /s\.requestWindow!=="5m"[\s\S]*s\.schedulerDuration!=="5m10ms"[\s\S]*s\.scheduledRps!==100[\s\S]*s\.requestIterations!==30000/);
+  assert.match(source, /scheduler_padding=%s[\s\S]*request_window=5m[\s\S]*scheduler_duration=5m10ms/);
+  assert.doesNotMatch(source, /RELEASE_LOAD_SENTINEL="/);
+  assert.doesNotMatch(source, /(?:echo|printf)[^\n]*RELEASE_LOAD_SENTINEL/);
+  assert.doesNotMatch(source, /(?:echo|printf)[^\n]*(?:accessToken|JWT_SECRET)/);
+});
+
+test('phase-separated standard startup expands an empty optional load environment under Bash nounset', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  assert.match(source, /\$\{load_environment\[@\]\+"\$\{load_environment\[@\]\}"\}/);
+
+  const probe = spawnSync('/bin/bash', ['-uc', 'f(){ local load_environment=(); env -i PATH="$PATH" ${load_environment[@]+"${load_environment[@]}"} /usr/bin/true; }; f'], {
+    encoding: 'utf8',
+  });
+  assert.equal(probe.status, 0, probe.stderr);
+});
+
 test('release frontend artifact ignores every repository-local Vite env file', { timeout: 30_000 }, async (t) => {
   const frontendRoot = path.join(repoRoot, 'frontend');
+  const isolatedRoot = await mkdtemp(path.join(os.tmpdir(), 'neryth-vite-env-probe-'));
+  const isolatedFrontend = path.join(isolatedRoot, 'frontend');
+  const isolatedShared = path.join(isolatedRoot, 'shared');
+  const excludedRoots = [path.join(frontendRoot, 'node_modules'), path.join(frontendRoot, 'dist')];
+  await cp(frontendRoot, isolatedFrontend, {
+    recursive: true,
+    filter: (source) => !excludedRoots.some((excluded) => source === excluded || source.startsWith(`${excluded}${path.sep}`)),
+  });
+  await cp(path.join(repoRoot, 'shared'), isolatedShared, { recursive: true });
+  await symlink(path.join(frontendRoot, 'node_modules'), path.join(isolatedFrontend, 'node_modules'), 'dir');
   const envFiles = ['.env', '.env.local', '.env.production', '.env.production.local']
-    .map((name) => path.join(frontendRoot, name));
+    .map((name) => path.join(isolatedFrontend, name));
   for (const file of envFiles) {
     try {
       await lstat(file);
@@ -451,18 +554,18 @@ test('release frontend artifact ignores every repository-local Vite env file', {
       if (error?.code !== 'ENOENT') throw error;
     }
   }
-  const envDir = await mkdtemp(path.join(os.tmpdir(), 'neryth-empty-vite-env-'));
+  const envDir = path.join(isolatedRoot, 'vite-env');
+  await mkdir(envDir);
   await chmod(envDir, 0o700);
   const marker = 'neryth-hostile-vite-env-marker';
   t.after(async () => {
-    await Promise.all(envFiles.map((file) => rm(file, { force: true })));
-    await rm(envDir, { recursive: true, force: true });
+    await rm(isolatedRoot, { recursive: true, force: true });
   });
   for (const [index, file] of envFiles.entries()) {
     await writeFile(file, `VITE_API_URL=https://${marker}-${index}.invalid/api\nVITE_REHEARSAL_SECRET=${marker}-${index}\n`, { mode: 0o600, flag: 'wx' });
   }
   const result = spawnSync('npm', ['run', 'build'], {
-    cwd: frontendRoot,
+    cwd: isolatedFrontend,
     env: {
       PATH: process.env.PATH,
       HOME: os.homedir(),
@@ -474,7 +577,7 @@ test('release frontend artifact ignores every repository-local Vite env file', {
     timeout: 25_000,
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  const scan = spawnSync('rg', ['-F', '-l', marker, 'dist'], { cwd: frontendRoot, encoding: 'utf8' });
+  const scan = spawnSync('rg', ['-F', '-l', marker, 'dist'], { cwd: isolatedFrontend, encoding: 'utf8' });
   assert.equal(scan.status, 1, `Hostile ignored Vite env data reached the artifact: ${scan.stdout}`);
 });
 

@@ -29,6 +29,8 @@ import { startUsageMeteringFlush } from './services/usageMeteringService';
 import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
 import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
 import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
+import { getTenantPrisma } from './config/tenantPrisma';
+import { releaseLoadProfile } from './config/releaseLoadProfile';
 
 // Validate configuration
 validateConfig();
@@ -169,6 +171,9 @@ const releaseGeneralRateLimitMax = (
     && releaseProfile.generalRateLimitMax === 10_000
 ) ? 10_000 : 500;
 
+const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
+    /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
+
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     // A single SPA route may fan out into several scoped API requests. The old
@@ -182,7 +187,12 @@ const generalLimiter = rateLimit({
     keyGenerator: tenantKeyGenerator,
     // Authentication endpoints have dedicated, substantially tighter limiters
     // below. Do not double-count them against the ordinary SPA request budget.
-    skip: (req) => /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(req.originalUrl),
+    skip: (req) => isDedicatedAuthRateLimitPath(req.originalUrl)
+        || releaseLoadProfile.shouldBypassGlobalLimiter({
+            method: req.method,
+            path: req.originalUrl,
+            headers: req.headers as Record<string, string | string[] | undefined>,
+        }),
     validate: false,
 });
 
@@ -543,6 +553,14 @@ const startServer = async () => {
         // Test database connection
         await prisma.$connect();
         logger.info('Database connected');
+
+        if (releaseLoadProfile.configured) {
+            await releaseLoadProfile.attestDatabase(getTenantPrisma(releaseLoadProfile.companyId!));
+            logger.info('Guarded local release-load profile attested', {
+                profile: 'release-100vu',
+                dataset: releaseLoadProfile.dataset,
+            });
+        }
 
         httpServer.listen(config.port, () => {
             logger.info(`Server running on port ${config.port}`, { env: config.nodeEnv });

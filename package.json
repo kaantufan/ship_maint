@@ -32,6 +32,7 @@
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
     "test:e2e": "playwright test",
     "test:release:rehearsal": "bash scripts/rehearse-release.sh",
+    "test:release:100vu:contract": "node --test stress-test/scripts/07-release-100vu.test.cjs",
     "test:user-audit": "bash scripts/run-user-testing-audit.sh",
     "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --",
     "build:landing": "node scripts/landing/build.mjs",

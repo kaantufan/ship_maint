@@ -12,12 +12,73 @@ import {
 } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import jwt from 'jsonwebtoken';
+import { buildUserAuthorizationVersion } from '../src/utils/userAuthorizationVersion';
 
 const prisma = new PrismaClient();
 const COMPANY_ID = process.env.AUDIT_COMPANY_ID || '';
 const PASSWORD = process.env.AUDIT_USER_PASSWORD || '';
 const RUN_NONCE = process.env.AUDIT_RUN_NONCE || '';
 const EMAIL_SUFFIX = process.env.AUDIT_EMAIL_SUFFIX || '';
+const RELEASE_LOAD_PROFILE = process.env.NERYTH_RELEASE_LOAD_PROFILE || 'none';
+const RELEASE_LOAD_IDENTITY_COUNT = 100;
+const WORK_ORDERS_PER_LOAD_FACILITY = 20;
+const NOTIFICATIONS_PER_LOAD_IDENTITY = 5;
+const RELEASE_LOAD_IDENTITY_FILE = process.env.NERYTH_RELEASE_LOAD_IDENTITIES_FILE || '';
+const RELEASE_LOAD_SENTINEL_HASH = process.env.NERYTH_RELEASE_LOAD_SENTINEL_HASH || '';
+const RELEASE_LOAD_BACKEND_PORT = process.env.NERYTH_RELEASE_LOAD_BACKEND_PORT || '';
+const RELEASE_LOAD_DIST_DIGEST = process.env.NERYTH_RELEASE_LOAD_DIST_DIGEST || '';
+const RELEASE_LOAD_HOST_OS = process.env.NERYTH_RELEASE_LOAD_HOST_OS || '';
+const RELEASE_LOAD_HOST_ARCH = process.env.NERYTH_RELEASE_LOAD_HOST_ARCH || '';
+const RELEASE_LOAD_HOST_CPUS = process.env.NERYTH_RELEASE_LOAD_HOST_CPUS || '';
+const RELEASE_LOAD_HOST_MEMORY_BYTES = process.env.NERYTH_RELEASE_LOAD_HOST_MEMORY_BYTES || '';
+
+function assertOwnedOutputFile(filePath: string): fs.Stats {
+    if (!path.isAbsolute(filePath)) throw new Error('Release-load identity file must be repository-external and absolute.');
+    const parent = path.dirname(filePath);
+    const repositoryRoot = fs.realpathSync(path.resolve(__dirname, '../..'));
+    const parentRealPath = fs.realpathSync(parent);
+    const relativeToRepository = path.relative(repositoryRoot, parentRealPath);
+    if (relativeToRepository === '' || (!relativeToRepository.startsWith(`..${path.sep}`) && relativeToRepository !== '..' && !path.isAbsolute(relativeToRepository))) {
+        throw new Error('Release-load identity file must be outside the repository.');
+    }
+    const parentStat = fs.lstatSync(parent);
+    const fileStat = fs.lstatSync(filePath);
+    if (
+        !parentStat.isDirectory()
+        || parentStat.isSymbolicLink()
+        || (parentStat.mode & 0o777) !== 0o700
+        || !fileStat.isFile()
+        || fileStat.isSymbolicLink()
+        || (fileStat.mode & 0o777) !== 0o600
+        || (typeof process.getuid === 'function' && (parentStat.uid !== process.getuid() || fileStat.uid !== process.getuid()))
+    ) throw new Error('Release-load identity file ownership or mode is invalid.');
+    return fileStat;
+}
+
+function writeOwnedIdentityManifest(value: unknown): void {
+    const initialStat = assertOwnedOutputFile(RELEASE_LOAD_IDENTITY_FILE);
+    const descriptor = fs.openSync(
+        RELEASE_LOAD_IDENTITY_FILE,
+        fs.constants.O_WRONLY | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+    );
+    try {
+        const openedStat = fs.fstatSync(descriptor);
+        if (openedStat.dev !== initialStat.dev || openedStat.ino !== initialStat.ino) {
+            throw new Error('Release-load identity file changed before write.');
+        }
+        fs.writeFileSync(descriptor, `${JSON.stringify(value)}\n`, 'utf8');
+        fs.fsyncSync(descriptor);
+        const finalStat = fs.lstatSync(RELEASE_LOAD_IDENTITY_FILE);
+        if (finalStat.dev !== openedStat.dev || finalStat.ino !== openedStat.ino) {
+            throw new Error('Release-load identity file changed during write.');
+        }
+    } finally {
+        fs.closeSync(descriptor);
+    }
+}
 
 async function databaseFingerprint(): Promise<string> {
     const [identity] = await prisma.$queryRaw<Array<{
@@ -62,6 +123,132 @@ async function assertSafeEnvironment(mode: string | undefined) {
     if (mode === 'create' && PASSWORD.length < 16) {
         throw new Error('AUDIT_USER_PASSWORD must contain at least 16 characters.');
     }
+    if (RELEASE_LOAD_PROFILE !== 'none' && RELEASE_LOAD_PROFILE !== 'release-100vu') {
+        throw new Error('Unknown release-load fixture profile.');
+    }
+    if (mode === 'create' && RELEASE_LOAD_PROFILE === 'release-100vu') {
+        if (!releaseMode) throw new Error('Release-load identities require the guarded production rehearsal.');
+        assertOwnedOutputFile(RELEASE_LOAD_IDENTITY_FILE);
+        if (!/^[0-9a-f]{64}$/.test(RELEASE_LOAD_SENTINEL_HASH)) throw new Error('Release-load sentinel hash is invalid.');
+        if (!/^[0-9a-f]{64}$/.test(process.env.JWT_SECRET || '')) throw new Error('Release-load JWT secret is invalid.');
+        if (!/^\d+$/.test(RELEASE_LOAD_BACKEND_PORT)) throw new Error('Release-load backend port is invalid.');
+        if (!/^[0-9a-f]{64}$/.test(RELEASE_LOAD_DIST_DIGEST)) throw new Error('Release-load dist digest is invalid.');
+        if (!/^[a-z0-9._-]+$/.test(RELEASE_LOAD_HOST_OS) || !/^[a-z0-9._-]+$/.test(RELEASE_LOAD_HOST_ARCH)) {
+            throw new Error('Release-load host OS metadata is invalid.');
+        }
+        if (!/^\d+$/.test(RELEASE_LOAD_HOST_CPUS) || !/^\d+$/.test(RELEASE_LOAD_HOST_MEMORY_BYTES)) {
+            throw new Error('Release-load host capacity metadata is invalid.');
+        }
+    }
+}
+
+async function createReleaseLoadFixture(
+    facilities: Array<{ id: string }>,
+    passwordHash: string,
+) {
+    if (RELEASE_LOAD_PROFILE !== 'release-100vu') return null;
+    if (facilities.length !== 11) throw new Error('Release-load fixture requires exactly 11 sector facilities.');
+
+    const loadUsers = await Promise.all(Array.from({ length: RELEASE_LOAD_IDENTITY_COUNT }, async (_, index) => {
+        const suffix = String(index).padStart(3, '0');
+        return prisma.user.create({
+            data: {
+                email: `release.load.${suffix}.${EMAIL_SUFFIX}@neryth.test`,
+                username: `release_load_${suffix}`,
+                passwordHash,
+                name: `Release Load Viewer ${suffix}`,
+                role: UserRole.VIEWER,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+                onboardingCompleted: true,
+                companyId: COMPANY_ID,
+            },
+        });
+    }));
+    const assignments = loadUsers.map((user, index) => ({
+        userId: user.id,
+        facilityId: facilities[index % facilities.length].id,
+        companyId: COMPANY_ID,
+    }));
+    await prisma.facilityAssignment.createMany({ data: assignments });
+
+    await prisma.workOrder.createMany({
+        data: facilities.flatMap((facility, facilityIndex) => Array.from(
+            { length: WORK_ORDERS_PER_LOAD_FACILITY },
+            (_, workOrderIndex) => ({
+                workOrderNumber: `WO-2099-${String((facilityIndex * WORK_ORDERS_PER_LOAD_FACILITY) + workOrderIndex + 1).padStart(4, '0')}`,
+                type: 'PLANNED' as const,
+                priority: 'MEDIUM' as const,
+                status: 'OPEN' as const,
+                title: `Release load work order ${facilityIndex}-${workOrderIndex}`,
+                description: 'Deterministic local regression-envelope fixture',
+                facilityId: facility.id,
+                companyId: COMPANY_ID,
+            }),
+        )),
+    });
+    await prisma.notification.createMany({
+        data: loadUsers.flatMap((user, userIndex) => Array.from(
+            { length: NOTIFICATIONS_PER_LOAD_IDENTITY },
+            (_, notificationIndex) => ({
+                userId: user.id,
+                companyId: COMPANY_ID,
+                type: NotificationType.SYSTEM_ALERT,
+                title: `Release load notification ${userIndex}-${notificationIndex}`,
+                message: 'Deterministic local regression-envelope notification',
+                metadata: { releaseLoadFixture: true, index: notificationIndex },
+            }),
+        )),
+    });
+
+    const jwtSecret = process.env.JWT_SECRET!;
+    const identities = loadUsers.map((user, index) => {
+        const authzVersion = buildUserAuthorizationVersion({ ...user, rank: null });
+        return {
+            index,
+            userId: user.id,
+            facilityId: facilities[index % facilities.length].id,
+            accessToken: jwt.sign({
+                userId: user.id,
+                email: user.email,
+                role: user.role,
+                companyId: user.companyId,
+                type: 'user',
+                authzVersion,
+            }, jwtSecret, { algorithm: 'HS256', expiresIn: '30m' }),
+        };
+    });
+    const dataset = {
+        identities: RELEASE_LOAD_IDENTITY_COUNT,
+        assignments: RELEASE_LOAD_IDENTITY_COUNT,
+        facilities: facilities.length,
+        workOrders: facilities.length * WORK_ORDERS_PER_LOAD_FACILITY,
+        notifications: RELEASE_LOAD_IDENTITY_COUNT * NOTIFICATIONS_PER_LOAD_IDENTITY,
+        refreshTokens: 0,
+    };
+    writeOwnedIdentityManifest({
+        schemaVersion: 1,
+        profile: RELEASE_LOAD_PROFILE,
+        expectedSha: process.env.NERYTH_RELEASE_EXPECTED_SHA,
+        companyId: COMPANY_ID,
+        runNonce: RUN_NONCE,
+        databaseFingerprint: process.env.AUDIT_DB_FINGERPRINT,
+        sentinelHash: RELEASE_LOAD_SENTINEL_HASH,
+        backendBaseUrl: `http://127.0.0.1:${RELEASE_LOAD_BACKEND_PORT}`,
+        dataset,
+        runtime: {
+            distDigest: RELEASE_LOAD_DIST_DIGEST,
+            host: {
+                os: RELEASE_LOAD_HOST_OS,
+                arch: RELEASE_LOAD_HOST_ARCH,
+                cpus: Number(RELEASE_LOAD_HOST_CPUS),
+                memoryBytes: Number(RELEASE_LOAD_HOST_MEMORY_BYTES),
+            },
+        },
+        identities,
+    });
+    return dataset;
 }
 
 async function cleanup() {
@@ -287,9 +474,17 @@ async function create() {
             subdomain: COMPANY_ID,
             status: 'trial',
             plan: 'enterprise',
-            maxUsers: 30,
+            maxUsers: RELEASE_LOAD_PROFILE === 'release-100vu' ? 120 : 30,
             maxFacilities: 20,
-            features: { disposableAuditFixture: true, runNonce: RUN_NONCE },
+            features: {
+                disposableAuditFixture: true,
+                runNonce: RUN_NONCE,
+                ...(RELEASE_LOAD_PROFILE === 'release-100vu' ? {
+                    releaseLoadProfile: RELEASE_LOAD_PROFILE,
+                    loadIdentityCount: RELEASE_LOAD_IDENTITY_COUNT,
+                    sentinelHash: RELEASE_LOAD_SENTINEL_HASH,
+                } : {}),
+            },
         },
     });
 
@@ -342,7 +537,9 @@ async function create() {
         { slug: 'admin', role: UserRole.ADMIN },
         { slug: 'manager', role: UserRole.MANAGER, rankId: managerRank.id },
         { slug: 'technician', role: UserRole.TECHNICIAN, rankId: technicianRank.id },
-        { slug: 'viewer', role: UserRole.VIEWER },
+        ...(RELEASE_LOAD_PROFILE === 'release-100vu'
+            ? []
+            : [{ slug: 'viewer', role: UserRole.VIEWER }]),
         { slug: 'requester', role: UserRole.REQUESTER },
     ];
     const users = await Promise.all(userSpecs.map(({ slug, role, rankId }) => prisma.user.create({
@@ -402,12 +599,14 @@ async function create() {
     }
 
     const cp4 = await createCp4Fixture(users, facilityType.id);
+    const releaseLoad = await createReleaseLoadFixture(facilities, passwordHash);
 
     console.log(JSON.stringify({
         companyId: COMPANY_ID,
         users: users.map((user) => user.email),
         facilityCount: facilities.length + 2,
         cp4,
+        ...(releaseLoad ? { releaseLoad } : {}),
     }));
 }
 

@@ -5,11 +5,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXPECTED_SHA="${NERYTH_RELEASE_EXPECTED_SHA:-}"
 SUITE="${NERYTH_RELEASE_SUITE:-}"
 LOAD_PROFILE="${NERYTH_RELEASE_LOAD_PROFILE:-}"
+ACTIVE_LOAD_PROFILE="none"
 TERM_GRACE_SECONDS=5
 
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Guarded release launcher requires an internal full SHA." >&2; exit 2; }
 case "$SUITE" in focused|full|isolation|ai-rag|all) ;; *) echo "Guarded release launcher received an invalid suite." >&2; exit 2 ;; esac
-[[ "$LOAD_PROFILE" == "none" ]] || { echo "Guarded release launcher refuses an unavailable load profile." >&2; exit 2; }
+case "$LOAD_PROFILE" in none|release-100vu) ;; *) echo "Guarded release launcher received an invalid load profile." >&2; exit 2 ;; esac
 
 INITIAL_SHA="$(git -C "$ROOT_DIR" rev-parse HEAD)"
 INITIAL_STATUS="$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all)"
@@ -30,6 +31,8 @@ RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/neryth-release-rehearsal.XXXXXX")"
 trap early_cleanup EXIT
 trap 'exit 130' INT TERM
 chmod 700 "$RUN_DIR"
+RUN_DIR_REAL="$(cd "$RUN_DIR" && pwd -P)"
+case "$RUN_DIR_REAL" in "$ROOT_DIR"|"$ROOT_DIR"/*) echo "Release run directory must be repository-external." >&2; exit 2 ;; esac
 if [[ "$(stat -f '%Lp' "$RUN_DIR" 2>/dev/null || stat -c '%a' "$RUN_DIR")" != 700 ]]; then
   echo "Release run directory is not mode 0700." >&2
   exit 2
@@ -42,6 +45,9 @@ PRELOAD_CONTROL_PATH="$RUN_DIR/loopback-preload-control.json"
 BACKEND_LOG="$RUN_DIR/backend.log"
 SIDECAR_LOG="$RUN_DIR/sidecar.log"
 VITE_ENV_DIR="$RUN_DIR/vite-env"
+LOAD_SENTINEL_PATH="$RUN_DIR/release-load-sentinel"
+LOAD_IDENTITIES_PATH="$RUN_DIR/release-load-identities.json"
+LOAD_RESULT_PATH="$RUN_DIR/release-load-result.json"
 POSTGRES_ID=""
 POSTGRES_NAME=""
 POSTGRES_VOLUME=""
@@ -83,6 +89,12 @@ TURNSTILE_SECRET_KEY="$(openssl rand -hex 32)"
 TURNSTILE_USER_TOKEN="$(openssl rand -hex 32)"
 TURNSTILE_SITE_KEY="local-$(openssl rand -hex 16)"
 PRELOAD_RUN_SENTINEL="$(openssl rand -hex 32)"
+RELEASE_LOAD_SENTINEL_HASH=""
+RELEASE_LOAD_DIST_DIGEST=""
+RELEASE_LOAD_HOST_OS=""
+RELEASE_LOAD_HOST_ARCH=""
+RELEASE_LOAD_HOST_CPUS=""
+RELEASE_LOAD_HOST_MEMORY_BYTES=""
 
 random_loopback_port() {
   env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const n=require("node:net");const s=n.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
@@ -307,6 +319,16 @@ fixture_command() {
       AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" \
       AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" \
       AUDIT_USER_PASSWORD="$AUDIT_USER_PASSWORD" \
+      JWT_SECRET="$JWT_SECRET" \
+      NERYTH_RELEASE_LOAD_PROFILE="$ACTIVE_LOAD_PROFILE" \
+      NERYTH_RELEASE_LOAD_IDENTITIES_FILE="$LOAD_IDENTITIES_PATH" \
+      NERYTH_RELEASE_LOAD_SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH" \
+      NERYTH_RELEASE_LOAD_BACKEND_PORT="$BACKEND_PORT" \
+      NERYTH_RELEASE_LOAD_DIST_DIGEST="$RELEASE_LOAD_DIST_DIGEST" \
+      NERYTH_RELEASE_LOAD_HOST_OS="$RELEASE_LOAD_HOST_OS" \
+      NERYTH_RELEASE_LOAD_HOST_ARCH="$RELEASE_LOAD_HOST_ARCH" \
+      NERYTH_RELEASE_LOAD_HOST_CPUS="$RELEASE_LOAD_HOST_CPUS" \
+      NERYTH_RELEASE_LOAD_HOST_MEMORY_BYTES="$RELEASE_LOAD_HOST_MEMORY_BYTES" \
       npx ts-node prisma/user-testing-fixture.ts "$mode"
   )
 }
@@ -335,6 +357,9 @@ cleanup() {
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
 
+  rm -f "$LOAD_SENTINEL_PATH" "$LOAD_IDENTITIES_PATH" "$LOAD_RESULT_PATH"
+  [[ ! -e "$LOAD_SENTINEL_PATH" && ! -e "$LOAD_IDENTITIES_PATH" && ! -e "$LOAD_RESULT_PATH" ]] || cleanup_failed=1
+
   cleanup_bootstrap_resources || cleanup_failed=1
   assert_recorded_pids_dead || cleanup_failed=1
   for port in "$BACKEND_PORT" "$SIDECAR_PORT" "$POSTGRES_PORT" "$REDIS_PORT"; do
@@ -349,7 +374,7 @@ cleanup() {
   [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || cleanup_failed=1
 
   if [[ "$cleanup_failed" == 0 ]]; then
-    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 temp_files=0 sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
+    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 load_secret_files=0 temp_files=0 sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
     exit "$original_exit"
   fi
   printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s\n' "$original_exit" "$BOOTSTRAP_PATH" >&2
@@ -357,6 +382,16 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+
+if [[ "$LOAD_PROFILE" == release-100vu ]]; then
+  umask 077
+  openssl rand -hex 32 | tr -d '\n' > "$LOAD_SENTINEL_PATH"
+  grep -Eq '^[0-9a-f]{64}$' "$LOAD_SENTINEL_PATH" || { echo "Release-load sentinel generation failed." >&2; exit 1; }
+  RELEASE_LOAD_SENTINEL_HASH="$(openssl dgst -sha256 "$LOAD_SENTINEL_PATH" | awk '{print $NF}')"
+  : > "$LOAD_IDENTITIES_PATH"
+  : > "$LOAD_RESULT_PATH"
+  chmod 600 "$LOAD_SENTINEL_PATH" "$LOAD_IDENTITIES_PATH" "$LOAD_RESULT_PATH"
+fi
 
 for control in "$BOOTSTRAP_PATH" "$MANIFEST_PATH" "$FIXTURE_MANIFEST_PATH" "$BACKEND_LOG" "$SIDECAR_LOG"; do
   : > "$control"
@@ -374,6 +409,20 @@ echo "Release rehearsal: hermetic backend and frontend build"
   env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
     NERYTH_RELEASE_VITE_ENV_DIR="$VITE_ENV_DIR" VITE_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" npm run build
 )
+if [[ "$LOAD_PROFILE" == release-100vu ]]; then
+  RELEASE_LOAD_DIST_DIGEST="$(env -i PATH="$PATH" HOME="${HOME:-}" ROOT_DIR="$ROOT_DIR" node -e '
+const crypto=require("node:crypto"),fs=require("node:fs"),path=require("node:path");
+const hash=crypto.createHash("sha256");
+function walk(root,relative="") { for (const name of fs.readdirSync(path.join(root,relative)).sort()) { const child=path.join(relative,name); const absolute=path.join(root,child); const stat=fs.lstatSync(absolute); if(stat.isSymbolicLink()) throw new Error("dist symlink refused"); if(stat.isDirectory()) walk(root,child); else if(stat.isFile()) { hash.update(child); hash.update("\0"); hash.update(fs.readFileSync(absolute)); } } }
+for(const directory of ["backend/dist","frontend/dist"]) { hash.update(directory); hash.update("\0"); walk(path.join(process.env.ROOT_DIR,directory)); }
+process.stdout.write(hash.digest("hex"));
+')"
+  [[ "$RELEASE_LOAD_DIST_DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "Release-load dist digest failed." >&2; exit 1; }
+  IFS=$'\t' read -r RELEASE_LOAD_HOST_OS RELEASE_LOAD_HOST_ARCH RELEASE_LOAD_HOST_CPUS RELEASE_LOAD_HOST_MEMORY_BYTES < <(
+    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const os=require("node:os");console.log([`${os.platform()}.${os.release()}`.toLowerCase(),os.arch().toLowerCase(),os.cpus().length,os.totalmem()].join("\t"))'
+  )
+  [[ "$RELEASE_LOAD_HOST_CPUS" =~ ^[0-9]+$ && "$RELEASE_LOAD_HOST_MEMORY_BYTES" =~ ^[0-9]+$ ]] || { echo "Release-load host receipt failed." >&2; exit 1; }
+fi
 release_test_checkpoint after-build
 
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
@@ -411,6 +460,16 @@ create_fixture() {
   for value in "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID"; do
     [[ -n "$value" ]] || { echo "Bounded CP4 fixture manifest is incomplete." >&2; exit 1; }
   done
+  if [[ "$ACTIVE_LOAD_PROFILE" == release-100vu ]]; then
+    env -i PATH="$PATH" HOME="${HOME:-}" FIXTURE_MANIFEST_PATH="$FIXTURE_MANIFEST_PATH" IDENTITY_PATH="$LOAD_IDENTITIES_PATH" node -e '
+const fs=require("node:fs");
+for(const target of [process.env.FIXTURE_MANIFEST_PATH,process.env.IDENTITY_PATH]) { const stat=fs.lstatSync(target); if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o600||(typeof process.getuid==="function"&&stat.uid!==process.getuid())) throw new Error("owned fixture file invalid"); }
+const fixture=JSON.parse(fs.readFileSync(process.env.FIXTURE_MANIFEST_PATH,"utf8"));
+const identities=JSON.parse(fs.readFileSync(process.env.IDENTITY_PATH,"utf8"));
+const expected={identities:100,assignments:100,facilities:11,workOrders:220,notifications:500,refreshTokens:0};
+if(JSON.stringify(fixture.releaseLoad)!==JSON.stringify(expected)||JSON.stringify(identities.dataset)!==JSON.stringify(expected)||!Array.isArray(identities.identities)||identities.identities.length!==100) throw new Error("release-load fixture cardinality invalid");
+'
+  fi
 }
 
 create_fixture
@@ -425,9 +484,12 @@ write_preload_control() {
     EXPECTED_SHA="$EXPECTED_SHA" RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
     BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
     TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
+    LOAD_PROFILE="$ACTIVE_LOAD_PROFILE" COMPANY_ID="$AUDIT_COMPANY_ID" RUN_NONCE="$AUDIT_RUN_NONCE" \
+    DATABASE_FINGERPRINT="$AUDIT_DB_FINGERPRINT" SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH" \
     node -e '
 const fs=require("node:fs");
-const control={schemaVersion:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN};
+const load=process.env.LOAD_PROFILE==="release-100vu";
+const control={schemaVersion:load?2:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN,...(load?{backendHost:"127.0.0.1",loadProfile:"release-100vu",companyId:process.env.COMPANY_ID,runNonce:process.env.RUN_NONCE,databaseFingerprint:process.env.DATABASE_FINGERPRINT,sentinelHash:process.env.SENTINEL_HASH,loadIdentityCount:100}:{})};
 fs.writeFileSync(process.env.CONTROL_PATH,`${JSON.stringify(control)}\n`,{flag:"wx",mode:0o600});
 '
   chmod 600 "$PRELOAD_CONTROL_PATH"
@@ -449,6 +511,18 @@ fs.writeFileSync(process.env.MANIFEST_PATH,JSON.stringify(manifest),{mode:0o600}
 
 start_backend() {
   local process_title="neryth-release-backend-$(openssl rand -hex 12)"
+  local load_environment=()
+  if [[ "$ACTIVE_LOAD_PROFILE" == release-100vu ]]; then
+    load_environment=(
+      NERYTH_RELEASE_LOAD_PROFILE=release-100vu
+      NERYTH_RELEASE_LOAD_SENTINEL_FILE="$LOAD_SENTINEL_PATH"
+      NERYTH_RELEASE_LOAD_SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH"
+      AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID"
+      AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX"
+      AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE"
+      AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT"
+    )
+  fi
   write_preload_control
   (
     cd "$EMPTY_CWD"
@@ -469,6 +543,7 @@ start_backend() {
       SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
       AI_PROVIDER=ollama OLLAMA_BASE_URL="http://127.0.0.1:1" \
       GUARDED_BACKEND_PORT="$BACKEND_PORT" \
+      ${load_environment[@]+"${load_environment[@]}"} \
       node --title="$process_title" -r "$ROOT_DIR/scripts/force-guarded-loopback-listen.cjs" "$ROOT_DIR/backend/dist/index.js"
   ) >>"$BACKEND_LOG" 2>&1 &
   BACKEND_LAUNCH_PID=$!
@@ -657,6 +732,81 @@ run_vitest_phase() {
   [[ "$runner_exit" == 0 ]] || return "$runner_exit"
 }
 
+run_release_load_phase() {
+  local runner_exit=0
+  local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
+  local summary_hash=""
+  local receipt=""
+  ACTIVE_TEST_OWNER="$RUN_DIR/release-100vu-process-group.json"
+  : > "$ACTIVE_TEST_OWNER"
+  chmod 600 "$ACTIVE_TEST_OWNER"
+  : > "$LOAD_RESULT_PATH"
+  chmod 600 "$LOAD_RESULT_PATH"
+  set +e
+  (
+    cd "$EMPTY_CWD"
+    exec env -i \
+      PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+      NERYTH_RELEASE_LOAD_IDENTITIES_FILE="$LOAD_IDENTITIES_PATH" \
+      NERYTH_RELEASE_LOAD_SENTINEL_FILE="$LOAD_SENTINEL_PATH" \
+      NERYTH_RELEASE_LOAD_RESULT_FILE="$LOAD_RESULT_PATH" \
+      node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
+      k6 run --quiet --no-color "$ROOT_DIR/stress-test/scripts/07-release-100vu.js"
+  ) &
+  ACTIVE_TEST_PID=$!
+  ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"
+  if [[ -z "$ACTIVE_TEST_PID_MARKER" ]]; then
+    if process_is_alive "$ACTIVE_TEST_PID"; then
+      runner_exit=71
+    else
+      wait "$ACTIVE_TEST_PID"
+      runner_exit=$?
+      ACTIVE_TEST_PID=""
+    fi
+  else
+    release_test_checkpoint active-load-test
+    runner_exit=$?
+  fi
+  if [[ -n "$ACTIVE_TEST_PID" ]]; then
+    if [[ "$runner_exit" == 0 ]]; then
+      wait "$ACTIVE_TEST_PID"
+      runner_exit=$?
+    else
+      terminate_recorded_tree "$ACTIVE_TEST_PID" "$ACTIVE_TEST_PID_MARKER" || runner_exit=91
+      reap_recorded_pid "$ACTIVE_TEST_PID" || runner_exit=91
+    fi
+  fi
+  if ! process_is_alive "$ACTIVE_TEST_PID"; then
+    ACTIVE_TEST_PID=""
+    ACTIVE_TEST_PID_MARKER=""
+  fi
+  [[ ! -e "$ACTIVE_TEST_OWNER" ]] || runner_exit=91
+  [[ "$runner_exit" == 91 ]] || ACTIVE_TEST_OWNER=""
+  set -e
+  [[ "$runner_exit" == 0 ]] || return "$runner_exit"
+  [[ -s "$LOAD_RESULT_PATH" ]] || { echo "Release load profile did not produce a sanitized result." >&2; return 70; }
+  chmod 600 "$LOAD_RESULT_PATH"
+  receipt="$(env -i PATH="$PATH" HOME="${HOME:-}" RESULT_PATH="$LOAD_RESULT_PATH" EXPECTED_SHA="$EXPECTED_SHA" DIST_DIGEST="$RELEASE_LOAD_DIST_DIGEST" node -e '
+const fs=require("node:fs");
+const stat=fs.lstatSync(process.env.RESULT_PATH);
+if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o600||(typeof process.getuid==="function"&&stat.uid!==process.getuid())) throw new Error("result ownership invalid");
+const value=JSON.parse(fs.readFileSync(process.env.RESULT_PATH,"utf8"));
+const m=value.metrics||{},mix=m.endpointMix||{},d=value.dataset||{},h=value.host||{},s=value.schedule||{};
+if(value.schemaVersion!==1||value.profile!=="release-100vu"||value.expectedSha!==process.env.EXPECTED_SHA||value.distDigest!==process.env.DIST_DIGEST||value.claim!=="local production-built regression envelope; not capacity or SLA evidence") throw new Error("result attestation invalid");
+if(d.identities!==100||d.assignments!==100||d.facilities!==11||d.workOrders!==220||d.notifications!==500||d.refreshTokens!==0) throw new Error("dataset receipt invalid");
+if(s.requestWindow!=="5m"||s.schedulerDuration!=="5m10ms"||s.scheduledRps!==100||s.requestIterations!==30000) throw new Error("load schedule receipt invalid");
+if(m.warmupIterations!==500||m.warmupFailures!==0||m.mainIterations!==30000||m.mainSchedulerPadding<1||m.mainSchedulerPadding>2||m.mainDropped!==0||!(m.mainP95Ms<500)||!(m.mainFailureRate<0.001)||!(m.mainHttpFailureRate<0.001)||m.main429s!==0||mix.facilities!==12000||mix.dashboard!==9000||mix.workOrders!==6000||mix.notifications!==3000) throw new Error("load thresholds invalid");
+if(!/^[a-z0-9._-]+$/.test(h.os||"")||!/^[a-z0-9._-]+$/.test(h.arch||"")||!Number.isInteger(h.cpus)||h.cpus<1||!Number.isInteger(h.memoryBytes)||h.memoryBytes<1) throw new Error("host receipt invalid");
+process.stdout.write([m.mainP95Ms,m.mainFailureRate,m.mainSchedulerPadding,h.os,h.arch,h.cpus,h.memoryBytes].join("\t"));
+')"
+  summary_hash="$(openssl dgst -sha256 "$LOAD_RESULT_PATH" | awk '{print $NF}')"
+  [[ "$summary_hash" =~ ^[0-9a-f]{64}$ ]] || { echo "Release load summary digest failed." >&2; return 70; }
+  local main_p95 main_failure scheduler_padding host_os host_arch host_cpus host_memory
+  IFS=$'\t' read -r main_p95 main_failure scheduler_padding host_os host_arch host_cpus host_memory <<<"$receipt"
+  printf 'RELEASE_LOAD_PASS claim=local-regression-envelope-not-capacity-or-sla sha=%s dist_digest=%s summary_digest=%s identities=100 facilities=11 work_orders=220 notifications=500 warmup_iterations=500 main_iterations=30000 scheduled_rps=100 duration=5m scheduler_padding=%s request_window=5m scheduler_duration=5m10ms dropped=0 p95_ms=%s failure_rate=%s http_429=0 mix=12000,9000,6000,3000 host_os=%s host_arch=%s host_cpus=%s host_memory_bytes=%s\n' \
+    "$EXPECTED_SHA" "$RELEASE_LOAD_DIST_DIGEST" "$summary_hash" "$scheduler_padding" "$main_p95" "$main_failure" "$host_os" "$host_arch" "$host_cpus" "$host_memory"
+}
+
 reset_fixture() {
   fixture_command cleanup >/dev/null
   env -i PATH="$PATH" HOME="${HOME:-}" docker exec "$REDIS_ID" redis-cli FLUSHDB >/dev/null
@@ -684,6 +834,15 @@ fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"
   run_vitest_phase ai-rag src/__tests__/integration/ai-rag-security.test.ts
+fi
+if [[ "$LOAD_PROFILE" == release-100vu ]]; then
+  ACTIVE_LOAD_PROFILE=release-100vu
+  echo "Release rehearsal phase: release-load-fixture-reset"
+  reset_fixture
+  echo "Release rehearsal phase: release-load-backend-restart"
+  restart_attested_backend
+  echo "Release rehearsal phase: release-100vu local regression envelope"
+  run_release_load_phase
 fi
 
 echo "RELEASE_REHEARSAL_PASS sha=$EXPECTED_SHA suite=$SUITE load_profile=$LOAD_PROFILE"
