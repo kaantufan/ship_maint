@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import {
     generateRegistrationOptions,
     generateAuthenticationOptions,
@@ -58,6 +59,7 @@ async function consumeChallenge(loginId: string): Promise<{ adminUserId: string;
 }
 
 type RegistrationChallenge = { adminUserId: string; sessionId: string; challenge: string };
+type AdminPasskeyWriteClient = Pick<Prisma.TransactionClient, 'adminWebAuthnCredential'>;
 
 async function storeRegistrationChallenge(loginId: string, value: RegistrationChallenge): Promise<void> {
     const redis = getRedisConnection();
@@ -111,12 +113,13 @@ export async function createAdminAuthenticationChallenge(adminUserId: string): P
 export async function verifyAdminAuthentication(
     loginId: string,
     response: AuthenticationResponseJSON,
+    db: AdminPasskeyWriteClient = prisma,
 ): Promise<{ adminUserId: string; credentialId: string; newCounter: number }> {
     const challenge = await consumeChallenge(loginId);
     if (!challenge) throw new Error('ADMIN_WEBAUTHN_CHALLENGE_INVALID');
 
     const credentialId = Buffer.from(response.rawId, 'base64url');
-    const credential = await prisma.adminWebAuthnCredential.findUnique({ where: { credentialId } });
+    const credential = await db.adminWebAuthnCredential.findUnique({ where: { credentialId } });
     if (!credential || credential.adminUserId !== challenge.adminUserId) {
         throw new Error('ADMIN_WEBAUTHN_CREDENTIAL_INVALID');
     }
@@ -140,13 +143,11 @@ export async function verifyAdminAuthentication(
     }
 
     const newCounter = verification.authenticationInfo.newCounter;
-    await prisma.$transaction(async (tx) => {
-        const updated = await tx.adminWebAuthnCredential.updateMany({
-            where: { id: credential.id, counter: credential.counter },
-            data: { counter: newCounter, lastUsedAt: new Date() },
-        });
-        if (updated.count !== 1) throw new Error('ADMIN_WEBAUTHN_COUNTER_CONFLICT');
+    const updated = await db.adminWebAuthnCredential.updateMany({
+        where: { id: credential.id, counter: credential.counter },
+        data: { counter: newCounter, lastUsedAt: new Date() },
     });
+    if (updated.count !== 1) throw new Error('ADMIN_WEBAUTHN_COUNTER_CONFLICT');
 
     return {
         adminUserId: challenge.adminUserId,
@@ -193,6 +194,7 @@ export async function verifyAdminPasskeyRegistration(
     sessionId: string,
     response: RegistrationResponseJSON,
     name: string,
+    db: AdminPasskeyWriteClient = prisma,
 ) {
     const challenge = await consumeRegistrationChallenge(loginId);
     if (!challenge || challenge.sessionId !== sessionId) {
@@ -209,7 +211,7 @@ export async function verifyAdminPasskeyRegistration(
         throw new Error('ADMIN_WEBAUTHN_REGISTRATION_FAILED');
     }
     const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
-    return prisma.adminWebAuthnCredential.create({
+    return db.adminWebAuthnCredential.create({
         data: {
             adminUserId: challenge.adminUserId,
             credentialId: Buffer.from(credential.id, 'base64url'),

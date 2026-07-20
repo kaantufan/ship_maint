@@ -9,7 +9,17 @@ import { promisify } from 'util';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
-import { requireAdminPermission, requireFreshAdminStepUp } from '../middleware';
+import {
+    requireAdminPermission,
+    requireAuditedAdminPermission,
+    requireAuditedAdminStepUp,
+} from '../middleware/adminAuthorization';
+import {
+    AdminAuditPersistenceError,
+    auditAdminMutation as auditCoreAdminMutation,
+    auditAdminMutationFailure as auditCoreAdminFailure,
+    respondAdminAuditUnavailable,
+} from '../services/adminMutationAudit';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -181,7 +191,7 @@ router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Re
 });
 
 // Create new tenant (Company provisioning)
-router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_CREATE'), requireAuditedAdminStepUp('TENANT_CREATE'),
     body('name').isString().isLength({ min: 2 }),
     body('subdomain').optional({ checkFalsy: true }).isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
@@ -199,7 +209,6 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
     async (req: Request, res: Response) => {
-        if (!requireTenantManager(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -240,6 +249,10 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
                     candidate = '';
                 }
                 if (!candidate) {
+                    if (!await auditCoreAdminFailure(req, { action: 'TENANT_CREATE' }, 'SUBDOMAIN_GENERATION_FAILED')) {
+                        respondAdminAuditUnavailable(res);
+                        return;
+                    }
                     res.status(500).json({ success: false, error: 'Failed to auto-generate unique subdomain' });
                     return;
                 }
@@ -249,10 +262,18 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
                 // Explicit subdomain — validate availability and reserved list
                 const existing = await prisma.company.findUnique({ where: { subdomain } });
                 if (existing) {
+                    if (!await auditCoreAdminFailure(req, { action: 'TENANT_CREATE' }, 'SUBDOMAIN_TAKEN')) {
+                        respondAdminAuditUnavailable(res);
+                        return;
+                    }
                     res.status(409).json({ success: false, error: 'Subdomain already taken' });
                     return;
                 }
                 if (RESERVED_SUBDOMAINS.includes(subdomain)) {
+                    if (!await auditCoreAdminFailure(req, { action: 'TENANT_CREATE' }, 'SUBDOMAIN_RESERVED')) {
+                        respondAdminAuditUnavailable(res);
+                        return;
+                    }
                     res.status(400).json({ success: false, error: 'Subdomain is reserved' });
                     return;
                 }
@@ -323,19 +344,23 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
                     });
                 }
 
-                return { company, tenantAdmin };
-            });
-
-            // Audit log
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+                await auditCoreAdminMutation(req, {
                     action: 'TENANT_CREATE',
-                    targetCompanyId: result.company.id,
-                    description: `Created tenant: ${name} (${subdomain})`,
-                    metadata: { plan, adminEmail },
-                    ipAddress: req.ip || 'unknown'
-                }
+                    companyId: company.id,
+                    targetId: company.id,
+                    metadata: {
+                        plan: company.plan,
+                        tenantAdminCreated: Boolean(tenantAdmin),
+                    },
+                    after: {
+                        plan: company.plan,
+                        status: company.status,
+                        isActive: company.isActive,
+                    },
+                    result: { outcome: 'success' },
+                }, tx);
+
+                return { company, tenantAdmin };
             });
 
             res.status(201).json({
@@ -351,20 +376,27 @@ router.post('/tenants', requireAdminPermission('tenant.manage'), requireFreshAdm
             });
         } catch (error) {
             logger.error('Create tenant error', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, { action: 'TENANT_CREATE' }, 'TENANT_CREATE_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to create tenant' });
         }
     }
 );
 
 // Update tenant
-router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TENANT_UPDATE'), requireAuditedAdminStepUp('TENANT_UPDATE'),
     body('name').optional().isString(),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
     body('status').optional().isIn(['active', 'suspended', 'trial']),
     async (req: Request, res: Response) => {
-        if (!requireTenantManager(req, res)) return;
         try {
             const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
             const data: any = {};
@@ -372,90 +404,133 @@ router.patch('/tenants/:id', requireAdminPermission('tenant.manage'), requireFre
                 if (req.body[key] !== undefined) data[key] = req.body[key];
             }
 
-            const tenant = await prisma.company.update({
-                where: { id: req.params.id },
-                data
-            });
-
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            const tenant = await prisma.$transaction(async (tx) => {
+                const updated = await tx.company.update({
+                    where: { id: req.params.id },
+                    data,
+                });
+                await auditCoreAdminMutation(req, {
                     action: 'TENANT_UPDATE',
-                    targetCompanyId: tenant.id,
-                    description: `Updated tenant: ${tenant.name}`,
-                    metadata: data,
-                    ipAddress: req.ip || 'unknown'
-                }
+                    companyId: updated.id,
+                    targetId: updated.id,
+                    metadata: { changedFields: Object.keys(data).sort() },
+                    after: {
+                        plan: updated.plan,
+                        status: updated.status,
+                        isActive: updated.isActive,
+                        maxUsers: updated.maxUsers,
+                        maxFacilities: updated.maxFacilities,
+                    },
+                    result: { outcome: 'success' },
+                }, tx);
+                return updated;
             });
 
             res.json({ success: true, data: tenant });
         } catch (error) {
             logger.error('Update tenant error', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'TENANT_UPDATE',
+                companyId: req.params.id,
+                targetId: req.params.id,
+                metadata: {
+                    changedFields: [
+                        'name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail',
+                        'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features',
+                    ].filter((key) => req.body[key] !== undefined),
+                },
+            }, 'TENANT_UPDATE_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to update tenant' });
         }
     }
 );
 
 // Suspend tenant
-router.post('/tenants/:id/suspend', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+router.post('/tenants/:id/suspend', requireAuditedAdminPermission('tenant.manage', 'TENANT_SUSPEND'), requireAuditedAdminStepUp('TENANT_SUSPEND'),
     body('reason').optional().isString(),
     async (req: Request, res: Response) => {
-        if (!requireTenantManager(req, res)) return;
         try {
-            const tenant = await prisma.company.update({
-                where: { id: req.params.id },
-                data: {
-                    status: 'suspended',
-                    isActive: false,
-                    suspendedAt: new Date(),
-                    suspendedReason: req.body.reason || 'Suspended by platform admin'
-                }
-            });
-
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            const tenant = await prisma.$transaction(async (tx) => {
+                const updated = await tx.company.update({
+                    where: { id: req.params.id },
+                    data: {
+                        status: 'suspended',
+                        isActive: false,
+                        suspendedAt: new Date(),
+                        suspendedReason: req.body.reason || 'Suspended by platform admin',
+                    },
+                });
+                await auditCoreAdminMutation(req, {
                     action: 'TENANT_SUSPEND',
-                    targetCompanyId: tenant.id,
-                    description: `Suspended tenant: ${tenant.name}`,
-                    metadata: { reason: req.body.reason },
-                    ipAddress: req.ip || 'unknown'
-                }
+                    companyId: updated.id,
+                    targetId: updated.id,
+                    metadata: { reasonProvided: Boolean(req.body.reason) },
+                    after: { status: 'suspended', isActive: false },
+                    result: { outcome: 'success' },
+                }, tx);
+                return updated;
             });
 
             res.json({ success: true, data: tenant });
-        } catch {
+        } catch (error) {
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'TENANT_SUSPEND', companyId: req.params.id, targetId: req.params.id,
+                metadata: { reasonProvided: Boolean(req.body.reason) },
+            }, 'TENANT_SUSPEND_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to suspend tenant' });
         }
     }
 );
 
 // Activate tenant
-router.post('/tenants/:id/activate', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
-    if (!requireTenantManager(req, res)) return;
+router.post('/tenants/:id/activate', requireAuditedAdminPermission('tenant.manage', 'TENANT_ACTIVATE'), requireAuditedAdminStepUp('TENANT_ACTIVATE'), async (req: Request, res: Response) => {
     try {
-        const tenant = await prisma.company.update({
-            where: { id: req.params.id },
-            data: {
-                status: 'active',
-                isActive: true,
-                suspendedAt: null,
-                suspendedReason: null
-            }
-        });
-
-        await prisma.adminAuditLog.create({
-            data: {
-                adminUserId: req.adminUser!.id,
+        const tenant = await prisma.$transaction(async (tx) => {
+            const updated = await tx.company.update({
+                where: { id: req.params.id },
+                data: {
+                    status: 'active',
+                    isActive: true,
+                    suspendedAt: null,
+                    suspendedReason: null,
+                },
+            });
+            await auditCoreAdminMutation(req, {
                 action: 'TENANT_ACTIVATE',
-                targetCompanyId: tenant.id,
-                description: `Activated tenant: ${tenant.name}`,
-                ipAddress: req.ip || 'unknown'
-            }
+                companyId: updated.id,
+                targetId: updated.id,
+                after: { status: 'active', isActive: true },
+                result: { outcome: 'success' },
+            }, tx);
+            return updated;
         });
 
         res.json({ success: true, data: tenant });
-    } catch {
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
+        if (!await auditCoreAdminFailure(req, {
+            action: 'TENANT_ACTIVATE', companyId: req.params.id, targetId: req.params.id,
+        }, 'TENANT_ACTIVATE_FAILED')) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
         res.status(500).json({ success: false, error: 'Failed to activate tenant' });
     }
 });
@@ -471,10 +546,16 @@ const impersonateLimiter = rateLimit({
 
 // Enhanced Impersonate — can target any user in a tenant (God shadow mode)
 // Requires PLATFORM_ADMIN role and password re-verification
-router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersonate'), requireFreshAdminStepUp(), impersonateLimiter, async (req: Request, res: Response) => {
+router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.impersonate', 'IMPERSONATE'), requireAuditedAdminStepUp('IMPERSONATE'), impersonateLimiter, async (req: Request, res: Response) => {
     try {
         // Only PLATFORM_ADMIN can impersonate
         if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
+            if (req.adminUser && !await auditCoreAdminFailure(req, {
+                action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
+            }, 'IMPERSONATE_ROLE_REQUIRED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(403).json({ success: false, error: 'Impersonation requires PLATFORM_ADMIN role' });
             return;
         }
@@ -516,6 +597,12 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
         });
 
         if (!company) {
+            if (!await auditCoreAdminFailure(req, {
+                action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
+            }, 'TENANT_NOT_FOUND')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(404).json({ success: false, error: 'Tenant not found' });
             return;
         }
@@ -536,6 +623,12 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
                 }
             });
             if (!targetUser) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'IMPERSONATE', companyId: company.id, userId: targetUserId, targetId: targetUserId,
+                }, 'TARGET_USER_NOT_FOUND')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(404).json({ success: false, error: 'Target user not found or inactive' });
                 return;
             }
@@ -552,6 +645,12 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
                 }
             });
             if (!targetUser) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'IMPERSONATE', companyId: company.id, targetId: company.id,
+                }, 'TENANT_ADMIN_NOT_FOUND')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(404).json({ success: false, error: 'No active admin found for this tenant' });
                 return;
             }
@@ -607,6 +706,12 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
         });
     } catch (error) {
         logger.error('Impersonate error', { error });
+        if (!await auditCoreAdminFailure(req, {
+            action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
+        }, 'IMPERSONATE_FAILED')) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
         res.status(500).json({ success: false, error: 'Impersonation failed' });
     }
 });
@@ -616,14 +721,13 @@ router.post('/tenants/:id/impersonate', requireAdminPermission('tenant.impersona
 // ============================================
 
 // Add custom domain to tenant
-router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(),
+router.post('/tenants/:id/domains', requireAuditedAdminPermission('tenant.manage', 'DOMAIN_ADD'), requireAuditedAdminStepUp('DOMAIN_ADD'),
     body('domain').isString().isFQDN(),
     async (req: Request, res: Response) => {
         if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
             res.status(404).json({ success: false, error: 'Not found' });
             return;
         }
-        if (!requireTenantManager(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -637,6 +741,12 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
             // Check company exists
             const company = await prisma.company.findUnique({ where: { id: companyId } });
             if (!company) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'DOMAIN_ADD', companyId, targetId: companyId,
+                }, 'TENANT_NOT_FOUND')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(404).json({ success: false, error: 'Tenant not found' });
                 return;
             }
@@ -644,6 +754,12 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
             // Check domain not already used
             const existing = await prisma.tenantDomain.findUnique({ where: { domain } });
             if (existing) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'DOMAIN_ADD', companyId, targetId: existing.id,
+                }, 'DOMAIN_ALREADY_REGISTERED')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(409).json({ success: false, error: 'Domain already registered' });
                 return;
             }
@@ -651,25 +767,26 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
             // Generate DNS challenge code
             const dnsChallenge = `verify-${Buffer.from(companyId).toString('base64').substring(0, 16)}`;
 
-            const tenantDomain = await prisma.tenantDomain.create({
-                data: {
-                    domain,
-                    type: 'custom',
-                    isPrimary: false,
-                    verified: false,
-                    dnsChallenge,
-                    companyId
-                }
-            });
-
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            const tenantDomain = await prisma.$transaction(async (tx) => {
+                const created = await tx.tenantDomain.create({
+                    data: {
+                        domain,
+                        type: 'custom',
+                        isPrimary: false,
+                        verified: false,
+                        dnsChallenge,
+                        companyId,
+                    },
+                });
+                await auditCoreAdminMutation(req, {
                     action: 'DOMAIN_ADD',
-                    targetCompanyId: companyId,
-                    description: `Added domain: ${domain}`,
-                    ipAddress: req.ip || 'unknown'
-                }
+                    companyId,
+                    targetId: created.id,
+                    metadata: { domainId: created.id, type: created.type },
+                    after: { verified: created.verified, isPrimary: created.isPrimary },
+                    result: { outcome: 'success' },
+                }, tx);
+                return created;
             });
 
             res.status(201).json({
@@ -686,18 +803,27 @@ router.post('/tenants/:id/domains', requireAdminPermission('tenant.manage'), req
             });
         } catch (error) {
             logger.error('Add domain error', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'DOMAIN_ADD', companyId: req.params.id, targetId: req.params.id,
+            }, 'DOMAIN_ADD_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to add domain' });
         }
     }
 );
 
 // Verify domain DNS
-router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
+router.post('/tenants/:id/domains/:domainId/verify', requireAuditedAdminPermission('tenant.manage', 'DOMAIN_VERIFY'), requireAuditedAdminStepUp('DOMAIN_VERIFY'), async (req: Request, res: Response) => {
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
     }
-    if (!requireTenantManager(req, res)) return;
     try {
         const tenantDomain = await prisma.tenantDomain.findUnique({
             where: { id: req.params.domainId },
@@ -705,11 +831,31 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
         });
 
         if (!tenantDomain || tenantDomain.companyId !== req.params.id) {
+            if (!await auditCoreAdminFailure(req, {
+                action: 'DOMAIN_VERIFY', companyId: req.params.id, targetId: req.params.domainId,
+            }, 'DOMAIN_NOT_FOUND')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(404).json({ success: false, error: 'Domain not found' });
             return;
         }
 
         if (tenantDomain.verified) {
+            try {
+                await auditCoreAdminMutation(req, {
+                    action: 'DOMAIN_VERIFY',
+                    companyId: tenantDomain.companyId,
+                    targetId: tenantDomain.id,
+                    metadata: { domainId: tenantDomain.id, changed: false },
+                    before: { verified: true },
+                    after: { verified: true },
+                    result: { outcome: 'success' },
+                });
+            } catch {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.json({ success: true, message: 'Domain already verified', data: tenantDomain });
             return;
         }
@@ -726,6 +872,13 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
             );
 
             if (!isValid) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'DOMAIN_VERIFY', companyId: tenantDomain.companyId, targetId: tenantDomain.id,
+                    metadata: { domainId: tenantDomain.id },
+                }, 'DNS_VERIFICATION_FAILED')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(400).json({
                     success: false,
                     error: 'DNS verification failed',
@@ -737,6 +890,13 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
                 return;
             }
         } catch {
+            if (!await auditCoreAdminFailure(req, {
+                action: 'DOMAIN_VERIFY', companyId: tenantDomain.companyId, targetId: tenantDomain.id,
+                metadata: { domainId: tenantDomain.id },
+            }, 'DNS_LOOKUP_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(400).json({
                 success: false,
                 error: 'DNS lookup failed. Make sure the CNAME record is properly configured.',
@@ -746,62 +906,104 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAdminPermission('ten
         }
 
         // Mark as verified
-        const updated = await prisma.tenantDomain.update({
-            where: { id: tenantDomain.id },
-            data: {
-                verified: true,
-                verifiedAt: new Date()
-            }
-        });
-
-        await prisma.adminAuditLog.create({
-            data: {
-                adminUserId: req.adminUser!.id,
+        const updated = await prisma.$transaction(async (tx) => {
+            const changed = await tx.tenantDomain.updateMany({
+                where: {
+                    id: tenantDomain.id,
+                    companyId: tenantDomain.companyId,
+                    verified: false,
+                },
+                data: {
+                    verified: true,
+                    verifiedAt: new Date(),
+                },
+            });
+            if (changed.count !== 1) throw new Error('DOMAIN_VERIFY_RACED');
+            const verified = await tx.tenantDomain.findFirst({
+                where: { id: tenantDomain.id, companyId: tenantDomain.companyId },
+            });
+            if (!verified) throw new Error('DOMAIN_NOT_FOUND');
+            await auditCoreAdminMutation(req, {
                 action: 'DOMAIN_VERIFY',
-                targetCompanyId: tenantDomain.companyId,
-                description: `Verified domain: ${tenantDomain.domain}`,
-                ipAddress: req.ip || 'unknown'
-            }
+                companyId: tenantDomain.companyId,
+                targetId: tenantDomain.id,
+                metadata: { domainId: tenantDomain.id, changed: true },
+                before: { verified: false },
+                after: { verified: true },
+                result: { outcome: 'success' },
+            }, tx);
+            return verified;
         });
 
         res.json({ success: true, data: updated });
     } catch (error) {
         logger.error('Verify domain error', { error });
+        if (error instanceof AdminAuditPersistenceError) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
+        if (!await auditCoreAdminFailure(req, {
+            action: 'DOMAIN_VERIFY', companyId: req.params.id, targetId: req.params.domainId,
+            metadata: { domainId: req.params.domainId },
+        }, 'DOMAIN_VERIFY_FAILED')) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
         res.status(500).json({ success: false, error: 'Domain verification failed' });
     }
 });
 
 // Delete domain
-router.delete('/tenants/:id/domains/:domainId', requireAdminPermission('tenant.manage'), requireFreshAdminStepUp(), async (req: Request, res: Response) => {
+router.delete('/tenants/:id/domains/:domainId', requireAuditedAdminPermission('tenant.manage', 'DOMAIN_DELETE'), requireAuditedAdminStepUp('DOMAIN_DELETE'), async (req: Request, res: Response) => {
     if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
         res.status(404).json({ success: false, error: 'Not found' });
         return;
     }
-    if (!requireTenantManager(req, res)) return;
     try {
         const tenantDomain = await prisma.tenantDomain.findUnique({
             where: { id: req.params.domainId }
         });
 
         if (!tenantDomain || tenantDomain.companyId !== req.params.id) {
+            if (!await auditCoreAdminFailure(req, {
+                action: 'DOMAIN_DELETE', companyId: req.params.id, targetId: req.params.domainId,
+                metadata: { domainId: req.params.domainId },
+            }, 'DOMAIN_NOT_FOUND')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(404).json({ success: false, error: 'Domain not found' });
             return;
         }
 
-        await prisma.tenantDomain.delete({ where: { id: tenantDomain.id } });
-
-        await prisma.adminAuditLog.create({
-            data: {
-                adminUserId: req.adminUser!.id,
+        await prisma.$transaction(async (tx) => {
+            const deleted = await tx.tenantDomain.deleteMany({
+                where: { id: tenantDomain.id, companyId: tenantDomain.companyId },
+            });
+            if (deleted.count !== 1) throw new Error('DOMAIN_DELETE_RACED');
+            await auditCoreAdminMutation(req, {
                 action: 'DOMAIN_DELETE',
-                targetCompanyId: tenantDomain.companyId,
-                description: `Deleted domain: ${tenantDomain.domain}`,
-                ipAddress: req.ip || 'unknown'
-            }
+                companyId: tenantDomain.companyId,
+                targetId: tenantDomain.id,
+                metadata: { domainId: tenantDomain.id },
+                before: { verified: tenantDomain.verified, isPrimary: tenantDomain.isPrimary },
+                result: { outcome: 'success' },
+            }, tx);
         });
 
         res.json({ success: true, message: 'Domain deleted' });
-    } catch {
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
+        if (!await auditCoreAdminFailure(req, {
+            action: 'DOMAIN_DELETE', companyId: req.params.id, targetId: req.params.domainId,
+            metadata: { domainId: req.params.domainId },
+        }, 'DOMAIN_DELETE_FAILED')) {
+            respondAdminAuditUnavailable(res);
+            return;
+        }
         res.status(500).json({ success: false, error: 'Failed to delete domain' });
     }
 });
@@ -895,35 +1097,6 @@ export const checkDomainHandler = async (req: Request, res: Response) => {
 // SUPER_ADMIN only — except GET /users (any admin can list)
 // ============================================
 
-/**
- * Helper: enforce SUPER_ADMIN-only access on a route.
- */
-function requireSuperAdmin(req: Request, res: Response): boolean {
-    if (!req.adminUser) {
-        res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Not authenticated' } });
-        return false;
-    }
-    if (req.adminUser.role !== 'SUPER_ADMIN') {
-        res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'SUPER_ADMIN role required' } });
-        return false;
-    }
-    return true;
-}
-
-/** Tenant lifecycle mutations are unavailable to the read-only support tier. */
-function requireTenantManager(req: Request, res: Response): boolean {
-    if (!req.adminUser) {
-        res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Not authenticated' } });
-        return false;
-    }
-    if (req.adminUser.role !== 'SUPER_ADMIN' && req.adminUser.role !== 'PLATFORM_ADMIN') {
-        res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Platform admin role required' } });
-        return false;
-    }
-    return true;
-}
-
-
 // GET /admin/me — return the authenticated admin's current DB record (fresh role + isActive)
 router.get('/me', async (req: Request, res: Response) => {
     try {
@@ -991,13 +1164,12 @@ router.get('/users', requireAdminPermission('adminUser.read'), async (req: Reque
 });
 
 // POST /admin/users — create new god user (SUPER_ADMIN only)
-router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAdminStepUp(),
+router.post('/users', requireAuditedAdminPermission('adminUser.manage', 'ADMIN_USER_CREATE'), requireAuditedAdminStepUp('ADMIN_USER_CREATE'),
     body('email').isEmail().normalizeEmail(),
     body('name').trim().isLength({ min: 2, max: 100 }),
     body('password').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must be 12+ chars with uppercase, lowercase, and a number'),
     body('role').isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -1007,23 +1179,46 @@ router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAd
             const { email, name, password, role } = req.body;
             const existing = await prisma.adminUser.findUnique({ where: { email } });
             if (existing) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'ADMIN_USER_CREATE', userId: existing.id, targetId: existing.id,
+                    metadata: { role },
+                }, 'EMAIL_EXISTS')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(409).json({ success: false, error: { code: 'EMAIL_EXISTS', message: 'An admin user with this email already exists' } });
                 return;
             }
             const passwordHash = await bcrypt.hash(password, 12);
-            const created = await prisma.adminUser.create({
-                data: { email, name, passwordHash, role },
-                select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true }});
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            const created = await prisma.$transaction(async (tx) => {
+                const user = await tx.adminUser.create({
+                    data: { email, name, passwordHash, role },
+                    select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
+                });
+                await auditCoreAdminMutation(req, {
                     action: 'ADMIN_USER_CREATE',
-                    description: `Created admin user ${created.email} with role ${role}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+                    userId: user.id,
+                    targetId: user.id,
+                    metadata: { role: user.role },
+                    after: { role: user.role, isActive: user.isActive },
+                    result: { outcome: 'success' },
+                }, tx);
+                return user;
+            });
             logger.info('Admin user created', { creatorId: req.adminUser!.id, newUserId: created.id, role });
             res.status(201).json({ success: true, data: created });
         } catch (error) {
             logger.error('Failed to create admin user', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'ADMIN_USER_CREATE', metadata: { role: req.body.role },
+            }, 'ADMIN_USER_CREATE_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to create admin user' } });
         }
     }
@@ -1031,14 +1226,13 @@ router.post('/users', requireAdminPermission('adminUser.manage'), requireFreshAd
 
 // PATCH /admin/users/:id — update role / isActive / name (SUPER_ADMIN only)
 router.patch('/users/:id',
-    requireAdminPermission('adminUser.manage'),
-    requireFreshAdminStepUp(),
+    requireAuditedAdminPermission('adminUser.manage', 'ADMIN_USER_UPDATE'),
+    requireAuditedAdminStepUp('ADMIN_USER_UPDATE'),
     param('id').isUUID(),
     body('role').optional().isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
     body('isActive').optional().isBoolean(),
     body('name').optional().trim().isLength({ min: 2, max: 100 }),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -1051,10 +1245,24 @@ router.patch('/users/:id',
             // Self-modification guard: cannot change own role / cannot deactivate self
             if (id === req.adminUser!.id) {
                 if (role !== undefined && role !== req.adminUser!.role) {
+                    if (!await auditCoreAdminFailure(req, {
+                        action: 'ADMIN_USER_UPDATE', userId: id, targetId: id,
+                        metadata: { changedFields: ['role'] },
+                    }, 'CANNOT_MODIFY_SELF')) {
+                        respondAdminAuditUnavailable(res);
+                        return;
+                    }
                     res.status(400).json({ success: false, error: { code: 'CANNOT_MODIFY_SELF', message: 'Cannot change your own role' } });
                     return;
                 }
                 if (isActive === false) {
+                    if (!await auditCoreAdminFailure(req, {
+                        action: 'ADMIN_USER_UPDATE', userId: id, targetId: id,
+                        metadata: { changedFields: ['isActive'] },
+                    }, 'CANNOT_MODIFY_SELF')) {
+                        respondAdminAuditUnavailable(res);
+                        return;
+                    }
                     res.status(400).json({ success: false, error: { code: 'CANNOT_MODIFY_SELF', message: 'Cannot deactivate yourself' } });
                     return;
                 }
@@ -1062,27 +1270,61 @@ router.patch('/users/:id',
 
             const target = await prisma.adminUser.findUnique({ where: { id } });
             if (!target) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'ADMIN_USER_UPDATE', userId: id, targetId: id,
+                    metadata: {
+                        changedFields: ['role', 'isActive', 'name'].filter((key) => req.body[key] !== undefined),
+                    },
+                }, 'NOT_FOUND')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
                 return;
             }
 
-            const updated = await prisma.adminUser.update({
-                where: { id },
-                data: {
-                    ...(role !== undefined && { role }),
-                    ...(isActive !== undefined && { isActive }),
-                    ...(name !== undefined && { name })},
-                select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true }});
-
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            const changedFields = [
+                ...(role !== undefined ? ['role'] : []),
+                ...(isActive !== undefined ? ['isActive'] : []),
+                ...(name !== undefined ? ['name'] : []),
+            ];
+            const updated = await prisma.$transaction(async (tx) => {
+                const user = await tx.adminUser.update({
+                    where: { id },
+                    data: {
+                        ...(role !== undefined && { role }),
+                        ...(isActive !== undefined && { isActive }),
+                        ...(name !== undefined && { name }),
+                    },
+                    select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true },
+                });
+                await auditCoreAdminMutation(req, {
                     action: 'ADMIN_USER_UPDATE',
-                    description: `Updated admin user ${updated.email}: ${JSON.stringify({ role, isActive, name })}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+                    userId: user.id,
+                    targetId: user.id,
+                    metadata: { changedFields },
+                    before: { role: target.role, isActive: target.isActive },
+                    after: { role: user.role, isActive: user.isActive },
+                    result: { outcome: 'success' },
+                }, tx);
+                return user;
+            });
             res.json({ success: true, data: updated });
         } catch (error) {
             logger.error('Failed to update admin user', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'ADMIN_USER_UPDATE', userId: req.params.id, targetId: req.params.id,
+                metadata: {
+                    changedFields: ['role', 'isActive', 'name'].filter((key) => req.body[key] !== undefined),
+                },
+            }, 'ADMIN_USER_UPDATE_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to update admin user' } });
         }
     }
@@ -1090,12 +1332,11 @@ router.patch('/users/:id',
 
 // POST /admin/users/:id/reset-password — generate new password (SUPER_ADMIN only)
 router.post('/users/:id/reset-password',
-    requireAdminPermission('adminUser.manage'),
-    requireFreshAdminStepUp(),
+    requireAuditedAdminPermission('adminUser.manage', 'ADMIN_USER_PASSWORD_RESET'),
+    requireAuditedAdminStepUp('ADMIN_USER_PASSWORD_RESET'),
     param('id').isUUID(),
     body('newPassword').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -1106,20 +1347,39 @@ router.post('/users/:id/reset-password',
             const { newPassword } = req.body;
             const target = await prisma.adminUser.findUnique({ where: { id } });
             if (!target) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'ADMIN_USER_PASSWORD_RESET', userId: id, targetId: id,
+                }, 'NOT_FOUND')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
                 return;
             }
             const passwordHash = await bcrypt.hash(newPassword, 12);
-            await prisma.adminUser.update({ where: { id }, data: { passwordHash } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            await prisma.$transaction(async (tx) => {
+                await tx.adminUser.update({ where: { id }, data: { passwordHash } });
+                await auditCoreAdminMutation(req, {
                     action: 'ADMIN_USER_PASSWORD_RESET',
-                    description: `Reset password for admin user ${target.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+                    userId: id,
+                    targetId: id,
+                    metadata: { credentialRotated: true },
+                    result: { outcome: 'success' },
+                }, tx);
+            });
             res.json({ success: true, message: 'Password reset successfully' });
         } catch (error) {
             logger.error('Failed to reset admin password', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'ADMIN_USER_PASSWORD_RESET', userId: req.params.id, targetId: req.params.id,
+            }, 'ADMIN_USER_PASSWORD_RESET_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to reset password' } });
         }
     }
@@ -1127,36 +1387,63 @@ router.post('/users/:id/reset-password',
 
 // DELETE /admin/users/:id — hard delete (SUPER_ADMIN only, cannot delete self)
 router.delete('/users/:id',
-    requireAdminPermission('adminUser.manage'),
-    requireFreshAdminStepUp(),
+    requireAuditedAdminPermission('adminUser.manage', 'ADMIN_USER_DELETE'),
+    requireAuditedAdminStepUp('ADMIN_USER_DELETE'),
     param('id').isUUID(),
     async (req: Request, res: Response) => {
-        if (!requireSuperAdmin(req, res)) return;
         try {
             const { id } = req.params;
             if (id === req.adminUser!.id) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'ADMIN_USER_DELETE', userId: id, targetId: id,
+                }, 'CANNOT_DELETE_SELF')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(400).json({ success: false, error: { code: 'CANNOT_DELETE_SELF', message: 'Cannot delete yourself' } });
                 return;
             }
             const target = await prisma.adminUser.findUnique({ where: { id } });
             if (!target) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'ADMIN_USER_DELETE', userId: id, targetId: id,
+                }, 'NOT_FOUND')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
                 return;
             }
             // Audit logs reference admin_users with ON DELETE RESTRICT — soft delete via isActive=false instead
-            const updated = await prisma.adminUser.update({
-                where: { id },
-                data: { isActive: false },
-                select: { id: true, email: true, isActive: true }});
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
+            const updated = await prisma.$transaction(async (tx) => {
+                const user = await tx.adminUser.update({
+                    where: { id },
+                    data: { isActive: false },
+                    select: { id: true, email: true, isActive: true },
+                });
+                await auditCoreAdminMutation(req, {
                     action: 'ADMIN_USER_DELETE',
-                    description: `Deactivated admin user ${target.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
+                    userId: id,
+                    targetId: id,
+                    before: { isActive: target.isActive },
+                    after: { isActive: false },
+                    result: { outcome: 'success' },
+                }, tx);
+                return user;
+            });
             res.json({ success: true, data: updated });
         } catch (error) {
             logger.error('Failed to delete admin user', { error });
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            if (!await auditCoreAdminFailure(req, {
+                action: 'ADMIN_USER_DELETE', userId: req.params.id, targetId: req.params.id,
+            }, 'ADMIN_USER_DELETE_FAILED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to delete admin user' } });
         }
     }

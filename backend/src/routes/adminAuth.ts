@@ -6,12 +6,11 @@ import { AdminAuthLevel } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
 import { config } from '../config';
 import { prisma } from '../config/database';
-import { authenticateAdmin, requireAdminStepUp } from '../middleware/auth';
+import { authenticateAdmin } from '../middleware/auth';
+import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
 import { verifyTurnstile } from '../services/turnstileService';
 import {
     createAdminSession,
-    revokeAllAdminSessions,
-    revokeSession,
     rotateRefreshToken,
 } from '../services/adminSessionService';
 import {
@@ -25,6 +24,12 @@ import {
     clearAdminLoginFailures,
     recordAdminLoginFailure,
 } from '../services/adminRateLimitService';
+import {
+    AdminAuditPersistenceError,
+    auditAdminMutation as auditAdminSecurityMutation,
+    auditAdminMutationFailure as auditAdminSecurityFailure,
+    respondAdminAuditUnavailable as auditUnavailable,
+} from '../services/adminMutationAudit';
 import logger from '../config/logger';
 
 const router = Router();
@@ -90,6 +95,30 @@ function requestIp(req: Request): string {
 
 function requestUserAgent(req: Request): string | null {
     return typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 512) : null;
+}
+
+class AdminAuthMutationError extends Error {
+    constructor(
+        readonly statusCode: number,
+        readonly code: string,
+        readonly safeMessage: string,
+    ) {
+        super(code);
+    }
+}
+
+function redactedAuditedStepUp(action: string, safePath: string) {
+    const auditedStepUp = requireAuditedAdminStepUp(action);
+    return async (req: Request, res: Response, next: () => void): Promise<void> => {
+        const auditSafeRequest = Object.create(req) as Request;
+        Object.defineProperties(auditSafeRequest, {
+            originalUrl: { value: safePath },
+            path: { value: safePath },
+            params: { value: {} },
+            query: { value: {} },
+        });
+        await auditedStepUp(auditSafeRequest, res, next);
+    };
 }
 
 router.post('/admin/login',
@@ -283,45 +312,134 @@ router.post('/admin/session/step-up/verify', authenticateAdmin, body('loginId').
         return;
     }
     try {
-        const result = await verifyAdminAuthentication(req.body.loginId, req.body.response);
-        if (result.adminUserId !== req.adminUser.id) {
-            res.status(401).json({ success: false, error: { code: 'ADMIN_STEP_UP_INVALID', message: 'Passkey step-up failed.' } });
-            return;
-        }
         const stepUpAt = new Date();
-        const updated = await prisma.adminSession.updateMany({
-            where: { id: req.adminSessionId, adminUserId: req.adminUser.id, revokedAt: null },
-            data: { stepUpAt },
+        const { admin, session } = await prisma.$transaction(async (tx) => {
+            const result = await verifyAdminAuthentication(req.body.loginId, req.body.response, tx);
+            if (result.adminUserId !== req.adminUser!.id) {
+                throw new AdminAuthMutationError(401, 'ADMIN_STEP_UP_INVALID', 'Passkey step-up failed.');
+            }
+            const updated = await tx.adminSession.updateMany({
+                where: { id: req.adminSessionId, adminUserId: req.adminUser!.id, revokedAt: null },
+                data: { stepUpAt },
+            });
+            if (updated.count !== 1) {
+                throw new AdminAuthMutationError(401, 'ADMIN_SESSION_REQUIRED', 'Admin session is no longer active.');
+            }
+            const currentAdmin = await tx.adminUser.findFirst({ where: { id: req.adminUser!.id, isActive: true } });
+            if (!currentAdmin) {
+                throw new AdminAuthMutationError(401, 'ADMIN_INACTIVE', 'Admin account is inactive.');
+            }
+            const currentSession = await tx.adminSession.findUnique({ where: { id: req.adminSessionId } });
+            if (!currentSession) {
+                throw new AdminAuthMutationError(401, 'ADMIN_SESSION_REQUIRED', 'Admin session is no longer active.');
+            }
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_SESSION_STEP_UP',
+                safePath: '/admin/session/step-up/verify',
+                before: { stepUpFresh: false },
+                after: { stepUpFresh: true, sessionAuthLevel: currentSession.authLevel },
+                result: { outcome: 'success' },
+            }, tx);
+            return { admin: currentAdmin, session: currentSession };
         });
-        if (updated.count !== 1) {
-            res.status(401).json({ success: false, error: { code: 'ADMIN_SESSION_REQUIRED', message: 'Admin session is no longer active.' } });
-            return;
-        }
-        const admin = await prisma.adminUser.findUnique({ where: { id: req.adminUser.id } });
-        if (!admin || !admin.isActive) {
-            res.status(401).json({ success: false, error: { code: 'ADMIN_INACTIVE', message: 'Admin account is inactive.' } });
-            return;
-        }
-        const session = await prisma.adminSession.findUnique({ where: { id: req.adminSessionId } });
-        if (!session) {
-            res.status(401).json({ success: false, error: { code: 'ADMIN_SESSION_REQUIRED', message: 'Admin session is no longer active.' } });
-            return;
-        }
         res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, session), stepUpAt } });
     } catch (error) {
-        logger.warn('Admin step-up verification failed', { reason: error instanceof Error ? error.message : 'unknown' });
-        res.status(401).json({ success: false, error: { code: 'ADMIN_STEP_UP_INVALID', message: 'Passkey step-up failed.' } });
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        const failure = error instanceof AdminAuthMutationError
+            ? error
+            : new AdminAuthMutationError(401, 'ADMIN_STEP_UP_INVALID', 'Passkey step-up failed.');
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_SESSION_STEP_UP',
+            safePath: '/admin/session/step-up/verify',
+        }, failure.code)) {
+            auditUnavailable(res);
+            return;
+        }
+        logger.warn('Admin step-up verification failed', {
+            requestId: req.requestId,
+            adminUserId: req.adminUser.id,
+            code: failure.code,
+        });
+        res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
     }
 });
 
 router.post('/admin/session/logout', authenticateAdmin, async (req: Request, res: Response) => {
-    if (req.adminSessionId) await revokeSession(req.adminSessionId, 'manual_logout');
-    clearSessionCookies(res); res.json({ success: true, data: { loggedOut: true } });
+    if (!req.adminUser || !req.adminSessionId) {
+        clearSessionCookies(res);
+        res.json({ success: true, data: { loggedOut: true } });
+        return;
+    }
+    try {
+        await prisma.$transaction(async (tx) => {
+            const revoked = await tx.adminSession.updateMany({
+                where: { id: req.adminSessionId, adminUserId: req.adminUser!.id, revokedAt: null },
+                data: { revokedAt: new Date(), revokeReason: 'manual_logout' },
+            });
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_SESSION_LOGOUT',
+                safePath: '/admin/session/logout',
+                before: { active: revoked.count === 1 },
+                after: { active: false },
+                result: { outcome: 'success', revokedCount: revoked.count },
+            }, tx);
+        });
+        clearSessionCookies(res);
+        res.json({ success: true, data: { loggedOut: true } });
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_SESSION_LOGOUT',
+            safePath: '/admin/session/logout',
+        }, 'ADMIN_SESSION_LOGOUT_FAILED')) {
+            auditUnavailable(res);
+            return;
+        }
+        res.status(500).json({ success: false, error: { code: 'ADMIN_SESSION_LOGOUT_FAILED', message: 'Admin logout failed.' } });
+    }
 });
 
-router.post('/admin/session/logout-all', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
-    if (req.adminUser?.id) await revokeAllAdminSessions(req.adminUser.id, 'manual_logout_all');
-    clearSessionCookies(res); res.json({ success: true, data: { loggedOut: true } });
+router.post('/admin/session/logout-all', authenticateAdmin, redactedAuditedStepUp('ADMIN_SESSION_LOGOUT_ALL', '/admin/session/logout-all'), async (req: Request, res: Response) => {
+    if (!req.adminUser) {
+        res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
+        return;
+    }
+    try {
+        await prisma.$transaction(async (tx) => {
+            const revoked = await tx.adminSession.updateMany({
+                where: { adminUserId: req.adminUser!.id, revokedAt: null },
+                data: { revokedAt: new Date(), revokeReason: 'manual_logout_all' },
+            });
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_SESSION_LOGOUT_ALL',
+                safePath: '/admin/session/logout-all',
+                before: { activeSessionCount: revoked.count },
+                after: { activeSessionCount: 0 },
+                result: { outcome: 'success', revokedCount: revoked.count },
+            }, tx);
+        });
+        clearSessionCookies(res);
+        res.json({ success: true, data: { loggedOut: true } });
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_SESSION_LOGOUT_ALL',
+            safePath: '/admin/session/logout-all',
+        }, 'ADMIN_SESSION_LOGOUT_ALL_FAILED')) {
+            auditUnavailable(res);
+            return;
+        }
+        res.status(500).json({ success: false, error: { code: 'ADMIN_SESSION_LOGOUT_ALL_FAILED', message: 'Admin sessions could not be revoked.' } });
+    }
 });
 
 router.get('/admin/me', authenticateAdmin, async (req: Request, res: Response) => {
@@ -410,21 +528,56 @@ router.get('/admin/sessions', authenticateAdmin, async (req: Request, res: Respo
     });
 });
 
-router.delete('/admin/sessions/:sessionId', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
+router.delete('/admin/sessions/:sessionId', authenticateAdmin, redactedAuditedStepUp('ADMIN_SESSION_REVOKE', '/admin/sessions/:sessionId'), async (req: Request, res: Response) => {
     if (!req.adminUser || !req.adminSessionId) {
         res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
         return;
     }
-    const session = await prisma.adminSession.findFirst({
-        where: { id: req.params.sessionId, adminUserId: req.adminUser.id, revokedAt: null },
-        select: { id: true },
-    });
-    if (!session) {
-        res.status(404).json({ success: false, error: { code: 'ADMIN_SESSION_NOT_FOUND', message: 'Admin session not found.' } });
-        return;
+    const isCurrentSession = req.params.sessionId === req.adminSessionId;
+    try {
+        await prisma.$transaction(async (tx) => {
+            const session = await tx.adminSession.findFirst({
+                where: { id: req.params.sessionId, adminUserId: req.adminUser!.id, revokedAt: null },
+                select: { id: true },
+            });
+            if (!session) {
+                throw new AdminAuthMutationError(404, 'ADMIN_SESSION_NOT_FOUND', 'Admin session not found.');
+            }
+            const revoked = await tx.adminSession.updateMany({
+                where: { id: session.id, adminUserId: req.adminUser!.id, revokedAt: null },
+                data: { revokedAt: new Date(), revokeReason: 'user_revocation' },
+            });
+            if (revoked.count !== 1) {
+                throw new AdminAuthMutationError(404, 'ADMIN_SESSION_NOT_FOUND', 'Admin session not found.');
+            }
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_SESSION_REVOKE',
+                safePath: '/admin/sessions/:sessionId',
+                metadata: { currentSession: isCurrentSession },
+                before: { active: true },
+                after: { active: false },
+                result: { outcome: 'success' },
+            }, tx);
+        });
+        res.json({ success: true, data: { revoked: true, current: isCurrentSession } });
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        const failure = error instanceof AdminAuthMutationError
+            ? error
+            : new AdminAuthMutationError(500, 'ADMIN_SESSION_REVOKE_FAILED', 'Admin session could not be revoked.');
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_SESSION_REVOKE',
+            safePath: '/admin/sessions/:sessionId',
+            metadata: { currentSession: isCurrentSession },
+        }, failure.code)) {
+            auditUnavailable(res);
+            return;
+        }
+        res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
     }
-    await revokeSession(session.id, 'user_revocation');
-    res.json({ success: true, data: { revoked: true, current: session.id === req.adminSessionId } });
 });
 
 router.post('/admin/passkeys/options', authenticateAdmin, async (req: Request, res: Response) => {
@@ -447,37 +600,136 @@ router.post('/admin/passkeys/verify', authenticateAdmin, async (req: Request, re
         return;
     }
     try {
-        await verifyAdminPasskeyRegistration(req.body.loginId, req.adminSessionId, req.body.response, req.body.name || 'Admin passkey');
-        const session = await prisma.adminSession.update({
-            where: { id: req.adminSessionId },
-            data: { authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN, stepUpAt: new Date() },
+        const { admin, session } = await prisma.$transaction(async (tx) => {
+            await verifyAdminPasskeyRegistration(
+                req.body.loginId,
+                req.adminSessionId!,
+                req.body.response,
+                req.body.name || 'Admin passkey',
+                tx,
+            );
+            const updated = await tx.adminSession.updateMany({
+                where: { id: req.adminSessionId, adminUserId: req.adminUser!.id, revokedAt: null },
+                data: { authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN, stepUpAt: new Date() },
+            });
+            if (updated.count !== 1) {
+                throw new AdminAuthMutationError(401, 'ADMIN_SESSION_REQUIRED', 'Admin session is no longer active.');
+            }
+            const currentSession = await tx.adminSession.findUnique({ where: { id: req.adminSessionId } });
+            if (!currentSession) {
+                throw new AdminAuthMutationError(401, 'ADMIN_SESSION_REQUIRED', 'Admin session is no longer active.');
+            }
+            const currentAdmin = await tx.adminUser.findFirst({ where: { id: req.adminUser!.id, isActive: true } });
+            if (!currentAdmin) {
+                throw new AdminAuthMutationError(401, 'ADMIN_INACTIVE', 'Admin account is inactive.');
+            }
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_PASSKEY_ENROLL',
+                safePath: '/admin/passkeys/verify',
+                after: { passkeyEnrolled: true, sessionAuthLevel: AdminAuthLevel.PASSWORD_WEBAUTHN },
+                result: { outcome: 'success' },
+            }, tx);
+            return { admin: currentAdmin, session: currentSession };
         });
-        const admin = await prisma.adminUser.findUnique({ where: { id: req.adminUser.id } });
-        if (!admin) { res.status(401).json({ success: false, error: { code: 'ADMIN_INACTIVE', message: 'Admin account is inactive.' } }); return; }
         res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, session), recoveryRestricted: false } });
     } catch (error) {
-        logger.warn('Admin passkey enrollment failed', { reason: error instanceof Error ? error.message : 'unknown' });
-        res.status(401).json({ success: false, error: { code: 'ADMIN_PASSKEY_ENROLLMENT_FAILED', message: 'Passkey enrollment failed.' } });
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        const failure = error instanceof AdminAuthMutationError
+            ? error
+            : new AdminAuthMutationError(401, 'ADMIN_PASSKEY_ENROLLMENT_FAILED', 'Passkey enrollment failed.');
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_PASSKEY_ENROLL',
+            safePath: '/admin/passkeys/verify',
+        }, failure.code)) {
+            auditUnavailable(res);
+            return;
+        }
+        logger.warn('Admin passkey enrollment failed', {
+            requestId: req.requestId,
+            adminUserId: req.adminUser.id,
+            code: failure.code,
+        });
+        res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
     }
 });
 
-router.delete('/admin/passkeys/:credentialId', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
+router.delete('/admin/passkeys/:credentialId', authenticateAdmin, redactedAuditedStepUp('ADMIN_PASSKEY_DELETE', '/admin/passkeys/:credentialId'), async (req: Request, res: Response) => {
     if (!req.adminUser) { res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } }); return; }
     const credentialId = Buffer.from(req.params.credentialId, 'base64url');
-    const deleted = await prisma.adminWebAuthnCredential.deleteMany({ where: { credentialId, adminUserId: req.adminUser.id } });
-    if (deleted.count !== 1) { res.status(404).json({ success: false, error: { code: 'ADMIN_PASSKEY_NOT_FOUND', message: 'Passkey not found.' } }); return; }
-    res.json({ success: true, data: { deleted: true } });
+    try {
+        await prisma.$transaction(async (tx) => {
+            const deleted = await tx.adminWebAuthnCredential.deleteMany({
+                where: { credentialId, adminUserId: req.adminUser!.id },
+            });
+            if (deleted.count !== 1) {
+                throw new AdminAuthMutationError(404, 'ADMIN_PASSKEY_NOT_FOUND', 'Passkey not found.');
+            }
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_PASSKEY_DELETE',
+                safePath: '/admin/passkeys/:credentialId',
+                before: { passkeyPresent: true },
+                after: { passkeyDeleted: true },
+                result: { outcome: 'success' },
+            }, tx);
+        });
+        res.json({ success: true, data: { deleted: true } });
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        const failure = error instanceof AdminAuthMutationError
+            ? error
+            : new AdminAuthMutationError(500, 'ADMIN_PASSKEY_DELETE_FAILED', 'Passkey could not be deleted.');
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_PASSKEY_DELETE',
+            safePath: '/admin/passkeys/:credentialId',
+        }, failure.code)) {
+            auditUnavailable(res);
+            return;
+        }
+        res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
+    }
 });
 
-router.post('/admin/recovery-codes/regenerate', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
+router.post('/admin/recovery-codes/regenerate', authenticateAdmin, redactedAuditedStepUp('ADMIN_RECOVERY_CODES_REGENERATE', '/admin/recovery-codes/regenerate'), async (req: Request, res: Response) => {
     const adminId = req.adminUser?.id;
     if (!adminId) { res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } }); return; }
     const codes = Array.from({ length: 10 }, () => crypto.randomBytes(6).toString('hex').toUpperCase());
-    await prisma.$transaction(async (tx) => {
-        await tx.adminRecoveryCode.deleteMany({ where: { adminUserId: adminId, usedAt: null } });
-        await tx.adminRecoveryCode.createMany({ data: await Promise.all(codes.map(async (code) => ({ adminUserId: adminId, codeHash: await bcrypt.hash(code, 12) }))) });
-    });
-    res.json({ success: true, data: { codes } });
+    try {
+        const codeHashes = await Promise.all(codes.map(async (code) => ({
+            adminUserId: adminId,
+            codeHash: await bcrypt.hash(code, 12),
+        })));
+        await prisma.$transaction(async (tx) => {
+            const deleted = await tx.adminRecoveryCode.deleteMany({ where: { adminUserId: adminId, usedAt: null } });
+            await tx.adminRecoveryCode.createMany({ data: codeHashes });
+            await auditAdminSecurityMutation(req, {
+                action: 'ADMIN_RECOVERY_CODES_REGENERATE',
+                safePath: '/admin/recovery-codes/regenerate',
+                before: { activeCodeCount: deleted.count },
+                after: { activeCodeCount: codes.length },
+                result: { outcome: 'success' },
+            }, tx);
+        });
+        res.json({ success: true, data: { codes } });
+    } catch (error) {
+        if (error instanceof AdminAuditPersistenceError) {
+            auditUnavailable(res);
+            return;
+        }
+        if (!await auditAdminSecurityFailure(req, {
+            action: 'ADMIN_RECOVERY_CODES_REGENERATE',
+            safePath: '/admin/recovery-codes/regenerate',
+        }, 'ADMIN_RECOVERY_CODES_REGENERATE_FAILED')) {
+            auditUnavailable(res);
+            return;
+        }
+        res.status(500).json({ success: false, error: { code: 'ADMIN_RECOVERY_CODES_REGENERATE_FAILED', message: 'Recovery codes could not be regenerated.' } });
+    }
 });
 
 export default router;

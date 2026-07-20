@@ -5,7 +5,7 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
+const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBindings } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
             count: vi.fn().mockResolvedValue(0),
@@ -20,15 +20,20 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
             create: vi.fn().mockResolvedValue({})},
         tenantDomain: {
             findUnique: vi.fn().mockResolvedValue(null),
+            findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({}),
             delete: vi.fn().mockResolvedValue({}),
-            update: vi.fn().mockResolvedValue({})},
+            deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+            update: vi.fn().mockResolvedValue({}),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 })},
         adminAuditLog: {
             create: vi.fn().mockResolvedValue({}),
             findMany: vi.fn().mockResolvedValue([]),
             count: vi.fn().mockResolvedValue(0)},
         adminUser: {
-            findUnique: vi.fn().mockResolvedValue(null)},
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: vi.fn().mockResolvedValue({}),
+            update: vi.fn().mockResolvedValue({})},
         godAuditLog: {
             create: vi.fn().mockResolvedValue({})},
         rank: {
@@ -53,7 +58,12 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
         error: vi.fn(),
         debug: vi.fn()};
 
-    return { mockPrisma, mockBcrypt, mockJwt, mockLogger };
+    const mockResolveCname = vi.fn((_domain: string, callback: Function) => {
+        callback(null, ['test-platform.com']);
+    });
+    const guardBindings = { permission: [] as string[], stepUp: [] as string[] };
+
+    return { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBindings };
 });
 
 // ============================================
@@ -79,13 +89,29 @@ vi.mock('bcryptjs', () => ({
 vi.mock('jsonwebtoken', () => ({
     default: mockJwt}));
 
+vi.mock('dns', () => ({
+    default: { resolveCname: mockResolveCname },
+    resolveCname: mockResolveCname,
+}));
+
 vi.mock('../middleware/auth', () => ({
     authenticateAdmin: (req: any, _res: any, next: any) => next()}));
 
 vi.mock('../middleware', () => ({
     authenticateAdmin: (req: any, _res: any, next: any) => next(),
+}));
+
+vi.mock('../middleware/adminAuthorization', () => ({
     requireAdminPermission: () => (_req: any, _res: any, next: any) => next(),
-    requireFreshAdminStepUp: () => (_req: any, _res: any, next: any) => next()}));
+    requireAuditedAdminPermission: (_permission: string, action: string) => {
+        guardBindings.permission.push(action);
+        return (_req: any, _res: any, next: any) => next();
+    },
+    requireAuditedAdminStepUp: (action: string) => {
+        guardBindings.stepUp.push(action);
+        return (_req: any, _res: any, next: any) => next();
+    },
+}));
 
 // ============================================
 // Import the router under test
@@ -175,8 +201,26 @@ describe('Admin Routes', () => {
         mockPrisma.user.count.mockResolvedValue(0);
         mockPrisma.user.findFirst.mockResolvedValue(null);
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+        mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
+        mockPrisma.tenantDomain.updateMany.mockResolvedValue({ count: 1 });
+        mockPrisma.tenantDomain.deleteMany.mockResolvedValue({ count: 1 });
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+        mockPrisma.adminAuditLog.create.mockResolvedValue({});
+        mockPrisma.$transaction.mockImplementation(async (fn: Function) => fn(mockPrisma));
+        mockResolveCname.mockImplementation((_domain: string, callback: Function) => {
+            callback(null, ['test-platform.com']);
+        });
+    });
+
+    it('binds every privileged mutation to matching audited permission and step-up actions', () => {
+        const expected = [
+            'TENANT_CREATE', 'TENANT_UPDATE', 'TENANT_SUSPEND', 'TENANT_ACTIVATE', 'IMPERSONATE',
+            'DOMAIN_ADD', 'DOMAIN_VERIFY', 'DOMAIN_DELETE',
+            'ADMIN_USER_CREATE', 'ADMIN_USER_UPDATE', 'ADMIN_USER_PASSWORD_RESET', 'ADMIN_USER_DELETE',
+        ];
+        expect(guardBindings.permission).toEqual(expected);
+        expect(guardBindings.stepUp).toEqual(expected);
     });
 
     describe('GET /me', () => {
@@ -445,7 +489,8 @@ describe('Admin Routes', () => {
                     rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
-                    user: { create: vi.fn().mockResolvedValue(createdAdmin) }};
+                    user: { create: vi.fn().mockResolvedValue(createdAdmin) },
+                    adminAuditLog: { create: mockPrisma.adminAuditLog.create }};
                 return fn(tx);
             });
 
@@ -491,7 +536,8 @@ describe('Admin Routes', () => {
                     rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
-                    user: { create: vi.fn() }};
+                    user: { create: vi.fn() },
+                    adminAuditLog: { create: mockPrisma.adminAuditLog.create }};
                 return fn(tx);
             });
 
@@ -648,6 +694,33 @@ describe('Admin Routes', () => {
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to update tenant');
         });
+
+        it('rolls back the tenant mutation when the success audit cannot be persisted', async () => {
+            let committed = false;
+            const tx = {
+                company: { update: vi.fn().mockResolvedValue({ id: 't-1', name: 'Updated Corp' }) },
+                adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
+            };
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: Function) => {
+                const result = await callback(tx);
+                committed = true;
+                return result;
+            });
+
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: 't-1' },
+                body: { name: 'Updated Corp' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(tx.company.update).toHaveBeenCalledOnce();
+            expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
+            expect(committed).toBe(false);
+            expect(res.statusCode).toBe(500);
+        });
     });
 
     // ==========================================
@@ -689,7 +762,11 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     data: expect.objectContaining({
                         action: 'TENANT_SUSPEND',
-                        metadata: { reason: 'Non-payment' }})})
+                        metadata: expect.objectContaining({
+                            target: expect.objectContaining({
+                                metadata: { reasonProvided: true },
+                            }),
+                        })})})
             );
         });
 
@@ -1050,6 +1127,173 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to add domain');
+        });
+    });
+
+    describe('domain mutation audit atomicity', () => {
+        beforeEach(() => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+        });
+
+        afterEach(() => {
+            delete process.env.ENABLE_CUSTOM_DOMAINS;
+        });
+
+        it('verifies a domain and persists the bounded audit in the same transaction', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-1', domain: 'maintenance.acme.com', companyId: 't-1', verified: false,
+                company: { id: 't-1', isActive: true },
+            });
+            mockPrisma.tenantDomain.findFirst.mockResolvedValue({
+                id: 'dom-1', companyId: 't-1', verified: true,
+            });
+            const req = buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-1' } });
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'DOMAIN_VERIFY',
+                    targetCompanyId: 't-1',
+                    result: { outcome: 'success' },
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain('maintenance.acme.com');
+        });
+
+        it('deletes a domain and persists the audit in the same transaction', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-1', domain: 'maintenance.acme.com', companyId: 't-1', verified: true, isPrimary: false,
+            });
+            const req = buildAdminReq({ method: 'DELETE', params: { id: 't-1', domainId: 'dom-1' } });
+            const res = createMockRes();
+
+            await getHandler('delete', '/tenants/:id/domains/:domainId')(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.tenantDomain.deleteMany).toHaveBeenCalledWith({
+                where: { id: 'dom-1', companyId: 't-1' },
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ action: 'DOMAIN_DELETE', targetCompanyId: 't-1' }),
+            }));
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain('maintenance.acme.com');
+        });
+
+        it('does not commit a domain deletion when its audit write fails', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-1', companyId: 't-1', verified: true, isPrimary: false,
+            });
+            let committed = false;
+            const tx = {
+                tenantDomain: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+                adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
+            };
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: Function) => {
+                const result = await callback(tx);
+                committed = true;
+                return result;
+            });
+            const res = createMockRes();
+
+            await getHandler('delete', '/tenants/:id/domains/:domainId')(
+                buildAdminReq({ method: 'DELETE', params: { id: 't-1', domainId: 'dom-1' } }),
+                res,
+            );
+
+            expect(tx.tenantDomain.deleteMany).toHaveBeenCalledOnce();
+            expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
+            expect(committed).toBe(false);
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        });
+    });
+
+    describe('admin user mutation audit atomicity', () => {
+        it('creates an admin with a bounded audit and never records identity or credential material', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue(null);
+            mockPrisma.adminUser.create.mockResolvedValue({
+                id: '22222222-2222-4222-8222-222222222222', email: 'new-admin@neryth.com', name: 'New Admin',
+                role: 'PLATFORM_ADMIN', isActive: true, createdAt: new Date(),
+            });
+            const req = buildAdminReq({
+                method: 'POST',
+                body: { email: 'new-admin@neryth.com', name: 'New Admin', password: 'SecretPassword123', role: 'PLATFORM_ADMIN' },
+            });
+            const res = createMockRes();
+
+            await getHandler('post', '/users')(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            const serializedAudit = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls);
+            expect(serializedAudit).toContain('ADMIN_USER_CREATE');
+            expect(serializedAudit).not.toContain('new-admin@neryth.com');
+            expect(serializedAudit).not.toContain('SecretPassword123');
+            expect(serializedAudit).not.toContain('hashed-password');
+        });
+
+        it.each([
+            ['patch', '/users/:id', 'ADMIN_USER_UPDATE', { role: 'PLATFORM_SUPPORT' }],
+            ['post', '/users/:id/reset-password', 'ADMIN_USER_PASSWORD_RESET', { newPassword: 'AnotherSecret123' }],
+            ['delete', '/users/:id', 'ADMIN_USER_DELETE', {}],
+        ])('couples %s %s with %s audit', async (method, path, action, body) => {
+            const targetId = '22222222-2222-4222-8222-222222222222';
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: targetId, email: 'target@neryth.com', role: 'PLATFORM_ADMIN', isActive: true,
+            });
+            mockPrisma.adminUser.update.mockResolvedValue({
+                id: targetId, email: 'target@neryth.com', role: body.role || 'PLATFORM_ADMIN', isActive: method !== 'delete',
+                name: 'Target', lastLoginAt: null, createdAt: new Date(),
+            });
+            const req = buildAdminReq({ method: method.toUpperCase(), params: { id: targetId }, body });
+            const res = createMockRes();
+
+            await getHandler(method, path)(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ action, targetUserId: targetId }),
+            }));
+            const serializedAudit = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls);
+            expect(serializedAudit).not.toContain('target@neryth.com');
+            expect(serializedAudit).not.toContain('AnotherSecret123');
+            expect(serializedAudit).not.toContain('hashed-password');
+        });
+
+        it('does not commit a password reset when its audit write fails', async () => {
+            const targetId = '22222222-2222-4222-8222-222222222222';
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: targetId, email: 'target@neryth.com', role: 'PLATFORM_ADMIN', isActive: true,
+            });
+            let committed = false;
+            const tx = {
+                adminUser: { update: vi.fn().mockResolvedValue({ id: targetId }) },
+                adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
+            };
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: Function) => {
+                const result = await callback(tx);
+                committed = true;
+                return result;
+            });
+            const res = createMockRes();
+
+            await getHandler('post', '/users/:id/reset-password')(
+                buildAdminReq({
+                    method: 'POST', params: { id: targetId }, body: { newPassword: 'AnotherSecret123' },
+                }),
+                res,
+            );
+
+            expect(tx.adminUser.update).toHaveBeenCalledOnce();
+            expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
+            expect(committed).toBe(false);
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
         });
     });
 

@@ -1,14 +1,44 @@
 import { Router } from 'express';
 import { param, validationResult } from 'express-validator';
-import { requireAdminPermission, requireAdminStepUp } from '../middleware/adminAuthorization';
+import { prisma } from '../config/database';
 import {
-    acknowledgeSendGridIncident,
+    requireAdminPermission,
+    requireAuditedAdminPermission,
+    requireAuditedAdminStepUp,
+} from '../middleware/adminAuthorization';
+import {
+    acknowledgeSendGridIncidentInTransaction,
     getSendGridProviderState,
-    recoverSendGridSender,
+    recoverSendGridSenderInTransaction,
+    type SendGridProviderMutationSnapshot,
 } from '../services/sendgridDeliverabilityMonitor';
+import { AdminAuditClient } from '../services/adminAuditService';
+import {
+    AdminAuditPersistenceError,
+    auditAdminMutation,
+    respondAdminAuditUnavailable as respondAuditUnavailable,
+} from '../services/adminMutationAudit';
 import { HttpError } from '../utils/errors';
 
 const router = Router();
+
+async function auditProviderMutation(
+    req: any,
+    action: 'SENDGRID_INCIDENT_ACKNOWLEDGE' | 'SENDGRID_SENDER_RECOVER',
+    outcome: 'success' | 'failure',
+    code: string,
+    db?: AdminAuditClient,
+    snapshot?: SendGridProviderMutationSnapshot,
+): Promise<void> {
+    await auditAdminMutation(req, {
+        action,
+        targetId: req.params.incidentId,
+        metadata: { incidentId: req.params.incidentId },
+        before: snapshot?.before,
+        after: snapshot?.after,
+        result: { outcome, code, ...(snapshot ? { changed: snapshot.changed } : {}) },
+    }, db);
+}
 
 function invalid(req: any, res: any): boolean {
     if (validationResult(req).isEmpty()) return false;
@@ -51,15 +81,29 @@ router.get(
 
 router.post(
     '/sendgrid-invitation/:incidentId/acknowledge',
-    requireAdminPermission('security.manage'),
-    requireAdminStepUp(),
+    requireAuditedAdminPermission('security.manage', 'SENDGRID_INCIDENT_ACKNOWLEDGE'),
+    requireAuditedAdminStepUp('SENDGRID_INCIDENT_ACKNOWLEDGE'),
     param('incidentId').isUUID(),
     async (req, res) => {
         if (invalid(req, res)) return;
         try {
-            await acknowledgeSendGridIncident(req.params.incidentId, req.adminUser!.id);
+            await prisma.$transaction(async (tx) => {
+                const snapshot = await acknowledgeSendGridIncidentInTransaction(req.params.incidentId, req.adminUser!.id, tx);
+                await auditProviderMutation(req, 'SENDGRID_INCIDENT_ACKNOWLEDGE', 'success', 'OK', tx, snapshot);
+            });
             res.status(204).send();
         } catch (error) {
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAuditUnavailable(res);
+                return;
+            }
+            const code = error instanceof HttpError ? error.code : 'PROVIDER_INCIDENT_OPERATION_FAILED';
+            try {
+                await auditProviderMutation(req, 'SENDGRID_INCIDENT_ACKNOWLEDGE', 'failure', code);
+            } catch {
+                respondAuditUnavailable(res);
+                return;
+            }
             respondError(res, error);
         }
     },
@@ -67,15 +111,29 @@ router.post(
 
 router.post(
     '/sendgrid-invitation/:incidentId/recover',
-    requireAdminPermission('security.manage'),
-    requireAdminStepUp(),
+    requireAuditedAdminPermission('security.manage', 'SENDGRID_SENDER_RECOVER'),
+    requireAuditedAdminStepUp('SENDGRID_SENDER_RECOVER'),
     param('incidentId').isUUID(),
     async (req, res) => {
         if (invalid(req, res)) return;
         try {
-            await recoverSendGridSender(req.params.incidentId, req.adminUser!.id);
+            await prisma.$transaction(async (tx) => {
+                const snapshot = await recoverSendGridSenderInTransaction(req.params.incidentId, req.adminUser!.id, tx);
+                await auditProviderMutation(req, 'SENDGRID_SENDER_RECOVER', 'success', 'OK', tx, snapshot);
+            });
             res.status(204).send();
         } catch (error) {
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAuditUnavailable(res);
+                return;
+            }
+            const code = error instanceof HttpError ? error.code : 'PROVIDER_INCIDENT_OPERATION_FAILED';
+            try {
+                await auditProviderMutation(req, 'SENDGRID_SENDER_RECOVER', 'failure', code);
+            } catch {
+                respondAuditUnavailable(res);
+                return;
+            }
             respondError(res, error);
         }
     },

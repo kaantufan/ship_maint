@@ -1,4 +1,4 @@
-import { NotificationDeliveryStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { ConflictError, NotFoundError } from '../utils/errors';
 
@@ -24,7 +24,7 @@ export type SendGridIncidentTrigger =
 export type SendGridImmediateSignalType = 'SPAM_REPORT' | 'MIXED_STREAM';
 
 export interface SendGridHealthEvent {
-    status: NotificationDeliveryStatus | string;
+    status: string;
     occurredAt: Date;
 }
 
@@ -41,6 +41,12 @@ export interface SendGridHealthEvaluation {
         deferredDropped15m: number;
         deferredDroppedRate15m: number;
     };
+}
+
+export interface SendGridProviderMutationSnapshot {
+    changed: boolean;
+    before: { incidentStatus: string; senderDisabled: boolean };
+    after: { incidentStatus: string; senderDisabled: boolean };
 }
 
 type ProviderDb = typeof prisma;
@@ -76,20 +82,20 @@ export function evaluateSendGridHealth(
     const fifteenMinuteStart = new Date(now.getTime() - SENDGRID_MONITOR_WINDOWS_MS.FIFTEEN_MINUTES);
 
     const hardBounces1h = events.filter((event) =>
-        event.status === NotificationDeliveryStatus.BOUNCED
+        event.status === 'BOUNCED'
         && inHalfOpenWindow(event.occurredAt, hourStart, now)).length;
     const dayEvents = events.filter((event) => inHalfOpenWindow(event.occurredAt, dayStart, now));
-    const processed24h = dayEvents.filter((event) => event.status === NotificationDeliveryStatus.SMTP_ACCEPTED).length;
-    const bounces24h = dayEvents.filter((event) => event.status === NotificationDeliveryStatus.BOUNCED).length;
+    const processed24h = dayEvents.filter((event) => event.status === 'SMTP_ACCEPTED').length;
+    const bounces24h = dayEvents.filter((event) => event.status === 'BOUNCED').length;
     const bounceRate24h = bounces24h / Math.max(processed24h, 1);
 
     const fifteenMinuteEvents = events.filter((event) =>
         inHalfOpenWindow(event.occurredAt, fifteenMinuteStart, now));
     const processed15m = fifteenMinuteEvents.filter((event) =>
-        event.status === NotificationDeliveryStatus.SMTP_ACCEPTED).length;
+        event.status === 'SMTP_ACCEPTED').length;
     const deferredDropped15m = fifteenMinuteEvents.filter((event) =>
-        event.status === NotificationDeliveryStatus.DEFERRED
-        || event.status === NotificationDeliveryStatus.DROPPED).length;
+        event.status === 'DEFERRED'
+        || event.status === 'DROPPED').length;
     const deferredDroppedRate15m = deferredDropped15m / Math.max(processed15m, 1);
 
     const triggers: SendGridIncidentTrigger[] = [];
@@ -332,23 +338,44 @@ export async function acknowledgeSendGridIncident(
     db: ProviderDb = prisma,
 ): Promise<void> {
     const now = freezeNow(nowInput);
-    await db.$transaction(async (tx) => {
-        const state = await lockProviderState(tx);
-        if (state.activeIncidentId !== incidentId) {
-            throw new NotFoundError('Provider incident not found', 'PROVIDER_INCIDENT_NOT_FOUND');
-        }
-        const incident = await tx.platformProviderIncident.findUnique({ where: { id: incidentId } });
-        if (!incident || incident.status === 'RECOVERED') {
-            throw new NotFoundError('Provider incident not found', 'PROVIDER_INCIDENT_NOT_FOUND');
-        }
-        if (incident.status === 'ACTIVE') {
-            await tx.platformProviderIncident.update({
-                where: { id: incidentId },
-                data: { status: 'ACKNOWLEDGED', acknowledgedAt: now, acknowledgedBy: adminUserId },
-            });
-        }
-        // Deliberately do not update senderDisabled. ACK is not recovery.
-    });
+    await db.$transaction((tx) => acknowledgeSendGridIncidentInTransaction(
+        incidentId,
+        adminUserId,
+        tx,
+        now,
+    ));
+}
+
+export async function acknowledgeSendGridIncidentInTransaction(
+    incidentId: string,
+    adminUserId: string,
+    tx: ProviderTransaction,
+    nowInput = new Date(),
+): Promise<SendGridProviderMutationSnapshot> {
+    const now = freezeNow(nowInput);
+    const state = await lockProviderState(tx);
+    if (state.activeIncidentId !== incidentId) {
+        throw new NotFoundError('Provider incident not found', 'PROVIDER_INCIDENT_NOT_FOUND');
+    }
+    const incident = await tx.platformProviderIncident.findUnique({ where: { id: incidentId } });
+    if (!incident || incident.status === 'RECOVERED') {
+        throw new NotFoundError('Provider incident not found', 'PROVIDER_INCIDENT_NOT_FOUND');
+    }
+    if (incident.status === 'ACTIVE') {
+        await tx.platformProviderIncident.update({
+            where: { id: incidentId },
+            data: { status: 'ACKNOWLEDGED', acknowledgedAt: now, acknowledgedBy: adminUserId },
+        });
+    }
+    // Deliberately do not update senderDisabled. ACK is not recovery.
+    return {
+        changed: incident.status === 'ACTIVE',
+        before: { incidentStatus: incident.status, senderDisabled: state.senderDisabled },
+        after: {
+            incidentStatus: incident.status === 'ACTIVE' ? 'ACKNOWLEDGED' : incident.status,
+            senderDisabled: state.senderDisabled,
+        },
+    };
 }
 
 export async function recoverSendGridSender(
@@ -358,37 +385,55 @@ export async function recoverSendGridSender(
     db: ProviderDb = prisma,
 ): Promise<void> {
     const operationStartedAt = freezeNow(nowInput);
-    await db.$transaction(async (tx) => {
-        const state = await lockProviderState(tx);
-        if (!state.monitorReady) {
-            throw new ConflictError('Provider monitor is unavailable', 'PROVIDER_MONITOR_UNAVAILABLE');
-        }
-        const evaluation = evaluateSendGridHealth(
-            operationStartedAt,
-            await queryHealthEvents(tx, operationStartedAt),
-        );
-        if (evaluation.triggers.length) {
-            throw new ConflictError('Provider health thresholds are still breached', 'PROVIDER_RECOVERY_UNSAFE');
-        }
-        if (state.activeIncidentId !== incidentId || !state.senderDisabled) {
-            throw new NotFoundError('Provider incident not found', 'PROVIDER_INCIDENT_NOT_FOUND');
-        }
-        const incident = await tx.platformProviderIncident.findUnique({ where: { id: incidentId } });
-        if (!incident || incident.status !== 'ACKNOWLEDGED') {
-            throw new ConflictError('Provider incident must be acknowledged before recovery', 'PROVIDER_INCIDENT_ACK_REQUIRED');
-        }
-        if (!(incident.lastTriggeredAt instanceof Date) || incident.lastTriggeredAt >= operationStartedAt) {
-            throw new ConflictError('Provider incident changed during recovery', 'PROVIDER_RECOVERY_RACED');
-        }
-        await tx.platformProviderIncident.update({
-            where: { id: incidentId },
-            data: { status: 'RECOVERED', recoveredAt: operationStartedAt, recoveredBy: adminUserId },
-        });
-        await tx.platformProviderState.update({
-            where: { id: SENDGRID_PROVIDER_STATE_ID },
-            data: { senderDisabled: false, activeIncidentId: null },
-        });
+    await db.$transaction((tx) => recoverSendGridSenderInTransaction(
+        incidentId,
+        adminUserId,
+        tx,
+        operationStartedAt,
+    ));
+}
+
+export async function recoverSendGridSenderInTransaction(
+    incidentId: string,
+    adminUserId: string,
+    tx: ProviderTransaction,
+    nowInput = new Date(),
+): Promise<SendGridProviderMutationSnapshot> {
+    const operationStartedAt = freezeNow(nowInput);
+    const state = await lockProviderState(tx);
+    if (!state.monitorReady) {
+        throw new ConflictError('Provider monitor is unavailable', 'PROVIDER_MONITOR_UNAVAILABLE');
+    }
+    const evaluation = evaluateSendGridHealth(
+        operationStartedAt,
+        await queryHealthEvents(tx, operationStartedAt),
+    );
+    if (evaluation.triggers.length) {
+        throw new ConflictError('Provider health thresholds are still breached', 'PROVIDER_RECOVERY_UNSAFE');
+    }
+    if (state.activeIncidentId !== incidentId || !state.senderDisabled) {
+        throw new NotFoundError('Provider incident not found', 'PROVIDER_INCIDENT_NOT_FOUND');
+    }
+    const incident = await tx.platformProviderIncident.findUnique({ where: { id: incidentId } });
+    if (!incident || incident.status !== 'ACKNOWLEDGED') {
+        throw new ConflictError('Provider incident must be acknowledged before recovery', 'PROVIDER_INCIDENT_ACK_REQUIRED');
+    }
+    if (!(incident.lastTriggeredAt instanceof Date) || incident.lastTriggeredAt >= operationStartedAt) {
+        throw new ConflictError('Provider incident changed during recovery', 'PROVIDER_RECOVERY_RACED');
+    }
+    await tx.platformProviderIncident.update({
+        where: { id: incidentId },
+        data: { status: 'RECOVERED', recoveredAt: operationStartedAt, recoveredBy: adminUserId },
     });
+    await tx.platformProviderState.update({
+        where: { id: SENDGRID_PROVIDER_STATE_ID },
+        data: { senderDisabled: false, activeIncidentId: null },
+    });
+    return {
+        changed: true,
+        before: { incidentStatus: incident.status, senderDisabled: state.senderDisabled },
+        after: { incidentStatus: 'RECOVERED', senderDisabled: false },
+    };
 }
 
 export async function isSendGridInvitationSenderDisabled(db: ProviderDb = prisma): Promise<boolean> {

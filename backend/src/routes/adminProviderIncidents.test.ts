@@ -5,11 +5,20 @@ const mocks = vi.hoisted(() => ({
     acknowledge: vi.fn(),
     recover: vi.fn(),
     getState: vi.fn(),
+    auditCreate: vi.fn(),
+    transaction: vi.fn(),
+}));
+
+vi.mock('../config/database', () => ({
+    prisma: {
+        adminAuditLog: { create: mocks.auditCreate },
+        $transaction: mocks.transaction,
+    },
 }));
 
 vi.mock('../services/sendgridDeliverabilityMonitor', () => ({
-    acknowledgeSendGridIncident: mocks.acknowledge,
-    recoverSendGridSender: mocks.recover,
+    acknowledgeSendGridIncidentInTransaction: mocks.acknowledge,
+    recoverSendGridSenderInTransaction: mocks.recover,
     getSendGridProviderState: mocks.getState,
 }));
 
@@ -33,8 +42,20 @@ describe('admin provider incident operations', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.getState.mockResolvedValue({ senderDisabled: true, activeIncident: { id: 'incident-1' } });
-        mocks.acknowledge.mockResolvedValue(undefined);
-        mocks.recover.mockResolvedValue(undefined);
+        mocks.acknowledge.mockResolvedValue({
+            changed: true,
+            before: { incidentStatus: 'ACTIVE', senderDisabled: true },
+            after: { incidentStatus: 'ACKNOWLEDGED', senderDisabled: true },
+        });
+        mocks.recover.mockResolvedValue({
+            changed: true,
+            before: { incidentStatus: 'ACKNOWLEDGED', senderDisabled: true },
+            after: { incidentStatus: 'RECOVERED', senderDisabled: false },
+        });
+        mocks.auditCreate.mockResolvedValue({ id: 'audit-1' });
+        mocks.transaction.mockImplementation(async (callback: Function) => callback({
+            adminAuditLog: { create: mocks.auditCreate },
+        }));
     });
 
     it('requires security permission and step-up on both state-changing operations', () => {
@@ -49,28 +70,38 @@ describe('admin provider incident operations', () => {
         }
     });
 
-    it('denies non-security admins and requires a fresh passkey step-up', () => {
+    it('denies non-security admins and requires a fresh passkey step-up', async () => {
         const handlers = stack('post', '/sendgrid-invitation/:incidentId/recover');
         const denied = response();
         const next = vi.fn();
-        handlers[0]({ adminUser: { role: 'PLATFORM_ADMIN' } } as any, denied, next);
+        await handlers[0]({
+            adminUser: { id: 'admin-2', role: 'PLATFORM_ADMIN' },
+            get: vi.fn(),
+        } as any, denied, next);
         expect(next).not.toHaveBeenCalled();
         expect(denied.status).toHaveBeenCalledWith(403);
+        expect(mocks.auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                action: 'SENDGRID_SENDER_RECOVER',
+                result: { outcome: 'denied', code: 'ADMIN_PERMISSION_DENIED' },
+            }),
+        }));
 
-        handlers[0]({ adminUser: { role: 'SUPER_ADMIN' } } as any, response(), next);
+        await handlers[0]({ adminUser: { id: 'admin-1', role: 'SUPER_ADMIN' } } as any, response(), next);
         expect(next).toHaveBeenCalledOnce();
 
         const stale = response();
         const stepUpNext = vi.fn();
-        handlers[1]({
-            adminUser: { role: 'SUPER_ADMIN' }, adminSessionId: 'session-1',
+        await handlers[1]({
+            adminUser: { id: 'admin-1', role: 'SUPER_ADMIN' }, adminSessionId: 'session-1',
             adminAuthLevel: 'PASSWORD_TOTP', adminStepUpAt: null,
+            get: vi.fn(),
         } as any, stale, stepUpNext);
         expect(stepUpNext).not.toHaveBeenCalled();
         expect(stale.status).toHaveBeenCalledWith(403);
 
-        handlers[1]({
-            adminUser: { role: 'SUPER_ADMIN' }, adminSessionId: 'session-1',
+        await handlers[1]({
+            adminUser: { id: 'admin-1', role: 'SUPER_ADMIN' }, adminSessionId: 'session-1',
             adminAuthLevel: 'PASSWORD_WEBAUTHN', adminStepUpAt: new Date(),
         } as any, response(), stepUpNext);
         expect(stepUpNext).toHaveBeenCalledOnce();
@@ -83,14 +114,82 @@ describe('admin provider incident operations', () => {
 
         const ackRes = response();
         await acknowledge(req, ackRes);
-        expect(mocks.acknowledge).toHaveBeenCalledWith(req.params.incidentId, 'admin-1');
+        expect(mocks.acknowledge).toHaveBeenCalledWith(
+            req.params.incidentId,
+            'admin-1',
+            expect.objectContaining({ adminAuditLog: expect.any(Object) }),
+        );
         expect(mocks.recover).not.toHaveBeenCalled();
         expect(ackRes.status).toHaveBeenCalledWith(204);
+        expect(mocks.auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                action: 'SENDGRID_INCIDENT_ACKNOWLEDGE',
+                result: { outcome: 'success', code: 'OK', changed: true },
+                beforeAfter: {
+                    before: { incidentStatus: 'ACTIVE', senderDisabled: true },
+                    after: { incidentStatus: 'ACKNOWLEDGED', senderDisabled: true },
+                },
+            }),
+        }));
 
         const recoverRes = response();
         await recover(req, recoverRes);
-        expect(mocks.recover).toHaveBeenCalledWith(req.params.incidentId, 'admin-1');
+        expect(mocks.recover).toHaveBeenCalledWith(
+            req.params.incidentId,
+            'admin-1',
+            expect.objectContaining({ adminAuditLog: expect.any(Object) }),
+        );
         expect(recoverRes.status).toHaveBeenCalledWith(204);
+    });
+
+    it('does not commit provider acknowledgement when its success audit cannot be persisted', async () => {
+        let committed = false;
+        const tx = { adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) } };
+        mocks.transaction.mockImplementationOnce(async (callback: Function) => {
+            const result = await callback(tx);
+            committed = true;
+            return result;
+        });
+        const acknowledge = stack('post', '/sendgrid-invitation/:incidentId/acknowledge').at(-1)!;
+        const res = response();
+
+        await acknowledge({
+            method: 'POST',
+            originalUrl: '/api/admin/provider-incidents/sendgrid-invitation/11111111-1111-4111-8111-111111111111/acknowledge',
+            params: { incidentId: '11111111-1111-4111-8111-111111111111' },
+            adminUser: { id: 'admin-1', email: 'admin@neryth.com', role: 'SUPER_ADMIN' },
+            get: vi.fn().mockReturnValue(undefined),
+        } as any, res);
+
+        expect(mocks.acknowledge).toHaveBeenCalled();
+        expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
+        expect(committed).toBe(false);
+        expect(res.status).toHaveBeenCalledWith(500);
+    });
+
+    it('does not commit sender recovery when its success audit cannot be persisted', async () => {
+        let committed = false;
+        const tx = { adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) } };
+        mocks.transaction.mockImplementationOnce(async (callback: Function) => {
+            const result = await callback(tx);
+            committed = true;
+            return result;
+        });
+        const recover = stack('post', '/sendgrid-invitation/:incidentId/recover').at(-1)!;
+        const res = response();
+
+        await recover({
+            method: 'POST',
+            originalUrl: '/api/admin/provider-incidents/sendgrid-invitation/11111111-1111-4111-8111-111111111111/recover',
+            params: { incidentId: '11111111-1111-4111-8111-111111111111' },
+            adminUser: { id: 'admin-1', email: 'admin@neryth.com', role: 'SUPER_ADMIN' },
+            get: vi.fn().mockReturnValue(undefined),
+        } as any, res);
+
+        expect(mocks.recover).toHaveBeenCalled();
+        expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
+        expect(committed).toBe(false);
+        expect(res.status).toHaveBeenCalledWith(500);
     });
 
     it('returns provider state to security readers and fails closed when state is unavailable', async () => {
