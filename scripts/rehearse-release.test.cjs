@@ -399,6 +399,20 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   assert.equal((terminologyHelper.match(/expect\(/g) ?? []).length, 11);
   assert.equal((terminologyHelper.match(/Promise\.all\(/g) ?? []).length, 1);
   assert.match(terminologyHelper, /for \(const candidate of ASSET_TERMINOLOGY\)/);
+  const terminologyFlow = source.slice(
+    source.indexOf("test('uses selected-facility terminology"),
+    source.indexOf("test('uses the top selector"),
+  );
+  assert.match(terminologyFlow, /test\.step\(`terminology: \$\{terminology\.facilityName\}`/);
+  const reloadFlow = source.slice(
+    source.indexOf("test('uses the top selector"),
+    source.indexOf("test('keeps A cleared"),
+  );
+  for (const phase of ['dashboard-default', 'assets-first-load', 'selector-close', 'normal-reload', 'cache-bypass-reload']) {
+    assert.match(reloadFlow, new RegExp(`test\\.step\\('selected-facility:${phase}'`));
+  }
+  assert.equal((reloadFlow.match(/awaitBounded\(/g) ?? []).length, 3);
+  assert.match(reloadFlow, /reload\(\{ waitUntil: 'domcontentloaded' \}\)/);
   const configSource = await readFile(playwrightConfig, 'utf8');
   assert.match(configSource, /timeout:\s*30_000/);
   assert.doesNotMatch(configSource, /serviceWorkers:\s*['"]block['"]/);

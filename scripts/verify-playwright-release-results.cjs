@@ -65,6 +65,18 @@ function sanitizeFailureMessage(message) {
     .slice(0, 2_000);
 }
 
+function lastPlaywrightStep(steps) {
+  let last = null;
+  const visit = (entries) => {
+    for (const step of Array.isArray(entries) ? entries : []) {
+      if (typeof step?.title === 'string' && step.title.length > 0) last = step.title;
+      visit(step?.steps);
+    }
+  };
+  visit(steps);
+  return sanitizeFailureMessage(last)?.replace(/\s+/g, ' ') ?? null;
+}
+
 function extractPlaywright(raw, phase, repoRoot) {
   const tests = [];
   const reporterRoot = typeof raw.config?.rootDir === 'string' ? raw.config.rootDir : repoRoot;
@@ -89,6 +101,7 @@ function extractPlaywright(raw, phase, repoRoot) {
           status: finalPlaywrightStatus(test),
           skipReason: typeof skip?.description === 'string' ? skip.description : null,
           failureMessage: sanitizeFailureMessage(finalResult?.error?.stack || finalResult?.error?.message),
+          lastStep: lastPlaywrightStep(finalResult?.steps),
         });
       }
     }
@@ -173,7 +186,8 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
   for (const [id, expectedTest] of expectedMap) {
     const actualTest = actualMap.get(id);
     const normalizedStatus = actualTest.status === 'pending' ? 'skipped' : actualTest.status;
-    assert.ok(!['unknown', 'interrupted', 'timedOut'].includes(normalizedStatus), `Non-terminal release test status for ${id}: ${normalizedStatus}`);
+    const stepDetail = actualTest.lastStep ? ` lastStep=${actualTest.lastStep}` : '';
+    assert.ok(!['unknown', 'interrupted', 'timedOut'].includes(normalizedStatus), `Non-terminal release test status for ${id}: ${normalizedStatus}${stepDetail}`);
     const tags = Array.isArray(expectedTest.criticalTags) ? expectedTest.criticalTags : [];
     if (normalizedStatus === 'skipped' && tags.some((tag) => CRITICAL_TAGS.has(String(tag).toLowerCase()))) {
       throw new Error(`Security-critical release test skipped: ${id}`);
@@ -277,8 +291,13 @@ function selfTest() {
   extra.result.suites[0].suites[0].specs.push({ title: 'extra', file: 'tests/e2e/example.spec.ts', tests: [{ projectName: 'chromium', annotations: [], results: [{ status: 'passed' }] }] });
   mutations.push(extra);
   const timedOut = clone(good);
-  timedOut.result.suites[0].suites[0].specs[0].tests[0].results[0].status = 'timedOut';
-  mutations.push(timedOut);
+  const timedOutResult = timedOut.result.suites[0].suites[0].specs[0].tests[0].results[0];
+  timedOutResult.status = 'timedOut';
+  timedOutResult.steps = [{ title: 'selected-facility:normal-reload', duration: 5_001 }];
+  assert.throws(
+    () => verify({ ...parameters, envelope: timedOut }),
+    /lastStep=selected-facility:normal-reload/,
+  );
   const unknown = clone(good);
   unknown.result.suites[0].suites[0].specs[0].tests[0].results = [];
   mutations.push(unknown);

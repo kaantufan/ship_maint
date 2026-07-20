@@ -201,10 +201,12 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         await loggedInAdmin.goto('/assets');
 
         for (const terminology of ASSET_TERMINOLOGY) {
-            await selectFacilityFromTopSelector(loggedInAdmin, terminology.facilityName);
-            await expect(loggedInAdmin.getByText(`${terminology.facilityName} Core System`, { exact: true })).toBeVisible();
-            await expect(loggedInAdmin.getByText(`${terminology.facilityName} Audit Asset`, { exact: true })).toBeVisible();
-            await expectAssetTerminology(loggedInAdmin, terminology);
+            await test.step(`terminology: ${terminology.facilityName}`, async () => {
+                await selectFacilityFromTopSelector(loggedInAdmin, terminology.facilityName);
+                await expect(loggedInAdmin.getByText(`${terminology.facilityName} Core System`, { exact: true })).toBeVisible();
+                await expect(loggedInAdmin.getByText(`${terminology.facilityName} Audit Asset`, { exact: true })).toBeVisible();
+                await expectAssetTerminology(loggedInAdmin, terminology);
+            });
         }
     });
 
@@ -212,15 +214,18 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
         // Hydration intentionally selects the first assigned facility when no
         // persisted selection exists. Select Default in the shell first so
         // the request observation below starts with a known facility context.
-        await loggedInAdmin.goto('/dashboard');
-        const { listbox } = await openTopFacilitySelector(loggedInAdmin, DEFAULT_FACILITY);
-        await expect(listbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY })).toHaveCount(1);
-        await expect(listbox.locator('[data-facility-id]').filter({ hasText: MARITIME_FACILITY })).toHaveCount(1);
+        const defaultFacilityId = await test.step('selected-facility:dashboard-default', async () => {
+            await loggedInAdmin.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+            const { listbox } = await openTopFacilitySelector(loggedInAdmin, DEFAULT_FACILITY);
+            await expect(listbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY })).toHaveCount(1);
+            await expect(listbox.locator('[data-facility-id]').filter({ hasText: MARITIME_FACILITY })).toHaveCount(1);
 
-        const defaultOption = listbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY });
-        const defaultFacilityId = await defaultOption.getAttribute('data-facility-id');
-        expect(defaultFacilityId).toBeTruthy();
-        await defaultOption.click();
+            const defaultOption = listbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY });
+            const facilityId = await defaultOption.getAttribute('data-facility-id');
+            expect(facilityId).toBeTruthy();
+            await defaultOption.click();
+            return facilityId!;
+        });
 
         const detailRequests: string[] = [];
         const fleetRequests: string[] = [];
@@ -231,40 +236,48 @@ test.describe('Selected-facility Assets acceptance (A -> B)', () => {
             }
         });
 
-        const defaultDetailResponse = loggedInAdmin.waitForResponse((response) => isFacilityDetailRequest(response.request(), defaultFacilityId!));
-        await loggedInAdmin.goto('/assets');
-        expect((await defaultDetailResponse).ok()).toBe(true);
+        await test.step('selected-facility:assets-first-load', async () => {
+            const defaultDetailResponse = loggedInAdmin.waitForResponse((response) => isFacilityDetailRequest(response.request(), defaultFacilityId));
+            await loggedInAdmin.goto('/assets', { waitUntil: 'domcontentloaded' });
+            expect((await awaitBounded(loggedInAdmin, defaultDetailResponse, 'default-detail-first-load')).ok()).toBe(true);
+        });
 
-        const { selector: assetsSelector, listbox: assetsListbox } = await openTopFacilitySelector(loggedInAdmin, DEFAULT_FACILITY);
-        await expect(assetsListbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY })).toHaveCount(1);
-        await expect(assetsListbox.locator('[data-facility-id]').filter({ hasText: MARITIME_FACILITY })).toHaveCount(1);
-        await assetsSelector.click();
-        await expect(assetsListbox).toBeHidden();
+        await test.step('selected-facility:selector-close', async () => {
+            const { selector: assetsSelector, listbox: assetsListbox } = await openTopFacilitySelector(loggedInAdmin, DEFAULT_FACILITY);
+            await expect(assetsListbox.locator('[data-facility-id]').filter({ hasText: DEFAULT_FACILITY })).toHaveCount(1);
+            await expect(assetsListbox.locator('[data-facility-id]').filter({ hasText: MARITIME_FACILITY })).toHaveCount(1);
+            await assetsSelector.click();
+            await expect(assetsListbox).toBeHidden();
 
-        await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
-        expect(fleetRequests).toEqual([]);
-        expect(detailRequests.length).toBeGreaterThan(0);
-        expect(detailRequests.every((pathname) => isFacilityDetailPath(pathname, defaultFacilityId!))).toBe(true);
+            await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
+            expect(fleetRequests).toEqual([]);
+            expect(detailRequests.length).toBeGreaterThan(0);
+            expect(detailRequests.every((pathname) => isFacilityDetailPath(pathname, defaultFacilityId))).toBe(true);
+        });
 
-        const normalReloadDetail = loggedInAdmin.waitForResponse((response) => isFacilityDetailRequest(response.request(), defaultFacilityId!));
-        await loggedInAdmin.reload();
-        expect((await normalReloadDetail).ok()).toBe(true);
-        await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
+        await test.step('selected-facility:normal-reload', async () => {
+            const normalReloadDetail = loggedInAdmin.waitForResponse((response) => isFacilityDetailRequest(response.request(), defaultFacilityId));
+            await loggedInAdmin.reload({ waitUntil: 'domcontentloaded' });
+            expect((await awaitBounded(loggedInAdmin, normalReloadDetail, 'default-detail-normal-reload')).ok()).toBe(true);
+            await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
+        });
 
         const cdp = await loggedInAdmin.context().newCDPSession(loggedInAdmin);
         await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
         try {
-            const cacheBypassReloadDetail = loggedInAdmin.waitForResponse((response) => isFacilityDetailRequest(response.request(), defaultFacilityId!));
-            await loggedInAdmin.reload();
-            expect((await cacheBypassReloadDetail).ok()).toBe(true);
-            await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
+            await test.step('selected-facility:cache-bypass-reload', async () => {
+                const cacheBypassReloadDetail = loggedInAdmin.waitForResponse((response) => isFacilityDetailRequest(response.request(), defaultFacilityId));
+                await loggedInAdmin.reload({ waitUntil: 'domcontentloaded' });
+                expect((await awaitBounded(loggedInAdmin, cacheBypassReloadDetail, 'default-detail-cache-bypass-reload')).ok()).toBe(true);
+                await expectOnlyFacilityAssets(loggedInAdmin, DEFAULT_FACILITY, MARITIME_FACILITY);
+            });
         } finally {
             await cdp.send('Network.setCacheDisabled', { cacheDisabled: false });
             await cdp.detach();
         }
 
         expect(fleetRequests).toEqual([]);
-        expect(detailRequests.every((pathname) => isFacilityDetailPath(pathname, defaultFacilityId!))).toBe(true);
+        expect(detailRequests.every((pathname) => isFacilityDetailPath(pathname, defaultFacilityId))).toBe(true);
     });
 
     test('keeps A cleared while B fails once, retries, and recovers before late A resolves', async ({ guardedLoggedInAdmin: loggedInAdmin }) => {
