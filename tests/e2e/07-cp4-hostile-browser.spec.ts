@@ -336,6 +336,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await page.goto('/material-requests');
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
         await context.setOffline(true);
+        await page.evaluate(() => window.dispatchEvent(new Event('offline')));
         await expect(page.getByText(/offline|read[.]only|çevrimdışı|salt okunur/i)).toBeVisible();
         const create = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
         await expect.poll(async () => {

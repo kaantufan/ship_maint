@@ -450,6 +450,7 @@ test('CP4 offline mutation assertion is atomic across fail-closed affordance rem
     source.indexOf("test('offline mutation"),
     source.indexOf("test('keyboard, semantic"),
   );
+  assert.match(flow, /context\.setOffline\(true\)[\s\S]*dispatchEvent\(new Event\('offline'\)\)/);
   assert.match(flow, /expect\.poll/);
   assert.match(flow, /count === 0 \? 'absent'/);
   assert.match(flow, /\? 'disabled' : 'enabled'/);
