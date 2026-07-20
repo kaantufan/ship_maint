@@ -37,6 +37,7 @@ function harness(options: {
     eventType?: string;
     transportMessageId?: string;
     createdAt?: Date;
+    recipientId?: string | null;
 } = {}) {
     const companyId = options.companyId ?? COMPANY_1;
     const committedEvents: any[] = [];
@@ -50,7 +51,9 @@ function harness(options: {
         id: 'delivery_1',
         companyId,
         eventType: options.eventType ?? 'TENANT_ACCESS_INVITATION',
-        recipientId: '33333333-3333-4333-8333-333333333333',
+        recipientId: options.recipientId === undefined
+            ? '33333333-3333-4333-8333-333333333333'
+            : options.recipientId,
         deliveryStatus: options.current ?? NotificationDeliveryStatus.SMTP_ACCEPTED,
         deliveryStatusAt: options.currentAt ?? new Date('2026-07-17T11:00:00.000Z'),
         channel: NotificationOutboxChannel.EMAIL,
@@ -97,6 +100,14 @@ function harness(options: {
 
 describe('email delivery webhook service', () => {
     beforeEach(() => vi.clearAllMocks());
+
+    it('reserves SendGrid events for the native verified and serialized ingress', async () => {
+        const h = harness();
+        await expect(ingestEmailDeliveryEvent(payload({ provider: 'sendgrid' }), h.deps as any))
+            .rejects.toMatchObject({ statusCode: 400, code: 'EMAIL_DELIVERY_PROVIDER_RESERVED' });
+        expect(h.deps.resolveCorrelation).not.toHaveBeenCalled();
+        expect(h.tenantDb.$transaction).not.toHaveBeenCalled();
+    });
 
     it.each([
         ['delivered', NotificationDeliveryStatus.PROVIDER_DELIVERED],
@@ -156,6 +167,25 @@ describe('email delivery webhook service', () => {
         expect(result).toEqual({ duplicate: false });
         expect(h.eventCreate).toHaveBeenCalledTimes(1);
         expect(h.outboxUpdate).not.toHaveBeenCalled();
+    });
+
+    it('holds the provider safety state shared lock through monitored event persistence', async () => {
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const h = harness({ transportMessageId });
+        await expect(ingestProviderEmailDeliveryEvent(payload({ status: 'processed' }), {
+            transportMessageId,
+            providerSafetyStateId: 'sendgrid:tenant-access-invitation',
+        }, h.deps as any)).resolves.toEqual({ duplicate: false });
+
+        const lockSql = h.tx.$queryRaw.mock.calls.map(([query]: any[]) => query.strings.join(' '));
+        expect(lockSql).toHaveLength(3);
+        expect(lockSql[0]).toContain('FROM "platform_provider_states"');
+        expect(lockSql[0]).toContain('FOR SHARE');
+        expect(lockSql[1]).toContain('FROM "users"');
+        expect(lockSql[2]).toContain('FROM "notification_outbox"');
+        expect(h.eventCreate).toHaveBeenCalledOnce();
+        expect(h.tx.$queryRaw.mock.invocationCallOrder[0])
+            .toBeLessThan(h.eventCreate.mock.invocationCallOrder[0]);
     });
 
     it('resolves an ambiguous submission to SMTP_ACCEPTED on processed evidence', async () => {
@@ -458,16 +488,39 @@ describe('email delivery webhook service', () => {
             transportMessageId,
         });
 
+        const onMixedStreamViolation = vi.fn().mockResolvedValue(undefined);
         await expect(ingestProviderEmailDeliveryEvent(payload(), {
             transportMessageId,
             allowedOutboxEventTypes: ['TENANT_ACCESS_INVITATION'],
+            onMixedStreamViolation,
         }, h.deps as any)).rejects.toMatchObject({
             statusCode: 404,
             code: 'EMAIL_DELIVERY_NOT_FOUND',
         });
+        expect(onMixedStreamViolation).toHaveBeenCalledOnce();
         expect(h.tx.$queryRaw).not.toHaveBeenCalled();
         expect(h.eventCreate).not.toHaveBeenCalled();
         expect(h.outboxUpdate).not.toHaveBeenCalled();
+    });
+
+    it('signals a mixed stream even when the disallowed outbox candidate has no recipient', async () => {
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const h = harness({
+            eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED',
+            recipientId: null,
+            transportMessageId,
+        });
+        const onMixedStreamViolation = vi.fn().mockResolvedValue(undefined);
+        await expect(ingestProviderEmailDeliveryEvent(payload(), {
+            transportMessageId,
+            allowedOutboxEventTypes: ['TENANT_ACCESS_INVITATION'],
+            onMixedStreamViolation,
+        }, h.deps as any)).rejects.toMatchObject({
+            statusCode: 404,
+            code: 'EMAIL_DELIVERY_NOT_FOUND',
+        });
+        expect(onMixedStreamViolation).toHaveBeenCalledOnce();
+        expect(h.eventCreate).not.toHaveBeenCalled();
     });
 
     it('rejects an unknown generic email event before writing the provider ledger', async () => {

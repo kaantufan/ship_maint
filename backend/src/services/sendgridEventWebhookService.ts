@@ -7,6 +7,11 @@ import {
     type EmailDeliveryWebhookPayload,
 } from './emailDeliveryWebhookService';
 import { TENANT_ACCESS_INVITATION_EVENT } from './tenantAccessInvitationDelivery';
+import {
+    recordSendGridImmediateSignal,
+    SENDGRID_PROVIDER_STATE_ID,
+    type SendGridImmediateSignalType,
+} from './sendgridDeliverabilityMonitor';
 
 export const SENDGRID_CALLBACK_HORIZON_MS = 180 * 24 * 60 * 60 * 1000;
 const FUTURE_SKEW_SECONDS = 60;
@@ -42,6 +47,15 @@ export interface SendGridVerificationConfig {
 export interface SendGridBatchOutcome {
     statusCode: 204 | 503;
     counts: { applied: number; duplicate: number; permanentRejected: number; transientFailed: number };
+}
+
+export interface SendGridBatchMonitoringDependencies {
+    recordImmediateSignal(input: {
+        signalType: SendGridImmediateSignalType;
+        eventIdentityHash: string;
+        occurredAt: Date;
+        receivedAt: Date;
+    }): Promise<unknown>;
 }
 
 export function verifySendGridSignature(
@@ -158,17 +172,37 @@ export async function processSendGridBatch(
     events: readonly SendGridNormalizedEvent[],
     ingest?: (event: SendGridNormalizedEvent) => Promise<EmailDeliveryIngestionResult>,
     receivedAt = new Date(),
+    monitoring: SendGridBatchMonitoringDependencies = {
+        recordImmediateSignal: (input) => recordSendGridImmediateSignal(input),
+    },
 ): Promise<SendGridBatchOutcome> {
-    const ingestEvent = ingest ?? ((event: SendGridNormalizedEvent) =>
-        ingestProviderEmailDeliveryEvent(event.canonical, {
+    const ingestEvent = ingest ?? ((event: SendGridNormalizedEvent) => {
+        const occurredAt = new Date(event.canonical.occurredAt);
+        return ingestProviderEmailDeliveryEvent(event.canonical, {
             transportMessageId: event.transportMessageId,
             callbackHorizonMs: SENDGRID_CALLBACK_HORIZON_MS,
             receivedAt,
             allowedOutboxEventTypes: [TENANT_ACCESS_INVITATION_EVENT],
-        }));
+            providerSafetyStateId: SENDGRID_PROVIDER_STATE_ID,
+            onMixedStreamViolation: () => monitoring.recordImmediateSignal({
+                signalType: 'MIXED_STREAM',
+                eventIdentityHash: event.eventIdHash,
+                occurredAt,
+                receivedAt,
+            }).then(() => undefined),
+        });
+    });
     const counts = { applied: 0, duplicate: 0, permanentRejected: 0, transientFailed: 0 };
     for (const event of events) {
         try {
+            if (event.canonical.status === 'complained') {
+                await monitoring.recordImmediateSignal({
+                    signalType: 'SPAM_REPORT',
+                    eventIdentityHash: event.eventIdHash,
+                    occurredAt: new Date(event.canonical.occurredAt),
+                    receivedAt,
+                });
+            }
             const result = await ingestEvent(event);
             if (result.callbackRejected) counts.permanentRejected += 1;
             else if (result.duplicate) counts.duplicate += 1;

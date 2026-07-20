@@ -90,6 +90,10 @@ export interface ProviderEmailDeliveryProof {
     receivedAt?: Date;
     /** Server-owned stream policy; never populated from provider payload fields. */
     allowedOutboxEventTypes?: readonly string[];
+    /** Aggregate-only safety signal, invoked before a mixed stream is rejected. */
+    onMixedStreamViolation?(): Promise<void>;
+    /** Server-owned platform state whose shared lock linearizes monitored event persistence. */
+    providerSafetyStateId?: string;
 }
 
 export interface EmailDeliveryIngestionResult {
@@ -250,6 +254,12 @@ async function ingestEmailDeliveryEventInternal(
 ): Promise<EmailDeliveryIngestionResult> {
     const receivedAt = proof?.receivedAt ?? dependencies.now?.() ?? new Date();
     const parsed = normalizePayload(payload, receivedAt);
+    if (parsed.provider === 'sendgrid' && !proof?.providerSafetyStateId) {
+        throw new BadRequestError(
+            'SendGrid events require the native verified provider ingress',
+            'EMAIL_DELIVERY_PROVIDER_RESERVED',
+        );
+    }
     const correlation = await dependencies.resolveCorrelation(parsed.deliveryToken);
     if (!correlation) throw new NotFoundError('Email delivery not found', 'EMAIL_DELIVERY_NOT_FOUND');
     const event = scopeEvent(parsed, correlation);
@@ -270,18 +280,44 @@ async function ingestEmailDeliveryEventInternal(
             });
             const invitationDelivery = candidate?.eventType === TENANT_ACCESS_INVITATION_EVENT;
             if (
+                candidate
+                && proof?.allowedOutboxEventTypes
+                && !proof.allowedOutboxEventTypes.includes(candidate.eventType)
+            ) {
+                await proof.onMixedStreamViolation?.();
+                throw new NotFoundError('Email delivery not found', 'EMAIL_DELIVERY_NOT_FOUND');
+            }
+            if (
                 !candidate?.recipientId
                 || (
                     !invitationDelivery
                     && !isProcurementNotificationEvent(candidate.eventType)
                     && !isSecurityEventType(candidate.eventType)
                 )
-                || (
-                    proof?.allowedOutboxEventTypes
-                    && !proof.allowedOutboxEventTypes.includes(candidate.eventType)
-                )
             ) {
                 throw new NotFoundError('Email delivery not found', 'EMAIL_DELIVERY_NOT_FOUND');
+            }
+            if (proof?.providerSafetyStateId) {
+                if (typeof tx.$queryRaw !== 'function') {
+                    throw new HttpError(
+                        503,
+                        'EMAIL_PROVIDER_SAFETY_STATE_UNAVAILABLE',
+                        'Email provider safety state is unavailable',
+                    );
+                }
+                const providerState = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                      FROM "platform_provider_states"
+                     WHERE "id" = ${proof.providerSafetyStateId}
+                     FOR SHARE
+                `) as Array<{ id: string }>;
+                if (providerState.length !== 1) {
+                    throw new HttpError(
+                        503,
+                        'EMAIL_PROVIDER_SAFETY_STATE_UNAVAILABLE',
+                        'Email provider safety state is unavailable',
+                    );
+                }
             }
             if (typeof tx.$queryRaw === 'function') {
                 const lockedRecipient = await tx.$queryRaw(Prisma.sql`

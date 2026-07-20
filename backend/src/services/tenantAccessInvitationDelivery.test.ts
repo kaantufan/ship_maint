@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
-const { sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock } = vi.hoisted(() => ({
+const {
+  sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock,
+  senderDisabledMock, senderDisabledForSubmissionMock,
+} = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
   profileReadyMock: vi.fn(() => true),
   renderMock: vi.fn().mockReturnValue({ subject: 'Verify', html: '<p>verify</p>', text: 'verify' }),
   buildCorrelationMock: vi.fn(() => `${'a'.repeat(43)}.${'b'.repeat(43)}`),
   verifyCorrelationMock: vi.fn(() => ({ companyId: 'company-1', outboxId: 'outbox-1' })),
+  senderDisabledMock: vi.fn().mockResolvedValue(false),
+  senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('../config/email', () => ({
@@ -18,6 +23,10 @@ vi.mock('../templates/emailTemplates', () => ({ renderEmailTemplate: renderMock 
 vi.mock('./emailDeliveryCorrelation', () => ({
   buildConfiguredEmailDeliveryCorrelation: buildCorrelationMock,
   verifyEmailDeliveryCorrelation: verifyCorrelationMock,
+}));
+vi.mock('./sendgridDeliverabilityMonitor', () => ({
+  isSendGridInvitationSenderDisabled: senderDisabledMock,
+  isSendGridInvitationSenderDisabledForSubmission: senderDisabledForSubmissionMock,
 }));
 
 import {
@@ -83,6 +92,8 @@ describe('tenant access invitation lifecycle', () => {
     profileReadyMock.mockReturnValue(true);
     buildCorrelationMock.mockReturnValue(`${'a'.repeat(43)}.${'b'.repeat(43)}`);
     verifyCorrelationMock.mockReturnValue({ companyId: 'company-1', outboxId: 'outbox-1' });
+    senderDisabledMock.mockResolvedValue(false);
+    senderDisabledForSubmissionMock.mockResolvedValue(false);
   });
 
   it('issues a purpose-bound routing token and rejects altered purpose', () => {
@@ -468,6 +479,45 @@ describe('tenant access invitation lifecycle', () => {
         status: 'PENDING', deliveryStatus: 'DEFERRED',
         lastError: 'SENDGRID_INVITATION_SMTP_UNAVAILABLE',
       }),
+    }));
+  });
+
+  it('fails closed before correlation, arming, rendering, or SMTP when the platform sender is disabled', async () => {
+    senderDisabledMock.mockResolvedValue(true);
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('retry');
+    expect(senderDisabledMock).toHaveBeenCalledOnce();
+    expect(buildCorrelationMock).not.toHaveBeenCalled();
+    expect(renderMock).not.toHaveBeenCalled();
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'PENDING', deliveryStatus: 'DEFERRED',
+        lastError: 'SENDGRID_INVITATION_SENDER_DISABLED',
+      }),
+    }));
+  });
+
+  it('rechecks the serialized provider-state gate immediately before SMTP and defers a raced disable', async () => {
+    senderDisabledMock.mockResolvedValue(false);
+    senderDisabledForSubmissionMock.mockResolvedValue(true);
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('retry');
+    expect(senderDisabledMock).toHaveBeenCalledOnce();
+    expect(senderDisabledForSubmissionMock).toHaveBeenCalledOnce();
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ lastError: 'SENDGRID_INVITATION_SENDER_DISABLED' }),
     }));
   });
 

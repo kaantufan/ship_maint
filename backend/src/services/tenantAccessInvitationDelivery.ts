@@ -20,6 +20,10 @@ import {
   armEmailSubmission,
   quarantineEmailSubmission,
 } from './emailSubmissionQuarantineService';
+import {
+  isSendGridInvitationSenderDisabled,
+  isSendGridInvitationSenderDisabledForSubmission,
+} from './sendgridDeliverabilityMonitor';
 
 export const TENANT_ACCESS_INVITATION_EVENT = 'TENANT_ACCESS_INVITATION';
 export const INVITATION_TOKEN_PURPOSE = 'tenant-access-invitation';
@@ -659,6 +663,20 @@ export async function processInvitationOutboxRow(
     });
     return finalized ? 'retry' : 'lost_lease';
   }
+  if (await isSendGridInvitationSenderDisabled()) {
+    const finalized = await guardedFinalize(db, row, {
+      status: NotificationOutboxStatus.PENDING,
+      deliveryStatus: NotificationDeliveryStatus.DEFERRED,
+      deliveryStatusAt: preSubmitAt,
+      availableAt: retryAvailableAt(row.attemptCount, preSubmitAt),
+      processedAt: null,
+      lockExpiresAt: null,
+      lockToken: null,
+      submissionDeadlineAt: null,
+      lastError: 'SENDGRID_INVITATION_SENDER_DISABLED',
+    });
+    return finalized ? 'retry' : 'lost_lease';
+  }
   let transportCorrelationId: string;
   try {
     // Mint from the durable tenant/outbox identity at submission time. This
@@ -814,6 +832,21 @@ export async function processInvitationOutboxRow(
       lockedAttempt = checked.count;
     }
     if (lockedAttempt !== 1) return 'lost_lease';
+    if (await isSendGridInvitationSenderDisabledForSubmission(lockedDb)) {
+      const disabledAt = clock();
+      const finalized = await guardedFinalize(lockedDb, armedRow, {
+        status: NotificationOutboxStatus.PENDING,
+        deliveryStatus: NotificationDeliveryStatus.DEFERRED,
+        deliveryStatusAt: disabledAt,
+        availableAt: retryAvailableAt(row.attemptCount, disabledAt),
+        processedAt: null,
+        lockExpiresAt: null,
+        lockToken: null,
+        submissionDeadlineAt: null,
+        lastError: 'SENDGRID_INVITATION_SENDER_DISABLED',
+      });
+      return finalized ? 'retry' : 'lost_lease';
+    }
     let result;
     try {
       result = await sendMail({

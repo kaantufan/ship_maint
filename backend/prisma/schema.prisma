@@ -1959,6 +1959,25 @@ enum EmailDeliveryEventDisposition {
   REJECTED_TRANSITION
 }
 
+enum ProviderIncidentStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RECOVERED
+}
+
+enum ProviderIncidentTrigger {
+  HARD_BOUNCE_COUNT_1H
+  BOUNCE_RATE_24H
+  DEFERRED_DROPPED_RATE_15M
+  SPAM_REPORT
+  MIXED_STREAM
+}
+
+enum ProviderMonitoringSignalType {
+  SPAM_REPORT
+  MIXED_STREAM
+}
+
 model Notification {
   id        String           @id @default(uuid())
   outboxId  String?
@@ -2085,7 +2104,75 @@ model EmailDeliveryEvent {
 
   @@unique([companyId, eventIdHash])
   @@index([companyId, outboxId, occurredAt])
+  @@index([provider, occurredAt])
   @@map("email_delivery_events")
+}
+
+// Platform/provider-wide state. These rows intentionally have no companyId:
+// tenant UsageAlert records cannot represent a shared sender safety boundary.
+model PlatformProviderState {
+  id                    String    @id
+  provider              String
+  stream                String
+  senderDisabled        Boolean   @default(true)
+  monitorReady          Boolean   @default(false)
+  activeIncidentId      String?   @unique
+  lastMonitorAt         DateTime?
+  lastDailyEscalationAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  activeIncident PlatformProviderIncident?  @relation("ActiveProviderIncident", fields: [activeIncidentId], references: [id], onDelete: SetNull)
+  incidents      PlatformProviderIncident[] @relation("ProviderStateIncidents")
+  signals        PlatformProviderSignal[]
+
+  @@unique([provider, stream])
+  @@map("platform_provider_states")
+}
+
+model PlatformProviderIncident {
+  id                 String                    @id @default(uuid())
+  stateId            String
+  severity           String                    @default("P1")
+  status             ProviderIncidentStatus    @default(ACTIVE)
+  triggerCodes       ProviderIncidentTrigger[]
+  metrics            Json
+  windowStart        DateTime
+  windowEnd          DateTime
+  primaryRouteRoleId String
+  backupRouteRoleId  String
+  escalationStage    Int                       @default(1)
+  openedAt           DateTime                  @default(now())
+  lastTriggeredAt    DateTime
+  escalatedAt        DateTime?
+  acknowledgedAt     DateTime?
+  acknowledgedBy     String?
+  recoveredAt        DateTime?
+  recoveredBy        String?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  state          PlatformProviderState  @relation("ProviderStateIncidents", fields: [stateId], references: [id], onDelete: Restrict)
+  activeForState PlatformProviderState? @relation("ActiveProviderIncident")
+
+  @@index([stateId, status, openedAt])
+  @@map("platform_provider_incidents")
+}
+
+model PlatformProviderSignal {
+  id                String                       @id @default(uuid())
+  stateId           String
+  signalType        ProviderMonitoringSignalType
+  eventIdentityHash String
+  occurredAt        DateTime
+  receivedAt        DateTime
+  createdAt         DateTime                     @default(now())
+
+  state PlatformProviderState @relation(fields: [stateId], references: [id], onDelete: Restrict)
+
+  @@unique([stateId, signalType, eventIdentityHash])
+  @@index([stateId, signalType, occurredAt])
+  @@map("platform_provider_signals")
 }
 
 // ============================================

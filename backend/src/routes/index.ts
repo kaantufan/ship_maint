@@ -59,6 +59,7 @@ import adminUsageRoutes from './adminUsage';
 import adminAiUsageRoutes from './adminAiUsage';
 import supportRoutes from './support';
 import adminSupportRoutes from './adminSupport';
+import adminProviderIncidentRoutes from './adminProviderIncidents';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
@@ -173,6 +174,7 @@ v1.use('/admin/activity', authenticateAdmin, requireNonRecoveryAdminSession, adm
 v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, adminUsageRoutes);
 v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, adminAiUsageRoutes);
 v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, adminSupportRoutes);
+v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, adminProviderIncidentRoutes);
 v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, godDashboardRoutes);
 v1.use('/facilities', facilityRoutes);

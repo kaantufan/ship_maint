@@ -3,11 +3,16 @@ import { NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/cli
 import { buildEmailDeliveryCorrelation, verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
 import { reconcileExpiredEmailSubmissions } from './emailSubmissionQuarantineService';
 
-const { sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock } = vi.hoisted(() => ({
+const {
+  sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock,
+  senderDisabledMock, senderDisabledForSubmissionMock,
+} = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
   sseMock: vi.fn(),
   companyFindManyMock: vi.fn().mockResolvedValue([]),
   getTenantPrismaMock: vi.fn(),
+  senderDisabledMock: vi.fn().mockResolvedValue(false),
+  senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('../config/email', () => ({
@@ -19,6 +24,10 @@ vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../config/database', () => ({ prisma: { company: { findMany: companyFindManyMock } } }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: getTenantPrismaMock }));
+vi.mock('./sendgridDeliverabilityMonitor', () => ({
+  isSendGridInvitationSenderDisabled: senderDisabledMock,
+  isSendGridInvitationSenderDisabledForSubmission: senderDisabledForSubmissionMock,
+}));
 
 import {
   processNotificationOutboxRow,
@@ -62,6 +71,8 @@ describe('notification outbox processor', () => {
     sseMock.mockReset();
     companyFindManyMock.mockReset().mockResolvedValue([]);
     getTenantPrismaMock.mockReset();
+    senderDisabledMock.mockReset().mockResolvedValue(false);
+    senderDisabledForSubmissionMock.mockReset().mockResolvedValue(false);
   });
 
   afterEach(() => {

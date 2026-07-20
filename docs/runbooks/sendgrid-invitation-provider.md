@@ -146,3 +146,64 @@ create an incident record because callbacks may be sacrificed.
 Observe only aggregate counts and hashed event identifiers. Do not log/store raw
 payloads, recipient addresses, reasons, categories, unique arguments, SendGrid
 IDs, correlation tokens, or full SMTP Message-IDs.
+
+## Deliverability monitoring and P1 sender safety
+
+The platform-wide invitation provider state is owned by the Neryth production
+on-call role. The private ops roster maps that role identifier to the current
+human; names, email addresses, phone numbers, and roster endpoints never belong
+in application state or logs. The backup/escalation route is the security
+on-call role. Durable incidents store only the role identifiers
+`NERYTH_PRODUCTION_ON_CALL` and `NERYTH_SECURITY_ON_CALL`; this application does
+not page either roster or mutate SendGrid configuration.
+
+The pg-boss monitor runs in UTC on `*/5 * * * *`. Every run freezes one `now`
+and evaluates half-open windows `[now-window, now)`, so an event exactly at the
+lower bound is included and an event exactly at `now` is deferred to the next
+run. It opens or refreshes a provider-wide P1 and disables the application
+invitation sender when any condition is true:
+
+- at least 3 hard bounces in 1 hour;
+- `bounce / max(processed, 1) >= 5%` over 24 hours;
+- `(deferred + dropped) / max(processed, 1) >= 5%` over 15 minutes;
+- any signed, normalized `spam_report` event; or
+- any event correlated to a non-invitation outbox row on the invitation-only
+  signed SendGrid webhook (mixed stream).
+
+`spam_report` and mixed-stream events create the P1 immediately in webhook
+processing; they do not wait for the five-minute job. Mixed-stream evidence is
+written before the existing permanent 404 rejection. Provider retries are
+deduplicated by a hashed event identity. Stored monitoring evidence is limited
+to aggregate counts, windows, trigger codes, timestamps, routing role IDs, and
+that hash. Never store or log the webhook body, recipient, subject, reason,
+provider event ID, correlation token, Message-ID, roster target, or secret.
+
+The migration seeds the runtime sender disabled. Queue startup registers its
+workers and schedules while that gate remains disabled, then runs synchronous
+bootstrap health as the final initialization step; only that healthy first run
+may enable a never-monitored state. A missing provider-state row, database
+error, incomplete queue initialization, monitor state that is not ready, a
+monitor heartbeat older than 10 minutes, or an active P1 fails closed. Queue
+startup and monitor-job errors durably mark the monitor unready and disable the
+application sender; a later healthy scheduled run may restore readiness only
+when no active incident remains. Submission
+performs both an early gate and a final database `FOR SHARE` gate immediately
+before SMTP; incident/recovery writes serialize on the same state row with
+`FOR UPDATE`.
+
+At 07:00 UTC the daily support job reruns health evaluation and durably
+escalates any still-active, unacknowledged P1 to the backup security role. The
+production on-call must also review provider/outbox health and active incidents
+daily in the private operations workflow; the scheduler does not claim a human
+review occurred.
+
+Acknowledgement and recovery are intentionally separate fresh-step-up platform
+admin operations. Acknowledgement records the actor and timestamp but never
+re-enables the sender. Recovery is permitted only for that acknowledged active
+incident, after current thresholds are clear, with no signal/monitor race since
+the recovery check began. Recovery records a separate actor/timestamp and only
+then clears the active incident and application sender-disable state. Neither
+operation changes SendGrid/provider settings. If the provider itself was
+disabled during incident response, re-enabling it is a separate approved
+operator action after this application recovery and the normal activation
+checks.

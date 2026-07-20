@@ -138,4 +138,50 @@ describe('SendGrid batch outcome', () => {
         expect(result.statusCode).toBe(503);
         expect(ingest).toHaveBeenCalledTimes(2);
     });
+
+    it('records spam_report as an immediate aggregate-only signal before ingestion', async () => {
+        const receivedAt = new Date('2026-07-20T12:00:00.000Z');
+        const spam = {
+            canonical: {
+                version: 1 as const,
+                provider: 'sendgrid',
+                eventId: 'provider-event-hash',
+                deliveryId: token,
+                status: 'complained' as const,
+                occurredAt: '2026-07-20T11:59:00.000Z',
+            },
+            transportMessageId: `<${token}@mail.example>`,
+            eventIdHash: 'x'.repeat(43),
+        };
+        const callOrder: string[] = [];
+        const recordImmediateSignal = vi.fn(async () => { callOrder.push('signal'); });
+        const ingest = vi.fn(async () => { callOrder.push('ingest'); return { duplicate: false }; });
+
+        await expect(processSendGridBatch([spam], ingest, receivedAt, { recordImmediateSignal }))
+            .resolves.toMatchObject({ statusCode: 204 });
+        expect(callOrder).toEqual(['signal', 'ingest']);
+        expect(recordImmediateSignal).toHaveBeenCalledWith({
+            signalType: 'SPAM_REPORT',
+            eventIdentityHash: 'x'.repeat(43),
+            occurredAt: new Date('2026-07-20T11:59:00.000Z'),
+            receivedAt,
+        });
+    });
+
+    it('fails the batch transiently when an immediate safety signal cannot be persisted', async () => {
+        const spam = {
+            canonical: {
+                version: 1 as const,
+                provider: 'sendgrid', eventId: 'hash', deliveryId: token,
+                status: 'complained' as const, occurredAt: '2026-07-20T11:59:00.000Z',
+            },
+            transportMessageId: `<${token}@mail.example>`,
+            eventIdHash: 'x'.repeat(43),
+        };
+        const ingest = vi.fn().mockResolvedValue({ duplicate: false });
+        const recordImmediateSignal = vi.fn().mockRejectedValue(new Error('db unavailable'));
+        const result = await processSendGridBatch([spam], ingest, new Date('2026-07-20T12:00:00.000Z'), { recordImmediateSignal });
+        expect(result).toMatchObject({ statusCode: 503, counts: { transientFailed: 1 } });
+        expect(ingest).not.toHaveBeenCalled();
+    });
 });
