@@ -717,6 +717,24 @@ test('CP4 offline mutation waits for the page-level policy before asserting the 
   assert.doesNotMatch(flow, /expect\.poll/);
 });
 
+test('CP4 responsive audit reuses one authenticated dashboard across named breakpoints', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('keyboard, semantic links"),
+    source.indexOf("test('notification dialog"),
+  );
+  const loopStart = flow.indexOf('for (const width');
+  assert.ok(loopStart > 0);
+  assert.equal((flow.match(/page\.goto\('\/dashboard'\)/g) ?? []).length, 1);
+  assert.ok(flow.indexOf("page.goto('/dashboard')") < loopStart);
+  assert.ok(flow.indexOf('dismissOnboardingTour(page)') < loopStart);
+  assert.ok(flow.indexOf("expect(page.getByRole('main')).toBeVisible()") < loopStart);
+  const loop = flow.slice(loopStart);
+  assert.match(loop, /test\.step\(`cp4-responsive:\$\{width\}`/);
+  assert.doesNotMatch(loop, /page\.goto|dismissOnboardingTour/);
+  assert.match(loop, /setViewportSize[\s\S]*emulateMedia[\s\S]*assertSemanticLinks[\s\S]*scanA11y/);
+});
+
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
   const probe = `
 const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');

@@ -350,24 +350,26 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
     test('keyboard, semantic links, target sizes and reduced-motion contract hold across breakpoints', async ({ page }, testInfo) => {
         requireHostileFixture(testInfo, Boolean(adminUser), 'Requires explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials.');
         await login(page, adminUser!);
+        await page.goto('/dashboard');
+        await dismissOnboardingTour(page);
+        await expect(page.getByRole('main')).toBeVisible();
         for (const width of [360, 390, 768, 1440]) {
-            await page.setViewportSize({ width, height: 900 });
-            await page.emulateMedia({ reducedMotion: 'reduce' });
-            await page.goto('/dashboard');
-            await dismissOnboardingTour(page);
-            await expect(page.getByRole('main')).toBeVisible();
-            await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-            await assertSemanticLinks(page);
-            const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {
-                const rect = element.getBoundingClientRect();
-                return { width: rect.width, height: rect.height, label: element.getAttribute('aria-label') ?? element.textContent?.trim() };
-            }));
-            for (const button of buttons) {
-                expect(button.width, `button too narrow at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
-                expect(button.height, `button too short at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
-            }
-            expect(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
-            await scanA11y(page, `dashboard-${width}`);
+            await test.step(`cp4-responsive:${width}`, async () => {
+                await page.setViewportSize({ width, height: 900 });
+                await page.emulateMedia({ reducedMotion: 'reduce' });
+                await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+                await assertSemanticLinks(page);
+                const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {
+                    const rect = element.getBoundingClientRect();
+                    return { width: rect.width, height: rect.height, label: element.getAttribute('aria-label') ?? element.textContent?.trim() };
+                }));
+                for (const button of buttons) {
+                    expect(button.width, `button too narrow at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
+                    expect(button.height, `button too short at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
+                }
+                expect(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
+                await scanA11y(page, `dashboard-${width}`);
+            });
         }
     });
 
