@@ -10,6 +10,8 @@ const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
 const POSTGRES_IMAGE = 'pgvector/pgvector:0.8.2-pg16-bookworm';
 const REDIS_IMAGE = 'redis:7-alpine';
+const POSTGRES_PROOF_COMMAND_TIMEOUT_MS = 5_000;
+const POSTGRES_READINESS_POLICY = { attempts: 12, delayMs: 500 };
 const FORBIDDEN_INPUTS = [
     'DATABASE_URL', 'DIRECT_URL', 'REDIS_URL', 'AUDIT_DB_FINGERPRINT',
     'DOCKER_HOST', 'DOCKER_CONTEXT',
@@ -258,10 +260,12 @@ async function reconcileCleanup(outputPath, deps) {
     try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
 }
 
-async function waitFor(check, label) {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+async function waitFor(check, label, policy = {}) {
+    const attempts = policy.attempts ?? 60;
+    const delayMs = policy.delayMs ?? 500;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
         if (await check()) return;
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
     throw new Error(`${label} readiness failed.`);
 }
@@ -269,20 +273,22 @@ async function waitFor(check, label) {
 async function provePostgres(spec, dependencies = {}) {
     const runCommand = dependencies.command ?? command;
     const boundedWaitFor = dependencies.waitFor ?? waitFor;
+    const runPostgresProof = (query) => runCommand('docker', [
+        'exec', spec.id, 'psql', '-U', spec.user, '-d', spec.database, '-Atc', query,
+    ], { timeout: POSTGRES_PROOF_COMMAND_TIMEOUT_MS });
     await boundedWaitFor(async () => {
         try {
-            const result = await runCommand('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
-                'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'SELECT 1']);
+            const result = await runPostgresProof('SELECT 1');
             return result.stdout.trim() === '1';
         } catch {
             return false;
         }
-    }, 'PostgreSQL');
-    const version = (await runCommand('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
-        'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'SHOW server_version_num'])).stdout.trim();
+    }, 'PostgreSQL', POSTGRES_READINESS_POLICY);
+    const version = (await runPostgresProof('SHOW server_version_num')).stdout.trim();
     if (!/^16\d{4}$/.test(version)) throw new Error('PostgreSQL 16 is required.');
-    const vector = (await runCommand('docker', ['exec', '-e', `PGPASSWORD=${spec.password}`, spec.id,
-        'psql', '-U', spec.user, '-d', spec.database, '-Atc', 'CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname=\'vector\''])).stdout.trim();
+    const vector = (await runPostgresProof(
+        'CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname=\'vector\'',
+    )).stdout.trim();
     if (!/^0\.8\./m.test(vector)) throw new Error('pgvector 0.8 is required.');
 }
 

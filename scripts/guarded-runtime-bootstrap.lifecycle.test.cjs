@@ -126,7 +126,7 @@ test('persistent exact volume removal failure exits nonzero and retains the jour
     assert.equal(existsSync(record), false);
 });
 
-test('fresh bootstrap publishes ready only after the exact target database accepts authenticated SQL', async (t) => {
+test('fresh bootstrap publishes ready only after the exact target database accepts local-socket SQL', async (t) => {
     await execFileAsync('docker', ['context', 'inspect']);
     const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-bootstrap-ready-'));
     await chmod(root, 0o700);
@@ -153,9 +153,9 @@ test('fresh bootstrap publishes ready only after the exact target database accep
     ownership = { name: journal.postgresName, label: journal.label };
     assert.equal(journal.state, 'ready');
     const proof = await execFileAsync('docker', [
-        'exec', '-e', `PGPASSWORD=${journal.postgresPassword}`, journal.postgresId,
+        'exec', journal.postgresId,
         'psql', '-U', journal.postgresUser, '-d', journal.postgresDatabase, '-Atc', 'SELECT 1',
-    ]);
+    ], { timeout: 5_000 });
     assert.equal(proof.stdout.trim(), '1');
 
     const cleanup = await execFileAsync(process.execPath, [SCRIPT, 'cleanup', record], {

@@ -132,18 +132,18 @@ test('fails closed on PostgreSQL readiness/version/vector or Redis readiness/ver
     }
 });
 
-test('retries authenticated target-database SQL when generic PostgreSQL readiness would pass too early', async () => {
+test('retries exact target-database SQL with bounded commands when generic PostgreSQL readiness would pass too early', async () => {
     const postgres = { ...spec('postgres'), id: 'a'.repeat(64) };
     const calls = [];
     let targetDatabaseAttempts = 0;
     let genericReadinessCalls = 0;
-    const command = async (file, args) => {
-        calls.push([file, ...args]);
+    const command = async (file, args, options) => {
+        calls.push({ file, args, options });
         if (args.includes('pg_isready')) {
             genericReadinessCalls += 1;
             return { stdout: `${postgres.database}:5432 - accepting connections\n` };
         }
-        assert.equal(args[4], 'psql');
+        assert.equal(args[2], 'psql');
         targetDatabaseAttempts += 1;
         if (targetDatabaseAttempts === 1) throw new Error(`database "${postgres.database}" does not exist`);
         const query = args.at(-1);
@@ -152,8 +152,9 @@ test('retries authenticated target-database SQL when generic PostgreSQL readines
         if (query.startsWith('CREATE EXTENSION IF NOT EXISTS vector;')) return { stdout: '0.8.2\n' };
         assert.fail(`Unexpected PostgreSQL proof query: ${query}`);
     };
-    const boundedWaitFor = async (check, label) => {
+    const boundedWaitFor = async (check, label, policy) => {
         assert.equal(label, 'PostgreSQL');
+        assert.deepEqual(policy, { attempts: 12, delayMs: 500 });
         for (let attempt = 0; attempt < 3; attempt += 1) {
             if (await check()) return;
         }
@@ -164,10 +165,40 @@ test('retries authenticated target-database SQL when generic PostgreSQL readines
 
     assert.equal(genericReadinessCalls, 0, 'pg_isready must not short-circuit target database readiness');
     assert.equal(targetDatabaseAttempts, 4);
-    assert.deepEqual(calls.slice(0, 2).map((entry) => entry.slice(1)), [
-        ['exec', '-e', `PGPASSWORD=${postgres.password}`, postgres.id, 'psql', '-U', postgres.user, '-d', postgres.database, '-Atc', 'SELECT 1'],
-        ['exec', '-e', `PGPASSWORD=${postgres.password}`, postgres.id, 'psql', '-U', postgres.user, '-d', postgres.database, '-Atc', 'SELECT 1'],
+    assert.deepEqual(calls.slice(0, 2).map((entry) => entry.args), [
+        ['exec', postgres.id, 'psql', '-U', postgres.user, '-d', postgres.database, '-Atc', 'SELECT 1'],
+        ['exec', postgres.id, 'psql', '-U', postgres.user, '-d', postgres.database, '-Atc', 'SELECT 1'],
     ]);
+    assert.equal(calls.every((entry) => entry.options?.timeout === 5_000), true);
+    assert.equal(calls.some((entry) => JSON.stringify(entry.args).includes(postgres.password)), false);
+});
+
+test('retries timed-out target-database probes and fails after the bounded readiness policy', async () => {
+    const postgres = { ...spec('postgres'), id: 'a'.repeat(64) };
+    const calls = [];
+    const command = async (file, args, options) => {
+        calls.push({ file, args, options });
+        const error = new Error('docker exec timed out');
+        error.code = 'ETIMEDOUT';
+        throw error;
+    };
+    const boundedWaitFor = async (check, label, policy) => {
+        assert.deepEqual(policy, { attempts: 12, delayMs: 500 });
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (await check()) return;
+        }
+        throw new Error(`${label} readiness failed.`);
+    };
+
+    await assert.rejects(
+        provePostgres(postgres, { command, waitFor: boundedWaitFor }),
+        /PostgreSQL readiness failed/,
+    );
+
+    assert.equal(calls.length, 3);
+    assert.equal(calls.every((entry) => entry.options?.timeout === 5_000), true);
+    assert.equal(calls.every((entry) => entry.args.at(-1) === 'SELECT 1'), true);
+    assert.equal(calls.some((entry) => JSON.stringify(entry.args).includes(postgres.password)), false);
 });
 
 test('partial container creation failure cleans only the exact PostgreSQL ID', async () => {
