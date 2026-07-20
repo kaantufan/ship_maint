@@ -254,6 +254,11 @@ async function readPersistedAuthenticatedPrincipal(
     return persistedAuth;
 }
 
+export async function prepareLoginPage(page: Page): Promise<void> {
+    await installGuardedReleaseTurnstile(page);
+    await page.goto('/login');
+}
+
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
     if (!user.email || !user.password) {
         throw new Error(
@@ -271,8 +276,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         return { principal: cached.principal, accessToken: cached.accessToken };
     }
 
-    await installGuardedReleaseTurnstile(page);
-    await page.goto('/login');
+    await prepareLoginPage(page);
     const identifier = page.getByLabel(/email/i);
     const password = page.getByLabel(/password|şifre/i);
     const submit = page.getByRole('button', { name: /sign in|login|giriş/i });

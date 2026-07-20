@@ -14,6 +14,7 @@ const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.t
 const selectedFacilityAssets = path.join(repoRoot, 'tests/e2e/08-selected-facility-assets.spec.ts');
 const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
 const personnelInvitationDelivery = path.join(repoRoot, 'tests/e2e/09-personnel-invitation-delivery.spec.ts');
+const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -471,6 +472,15 @@ test('real login cache waits for authenticated persisted principal without stori
     uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal') < uncachedLogin.indexOf('cachedSessions.set'),
     'validated persisted auth must be captured before the session is cached',
   );
+});
+
+test('full login acceptance uses the same attested login preparation as cached fixtures', async () => {
+  const fixtureSource = await readFile(e2eFixtures, 'utf8');
+  const acceptanceSource = await readFile(loginAcceptance, 'utf8');
+  assert.match(fixtureSource, /export async function prepareLoginPage[\s\S]*installGuardedReleaseTurnstile\(page\)[\s\S]*page\.goto\('\/login'\)/);
+  assert.match(fixtureSource, /export async function login[\s\S]*prepareLoginPage\(page\)/);
+  assert.match(acceptanceSource, /await login\(page, TEST_USERS\.admin\)/);
+  assert.match(acceptanceSource, /invalid credentials[\s\S]*await prepareLoginPage\(page\)/i);
 });
 
 test('focused invitation acceptance leaves browser bodies untouched and reads durable state twice', async () => {
