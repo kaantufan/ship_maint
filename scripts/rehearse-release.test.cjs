@@ -413,6 +413,8 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   );
   assert.match(helper, /#react-joyride-portal/);
   assert.match(helper, /\[role="dialog"\], \[role="alertdialog"\]/);
+  assert.match(helper, /go to dashboard\|panele git/i);
+  assert.match(helper, /assistant[\s\S]*toBeHidden/);
   assert.doesNotMatch(helper, /getByRole\('alertdialog'/);
   assert.doesNotMatch(helper, /waitForTimeout/);
 });
