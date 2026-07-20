@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 AI Data Integrity Architect"
+  short_description: "Separate useful analytics from inflated AI claims"
+  default_prompt: "Use $v8-ai-data-integrity-architect to design honest data and AI capabilities with sufficiency gates."

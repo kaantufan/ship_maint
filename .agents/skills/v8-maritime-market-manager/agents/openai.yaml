@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Maritime Market Manager"
+  short_description: "Synthesize evidence into a hard market decision"
+  default_prompt: "Use $v8-maritime-market-manager to issue an evidence-gated maritime beachhead decision for Neryth."

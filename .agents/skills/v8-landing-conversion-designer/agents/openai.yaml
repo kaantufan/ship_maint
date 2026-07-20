@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Landing Conversion Designer"
+  short_description: "Design proof-led maritime conversion journeys"
+  default_prompt: "Use $v8-landing-conversion-designer to plan Neryth maritime landing journeys and conversion proof."

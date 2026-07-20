@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Maritime Demand Strategist"
+  short_description: "Test channels, demand, and acquisition claims"
+  default_prompt: "Use $v8-maritime-demand-strategist to pressure-test Neryth maritime demand and acquisition channels."

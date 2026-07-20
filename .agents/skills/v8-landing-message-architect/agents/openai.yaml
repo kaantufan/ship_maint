@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Landing Message Architect"
+  short_description: "Turn maritime evidence into honest messaging"
+  default_prompt: "Use $v8-landing-message-architect to build Neryth maritime positioning and copy from approved evidence."

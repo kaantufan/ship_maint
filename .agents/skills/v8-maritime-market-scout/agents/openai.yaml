@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Maritime Market Scout"
+  short_description: "Map maritime segments and market evidence"
+  default_prompt: "Use $v8-maritime-market-scout to map evidence-backed maritime entry segments for Neryth."

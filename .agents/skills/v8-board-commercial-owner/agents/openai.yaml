@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Board Commercial Owner"
+  short_description: "Review sales fit, support, and go-to-market risk"
+  default_prompt: "Use $v8-board-commercial-owner to independently review the Neryth V8 plan for commercial viability."

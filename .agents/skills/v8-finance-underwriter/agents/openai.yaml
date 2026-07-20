@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Finance Underwriter"
+  short_description: "Model pricing, costs, runway, and downside risk"
+  default_prompt: "Use $v8-finance-underwriter to build a source-led maritime pricing and unit-economics decision memo."

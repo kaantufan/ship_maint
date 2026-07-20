@@ -1,0 +1,4 @@
+interface:
+  display_name: "Run V8 Maritime Planning"
+  short_description: "Run the gated V8 maritime planning workflow"
+  default_prompt: "Use $source-command-v8-maritime-plan-run to continue the gated Neryth V8 maritime planning workflow."

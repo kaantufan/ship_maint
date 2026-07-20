@@ -1,0 +1,4 @@
+interface:
+  display_name: "V8 Adoption Workflow Engineer"
+  short_description: "Minimize crew input and onboarding friction"
+  default_prompt: "Use $v8-adoption-workflow-engineer to plan low-friction crew workflows and measurable adoption gates."
