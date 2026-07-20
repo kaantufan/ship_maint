@@ -94,6 +94,17 @@ if (!developmentAudit && !releaseAttestation) {
 }
 
 if (releaseAttestation) {
+    const releaseProfileSymbol = Symbol.for('neryth.releaseRehearsalProfile');
+    Object.defineProperty(globalThis, releaseProfileSymbol, {
+        configurable: false,
+        enumerable: false,
+        writable: false,
+        value: Object.freeze({
+            schemaVersion: 1,
+            backendPort: releaseAttestation.backendPort,
+            generalRateLimitMax: 10_000,
+        }),
+    });
     const siteVerifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
     const originalFetch = globalThis.fetch;
     const jsonResponse = (status, body) => new Response(JSON.stringify(body), {

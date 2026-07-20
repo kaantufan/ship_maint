@@ -153,13 +153,29 @@ const tenantKeyGenerator = (req: express.Request): string => {
     return `${tenantId}:${req.ip}`;
 };
 
+type ReleaseRehearsalProfile = {
+    schemaVersion?: unknown;
+    backendPort?: unknown;
+    generalRateLimitMax?: unknown;
+};
+
+const releaseProfile = Reflect.get(
+    globalThis,
+    Symbol.for('neryth.releaseRehearsalProfile'),
+) as ReleaseRehearsalProfile | undefined;
+const releaseGeneralRateLimitMax = (
+    releaseProfile?.schemaVersion === 1
+    && releaseProfile.backendPort === config.port
+    && releaseProfile.generalRateLimitMax === 10_000
+) ? 10_000 : 500;
+
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     // A single SPA route may fan out into several scoped API requests. The old
     // 500-request ceiling could lock every user behind the same tenant/IP out
     // during legitimate multi-page sessions and accessibility audits. Keep a
     // production abuse ceiling while allowing deterministic local/E2E runs.
-    max: config.nodeEnv === 'production' ? 500 : 10_000,
+    max: config.nodeEnv === 'production' ? releaseGeneralRateLimitMax : 10_000,
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,

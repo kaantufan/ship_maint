@@ -15,6 +15,7 @@ const selectedFacilityAssets = path.join(repoRoot, 'tests/e2e/08-selected-facili
 const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
 const personnelInvitationDelivery = path.join(repoRoot, 'tests/e2e/09-personnel-invitation-delivery.spec.ts');
 const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
+const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -288,6 +289,7 @@ test('attested preload answers only the exact local Turnstile contract without l
     return { status: result.status, body: await result.json() };
   };
   const output = {
+    releaseProfile: globalThis[Symbol.for('neryth.releaseRehearsalProfile')] ?? null,
     accepted: await verify('POST', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
     wrongToken: await verify('POST', process.env.TURNSTILE_SECRET_KEY, '9'.repeat(64)),
     wrongSecret: await verify('POST', '8'.repeat(64), process.env.E2E_GUARDED_TURNSTILE_TOKEN),
@@ -302,12 +304,28 @@ test('attested preload answers only the exact local Turnstile contract without l
   assert.doesNotMatch(result.stdout, new RegExp(value.environment.TURNSTILE_SECRET_KEY));
   assert.doesNotMatch(result.stdout, new RegExp(value.environment.E2E_GUARDED_TURNSTILE_TOKEN));
   assert.deepEqual(JSON.parse(result.stdout), {
+    releaseProfile: {
+      schemaVersion: 1,
+      backendPort: Number(value.environment.GUARDED_BACKEND_PORT),
+      generalRateLimitMax: 10_000,
+    },
     accepted: { status: 200, body: { success: true, hostname: '127.0.0.1', action: 'user-login' } },
     wrongToken: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
     wrongSecret: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
     wrongMethod: { status: 405, body: { success: false, 'error-codes': ['invalid-request-method'] } },
     delegated: 'delegated',
   });
+});
+
+test('ordinary production rate ceiling changes only inside the consumed release preload process', async () => {
+  const preloadSource = await readFile(loopbackPreload, 'utf8');
+  const backendSource = await readFile(backendIndex, 'utf8');
+  assert.match(preloadSource, /Symbol\.for\('neryth\.releaseRehearsalProfile'\)/);
+  assert.match(preloadSource, /generalRateLimitMax:\s*10_000/);
+  assert.match(backendSource, /Symbol\.for\('neryth\.releaseRehearsalProfile'\)/);
+  assert.match(backendSource, /releaseGeneralRateLimitMax[\s\S]*generalRateLimitMax === 10_000[\s\S]*\? 10_000[\s\S]*: 500/);
+  assert.match(backendSource, /config\.nodeEnv === 'production' \? releaseGeneralRateLimitMax : 10_000/);
+  assert.doesNotMatch(backendSource, /NERYTH_RELEASE_GENERAL_RATE_LIMIT_MAX/);
 });
 
 test('guarded browser fixture keeps local Turnstile injection behind release manifest attestation', async () => {
