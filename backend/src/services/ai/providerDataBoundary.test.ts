@@ -102,6 +102,75 @@ describe('providerDataBoundary', () => {
         expect(result).toContain('bearing 6205-2RS');
     });
 
+    it.each(['chat', 'embedding'] as const)(
+        'masks maritime and lowercase personnel identity for external %s transmission',
+        operation => {
+            const policy = resolveProviderDataBoundaryPolicy('openai', operation);
+            const input = [
+                'Chief Engineer Kaan Tufan inspected pump P-101',
+                'Crew member Ece Demir completed the inspection',
+                'crew_id=CRW-007 signed off work order WO-12',
+                'technician ayşe yılmaz inspected pump P-101',
+            ].join('\n');
+
+            const result = prepareProviderData(input, policy);
+
+            for (const sentinel of ['Kaan Tufan', 'Ece Demir', 'CRW-007', 'ayşe yılmaz']) {
+                expect(result).not.toContain(sentinel);
+            }
+            expect(result.match(/\[REDACTED:[a-f0-9]{16}\]/g)).toHaveLength(4);
+            expect(result).toContain('pump P-101');
+            expect(result).toContain('work order WO-12');
+        },
+    );
+
+    it('masks narrowly structured maritime personnel names and identifiers', () => {
+        const input = [
+            'Chief Engineer: Kaan Tufan',
+            'Crew member=Ece Demir',
+            'Chief Engineer ID: CE-009',
+            'crew-member-id=CRW-007',
+            'Chief Engineer Full Name: Deniz Kaya',
+            'crew_member_name=Selin Aksoy',
+        ].join('\n');
+
+        const result = prepareProviderData(input, externalChat);
+
+        for (const sentinel of [
+            'Kaan Tufan',
+            'Ece Demir',
+            'CE-009',
+            'CRW-007',
+            'Deniz Kaya',
+            'Selin Aksoy',
+        ]) {
+            expect(result).not.toContain(sentinel);
+        }
+        expect(result.match(/\[REDACTED:[a-f0-9]{16}\]/g)).toHaveLength(6);
+    });
+
+    it('does not mistake role actions or company and equipment context for personnel names', () => {
+        const input = [
+            'Company: Neryth Maritime',
+            'company_id=company-maritime-01',
+            'Facility: MV Bosphorus',
+            'facility_id=facility-vessel-07',
+            'System: Main Engine',
+            'system_id=system-main-engine-01',
+            'Asset: Cooling Pump P-101',
+            'asset_id=AST-404',
+            'Part: bearing 6205-2RS',
+            'part_id=PART-6205',
+            'Chief Engineer inspected Main Engine ME-01',
+            'Crew member completed checklist CL-7',
+            'technician inspected pump P-101',
+            'Technician Main Engine inspected auxiliary system AUX-2',
+            'Technician Cooling Pump checked bearing 6205-2RS',
+        ].join('\n');
+
+        expect(prepareProviderData(input, externalChat)).toBe(input);
+    });
+
     it('preserves company, facility and technical identifiers while masking personnel identity', () => {
         const input = [
             'Company: Neryth Maritime',

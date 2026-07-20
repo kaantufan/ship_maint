@@ -73,6 +73,7 @@ const PERSON_NAME_KEY = [
     'full[_\\s-]?name',
     'tam[_\\s-]?ad',
     'ad[_\\s-]?soyad',
+    '(?:chief[_\\s-]?engineer|crew[_\\s-]?member)(?:[_\\s-]?(?:full[_\\s-]?name|name|ad[ıi]|isim))?',
     '(?:employee|personnel|personel|staff|technician|teknisyen|worker|user|çalışan|calisan)[_\\s-]?(?:full[_\\s-]?name|name|ad[ıi]|isim)',
     '(?:assigned[_\\s-]?to|requested[_\\s-]?by|created[_\\s-]?by|completed[_\\s-]?by|performed[_\\s-]?by|approved[_\\s-]?by)(?:[_\\s-]?name)?',
     '(?:atanan|talep[_\\s-]?eden|oluşturan|olusturan|tamamlayan|gerçekleştiren|gerceklestiren|onaylayan)(?:[_\\s-]?(?:ad[ıi]|isim))?',
@@ -88,6 +89,7 @@ const PERSON_NAME_KEY = [
 ].join('|');
 const PERSON_IDENTIFIER_KEY = [
     '(?:employee|personnel|personel|staff|technician|teknisyen|worker|user|çalışan|calisan)[_\\s-]?(?:id|identifier|number|no|numarası|numarasi)',
+    '(?:chief[_\\s-]?engineer|crew(?:[_\\s-]?member)?)[_\\s-]?(?:id|identifier|number|no|numarası|numarasi)',
     '(?:assigned[_\\s-]?to|requested[_\\s-]?by|created[_\\s-]?by|completed[_\\s-]?by|performed[_\\s-]?by|approved[_\\s-]?by)[_\\s-]?id',
     '(?:atanan|talep[_\\s-]?eden|oluşturan|olusturan|tamamlayan|gerçekleştiren|gerceklestiren|onaylayan)[_\\s-]?(?:id|kimlik|no|numarası|numarasi)',
 ].join('|');
@@ -125,7 +127,13 @@ const PERSON_CONTEXT = [
     'gerceklestiren',
     'onaylayan',
 ].join('|');
+const MARITIME_PERSON_CONTEXT = [
+    'chief[_\\s-]?engineer',
+    'crew[_\\s-]?member',
+].join('|');
+const PERSON_IDENTITY_CONTEXT = `(?:${PERSON_CONTEXT}|${MARITIME_PERSON_CONTEXT})`;
 const PERSON_NAME_TOKEN = String.raw`\p{Lu}[\p{L}\p{M}'’.-]{1,63}`;
+const CASE_AGNOSTIC_PERSON_NAME_TOKEN = String.raw`\p{L}[\p{L}\p{M}'’.-]{1,63}`;
 const PERSON_NAME_PARTICLE = String.raw`(?:al|bin|da|de|del|der|di|dos|du|el|la|le|van|von)`;
 const CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN = new RegExp(
     `\\b(?:${PERSON_CONTEXT})\\b[ \\t]+`,
@@ -135,11 +143,52 @@ const PERSON_NAME_VALUE_PATTERN = new RegExp(
     `^(${PERSON_NAME_TOKEN}(?:[ \\t]+(?:${PERSON_NAME_PARTICLE}[ \\t]+)?${PERSON_NAME_TOKEN}){1,4})`,
     'u',
 );
+const PERSON_ACTION = [
+    'approved',
+    'assigned',
+    'checked',
+    'completed',
+    'created',
+    'inspected',
+    'performed',
+    'recorded',
+    'reported',
+    'requested',
+    'signed',
+    'verified',
+].join('|');
+const ACTION_BOUND_PERSON_NAME_VALUE_PATTERN = new RegExp(
+    `^(${CASE_AGNOSTIC_PERSON_NAME_TOKEN}`
+    + `(?:[ \\t]+(?:${PERSON_NAME_PARTICLE}[ \\t]+)?${CASE_AGNOSTIC_PERSON_NAME_TOKEN}){1,4}?)`
+    + `(?=[ \\t]+(?:${PERSON_ACTION})\\b)`,
+    'iu',
+);
+const ACTION_BOUND_PERSON_NAME_PREFIX_PATTERN = new RegExp(
+    `\\b${PERSON_IDENTITY_CONTEXT}\\b[ \\t]+`,
+    'giu',
+);
 const CONTEXTUAL_PERSON_IDENTIFIER_PATTERN = new RegExp(
-    `(\\b(?:${PERSON_CONTEXT})\\b[ _\\t-]+(?:id|identifier|number|no|numarası|numarasi|kimlik)[ \\t]+)`
+    `(\\b${PERSON_IDENTITY_CONTEXT}\\b[ _\\t-]+(?:id|identifier|number|no|numarası|numarasi|kimlik)[ \\t]+)`
     + `([A-Za-z0-9][A-Za-z0-9._:-]{2,127})`,
     'giu',
 );
+const NON_PERSON_CONTEXT_WORDS = new Set([
+    'asset',
+    'bearing',
+    'checklist',
+    'company',
+    'engine',
+    'equipment',
+    'facility',
+    'inspection',
+    'maintenance',
+    'order',
+    'part',
+    'pump',
+    'system',
+    'work',
+    ...PERSON_ACTION.split('|'),
+]);
 
 function assertKnownProvider(provider: AIProvider): void {
     if (provider !== 'openai' && provider !== 'anthropic' && provider !== 'ollama') {
@@ -426,7 +475,8 @@ function maskPersonnelIdentity(value: string): string {
         CONTEXTUAL_PERSON_IDENTIFIER_PATTERN,
         (_match, prefix: string, identifier: string) => `${prefix}${placeholderFor(identifier)}`,
     );
-    return maskContextualPersonNames(contextualIdentifiersMasked);
+    const titledNamesMasked = maskContextualPersonNames(contextualIdentifiersMasked);
+    return maskActionBoundPersonNames(titledNamesMasked);
 }
 
 function maskContextualPersonNames(value: string): string {
@@ -439,7 +489,7 @@ function maskContextualPersonNames(value: string): string {
         if (nameStart < copiedUntil) continue;
 
         const nameMatch = PERSON_NAME_VALUE_PATTERN.exec(value.slice(nameStart));
-        if (!nameMatch) continue;
+        if (!nameMatch || containsNonPersonContextWord(nameMatch[1])) continue;
 
         const name = nameMatch[1];
         const nameEnd = nameStart + name.length;
@@ -450,6 +500,38 @@ function maskContextualPersonNames(value: string): string {
     }
 
     CONTEXTUAL_PERSON_NAME_PREFIX_PATTERN.lastIndex = 0;
+    output.push(value.slice(copiedUntil));
+    return output.join('');
+}
+
+function containsNonPersonContextWord(candidate: string): boolean {
+    return candidate
+        .toLocaleLowerCase('en-US')
+        .split(/[ \\t]+/)
+        .some(token => NON_PERSON_CONTEXT_WORDS.has(token.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '')));
+}
+
+function maskActionBoundPersonNames(value: string): string {
+    const output: string[] = [];
+    let copiedUntil = 0;
+    ACTION_BOUND_PERSON_NAME_PREFIX_PATTERN.lastIndex = 0;
+
+    while (ACTION_BOUND_PERSON_NAME_PREFIX_PATTERN.exec(value) !== null) {
+        const nameStart = ACTION_BOUND_PERSON_NAME_PREFIX_PATTERN.lastIndex;
+        if (nameStart < copiedUntil) continue;
+
+        const nameMatch = ACTION_BOUND_PERSON_NAME_VALUE_PATTERN.exec(value.slice(nameStart));
+        if (!nameMatch || containsNonPersonContextWord(nameMatch[1])) continue;
+
+        const name = nameMatch[1];
+        const nameEnd = nameStart + name.length;
+        output.push(value.slice(copiedUntil, nameStart));
+        output.push(placeholderFor(name));
+        copiedUntil = nameEnd;
+        ACTION_BOUND_PERSON_NAME_PREFIX_PATTERN.lastIndex = nameEnd;
+    }
+
+    ACTION_BOUND_PERSON_NAME_PREFIX_PATTERN.lastIndex = 0;
     output.push(value.slice(copiedUntil));
     return output.join('');
 }
