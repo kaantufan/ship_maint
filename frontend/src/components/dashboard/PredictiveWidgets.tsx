@@ -83,10 +83,15 @@ function CardShell({ icon: Icon, title, children, badge }: {
   );
 }
 
-function Evidence({ dataPointCount }: { dataPointCount: number }) {
+function Evidence({ dataPointCount, placement = 'card' }: {
+  dataPointCount: number;
+  placement?: 'card' | 'row';
+}) {
   const { t } = useTranslation();
   return (
-    <p className="mt-3 border-t border-n-border pt-2 text-xs text-n-muted">
+    <p className={placement === 'card'
+      ? 'mt-3 border-t border-n-border pt-2 text-xs text-n-muted'
+      : 'mt-1 text-xs text-n-muted'}>
       {t('dashboard.predictive.heuristicEvidence', { count: dataPointCount })}
     </p>
   );
@@ -126,13 +131,15 @@ function EquipmentHealthCard({ parts }: { parts: Array<HighRiskPart & HeuristicE
     <CardShell icon={Activity} title={t('dashboard.predictive.equipmentHealth')}>
       <ul className="space-y-2">
         {top3.map((part) => (
-          <li key={part.partId} className="flex items-center justify-between">
-            <span className="text-sm text-n-text truncate mr-2">{part.partName}</span>
-            <RiskBadge percent={part.riskPercent} />
+          <li key={part.partId}>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-n-text truncate mr-2">{part.partName}</span>
+              <RiskBadge percent={part.riskPercent} />
+            </div>
+            <Evidence dataPointCount={part.dataPointCount} placement="row" />
           </li>
         ))}
       </ul>
-      <Evidence dataPointCount={top3[0].dataPointCount} />
     </CardShell>
   );
 }
@@ -181,10 +188,10 @@ function PMOptimizationCard({ recommendations }: {
             <div className="text-xs text-n-muted mt-0.5">
               {rec.currentIntervalDays}d → {rec.optimalIntervalDays}d
             </div>
+            <Evidence dataPointCount={rec.dataPointCount} placement="row" />
           </li>
         ))}
       </ul>
-      <Evidence dataPointCount={top3[0].dataPointCount} />
     </CardShell>
   );
 }

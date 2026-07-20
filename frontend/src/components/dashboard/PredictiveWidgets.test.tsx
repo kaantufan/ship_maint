@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { mockApi, mockFacilityState } = vi.hoisted(() => ({
@@ -166,6 +166,43 @@ describe('PredictiveWidgets facility scoping', () => {
 
     expect(await screen.findByText('Heuristic estimate · based on 20 data points')).toBeVisible();
     expect(screen.queryByText(/confidence|reliable/i)).not.toBeInTheDocument();
+  });
+
+  it('associates each failure and PM estimate with its own data-point count', async () => {
+    mockFacilityState.currentFacilityId = 'facility-a';
+    mockApi.get.mockResolvedValue({
+      data: {
+        data: {
+          highRiskParts: [
+            { partId: 'part-a', partName: 'Pump A', riskPercent: 72, isSufficient: true, estimateKind: 'HEURISTIC', method: 'WEIBULL_APPROXIMATION', dataPointCount: 20 },
+            { partId: 'part-b', partName: 'Pump B', riskPercent: 64, isSufficient: true, estimateKind: 'HEURISTIC', method: 'WEIBULL_APPROXIMATION', dataPointCount: 47 },
+          ],
+          costForecast: null,
+          pmRecommendations: [
+            { partId: 'part-a', partName: 'Generator A', currentIntervalDays: 90, optimalIntervalDays: 60, potentialSavings: 400, isSufficient: true, estimateKind: 'HEURISTIC', method: 'COST_RATE_GRID_SEARCH', dataPointCount: 30 },
+            { partId: 'part-b', partName: 'Generator B', currentIntervalDays: 120, optimalIntervalDays: 75, potentialSavings: 250, isSufficient: true, estimateKind: 'HEURISTIC', method: 'COST_RATE_GRID_SEARCH', dataPointCount: 68 },
+          ],
+          technicianWorkload: [],
+        },
+      },
+    });
+
+    renderWidgets(makeQueryClient());
+
+    const pumpA = (await screen.findByText('Pump A')).closest('li');
+    const pumpB = screen.getByText('Pump B').closest('li');
+    const generatorA = screen.getByText('Generator A').closest('li');
+    const generatorB = screen.getByText('Generator B').closest('li');
+
+    expect(pumpA).not.toBeNull();
+    expect(pumpB).not.toBeNull();
+    expect(generatorA).not.toBeNull();
+    expect(generatorB).not.toBeNull();
+    expect(within(pumpA!).getByText('Heuristic estimate · based on 20 data points')).toBeVisible();
+    expect(within(pumpB!).getByText('Heuristic estimate · based on 47 data points')).toBeVisible();
+    expect(within(generatorA!).getByText('Heuristic estimate · based on 30 data points')).toBeVisible();
+    expect(within(generatorB!).getByText('Heuristic estimate · based on 68 data points')).toBeVisible();
+    expect(screen.getAllByText(/Heuristic estimate · based on/)).toHaveLength(4);
   });
 
   it('shows exact current and required record counts for insufficient models', async () => {
