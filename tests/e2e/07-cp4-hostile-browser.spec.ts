@@ -338,7 +338,10 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await context.setOffline(true);
         await expect(page.getByText(/offline|read[.]only|çevrimdışı|salt okunur/i)).toBeVisible();
         const create = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
-        if (await create.count()) await expect(create).toBeDisabled();
+        await expect.poll(async () => {
+            const count = await create.count();
+            return count === 0 ? 'absent' : await create.isDisabled() ? 'disabled' : 'enabled';
+        }).not.toBe('enabled');
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
     });
 

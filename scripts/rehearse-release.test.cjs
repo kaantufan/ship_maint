@@ -444,6 +444,19 @@ test('CP4 technician selects the fixture-owned inventory facility before creatin
   );
 });
 
+test('CP4 offline mutation assertion is atomic across fail-closed affordance removal', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('offline mutation"),
+    source.indexOf("test('keyboard, semantic"),
+  );
+  assert.match(flow, /expect\.poll/);
+  assert.match(flow, /count === 0 \? 'absent'/);
+  assert.match(flow, /\? 'disabled' : 'enabled'/);
+  assert.match(flow, /not\.toBe\('enabled'\)/);
+  assert.doesNotMatch(flow, /if \(await create\.count\(\)\)/);
+});
+
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
   const probe = `
 const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');
