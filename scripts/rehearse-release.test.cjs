@@ -16,6 +16,7 @@ const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
 const personnelInvitationDelivery = path.join(repoRoot, 'tests/e2e/09-personnel-invitation-delivery.spec.ts');
 const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
 const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
+const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -402,6 +403,18 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   assert.match(configSource, /timeout:\s*30_000/);
   assert.doesNotMatch(configSource, /serviceWorkers:\s*['"]block['"]/);
   assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
+});
+
+test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside its portal', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const helper = source.slice(
+    source.indexOf('async function dismissOnboardingTour'),
+    source.indexOf('async function selectFacility'),
+  );
+  assert.match(helper, /#react-joyride-portal/);
+  assert.match(helper, /\[role="dialog"\], \[role="alertdialog"\]/);
+  assert.doesNotMatch(helper, /getByRole\('alertdialog'/);
+  assert.doesNotMatch(helper, /waitForTimeout/);
 });
 
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {

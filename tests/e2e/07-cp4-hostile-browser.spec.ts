@@ -77,13 +77,12 @@ async function dismissOnboardingTour(page: import('@playwright/test').Page): Pro
     // The tour mounts asynchronously after the authenticated shell paint. The
     // responsive and axe assertions must inspect the shell, never an overlay
     // that intentionally dims and obscures it.
-    await page.waitForTimeout(750);
     // react-joyride renders its portal as a dialog (not consistently an
     // alertdialog) and the first welcome step exposes only the close icon and
     // the primary Next button. Scope the probe to the portal so a normal
     // page button can never be mistaken for the tour's dismiss action.
     const portal = page.locator('#react-joyride-portal');
-    const tour = page.getByRole('alertdialog', { name: /welcome to neryth cmms/i }).first();
+    const tour = portal.locator('[role="dialog"], [role="alertdialog"]').first();
     try {
         // The portal is mounted after the authenticated shell, so a fixed
         // sleep can race it. Wait for the semantic dialog itself instead of
