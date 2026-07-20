@@ -703,18 +703,18 @@ test('CP4 requester approval denial targets the fixture heading unambiguously', 
   assert.doesNotMatch(flow, /getByRole\('heading'\)\)/);
 });
 
-test('CP4 offline mutation assertion is atomic across fail-closed affordance removal', async () => {
+test('CP4 offline mutation waits for the page-level policy before asserting the exact disabled affordance', async () => {
   const source = await readFile(cp4HostileBrowser, 'utf8');
   const flow = source.slice(
     source.indexOf("test('offline mutation"),
     source.indexOf("test('keyboard, semantic"),
   );
   assert.match(flow, /context\.setOffline\(true\)[\s\S]*dispatchEvent\(new Event\('offline'\)\)/);
-  assert.match(flow, /expect\.poll/);
-  assert.match(flow, /count === 0 \? 'absent'/);
-  assert.match(flow, /\? 'disabled' : 'enabled'/);
-  assert.match(flow, /not\.toBe\('enabled'\)/);
-  assert.doesNotMatch(flow, /if \(await create\.count\(\)\)/);
+  assert.match(flow, /getByRole\('main'\)[\s\S]*getByRole\('status'\)/);
+  assert.match(flow, /expect\(onlineRequiredStatus\)\.toBeVisible\(\)/);
+  assert.match(flow, /expect\(create\)\.toBeDisabled\(\)/);
+  assert.doesNotMatch(flow, /getByText\(\/offline/);
+  assert.doesNotMatch(flow, /expect\.poll/);
 });
 
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {

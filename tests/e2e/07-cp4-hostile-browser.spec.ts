@@ -337,12 +337,13 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
         await context.setOffline(true);
         await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-        await expect(page.getByText(/offline|read[.]only|çevrimdışı|salt okunur/i)).toBeVisible();
-        const create = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
-        await expect.poll(async () => {
-            const count = await create.count();
-            return count === 0 ? 'absent' : await create.isDisabled() ? 'disabled' : 'enabled';
-        }).not.toBe('enabled');
+        const materialRequestsPage = page.getByRole('main');
+        const onlineRequiredStatus = materialRequestsPage.getByRole('status').filter({
+            hasText: /an internet connection is required to make changes|değişiklik yapmak için internet bağlantısı gerekir/i,
+        });
+        await expect(onlineRequiredStatus).toBeVisible();
+        const create = materialRequestsPage.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
+        await expect(create).toBeDisabled();
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
     });
 
