@@ -1,10 +1,16 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import FacilitySwitcher from './FacilitySwitcher';
 import { useFacilityStore } from '../store/facilityStore';
+import { useAuthStore, type User } from '../store/authStore';
+import {
+  clearActivePrincipal,
+  PRINCIPAL_STORAGE_NAMESPACE,
+  writePrincipalValue,
+} from '../lib/principalStorage';
 
 const mockGetAll = vi.fn();
 
@@ -42,8 +48,32 @@ function renderSwitcher() {
   );
 }
 
+function makeUser(userId: string, companyId: string): User {
+  return {
+    id: userId,
+    companyId,
+    email: `${userId}@neryth.test`,
+    name: userId,
+    role: 'ADMIN',
+    companyName: companyId,
+  };
+}
+
+function resetAuthState() {
+  useAuthStore.setState({
+    token: null,
+    refreshToken: null,
+    user: null,
+    isAuthenticated: false,
+    sessionEpoch: 0,
+  });
+  clearActivePrincipal();
+}
+
 describe('FacilitySwitcher facility status boundary', () => {
   beforeEach(() => {
+    localStorage.clear();
+    resetAuthState();
     mockGetAll.mockResolvedValue({
       data: [
         { id: 'active', name: 'Active Facility', sector: 'MARITIME', isActive: true, isDeleted: false },
@@ -58,6 +88,8 @@ describe('FacilitySwitcher facility status boundary', () => {
     cleanup();
     vi.clearAllMocks();
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+    resetAuthState();
+    localStorage.clear();
   });
 
   it('hides inactive/deleted rows and preserves status metadata on selection', async () => {
@@ -75,5 +107,95 @@ describe('FacilitySwitcher facility status boundary', () => {
       isActive: true,
       isDeleted: false,
     });
+  });
+});
+
+describe('FacilitySwitcher principal/data hydration ordering', () => {
+  const facilities = [
+    { id: 'facility-a', name: 'Audit A', sector: 'DEFAULT' as const, isActive: true, isDeleted: false },
+    { id: 'facility-b', name: 'Audit B', sector: 'MARITIME' as const, isActive: true, isDeleted: false },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetAuthState();
+    useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+    mockGetAll.mockResolvedValue({ data: facilities });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+    resetAuthState();
+    localStorage.clear();
+  });
+
+  it('hydrates when facility data resolves before the authenticated principal', async () => {
+    renderSwitcher();
+    fireEvent.click(await screen.findByRole('button', { name: /facilities\.selectFacility/i }));
+    await screen.findByRole('option', { name: /Audit A/i });
+    expect(useFacilityStore.getState().currentFacility).toBeNull();
+
+    act(() => {
+      useAuthStore.getState().login('access-a', 'refresh-a', makeUser('user-a', 'company-a'));
+    });
+
+    await waitFor(() => expect(useFacilityStore.getState().currentFacilityId).toBe('facility-a'));
+  });
+
+  it('hydrates when the authenticated principal exists before facility data resolves', async () => {
+    let resolveFacilities!: (value: { data: typeof facilities }) => void;
+    mockGetAll.mockReturnValue(new Promise((resolve) => {
+      resolveFacilities = resolve;
+    }));
+    act(() => {
+      useAuthStore.getState().login('access-a', 'refresh-a', makeUser('user-a', 'company-a'));
+    });
+
+    renderSwitcher();
+    expect(useFacilityStore.getState().currentFacility).toBeNull();
+    await act(async () => {
+      resolveFacilities({ data: facilities });
+    });
+
+    await waitFor(() => expect(useFacilityStore.getState().currentFacilityId).toBe('facility-a'));
+  });
+
+  it('rehydrates isolated persisted selection when principal switches from A to B', async () => {
+    writePrincipalValue(PRINCIPAL_STORAGE_NAMESPACE.facilitySelection, {
+      companyId: 'company-a',
+      userId: 'user-a',
+    }, {
+      currentFacilityId: 'facility-b',
+      currentFacility: facilities[1],
+    });
+    writePrincipalValue(PRINCIPAL_STORAGE_NAMESPACE.facilitySelection, {
+      companyId: 'company-b',
+      userId: 'user-b',
+    }, {
+      currentFacilityId: 'facility-a',
+      currentFacility: facilities[0],
+    });
+    act(() => {
+      useAuthStore.getState().login('access-a', 'refresh-a', makeUser('user-a', 'company-a'));
+    });
+    renderSwitcher();
+    await waitFor(() => expect(useFacilityStore.getState().currentFacilityId).toBe('facility-b'));
+
+    act(() => {
+      useAuthStore.getState().login('access-b', 'refresh-b', makeUser('user-b', 'company-b'));
+    });
+
+    await waitFor(() => expect(useFacilityStore.getState().currentFacilityId).toBe('facility-a'));
+  });
+
+  it('does not hydrate any facility while the authenticated principal is null', async () => {
+    renderSwitcher();
+    fireEvent.click(await screen.findByRole('button', { name: /facilities\.selectFacility/i }));
+    await screen.findByRole('option', { name: /Audit A/i });
+
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useFacilityStore.getState().currentFacility).toBeNull();
   });
 });

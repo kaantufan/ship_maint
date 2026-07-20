@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { CaretDown as ChevronDown, Buildings, Check, Plus } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useFacilityStore, isSelectableFacility, type FacilityInfo, type Sector } from '../store/facilityStore';
-import { getActivePrincipal } from '../lib/principalStorage';
+import { useAuthStore } from '../store/authStore';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 
@@ -31,6 +31,12 @@ export default function FacilitySwitcher() {
   const navigate = useNavigate();
   const { t: i18t } = useTranslation();
   const { currentFacility, setCurrentFacility } = useFacilityStore();
+  const principalCompanyId = useAuthStore((state) => (
+    state.isAuthenticated ? state.user?.companyId ?? null : null
+  ));
+  const principalUserId = useAuthStore((state) => (
+    state.isAuthenticated ? state.user?.id ?? null : null
+  ));
 
   // v7.4 A23: reset + focus search whenever the dropdown opens
   useEffect(() => {
@@ -72,13 +78,14 @@ export default function FacilitySwitcher() {
   // available. This prevents a revoked/deleted/inactive facility from flashing
   // into the store and being sent as X-Facility-ID during bootstrap.
   useEffect(() => {
-    if (!data) return;
-    const principal = getActivePrincipal();
-    if (!principal) return;
-    useFacilityStore.getState().hydrateForPrincipal(principal, facilities);
+    if (!data || !principalCompanyId || !principalUserId) return;
+    useFacilityStore.getState().hydrateForPrincipal({
+      companyId: principalCompanyId,
+      userId: principalUserId,
+    }, facilities);
     // `data` is the query identity; `facilities` is derived from that payload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, [data, principalCompanyId, principalUserId]);
 
   const selectableFacilities = facilities.filter(isSelectableFacility);
 
