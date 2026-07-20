@@ -47,6 +47,17 @@ const aiRateLimitDaily = rateLimit({
   legacyHeaders: false,
   validate: false});
 
+// Status polling is cheaper than chat but still reaches the provider when the
+// short service cache expires. Keep it user-scoped and bounded independently.
+const aiStatusRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 12,
+  keyGenerator: aiUserKey,
+  message: { error: { code: 'AI_STATUS_LIMIT', message: 'Too many AI status checks. Please try again shortly.' } },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false});
+
 // --- POST /chat ---
 
 const VALID_CHATBOT_TYPES = ['HELP', 'MANUAL', 'MAINTENANCE'] as const;
@@ -105,6 +116,7 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         content: result.content,
         sources: result.sources,
         confidence: result.confidence,
+        code: result.code,
         conversationId: result.conversationId,
         tokensUsed: result.tokensUsed}});
   } catch (error) {
@@ -144,56 +156,103 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
     }
   }
 
-  let quotaReservation: AiQuotaReservation | null;
-  try {
-    const modelInfo = getModelInfo();
-    const estimatedTokens = message.length / 4 + 1500;
-    quotaReservation = await assertAiQuotaAvailable(
-      req.user!.companyId,
-      req.user!.id,
-      estimatedTokens,
-      estimateCost(modelInfo.provider, modelInfo.chatModel, Math.ceil(estimatedTokens * 0.75), Math.ceil(estimatedTokens * 0.25)),
-    );
-  } catch (error) {
-    if (error instanceof ForbiddenError) return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
-    return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
-  }
-
-  // SSE headers
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no'); // nginx/caddy: disable buffering
-  res.flushHeaders?.();
-
-  // Heartbeat to keep connection alive on proxies
-  const heartbeat = setInterval(() => {
-    res.write(': ping\n\n');
-  }, 15000);
-
+  const abortController = new AbortController();
+  let quotaReservation: AiQuotaReservation | null = null;
+  let reservationHandedOff = false;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let sseStarted = false;
+  let streamCompleted = false;
+  let cleanedUp = false;
   const cleanup = () => {
-    clearInterval(heartbeat);
-    try { res.end(); } catch { /* connection already closed */ }
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (heartbeat) clearInterval(heartbeat);
+    res.off('close', handleConnectionClose);
+    if (!res.writableEnded && !abortController.signal.aborted) {
+      try { res.end(); } catch { /* connection already closed */ }
+    }
+  };
+  const handleConnectionClose = () => {
+    if (!streamCompleted) abortController.abort();
+    cleanup();
   };
 
-  req.on('close', cleanup);
+  res.on('close', handleConnectionClose);
 
   try {
-    for await (const chunk of streamChatSvc(
+    try {
+      const modelInfo = getModelInfo();
+      const estimatedTokens = message.length / 4 + 1500;
+      quotaReservation = await assertAiQuotaAvailable(
+        req.user!.companyId,
+        req.user!.id,
+        estimatedTokens,
+        estimateCost(modelInfo.provider, modelInfo.chatModel, Math.ceil(estimatedTokens * 0.75), Math.ceil(estimatedTokens * 0.25)),
+      );
+    } catch (error) {
+      if (abortController.signal.aborted) return;
+      if (error instanceof ForbiddenError) {
+        return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+      }
+      return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
+    }
+
+    // A close can race with quota acquisition. Do not flush headers or hand
+    // ownership to a generator after the client has already disconnected.
+    if (abortController.signal.aborted) return;
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no'); // nginx/caddy: disable buffering
+    sseStarted = true;
+    res.flushHeaders?.();
+
+    heartbeat = setInterval(() => {
+      res.write(': ping\n\n');
+    }, 15000);
+
+    const serviceStream = streamChatSvc(
       message,
       chatbotType,
       req.user!.companyId,
       req.user!.id,
-      { facilityId, conversationId, quotaReservation: quotaReservation ?? undefined }
-    )) {
+      {
+        facilityId,
+        conversationId,
+        quotaReservation: quotaReservation ?? undefined,
+        abortSignal: abortController.signal,
+      }
+    );
+    // streamChat owns release/retention from its first iteration onward. Set
+    // the flag only after constructing the service iterable successfully.
+    reservationHandedOff = true;
+
+    for await (const chunk of serviceStream) {
+      if (abortController.signal.aborted) break;
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       if (chunk.done) break;
     }
-    res.write('event: end\ndata: {}\n\n');
-  } catch (error) {
-    logger.error('AI stream failed', { error: error instanceof Error ? error.message : String(error) });
-    res.write(`event: error\ndata: ${JSON.stringify({ message: 'Stream failed' })}\n\n`);
+    if (!abortController.signal.aborted) {
+      res.write('event: end\ndata: {}\n\n');
+    }
+  } catch {
+    if (!abortController.signal.aborted) {
+      logger.error('AI stream failed', {
+        companyId: req.user!.companyId,
+        event: 'AI_CHAT_STREAM_ROUTE_FAILED',
+      });
+      if (sseStarted || res.headersSent) {
+        res.write(`event: error\ndata: ${JSON.stringify({ message: 'Stream failed' })}\n\n`);
+      } else {
+        res.status(500).json({ error: { code: 'AI_STREAM_ERROR', message: 'Failed to start AI stream' } });
+      }
+    }
   } finally {
+    streamCompleted = true;
+    if (quotaReservation && !reservationHandedOff) {
+      await quotaReservation.release();
+    }
     cleanup();
   }
 });
@@ -333,7 +392,7 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
 });
 
 // --- GET /status — provider-aware health check ---
-router.get('/status', authenticate, async (_req: Request, res: Response) => {
+router.get('/status', authenticate, aiStatusRateLimit, async (_req: Request, res: Response) => {
   try {
     const health = await checkChatHealth();
     res.json({
@@ -342,11 +401,11 @@ router.get('/status', authenticate, async (_req: Request, res: Response) => {
         available: health.healthy,
         provider: health.provider,
         models: {
-          embedding: process.env.OPENAI_EMBEDDING_MODEL || process.env.OLLAMA_EMBEDDING_MODEL || 'text-embedding-3-small',
+          embedding: health.embeddingModel,
           chat: health.chatModel},
         error: health.error}});
-  } catch (error) {
-    logger.error('AI status check failed', { error });
+  } catch {
+    logger.error('AI status check failed', { event: 'AI_STATUS_CHECK_FAILED' });
     res.status(500).json({
       error: { code: 'STATUS_ERROR', message: 'Failed to check AI status' }});
   }

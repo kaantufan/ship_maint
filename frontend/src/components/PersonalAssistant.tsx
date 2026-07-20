@@ -97,6 +97,9 @@ export default function PersonalAssistant() {
             {visible && (
                 <motion.div
                     className="fixed inset-0 z-[100] flex items-center justify-center bg-n-bg/80 backdrop-blur-sm"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="personal-assistant-title"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -111,7 +114,7 @@ export default function PersonalAssistant() {
                     >
                         {/* Greeting */}
                         <div className="text-center mb-6">
-                            <h1 className="text-2xl font-bold text-n-text">
+                            <h1 id="personal-assistant-title" className="text-2xl font-bold text-n-text">
                                 {t('welcome.greeting', { name: user?.name ?? t('welcome.defaultName') })} 👋
                             </h1>
                             <p className="text-n-text-sub mt-1">

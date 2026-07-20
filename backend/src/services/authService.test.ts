@@ -45,7 +45,7 @@ const mockBcryptCompare = vi.hoisted(() => vi.fn());
         'refreshToken', 'adminUser', 'rank', 'supplier',
         'facilityAssignment', 'partAssignment', 'tenantDomain',
         'auditLog', 'document', 'facilityType', 'maintenanceType',
-        'loginAttempt', 'deviceSession',
+        'loginAttempt', 'deviceSession', 'notificationOutbox',
     ];
 
     for (const m of models) {
@@ -169,6 +169,8 @@ describe('AuthService', () => {
         mockPrisma.deviceSession.findFirst.mockResolvedValue(null);
         mockPrisma.deviceSession.findMany.mockResolvedValue([]);
         mockPrisma.deviceSession.create.mockResolvedValue({});
+        mockPrisma.notificationOutbox.create.mockResolvedValue({ id: 'security-outbox-1' });
+        mockPrisma.notificationOutbox.findMany.mockResolvedValue([]);
         mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState());
         mockBcryptCompare.mockResolvedValue(true);
 
@@ -209,6 +211,18 @@ describe('AuthService', () => {
                     ipAddress: '10.0.0.5',
                 }),
             });
+            expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    eventType: 'SECURITY_NEW_DEVICE_LOGIN',
+                    recipientId: 'user-1',
+                    recipientEmailSnapshot: null,
+                    payload: expect.objectContaining({
+                        browser: 'Chrome 120',
+                        os: 'Windows',
+                        ipAddress: '10.0.0.5',
+                    }),
+                }),
+            }));
         });
 
         it('revokes the previous same-device token before relinking the device', async () => {
@@ -673,6 +687,70 @@ describe('AuthService', () => {
     });
 
     describe('device session removal', () => {
+        it('queues a digest-only deletion confirmation and supersedes only the same device', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'user-1', isActive: true, deletedAt: null, emailDeliveryComplaintAt: null,
+            });
+            mockPrisma.deviceSession.findFirst.mockResolvedValue({
+                id: 'device-1', deleteConfirmToken: null, deleteConfirmExpires: null,
+            });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.notificationOutbox.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.notificationOutbox.findMany.mockResolvedValue([
+                { id: 'same-old', invitationId: 'old-intent', invitationExpiresAt: new Date(), payload: { sessionId: 'device-1' } },
+                { id: 'other-live', invitationId: 'other-intent', invitationExpiresAt: new Date(), payload: { sessionId: 'device-2' } },
+            ]);
+
+            await expect(service.requestDeviceSessionRemoval(
+                'company-1', 'user-1', 'device-1',
+            )).resolves.toBe(true);
+
+            const tokenWrite = mockPrisma.deviceSession.updateMany.mock.calls[0][0].data;
+            expect(tokenWrite.deleteConfirmToken).toMatch(/^[0-9a-f]{64}$/);
+            expect(mockPrisma.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ id: { in: ['same-old'] } }),
+            }));
+            expect(JSON.stringify(mockPrisma.notificationOutbox.updateMany.mock.calls)).not.toContain('other-live');
+            expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    eventType: 'SECURITY_DEVICE_DELETION_CONFIRMATION',
+                    recipientEmailSnapshot: null,
+                    payload: { sessionId: 'device-1' },
+                }),
+            }));
+        });
+
+        it('rejects complaint suppression before device or outbox mutation', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'user-1', isActive: true, deletedAt: null,
+                emailDeliveryComplaintAt: new Date(),
+            });
+
+            await expect(service.requestDeviceSessionRemoval(
+                'company-1', 'user-1', 'device-1',
+            )).rejects.toMatchObject({ code: 'SECURITY_EMAIL_COMPLAINT_SUPPRESSED' });
+
+            expect(mockPrisma.deviceSession.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+        });
+
+        it('propagates outbox creation failure through the producer transaction', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'user-1', isActive: true, deletedAt: null, emailDeliveryComplaintAt: null,
+            });
+            mockPrisma.deviceSession.findFirst.mockResolvedValue({
+                id: 'device-1', deleteConfirmToken: null, deleteConfirmExpires: null,
+            });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.notificationOutbox.findMany.mockResolvedValue([]);
+            mockPrisma.notificationOutbox.create.mockRejectedValueOnce(new Error('outbox unavailable'));
+
+            await expect(service.requestDeviceSessionRemoval(
+                'company-1', 'user-1', 'device-1',
+            )).rejects.toThrow('outbox unavailable');
+        });
+
         it('locks the owner and revokes the current linked token before force removal', async () => {
             mockPrisma.deviceSession.findFirst.mockResolvedValue({
                 id: 'device-1',
@@ -733,6 +811,8 @@ describe('AuthService', () => {
                 .mockResolvedValueOnce({
                     id: 'device-1',
                     refreshTokenId: 'refresh-current',
+                    deleteConfirmToken: 'confirm-token',
+                    deleteConfirmExpires: new Date(Date.now() + 60_000),
                 });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
             mockPrisma.user.findFirst.mockResolvedValue({
@@ -752,11 +832,15 @@ describe('AuthService', () => {
                     id: 'device-1',
                     userId: 'user-1',
                     companyId: 'company-1',
-                    deleteConfirmToken: 'confirm-token',
                     deleteConfirmExpires: { gt: expect.any(Date) },
                     isActive: true,
                 },
-                select: { id: true, refreshTokenId: true },
+                select: {
+                    id: true,
+                    refreshTokenId: true,
+                    deleteConfirmToken: true,
+                    deleteConfirmExpires: true,
+                },
             });
         });
     });

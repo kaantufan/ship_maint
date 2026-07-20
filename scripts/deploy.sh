@@ -1,6 +1,7 @@
 #!/bin/bash
 # deploy.sh — Production deployment script for Neryth
 # Usage: ./scripts/deploy.sh --expected-sha <full-sha> [--branch <branch>] [--skip-backup]
+#        ./scripts/deploy.sh --resume-forward --expected-sha <full-sha>
 #   --expected-sha Deploy only this exact, previously tested commit (required)
 #   --branch      Deploy this branch (defaults to the currently checked-out branch)
 #   --skip-backup Skip the pre-deploy backup (intended only when one was just taken)
@@ -10,27 +11,93 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+# shellcheck source=scripts/lib/deploy-rollback.sh
+source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 SKIP_BACKUP=false
+RESUME_FORWARD=false
+NORMAL_DEPLOY_OPTION_USED=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
 OLD_SHA="unknown"
 NEW_SHA="unknown"
 IMAGES_SNAPSHOTTED=false
 APP_REPLACEMENT_ATTEMPTED=false
+MAINTENANCE_MODE=false
+MIGRATION_STARTED=false
+OLD_WRITERS_STOPPED=false
 DEPLOY_COMMITTED=false
 BACKEND_IMAGE_ID=""
 BACKEND_IMAGE_REF=""
+BACKEND_ROLLBACK_IMAGE_REF=""
 WORKER_IMAGE_ID=""
 WORKER_IMAGE_REF=""
+WORKER_ROLLBACK_IMAGE_REF=""
 FRONTEND_IMAGE_ID=""
 FRONTEND_IMAGE_REF=""
+FRONTEND_ROLLBACK_IMAGE_REF=""
+OLD_BACKEND_CONTAINER_ID=""
+OLD_BACKEND_CONFIG_HASH=""
+OLD_WORKER_CONTAINER_ID=""
+OLD_WORKER_CONFIG_HASH=""
+OLD_FRONTEND_CONTAINER_ID=""
+OLD_FRONTEND_CONFIG_HASH=""
+NEW_BACKEND_IMAGE_ID=""
+NEW_WORKER_IMAGE_ID=""
+NEW_FRONTEND_IMAGE_ID=""
+EMAIL_MIGRATION_ONE="20260719120000_email_submission_quarantine"
+EMAIL_MIGRATION_TWO="20260719123000_email_submission_quarantine_hardening"
+EMAIL_MIGRATION_ONE_CHECKSUM=""
+EMAIL_MIGRATION_TWO_CHECKSUM=""
+EMAIL_MIGRATION_ONE_STATE=""
+EMAIL_MIGRATION_TWO_STATE=""
+ROLLBACK_TAG_SHA=""
+ROLLBACK_COMPOSE_OVERRIDE=""
+ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
 RUNNING_RELEASE_SHA="unknown"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 DEPLOYED_SHA_FILE="${STATE_DIR}/deployed-sha"
+RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"
+RECOVERY_MANIFEST_STAGING=""
+RECOVERY_COMPOSE_OVERRIDE=""
+RECOVERY_COMPOSE_OVERRIDE_STAGING=""
+MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
 
+cleanup_rollback_compose_override() {
+    if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
+        rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE_STAGING"
+        ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
+    fi
+    if [ -n "$ROLLBACK_COMPOSE_OVERRIDE" ]; then
+        rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE"
+        ROLLBACK_COMPOSE_OVERRIDE=""
+    fi
+}
+
+cleanup_deploy_temp_files() {
+    if [ -n "$CLOUDFLARE_AUTH_FILE" ]; then
+        rm -f -- "$CLOUDFLARE_AUTH_FILE"
+        CLOUDFLARE_AUTH_FILE=""
+    fi
+    cleanup_rollback_compose_override
+    if [ -n "$RECOVERY_MANIFEST_STAGING" ]; then
+        rm -f -- "$RECOVERY_MANIFEST_STAGING"
+        RECOVERY_MANIFEST_STAGING=""
+    fi
+    if [ -n "$RECOVERY_COMPOSE_OVERRIDE_STAGING" ]; then
+        rm -f -- "$RECOVERY_COMPOSE_OVERRIDE_STAGING"
+        RECOVERY_COMPOSE_OVERRIDE_STAGING=""
+    fi
+    if [ -n "$RECOVERY_COMPOSE_OVERRIDE" ]; then
+        rm -f -- "$RECOVERY_COMPOSE_OVERRIDE"
+        RECOVERY_COMPOSE_OVERRIDE=""
+    fi
+}
+
+trap cleanup_deploy_temp_files EXIT
+
 usage() {
-    sed -n '2,7p' "$0" | sed 's/^# //'
+    sed -n '2,9p' "$0" | sed 's/^# //'
     echo "Environment: PREVIOUS_RELEASE_SHA=<full-sha> is required for the first script-bootstrap deploy."
 }
 
@@ -52,10 +119,16 @@ while [ "$#" -gt 0 ]; do
                 exit 2
             fi
             DEPLOY_BRANCH="$2"
+            NORMAL_DEPLOY_OPTION_USED=true
             shift 2
             ;;
         --skip-backup)
             SKIP_BACKUP=true
+            NORMAL_DEPLOY_OPTION_USED=true
+            shift
+            ;;
+        --resume-forward)
+            RESUME_FORWARD=true
             shift
             ;;
         -h|--help)
@@ -70,15 +143,6 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-restore_image_ref() {
-    local image_id="$1"
-    local image_ref="$2"
-
-    if [ -n "$image_id" ] && [ -n "$image_ref" ]; then
-        docker image tag "$image_id" "$image_ref"
-    fi
-}
-
 current_service_image() {
     local service="$1"
     local container_id
@@ -86,6 +150,421 @@ current_service_image() {
     container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
     [ -n "$container_id" ] || return 1
     docker inspect --format '{{.Image}}' "$container_id"
+}
+
+sha256_file() {
+    local file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$file" | awk '{print $1}'
+    else
+        shasum -a 256 "$file" | awk '{print $1}'
+    fi
+}
+
+snapshot_service_tuple() {
+    local service="$1"
+    local container_id
+
+    container_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+    [ -n "$container_id" ] || return 1
+    docker inspect --format '{{.Id}}|{{.Image}}|{{ index .Config.Labels "com.docker.compose.config-hash" }}|{{.State.Running}}|{{.Config.Image}}' "$container_id"
+}
+
+verify_container_tuple() {
+    local container_id="$1"
+    local expected_image="$2"
+    local expected_config_hash="$3"
+    local expected_running="$4"
+    local tuple
+    local actual_id
+    local actual_image
+    local actual_config_hash
+    local actual_running
+
+    tuple="$(docker inspect --format '{{.Id}}|{{.Image}}|{{ index .Config.Labels "com.docker.compose.config-hash" }}|{{.State.Running}}|{{.Config.Image}}' "$container_id" 2>/dev/null)" || return 1
+    IFS='|' read -r actual_id actual_image actual_config_hash actual_running _ <<<"$tuple"
+    [ "$actual_id" = "$container_id" ] &&
+        [ "$actual_image" = "$expected_image" ] &&
+        [ -n "$actual_config_hash" ] &&
+        [ "$actual_config_hash" = "$expected_config_hash" ] &&
+        [ "$actual_running" = "$expected_running" ]
+}
+
+verify_old_writer_tuple() {
+    local expected_running="$1"
+    verify_container_tuple "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" "$expected_running" &&
+        verify_container_tuple "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" "$expected_running"
+}
+
+verify_recorded_writer_absent_or_stopped() {
+    local container_id="$1"
+    local image_id="$2"
+    local config_hash="$3"
+    local remaining
+    if verify_container_tuple "$container_id" "$image_id" "$config_hash" false; then
+        return 0
+    fi
+    remaining="$(docker container ls -a -q --no-trunc --filter "id=${container_id}" 2>/dev/null)" || return 1
+    [ -z "$remaining" ]
+}
+
+require_no_running_writers() {
+    local backend_ids
+    local worker_ids
+    backend_ids="$(collect_service_container_ids backend)" || return 1
+    worker_ids="$(collect_service_container_ids worker)" || return 1
+    verify_collected_containers_stopped "$backend_ids" || return 1
+    verify_collected_containers_stopped "$worker_ids"
+}
+
+restore_exact_old_writers() {
+    [ "$OLD_WRITERS_STOPPED" = true ] || return 0
+    echo "↩️  Restarting the exact pre-boundary backend and worker containers..."
+    if ! docker start "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID" >/dev/null; then
+        echo "❌ CRITICAL: exact pre-boundary writer restart failed."
+        return 1
+    fi
+    if ! verify_old_writer_tuple true; then
+        echo "❌ CRITICAL: restarted writer identity tuple changed."
+        return 1
+    fi
+    OLD_WRITERS_STOPPED=false
+    echo "✅ Exact pre-boundary writers restored; frontend was untouched."
+}
+
+collect_service_container_ids() {
+    local service="$1"
+    local output
+    output="$(docker compose -f "$COMPOSE_FILE" ps -a -q "$service" 2>/dev/null)" || return 1
+    if [ -n "$output" ] && ! while IFS= read -r container_id; do
+        [[ "$container_id" =~ ^[A-Za-z0-9_.:-]+$ ]] || exit 1
+    done <<<"$output"; then
+        return 1
+    fi
+    printf '%s' "$output"
+}
+
+verify_collected_containers_stopped() {
+    local ids="$1"
+    local container_id
+    local running
+    local remaining
+    [ -n "$ids" ] || return 0
+    while IFS= read -r container_id; do
+        if running="$(docker inspect --format '{{.State.Running}}' "$container_id" 2>/dev/null)"; then
+            [ "$running" = false ] || return 1
+        else
+            remaining="$(docker container ls -a -q --no-trunc --filter "id=${container_id}" 2>/dev/null)" || return 1
+            [ -z "$remaining" ] || return 1
+        fi
+    done <<<"$ids"
+}
+
+stop_current_writers_fail_closed() {
+    local backend_ids
+    local worker_ids
+    local combined_ids
+    backend_ids="$(collect_service_container_ids backend)" || return 1
+    worker_ids="$(collect_service_container_ids worker)" || return 1
+    combined_ids="$(printf '%s\n%s\n' "$backend_ids" "$worker_ids" | sed '/^$/d')"
+    if [ -n "$combined_ids" ]; then
+        # shellcheck disable=SC2086 -- IDs are syntax-validated and intentionally expanded.
+        docker stop $combined_ids >/dev/null 2>&1 || return 1
+    fi
+    verify_collected_containers_stopped "$backend_ids" || return 1
+    verify_collected_containers_stopped "$worker_ids" || return 1
+    require_no_running_writers
+}
+
+owner_psql() {
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt \
+        -v app_user="${APP_DB_USER:-neryth_app}" \
+        "$@" \
+        -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}"
+}
+
+classify_email_migrations() {
+    local output
+    local line
+    local name checksum started_at finished rolled_back extra separators
+    local one_rows=0 one_successes=0 one_success_at=0 one_max_rollback_at=0 one_invalid=false
+    local two_rows=0 two_successes=0 two_success_at=0 two_min_started_at="" two_max_rollback_at=0 two_invalid=false
+
+    output="$(owner_psql \
+        -v migration_one="$EMAIL_MIGRATION_ONE" \
+        -v migration_two="$EMAIL_MIGRATION_TWO" \
+        -v checksum_one="$EMAIL_MIGRATION_ONE_CHECKSUM" \
+        -v checksum_two="$EMAIL_MIGRATION_TWO_CHECKSUM" <<'SQL'
+/* neryth:migration-history */
+WITH expected(migration_name, expected_checksum, ordinal) AS (
+  VALUES
+    (:'migration_one'::text, :'checksum_one'::text, 1),
+    (:'migration_two'::text, :'checksum_two'::text, 2)
+)
+SELECT history.migration_name || '|' || history.checksum || '|' ||
+       ((extract(epoch FROM history.started_at) * 1000000)::bigint)::text || '|' ||
+       CASE WHEN history.finished_at IS NULL THEN '0' ELSE '1' END || '|' ||
+       CASE WHEN history.rolled_back_at IS NULL THEN '0' ELSE '1' END
+  FROM "_prisma_migrations" AS history
+  JOIN expected ON expected.migration_name = history.migration_name
+ ORDER BY expected.ordinal, history.started_at, history.id;
+SQL
+    )" || return 1
+
+    EMAIL_MIGRATION_ONE_STATE=""
+    EMAIL_MIGRATION_TWO_STATE=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        separators="${line//[^|]/}"
+        [ "${#separators}" -eq 4 ] || return 1
+        IFS='|' read -r name checksum started_at finished rolled_back extra <<<"$line"
+        [ -z "$extra" ] && [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] &&
+            [[ "$started_at" =~ ^[0-9]+$ ]] && [[ "$finished" =~ ^[01]$ ]] &&
+            [[ "$rolled_back" =~ ^[01]$ ]] || return 1
+        case "$name" in
+            "$EMAIL_MIGRATION_ONE")
+                one_rows=$((one_rows + 1))
+                [ "$checksum" = "$EMAIL_MIGRATION_ONE_CHECKSUM" ] || one_invalid=true
+                if [ "$rolled_back" = 1 ]; then
+                    [ "$started_at" -le "$one_max_rollback_at" ] || one_max_rollback_at="$started_at"
+                elif [ "$finished" = 1 ]; then
+                    one_successes=$((one_successes + 1))
+                    one_success_at="$started_at"
+                else
+                    one_invalid=true
+                fi
+                ;;
+            "$EMAIL_MIGRATION_TWO")
+                two_rows=$((two_rows + 1))
+                if [ -z "$two_min_started_at" ] || [ "$started_at" -lt "$two_min_started_at" ]; then
+                    two_min_started_at="$started_at"
+                fi
+                [ "$checksum" = "$EMAIL_MIGRATION_TWO_CHECKSUM" ] || two_invalid=true
+                if [ "$rolled_back" = 1 ]; then
+                    [ "$started_at" -le "$two_max_rollback_at" ] || two_max_rollback_at="$started_at"
+                elif [ "$finished" = 1 ]; then
+                    two_successes=$((two_successes + 1))
+                    two_success_at="$started_at"
+                else
+                    two_invalid=true
+                fi
+                ;;
+            *) return 1 ;;
+        esac
+    done <<<"$output"
+
+    if [ "$one_rows" -eq 0 ]; then
+        EMAIL_MIGRATION_ONE_STATE=pending
+    elif [ "$one_invalid" = true ] || [ "$one_successes" -ne 1 ] || [ "$one_max_rollback_at" -ge "$one_success_at" ]; then
+        EMAIL_MIGRATION_ONE_STATE=invalid
+    else
+        EMAIL_MIGRATION_ONE_STATE=applied
+    fi
+    if [ "$two_rows" -eq 0 ]; then
+        EMAIL_MIGRATION_TWO_STATE=pending
+    elif [ "$two_invalid" = true ] || [ "$two_successes" -ne 1 ] || [ "$two_max_rollback_at" -ge "$two_success_at" ] || \
+        [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$one_success_at" -ge "$two_min_started_at" ]; then
+        EMAIL_MIGRATION_TWO_STATE=invalid
+    else
+        EMAIL_MIGRATION_TWO_STATE=applied
+    fi
+}
+
+require_nonnegative_count() {
+    local value="$1"
+    [[ "$value" =~ ^[0-9]+$ ]]
+}
+
+app_session_count() {
+    owner_psql <<'SQL'
+/* neryth:app-sessions */
+SELECT count(*)
+  FROM pg_stat_activity
+ WHERE usename = :'app_user'
+   AND pid <> pg_backend_pid();
+SQL
+}
+
+require_zero_app_sessions() {
+    local count
+    count="$(app_session_count)" || return 1
+    require_nonnegative_count "$count" || return 1
+    if [ "$count" -ne 0 ]; then
+        echo "❌ Application-role PostgreSQL sessions remain active."
+        return 1
+    fi
+}
+
+retired_email_queue_runnable_count() {
+    docker compose -f "$COMPOSE_FILE" exec -T redis sh -eu -c '
+      export REDISCLI_AUTH="$REDIS_PASSWORD"
+      exec redis-cli --no-auth-warning --raw EVAL \
+        '\''return redis.call("LLEN", KEYS[1]) + redis.call("LLEN", KEYS[2]) + redis.call("ZCARD", KEYS[3]) + redis.call("ZCARD", KEYS[4]) + redis.call("ZCARD", KEYS[5]) + redis.call("LLEN", KEYS[6])'\'' \
+        6 \
+        bull:email-notification:wait \
+        bull:email-notification:active \
+        bull:email-notification:delayed \
+        bull:email-notification:prioritized \
+        bull:email-notification:waiting-children \
+        bull:email-notification:paused
+    '
+}
+
+active_email_lease_count() {
+    owner_psql <<'SQL'
+/* neryth:active-email-leases */
+SELECT count(*)
+  FROM notification_outbox
+ WHERE channel = 'EMAIL'
+   AND status = 'PROCESSING'
+   AND "lockExpiresAt" > CURRENT_TIMESTAMP;
+SQL
+}
+
+expired_email_lease_count() {
+    owner_psql <<'SQL'
+/* neryth:expired-email-leases */
+SELECT count(*)
+  FROM notification_outbox
+ WHERE channel = 'EMAIL'
+   AND status = 'PROCESSING'
+   AND ("lockExpiresAt" IS NULL OR "lockExpiresAt" <= CURRENT_TIMESTAMP);
+SQL
+}
+
+built_service_image_id() {
+    local service="$1"
+    local image_ref
+    image_ref="$(docker compose -f "$COMPOSE_FILE" images -q "$service" 2>/dev/null)" || return 1
+    [ -n "$image_ref" ] && [[ "$image_ref" != *$'\n'* ]] || return 1
+    docker image inspect --format '{{.Id}}' "$image_ref"
+}
+
+write_recovery_manifest() {
+    RECOVERY_MANIFEST_STAGING="${RECOVERY_MANIFEST}.tmp.$$"
+    if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ] || [ -e "$RECOVERY_MANIFEST_STAGING" ]; then
+        echo "❌ Forward-recovery state already exists; refusing to overwrite it."
+        return 1
+    fi
+    if ! (
+        umask 077
+        set -o noclobber
+        : > "$RECOVERY_MANIFEST_STAGING"
+    ) || ! chmod 600 "$RECOVERY_MANIFEST_STAGING"; then
+        return 1
+    fi
+    if ! jq -n \
+        --arg expectedSha "$EXPECTED_SHA" \
+        --arg runningReleaseSha "$RUNNING_RELEASE_SHA" \
+        --arg migrationOne "$EMAIL_MIGRATION_ONE" \
+        --arg migrationOneChecksum "$EMAIL_MIGRATION_ONE_CHECKSUM" \
+        --arg migrationTwo "$EMAIL_MIGRATION_TWO" \
+        --arg migrationTwoChecksum "$EMAIL_MIGRATION_TWO_CHECKSUM" \
+        --arg oldBackendId "$OLD_BACKEND_CONTAINER_ID" \
+        --arg oldBackendImage "$BACKEND_IMAGE_ID" \
+        --arg oldBackendConfig "$OLD_BACKEND_CONFIG_HASH" \
+        --arg oldWorkerId "$OLD_WORKER_CONTAINER_ID" \
+        --arg oldWorkerImage "$WORKER_IMAGE_ID" \
+        --arg oldWorkerConfig "$OLD_WORKER_CONFIG_HASH" \
+        --arg oldFrontendId "$OLD_FRONTEND_CONTAINER_ID" \
+        --arg oldFrontendImage "$FRONTEND_IMAGE_ID" \
+        --arg oldFrontendConfig "$OLD_FRONTEND_CONFIG_HASH" \
+        --arg newBackendImage "$NEW_BACKEND_IMAGE_ID" \
+        --arg newWorkerImage "$NEW_WORKER_IMAGE_ID" \
+        --arg newFrontendImage "$NEW_FRONTEND_IMAGE_ID" \
+        '{
+          version: 1,
+          expectedSha: $expectedSha,
+          runningReleaseSha: $runningReleaseSha,
+          migrations: [
+            {name: $migrationOne, checksum: $migrationOneChecksum},
+            {name: $migrationTwo, checksum: $migrationTwoChecksum}
+          ],
+          old: {
+            backend: {containerId: $oldBackendId, imageId: $oldBackendImage, configHash: $oldBackendConfig},
+            worker: {containerId: $oldWorkerId, imageId: $oldWorkerImage, configHash: $oldWorkerConfig},
+            frontend: {containerId: $oldFrontendId, imageId: $oldFrontendImage, configHash: $oldFrontendConfig}
+          },
+          new: {
+            backend: {imageId: $newBackendImage},
+            worker: {imageId: $newWorkerImage},
+            frontend: {imageId: $newFrontendImage}
+          }
+        }' > "$RECOVERY_MANIFEST_STAGING"; then
+        return 1
+    fi
+    mv -f -- "$RECOVERY_MANIFEST_STAGING" "$RECOVERY_MANIFEST"
+    RECOVERY_MANIFEST_STAGING=""
+    chmod 600 "$RECOVERY_MANIFEST"
+}
+
+write_deployed_marker() {
+    (
+        umask 077
+        printf '%s\n' "$1" > "${DEPLOYED_SHA_FILE}.tmp"
+    )
+    mv -f -- "${DEPLOYED_SHA_FILE}.tmp" "$DEPLOYED_SHA_FILE"
+    chmod 600 "$DEPLOYED_SHA_FILE"
+    [ "$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE")" = "$1" ]
+}
+
+remove_recovery_manifest() {
+    rm -f -- "$RECOVERY_MANIFEST" || return 1
+    [ ! -e "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ]
+}
+
+read_deployed_marker() {
+    local require_owner_only="$1"
+    local mode
+    local owner
+    local value
+    [ -f "$DEPLOYED_SHA_FILE" ] && [ ! -L "$DEPLOYED_SHA_FILE" ] || return 1
+    owner="$(stat -c '%u' "$DEPLOYED_SHA_FILE" 2>/dev/null || stat -f '%u' "$DEPLOYED_SHA_FILE")" || return 1
+    [ "$owner" = "$(id -u)" ] || return 1
+    mode="$(stat -c '%a' "$DEPLOYED_SHA_FILE" 2>/dev/null || stat -f '%Lp' "$DEPLOYED_SHA_FILE")" || return 1
+    if [ "$require_owner_only" = true ]; then
+        [ "$mode" = 600 ] || return 1
+    else
+        chmod 600 "$DEPLOYED_SHA_FILE" || return 1
+    fi
+    value="$(tr -d '\n' < "$DEPLOYED_SHA_FILE")"
+    [[ "$value" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
+    printf '%s' "$value" | tr '[:upper:]' '[:lower:]'
+}
+
+verify_image_ref_id() {
+    local image_ref="$1"
+    local expected_id="$2"
+    local actual_id
+
+    actual_id="$(docker image inspect --format '{{.Id}}' "$image_ref" 2>/dev/null)" || return 1
+    [ "$actual_id" = "$expected_id" ]
+}
+
+prepare_rollback_compose_override() {
+    ROLLBACK_COMPOSE_OVERRIDE="${STATE_DIR}/rollback-compose-${ROLLBACK_TAG_SHA}-$$.json"
+    ROLLBACK_COMPOSE_OVERRIDE_STAGING="${ROLLBACK_COMPOSE_OVERRIDE}.tmp"
+
+    if ! (
+        umask 077
+        set -o noclobber
+        : > "$ROLLBACK_COMPOSE_OVERRIDE"
+    ) || ! chmod 600 "$ROLLBACK_COMPOSE_OVERRIDE"; then
+        echo "Could not create the owner-only rollback Compose override path." >&2
+        cleanup_rollback_compose_override
+        return 1
+    fi
+
+    if ! write_rollback_compose_override \
+        "$ROLLBACK_COMPOSE_OVERRIDE" \
+        "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" \
+        "$BACKEND_ROLLBACK_IMAGE_REF" \
+        "$WORKER_ROLLBACK_IMAGE_REF" \
+        "$FRONTEND_ROLLBACK_IMAGE_REF"; then
+        cleanup_rollback_compose_override
+        return 1
+    fi
 }
 
 wait_for_health() {
@@ -118,7 +597,7 @@ purge_cloudflare_service_worker_cache() {
     local purge_response
 
     if [ "$provider" != "cloudflare" ]; then
-        echo "ℹ️  Cloudflare cache purge skipped (DNS_PROVIDER=${provider})."
+        echo "ℹ️  Cloudflare cache purge skipped for the configured provider."
         [ "$required" != "true" ] || return 1
         return 0
     fi
@@ -205,7 +684,8 @@ purge_cloudflare_service_worker_cache() {
             ($landing + "/favicon-512.png"),
             ($landing + "/site.webmanifest"),
             ($landing + "/robots.txt"),
-            ($landing + "/sitemap.xml")
+            ($landing + "/sitemap.xml"),
+            ($landing + "/.well-known/security.txt")
         ] }')
     purge_response=$(printf '%s' "$purge_payload" | curl --silent --show-error --max-time 15 \
         --request POST --header "@${CLOUDFLARE_AUTH_FILE}" --data-binary @- \
@@ -254,6 +734,11 @@ reconcile_cron() {
     fi
 }
 
+prune_unused_build_cache() {
+    echo "🧹 Pruning all unused BuildKit cache..."
+    docker builder prune --all --force
+}
+
 prune_old_rollback_images() {
     local image_ref
 
@@ -271,14 +756,153 @@ prune_old_rollback_images() {
         esac
     done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^neryth-rollback-' || true)
 
-    docker image prune --force --filter "until=168h" >/dev/null 2>&1 || \
-        echo "⚠️  Old untagged image cleanup failed; deployment remains healthy."
+    docker image prune --force >/dev/null 2>&1 || \
+        echo "⚠️  Untagged image cleanup failed; deployment remains healthy."
+}
+
+load_and_validate_recovery_manifest() {
+    local mode
+    local owner
+
+    [ -f "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ] || return 1
+    mode="$(stat -c '%a' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%Lp' "$RECOVERY_MANIFEST")" || return 1
+    owner="$(stat -c '%u' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%u' "$RECOVERY_MANIFEST")" || return 1
+    [ "$mode" = 600 ] && [ "$owner" = "$(id -u)" ] || return 1
+
+    jq -e '
+      type == "object" and
+      keys == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"] and
+      .version == 1 and
+      (.expectedSha | type == "string") and
+      (.runningReleaseSha | type == "string") and
+      (.migrations | type == "array" and length == 2) and
+      (.migrations[0] | type == "object" and keys == ["checksum", "name"]) and
+      (.migrations[1] | type == "object" and keys == ["checksum", "name"]) and
+      (.old | type == "object" and keys == ["backend", "frontend", "worker"]) and
+      (.new | type == "object" and keys == ["backend", "frontend", "worker"]) and
+      ([.old.backend, .old.worker, .old.frontend] | all(
+        type == "object" and keys == ["configHash", "containerId", "imageId"] and
+        (.containerId | type == "string" and length > 0) and
+        (.imageId | type == "string" and length > 0) and
+        (.configHash | type == "string" and length > 0)
+      )) and
+      ([.new.backend, .new.worker, .new.frontend] | all(
+        type == "object" and keys == ["imageId"] and
+        (.imageId | type == "string" and length > 0)
+      ))
+    ' "$RECOVERY_MANIFEST" >/dev/null || return 1
+
+    [ "$(jq -r '.expectedSha' "$RECOVERY_MANIFEST")" = "$EXPECTED_SHA" ] || return 1
+    MANIFEST_RUNNING_RELEASE_SHA="$(jq -r '.runningReleaseSha' "$RECOVERY_MANIFEST")"
+    [[ "$MANIFEST_RUNNING_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [ "$(jq -r '.migrations[0].name' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_ONE" ] || return 1
+    [ "$(jq -r '.migrations[0].checksum' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_ONE_CHECKSUM" ] || return 1
+    [ "$(jq -r '.migrations[1].name' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_TWO" ] || return 1
+    [ "$(jq -r '.migrations[1].checksum' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_TWO_CHECKSUM" ] || return 1
+
+    OLD_BACKEND_CONTAINER_ID="$(jq -r '.old.backend.containerId' "$RECOVERY_MANIFEST")"
+    BACKEND_IMAGE_ID="$(jq -r '.old.backend.imageId' "$RECOVERY_MANIFEST")"
+    OLD_BACKEND_CONFIG_HASH="$(jq -r '.old.backend.configHash' "$RECOVERY_MANIFEST")"
+    OLD_WORKER_CONTAINER_ID="$(jq -r '.old.worker.containerId' "$RECOVERY_MANIFEST")"
+    WORKER_IMAGE_ID="$(jq -r '.old.worker.imageId' "$RECOVERY_MANIFEST")"
+    OLD_WORKER_CONFIG_HASH="$(jq -r '.old.worker.configHash' "$RECOVERY_MANIFEST")"
+    OLD_FRONTEND_CONTAINER_ID="$(jq -r '.old.frontend.containerId' "$RECOVERY_MANIFEST")"
+    FRONTEND_IMAGE_ID="$(jq -r '.old.frontend.imageId' "$RECOVERY_MANIFEST")"
+    OLD_FRONTEND_CONFIG_HASH="$(jq -r '.old.frontend.configHash' "$RECOVERY_MANIFEST")"
+    NEW_BACKEND_IMAGE_ID="$(jq -r '.new.backend.imageId' "$RECOVERY_MANIFEST")"
+    NEW_WORKER_IMAGE_ID="$(jq -r '.new.worker.imageId' "$RECOVERY_MANIFEST")"
+    NEW_FRONTEND_IMAGE_ID="$(jq -r '.new.frontend.imageId' "$RECOVERY_MANIFEST")"
+}
+
+prepare_recovery_compose_override() {
+    RECOVERY_COMPOSE_OVERRIDE="${STATE_DIR}/forward-compose-$$.json"
+    RECOVERY_COMPOSE_OVERRIDE_STAGING="${RECOVERY_COMPOSE_OVERRIDE}.tmp"
+    if [ -e "$RECOVERY_COMPOSE_OVERRIDE" ] || [ -L "$RECOVERY_COMPOSE_OVERRIDE" ] || [ -e "$RECOVERY_COMPOSE_OVERRIDE_STAGING" ]; then
+        return 1
+    fi
+    if ! (
+        umask 077
+        set -o noclobber
+        : > "$RECOVERY_COMPOSE_OVERRIDE_STAGING"
+    ) || ! chmod 600 "$RECOVERY_COMPOSE_OVERRIDE_STAGING"; then
+        return 1
+    fi
+    jq -n \
+        --arg backend "$NEW_BACKEND_IMAGE_ID" \
+        --arg worker "$NEW_WORKER_IMAGE_ID" \
+        --arg frontend "$NEW_FRONTEND_IMAGE_ID" \
+        '{services: {backend: {image: $backend}, worker: {image: $worker}, frontend: {image: $frontend}}}' \
+        > "$RECOVERY_COMPOSE_OVERRIDE_STAGING" || return 1
+    mv -f -- "$RECOVERY_COMPOSE_OVERRIDE_STAGING" "$RECOVERY_COMPOSE_OVERRIDE"
+    RECOVERY_COMPOSE_OVERRIDE_STAGING=""
+    chmod 600 "$RECOVERY_COMPOSE_OVERRIDE"
+}
+
+resume_forward_deployment() {
+    echo "⏩ Resuming the recorded fail-forward deployment..."
+    load_and_validate_recovery_manifest || {
+        echo "❌ Recovery manifest is missing, stale, malformed, or does not match this exact release."
+        return 1
+    }
+    [ "$MANIFEST_RUNNING_RELEASE_SHA" = "$RUNNING_RELEASE_SHA" ] || {
+        echo "❌ Recovery manifest does not match the exact deployed marker."
+        return 1
+    }
+    verify_recorded_writer_absent_or_stopped "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" &&
+        verify_recorded_writer_absent_or_stopped "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" &&
+        require_no_running_writers || {
+        echo "❌ Application writers are running or a surviving old writer tuple changed."
+        return 1
+    }
+    if ! verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" true; then
+        [ "$(current_service_image frontend 2>/dev/null || true)" = "$NEW_FRONTEND_IMAGE_ID" ] || {
+            echo "❌ Frontend is neither the recorded old tuple nor the recorded new image."
+            return 1
+        }
+    fi
+    verify_image_ref_id "$NEW_BACKEND_IMAGE_ID" "$NEW_BACKEND_IMAGE_ID" &&
+        verify_image_ref_id "$NEW_WORKER_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" &&
+        verify_image_ref_id "$NEW_FRONTEND_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID" || {
+            echo "❌ One or more recorded forward image IDs are unavailable."
+            return 1
+        }
+    classify_email_migrations || {
+        echo "❌ Could not prove exact migration history for forward recovery."
+        return 1
+    }
+    if [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ]; then
+        echo "❌ Forward recovery requires both quarantine migrations terminal-successful."
+        return 1
+    fi
+
+    prepare_recovery_compose_override || {
+        echo "❌ Could not prepare owner-only exact-image recovery override."
+        return 1
+    }
+    MAINTENANCE_MODE=true
+    MIGRATION_STARTED=true
+    APP_REPLACEMENT_ATTEMPTED=true
+    NEW_SHA="$EXPECTED_SHA"
+    docker compose -f "$COMPOSE_FILE" -f "$RECOVERY_COMPOSE_OVERRIDE" \
+        up -d --no-build --no-deps backend worker frontend
+    if ! wait_for_health "Forward recovery" 12; then
+        echo "❌ Forward-recovered services did not become healthy."
+        false
+    fi
+    write_deployed_marker "$EXPECTED_SHA"
+    DEPLOY_COMMITTED=true
+    remove_recovery_manifest || {
+        echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
+        return 1
+    }
+    cleanup_deploy_temp_files
+    trap - ERR INT TERM HUP
+    echo "✅ Forward recovery completed at ${EXPECTED_SHA}."
 }
 
 deployment_failed() {
     local exit_code="${1:-1}"
     local marker_sha=""
-    local restore_failed=false
     local backend_rollback_id
     local worker_rollback_id
     local frontend_rollback_id
@@ -302,17 +926,30 @@ deployment_failed() {
     echo "   Previous release: ${RUNNING_RELEASE_SHA}"
     echo "   Attempted commit: ${NEW_SHA}"
 
-    if [ "$IMAGES_SNAPSHOTTED" = true ]; then
-        echo "↩️  Restoring pre-deploy image references..."
-        restore_image_ref "$BACKEND_IMAGE_ID" "$BACKEND_IMAGE_REF" || restore_failed=true
-        restore_image_ref "$WORKER_IMAGE_ID" "$WORKER_IMAGE_REF" || restore_failed=true
-        restore_image_ref "$FRONTEND_IMAGE_ID" "$FRONTEND_IMAGE_REF" || restore_failed=true
-
-        if [ "$restore_failed" = true ]; then
-            echo "❌ CRITICAL: one or more pre-deploy image references could not be restored."
-        elif [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
-            echo "↩️  Recreating application services from the pre-deploy images..."
-            if WORKER_READINESS_REQUIRED=false docker compose -f "$COMPOSE_FILE" up -d --force-recreate --no-build backend worker frontend; then
+    if [ "$MAINTENANCE_MODE" = true ]; then
+        if [ "$MIGRATION_STARTED" = true ]; then
+            echo "⛔ Migration boundary was crossed; old application writers will not be restarted."
+            if ! stop_current_writers_fail_closed; then
+                echo "❌ CRITICAL: application writer stop state is unresolved; keep the deployment locked and investigate exact container state."
+            fi
+            echo "   Forward-recovery manifest retained: ${RECOVERY_MANIFEST}"
+            echo "   Prove terminal migration success, then use --resume-forward with the exact expected SHA."
+        elif [ "$OLD_WRITERS_STOPPED" = true ]; then
+            if restore_exact_old_writers; then
+                remove_recovery_manifest || \
+                    echo "❌ CRITICAL: pre-boundary manifest cleanup failed; remove it only after confirming old writers are healthy."
+            else
+                echo "❌ CRITICAL: exact pre-boundary application restart needs operator attention."
+            fi
+        fi
+    elif [ "$IMAGES_SNAPSHOTTED" = true ]; then
+        if [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
+            echo "↩️  Recreating application services from immutable pre-deploy image tags..."
+            if ! prepare_rollback_compose_override; then
+                echo "❌ CRITICAL: rollback Compose override could not be created."
+            elif WORKER_READINESS_REQUIRED=false docker compose \
+                -f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE" \
+                up -d --no-build --force-recreate backend worker frontend; then
                 backend_rollback_id="$(current_service_image backend || true)"
                 worker_rollback_id="$(current_service_image worker || true)"
                 frontend_rollback_id="$(current_service_image frontend || true)"
@@ -328,6 +965,7 @@ deployment_failed() {
             else
                 echo "❌ Automatic application image rollback failed."
             fi
+            cleanup_rollback_compose_override
         fi
     fi
 
@@ -385,7 +1023,9 @@ if [ -z "$CURRENT_BRANCH" ]; then
 fi
 
 if [ -z "$DEPLOY_BRANCH" ]; then
-    DEPLOY_BRANCH="$CURRENT_BRANCH"
+    if [ "$RESUME_FORWARD" = false ]; then
+        DEPLOY_BRANCH="$CURRENT_BRANCH"
+    fi
 fi
 
 EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr '[:upper:]' '[:lower:]')"
@@ -394,14 +1034,21 @@ if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
     exit 2
 fi
 
-if ! git check-ref-format --branch "$DEPLOY_BRANCH" >/dev/null 2>&1; then
-    echo "❌ Invalid deploy branch: ${DEPLOY_BRANCH}"
-    exit 2
-fi
+if [ "$RESUME_FORWARD" = true ]; then
+    if [ "$NORMAL_DEPLOY_OPTION_USED" = true ] || [ -n "$DEPLOY_BRANCH" ]; then
+        echo "❌ --resume-forward accepts only --expected-sha; normal deploy options are forbidden."
+        exit 2
+    fi
+else
+    if ! git check-ref-format --branch "$DEPLOY_BRANCH" >/dev/null 2>&1; then
+        echo "❌ Invalid deploy branch: ${DEPLOY_BRANCH}"
+        exit 2
+    fi
 
-if [ "$CURRENT_BRANCH" != "$DEPLOY_BRANCH" ]; then
-    echo "❌ Checked-out branch '${CURRENT_BRANCH}' does not match requested branch '${DEPLOY_BRANCH}'."
-    exit 1
+    if [ "$CURRENT_BRANCH" != "$DEPLOY_BRANCH" ]; then
+        echo "❌ Checked-out branch '${CURRENT_BRANCH}' does not match requested branch '${DEPLOY_BRANCH}'."
+        exit 1
+    fi
 fi
 
 if [ -n "$(git status --porcelain)" ]; then
@@ -411,30 +1058,86 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 OLD_SHA="$(git rev-parse HEAD)"
+if [ -L "$STATE_DIR" ]; then
+    echo "❌ State directory must not be a symbolic link."
+    exit 1
+fi
 mkdir -p "$STATE_DIR"
+if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || stat -f '%u' "$STATE_DIR")" != "$(id -u)" ]; then
+    echo "❌ State directory must be owned by the deploy user."
+    exit 1
+fi
+chmod 700 "$STATE_DIR"
 
-if [ -f "$DEPLOYED_SHA_FILE" ]; then
-    RUNNING_RELEASE_SHA="$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE" | tr '[:upper:]' '[:lower:]')"
+if [ "$RESUME_FORWARD" = true ]; then
+    RUNNING_RELEASE_SHA="$(read_deployed_marker true)" || {
+        echo "❌ Forward recovery requires an existing owner-only valid deployed marker."
+        exit 2
+    }
+elif [ -e "$DEPLOYED_SHA_FILE" ] || [ -L "$DEPLOYED_SHA_FILE" ]; then
+    RUNNING_RELEASE_SHA="$(read_deployed_marker false)" || {
+        echo "❌ Existing deployed marker is unsafe or malformed."
+        exit 2
+    }
 elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]; then
     RUNNING_RELEASE_SHA="$(printf '%s' "$PREVIOUS_RELEASE_SHA" | tr '[:upper:]' '[:lower:]')"
+    [[ "$RUNNING_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+        echo "❌ Previous deployed release SHA is invalid."
+        exit 2
+    }
+    write_deployed_marker "$RUNNING_RELEASE_SHA"
 else
-    echo "❌ No deployed-release marker exists. Set PREVIOUS_RELEASE_SHA to the currently running full SHA."
+    echo "❌ No deployed-release marker exists. Set PREVIOUS_RELEASE_SHA only for a normal bootstrap deploy."
     exit 2
 fi
 
-if [[ ! "$RUNNING_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "❌ Previous deployed release SHA is invalid."
-    exit 2
+# A durable expected marker is the commit point. If a signal or unlink failure
+# left the matching recovery manifest behind, either command mode may finish
+# that one idempotent cleanup without rebuilding, migrating, or restarting.
+if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then
+    [ "$OLD_SHA" = "$EXPECTED_SHA" ] || {
+        echo "❌ Deployed marker matches expected SHA but the checkout does not."
+        exit 1
+    }
+    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
+    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+    if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
+        load_and_validate_recovery_manifest || {
+            echo "❌ Committed marker has a stale or unsafe recovery manifest; refusing cleanup."
+            exit 1
+        }
+        remove_recovery_manifest || {
+            echo "❌ Recovery-manifest cleanup remains incomplete; rerun this exact command."
+            exit 1
+        }
+    fi
+    echo "✅ Deployment state is already committed and finalized at ${EXPECTED_SHA}."
+    exit 0
 fi
 
-# Establish the durable state marker before any mutation. This is especially
-# important for the first bootstrap, where the script itself may already have
-# been fast-forwarded while the running containers still use an older release.
-printf '%s\n' "$RUNNING_RELEASE_SHA" > "${DEPLOYED_SHA_FILE}.tmp"
-mv "${DEPLOYED_SHA_FILE}.tmp" "$DEPLOYED_SHA_FILE"
+if [ "$RESUME_FORWARD" = true ]; then
+    if [ "$OLD_SHA" != "$EXPECTED_SHA" ]; then
+        echo "❌ Forward recovery requires the clean checkout at the exact expected SHA."
+        exit 1
+    fi
+    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
+    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+    if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
+       [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "❌ Could not establish immutable local migration checksums."
+        exit 1
+    fi
+    resume_forward_deployment
+    exit 0
+fi
+
+if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
+    echo "❌ A forward-recovery manifest exists; normal deploy is forbidden."
+    echo "   Use --resume-forward with its exact expected SHA after proving migration state."
+    exit 1
+fi
 
 echo "🚀 Deploying Neryth"
-echo "   Domain: ${APP_DOMAIN}"
 echo "   Branch: ${DEPLOY_BRANCH}"
 echo "   Checked-out commit: ${OLD_SHA}"
 echo "   Running release: ${RUNNING_RELEASE_SHA}"
@@ -444,7 +1147,7 @@ echo ""
 # Create a recoverable snapshot before changing code or containers.
 if [ "$SKIP_BACKUP" = false ]; then
     echo "📦 Creating pre-deploy backup..."
-    "${SCRIPT_DIR}/backup.sh"
+    BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
 else
     echo "ℹ️  Pre-deploy backup skipped by explicit request."
 fi
@@ -475,54 +1178,57 @@ if [ "$NEW_SHA" != "$EXPECTED_SHA" ]; then
 fi
 echo "   Deploy commit: ${NEW_SHA}"
 
+EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
+EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
+   [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "❌ Could not establish immutable local migration checksums."
+    false
+fi
+
 # Reconcile operational schedules before touching application images. A cron
 # failure must never happen after a successful app rollout and trigger rollback.
 reconcile_cron
 
-# Preserve the currently running images under both their Compose references and
-# durable rollback tags before BuildKit replaces any tags.
-snapshot_service_image() {
-    local service="$1"
-    local container_id
+# Preserve exact old container IDs, image IDs, Config.Image references, and
+# Compose config hashes before BuildKit replaces any mutable tag.
+BACKEND_SNAPSHOT="$(snapshot_service_tuple backend || true)"
+WORKER_SNAPSHOT="$(snapshot_service_tuple worker || true)"
+FRONTEND_SNAPSHOT="$(snapshot_service_tuple frontend || true)"
+IFS='|' read -r OLD_BACKEND_CONTAINER_ID BACKEND_IMAGE_ID OLD_BACKEND_CONFIG_HASH BACKEND_RUNNING BACKEND_IMAGE_REF <<<"$BACKEND_SNAPSHOT"
+IFS='|' read -r OLD_WORKER_CONTAINER_ID WORKER_IMAGE_ID OLD_WORKER_CONFIG_HASH WORKER_RUNNING WORKER_IMAGE_REF <<<"$WORKER_SNAPSHOT"
+IFS='|' read -r OLD_FRONTEND_CONTAINER_ID FRONTEND_IMAGE_ID OLD_FRONTEND_CONFIG_HASH FRONTEND_RUNNING FRONTEND_IMAGE_REF <<<"$FRONTEND_SNAPSHOT"
 
-    container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
-    if [ -z "$container_id" ]; then
-        return 1
-    fi
-    docker inspect --format '{{.Image}}|{{.Config.Image}}' "$container_id"
-}
-
-BACKEND_SNAPSHOT="$(snapshot_service_image backend || true)"
-WORKER_SNAPSHOT="$(snapshot_service_image worker || true)"
-FRONTEND_SNAPSHOT="$(snapshot_service_image frontend || true)"
-
-if [[ "$BACKEND_SNAPSHOT" != *"|"* ]] || [[ "$WORKER_SNAPSHOT" != *"|"* ]] || [[ "$FRONTEND_SNAPSHOT" != *"|"* ]]; then
-    echo "❌ Could not snapshot every running application image; refusing an unrollbackable deploy."
+if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ "$BACKEND_RUNNING" != true ] || \
+   [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ "$WORKER_RUNNING" != true ] || \
+   [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ "$FRONTEND_RUNNING" != true ]; then
+    echo "❌ Could not snapshot every exact running application identity tuple."
     false
 fi
-
-BACKEND_IMAGE_ID="${BACKEND_SNAPSHOT%%|*}"
-BACKEND_IMAGE_REF="${BACKEND_SNAPSHOT#*|}"
-WORKER_IMAGE_ID="${WORKER_SNAPSHOT%%|*}"
-WORKER_IMAGE_REF="${WORKER_SNAPSHOT#*|}"
-FRONTEND_IMAGE_ID="${FRONTEND_SNAPSHOT%%|*}"
-FRONTEND_IMAGE_REF="${FRONTEND_SNAPSHOT#*|}"
 ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"
 ROLLBACK_TAG_SHA="${ROLLBACK_TAG_SHA:0:12}"
-docker image tag "$BACKEND_IMAGE_ID" "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
-docker image tag "$WORKER_IMAGE_ID" "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
-docker image tag "$FRONTEND_IMAGE_ID" "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
+BACKEND_ROLLBACK_IMAGE_REF="neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
+WORKER_ROLLBACK_IMAGE_REF="neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
+FRONTEND_ROLLBACK_IMAGE_REF="neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
+docker image tag "$BACKEND_IMAGE_ID" "$BACKEND_ROLLBACK_IMAGE_REF"
+docker image tag "$WORKER_IMAGE_ID" "$WORKER_ROLLBACK_IMAGE_REF"
+docker image tag "$FRONTEND_IMAGE_ID" "$FRONTEND_ROLLBACK_IMAGE_REF"
+if ! verify_image_ref_id "$BACKEND_ROLLBACK_IMAGE_REF" "$BACKEND_IMAGE_ID" || \
+   ! verify_image_ref_id "$WORKER_ROLLBACK_IMAGE_REF" "$WORKER_IMAGE_ID" || \
+   ! verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID"; then
+    echo "❌ Immutable rollback tags do not match the running service image IDs."
+    false
+fi
 IMAGES_SNAPSHOTTED=true
 
-# Avoid a no-cache build exhausting the host. Only stale, unused BuildKit cache
-# is pruned; running images and named volumes are untouched.
-MIN_FREE_DISK_GB="${DEPLOY_MIN_FREE_GB:-10}"
+# Avoid a no-cache build exhausting the host. All unused BuildKit cache is
+# pruned; running images, rollback tags, and named volumes are untouched.
+MIN_FREE_DISK_GB="${DEPLOY_MIN_FREE_GB:-20}"
 if [[ ! "$MIN_FREE_DISK_GB" =~ ^[0-9]+$ ]] || [ "$MIN_FREE_DISK_GB" -lt 1 ]; then
     echo "❌ DEPLOY_MIN_FREE_GB must be a positive integer."
     false
 fi
-echo "🧹 Pruning unused BuildKit cache older than 7 days..."
-docker builder prune --force --filter "until=168h"
+prune_unused_build_cache
 AVAILABLE_KB="$(df -Pk "$PROJECT_DIR" | awk 'NR==2 {print $4}')"
 REQUIRED_KB=$((MIN_FREE_DISK_GB * 1024 * 1024))
 if [ "$AVAILABLE_KB" -lt "$REQUIRED_KB" ]; then
@@ -534,6 +1240,13 @@ echo "   Free disk: $((AVAILABLE_KB / 1024 / 1024)) GB"
 # Build images
 echo "🔨 Building Docker images..."
 docker compose -f "$COMPOSE_FILE" build --no-cache
+NEW_BACKEND_IMAGE_ID="$(built_service_image_id backend)"
+NEW_WORKER_IMAGE_ID="$(built_service_image_id worker)"
+NEW_FRONTEND_IMAGE_ID="$(built_service_image_id frontend)"
+if [ -z "$NEW_BACKEND_IMAGE_ID" ] || [ -z "$NEW_WORKER_IMAGE_ID" ] || [ -z "$NEW_FRONTEND_IMAGE_ID" ]; then
+    echo "❌ Could not snapshot exact newly built application image IDs."
+    false
+fi
 
 # Keep stateful dependencies online and verify PostgreSQL readiness.
 echo "⏳ Ensuring database and Redis are ready..."
@@ -554,11 +1267,98 @@ if [ "$db_ready" != true ]; then
     false
 fi
 
-# Apply migrations using the newly built backend image before replacing the app.
-echo "🗄️  Running database migrations..."
-DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
-    -e DIRECT_URL \
-    backend npx prisma migrate deploy
+# Classify both exact migrations from owner-visible Prisma history. Human prose
+# from `prisma migrate status` is intentionally never parsed.
+if ! classify_email_migrations; then
+    echo "❌ Email-quarantine migration history is malformed or could not be classified."
+    false
+fi
+if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ]; then
+    echo "❌ Email-quarantine migration history is unresolved, duplicated, or checksum-invalid."
+    false
+fi
+if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] && [ "$EMAIL_MIGRATION_TWO_STATE" = applied ]; then
+    echo "❌ Hardening cannot be applied while its prerequisite migration is pending."
+    false
+fi
+
+if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]; then
+    MAINTENANCE_MODE=true
+    APP_REPLACEMENT_ATTEMPTED=true
+    OLD_WRITERS_STOPPED=true
+    echo "⏸️  Stopping exact old backend and worker containers for migration quiescence..."
+    docker stop "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID" >/dev/null
+
+    # Fixed production safety boundary: never make this duration caller-controlled.
+    sleep 120
+
+    if ! verify_old_writer_tuple false; then
+        echo "❌ Stopped writer identity, image, config hash, or state changed."
+        false
+    fi
+    if ! verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" true; then
+        echo "❌ Frontend identity changed during writer quiescence."
+        false
+    fi
+    require_zero_app_sessions || false
+
+    RETIRED_QUEUE_RUNNABLE_COUNT="$(retired_email_queue_runnable_count)" || {
+        echo "❌ Could not aggregate the retired email queue runnable states."
+        false
+    }
+    if ! require_nonnegative_count "$RETIRED_QUEUE_RUNNABLE_COUNT"; then
+        echo "❌ Retired email queue aggregate was malformed."
+        false
+    fi
+    if [ "$RETIRED_QUEUE_RUNNABLE_COUNT" -ne 0 ]; then
+        echo "❌ Retired email queue still contains runnable work; audited operator action is required."
+        false
+    fi
+
+    ACTIVE_EMAIL_LEASE_COUNT="$(active_email_lease_count)" || {
+        echo "❌ Could not count active email processing leases."
+        false
+    }
+    if ! require_nonnegative_count "$ACTIVE_EMAIL_LEASE_COUNT"; then
+        echo "❌ Active email lease aggregate was malformed."
+        false
+    fi
+    if [ "$ACTIVE_EMAIL_LEASE_COUNT" -ne 0 ]; then
+        echo "❌ Unexpired EMAIL PROCESSING leases remain active."
+        false
+    fi
+
+    EXPIRED_EMAIL_LEASE_COUNT="$(expired_email_lease_count)" || {
+        echo "❌ Could not count expired email processing leases."
+        false
+    }
+    if ! require_nonnegative_count "$EXPIRED_EMAIL_LEASE_COUNT"; then
+        echo "❌ Expired email lease aggregate was malformed."
+        false
+    fi
+    echo "ℹ️  ${EXPIRED_EMAIL_LEASE_COUNT} expired EMAIL PROCESSING rows will be quarantined as ambiguous."
+
+    write_recovery_manifest || {
+        echo "❌ Could not atomically persist owner-only forward-recovery state."
+        false
+    }
+
+    echo "🗄️  Running database migrations across the fail-forward boundary..."
+    # TOCTOU gate: nothing may run between this second app-role session proof
+    # and the explicit migration-started boundary.
+    require_zero_app_sessions || false
+    MIGRATION_STARTED=true
+    DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+        -e DIRECT_URL \
+        backend npx prisma migrate deploy
+else
+    # Both exact migrations are terminal-successful: preserve the established
+    # zero-downtime migration/app replacement path and normal image rollback.
+    echo "🗄️  Running database migrations..."
+    DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+        -e DIRECT_URL \
+        backend npx prisma migrate deploy
+fi
 
 # Recreate only services whose image or configuration changed. This avoids a
 # full-stack outage and preserves healthy database/Redis containers.
@@ -579,15 +1379,21 @@ fi
 
 # The new release is now the durable runtime state. Keep exactly one complete
 # rollback image set and discard older tags so disk usage cannot grow forever.
+prune_unused_build_cache
 prune_old_rollback_images
-printf '%s\n' "$NEW_SHA" > "${DEPLOYED_SHA_FILE}.tmp"
-mv "${DEPLOYED_SHA_FILE}.tmp" "$DEPLOYED_SHA_FILE"
+write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
+if [ "$MAINTENANCE_MODE" = true ]; then
+    remove_recovery_manifest || {
+        echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
+        false
+    }
+fi
 trap - ERR INT TERM HUP
 
 echo ""
 echo "✅ Deployment complete!"
-echo "   🌐 ${PUBLIC_APP_URL}"
+echo "   🌐 Public health checks passed."
 echo "   🌿 ${DEPLOY_BRANCH} @ ${NEW_SHA}"
 echo "   ↩️  Previous release: ${RUNNING_RELEASE_SHA}"
 echo "   📊 Logs: docker compose -f docker-compose.prod.yml logs -f"

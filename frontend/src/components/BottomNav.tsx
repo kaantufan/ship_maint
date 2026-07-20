@@ -129,7 +129,7 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                                         }}
                                         className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors duration-200
                                             ${isActive
-                                                ? 'bg-n-accent/10 text-n-accent-light'
+                                                ? 'bg-n-accent/10 text-n-accent'
                                                 : 'text-n-text-sub hover:bg-n-panel-alt'
                                             }`}
                                     >
@@ -167,7 +167,7 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                                     flex flex-col items-center justify-center gap-0.5 flex-1 py-1
                                     rounded-lg mx-0.5 transition-all duration-200 min-w-0
                                     ${isActive
-                                        ? 'text-n-accent-light'
+                                        ? 'text-n-accent'
                                                 : 'text-n-muted'
                                     }
                                 `}
@@ -185,7 +185,7 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                                             )}
                                         </div>
                                         <span className={`text-[10px] leading-tight font-medium truncate w-full text-center
-                                            ${isActive ? 'text-n-accent-light' : ''}`}>
+                                            ${isActive ? 'text-n-accent' : ''}`}>
                                             {item.name}
                                         </span>
                                     </>
@@ -205,13 +205,13 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                         className={`min-h-11 flex flex-col items-center justify-center gap-0.5 flex-1 py-1
                             rounded-lg mx-0.5 transition-all duration-200 min-w-0
                             ${isMoreActive || moreOpen
-                                ? 'text-n-accent-light'
+                                ? 'text-n-accent'
                                 : 'text-n-muted'
                             }`}
                     >
                         <MoreHorizontal className={`w-5 h-5 transition-transform ${moreOpen ? 'rotate-90 scale-110' : ''}`} />
                         <span className={`text-[10px] leading-tight font-medium
-                            ${isMoreActive || moreOpen ? 'text-n-accent-light' : ''}`}>
+                            ${isMoreActive || moreOpen ? 'text-n-accent' : ''}`}>
                             {translate('nav.more')}
                         </span>
                     </button>

@@ -5,6 +5,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // ============================================
 const { mockAIConfig, mockAIProviderService, mockTextSplitter, mockLogger } = vi.hoisted(() => {
     const mockAIConfig = {
+        provider: 'openai' as 'openai' | 'anthropic' | 'ollama',
+        openai: {
+            apiKey: 'test-key',
+        },
+        ollama: {
+            baseUrl: 'http://localhost:11434',
+        },
         embeddings: {
             dimensions: 1536,
             chunkSize: 1000,
@@ -78,10 +85,14 @@ import {
     getChunkingStats,
     EmbeddingError,
 } from './embeddingService';
+import { resolveProviderDataBoundaryPolicy } from './providerDataBoundary';
 
 describe('Embedding Service', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockAIConfig.provider = 'openai';
+        mockAIConfig.openai.apiKey = 'test-key';
+        mockAIConfig.ollama.baseUrl = 'http://localhost:11434';
     });
 
     afterEach(() => {
@@ -224,6 +235,29 @@ describe('Embedding Service', () => {
 
             await expect(generateEmbeddingsBatch(texts, mockModel)).rejects.toThrow(EmbeddingError);
         });
+
+        it('masks sensitive document chunks before an external embedding call', async () => {
+            const sentinelEmail = 'manual-owner@example.com';
+            const sentinelToken = 'sk-proj-abcdefghijklmnopqrstuvwxyz012345';
+            const sentinelName = 'Mehmet Can Kaya';
+            const sentinelEmployeeId = 'PRS-9087';
+            const embedDocuments = vi.fn().mockResolvedValue([Array(1536).fill(0.1)]);
+            const mockModel = {
+                embedDocuments,
+            } as unknown as Parameters<typeof generateEmbeddingsBatch>[1];
+
+            await generateEmbeddingsBatch(
+                [`Pump P-101 contact ${sentinelEmail}; token ${sentinelToken}; Personnel Name: ${sentinelName}; Personel ID: ${sentinelEmployeeId}`],
+                mockModel,
+            );
+
+            const providerInput = embedDocuments.mock.calls[0][0][0];
+            expect(providerInput).toContain('Pump P-101');
+            expect(providerInput).not.toContain(sentinelEmail);
+            expect(providerInput).not.toContain(sentinelToken);
+            expect(providerInput).not.toContain(sentinelName);
+            expect(providerInput).not.toContain(sentinelEmployeeId);
+        });
     });
 
     // ==========================================
@@ -243,6 +277,100 @@ describe('Embedding Service', () => {
 
             expect(embedding.length).toBe(1536);
             expect(mockModel!.embedQuery).toHaveBeenCalledWith(text);
+        });
+
+        it('masks a sensitive RAG query before an external embedding call', async () => {
+            const sentinel = 'engineer@example.com';
+            const embedQuery = vi.fn().mockResolvedValue(Array(1536).fill(0.1));
+            const mockModel = {
+                embedQuery,
+            } as unknown as Parameters<typeof generateEmbedding>[1];
+
+            await generateEmbedding(`Inspect pump P-101 for ${sentinel}`, mockModel);
+
+            const providerInput = embedQuery.mock.calls[0][0];
+            expect(providerInput).toContain('pump P-101');
+            expect(providerInput).not.toContain(sentinel);
+            expect(providerInput).toMatch(/\[REDACTED:[a-f0-9]{16}\]/);
+        });
+
+        it('treats a custom model as external even when Ollama is globally configured', async () => {
+            mockAIConfig.provider = 'ollama';
+            const input = 'Inspect pump P-101 for engineer@example.com';
+            const embedQuery = vi.fn().mockResolvedValue(Array(1536).fill(0.1));
+            const mockModel = {
+                embedQuery,
+            } as unknown as Parameters<typeof generateEmbedding>[1];
+
+            await generateEmbedding(input, mockModel);
+
+            expect(embedQuery.mock.calls[0][0]).not.toContain('engineer@example.com');
+        });
+
+        it('allows an explicit opaque loopback policy for a custom model', async () => {
+            const input = 'Inspect pump P-101 for engineer@example.com';
+            const embedQuery = vi.fn().mockResolvedValue(Array(1536).fill(0.1));
+            const mockModel = {
+                embedQuery,
+            } as unknown as Parameters<typeof generateEmbedding>[1];
+            const localPolicy = resolveProviderDataBoundaryPolicy('ollama', 'embedding', {
+                ollamaBaseUrl: 'http://127.0.0.1:11434',
+            });
+
+            await generateEmbedding(input, mockModel, localPolicy);
+
+            expect(embedQuery).toHaveBeenCalledWith(input);
+        });
+
+        it('uses unmasked data for the configured loopback Ollama model', async () => {
+            mockAIConfig.provider = 'ollama';
+            const input = 'Inspect pump P-101 for engineer@example.com';
+            const embedQuery = vi.fn().mockResolvedValue(Array(1536).fill(0.1));
+            mockAIProviderService.createEmbeddingModel.mockReturnValue({ embedQuery });
+
+            await generateEmbedding(input);
+
+            expect(embedQuery).toHaveBeenCalledWith(input);
+        });
+
+        it('masks data for the configured remote Ollama model', async () => {
+            mockAIConfig.provider = 'ollama';
+            mockAIConfig.ollama.baseUrl = 'http://172.16.10.20:11434';
+            const sentinel = 'remote-embed@example.com';
+            const embedQuery = vi.fn().mockResolvedValue(Array(1536).fill(0.1));
+            mockAIProviderService.createEmbeddingModel.mockReturnValue({ embedQuery });
+
+            await generateEmbedding(`Inspect pump P-101 for ${sentinel}`);
+
+            const providerInput = embedQuery.mock.calls[0][0];
+            expect(providerInput).toContain('pump P-101');
+            expect(providerInput).not.toContain(sentinel);
+        });
+
+        it('passes loopback trust context to the Anthropic Ollama embedding fallback', async () => {
+            mockAIConfig.provider = 'anthropic';
+            mockAIConfig.openai.apiKey = '';
+            mockAIConfig.ollama.baseUrl = 'http://[::1]:11434';
+            const input = 'Inspect pump P-101 for engineer@example.com';
+            const embedQuery = vi.fn().mockResolvedValue(Array(1536).fill(0.1));
+            mockAIProviderService.createEmbeddingModel.mockReturnValue({ embedQuery });
+
+            await generateEmbedding(input);
+
+            expect(embedQuery).toHaveBeenCalledWith(input);
+        });
+
+        it('does not echo provider-bound text through errors or logger metadata', async () => {
+            const sentinel = 'provider-secret@example.com';
+            const mockModel = {
+                embedQuery: vi.fn().mockRejectedValue(new Error(`provider rejected ${sentinel}`)),
+            } as unknown as Parameters<typeof generateEmbedding>[1];
+
+            const error = await generateEmbedding(`query for ${sentinel}`, mockModel).catch(value => value);
+
+            expect(error).toBeInstanceOf(EmbeddingError);
+            expect(error.message).not.toContain(sentinel);
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(sentinel);
         });
 
         it('should return zero embedding for empty text', async () => {

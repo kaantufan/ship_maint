@@ -5,6 +5,11 @@ import { checkMaintenanceNotifications } from '../utils/notifications';
 import { generatePlannedWorkOrders } from '../utils/workOrderScheduler';
 import { registerWebhookWorker } from './webhookService';
 import { drainNotificationOutbox } from './notificationOutboxService';
+import {
+    runSendGridDailyEscalation,
+    runSendGridDeliverabilityMonitor,
+    setSendGridMonitorReady,
+} from './sendgridDeliverabilityMonitor';
 
 let boss: PgBoss | null = null;
 
@@ -13,6 +18,8 @@ const JOBS = {
     MAINTENANCE_NOTIFICATIONS: 'maintenance-notifications',
     WORK_ORDER_GENERATION: 'work-order-generation',
     PROCUREMENT_OUTBOX_DRAIN: 'procurement-outbox-drain',
+    SENDGRID_DELIVERABILITY_MONITOR: 'sendgrid-deliverability-monitor',
+    SENDGRID_DAILY_ESCALATION: 'sendgrid-daily-escalation',
 } as const;
 
 /**
@@ -26,6 +33,8 @@ export async function initJobQueue(): Promise<void> {
     }
 
     try {
+        // Close an already-enabled sender before any partial queue startup.
+        await setSendGridMonitorReady(false);
         boss = new PgBoss({
             connectionString: config.databaseUrl,
             schema: 'pgboss',
@@ -52,7 +61,18 @@ export async function initJobQueue(): Promise<void> {
         // Schedule recurring jobs
         await scheduleRecurringJobs();
 
+        // Fail-closed bootstrap is deliberately last. The migration keeps the
+        // sender disabled while workers/schedules initialize; only a completely
+        // initialized queue plus a healthy monitor may enable first use.
+        await runSendGridDeliverabilityMonitor();
+        await setSendGridMonitorReady(true);
+
     } catch (error) {
+        try {
+            await setSendGridMonitorReady(false);
+        } catch (stateError) {
+            logger.error('Failed to persist SendGrid monitor fail-closed state', { error: stateError });
+        }
         logger.error('Failed to initialize pg-boss', { error });
         // Fallback: don't crash the app, just log the error
         // Jobs won't run but the API remains available
@@ -131,6 +151,30 @@ async function registerJobHandlers(): Promise<void> {
         }
     });
 
+    await boss.work(JOBS.SENDGRID_DELIVERABILITY_MONITOR, { localConcurrency: 1 }, async () => {
+        try {
+            await runSendGridDeliverabilityMonitor();
+            await setSendGridMonitorReady(true);
+        } catch (error) {
+            try {
+                await setSendGridMonitorReady(false);
+            } catch (stateError) {
+                logger.error('Failed to persist SendGrid monitor fail-closed state', { error: stateError });
+            }
+            logger.error('Job failed: SendGrid deliverability monitor', { error });
+            throw error;
+        }
+    });
+
+    await boss.work(JOBS.SENDGRID_DAILY_ESCALATION, { localConcurrency: 1 }, async () => {
+        try {
+            await runSendGridDailyEscalation();
+        } catch (error) {
+            logger.error('Job failed: SendGrid daily escalation', { error });
+            throw error;
+        }
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -152,6 +196,14 @@ async function scheduleRecurringJobs(): Promise<void> {
     });
 
     await boss.schedule(JOBS.PROCUREMENT_OUTBOX_DRAIN, '* * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.SENDGRID_DELIVERABILITY_MONITOR, '*/5 * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.SENDGRID_DAILY_ESCALATION, '0 7 * * *', {}, {
         tz: 'UTC',
     });
 

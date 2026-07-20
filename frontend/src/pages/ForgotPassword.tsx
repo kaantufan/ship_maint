@@ -17,14 +17,14 @@ interface ForgotForm {
 export default function ForgotPassword() {
     const { t } = useTranslation();
     const [isLoading, setIsLoading] = useState(false);
-    const [sent, setSent] = useState(false);
+    const [requestAccepted, setRequestAccepted] = useState(false);
     const { register, handleSubmit, formState: { errors } } = useForm<ForgotForm>();
 
     const onSubmit = async (data: ForgotForm) => {
         setIsLoading(true);
         try {
             await authAPI.forgotPassword(data.email);
-            setSent(true);
+            setRequestAccepted(true);
         } catch {
             toast.error(t('forgotPassword.somethingWentWrong'));
         } finally {
@@ -53,7 +53,7 @@ export default function ForgotPassword() {
                 </div>
 
                 <div className="card p-7">
-                    {sent ? (
+                    {requestAccepted ? (
                         <div className="text-center py-4">
                             <div className="w-14 h-14 rounded-full bg-n-panel-alt flex items-center justify-center mx-auto mb-4">
                                 <Mail size={28} className="text-n-accent-light" />
@@ -77,8 +77,8 @@ export default function ForgotPassword() {
 
                             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                                 <div>
-                                    <label className="label">{t('forgotPassword.emailLabel')}</label>
-                                    <input type="email"
+                                    <label className="label" htmlFor="forgot-password-email">{t('forgotPassword.emailLabel')}</label>
+                                    <input id="forgot-password-email" type="email"
                                         {...register('email', {
                                             required: t('forgotPassword.emailRequired'),
                                             pattern: { value: /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i, message: t('forgotPassword.emailInvalid') }
@@ -86,9 +86,11 @@ export default function ForgotPassword() {
                                         className="input"
                                         placeholder={t('forgotPassword.emailPlaceholder')}
                                         autoComplete="email"
+                                        aria-invalid={errors.email ? 'true' : 'false'}
+                                        aria-describedby={errors.email ? 'forgot-password-email-error' : undefined}
                                     />
                                     {errors.email && (
-                                        <p className="text-xs text-n-crit mt-1.5 font-medium">{errors.email.message}</p>
+                                        <p id="forgot-password-email-error" className="text-xs text-n-crit mt-1.5 font-medium">{errors.email.message}</p>
                                     )}
                                 </div>
 

@@ -5,7 +5,7 @@ const mockI18n = vi.hoisted(() => ({ language: 'en-US' }));
 vi.mock('../i18n', () => ({ default: mockI18n }));
 
 import { getDateLocale } from './dateLocale';
-import { formatCurrency, formatFileSize, formatNumber, formatPercent } from './format';
+import { formatCurrency, formatDateTime, formatFileSize, formatNumber, formatPercent } from './format';
 
 describe('locale-aware formatting', () => {
     beforeEach(() => {
@@ -46,6 +46,15 @@ describe('locale-aware formatting', () => {
         expect(formatFileSize(-1)).toBe('—');
         expect(formatFileSize(Number.NaN)).toBe('—');
         expect(formatFileSize(Number.POSITIVE_INFINITY)).toBe('—');
+    });
+
+    it('formats timestamps with the active locale and rejects invalid values', () => {
+        const value = '2026-07-18T09:00:00.000Z';
+        expect(formatDateTime(value)).toBe(new Intl.DateTimeFormat('en-US', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+        }).format(new Date(value)));
+        expect(formatDateTime('invalid')).toBe('—');
     });
 
     it('maps regional language tags and safely falls back for unknown locales', () => {

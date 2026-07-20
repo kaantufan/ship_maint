@@ -5,10 +5,13 @@ import {
   assertWorkOrderAccess,
   getAccessiblePartFacilityId,
 } from '../middleware/facilityAccess';
-import { predictFailure } from '../services/ai/failurePrediction';
+import {
+  predictFailure,
+  REQUIRED_FAILURE_WORK_ORDERS,
+} from '../services/ai/failurePrediction';
 import { forecastCosts } from '../services/ai/costForecast';
 import { predictPartsDemand } from '../services/ai/partsDemand';
-import { optimizePMInterval } from '../services/ai/optimalPM';
+import { optimizePMInterval, REQUIRED_PM_RECORDS } from '../services/ai/optimalPM';
 import { matchTechnicians } from '../services/ai/technicianMatching';
 import { cache } from '../config/cache';
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -23,6 +26,43 @@ const router = Router();
 
 const TTL_24H = 86400;
 const TTL_1H = 3600;
+
+type DataSufficiency = {
+  prediction: null;
+  isSufficient: false;
+  currentCount: number;
+  requiredCount: number;
+};
+
+function insufficiencyFrom(value: unknown): DataSufficiency | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Partial<DataSufficiency>;
+  if (candidate.prediction !== null
+    || candidate.isSufficient !== false
+    || !Number.isInteger(candidate.currentCount)
+    || !Number.isInteger(candidate.requiredCount)) {
+    return null;
+  }
+
+  return {
+    prediction: null,
+    isSufficient: false,
+    currentCount: candidate.currentCount!,
+    requiredCount: candidate.requiredCount!,
+  };
+}
+
+function bestInsufficiency(values: unknown[], requiredCount: number): DataSufficiency {
+  const candidates = values
+    .map(insufficiencyFrom)
+    .filter((value): value is DataSufficiency => value !== null);
+  return candidates.sort((a, b) => b.currentCount - a.currentCount)[0] ?? {
+    prediction: null,
+    isSufficient: false,
+    currentCount: 0,
+    requiredCount,
+  };
+}
 
 export function requirePredictionFacility(
   req: Request,
@@ -90,7 +130,7 @@ router.get('/failure/:partId', requireRole('VIEWER'), async (req: Request, res: 
       return sendScopedNotFound(res, 'part');
     }
 
-    const cacheKey = `prediction:failure:${companyId}:${facilityId}:${partId}`;
+    const cacheKey = `prediction:failure:v2:${companyId}:${facilityId}:${partId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
@@ -124,14 +164,15 @@ router.get('/cost-forecast', requireRole('MANAGER'), async (req: Request, res: R
       });
     }
 
-    const cacheKey = `prediction:cost:${companyId}:${facilityId}:${horizonMonths}`;
+    const cacheKey = `prediction:cost:v2:${companyId}:${facilityId}:${horizonMonths}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
       return res.json({ success: true, data: cached });
     }
 
-    const result = await forecastCosts(companyId, facilityId, horizonMonths);
+    const db = getTenantPrisma(companyId);
+    const result = await forecastCosts(db, companyId, facilityId, horizonMonths);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
@@ -165,7 +206,7 @@ router.get('/parts-demand/:inventoryItemId', requireRole('VIEWER'), async (req: 
         error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
       });
     }
-    const cacheKey = `prediction:parts:${companyId}:${facilityId}:${inventoryItemId}`;
+    const cacheKey = `prediction:parts:v2:${companyId}:${facilityId}:${inventoryItemId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
@@ -199,7 +240,7 @@ router.get('/optimal-pm/:partId', requireRole('MANAGER'), async (req: Request, r
       return sendScopedNotFound(res, 'part');
     }
 
-    const cacheKey = `prediction:pm:${companyId}:${facilityId}:${partId}`;
+    const cacheKey = `prediction:pm:v2:${companyId}:${facilityId}:${partId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
@@ -243,7 +284,7 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
   try {
     const companyId = req.user!.companyId;
     const facilityId = req.facility!.id;
-    const cacheKey = `prediction:dashboard:v4:${companyId}:${facilityId}`;
+    const cacheKey = `prediction:dashboard:v5:${companyId}:${facilityId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
@@ -287,7 +328,7 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
 
     const [failureSettled, costSettled, pmSettled, workloadGroups] = await Promise.all([
       Promise.allSettled(candidatePartIds.map((partId) => predictFailure(companyId, facilityId, partId))),
-      Promise.allSettled([forecastCosts(companyId, facilityId, 3)]),
+      Promise.allSettled([forecastCosts(db, companyId, facilityId, 3)]),
       Promise.allSettled(candidatePartIds.map((partId) => optimizePMInterval(companyId, facilityId, partId))),
       workloadGroupsPromise,
     ]);
@@ -303,8 +344,10 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
           partId,
           partName: partNameById.get(partId) ?? 'Unknown',
           riskPercent: Math.round(value.failureRisk),
-          confidence: Math.round(value.confidence * 100),
-          provenance: { method: 'WEIBULL', sampleSize: value.dataPoints },
+          isSufficient: value.isSufficient,
+          estimateKind: value.estimateKind,
+          method: value.method,
+          dataPointCount: value.dataPointCount,
         };
       })
       .filter((v): v is NonNullable<typeof v> => v !== null)
@@ -316,8 +359,10 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
     let costForecast: {
       forecastedCost: number;
       trend: string;
-      confidence: number;
-      provenance: { method: string; sampleSize: number };
+      isSufficient: true;
+      estimateKind: 'HEURISTIC';
+      method: string;
+      dataPointCount: number;
     } | null = null;
     if (costSettledResult.status === 'fulfilled') {
       const value = costSettledResult.value;
@@ -325,8 +370,10 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
         costForecast = {
           forecastedCost: value.forecastedCost,
           trend: value.trend,
-          confidence: Math.round(value.confidence * 100),
-          provenance: { method: 'LINEAR_REGRESSION', sampleSize: value.sampleSize },
+          isSufficient: value.isSufficient,
+          estimateKind: value.estimateKind,
+          method: value.method,
+          dataPointCount: value.dataPointCount,
         };
       }
     }
@@ -344,8 +391,10 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
           currentIntervalDays: value.currentInterval,
           optimalIntervalDays: value.optimalInterval,
           potentialSavings: Math.round(value.costSavings),
-          confidence: Math.round(value.confidence * 100),
-          provenance: { method: 'COST_OPTIMIZATION', sampleSize: value.sampleSize },
+          isSufficient: value.isSufficient,
+          estimateKind: value.estimateKind,
+          method: value.method,
+          dataPointCount: value.dataPointCount,
         };
       })
       .filter((v): v is NonNullable<typeof v> => v !== null)
@@ -379,6 +428,25 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
       costForecast,
       pmRecommendations,
       technicianWorkload,
+      dataSufficiency: {
+        failure: highRiskParts.length > 0
+          ? null
+          : bestInsufficiency(
+              failureSettled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []),
+              REQUIRED_FAILURE_WORK_ORDERS,
+            ),
+        cost: costForecast
+          ? null
+          : costSettledResult.status === 'fulfilled'
+            ? insufficiencyFrom(costSettledResult.value)
+            : null,
+        pm: pmRecommendations.length > 0
+          ? null
+          : bestInsufficiency(
+              pmSettled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []),
+              REQUIRED_PM_RECORDS,
+            ),
+      },
     };
 
     cache.set(cacheKey, summary, TTL_1H);

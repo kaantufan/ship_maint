@@ -1,12 +1,84 @@
-import { Department, PrismaClient, Sector, UserRole, UserStatus } from '@prisma/client';
+import {
+    Department,
+    InventoryDisposition,
+    MaterialRequestStatus,
+    NotificationType,
+    Prisma,
+    PrismaClient,
+    PurchaseOrderStatus,
+    Sector,
+    UserRole,
+    UserStatus,
+} from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import jwt from 'jsonwebtoken';
+import { buildUserAuthorizationVersion } from '../src/utils/userAuthorizationVersion';
 
 const prisma = new PrismaClient();
 const COMPANY_ID = process.env.AUDIT_COMPANY_ID || '';
 const PASSWORD = process.env.AUDIT_USER_PASSWORD || '';
 const RUN_NONCE = process.env.AUDIT_RUN_NONCE || '';
 const EMAIL_SUFFIX = process.env.AUDIT_EMAIL_SUFFIX || '';
+const RELEASE_LOAD_PROFILE = process.env.NERYTH_RELEASE_LOAD_PROFILE || 'none';
+const RELEASE_LOAD_IDENTITY_COUNT = 100;
+const WORK_ORDERS_PER_LOAD_FACILITY = 20;
+const NOTIFICATIONS_PER_LOAD_IDENTITY = 5;
+const RELEASE_LOAD_IDENTITY_FILE = process.env.NERYTH_RELEASE_LOAD_IDENTITIES_FILE || '';
+const RELEASE_LOAD_SENTINEL_HASH = process.env.NERYTH_RELEASE_LOAD_SENTINEL_HASH || '';
+const RELEASE_LOAD_BACKEND_PORT = process.env.NERYTH_RELEASE_LOAD_BACKEND_PORT || '';
+const RELEASE_LOAD_DIST_DIGEST = process.env.NERYTH_RELEASE_LOAD_DIST_DIGEST || '';
+const RELEASE_LOAD_HOST_OS = process.env.NERYTH_RELEASE_LOAD_HOST_OS || '';
+const RELEASE_LOAD_HOST_ARCH = process.env.NERYTH_RELEASE_LOAD_HOST_ARCH || '';
+const RELEASE_LOAD_HOST_CPUS = process.env.NERYTH_RELEASE_LOAD_HOST_CPUS || '';
+const RELEASE_LOAD_HOST_MEMORY_BYTES = process.env.NERYTH_RELEASE_LOAD_HOST_MEMORY_BYTES || '';
+
+function assertOwnedOutputFile(filePath: string): fs.Stats {
+    if (!path.isAbsolute(filePath)) throw new Error('Release-load identity file must be repository-external and absolute.');
+    const parent = path.dirname(filePath);
+    const repositoryRoot = fs.realpathSync(path.resolve(__dirname, '../..'));
+    const parentRealPath = fs.realpathSync(parent);
+    const relativeToRepository = path.relative(repositoryRoot, parentRealPath);
+    if (relativeToRepository === '' || (!relativeToRepository.startsWith(`..${path.sep}`) && relativeToRepository !== '..' && !path.isAbsolute(relativeToRepository))) {
+        throw new Error('Release-load identity file must be outside the repository.');
+    }
+    const parentStat = fs.lstatSync(parent);
+    const fileStat = fs.lstatSync(filePath);
+    if (
+        !parentStat.isDirectory()
+        || parentStat.isSymbolicLink()
+        || (parentStat.mode & 0o777) !== 0o700
+        || !fileStat.isFile()
+        || fileStat.isSymbolicLink()
+        || (fileStat.mode & 0o777) !== 0o600
+        || (typeof process.getuid === 'function' && (parentStat.uid !== process.getuid() || fileStat.uid !== process.getuid()))
+    ) throw new Error('Release-load identity file ownership or mode is invalid.');
+    return fileStat;
+}
+
+function writeOwnedIdentityManifest(value: unknown): void {
+    const initialStat = assertOwnedOutputFile(RELEASE_LOAD_IDENTITY_FILE);
+    const descriptor = fs.openSync(
+        RELEASE_LOAD_IDENTITY_FILE,
+        fs.constants.O_WRONLY | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+    );
+    try {
+        const openedStat = fs.fstatSync(descriptor);
+        if (openedStat.dev !== initialStat.dev || openedStat.ino !== initialStat.ino) {
+            throw new Error('Release-load identity file changed before write.');
+        }
+        fs.writeFileSync(descriptor, `${JSON.stringify(value)}\n`, 'utf8');
+        fs.fsyncSync(descriptor);
+        const finalStat = fs.lstatSync(RELEASE_LOAD_IDENTITY_FILE);
+        if (finalStat.dev !== openedStat.dev || finalStat.ino !== openedStat.ino) {
+            throw new Error('Release-load identity file changed during write.');
+        }
+    } finally {
+        fs.closeSync(descriptor);
+    }
+}
 
 async function databaseFingerprint(): Promise<string> {
     const [identity] = await prisma.$queryRaw<Array<{
@@ -26,11 +98,13 @@ async function databaseFingerprint(): Promise<string> {
 }
 
 async function assertSafeEnvironment(mode: string | undefined) {
-    if (process.env.NODE_ENV !== 'development') {
-        throw new Error('User-testing fixtures require NODE_ENV=development.');
-    }
-    if (process.env.ALLOW_AUDIT_FIXTURE !== 'NERYTH_DISPOSABLE_AUDIT') {
-        throw new Error('Set ALLOW_AUDIT_FIXTURE=NERYTH_DISPOSABLE_AUDIT explicitly.');
+    const developmentMode = process.env.NODE_ENV === 'development'
+        && process.env.ALLOW_AUDIT_FIXTURE === 'NERYTH_DISPOSABLE_AUDIT';
+    const releaseMode = process.env.NODE_ENV === 'production'
+        && process.env.ALLOW_RELEASE_REHEARSAL_FIXTURE === 'NERYTH_DISPOSABLE_RELEASE'
+        && /^[0-9a-f]{40}$/.test(process.env.NERYTH_RELEASE_EXPECTED_SHA || '');
+    if (!developmentMode && !releaseMode) {
+        throw new Error('User-testing fixtures require an explicit disposable development or release-rehearsal sentinel.');
     }
     const expectedFingerprint = process.env.AUDIT_DB_FINGERPRINT;
     const actualFingerprint = await databaseFingerprint();
@@ -49,6 +123,133 @@ async function assertSafeEnvironment(mode: string | undefined) {
     if (mode === 'create' && PASSWORD.length < 16) {
         throw new Error('AUDIT_USER_PASSWORD must contain at least 16 characters.');
     }
+    if (RELEASE_LOAD_PROFILE !== 'none' && RELEASE_LOAD_PROFILE !== 'release-100vu') {
+        throw new Error('Unknown release-load fixture profile.');
+    }
+    if (mode === 'create' && RELEASE_LOAD_PROFILE === 'release-100vu') {
+        if (!releaseMode) throw new Error('Release-load identities require the guarded production rehearsal.');
+        assertOwnedOutputFile(RELEASE_LOAD_IDENTITY_FILE);
+        if (!/^[0-9a-f]{64}$/.test(RELEASE_LOAD_SENTINEL_HASH)) throw new Error('Release-load sentinel hash is invalid.');
+        if (!/^[0-9a-f]{64}$/.test(process.env.JWT_SECRET || '')) throw new Error('Release-load JWT secret is invalid.');
+        if (!/^\d+$/.test(RELEASE_LOAD_BACKEND_PORT)) throw new Error('Release-load backend port is invalid.');
+        if (!/^[0-9a-f]{64}$/.test(RELEASE_LOAD_DIST_DIGEST)) throw new Error('Release-load dist digest is invalid.');
+        if (!/^[a-z0-9._-]+$/.test(RELEASE_LOAD_HOST_OS) || !/^[a-z0-9._-]+$/.test(RELEASE_LOAD_HOST_ARCH)) {
+            throw new Error('Release-load host OS metadata is invalid.');
+        }
+        if (!/^\d+$/.test(RELEASE_LOAD_HOST_CPUS) || !/^\d+$/.test(RELEASE_LOAD_HOST_MEMORY_BYTES)) {
+            throw new Error('Release-load host capacity metadata is invalid.');
+        }
+    }
+}
+
+async function createReleaseLoadFixture(
+    facilities: Array<{ id: string }>,
+    passwordHash: string,
+) {
+    if (RELEASE_LOAD_PROFILE !== 'release-100vu') return null;
+    if (facilities.length !== 11) throw new Error('Release-load fixture requires exactly 11 sector facilities.');
+
+    const loadUsers = await Promise.all(Array.from({ length: RELEASE_LOAD_IDENTITY_COUNT }, async (_, index) => {
+        const suffix = String(index).padStart(3, '0');
+        return prisma.user.create({
+            data: {
+                email: `release.load.${suffix}.${EMAIL_SUFFIX}@neryth.test`,
+                username: `release_load_${suffix}`,
+                passwordHash,
+                name: `Release Load Viewer ${suffix}`,
+                role: UserRole.VIEWER,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+                onboardingCompleted: true,
+                companyId: COMPANY_ID,
+            },
+        });
+    }));
+    const assignments = loadUsers.map((user, index) => ({
+        userId: user.id,
+        facilityId: facilities[index % facilities.length].id,
+        companyId: COMPANY_ID,
+    }));
+    await prisma.facilityAssignment.createMany({ data: assignments });
+
+    await prisma.workOrder.createMany({
+        data: facilities.flatMap((facility, facilityIndex) => Array.from(
+            { length: WORK_ORDERS_PER_LOAD_FACILITY },
+            (_, workOrderIndex) => ({
+                workOrderNumber: `WO-2099-${String((facilityIndex * WORK_ORDERS_PER_LOAD_FACILITY) + workOrderIndex + 1).padStart(4, '0')}`,
+                type: 'PLANNED' as const,
+                priority: 'MEDIUM' as const,
+                status: 'OPEN' as const,
+                title: `Release load work order ${facilityIndex}-${workOrderIndex}`,
+                description: 'Deterministic local regression-envelope fixture',
+                facilityId: facility.id,
+                companyId: COMPANY_ID,
+            }),
+        )),
+    });
+    await prisma.notification.createMany({
+        data: loadUsers.flatMap((user, userIndex) => Array.from(
+            { length: NOTIFICATIONS_PER_LOAD_IDENTITY },
+            (_, notificationIndex) => ({
+                userId: user.id,
+                companyId: COMPANY_ID,
+                type: NotificationType.SYSTEM_ALERT,
+                title: `Release load notification ${userIndex}-${notificationIndex}`,
+                message: 'Deterministic local regression-envelope notification',
+                metadata: { releaseLoadFixture: true, index: notificationIndex },
+            }),
+        )),
+    });
+
+    const jwtSecret = process.env.JWT_SECRET!;
+    const identities = loadUsers.map((user, index) => {
+        const authzVersion = buildUserAuthorizationVersion({ ...user, rank: null });
+        return {
+            index,
+            userId: user.id,
+            facilityId: facilities[index % facilities.length].id,
+            accessToken: jwt.sign({
+                userId: user.id,
+                email: user.email,
+                role: user.role,
+                companyId: user.companyId,
+                type: 'user',
+                authzVersion,
+                releaseLoadFacilityId: facilities[index % facilities.length].id,
+            }, jwtSecret, { algorithm: 'HS256', expiresIn: '30m' }),
+        };
+    });
+    const dataset = {
+        identities: RELEASE_LOAD_IDENTITY_COUNT,
+        assignments: RELEASE_LOAD_IDENTITY_COUNT,
+        facilities: facilities.length,
+        workOrders: facilities.length * WORK_ORDERS_PER_LOAD_FACILITY,
+        notifications: RELEASE_LOAD_IDENTITY_COUNT * NOTIFICATIONS_PER_LOAD_IDENTITY,
+        refreshTokens: 0,
+    };
+    writeOwnedIdentityManifest({
+        schemaVersion: 1,
+        profile: RELEASE_LOAD_PROFILE,
+        expectedSha: process.env.NERYTH_RELEASE_EXPECTED_SHA,
+        companyId: COMPANY_ID,
+        runNonce: RUN_NONCE,
+        databaseFingerprint: process.env.AUDIT_DB_FINGERPRINT,
+        sentinelHash: RELEASE_LOAD_SENTINEL_HASH,
+        backendBaseUrl: `http://127.0.0.1:${RELEASE_LOAD_BACKEND_PORT}`,
+        dataset,
+        runtime: {
+            distDigest: RELEASE_LOAD_DIST_DIGEST,
+            host: {
+                os: RELEASE_LOAD_HOST_OS,
+                arch: RELEASE_LOAD_HOST_ARCH,
+                cpus: Number(RELEASE_LOAD_HOST_CPUS),
+                memoryBytes: Number(RELEASE_LOAD_HOST_MEMORY_BYTES),
+            },
+        },
+        identities,
+    });
+    return dataset;
 }
 
 async function cleanup() {
@@ -61,9 +262,207 @@ async function cleanup() {
     if (features.disposableAuditFixture !== true || features.runNonce !== RUN_NONCE) {
         throw new Error('Refusing cleanup: fixture ownership nonce does not match.');
     }
-    // Preserve immutable platform/login audit evidence. Company-owned business
-    // data is removed through the schema's Company cascade relations.
-    await prisma.company.delete({ where: { id: COMPANY_ID } });
+    // Delivery evidence intentionally uses RESTRICT relations in production.
+    // A disposable fixture owns its synthetic delivery rows, so remove those
+    // explicitly before relying on Company cascade relations for business data.
+    await prisma.$transaction(async (tx) => {
+        await tx.notification.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.purchaseReceiptLine.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.purchaseReceipt.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.stockMovement.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.inventoryCommand.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.procurementCommand.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.procurementAudit.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.purchaseOrderItem.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.purchaseOrder.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.materialRequestItem.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.materialRequest.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.sLAConfig.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.emailDeliveryEvent.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.notificationOutbox.deleteMany({ where: { companyId: COMPANY_ID } });
+        await tx.company.delete({ where: { id: COMPANY_ID } });
+    });
+}
+
+async function createCp4Fixture(
+    users: Array<{ id: string; role: UserRole; email: string }>,
+    facilityTypeId: string,
+) {
+    const byRole = new Map(users.map((user) => [user.role, user]));
+    const admin = byRole.get(UserRole.ADMIN);
+    const manager = byRole.get(UserRole.MANAGER);
+    const technician = byRole.get(UserRole.TECHNICIAN);
+    const requester = byRole.get(UserRole.REQUESTER);
+    if (!admin || !manager || !technician || !requester) {
+        throw new Error('CP4 release fixture requires ADMIN, MANAGER, TECHNICIAN, and REQUESTER users.');
+    }
+
+    const disabledFacility = await prisma.facility.create({
+        data: {
+            name: 'CP4 Disabled SLA Site',
+            identifier: 'CP4-DISABLED',
+            sector: Sector.DEFAULT,
+            slaEnabled: false,
+            companyId: COMPANY_ID,
+            facilityTypeId,
+        },
+    });
+    const enabledFacility = await prisma.facility.create({
+        data: {
+            name: 'CP4 Enabled SLA Site',
+            identifier: 'CP4-ENABLED',
+            sector: Sector.DEFAULT,
+            slaEnabled: true,
+            companyId: COMPANY_ID,
+            facilityTypeId,
+        },
+    });
+    await prisma.facilityAssignment.createMany({
+        data: [
+            { userId: admin.id, facilityId: disabledFacility.id, companyId: COMPANY_ID },
+            { userId: admin.id, facilityId: enabledFacility.id, companyId: COMPANY_ID },
+            { userId: manager.id, facilityId: disabledFacility.id, companyId: COMPANY_ID },
+            { userId: manager.id, facilityId: enabledFacility.id, companyId: COMPANY_ID },
+            { userId: technician.id, facilityId: disabledFacility.id, companyId: COMPANY_ID },
+            { userId: requester.id, facilityId: disabledFacility.id, companyId: COMPANY_ID },
+            { userId: requester.id, facilityId: enabledFacility.id, companyId: COMPANY_ID },
+        ],
+    });
+
+    const disabledInventory = await prisma.inventoryItem.create({
+        data: {
+            name: 'CP4 Disposable Spark Plug',
+            partNumber: 'CP4-SPARK-01',
+            unit: 'pcs',
+            currentStock: new Prisma.Decimal('12.000'),
+            minimumStock: new Prisma.Decimal('2.000'),
+            facilityId: disabledFacility.id,
+            companyId: COMPANY_ID,
+        },
+    });
+    await prisma.inventoryItem.create({
+        data: {
+            name: 'CP4 Enabled Air Filter',
+            partNumber: 'CP4-FILTER-01',
+            unit: 'pcs',
+            currentStock: new Prisma.Decimal('8.000'),
+            minimumStock: new Prisma.Decimal('1.000'),
+            facilityId: enabledFacility.id,
+            companyId: COMPANY_ID,
+        },
+    });
+
+    const now = new Date();
+    const materialRequest = await prisma.materialRequest.create({
+        data: {
+            companyId: COMPANY_ID,
+            facilityId: disabledFacility.id,
+            requestedById: requester.id,
+            status: MaterialRequestStatus.PENDING_APPROVAL,
+            reason: 'CP4 hostile-browser pending approval fixture',
+            submittedAt: now,
+            version: 2,
+            items: {
+                create: {
+                    inventoryItemId: disabledInventory.id,
+                    quantity: new Prisma.Decimal('2.000'),
+                    unitSnapshot: disabledInventory.unit,
+                    itemNameSnapshot: disabledInventory.name,
+                    partNumberSnapshot: disabledInventory.partNumber,
+                },
+            },
+        },
+    });
+    await prisma.notification.create({
+        data: {
+            userId: manager.id,
+            companyId: COMPANY_ID,
+            type: NotificationType.MATERIAL_REQUEST_SUBMITTED,
+            title: 'Material request needs approval',
+            message: 'Audit Requester submitted a material request',
+            metadata: { materialRequestId: materialRequest.id, facilityId: disabledFacility.id },
+        },
+    });
+
+    const purchaseOrder = await prisma.purchaseOrder.create({
+        data: {
+            companyId: COMPANY_ID,
+            facilityId: disabledFacility.id,
+            poNumber: 'CP4-PO-001',
+            vendorName: 'CP4 Disposable Supplier',
+            vendorEmail: 'supplier@codex.test',
+            status: PurchaseOrderStatus.SENT,
+            totalAmount: 15,
+            currency: 'USD',
+            notes: 'Fractional quantity receipt rehearsal',
+            createdById: technician.id,
+            createdByNameSnapshot: 'Audit Technician',
+            submittedById: technician.id,
+            submittedByNameSnapshot: 'Audit Technician',
+            approvedById: manager.id,
+            approvedByNameSnapshot: 'Audit Manager',
+            approvedAt: now,
+        },
+    });
+    await prisma.purchaseOrderItem.create({
+        data: {
+            purchaseOrderId: purchaseOrder.id,
+            description: disabledInventory.name,
+            quantity: null,
+            unitPrice: 10,
+            totalPrice: 15,
+            receivedQty: null,
+            companyId: COMPANY_ID,
+            facilityId: disabledFacility.id,
+            quantityDecimal: new Prisma.Decimal('1.500'),
+            unitPriceDecimal: new Prisma.Decimal('10.0000'),
+            totalPriceDecimal: new Prisma.Decimal('15.0000'),
+            receivedQuantityDecimal: new Prisma.Decimal('0.000'),
+            inventoryItemId: disabledInventory.id,
+            inventoryDisposition: InventoryDisposition.STOCK,
+        },
+    });
+    await prisma.sLAConfig.create({
+        data: {
+            name: 'CP4 Enabled Facility SLA',
+            responseTimeMin: 120,
+            resolutionTimeMin: 1440,
+            escalation1Pct: 75,
+            escalation2Pct: 100,
+            escalation3Pct: 150,
+            facilityId: enabledFacility.id,
+            companyId: COMPANY_ID,
+        },
+    });
+
+    return {
+        managerEmail: manager.email,
+        technicianEmail: technician.email,
+        requesterEmail: requester.email,
+        materialRequestId: materialRequest.id,
+        purchaseOrderId: purchaseOrder.id,
+        secondFacilityId: enabledFacility.id,
+        slaDisabledFacilityId: disabledFacility.id,
+        slaEnabledFacilityId: enabledFacility.id,
+    };
+}
+
+async function verifyZero() {
+    const counts = {
+        companies: await prisma.company.count(),
+        users: await prisma.user.count(),
+        outbox: await prisma.notificationOutbox.count(),
+        deliveryEvents: await prisma.emailDeliveryEvent.count(),
+        materialRequests: await prisma.materialRequest.count(),
+        purchaseOrders: await prisma.purchaseOrder.count(),
+        purchaseReceipts: await prisma.purchaseReceipt.count(),
+        procurementAudits: await prisma.procurementAudit.count(),
+        inventoryItems: await prisma.inventoryItem.count(),
+    };
+    if (Object.values(counts).some((count) => count !== 0)) {
+        throw new Error(`Disposable release database is not globally empty: ${JSON.stringify(counts)}`);
+    }
+    console.log(JSON.stringify(counts));
 }
 
 async function create() {
@@ -76,9 +475,17 @@ async function create() {
             subdomain: COMPANY_ID,
             status: 'trial',
             plan: 'enterprise',
-            maxUsers: 30,
+            maxUsers: RELEASE_LOAD_PROFILE === 'release-100vu' ? 120 : 30,
             maxFacilities: 20,
-            features: { disposableAuditFixture: true, runNonce: RUN_NONCE },
+            features: {
+                disposableAuditFixture: true,
+                runNonce: RUN_NONCE,
+                ...(RELEASE_LOAD_PROFILE === 'release-100vu' ? {
+                    releaseLoadProfile: RELEASE_LOAD_PROFILE,
+                    loadIdentityCount: RELEASE_LOAD_IDENTITY_COUNT,
+                    sentinelHash: RELEASE_LOAD_SENTINEL_HASH,
+                } : {}),
+            },
         },
     });
 
@@ -131,7 +538,9 @@ async function create() {
         { slug: 'admin', role: UserRole.ADMIN },
         { slug: 'manager', role: UserRole.MANAGER, rankId: managerRank.id },
         { slug: 'technician', role: UserRole.TECHNICIAN, rankId: technicianRank.id },
-        { slug: 'viewer', role: UserRole.VIEWER },
+        ...(RELEASE_LOAD_PROFILE === 'release-100vu'
+            ? []
+            : [{ slug: 'viewer', role: UserRole.VIEWER }]),
         { slug: 'requester', role: UserRole.REQUESTER },
     ];
     const users = await Promise.all(userSpecs.map(({ slug, role, rankId }) => prisma.user.create({
@@ -154,6 +563,7 @@ async function create() {
             name: `Audit ${sector.replace(/_/g, ' ')}`,
             identifier: `AUD-${String(index + 1).padStart(2, '0')}`,
             sector,
+            slaEnabled: sector === Sector.DEFAULT,
             companyId: COMPANY_ID,
             facilityTypeId: facilityType.id,
         },
@@ -189,10 +599,15 @@ async function create() {
         });
     }
 
+    const cp4 = await createCp4Fixture(users, facilityType.id);
+    const releaseLoad = await createReleaseLoadFixture(facilities, passwordHash);
+
     console.log(JSON.stringify({
         companyId: COMPANY_ID,
         users: users.map((user) => user.email),
-        facilityCount: facilities.length,
+        facilityCount: facilities.length + 2,
+        cp4,
+        ...(releaseLoad ? { releaseLoad } : {}),
     }));
 }
 
@@ -205,7 +620,8 @@ async function main() {
     await assertSafeEnvironment(mode);
     if (mode === 'create') return create();
     if (mode === 'cleanup') return cleanup();
-    throw new Error('Usage: ts-node prisma/user-testing-fixture.ts <fingerprint|create|cleanup>');
+    if (mode === 'verify-zero') return verifyZero();
+    throw new Error('Usage: ts-node prisma/user-testing-fixture.ts <fingerprint|create|cleanup|verify-zero>');
 }
 
 main()

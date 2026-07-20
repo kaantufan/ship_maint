@@ -7,6 +7,9 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/lib/backup-retention.sh"
+source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="${PROJECT_DIR}/backups"
 DATE=$(date +%Y%m%d_%H%M%S)
@@ -18,25 +21,69 @@ fi
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-neryth}"
+BACKUP_KIND="${BACKUP_KIND:-scheduled}"
+case "$BACKUP_KIND" in
+    scheduled|predeploy) ;;
+    *) echo "❌ BACKUP_KIND must be scheduled or predeploy."; exit 2 ;;
+esac
 RETAIN_DAYS="${BACKUP_RETAIN_DAYS:-30}"
+BACKUP_SCHEDULED_MAX_SETS="${BACKUP_SCHEDULED_MAX_SETS:-7}"
+BACKUP_PREDEPLOY_MAX_SETS="${BACKUP_PREDEPLOY_MAX_SETS:-3}"
+BACKUP_LEGACY_MAX_SETS="${BACKUP_LEGACY_MAX_SETS:-3}"
+BACKUP_LOCAL_ENCRYPTION_REQUIRED="${BACKUP_LOCAL_ENCRYPTION_REQUIRED:-true}"
+BACKUP_SIGNED_MANIFEST_REQUIRED="${BACKUP_SIGNED_MANIFEST_REQUIRED:-true}"
+B2_REMOTE_NAME="${B2_REMOTE_NAME:-b2-backup}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
-DB_BACKUP="${BACKUP_DIR}/db_${DATE}.dump"
-UPLOADS_BACKUP="${BACKUP_DIR}/uploads_${DATE}.tar.gz"
-DB_TEMP="${BACKUP_DIR}/.db_${DATE}_$$.dump.tmp"
-UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${DATE}_$$.tar.gz.tmp"
-GPG_DB_TEMP="${BACKUP_DIR}/.db_${DATE}_$$.dump.gpg.tmp"
-GPG_UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${DATE}_$$.tar.gz.gpg.tmp"
+BACKUP_SET_ID="${BACKUP_KIND}_${DATE}"
+DB_BACKUP="${BACKUP_DIR}/db_${BACKUP_SET_ID}.dump"
+UPLOADS_BACKUP="${BACKUP_DIR}/uploads_${BACKUP_SET_ID}.tar.gz"
+DB_GPG_BACKUP="${DB_BACKUP}.gpg"
+UPLOADS_GPG_BACKUP="${UPLOADS_BACKUP}.gpg"
+MANIFEST_BACKUP="${BACKUP_DIR}/backup_${BACKUP_SET_ID}.manifest.json"
+MANIFEST_SIGNATURE_BACKUP="${MANIFEST_BACKUP}.asc"
+DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.tmp"
+UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.tmp"
+GPG_DB_TEMP="${BACKUP_DIR}/.db_${BACKUP_SET_ID}_$$.dump.gpg.tmp"
+GPG_UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${BACKUP_SET_ID}_$$.tar.gz.gpg.tmp"
+MANIFEST_TEMP="${BACKUP_DIR}/.backup_${BACKUP_SET_ID}_$$.manifest.json.tmp"
+MANIFEST_SIGNATURE_TEMP="${BACKUP_DIR}/.backup_${BACKUP_SET_ID}_$$.manifest.json.asc.tmp"
+RCLONE_CONTRACT_CONFIG="${BACKUP_DIR}/.rclone-contract.$$.conf"
+LOCAL_SET_COMPLETE=false
 
-if [[ ! "$RETAIN_DAYS" =~ ^[1-9][0-9]*$ ]]; then
-    echo "❌ BACKUP_RETAIN_DAYS must be a positive integer."
+require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
+require_positive_integer BACKUP_SCHEDULED_MAX_SETS "$BACKUP_SCHEDULED_MAX_SETS"
+require_positive_integer BACKUP_PREDEPLOY_MAX_SETS "$BACKUP_PREDEPLOY_MAX_SETS"
+require_positive_integer BACKUP_LEGACY_MAX_SETS "$BACKUP_LEGACY_MAX_SETS"
+if [ "$BACKUP_LOCAL_ENCRYPTION_REQUIRED" != true ]; then
+    echo "❌ BACKUP_LOCAL_ENCRYPTION_REQUIRED must remain true; plaintext backups are forbidden."
+    exit 2
+fi
+if [ "$BACKUP_SIGNED_MANIFEST_REQUIRED" != true ]; then
+    echo "❌ BACKUP_SIGNED_MANIFEST_REQUIRED must remain true; unsigned backups are forbidden."
     exit 2
 fi
 
+if [ -n "${B2_BUCKET:-}" ]; then
+    B2_REMOTE_RETAIN_DAYS="${B2_REMOTE_RETAIN_DAYS:-90}"
+    require_positive_integer B2_REMOTE_RETAIN_DAYS "$B2_REMOTE_RETAIN_DAYS"
+    B2_HIDDEN_VERSION_GRACE_DAYS="${B2_HIDDEN_VERSION_GRACE_DAYS:-30}"
+    require_positive_integer B2_HIDDEN_VERSION_GRACE_DAYS "$B2_HIDDEN_VERSION_GRACE_DAYS"
+    if [ "$B2_HIDDEN_VERSION_GRACE_DAYS" -lt 7 ]; then
+        echo "❌ B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7."
+        exit 2
+    fi
+fi
+
 cleanup_partial_backups() {
-    rm -f "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"
+    rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" \
+        "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP" "$RCLONE_CONTRACT_CONFIG"
+    if [ "$LOCAL_SET_COMPLETE" != true ]; then
+        rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP" "$DB_GPG_BACKUP" "$UPLOADS_GPG_BACKUP" \
+            "$MANIFEST_BACKUP" "$MANIFEST_SIGNATURE_BACKUP"
+    fi
 }
 
-echo "📦 Starting backup — ${DATE}"
+echo "📦 Starting ${BACKUP_KIND} backup — ${DATE}"
 
 # Create backup directory
 mkdir -p "${BACKUP_DIR}"
@@ -56,6 +103,32 @@ if ! flock -n 8; then
 fi
 trap cleanup_partial_backups EXIT
 
+# Validate every cryptographic dependency before creating plaintext material.
+if ! command -v gpg >/dev/null 2>&1; then
+    echo "❌ Encrypted local backup requires gpg."
+    exit 1
+fi
+if [[ ! "${BACKUP_GPG_RECIPIENT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+    echo "❌ BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint."
+    exit 1
+fi
+if ! BACKUP_ENCRYPTION_KEY_INFO=$(resolve_backup_encryption_recipient \
+    "$BACKUP_GPG_RECIPIENT" "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}"); then
+    echo "❌ BACKUP_GPG_RECIPIENT does not resolve to one pinned usable encryption subkey."
+    exit 1
+fi
+IFS=$'\t' read -r BACKUP_ENCRYPTION_PRIMARY_FINGERPRINT BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT \
+    <<< "$BACKUP_ENCRYPTION_KEY_INFO"
+unset BACKUP_ENCRYPTION_KEY_INFO
+if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+    echo "❌ BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint."
+    exit 1
+fi
+if ! gpg --batch --list-secret-keys "$BACKUP_SIGNING_FINGERPRINT" >/dev/null 2>&1; then
+    echo "❌ BACKUP_SIGNING_FINGERPRINT does not resolve to an installed signing key."
+    exit 1
+fi
+
 # Database backup
 echo "🗄️  Backing up database..."
 docker compose -f "${COMPOSE_FILE}" exec -T db \
@@ -70,9 +143,6 @@ fi
 # Verify that PostgreSQL can parse the custom-format archive before accepting it.
 docker compose -f "${COMPOSE_FILE}" exec -T db pg_restore --list \
     < "$DB_TEMP" >/dev/null
-mv "$DB_TEMP" "$DB_BACKUP"
-
-echo "✅ Database backup: db_${DATE}.dump ($(du -h "$DB_BACKUP" | cut -f1))"
 
 # Uploads backup
 echo "📁 Backing up uploads..."
@@ -84,84 +154,74 @@ if [ ! -s "$UPLOADS_TEMP" ] || ! tar -tzf "$UPLOADS_TEMP" >/dev/null; then
     echo "❌ Uploads backup is empty or invalid."
     exit 1
 fi
-mv "$UPLOADS_TEMP" "$UPLOADS_BACKUP"
 
-echo "✅ Uploads backup: uploads_${DATE}.tar.gz ($(du -h "$UPLOADS_BACKUP" | cut -f1))"
+echo "🔐 Encrypting the verified local recovery set..."
+gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT}!" \
+    -o "$GPG_DB_TEMP" "$DB_TEMP"
+gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT}!" \
+    -o "$GPG_UPLOADS_TEMP" "$UPLOADS_TEMP"
+if [ ! -s "$GPG_DB_TEMP" ] || [ ! -s "$GPG_UPLOADS_TEMP" ]; then
+    echo "❌ GPG produced an empty encrypted backup artifact."
+    exit 1
+fi
+create_backup_manifest \
+    "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP"
+sign_backup_manifest \
+    "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP" "$BACKUP_SIGNING_FINGERPRINT"
 
-# Clean up old backups
-echo "🧹 Cleaning backups older than ${RETAIN_DAYS} days..."
-find "${BACKUP_DIR}" \( -name "db_*.dump" -o -name "db_*.dump.gpg" \) -mtime "+${RETAIN_DAYS}" -delete
-find "${BACKUP_DIR}" \( -name "uploads_*.tar.gz" -o -name "uploads_*.tar.gz.gpg" \) -mtime "+${RETAIN_DAYS}" -delete
+mv "$GPG_DB_TEMP" "$DB_GPG_BACKUP"
+mv "$GPG_UPLOADS_TEMP" "$UPLOADS_GPG_BACKUP"
+mv "$MANIFEST_TEMP" "$MANIFEST_BACKUP"
+mv "$MANIFEST_SIGNATURE_TEMP" "$MANIFEST_SIGNATURE_BACKUP"
+rm -f -- "$DB_TEMP" "$UPLOADS_TEMP"
+LOCAL_DB_ARTIFACT="$DB_GPG_BACKUP"
+LOCAL_UPLOADS_ARTIFACT="$UPLOADS_GPG_BACKUP"
+LOCAL_SET_COMPLETE=true
 
-echo "✅ Local backup verified!"
-echo "   Location: ${BACKUP_DIR}"
-echo "   Files: db_${DATE}.dump, uploads_${DATE}.tar.gz"
+echo "✅ Database backup: ${LOCAL_DB_ARTIFACT##*/} ($(du -h "$LOCAL_DB_ARTIFACT" | cut -f1))"
+echo "✅ Uploads backup: ${LOCAL_UPLOADS_ARTIFACT##*/} ($(du -h "$LOCAL_UPLOADS_ARTIFACT" | cut -f1))"
+echo "✅ Local backup verified and committed owner-only."
 
-# ════════════════════════════════════════════════════════
-# A-11: Off-site backup (Backblaze B2 via rclone)
-# ════════════════════════════════════════════════════════
-# Opt-in: B2_BUCKET + rclone config yapılandırılmışsa çalışır.
-# rclone config name: "b2-backup" olmalı (~/.config/rclone/rclone.conf)
-# Install: curl https://rclone.org/install.sh | sudo bash
+# Apply local bounds before any provider call. A Backblaze outage, quota cap,
+# or policy drift must never turn daily local recovery points into unbounded
+# disk growth.
+echo "🧹 Applying local backup retention..."
+prune_local_backup_sets \
+    "$BACKUP_DIR" "$RETAIN_DAYS" \
+    "$BACKUP_SCHEDULED_MAX_SETS" \
+    "$BACKUP_PREDEPLOY_MAX_SETS" \
+    "$BACKUP_LEGACY_MAX_SETS"
 
-if [ -n "${B2_BUCKET:-}" ] && command -v rclone &> /dev/null; then
-    echo "☁️  Uploading to Backblaze B2..."
-
-    if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ] && [[ ! "$B2_REMOTE_RETAIN_DAYS" =~ ^[1-9][0-9]*$ ]]; then
-        echo "❌ B2_REMOTE_RETAIN_DAYS must be a positive integer."
-        exit 2
-    fi
-
-    UPLOAD_DB="$DB_BACKUP"
-    UPLOAD_UPLOADS="$UPLOADS_BACKUP"
-
-    # Optional: GPG encryption before upload. If a recipient is configured,
-    # encryption must fail closed rather than silently uploading plaintext.
-    if [ -n "${BACKUP_GPG_RECIPIENT:-}" ]; then
-        if ! command -v gpg >/dev/null 2>&1; then
-            echo "❌ BACKUP_GPG_RECIPIENT is set but gpg is unavailable."
-            exit 1
-        fi
-
-        echo "🔐 Encrypting backups for off-site upload..."
-        gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
-            -o "$GPG_DB_TEMP" "${UPLOAD_DB}"
-        gpg --batch --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
-            -o "$GPG_UPLOADS_TEMP" "${UPLOAD_UPLOADS}"
-        mv "$GPG_DB_TEMP" "${UPLOAD_DB}.gpg"
-        mv "$GPG_UPLOADS_TEMP" "${UPLOAD_UPLOADS}.gpg"
-        UPLOAD_DB="${UPLOAD_DB}.gpg"
-        UPLOAD_UPLOADS="${UPLOAD_UPLOADS}.gpg"
-    else
-        echo "⚠️  BACKUP_GPG_RECIPIENT is unset; off-site archives are not application-layer encrypted."
-    fi
-
-    # Upload to B2 (rclone remote name: b2-backup)
-    rclone copy "${UPLOAD_DB}" "b2-backup:${B2_BUCKET}/db/" --progress --transfers 4
-    rclone copy "${UPLOAD_UPLOADS}" "b2-backup:${B2_BUCKET}/uploads/" --progress --transfers 4
-
-    echo "✅ Off-site backup complete: b2://${B2_BUCKET}/"
-    echo "   DB:      ${UPLOAD_DB##*/}"
-    echo "   Uploads: ${UPLOAD_UPLOADS##*/}"
-
-    # Optional: remote retention (B2 lifecycle rule olarak da yapılabilir)
-    if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ]; then
-        echo "🧹 Pruning B2 files older than ${B2_REMOTE_RETAIN_DAYS} days..."
-        rclone delete "b2-backup:${B2_BUCKET}/db/" \
-            --min-age "${B2_REMOTE_RETAIN_DAYS}d" \
-            --include 'db_*.dump' --include 'db_*.dump.gpg'
-        rclone delete "b2-backup:${B2_BUCKET}/uploads/" \
-            --min-age "${B2_REMOTE_RETAIN_DAYS}d" \
-            --include 'uploads_*.tar.gz' --include 'uploads_*.tar.gz.gpg'
-    fi
-else
-    if [ -n "${B2_BUCKET:-}" ]; then
+# Off-site storage is append-only from this host. Provider lifecycle performs
+# age-based hiding/deletion, and Object Lock protects the current recovery
+# window. This script contains no remote delete, purge, or cleanup operation.
+if [ -n "${B2_BUCKET:-}" ]; then
+    if ! command -v rclone >/dev/null 2>&1; then
         echo "❌ B2_BUCKET is set but rclone is not installed."
-        echo "    Install: curl https://rclone.org/install.sh | sudo bash"
         exit 1
-    else
-        echo "ℹ️  B2_BUCKET not set — off-site upload skipped (local-only backup)."
     fi
+    pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT_CONFIG"
+    if ! verify_b2_immutable_backup_policy \
+        "$B2_REMOTE_NAME" "$B2_BUCKET" \
+        "$B2_REMOTE_RETAIN_DAYS" "$B2_HIDDEN_VERSION_GRACE_DAYS" \
+        "$RCLONE_CONTRACT_CONFIG"; then
+        echo "❌ Off-site upload refused: immutable provider policy is not verified."
+        exit 1
+    fi
+
+    echo "☁️  Uploading signed encrypted set to immutable Backblaze storage..."
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$DB_GPG_BACKUP" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/db/${DB_GPG_BACKUP##*/}" --progress
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$UPLOADS_GPG_BACKUP" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/${UPLOADS_GPG_BACKUP##*/}" --progress
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_BACKUP" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/${MANIFEST_BACKUP##*/}" --progress
+    # The detached signature is the final commit marker for a complete set.
+    command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_SIGNATURE_BACKUP" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/${MANIFEST_SIGNATURE_BACKUP##*/}" --progress
+    echo "✅ Signed encrypted off-site set committed."
+else
+    echo "ℹ️  B2_BUCKET not set — off-site upload skipped (local-only backup)."
 fi
 
 echo "✅ Backup workflow complete!"

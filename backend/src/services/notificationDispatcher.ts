@@ -10,6 +10,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { sendSSEToUser } from '../routes/notificationStream';
 import logger from '../config/logger';
 import { isProcurementNotificationEvent } from './procurementNotificationPolicy';
+import { safeEmailDomain, safeEmailErrorMetadata } from '../utils/emailSafety';
 
 // Channel types that can be toggled per user
 type NotificationChannel = 'EMAIL' | 'IN_APP';
@@ -49,6 +50,15 @@ const CRITICAL_NOTIFICATION_TYPES = new Set<string>([
   'SURVEY_OVERDUE',      // Overdue surveys
   'SYSTEM_ALERT',        // System errors (critical severity only)
 ]);
+
+function safeErrorCode(error: unknown): string {
+  const metadata = safeEmailErrorMetadata(error);
+  return metadata.errorCode || metadata.errorType;
+}
+
+function emailDomain(email: string): string | undefined {
+  return safeEmailDomain(email);
+}
 
 export interface NotificationPayload {
   companyId: string;
@@ -112,7 +122,7 @@ async function getCompanyBranding(companyId: string): Promise<{
       supportEmail: company.supportEmail || undefined,
     };
   } catch (error) {
-    logger.warn('Failed to fetch company branding', { companyId, error });
+    logger.warn('Failed to fetch company branding', { companyId, errorType: safeErrorCode(error) });
     return null;
   }
 }
@@ -130,7 +140,7 @@ async function getFacilityName(companyId: string, facilityId?: string): Promise<
     });
     return facility?.name;
   } catch (error) {
-    logger.warn('Failed to fetch facility name', { companyId, facilityId, error });
+    logger.warn('Failed to fetch facility name', { companyId, facilityId, errorType: safeErrorCode(error) });
     return undefined;
   }
 }
@@ -171,7 +181,7 @@ async function getChannelPreferences(
     return result;
   } catch (error) {
     logger.warn('Failed to fetch notification preferences, using defaults', {
-      userId, type, error,
+      userId, type, errorType: safeErrorCode(error),
     });
     return defaults;
   }
@@ -277,9 +287,9 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
 
       results.push({ channel: 'IN_APP', success: true });
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      logger.error('Failed to create in-app notification', { userId, type, error: errMsg });
-      results.push({ channel: 'IN_APP', success: false, error: errMsg });
+      const errorCode = safeErrorCode(error);
+      logger.error('Failed to create in-app notification', { userId, type, errorCode });
+      results.push({ channel: 'IN_APP', success: false, error: errorCode });
     }
   }
 
@@ -307,17 +317,22 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
         ...mergedEmailData,
         ...(isProcurementNotificationEvent(type) ? { title, message, actionUrl } : {}),
       });
-      const sent = await sendMail({
+      const submission = await sendMail({
         to: userEmail,
         subject: templateResult.subject,
         html: templateResult.html,
         text: templateResult.text,
       });
-      results.push({ channel: 'EMAIL', success: sent });
+      results.push({ channel: 'EMAIL', success: submission.acceptedRecipientCount > 0 });
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      logger.error('Failed to send email notification', { userId, userEmail, type, error: errMsg });
-      results.push({ channel: 'EMAIL', success: false, error: errMsg });
+      const errorCode = safeErrorCode(error);
+      logger.error('Failed to submit email notification', {
+        userId,
+        type,
+        recipientDomain: emailDomain(userEmail),
+        errorCode,
+      });
+      results.push({ channel: 'EMAIL', success: false, error: errorCode });
     }
   }
 
@@ -389,7 +404,7 @@ export async function dispatchToFacilityAdmins(
         emailData,
       }).catch(error => {
         logger.error('Failed to dispatch notification to user', {
-          userId: user.id, type, error: error instanceof Error ? error.message : String(error),
+          userId: user.id, type, errorType: safeErrorCode(error),
         });
       }),
     );
@@ -401,7 +416,7 @@ export async function dispatchToFacilityAdmins(
     });
   } catch (error) {
     logger.error('Failed to dispatch facility admin notifications', {
-      companyId, facilityId, type, error: error instanceof Error ? error.message : String(error),
+      companyId, facilityId, type, errorType: safeErrorCode(error),
     });
   }
 }

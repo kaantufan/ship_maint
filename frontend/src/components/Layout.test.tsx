@@ -26,6 +26,8 @@ import { parseQuantityDecimalString } from '../lib/decimalString';
 
 // ─── Stub every complex dependency ───────────────────────────────────────────
 
+const network = vi.hoisted(() => ({ initialize: vi.fn(), cleanup: vi.fn() }));
+
 vi.mock('react-router-dom', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router-dom')>();
     return {
@@ -63,7 +65,7 @@ vi.mock('../store/adminStore', () => ({
 }));
 
 vi.mock('../store/networkStore', () => ({
-    useNetworkStore: () => ({ initialize: vi.fn() }),
+    useNetworkStore: () => ({ initialize: network.initialize }),
 }));
 
 vi.mock('../hooks/useBranding', () => ({
@@ -72,7 +74,7 @@ vi.mock('../hooks/useBranding', () => ({
 
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({
-        facility: 'Facility', facilities: 'Facilities', system: 'System',
+        facility: 'Facility', facilities: 'Facilities', system: 'System', systems: 'Systems',
         dashboard: 'Dashboard', workOrders: 'Work Orders', maintenance: 'Maintenance',
         inventory: 'Inventory', fleet: 'Fleet', personnel: 'Personnel',
         systemAdmin: 'System Admin', settings: 'Settings', manuals: 'Manuals',
@@ -226,6 +228,9 @@ function mockViewport(isDesktop: boolean) {
 // ─── Reset ────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+    network.initialize.mockReset();
+    network.cleanup.mockReset();
+    network.initialize.mockReturnValue(network.cleanup);
     mockViewport(true);
     vi.mocked(authAPI.me).mockResolvedValue({ data: { company: null } } as never);
     clearInventoryCommandRegistry();
@@ -235,6 +240,13 @@ beforeEach(() => {
         isAuthenticated: false,
         refreshToken: null,
         sessionEpoch: 0,
+    });
+});
+
+describe('Layout — network subscription lifecycle', () => {
+    it('does not create a second network owner below the root App', () => {
+        renderLayout('ADMIN');
+        expect(network.initialize).not.toHaveBeenCalled();
     });
 });
 

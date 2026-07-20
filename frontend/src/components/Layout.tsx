@@ -4,7 +4,6 @@ import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
-import { useNetworkStore } from '../store/networkStore';
 import { useFacilityStore } from '../store/facilityStore';
 import {
     SignOut as LogOut,
@@ -54,7 +53,6 @@ export default function Layout() {
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const { impersonation, stopImpersonation } = useAdminStore();
-    const { initialize } = useNetworkStore();
     const { branding } = useBranding();
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
@@ -121,9 +119,8 @@ export default function Layout() {
     const companyInfo = meData?.data?.company;
 
     useEffect(() => {
-        initialize();
         requestPersistentStorage();
-    }, [initialize]);
+    }, []);
 
     useEffect(() => {
         localStorage.setItem('sidebar-collapsed', String(collapsed));

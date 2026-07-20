@@ -3,20 +3,20 @@
   "release_baseline": "v7.2.0",
   "schedule": {
     "started_at": "2026-05-24T13:00:00+03:00",
-    "last_run_at": null,
-    "next_run_at": "2026-05-24T15:00:00+03:00",
+    "last_run_at": "2026-07-20T21:47:28+03:00",
+    "next_run_at": "2026-07-21T05:47:28+03:00",
     "paused": false,
     "pause_reason": null,
-    "total_runs": 0,
+    "total_runs": 2,
     "failed_runs": 0,
-    "last_resolution_at": null
+    "last_resolution_at": "2026-07-20T22:10:29+03:00"
   },
   "tracks": {
     "test_optimizer": {
       "cadence_h": 6,
-      "last_run": null,
-      "last_delta_summary": null,
-      "last_git_head": null,
+      "last_run": "2026-07-17T02:03:00+03:00",
+      "last_delta_summary": "Forced CIA audit: two P2 findings reproduced and closed in 3a7d2cb; final 0 P0/P1/P2/P3.",
+      "last_git_head": "3a7d2cb",
       "status": "idle",
       "next_eligible_at": "2026-05-24T19:00:00+03:00",
       "consecutive_failures": 0,
@@ -25,13 +25,13 @@
     },
     "sec_auditor_cia": {
       "cadence_h": 8,
-      "last_run": null,
-      "last_delta_summary": null,
-      "last_git_head": null,
+      "last_run": "2026-07-20T21:47:28+03:00",
+      "last_delta_summary": "Targeted validation confirmed 3 old HIGH findings; all 3 now have local remediations and focused green evidence, pending independent exact-SHA revalidation; 5 MEDIUM remain open.",
+      "last_git_head": "f9ad4622cf7bb43b2fddca578e2385a7226fd5fa",
       "status": "idle",
-      "next_eligible_at": "2026-05-24T21:00:00+03:00",
+      "next_eligible_at": "2026-07-21T05:47:28+03:00",
       "consecutive_failures": 0,
-      "report_path": null,
+      "report_path": "reports/conductor/sec_auditor_cia/2026-07-20T21-47-28+03-00.md",
       "carry_over_p1_counter": {}
     },
     "ux_council": {
@@ -86,24 +86,29 @@
       "now_bundle_approved_at": "2026-05-13T02:45:00+03:00"
     }
   },
-  "decisions_pending": [
+  "decisions_pending": [],
+  "decisions_resolved": [],
+  "decisions_resolved_history": [
     {
       "id": "service-layer-test-gap-sprint",
       "track": "test_optimizer",
       "severity": "P1",
       "created_at": "2026-05-13T12:30:00+03:00",
-      "title": "Service-Layer Test Gap Sprint (photoService + pmTrigger + jobQueue)",
-      "summary": "3 kritik servis için 0 test gap'i 3/3 consecutive flag eşiğini doldurdu. Bundle decision (anti-pause savunması: 3 ayrı yerine 1).",
-      "options": ["A: Mevcut Sprint'e ekle", "B: Ayrı dedicated Test Sprint (~1 hafta sonra)", "C: Post-beta'ya kaydır", "D: Staged — photoService Hafta 1 + jobQueue/pmTrigger Hafta 2"],
-      "conductor_recommendation": "D (staged)",
-      "memory_file": "decision_pending_service_layer_test_gap_sprint.md",
-      "bundle": true,
-      "bundled_topics": ["photoService_test_gap", "pmTriggerService_test_gap", "jobQueue_test_gap"],
-      "carry_forward_note": "Carried forward from V7.1 conductor run #8. Review at first V7.2 conductor run."
-    }
-  ],
-  "decisions_resolved": [],
-  "decisions_resolved_history": [
+      "resolved_at": "2026-07-20T22:10:29+03:00",
+      "decision": "RESOLVED - staged service test coverage implemented",
+      "rationale": "The original zero-test condition no longer exists: photoService and jobQueue have dedicated tests, and the PM remediation adds route, service, and disposable-PostgreSQL concurrency/RBAC coverage.",
+      "next_action": "Keep the normal coverage ratchet and release gates; no separate pending sprint is required."
+    },
+    {
+      "id": "sendgrid-external-integration-release-approval",
+      "track": "sec_auditor_cia",
+      "severity": "P1",
+      "created_at": "2026-07-20T21:47:28+03:00",
+      "resolved_at": "2026-07-20T21:55:29+03:00",
+      "decision": "DEFERRED - external SendGrid activation abandoned for now",
+      "rationale": "The user explicitly chose to stop the provider onboarding flow. No credentials, DNS, mailbox, provider, or production mutation is authorized.",
+      "next_action": "None. Reopen only after a new explicit user request and action-time approvals."
+    },
     {
       "id": "file-tree-apply",
       "track": "file_tree_curator",
@@ -145,7 +150,30 @@
       "next_action": "neryth_analyst: Personal Inbox + Vardiya V1 spec yaz | neryth_fixer: implement | neryth_ux: mobile flow (TechnicianDashboard vardiya kartı + handover dialog) | fixer_control: 14-step gate her sprint sonu"
     }
   ],
-  "run_log": [],
+  "run_log": [
+    {
+      "run": 1,
+      "started_at": "2026-07-17T01:47:00+03:00",
+      "ended_at": "2026-07-17T02:03:00+03:00",
+      "mode": "forced",
+      "tracks_executed": ["sec_auditor_cia"],
+      "tracks_skipped": ["test_optimizer", "ux_council", "file_tree_curator", "db_architect", "feature_scout"],
+      "decisions_added": 0,
+      "status": "success",
+      "post_run_action": "Two P2 findings reproduced and remediated in 3a7d2cb; independent closure review ended at 0 P0/P1/P2/P3."
+    },
+    {
+      "run": 2,
+      "started_at": "2026-07-20T21:38:00+03:00",
+      "ended_at": "2026-07-20T21:47:28+03:00",
+      "mode": "forced",
+      "tracks_executed": ["sec_auditor_cia"],
+      "tracks_skipped": ["test_optimizer", "ux_council", "file_tree_curator", "db_architect", "feature_scout"],
+      "decisions_added": 0,
+      "status": "success",
+      "post_run_action": "Release blocked on 3 validated HIGH findings; remediation handoff required. SendGrid activation was explicitly deferred by the user and is not pending."
+    }
+  ],
   "run_log_history": [
     {
       "run": 1,

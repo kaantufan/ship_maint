@@ -43,15 +43,124 @@ for (const match of indexSource.matchAll(/import\s+(\w+)(?:\s*,[^;]+)?\s+from\s+
   importFiles.set(match[1], `${match[2]}.ts`);
 }
 
+const findClosingParenthesis = (source, openingIndex) => {
+  let depth = 0;
+  let quote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let index = openingIndex; index < source.length; index += 1) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (inLineComment) {
+      if (character === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (character === '*' && next === '/') {
+        inBlockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (character === '\\') {
+        index += 1;
+      } else if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === '/' && next === '/') {
+      inLineComment = true;
+      index += 1;
+    } else if (character === '/' && next === '*') {
+      inBlockComment = true;
+      index += 1;
+    } else if (character === "'" || character === '"' || character === '`') {
+      quote = character;
+    } else if (character === '(') {
+      depth += 1;
+    } else if (character === ')' && --depth === 0) {
+      return index;
+    }
+  }
+  return -1;
+};
+
+const splitTopLevelArguments = (source) => {
+  const argumentsList = [];
+  const delimiters = [];
+  let start = 0;
+  let quote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (inLineComment) {
+      if (character === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (character === '*' && next === '/') {
+        inBlockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (character === '\\') {
+        index += 1;
+      } else if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === '/' && next === '/') {
+      inLineComment = true;
+      index += 1;
+    } else if (character === '/' && next === '*') {
+      inBlockComment = true;
+      index += 1;
+    } else if (character === "'" || character === '"' || character === '`') {
+      quote = character;
+    } else if (character === '(' || character === '[' || character === '{') {
+      delimiters.push(character);
+    } else if (character === ')' || character === ']' || character === '}') {
+      delimiters.pop();
+    } else if (character === ',' && delimiters.length === 0) {
+      argumentsList.push(source.slice(start, index));
+      start = index + 1;
+    }
+  }
+  argumentsList.push(source.slice(start));
+  return argumentsList;
+};
+
+const collectMounts = (receiver) => {
+  const receiverPattern = new RegExp(`\\b${receiver}\\.use\\s*\\(`, 'g');
+  for (let match = receiverPattern.exec(indexSource); match; match = receiverPattern.exec(indexSource)) {
+    const openingIndex = match.index + match[0].lastIndexOf('(');
+    const closingIndex = findClosingParenthesis(indexSource, openingIndex);
+    if (closingIndex === -1) continue;
+    receiverPattern.lastIndex = closingIndex + 1;
+    const args = splitTopLevelArguments(indexSource.slice(openingIndex + 1, closingIndex));
+    const pathMatch = args[0]?.trim().match(/^(['"])([^'"]+)\1$/);
+    if (!pathMatch) continue;
+    for (const argument of args.slice(1)) {
+      const identifier = argument
+        .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)/g, '')
+        .trim()
+        .match(/^(\w+Routes)$/)?.[1];
+      const file = identifier && importFiles.get(identifier);
+      if (file) mounts.push({ prefix: normalize(pathMatch[2]), file: path.join(routesDir, file) });
+    }
+  }
+};
+
 const mounts = [];
-for (const match of indexSource.matchAll(/v1\.use\(\s*['"]([^'"]+)['"]\s*,[\s\S]*?\b(\w+Routes)\s*\)/g)) {
-  const file = importFiles.get(match[2]);
-  if (file) mounts.push({ prefix: normalize(match[1]), file: path.join(routesDir, file) });
-}
-for (const match of indexSource.matchAll(/router\.use\(\s*['"]([^'"]+)['"]\s*,\s*(\w+Routes)\s*\)/g)) {
-  const file = importFiles.get(match[2]);
-  if (file) mounts.push({ prefix: normalize(match[1]), file: path.join(routesDir, file) });
-}
+collectMounts('v1');
+collectMounts('router');
 
 const backendRoutes = [];
 const collectRoutes = (source, prefix, file) => {

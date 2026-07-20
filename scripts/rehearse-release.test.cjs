@@ -1,0 +1,888 @@
+const assert = require('node:assert/strict');
+const { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+const test = require('node:test');
+
+const repoRoot = path.resolve(__dirname, '..');
+const rehearsalSource = path.join(repoRoot, 'scripts/rehearse-release.sh');
+const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
+const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
+const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
+const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.ts');
+const selectedFacilityAssets = path.join(repoRoot, 'tests/e2e/08-selected-facility-assets.spec.ts');
+const playwrightConfig = path.join(repoRoot, 'playwright.config.ts');
+const personnelInvitationDelivery = path.join(repoRoot, 'tests/e2e/09-personnel-invitation-delivery.spec.ts');
+const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
+const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
+const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
+const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
+const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
+const SHA = 'a'.repeat(40);
+const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+
+async function createHarness({ dirty = false, merge = false, pause = false } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-rehearsal-test-'));
+  const scripts = path.join(root, 'scripts');
+  const bin = path.join(root, 'bin');
+  await mkdir(scripts, { recursive: true });
+  await mkdir(bin, { recursive: true });
+  await cp(rehearsalSource, path.join(scripts, 'rehearse-release.sh'));
+  await chmod(path.join(scripts, 'rehearse-release.sh'), 0o755);
+  await writeFile(path.join(root, 'package.json'), '{}\n');
+  if (merge) {
+    await mkdir(path.join(root, '.git'), { recursive: true });
+    await writeFile(path.join(root, '.git', 'MERGE_HEAD'), `${'b'.repeat(40)}\n`);
+  }
+
+  const invocationLog = path.join(root, 'launcher-invocations.log');
+  const phaseLog = path.join(root, 'launcher-phases.log');
+  const cleanupLog = path.join(root, 'launcher-cleanup.log');
+  const readyFile = path.join(root, 'launcher-ready');
+  const pidFile = path.join(root, 'launcher-pid');
+  const failPhaseFile = path.join(root, 'fail-phase');
+  await writeFile(path.join(scripts, 'run-guarded-predeploy-acceptance.sh'), `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\t%s\\t%s\\n' "\${NERYTH_RELEASE_EXPECTED_SHA:-}" "\${NERYTH_RELEASE_SUITE:-}" "\${NERYTH_RELEASE_LOAD_PROFILE:-}" >> "${invocationLog}"
+trap 'printf "cleanup\\n" >> "${cleanupLog}"' EXIT
+${pause ? `printf '%s\\n' "$$" > "${pidFile}"
+: > "${readyFile}"
+trap 'exit 130' INT TERM
+while true; do sleep 0.1; done
+` : ''}fail_phase=""
+[[ ! -f "${failPhaseFile}" ]] || fail_phase="$(<"${failPhaseFile}")"
+run_phase() {
+  printf '%s\\n' "$1" >> "${phaseLog}"
+  [[ "$fail_phase" != "$1" ]] || exit 73
+}
+run_phase build
+case "\${NERYTH_RELEASE_SUITE:-}" in
+  focused) run_phase focused ;;
+  full) run_phase full ;;
+  isolation) run_phase isolation ;;
+  ai-rag) run_phase ai-rag ;;
+  all) run_phase focused; run_phase fixture-reset; run_phase full; run_phase isolation; run_phase ai-rag ;;
+esac
+`, { mode: 0o755 });
+  await writeFile(path.join(bin, 'git'), `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  "rev-parse --show-toplevel") printf '%s\\n' "${root}" ;;
+  "rev-parse HEAD") printf '%s\\n' "${SHA}" ;;
+  "status --porcelain --untracked-files=all") ${dirty ? "printf '%s\\n' '?? injected'" : ':'} ;;
+  "rev-parse --git-path MERGE_HEAD") printf '%s\\n' "${path.join(root, '.git', 'MERGE_HEAD')}" ;;
+  *) printf 'unexpected fake git invocation: %s\\n' "$*" >&2; exit 97 ;;
+esac
+`, { mode: 0o755 });
+
+  return { root, bin, invocationLog, phaseLog, cleanupLog, failPhaseFile, readyFile, pidFile };
+}
+
+function runHarness(harness, args, extraEnv = {}) {
+  return spawnSync('bash', [path.join(harness.root, 'scripts/rehearse-release.sh'), ...args], {
+    cwd: harness.root,
+    env: {
+      PATH: `${harness.bin}:/usr/bin:/bin`,
+      HOME: os.homedir(),
+      TMPDIR: os.tmpdir(),
+      ...extraEnv,
+    },
+    encoding: 'utf8',
+  });
+}
+
+function runPreload(environment, source = 'process.stdout.write("loaded\\n")') {
+  return spawnSync(process.execPath, ['-r', loopbackPreload, '-e', source], {
+    cwd: repoRoot,
+    env: { PATH: process.env.PATH, HOME: os.homedir(), ...environment },
+    encoding: 'utf8',
+  });
+}
+
+async function createReleasePreloadControl(overrides = {}) {
+  const runDir = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-preload-test-'));
+  await chmod(runDir, overrides.parentMode ?? 0o700);
+  const controlPath = path.join(runDir, 'loopback-preload-control.json');
+  const sentinel = 'c'.repeat(64);
+  const turnstileSecret = '1'.repeat(64);
+  const turnstileToken = '2'.repeat(64);
+  const loadProfile = overrides.loadProfile === true;
+  const companyId = 'codex-audit-release-preload';
+  const runNonce = '4'.repeat(64);
+  const databaseFingerprint = '5'.repeat(64);
+  const sentinelHash = '6'.repeat(64);
+  const identityManifestHash = '8'.repeat(64);
+  await writeFile(controlPath, `${JSON.stringify({
+    schemaVersion: loadProfile ? 2 : 1,
+    expectedSha: HEAD_SHA,
+    runSentinel: sentinel,
+    backendPort: 41234,
+    repoRoot,
+    turnstileAction: 'user-login',
+    turnstileHostname: '127.0.0.1',
+    turnstileSecret,
+    turnstileToken,
+    ...(loadProfile ? {
+      backendHost: '127.0.0.1',
+      loadProfile: 'release-100vu',
+      companyId,
+      runNonce,
+      databaseFingerprint,
+      sentinelHash,
+      loadIdentityCount: 100,
+      identityManifestHash,
+    } : {}),
+  })}\n`, { mode: overrides.fileMode ?? 0o600 });
+  await chmod(controlPath, overrides.fileMode ?? 0o600);
+  return {
+    runDir,
+    controlPath,
+    environment: {
+      NODE_ENV: 'production',
+      ALLOW_RELEASE_REHEARSAL_FIXTURE: 'NERYTH_DISPOSABLE_RELEASE',
+      NERYTH_RELEASE_EXPECTED_SHA: HEAD_SHA,
+      NERYTH_RELEASE_RUN_SENTINEL: sentinel,
+      NERYTH_RELEASE_CONTROL_FILE: controlPath,
+      GUARDED_BACKEND_PORT: '41234',
+      TURNSTILE_SECRET_KEY: turnstileSecret,
+      TURNSTILE_EXPECTED_HOSTNAME: '127.0.0.1',
+      TURNSTILE_EXPECTED_ACTION: 'user-login',
+      NERYTH_RELEASE_TURNSTILE_TOKEN: turnstileToken,
+      E2E_GUARDED_TURNSTILE_TOKEN: turnstileToken,
+      ...(loadProfile ? {
+        NERYTH_RELEASE_LOAD_PROFILE: 'release-100vu',
+        AUDIT_COMPANY_ID: companyId,
+        AUDIT_RUN_NONCE: runNonce,
+        AUDIT_DB_FINGERPRINT: databaseFingerprint,
+        NERYTH_RELEASE_LOAD_SENTINEL_HASH: sentinelHash,
+        NERYTH_RELEASE_LOAD_IDENTITIES_HASH: identityManifestHash,
+      } : {}),
+    },
+  };
+}
+
+test('delegates exactly once with the exact SHA, suite, and no-load profile', async (t) => {
+  const harness = await createHarness();
+  t.after(() => rm(harness.root, { recursive: true, force: true }));
+  const result = runHarness(harness, ['--expected-sha', SHA, '--suite', 'all']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readFile(harness.invocationLog, 'utf8'), `${SHA}\tall\tnone\n`);
+  assert.equal(await readFile(harness.phaseLog, 'utf8'), 'build\nfocused\nfixture-reset\nfull\nisolation\nai-rag\n');
+  assert.equal(await readFile(harness.cleanupLog, 'utf8'), 'cleanup\n');
+});
+
+test('propagates every owned lifecycle phase failure and the underlying trap cleans once', async (t) => {
+  for (const phase of ['build', 'focused', 'fixture-reset', 'full', 'isolation', 'ai-rag']) {
+    const harness = await createHarness();
+    t.after(() => rm(harness.root, { recursive: true, force: true }));
+    await writeFile(harness.failPhaseFile, `${phase}\n`);
+    const result = runHarness(harness, ['--expected-sha', SHA, '--suite', 'all']);
+    assert.equal(result.status, 73, `wrong exit for ${phase}: ${result.stderr}`);
+    assert.equal((await readFile(harness.invocationLog, 'utf8')).trim().split('\n').length, 1);
+    assert.equal(await readFile(harness.cleanupLog, 'utf8'), 'cleanup\n');
+    const observed = (await readFile(harness.phaseLog, 'utf8')).trim().split('\n');
+    assert.equal(observed.at(-1), phase);
+  }
+});
+
+test('public wrapper exec preserves the guarded launcher PID and SIGTERM cleanup ownership', async (t) => {
+  const harness = await createHarness({ pause: true });
+  t.after(() => rm(harness.root, { recursive: true, force: true }));
+  const child = spawn('bash', [path.join(harness.root, 'scripts/rehearse-release.sh'), '--expected-sha', SHA, '--suite', 'focused'], {
+    cwd: harness.root,
+    env: { PATH: `${harness.bin}:/usr/bin:/bin`, HOME: os.homedir(), TMPDIR: os.tmpdir() },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exit = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  const deadline = Date.now() + 5_000;
+  while (true) {
+    try {
+      await lstat(harness.readyFile);
+      break;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    if (Date.now() > deadline) assert.fail('guarded launcher did not reach the signal checkpoint');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(Number((await readFile(harness.pidFile, 'utf8')).trim()), child.pid);
+  assert.equal(child.kill('SIGTERM'), true);
+  assert.deepEqual(await exit, { code: 130, signal: null });
+  assert.equal(await readFile(harness.cleanupLog, 'utf8'), 'cleanup\n');
+  assert.throws(() => process.kill(child.pid, 0), { code: 'ESRCH' });
+});
+
+test('rejects invalid SHA, suite, arguments, dirty worktree, and merge state before delegation', async (t) => {
+  const cases = [
+    { args: ['--expected-sha', 'abc', '--suite', 'all'] },
+    { args: ['--expected-sha', SHA, '--suite', 'unknown'] },
+    { args: ['--expected-sha', SHA, '--suite', 'all', '--grep', 'safe'] },
+    { args: ['--expected-sha', 'b'.repeat(40), '--suite', 'all'] },
+    { args: ['--expected-sha', SHA, '--suite', 'all'], harness: { dirty: true } },
+    { args: ['--expected-sha', SHA, '--suite', 'all'], harness: { merge: true } },
+  ];
+  for (const entry of cases) {
+    const harness = await createHarness(entry.harness);
+    t.after(() => rm(harness.root, { recursive: true, force: true }));
+    const result = runHarness(harness, entry.args);
+    assert.notEqual(result.status, 0, `unexpected success for ${entry.args.join(' ')}`);
+    await assert.rejects(readFile(harness.invocationLog, 'utf8'), { code: 'ENOENT' });
+  }
+});
+
+test('rejects caller runtime/provider injection and delegates only the exact Task 2C load profile', async (t) => {
+  for (const extraEnv of [
+    { DATABASE_URL: 'postgresql://forbidden' },
+    { E2E_ADMIN_EMAIL: 'forbidden@example.test' },
+    { OPENAI_API_KEY: 'forbidden' },
+    { SMTP_PASS: 'forbidden' },
+    { NERYTH_TASK5_INTEGRATION_DATABASE_URL: 'postgresql://forbidden' },
+    { NERYTH_RELEASE_CONTROL_FILE: '/tmp/forbidden' },
+  ]) {
+    const harness = await createHarness();
+    t.after(() => rm(harness.root, { recursive: true, force: true }));
+    const result = runHarness(harness, ['--expected-sha', SHA, '--suite', 'all'], extraEnv);
+    assert.notEqual(result.status, 0);
+    await assert.rejects(readFile(harness.invocationLog, 'utf8'), { code: 'ENOENT' });
+  }
+
+  const loadHarness = await createHarness();
+  t.after(() => rm(loadHarness.root, { recursive: true, force: true }));
+  const load = runHarness(loadHarness, [
+    '--expected-sha', SHA,
+    '--suite', 'all',
+    '--load-profile', 'release-100vu',
+  ]);
+  assert.equal(load.status, 0, load.stderr);
+  assert.equal(await readFile(loadHarness.invocationLog, 'utf8'), `${SHA}\tall\trelease-100vu\n`);
+
+  const invalidLoadHarness = await createHarness();
+  t.after(() => rm(invalidLoadHarness.root, { recursive: true, force: true }));
+  const invalidLoad = runHarness(invalidLoadHarness, [
+    '--expected-sha', SHA,
+    '--suite', 'all',
+    '--load-profile', 'release-100vu-fast',
+  ]);
+  assert.notEqual(invalidLoad.status, 0);
+  await assert.rejects(readFile(invalidLoadHarness.invocationLog, 'utf8'), { code: 'ENOENT' });
+});
+
+test('loopback preload preserves the disposable development audit gate', () => {
+  const accepted = runPreload({
+    NODE_ENV: 'development',
+    ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT',
+    GUARDED_BACKEND_PORT: '41234',
+  });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(accepted.stdout, 'loaded\n');
+
+  for (const environment of [
+    { NODE_ENV: 'development', GUARDED_BACKEND_PORT: '41234' },
+    { NODE_ENV: 'production', ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT', GUARDED_BACKEND_PORT: '41234' },
+  ]) {
+    assert.notEqual(runPreload(environment).status, 0);
+  }
+});
+
+test('loopback preload requires and consumes one owner-only release attestation', async (t) => {
+  const accepted = await createReleasePreloadControl();
+  t.after(() => rm(accepted.runDir, { recursive: true, force: true }));
+  const first = runPreload(accepted.environment);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stdout, 'loaded\n');
+  assert.notEqual(runPreload(accepted.environment).status, 0, 'consumed control file must not be reusable');
+
+  const cases = [
+    async () => {
+      const value = await createReleasePreloadControl();
+      delete value.environment.NERYTH_RELEASE_RUN_SENTINEL;
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.NERYTH_RELEASE_EXPECTED_SHA = 'abc';
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.NERYTH_RELEASE_EXPECTED_SHA = 'd'.repeat(40);
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.NERYTH_RELEASE_RUN_SENTINEL = 'e'.repeat(64);
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      delete value.environment.NERYTH_RELEASE_TURNSTILE_TOKEN;
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.TURNSTILE_SECRET_KEY = '3'.repeat(64);
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
+      value.environment.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+      return value;
+    },
+    () => createReleasePreloadControl({ fileMode: 0o644 }),
+    () => createReleasePreloadControl({ parentMode: 0o755 }),
+    async () => {
+      const value = await createReleasePreloadControl();
+      const symlinkPath = path.join(value.runDir, 'control-link.json');
+      await symlink(value.controlPath, symlinkPath);
+      value.environment.NERYTH_RELEASE_CONTROL_FILE = symlinkPath;
+      return value;
+    },
+  ];
+  for (const createCase of cases) {
+    const value = await createCase();
+    t.after(() => rm(value.runDir, { recursive: true, force: true }));
+    assert.notEqual(runPreload(value.environment).status, 0);
+  }
+});
+
+test('loopback preload publishes schema-v2 load attestation only after exact cross-matches', async (t) => {
+  const accepted = await createReleasePreloadControl({ loadProfile: true });
+  t.after(() => rm(accepted.runDir, { recursive: true, force: true }));
+  const probe = 'process.stdout.write(JSON.stringify(globalThis[Symbol.for("neryth.releaseRehearsalProfile")]))';
+  const result = runPreload(accepted.environment, probe);
+  assert.equal(result.status, 0, result.stderr);
+  const profile = JSON.parse(result.stdout);
+  assert.deepEqual(profile, {
+    schemaVersion: 2,
+    backendHost: '127.0.0.1',
+    backendPort: 41234,
+    expectedSha: HEAD_SHA,
+    loadProfile: 'release-100vu',
+    companyId: accepted.environment.AUDIT_COMPANY_ID,
+    runNonce: accepted.environment.AUDIT_RUN_NONCE,
+    databaseFingerprint: accepted.environment.AUDIT_DB_FINGERPRINT,
+    sentinelHash: accepted.environment.NERYTH_RELEASE_LOAD_SENTINEL_HASH,
+    loadIdentityCount: 100,
+    identityManifestHash: accepted.environment.NERYTH_RELEASE_LOAD_IDENTITIES_HASH,
+  });
+
+  const rejected = await createReleasePreloadControl({ loadProfile: true });
+  t.after(() => rm(rejected.runDir, { recursive: true, force: true }));
+  rejected.environment.NERYTH_RELEASE_LOAD_SENTINEL_HASH = '7'.repeat(64);
+  assert.notEqual(runPreload(rejected.environment, probe).status, 0);
+
+  const rejectedIdentityHash = await createReleasePreloadControl({ loadProfile: true });
+  t.after(() => rm(rejectedIdentityHash.runDir, { recursive: true, force: true }));
+  rejectedIdentityHash.environment.NERYTH_RELEASE_LOAD_IDENTITIES_HASH = '9'.repeat(64);
+  assert.notEqual(runPreload(rejectedIdentityHash.environment, probe).status, 0);
+});
+
+test('attested preload answers only the exact local Turnstile contract without leaking credentials', async (t) => {
+  const value = await createReleasePreloadControl();
+  t.after(() => rm(value.runDir, { recursive: true, force: true }));
+  const probe = `
+(async () => {
+  const endpoint = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+  const verify = async (method, secret, response) => {
+    const body = new URLSearchParams({ secret, response, remoteip: '127.0.0.1' });
+    const result = await fetch(endpoint, { method, body, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+    return { status: result.status, body: await result.json() };
+  };
+  const output = {
+    releaseProfile: globalThis[Symbol.for('neryth.releaseRehearsalProfile')] ?? null,
+    accepted: await verify('POST', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    wrongToken: await verify('POST', process.env.TURNSTILE_SECRET_KEY, '9'.repeat(64)),
+    wrongSecret: await verify('POST', '8'.repeat(64), process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    wrongMethod: await verify('GET', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    delegated: await (await fetch('data:text/plain,delegated')).text(),
+  };
+  process.stdout.write(JSON.stringify(output));
+})().catch((error) => { console.error(error.message); process.exitCode = 1; });
+`;
+  const result = runPreload(value.environment, probe);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, new RegExp(value.environment.TURNSTILE_SECRET_KEY));
+  assert.doesNotMatch(result.stdout, new RegExp(value.environment.E2E_GUARDED_TURNSTILE_TOKEN));
+  assert.deepEqual(JSON.parse(result.stdout), {
+    releaseProfile: {
+      schemaVersion: 1,
+      backendPort: Number(value.environment.GUARDED_BACKEND_PORT),
+      generalRateLimitMax: 10_000,
+    },
+    accepted: { status: 200, body: { success: true, hostname: '127.0.0.1', action: 'user-login' } },
+    wrongToken: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
+    wrongSecret: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
+    wrongMethod: { status: 405, body: { success: false, 'error-codes': ['invalid-request-method'] } },
+    delegated: 'delegated',
+  });
+});
+
+test('ordinary production and schema-v2 load ceilings stay fixed while the existing schema-v1 browser rehearsal remains bounded', async () => {
+  const preloadSource = await readFile(loopbackPreload, 'utf8');
+  const backendSource = await readFile(backendIndex, 'utf8');
+  assert.match(preloadSource, /Symbol\.for\('neryth\.releaseRehearsalProfile'\)/);
+  assert.match(preloadSource, /schemaVersion:\s*1,[\s\S]*generalRateLimitMax:\s*10_000/);
+  assert.match(backendSource, /releaseProfile\?\.schemaVersion === 1[\s\S]*releaseProfile\.generalRateLimitMax === 10_000/);
+  assert.match(backendSource, /max:\s*config\.nodeEnv === 'production' \? releaseGeneralRateLimitMax : 10_000/);
+  assert.match(backendSource, /releaseLoadProfile\.shouldBypassGlobalLimiter/);
+  assert.match(backendSource, /path:\s*req\.originalUrl/);
+  assert.doesNotMatch(backendSource, /path:\s*req\.path/);
+  assert.match(backendSource, /isDedicatedAuthRateLimitPath\(req\.originalUrl\)/);
+  assert.doesNotMatch(backendSource, /NERYTH_RELEASE_GENERAL_RATE_LIMIT_MAX/);
+});
+
+test('guarded browser fixture keeps local Turnstile injection behind release manifest attestation', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  const auditSource = await readFile(guardedAuditRuntime, 'utf8');
+  assert.match(source, /E2E_GUARDED_TURNSTILE_TOKEN/);
+  assert.match(source, /E2E_GUARDED_TURNSTILE_SITE_KEY/);
+  assert.match(source, /AUDIT_LAUNCH_MANIFEST/);
+  assert.match(source, /ALLOW_RELEASE_REHEARSAL_FIXTURE.*NERYTH_DISPOSABLE_RELEASE/s);
+  assert.match(source, /lstatSync/);
+  assert.match(source, /mode.*0o600/s);
+  assert.match(source, /window as any.*turnstile/s);
+  assert.doesNotMatch(source, /challenges\.cloudflare\.com/);
+  assert.match(source, /accessToken.*cachedSessions/s);
+  assert.match(source, /attestAuthenticatedAuditSession\(page, principal, accessToken\)/);
+  assert.match(auditSource, /Authorization: `Bearer \$\{accessToken\}`/);
+  assert.doesNotMatch(source, /setExtraHTTPHeaders/);
+  assert.doesNotMatch(auditSource, /setExtraHTTPHeaders/);
+});
+
+test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  const publicSource = await readFile(rehearsalSource, 'utf8');
+  assert.match(publicSource, /exec env -i[\s\S]*run-guarded-predeploy-acceptance\.sh/);
+  assert.match(source, /mktemp -d/);
+  assert.match(source, /chmod 700/);
+  assert.match(source, /trap cleanup EXIT/);
+  assert.match(source, /NODE_ENV=production/);
+  assert.match(source, /env -i/);
+  assert.match(source, /backend\/dist\/index\.js/);
+  assert.match(source, /EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth\.test>"/);
+  assert.doesNotMatch(source, /ts-node\/register|npm run dev -- --host/);
+  assert.match(source, /TERM_GRACE_SECONDS/);
+  assert.match(source, /kill -KILL/);
+  assert.match(source, /verify-zero/);
+  assert.match(source, /status --porcelain --untracked-files=all/);
+  assert.match(source, /restart_attested_backend[\s\S]*terminate_attested_pid[\s\S]*start_backend/);
+  assert.match(source, /if \[\[ "\$SUITE" == focused \|\| "\$SUITE" == all \]\][\s\S]*run_playwright_phase focused[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_playwright_phase full/);
+  assert.match(source, /write_preload_control[\s\S]*flag:"wx"/);
+  assert.match(source, /write_backend_manifest[\s\S]*backendPid:Number\(process\.env\.BACKEND_PID\)/);
+  assert.match(source, /start_backend[\s\S]*write_preload_control[\s\S]*write_backend_manifest/);
+  assert.ok(
+    source.indexOf('trap early_cleanup EXIT') > source.indexOf('mktemp -d')
+      && source.indexOf('trap early_cleanup EXIT') < source.indexOf('chmod 700'),
+    'run-directory cleanup ownership must be installed immediately after mktemp',
+  );
+  assert.match(source, /VITE_ENV_DIR=.*RUN_DIR/);
+  assert.match(source, /mkdir.*VITE_ENV_DIR/);
+  assert.match(source, /NERYTH_RELEASE_VITE_ENV_DIR="\$VITE_ENV_DIR"/);
+  const viteSource = await readFile(viteConfig, 'utf8');
+  assert.match(viteSource, /envDir:\s*releaseEnvDir\(\)/);
+  assert.match(viteSource, /NERYTH_RELEASE_VITE_ENV_DIR/);
+  assert.match(viteSource, /readdirSync\(resolved\)\.length !== 0/);
+  assert.match(source, /recover_bootstrap_ownership/);
+  assert.match(source, /cleanup_bootstrap_resources/);
+  assert.match(source, /guarded-runtime-bootstrap\.cjs" cleanup "\$BOOTSTRAP_PATH"/);
+  assert.match(source, /recovery_record=%s/);
+  assert.doesNotMatch(source, /remove_attested_(?:container|volume)/);
+  assert.match(source, /containers=0 owned_volumes=0 owned_ports=0/);
+  for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {
+    assert.match(source, new RegExp(`${identity}_MARKER`));
+    assert.match(source, new RegExp(`terminate_recorded_pid \\"\\$${identity}\\"`));
+  }
+  assert.match(source, /ACTIVE_TEST_PID_MARKER/);
+  assert.match(source, /terminate_recorded_tree "\$ACTIVE_TEST_PID"/);
+  assert.match(source, /ps -p "\$1" -o lstart= -o command=/);
+  assert.match(source, /wait_for_pid_marker/);
+  assert.match(source, /node --title="\$process_title"/);
+  assert.match(source, /reap_recorded_pid/);
+  assert.match(source, /if process_is_alive "\$ACTIVE_TEST_PID"; then[\s\S]*runner_exit=71[\s\S]*wait "\$ACTIVE_TEST_PID"/);
+  assert.match(source, /guarded-process-group-supervisor\.cjs" run "\$ACTIVE_TEST_OWNER"/);
+  assert.match(source, /cleanup_active_process_group/);
+  for (const checkpoint of ['before-bootstrap-adoption', 'backend-readiness', 'sidecar-readiness', 'active-test']) {
+    assert.match(source, new RegExp(`release_test_checkpoint ${checkpoint}`));
+  }
+  assert.match(source, /assert_recorded_pids_dead/);
+});
+
+test('release-load lifecycle keeps sentinel and tokens out of argv/logs and under the existing signal cleanup owner', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  const trapIndex = source.indexOf('trap cleanup EXIT');
+  const sentinelWriteIndex = source.indexOf('> "$LOAD_SENTINEL_PATH"');
+  assert.ok(trapIndex >= 0 && sentinelWriteIndex > trapIndex, 'cleanup ownership must precede sentinel creation');
+  assert.match(source, /openssl rand -hex 32 \| tr -d '\\n' > "\$LOAD_SENTINEL_PATH"/);
+  assert.match(source, /chmod 600 "\$LOAD_SENTINEL_PATH" "\$LOAD_IDENTITIES_PATH" "\$LOAD_RESULT_PATH"/);
+  assert.match(source, /rm -f "\$LOAD_SENTINEL_PATH" "\$LOAD_IDENTITIES_PATH" "\$LOAD_RESULT_PATH"/);
+  assert.match(source, /load_secret_files=0/);
+  assert.match(source, /process_groups=0/);
+  assert.match(source, /recovery_record=consumed/);
+  assert.match(source, /run_release_load_phase[\s\S]*guarded-process-group-supervisor\.cjs[\s\S]*k6 run --quiet --no-color/);
+  assert.match(source, /release_test_checkpoint active-load-test/);
+  assert.match(source, /release_test_control_action active-load-test/);
+  assert.match(source, /threshold-fail[\s\S]*active-load-test[\s\S]*release-100vu/);
+  assert.match(source, /NERYTH_RELEASE_INTERNAL_LOAD_FAULT=threshold-fail-owned/);
+  assert.match(source, /RELEASE_LOAD_THRESHOLD_FAILURE status=%s/);
+  assert.match(source, /ACTIVE_LOAD_PROFILE="none"/);
+  assert.match(source, /NERYTH_RELEASE_LOAD_PROFILE="\$ACTIVE_LOAD_PROFILE"/);
+  assert.match(source, /NERYTH_RELEASE_LOAD_IDENTITIES_HASH="\$RELEASE_LOAD_IDENTITIES_HASH"/);
+  assert.match(source, /ACTIVE_LOAD_PROFILE=release-100vu[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_release_load_phase/);
+  assert.match(source, /\[\[ "\$runner_exit" == 0 \]\] \|\| return "\$runner_exit"/);
+  assert.match(source, /m\.warmupIterations!==500[\s\S]*m\.mainIterations!==30000[\s\S]*m\.main429s!==0/);
+  assert.match(source, /s\.requestWindow!=="5m"[\s\S]*s\.schedulerDuration!=="5m10ms"[\s\S]*s\.scheduledRps!==100[\s\S]*s\.requestIterations!==30000/);
+  assert.match(source, /scheduler_padding=%s[\s\S]*request_window=5m[\s\S]*scheduler_duration=5m10ms/);
+  assert.doesNotMatch(source, /RELEASE_LOAD_SENTINEL="/);
+  assert.doesNotMatch(source, /(?:echo|printf)[^\n]*RELEASE_LOAD_SENTINEL/);
+  assert.doesNotMatch(source, /(?:echo|printf)[^\n]*(?:accessToken|JWT_SECRET)/);
+});
+
+test('phase-separated standard startup expands an empty optional load environment under Bash nounset', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  assert.match(source, /\$\{load_environment\[@\]\+"\$\{load_environment\[@\]\}"\}/);
+
+  const probe = spawnSync('/bin/bash', ['-uc', 'f(){ local load_environment=(); env -i PATH="$PATH" ${load_environment[@]+"${load_environment[@]}"} /usr/bin/true; }; f'], {
+    encoding: 'utf8',
+  });
+  assert.equal(probe.status, 0, probe.stderr);
+});
+
+test('release frontend artifact ignores every repository-local Vite env file', { timeout: 30_000 }, async (t) => {
+  const frontendRoot = path.join(repoRoot, 'frontend');
+  const isolatedRoot = await mkdtemp(path.join(os.tmpdir(), 'neryth-vite-env-probe-'));
+  const isolatedFrontend = path.join(isolatedRoot, 'frontend');
+  const isolatedShared = path.join(isolatedRoot, 'shared');
+  const excludedRoots = [path.join(frontendRoot, 'node_modules'), path.join(frontendRoot, 'dist')];
+  await cp(frontendRoot, isolatedFrontend, {
+    recursive: true,
+    filter: (source) => !excludedRoots.some((excluded) => source === excluded || source.startsWith(`${excluded}${path.sep}`)),
+  });
+  await cp(path.join(repoRoot, 'shared'), isolatedShared, { recursive: true });
+  await symlink(path.join(frontendRoot, 'node_modules'), path.join(isolatedFrontend, 'node_modules'), 'dir');
+  const envFiles = ['.env', '.env.local', '.env.production', '.env.production.local']
+    .map((name) => path.join(isolatedFrontend, name));
+  for (const file of envFiles) {
+    try {
+      await lstat(file);
+      assert.fail(`Refusing to inspect or replace pre-existing ignored Vite env file: ${path.basename(file)}`);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  const envDir = path.join(isolatedRoot, 'vite-env');
+  await mkdir(envDir);
+  await chmod(envDir, 0o700);
+  const marker = 'neryth-hostile-vite-env-marker';
+  t.after(async () => {
+    await rm(isolatedRoot, { recursive: true, force: true });
+  });
+  for (const [index, file] of envFiles.entries()) {
+    await writeFile(file, `VITE_API_URL=https://${marker}-${index}.invalid/api\nVITE_REHEARSAL_SECRET=${marker}-${index}\n`, { mode: 0o600, flag: 'wx' });
+  }
+  const result = spawnSync('npm', ['run', 'build'], {
+    cwd: isolatedFrontend,
+    env: {
+      PATH: process.env.PATH,
+      HOME: os.homedir(),
+      TMPDIR: os.tmpdir(),
+      NERYTH_RELEASE_VITE_ENV_DIR: envDir,
+      VITE_TURNSTILE_SITE_KEY: 'local-contract-key',
+    },
+    encoding: 'utf8',
+    timeout: 25_000,
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const scan = spawnSync('rg', ['-F', '-l', marker, 'dist'], { cwd: isolatedFrontend, encoding: 'utf8' });
+  assert.equal(scan.status, 1, `Hostile ignored Vite env data reached the artifact: ${scan.stdout}`);
+});
+
+test('focused facility flow stays bounded and service-worker routing is spec-scoped', async () => {
+  const source = await readFile(selectedFacilityAssets, 'utf8');
+  assert.match(source, /test\.step/);
+  assert.match(source, /DEFERRED_DEADLINE_MS = 5_000/);
+  assert.match(source, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
+  assert.match(source, /navigator\.serviceWorker\.controller === null/);
+  assert.doesNotMatch(source, /getRegistrations\(|\.unregister\(/);
+  assert.doesNotMatch(source, /await\s+[A-Za-z][A-Za-z0-9]*\.promise/);
+  assert.doesNotMatch(source, /FACILITY_(FLOW_MARKER|SELECTOR_DIAGNOSTIC)/);
+  const selectorHelper = source.slice(
+    source.indexOf('async function openTopFacilitySelector'),
+    source.indexOf('async function selectFacilityFromTopSelector'),
+  );
+  assert.match(selectorHelper, /expect\.poll/);
+  for (const phase of ['facility-list', 'selector-hydration', 'selector-open']) {
+    assert.match(selectorHelper, new RegExp(`test\\.step\\('open-selector:${phase}'`));
+  }
+  assert.match(selectorHelper, /awaitBounded\(page, guardedFacilitiesList\(page\), 'guarded-facilities-list'\)/);
+  assert.match(selectorHelper, /aria-expanded.*false/s);
+  assert.match(selectorHelper, /guardedFacilitiesList\(page\)/);
+  assert.match(selectorHelper, /isSelectableFacility/);
+  assert.doesNotMatch(selectorHelper, /knownAssignedFacilityNames|knownText/);
+  assert.ok(
+    selectorHelper.indexOf('guardedFacilitiesList(page)') < selectorHelper.indexOf('selector.click()'),
+    'facility/principal readiness must be proven before the first selector click',
+  );
+  assert.equal((selectorHelper.match(/selector\.click\(\)/g) ?? []).length, 1);
+  assert.doesNotMatch(selectorHelper, /for \(let attempt|setTimeout/);
+  const terminologyHelper = source.slice(
+    source.indexOf('async function expectAssetTerminology'),
+    source.indexOf('function deferred'),
+  );
+  assert.equal((terminologyHelper.match(/expect\(/g) ?? []).length, 11);
+  assert.equal((terminologyHelper.match(/Promise\.all\(/g) ?? []).length, 1);
+  assert.match(terminologyHelper, /for \(const candidate of ASSET_TERMINOLOGY\)/);
+  const terminologyFlow = source.slice(
+    source.indexOf("test('uses selected-facility terminology"),
+    source.indexOf("test('uses the top selector"),
+  );
+  assert.match(terminologyFlow, /test\.step\(`terminology: \$\{terminology\.facilityName\}`/);
+  const reloadFlow = source.slice(
+    source.indexOf("test('uses the top selector"),
+    source.indexOf("test('keeps A cleared"),
+  );
+  for (const phase of ['initial-assets-default', 'assets-first-load', 'selector-close', 'normal-reload', 'cache-bypass-reload']) {
+    assert.match(reloadFlow, new RegExp(`test\\.step\\('selected-facility:${phase}'`));
+  }
+  assert.doesNotMatch(reloadFlow, /goto\('\/dashboard'/);
+  assert.match(reloadFlow, /selected-facility:initial-assets-default[\s\S]*goto\('\/assets', \{ waitUntil: 'domcontentloaded' \}\)/);
+  assert.equal((reloadFlow.match(/awaitBounded\(/g) ?? []).length, 3);
+  assert.match(reloadFlow, /reload\(\{ waitUntil: 'domcontentloaded' \}\)/);
+  const configSource = await readFile(playwrightConfig, 'utf8');
+  assert.match(configSource, /timeout:\s*30_000/);
+  assert.doesNotMatch(configSource, /serviceWorkers:\s*['"]block['"]/);
+  assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
+});
+
+test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside its portal', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const helper = source.slice(
+    source.indexOf('async function dismissOnboardingTour'),
+    source.indexOf('async function selectFacility'),
+  );
+  assert.match(helper, /#react-joyride-portal/);
+  assert.match(helper, /\[role="dialog"\], \[role="alertdialog"\]/);
+  assert.match(helper, /go to dashboard\|panele git/i);
+  assert.match(helper, /assistant[\s\S]*toBeHidden/);
+  assert.doesNotMatch(helper, /getByRole\('alertdialog'/);
+  assert.doesNotMatch(helper, /waitForTimeout/);
+});
+
+test('CP4 manager acceptance exposes bounded semantic phase evidence', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('manager reaches approval inbox"),
+    source.indexOf("test('technician can submit"),
+  );
+  for (const phase of ['login', 'dashboard', 'tour', 'bell', 'panel', 'approval-link', 'navigation']) {
+    assert.match(flow, new RegExp(`test\\.step\\('cp4-manager:${phase}'`));
+  }
+});
+
+test('CP4 technician selects the fixture-owned inventory facility before creating a request', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('technician can submit"),
+    source.indexOf("test('requester cannot"),
+  );
+  assert.match(flow, /E2E_CP4_SLA_DISABLED_ID/);
+  assert.match(flow, /selectFacility\(page, process\.env\.E2E_CP4_SLA_DISABLED_ID!\)/);
+  assert.ok(
+    flow.indexOf('selectFacility(page') < flow.indexOf("page.goto('/material-requests')"),
+    'fixture-owned facility selection must precede the material-request inventory query',
+  );
+});
+
+test('CP4 requester approval denial targets the fixture heading unambiguously', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('requester cannot"),
+    source.indexOf("test('manager records"),
+  );
+  assert.match(flow, /getByRole\('heading', \{ name: \/CP4 hostile-browser pending approval fixture\/i \}\)/);
+  assert.doesNotMatch(flow, /getByRole\('heading'\)\)/);
+});
+
+test('CP4 offline mutation captures a redacted native-event diagnostic without weakening assertions', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('offline mutation"),
+    source.indexOf("test('keyboard, semantic"),
+  );
+  const probeIndex = flow.indexOf('__cp4OfflineEventProbe');
+  const offlineIndex = flow.indexOf('context.setOffline(true)');
+  assert.ok(probeIndex > 0 && probeIndex < offlineIndex);
+  assert.match(flow, /addEventListener\('offline',[\s\S]*once: true/);
+  assert.match(flow, /offlineEventObserved/);
+  assert.doesNotMatch(flow, /dispatchEvent\(new Event\('offline'\)\)/);
+  assert.match(flow, /getByRole\('main'\)[\s\S]*getByRole\('status'\)/);
+  for (const field of [
+    'path', 'navigatorOnline', 'readyState', 'mainCount', 'visibleStatuses',
+    'createButton', 'globalOfflineBanner', 'routeHeading', 'offlineEventObserved',
+  ]) {
+    assert.match(flow, new RegExp(`${field}:`));
+  }
+  assert.match(flow, /const diagnosticMessage = `CP4 offline diagnostic: \$\{JSON\.stringify\(offlineDiagnostic\)\}`/);
+  assert.match(flow, /expect\(onlineRequiredStatus, diagnosticMessage\)\.toBeVisible\(\)/);
+  assert.match(flow, /expect\(create, diagnosticMessage\)\.toBeDisabled\(\)/);
+  assert.doesNotMatch(flow, /getByText\(\/offline/);
+  assert.doesNotMatch(flow, /expect\.poll/);
+  assert.doesNotMatch(flow, /document\.cookie|localStorage|sessionStorage|authorization|accessToken|refreshToken|innerHTML|outerHTML|location\.href/i);
+});
+
+test('CP4 network subscription has one pre-paint root owner with balanced cleanup', async () => {
+  const appSource = await readFile(path.join(repoRoot, 'frontend/src/App.tsx'), 'utf8');
+  const layoutSource = await readFile(path.join(repoRoot, 'frontend/src/components/Layout.tsx'), 'utf8');
+  assert.match(appSource, /useLayoutEffect\(\(\) => useNetworkStore\.getState\(\)\.initialize\(\), \[\]\)/);
+  assert.doesNotMatch(appSource, /useEffect\(\(\) => \{[\s\S]{0,120}useNetworkStore\.getState\(\)\.initialize\(\)/);
+  assert.doesNotMatch(layoutSource, /useNetworkStore|\binitialize\(\)/);
+});
+
+test('CP4 responsive audit reuses one authenticated dashboard across named breakpoints', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('keyboard, semantic links"),
+    source.indexOf("test('notification dialog"),
+  );
+  const loopStart = flow.indexOf('for (const width');
+  assert.ok(loopStart > 0);
+  assert.equal((flow.match(/page\.goto\('\/dashboard'\)/g) ?? []).length, 1);
+  assert.ok(flow.indexOf("page.goto('/dashboard')") < loopStart);
+  assert.ok(flow.indexOf('dismissOnboardingTour(page)') < loopStart);
+  assert.ok(flow.indexOf("expect(page.getByRole('main')).toBeVisible()") < loopStart);
+  const loop = flow.slice(loopStart);
+  assert.match(loop, /test\.step\(`cp4-responsive:\$\{width\}`/);
+  assert.doesNotMatch(loop, /page\.goto|dismissOnboardingTour/);
+  assert.match(loop, /setViewportSize[\s\S]*emulateMedia[\s\S]*assertSemanticLinks[\s\S]*scanA11y/);
+});
+
+test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
+  const probe = `
+const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');
+if (typeof guardedTenantAccessList !== 'function') {
+  throw new Error('guardedTenantAccessList export is missing');
+}
+const baseEnvironment = {
+  NODE_ENV: 'development',
+  ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT',
+  E2E_BASE_URL: 'http://127.0.0.1:4173',
+  AUDIT_COMPANY_ID: 'codex-audit-runtime-reader',
+  AUDIT_EMAIL_SUFFIX: 'runtime-reader',
+  AUDIT_RUN_NONCE: 'a'.repeat(64),
+  AUDIT_DB_FINGERPRINT: 'b'.repeat(64),
+  E2E_ADMIN_EMAIL: 'audit.admin.runtime-reader@neryth.test',
+  SENDGRID_INVITATION_SMTP_ENABLED: 'false',
+  SENDGRID_EVENT_WEBHOOK_ENABLED: 'false',
+  EMAIL_DELIVERY_WEBHOOK_ENABLED: 'false',
+  AUDIT_ATTESTATION_URL: 'http://127.0.0.1:4174/attest',
+  AUDIT_BACKEND_API_URL: 'http://127.0.0.1:4173/api',
+};
+const page = {
+  request: { get: async () => { throw new Error('request must not run'); } },
+};
+async function rejected(overrides) {
+  Object.assign(process.env, baseEnvironment, overrides);
+  try {
+    await guardedTenantAccessList(page);
+    return 'accepted';
+  } catch (error) {
+    return error instanceof Error ? error.message : 'non-error rejection';
+  }
+}
+(async () => {
+  const result = {
+    missingToken: await rejected({}),
+    remoteHost: await rejected({ AUDIT_BACKEND_API_URL: 'http://example.test/api' }),
+    wrongPath: await rejected({ AUDIT_BACKEND_API_URL: 'http://127.0.0.1:4173/api/tenant-access' }),
+  };
+  process.stdout.write(JSON.stringify(result));
+})().catch(() => { process.exitCode = 1; });
+`;
+  const runner = path.join(repoRoot, 'backend/node_modules/.bin/ts-node');
+  const result = spawnSync(runner, [
+    '--transpile-only',
+    '--compiler-options',
+    JSON.stringify({ module: 'commonjs', moduleResolution: 'node', esModuleInterop: true }),
+    '-e',
+    probe,
+  ], {
+    cwd: repoRoot,
+    env: { PATH: process.env.PATH, HOME: os.homedir() },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const observed = JSON.parse(result.stdout);
+  assert.match(observed.missingToken, /this page's attested login-response token/);
+  assert.match(observed.remoteHost, /refused an unowned or provider-enabled runtime/);
+  assert.match(observed.wrongPath, /refused an unowned or provider-enabled runtime/);
+});
+
+test('guarded tenant-access reader confines the bearer token to one exact request without leakage', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  assert.match(source, /const guardedPageAccessTokens = new WeakMap<Page, string>\(\)/);
+  assert.match(source, /guardedPageAccessTokens\.set\(page, accessToken\)/);
+  assert.match(source, /guardedPageAccessTokens\.delete\(page\)/);
+  assert.match(source, /page\.request\.get\(`\$\{environment\.backendApiUrl\}\/tenant-access`,\s*\{\s*headers:/s);
+  assert.match(source, /Authorization: `Bearer \$\{accessToken\}`/);
+  assert.doesNotMatch(source, /setExtraHTTPHeaders/);
+  assert.doesNotMatch(source, /console\.(?:log|info|warn|error|debug)\([^)]*accessToken/s);
+  assert.doesNotMatch(source, /return\s+accessToken/);
+  assert.match(source, /guardedFacilitiesList[\s\S]*page\.request\.get\(`\$\{environment\.backendApiUrl\}\/facilities`/);
+});
+
+test('real login cache waits for authenticated persisted principal without storing bearer tokens', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  const uncachedLogin = source.slice(
+    source.indexOf('await installGuardedReleaseTurnstile(page)'),
+    source.indexOf('export async function selectAuditFacility'),
+  );
+  assert.match(source, /readPersistedAuthenticatedPrincipal/);
+  assert.match(source, /isAuthenticated[\s\S]*state\.user\?\.id[\s\S]*state\.user\?\.companyId/);
+  assert.match(source, /['"]token['"][\s\S]*['"]refreshToken['"]/);
+  assert.ok(
+    uncachedLogin.indexOf('toHaveURL') < uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal'),
+    'post-login navigation must complete before persisted auth is snapshotted',
+  );
+  assert.ok(
+    uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal') < uncachedLogin.indexOf('cachedSessions.set'),
+    'validated persisted auth must be captured before the session is cached',
+  );
+});
+
+test('full login acceptance uses the same attested login preparation as cached fixtures', async () => {
+  const fixtureSource = await readFile(e2eFixtures, 'utf8');
+  const acceptanceSource = await readFile(loginAcceptance, 'utf8');
+  assert.match(fixtureSource, /export async function prepareLoginPage[\s\S]*installGuardedReleaseTurnstile\(page\)[\s\S]*page\.goto\('\/login'\)/);
+  assert.match(fixtureSource, /export async function login[\s\S]*prepareLoginPage\(page\)/);
+  assert.match(acceptanceSource, /await login\(page, TEST_USERS\.admin\)/);
+  assert.match(acceptanceSource, /invalid credentials[\s\S]*await prepareLoginPage\(page\)/i);
+});
+
+test('focused invitation acceptance leaves browser bodies untouched and reads durable state twice', async () => {
+  const source = await readFile(personnelInvitationDelivery, 'utf8');
+  assert.match(source, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
+  assert.match(source, /navigator\.serviceWorker\.controller === null/);
+  assert.doesNotMatch(source, /createResponse\.(?:json|text|body)\(\)/);
+  assert.doesNotMatch(source, /listResponse\.(?:json|text|body)\(\)/);
+  assert.equal((source.match(/guardedTenantAccessList\(loggedInAdmin\)/g) ?? []).length, 2);
+  assert.equal((source.match(/guardedListResponse\.json\(\)/g) ?? []).length, 1);
+  assert.equal((source.match(/guardedReloadResponse\.json\(\)/g) ?? []).length, 1);
+  assert.match(source, /outboxId: durableOutboxId/);
+
+  const scoped = spawnSync('rg', [
+    '-l',
+    "test\\.use\\(\\{ serviceWorkers: 'block' \\}\\)",
+    'tests/e2e',
+  ], { cwd: repoRoot, encoding: 'utf8' });
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.deepEqual(scoped.stdout.trim().split('\n').sort(), [
+    'tests/e2e/08-selected-facility-assets.spec.ts',
+    'tests/e2e/09-personnel-invitation-delivery.spec.ts',
+  ]);
+});
+
+test('machine-readable verifier synthetic adversarial matrix passes', () => {
+  const result = spawnSync(process.execPath, [verifier, '--self-test'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /SELF_TEST PASS/);
+});

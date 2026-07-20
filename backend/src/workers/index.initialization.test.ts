@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+    redisAvailable: vi.fn(),
+    logger: {
+        warn: vi.fn(),
+        info: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+    },
+    createDocumentWorker: vi.fn(),
+    createPredictionWorker: vi.fn(),
+    createPDFWorker: vi.fn(),
+}));
+
+vi.mock('../queues', () => ({
+    checkRedisAvailability: vi.fn(),
+    closeQueues: vi.fn(),
+    initializeQueues: vi.fn(),
+    initializeRedisConnection: vi.fn(),
+    isRedisAvailable: mocks.redisAvailable,
+    QUEUE_NAMES: {
+        DOCUMENT_PROCESSING: 'document-processing',
+        PREDICTION_CALCULATION: 'prediction-calculation',
+        PDF_GENERATION: 'pdf-generation',
+    },
+}));
+vi.mock('../config/logger', () => ({ default: mocks.logger }));
+vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentWorker }));
+vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
+vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
+
+import { ACTIVE_WORKER_QUEUE_NAMES, gracefulShutdown, initializeWorkers } from './index';
+
+describe('worker registry initialization', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.redisAvailable.mockReturnValue(false);
+    });
+
+    it('fails closed without constructing workers when Redis is unavailable', async () => {
+        await expect(initializeWorkers()).resolves.toBeUndefined();
+
+        expect(mocks.logger.warn).toHaveBeenCalledWith(
+            '⚠ Redis not available — BullMQ workers will NOT be started. Async PDF, document processing, and predictions are disabled. The API will still serve requests.',
+        );
+        expect(mocks.createDocumentWorker).not.toHaveBeenCalled();
+        expect(mocks.createPredictionWorker).not.toHaveBeenCalled();
+        expect(mocks.createPDFWorker).not.toHaveBeenCalled();
+        expect(mocks.logger.info).not.toHaveBeenCalled();
+    });
+
+    it('starts and stops every active worker exactly once when Redis is available', async () => {
+        const actualQueues = await vi.importActual<typeof import('../queues')>('../queues');
+        const documentWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        const predictionWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        const pdfWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        mocks.redisAvailable.mockReturnValue(true);
+        mocks.createDocumentWorker.mockReturnValue(documentWorker);
+        mocks.createPredictionWorker.mockReturnValue(predictionWorker);
+        mocks.createPDFWorker.mockReturnValue(pdfWorker);
+
+        await initializeWorkers();
+
+        expect(ACTIVE_WORKER_QUEUE_NAMES).toEqual([
+            actualQueues.QUEUE_NAMES.DOCUMENT_PROCESSING,
+            actualQueues.QUEUE_NAMES.PREDICTION_CALCULATION,
+            actualQueues.QUEUE_NAMES.PDF_GENERATION,
+        ]);
+        expect(mocks.createDocumentWorker).toHaveBeenCalledTimes(1);
+        expect(mocks.createPredictionWorker).toHaveBeenCalledTimes(1);
+        expect(mocks.createPDFWorker).toHaveBeenCalledTimes(1);
+        expect(documentWorker.run).toHaveBeenCalledTimes(1);
+        expect(predictionWorker.run).toHaveBeenCalledTimes(1);
+        expect(pdfWorker.run).toHaveBeenCalledTimes(1);
+
+        await gracefulShutdown(100);
+
+        expect(documentWorker.close).toHaveBeenCalledTimes(1);
+        expect(predictionWorker.close).toHaveBeenCalledTimes(1);
+        expect(pdfWorker.close).toHaveBeenCalledTimes(1);
+    });
+});

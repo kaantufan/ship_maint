@@ -96,7 +96,7 @@ describe('capability navigation parity', () => {
             const capabilities = capabilitiesFor(role, sector);
             const facilityId = 'facility-1';
             const item = getNavigationItem('facilities')!;
-            const sidebarIds = getSidebarItemsForSector(sector, 'ASSETS', userFor(role), {
+            const sidebarIds = getSidebarItemsForSector(sector, 'MANAGEMENT', userFor(role), {
                 capabilities, facilityId, slaEnabled: true,
             }).map((candidate) => candidate.id);
             const mobileIds = [
@@ -166,15 +166,22 @@ describe('capability navigation parity', () => {
             .toContainEqual({ id: 'facilities', href: '/facilities' });
     });
 
-    it.each([
-        ['DEFAULT', false],
-        ['MARITIME', true],
-    ] as const)('applies sector capability projection for fleet (%s)', (sector, shouldShow) => {
+    it.each(PARITY_SECTORS)('projects selected-facility assets universally with facilities.read (%s)', (sector) => {
         const capabilities = capabilitiesFor('ADMIN', sector);
+        const item = getNavigationItem('fleet')!;
         const defs = getBottomNavigationDefinitions(capabilities, 'facility-1', sector);
-        expect(defs.more.some((item) => item.id === 'fleet')).toBe(shouldShow);
-        const commands = buildPaletteCommands(term, translate, shouldShow, capabilities, 'facility-1');
-        expect(commands.some((item) => item.path === '/fleet')).toBe(shouldShow);
+        const sidebarIds = getSidebarItemsForSector(sector, 'ASSETS', userFor('ADMIN'), {
+            capabilities, facilityId: 'facility-1', slaEnabled: true,
+        }).map((candidate) => candidate.id);
+        const commands = buildPaletteCommands(term, translate, sector, capabilities, 'facility-1');
+
+        expect(item.capability).toBe(CAPABILITY_KEYS.FACILITIES_READ);
+        expect(item.href).toBe('/assets');
+        expect(item.sectorScope).toBeUndefined();
+        expect(sidebarIds).toContain('fleet');
+        expect(defs.more).toContainEqual({ id: 'fleet', href: '/assets' });
+        expect(commands.some((candidate) => candidate.path === '/assets')).toBe(true);
+        expect(commands.some((candidate) => candidate.path === '/fleet')).toBe(false);
     });
 
     it('keeps quick actions and global search record filters on the canonical capability contract', () => {

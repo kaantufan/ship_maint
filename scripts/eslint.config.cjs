@@ -56,6 +56,9 @@ module.exports = [
         files: ['scripts/landing/**/*.mjs'],
         languageOptions: {
             sourceType: 'module',
+            globals: {
+                fetch: 'readonly',
+            },
         },
     },
     {

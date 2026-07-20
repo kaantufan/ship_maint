@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import { Prisma, UsageAlertSeverity, UsageAlertStatus, UsageMetric, UsageThresholdScope, UsageWindow } from '@prisma/client';
 import { prisma } from '../config/database';
 
+type UsageAnalyticsDb = Prisma.TransactionClient | typeof prisma;
+
 export interface UsageFilters {
     companyId?: string;
     userId?: string;
@@ -137,39 +139,39 @@ export async function listUsageThresholds(companyId?: string) {
     return prisma.usageThreshold.findMany({ where: companyId ? { companyId } : undefined, orderBy: { createdAt: 'desc' } });
 }
 
-export async function createUsageThreshold(input: UsageThresholdInput) {
+export async function createUsageThreshold(input: UsageThresholdInput, db: UsageAnalyticsDb = prisma) {
     validateThreshold(input);
-    const company = await prisma.company.findUnique({ where: { id: input.companyId }, select: { id: true } });
+    const company = await db.company.findUnique({ where: { id: input.companyId }, select: { id: true } });
     if (!company) throw new Error('COMPANY_NOT_FOUND');
     if (input.userId) {
-        const user = await prisma.user.findFirst({ where: { id: input.userId, companyId: input.companyId }, select: { id: true } });
+        const user = await db.user.findFirst({ where: { id: input.userId, companyId: input.companyId }, select: { id: true } });
         if (!user) throw new Error('THRESHOLD_USER_SCOPE_MISMATCH');
     }
     if (input.facilityId) {
-        const facility = await prisma.facility.findFirst({ where: { id: input.facilityId, companyId: input.companyId }, select: { id: true } });
+        const facility = await db.facility.findFirst({ where: { id: input.facilityId, companyId: input.companyId }, select: { id: true } });
         if (!facility) throw new Error('THRESHOLD_FACILITY_SCOPE_MISMATCH');
     }
-    return prisma.usageThreshold.create({ data: { ...input, name: input.name.trim(), limit: input.limit, severity: input.severity || UsageAlertSeverity.WARNING, cooldownSeconds: input.cooldownSeconds ?? 3600, enabled: input.enabled ?? true } });
+    return db.usageThreshold.create({ data: { ...input, name: input.name.trim(), limit: input.limit, severity: input.severity || UsageAlertSeverity.WARNING, cooldownSeconds: input.cooldownSeconds ?? 3600, enabled: input.enabled ?? true } });
 }
 
-export async function updateUsageThreshold(id: string, companyId: string, input: Partial<Omit<UsageThresholdInput, 'companyId' | 'createdByAdminId'>>) {
-    const current = await prisma.usageThreshold.findFirst({ where: { id, companyId } });
+export async function updateUsageThreshold(id: string, companyId: string, input: Partial<Omit<UsageThresholdInput, 'companyId' | 'createdByAdminId'>>, db: UsageAnalyticsDb = prisma) {
+    const current = await db.usageThreshold.findFirst({ where: { id, companyId } });
     if (!current) throw new Error('THRESHOLD_NOT_FOUND');
     const next = { ...current, ...input, companyId } as UsageThresholdInput;
     validateThreshold(next);
     if (next.userId) {
-        const user = await prisma.user.findFirst({ where: { id: next.userId, companyId }, select: { id: true } });
+        const user = await db.user.findFirst({ where: { id: next.userId, companyId }, select: { id: true } });
         if (!user) throw new Error('THRESHOLD_USER_SCOPE_MISMATCH');
     }
     if (next.facilityId) {
-        const facility = await prisma.facility.findFirst({ where: { id: next.facilityId, companyId }, select: { id: true } });
+        const facility = await db.facility.findFirst({ where: { id: next.facilityId, companyId }, select: { id: true } });
         if (!facility) throw new Error('THRESHOLD_FACILITY_SCOPE_MISMATCH');
     }
-    return prisma.usageThreshold.update({ where: { id }, data: input as Prisma.UsageThresholdUpdateInput });
+    return db.usageThreshold.update({ where: { id, companyId }, data: input as Prisma.UsageThresholdUpdateInput });
 }
 
-export async function deleteUsageThreshold(id: string, companyId: string): Promise<void> {
-    const result = await prisma.usageThreshold.deleteMany({ where: { id, companyId } });
+export async function deleteUsageThreshold(id: string, companyId: string, db: UsageAnalyticsDb = prisma): Promise<void> {
+    const result = await db.usageThreshold.deleteMany({ where: { id, companyId } });
     if (result.count !== 1) throw new Error('THRESHOLD_NOT_FOUND');
 }
 
@@ -177,8 +179,8 @@ export async function listUsageAlerts(filters: { companyId?: string; status?: Us
     return prisma.usageAlert.findMany({ where: { companyId: filters.companyId, status: filters.status }, orderBy: { createdAt: 'desc' }, take: Math.min(filters.take || 100, 200), include: { threshold: { select: { name: true, metric: true, window: true } }, company: { select: { id: true, name: true } } } });
 }
 
-export async function acknowledgeUsageAlert(id: string, adminUserId: string): Promise<void> {
-    await prisma.usageAlert.update({ where: { id }, data: { status: UsageAlertStatus.ACKNOWLEDGED, acknowledgedAt: new Date(), acknowledgedBy: adminUserId } });
+export async function acknowledgeUsageAlert(id: string, companyId: string, adminUserId: string, db: UsageAnalyticsDb = prisma): Promise<void> {
+    await db.usageAlert.update({ where: { id, companyId }, data: { status: UsageAlertStatus.ACKNOWLEDGED, acknowledgedAt: new Date(), acknowledgedBy: adminUserId } });
 }
 
 function windowStart(window: UsageWindow, now: Date): Date {

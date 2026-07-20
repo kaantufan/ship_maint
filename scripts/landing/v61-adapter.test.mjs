@@ -105,13 +105,13 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
       assert.doesNotMatch(html, /chrome\.js|preview-tweaks|postMessage|localStorage|sessionStorage/i);
     }
   }
-  assert.match(result.assetMap['css/v6.css'], /^assets\/v6\.[a-f0-9]{10}\.css$/);
+  assert.match(result.assetMap['css/v6.css'], /^assets\/site\.[a-f0-9]{10}\.css$/);
   assert.match(result.assetMap['fonts/neryth-display-latin-ext.woff2'], /^assets\/neryth-display-latin-ext\.[a-f0-9]{10}\.woff2$/);
 });
 
 test('home hero voyage uses an approved vessel photograph and bilingual static fallback', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
-  const result = await buildLanding({ outDir, publish: false });
+  await buildLanding({ outDir, publish: false });
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
   for (const locale of ['tr', 'en']) {
     const html = await readFile(path.join(outDir, outputPath(homeRoute, locale)), 'utf8');
@@ -188,6 +188,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
 test('tracked landing source and generated output contain no fixed-duration, preview, external-font, local-path, or legal-draft leak', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-leaks-'));
   await buildLanding({ outDir, publish: false });
+  const internalReleaseMarker = /(?:NERYTH\s*[,·-]?\s*v\d+(?:\.\d+)?|data-v\d+-)/i;
   for (const [root, label] of [[landingSourceRoot, 'source'], [outDir, 'output']]) {
     for (const file of await walk(root)) {
       if (!/\.(?:html|css|js|mjs|json|xml|txt)$/i.test(file)) continue;
@@ -195,8 +196,11 @@ test('tracked landing source and generated output contain no fixed-duration, pre
       const body = await readFile(path.join(root, file), 'utf8');
       assert.doesNotMatch(body, forbiddenDuration, `${label}:${file}`);
       assert.doesNotMatch(body, /fonts\.googleapis\.com|fonts\.gstatic\.com|preview-tweaks|data-preview-only|\/Users\//i, `${label}:${file}`);
+      assert.doesNotMatch(body, internalReleaseMarker, `${label}:${file}`);
     }
   }
   const publicFiles = (await walk(outDir)).join('\n');
-  assert.doesNotMatch(publicFiles, /(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)/i);
+  assert.doesNotMatch(publicFiles, /(?:^|\/)(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)(?:\/index\.html|\.html)$/im);
+  assert.match(publicFiles, /^\.well-known\/security\.txt$/m);
+  assert.doesNotMatch(publicFiles, /(?:^|\/)v6\.[a-f0-9]{10}\.(?:css|js)$/im);
 });

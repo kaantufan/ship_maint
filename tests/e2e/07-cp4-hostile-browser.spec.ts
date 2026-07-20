@@ -77,36 +77,47 @@ async function dismissOnboardingTour(page: import('@playwright/test').Page): Pro
     // The tour mounts asynchronously after the authenticated shell paint. The
     // responsive and axe assertions must inspect the shell, never an overlay
     // that intentionally dims and obscures it.
-    await page.waitForTimeout(750);
     // react-joyride renders its portal as a dialog (not consistently an
     // alertdialog) and the first welcome step exposes only the close icon and
     // the primary Next button. Scope the probe to the portal so a normal
     // page button can never be mistaken for the tour's dismiss action.
     const portal = page.locator('#react-joyride-portal');
-    const tour = page.getByRole('alertdialog', { name: /welcome to neryth cmms/i }).first();
+    const tour = portal.locator('[role="dialog"], [role="alertdialog"]').first();
+    let tourVisible = false;
     try {
         // The portal is mounted after the authenticated shell, so a fixed
         // sleep can race it. Wait for the semantic dialog itself instead of
         // treating an empty portal container as proof that no tour exists.
         await tour.waitFor({ state: 'visible', timeout: 4_000 });
+        tourVisible = true;
     } catch {
-        return;
+        tourVisible = false;
     }
 
-    const dismiss = tour.getByRole('button', { name: /skip tour|turu atla|turu geç|close|kapat/i }).first();
-    const portalButtons = portal.locator('button');
-    if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
-        await dismiss.click();
-    } else if (await portalButtons.count() > 0) {
-        // The initial welcome step has no translated skip label in some
-        // locales; Joyride's close icon is the first button in that portal.
-        await portalButtons.first().click();
-    } else {
-        // Escape is the documented Joyride close path and is also the safest
-        // fallback when the icon has no accessible name in a translated shell.
-        await page.keyboard.press('Escape');
+    if (tourVisible) {
+        const dismiss = tour.getByRole('button', { name: /skip tour|turu atla|turu geç|close|kapat/i }).first();
+        const portalButtons = portal.locator('button');
+        if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
+            await dismiss.click();
+        } else if (await portalButtons.count() > 0) {
+            // The initial welcome step has no translated skip label in some
+            // locales; Joyride's close icon is the first button in that portal.
+            await portalButtons.first().click();
+        } else {
+            // Escape is the documented Joyride close path and is also the safest
+            // fallback when the icon has no accessible name in a translated shell.
+            await page.keyboard.press('Escape');
+        }
+        await expect(tour).toBeHidden({ timeout: 3_000 });
     }
-    await expect(tour).toBeHidden({ timeout: 3_000 });
+
+    const assistant = page.getByRole('dialog').filter({
+        has: page.getByRole('button', { name: /go to dashboard|panele git/i }),
+    }).first();
+    if (await assistant.isVisible().catch(() => false)) {
+        await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
+        await expect(assistant).toBeHidden({ timeout: 3_000 });
+    }
 }
 
 async function selectFacility(page: import('@playwright/test').Page, facilityId: string): Promise<void> {
@@ -165,25 +176,40 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
 
     test('manager reaches approval inbox from the notification bell and deep link', async ({ page }, testInfo) => {
         requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_EXPECT_PENDING_APPROVALS === '1'), 'Requires manager credentials and a disposable pending approval fixture.');
-        await login(page, managerUser!);
-        await page.goto('/dashboard');
-        await dismissOnboardingTour(page);
+        await test.step('cp4-manager:login', () => login(page, managerUser!));
+        await test.step('cp4-manager:dashboard', () => page.goto('/dashboard'));
+        await test.step('cp4-manager:tour', () => dismissOnboardingTour(page));
 
         const bell = page.getByRole('button', { name: /notifications|bildirim/i }).first();
-        await expect(bell).toBeVisible();
-        await bell.click();
+        await test.step('cp4-manager:bell', async () => {
+            await expect(bell).toBeVisible();
+            await bell.click();
+        });
         const panel = page.getByRole('dialog', { name: /notifications|bildirim/i });
-        await expect(panel).toBeVisible();
+        await test.step('cp4-manager:panel', () => expect(panel).toBeVisible());
         const approvalLink = panel.getByRole('button', { name: /pending approvals|bekleyen onay/i });
-        await expect(approvalLink).toBeVisible();
-        await approvalLink.click();
-        await expect(page).toHaveURL(/\/material-requests\?view=pending-approvals/);
-        await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        await test.step('cp4-manager:approval-link', async () => {
+            await expect(approvalLink).toBeVisible();
+            await approvalLink.click();
+        });
+        await test.step('cp4-manager:navigation', async () => {
+            await expect(page).toHaveURL(/\/material-requests\?view=pending-approvals/);
+            await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        });
     });
 
     test('technician can submit a material request through the facility-scoped form', async ({ page }, testInfo) => {
-        requireHostileFixture(testInfo, Boolean(technicianUser && process.env.E2E_CP4_MATERIAL_CREATE === '1'), 'Requires technician credentials and an explicit disposable mutation fixture.');
+        requireHostileFixture(
+            testInfo,
+            Boolean(
+                technicianUser
+                && process.env.E2E_CP4_MATERIAL_CREATE === '1'
+                && process.env.E2E_CP4_SLA_DISABLED_ID
+            ),
+            'Requires technician credentials and an explicit disposable mutation fixture.',
+        );
         await login(page, technicianUser!);
+        await selectFacility(page, process.env.E2E_CP4_SLA_DISABLED_ID!);
         await page.goto('/material-requests');
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
         const createButton = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
@@ -210,7 +236,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         requireHostileFixture(testInfo, Boolean(requesterUser && process.env.E2E_CP4_REQUEST_ID), 'Requires requester credentials and a disposable request id owned by that requester.');
         await login(page, requesterUser!);
         await page.goto(`/material-requests/${process.env.E2E_CP4_REQUEST_ID}`);
-        await expect(page.getByRole('heading')).toBeVisible();
+        await expect(page.getByRole('heading', { name: /CP4 hostile-browser pending approval fixture/i })).toBeVisible();
         await expect(page.getByRole('button', { name: /approve request|talebi onayla/i })).toHaveCount(0);
         await expect(page.getByText(/no actions are available|hesabınız için işlem yok/i)).toBeVisible();
     });
@@ -309,34 +335,108 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
         await page.goto('/material-requests');
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
+        await page.evaluate(() => {
+            const probeWindow = window as typeof window & { __cp4OfflineEventProbe?: Promise<boolean> };
+            probeWindow.__cp4OfflineEventProbe = new Promise<boolean>((resolve) => {
+                let settled = false;
+                const finish = (observed: boolean) => {
+                    if (settled) return;
+                    settled = true;
+                    window.clearTimeout(timer);
+                    window.removeEventListener('offline', handleOffline);
+                    resolve(observed);
+                };
+                const handleOffline = () => finish(true);
+                const timer = window.setTimeout(() => finish(false), 1_000);
+                window.addEventListener('offline', handleOffline, { once: true });
+            });
+        });
         await context.setOffline(true);
-        await expect(page.getByText(/offline|read[.]only|çevrimdışı|salt okunur/i)).toBeVisible();
-        const create = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
-        if (await create.count()) await expect(create).toBeDisabled();
+        const offlineEventObserved = await page.evaluate(async () => {
+            const probeWindow = window as typeof window & { __cp4OfflineEventProbe?: Promise<boolean> };
+            const observed = await (probeWindow.__cp4OfflineEventProbe ?? Promise.resolve(false));
+            delete probeWindow.__cp4OfflineEventProbe;
+            return observed;
+        });
+        const materialRequestsPage = page.getByRole('main');
+        const onlineRequiredStatus = materialRequestsPage.getByRole('status').filter({
+            hasText: /an internet connection is required to make changes|değişiklik yapmak için internet bağlantısı gerekir/i,
+        });
+        const create = materialRequestsPage.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
+        const domDiagnostic = await page.evaluate(() => {
+            const normalize = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
+            const redact = (value: string | null | undefined) => normalize(value)
+                .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+                .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+/gi, '[email]')
+                .replace(/https?:\/\/\S+/gi, '[url]')
+                .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/gi, '[id]')
+                .replace(/\b[0-9a-f]{32,}\b/gi, '[redacted]')
+                .slice(0, 240);
+            const isVisible = (element: HTMLElement) => {
+                const style = window.getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            };
+            const main = document.querySelector('main');
+            const statuses = Array.from(document.querySelectorAll<HTMLElement>('[role="status"]')).filter(isVisible);
+            const globalOffline = statuses.find((element) => (
+                !main?.contains(element)
+                && /offline|cached reads only|çevrimdışı|yalnızca önbellekteki veriler/i.test(normalize(element.textContent))
+            ));
+            return {
+                path: window.location.pathname,
+                navigatorOnline: window.navigator.onLine,
+                readyState: document.readyState,
+                mainCount: document.querySelectorAll('main').length,
+                visibleStatuses: statuses.slice(0, 10).map((element) => ({
+                    scope: main?.contains(element) ? 'main' : 'global',
+                    text: redact(element.textContent),
+                })),
+                globalOfflineBanner: globalOffline
+                    ? { visible: true, text: redact(globalOffline.textContent) }
+                    : { visible: false, text: null },
+                routeHeading: redact(main?.querySelector('h1, h2')?.textContent),
+            };
+        });
+        const createCount = await create.count();
+        const offlineDiagnostic = {
+            ...domDiagnostic,
+            offlineEventObserved,
+            createButton: {
+                count: createCount,
+                disabled: createCount > 0 ? await create.first().isDisabled() : null,
+                ariaDisabled: createCount > 0 ? await create.first().getAttribute('aria-disabled') : null,
+            },
+        };
+        const diagnosticMessage = `CP4 offline diagnostic: ${JSON.stringify(offlineDiagnostic)}`;
+        await expect(onlineRequiredStatus, diagnosticMessage).toBeVisible();
+        await expect(create, diagnosticMessage).toBeDisabled();
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
     });
 
     test('keyboard, semantic links, target sizes and reduced-motion contract hold across breakpoints', async ({ page }, testInfo) => {
         requireHostileFixture(testInfo, Boolean(adminUser), 'Requires explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials.');
         await login(page, adminUser!);
+        await page.goto('/dashboard');
+        await dismissOnboardingTour(page);
+        await expect(page.getByRole('main')).toBeVisible();
         for (const width of [360, 390, 768, 1440]) {
-            await page.setViewportSize({ width, height: 900 });
-            await page.emulateMedia({ reducedMotion: 'reduce' });
-            await page.goto('/dashboard');
-            await dismissOnboardingTour(page);
-            await expect(page.getByRole('main')).toBeVisible();
-            await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-            await assertSemanticLinks(page);
-            const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {
-                const rect = element.getBoundingClientRect();
-                return { width: rect.width, height: rect.height, label: element.getAttribute('aria-label') ?? element.textContent?.trim() };
-            }));
-            for (const button of buttons) {
-                expect(button.width, `button too narrow at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
-                expect(button.height, `button too short at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
-            }
-            expect(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
-            await scanA11y(page, `dashboard-${width}`);
+            await test.step(`cp4-responsive:${width}`, async () => {
+                await page.setViewportSize({ width, height: 900 });
+                await page.emulateMedia({ reducedMotion: 'reduce' });
+                await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+                await assertSemanticLinks(page);
+                const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {
+                    const rect = element.getBoundingClientRect();
+                    return { width: rect.width, height: rect.height, label: element.getAttribute('aria-label') ?? element.textContent?.trim() };
+                }));
+                for (const button of buttons) {
+                    expect(button.width, `button too narrow at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
+                    expect(button.height, `button too short at ${width}px: ${button.label}`).toBeGreaterThanOrEqual(44);
+                }
+                expect(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
+                await scanA11y(page, `dashboard-${width}`);
+            });
         }
     });
 

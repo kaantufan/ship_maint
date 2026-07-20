@@ -27,6 +27,10 @@ import { checkRedisAvailability, closeQueues, initializeRedisConnection, initial
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
 import { startUsageMeteringFlush } from './services/usageMeteringService';
 import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
+import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
+import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
+import { getTenantPrisma } from './config/tenantPrisma';
+import { releaseLoadProfile } from './config/releaseLoadProfile';
 
 // Validate configuration
 validateConfig();
@@ -139,6 +143,11 @@ app.use((_req, res, next) => {
     next();
 });
 
+// This exact server-to-server endpoint must authenticate raw bytes before CORS
+// can consult tenant-domain storage. Generic security headers above still apply.
+mountEmailDeliveryWebhook(app);
+mountSendGridEventWebhook(app);
+
 // Rate limiting — per-tenant key generator
 const tenantKeyGenerator = (req: express.Request): string => {
     // Use tenantId + IP for per-tenant isolation
@@ -146,20 +155,44 @@ const tenantKeyGenerator = (req: express.Request): string => {
     return `${tenantId}:${req.ip}`;
 };
 
+type ReleaseRehearsalProfile = {
+    schemaVersion?: unknown;
+    backendPort?: unknown;
+    generalRateLimitMax?: unknown;
+};
+
+const releaseProfile = Reflect.get(
+    globalThis,
+    Symbol.for('neryth.releaseRehearsalProfile'),
+) as ReleaseRehearsalProfile | undefined;
+const releaseGeneralRateLimitMax = (
+    releaseProfile?.schemaVersion === 1
+    && releaseProfile.backendPort === config.port
+    && releaseProfile.generalRateLimitMax === 10_000
+) ? 10_000 : 500;
+
+const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
+    /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
+
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     // A single SPA route may fan out into several scoped API requests. The old
     // 500-request ceiling could lock every user behind the same tenant/IP out
     // during legitimate multi-page sessions and accessibility audits. Keep a
     // production abuse ceiling while allowing deterministic local/E2E runs.
-    max: config.nodeEnv === 'production' ? 500 : 10_000,
+    max: config.nodeEnv === 'production' ? releaseGeneralRateLimitMax : 10_000,
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
     // Authentication endpoints have dedicated, substantially tighter limiters
     // below. Do not double-count them against the ordinary SPA request budget.
-    skip: (req) => /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(req.originalUrl),
+    skip: (req) => isDedicatedAuthRateLimitPath(req.originalUrl)
+        || releaseLoadProfile.shouldBypassGlobalLimiter({
+            method: req.method,
+            path: req.originalUrl,
+            headers: req.headers as Record<string, string | string[] | undefined>,
+        }),
     validate: false,
 });
 
@@ -441,6 +474,7 @@ if (config.nodeEnv === 'production') {
         /^\/db\.sql$/,
         /^\/database\.sql$/,
         /^\/package(-lock)?\.json$/,
+        /^\/config(?:\..+)?\.json$/,
         /^\/yarn\.lock$/,
         /^\/pnpm-lock\.yaml$/,
         /^\/composer\.(json|lock)$/,
@@ -449,6 +483,7 @@ if (config.nodeEnv === 'production') {
         /^\/Dockerfile$/,
         /^\/Caddyfile$/,
         /^\/Procfile$/,
+        /^\/[^/]+\.sh$/,
         // Known bot-scan attack paths that should never match an SPA route
         /^\/wp-admin(\/|$)/,                // WordPress admin
         /^\/wp-login\.php$/,
@@ -518,6 +553,14 @@ const startServer = async () => {
         // Test database connection
         await prisma.$connect();
         logger.info('Database connected');
+
+        if (releaseLoadProfile.configured) {
+            await releaseLoadProfile.attestDatabase(getTenantPrisma(releaseLoadProfile.companyId!));
+            logger.info('Guarded local release-load profile attested', {
+                profile: 'release-100vu',
+                dataset: releaseLoadProfile.dataset,
+            });
+        }
 
         httpServer.listen(config.port, () => {
             logger.info(`Server running on port ${config.port}`, { env: config.nodeEnv });

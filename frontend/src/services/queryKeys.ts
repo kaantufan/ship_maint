@@ -24,14 +24,6 @@ export const queryKeys = {
         recentActions: (facilityId?: string) => ['dashboard', 'recent-actions', facilityId] as const,
     },
 
-    // Fleet
-    fleet: {
-        overview: () => ['fleet-overview'] as const,
-        health: () => ['fleet-health'] as const,
-        alerts: () => ['fleet-alerts'] as const,
-        comparison: () => ['fleet-comparison'] as const,
-    },
-
     // Facilities
     facilities: {
         all: () => ['facilities'] as const,

@@ -1,5 +1,10 @@
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import {
+  heuristicEstimate,
+  type HeuristicEstimateMetadata,
+  type InsufficientPredictionResult,
+} from './predictionContract';
 
 interface TechnicianMatch {
   technicianId: string;
@@ -11,16 +16,13 @@ interface TechnicianMatch {
   currentWorkload: number;
 }
 
-interface InsufficientDataResult {
-  prediction: null;
-  isSufficient: false;
-  message: string;
-  currentCount: number;
-  requiredCount: number;
+interface TechnicianMatchingResult extends HeuristicEstimateMetadata {
+  matches: TechnicianMatch[];
 }
 
 const MAX_CAPACITY = 10; // assumed max open WOs per technician
 const TOP_N = 5;
+export const REQUIRED_TECHNICIAN_HISTORY = 1;
 
 /**
  * Match technicians to a work order based on specialization, success rate,
@@ -33,7 +35,7 @@ export async function matchTechnicians(
   companyId: string,
   facilityId: string,
   workOrderId: string
-): Promise<TechnicianMatch[] | InsufficientDataResult> {
+): Promise<TechnicianMatchingResult | InsufficientPredictionResult> {
   try {
     const db = getTenantPrisma(companyId);
 
@@ -98,6 +100,7 @@ export async function matchTechnicians(
     const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
 
     const results: TechnicianMatch[] = [];
+    let dataPointCount = 0;
 
     for (const tech of technicians) {
       // Fetch all work orders assigned to this technician
@@ -122,6 +125,7 @@ export async function matchTechnicians(
       });
 
       const totalAssigned = techWOs.length;
+      dataPointCount += totalAssigned;
       const completedWOs = techWOs.filter((wo) => wo.status === 'COMPLETED');
       const openWOs = techWOs.filter(
         (wo) => wo.status !== 'COMPLETED' && wo.status !== 'CANCELLED'
@@ -206,9 +210,22 @@ export async function matchTechnicians(
       });
     }
 
+    if (dataPointCount < REQUIRED_TECHNICIAN_HISTORY) {
+      return {
+        prediction: null,
+        isSufficient: false,
+        message: `Need at least ${REQUIRED_TECHNICIAN_HISTORY} historical technician work order before a heuristic match can be calculated. Currently have ${dataPointCount}.`,
+        currentCount: dataPointCount,
+        requiredCount: REQUIRED_TECHNICIAN_HISTORY,
+      };
+    }
+
     // Sort by score descending and return top N
     results.sort((a, b) => b.score - a.score);
-    return results.slice(0, TOP_N);
+    return {
+      ...heuristicEstimate('WEIGHTED_RULE_SCORE', dataPointCount),
+      matches: results.slice(0, TOP_N),
+    };
   } catch (error) {
     logger.error('Technician matching error', { error, companyId, facilityId, workOrderId });
     throw error;

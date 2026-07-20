@@ -20,6 +20,7 @@ export default function Breadcrumbs() {
         '': t.dashboard,
         'dashboard': t.dashboard,
         'facilities': t.facilities,
+        'assets': t.systems,
         'fleet': t.fleet,
         'work-orders': t.workOrders,
         'maintenance': t.maintenance,

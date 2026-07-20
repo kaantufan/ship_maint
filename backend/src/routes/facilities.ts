@@ -244,14 +244,25 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const db = getTenantPrisma(user.companyId);
 
         const facility = await db.facility.findFirst({
-            where: { id: req.params.id, deletedAt: null },
+            where: {
+                id: req.params.id,
+                companyId: user.companyId,
+                deletedAt: null,
+            },
             include: {
                 facilityType: true,
                 systems: {
-                    where: { deletedAt: null },
+                    where: {
+                        companyId: user.companyId,
+                        facilityId: req.params.id,
+                        deletedAt: null,
+                    },
                     include: {
                         parts: {
-                            where: { deletedAt: null },
+                            where: {
+                                companyId: user.companyId,
+                                deletedAt: null,
+                            },
                             select: {
                                 id: true,
                                 name: true,
@@ -259,7 +270,9 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                                 nextMaintenanceDate: true,
                                 warningDaysBefore: true,
                                 maintenanceIntervalDays: true,
-                                partNumber: true
+                                partNumber: true,
+                                companyId: true,
+                                systemId: true,
                             }
                         }
                     }
@@ -268,7 +281,9 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         });
 
         if (!facility) {
-            res.status(404).json({ success: false, error: 'Facility not found' });
+            res.status(404).json({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
             return;
         }
 
@@ -281,14 +296,29 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                 }
             });
             if (!hasAccess) {
-                res.status(403).json({ success: false, error: 'No access to this facility' });
+                res.status(403).json({
+                    error: {
+                        code: 'FACILITY_ACCESS_DENIED',
+                        message: 'No access to this facility',
+                    },
+                });
                 return;
             }
         }
 
         res.json({ success: true, data: facility });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch facility' });
+    } catch (error) {
+        logger.error('Failed to fetch facility detail', {
+            facilityId: req.params.id,
+            companyId: req.user?.companyId,
+            error,
+        });
+        res.status(500).json({
+            error: {
+                code: 'FACILITY_DETAIL_FETCH_FAILED',
+                message: 'Failed to fetch facility',
+            },
+        });
     }
 });
 

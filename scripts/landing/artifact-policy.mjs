@@ -11,6 +11,7 @@ const PUBLIC_TEXT_EXTENSIONS = new Set([
 const AUTHORING_EXTENSIONS = new Set([...PUBLIC_ARTIFACT_EXTENSIONS, '.mjs', '.json']);
 const AUTHORING_TEXT_EXTENSIONS = new Set([...PUBLIC_TEXT_EXTENSIONS, '.mjs', '.json']);
 const PRIVATE_PUBLIC_SOURCE_FILES = new Set();
+const APPROVED_PUBLIC_DOT_PATHS = new Set(['.well-known/security.txt']);
 const BINARY_EXTENSIONS = new Set(['.avif', '.webp', '.jpg', '.png', '.woff2', '.ico']);
 const SOURCE_BINARY_PATTERNS = Object.freeze([
   /(?:^|\/)img\/(?:hero|manifesto|end-frame)\.jpg$/,
@@ -35,9 +36,14 @@ function normalizedPath(file) {
 }
 
 function assertNoDotfile(normalized) {
-  if (normalized.split('/').some((segment) => segment.startsWith('.'))) {
+  if (normalized.split('/').some((segment) => segment.startsWith('.'))
+    && !APPROVED_PUBLIC_DOT_PATHS.has(normalized)) {
     throw new Error(`Forbidden landing dotfile: ${normalized}`);
   }
+}
+
+export function isApprovedPublicDotDirectory(file) {
+  return normalizedPath(file) === '.well-known';
 }
 
 function assertApprovedBinary(normalized, patterns, context) {

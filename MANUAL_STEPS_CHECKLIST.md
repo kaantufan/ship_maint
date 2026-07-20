@@ -162,32 +162,33 @@
   - **Bucket Unique Name**: `neryth-prod-backups` (global unique — başka birisi aldıysa `neryth-kaan-backups` gibi)
   - **Files in Bucket are**: **Private** ✓
   - **Default Encryption**: **Enable** (AES-256 seç)
-  - **Object Lock**: Disable (paranoyak olacaksan 1 hafta Compliance mode)
+  - **Object Lock**: **Enable**
+  - **Default Bucket Retention**: **Governance, 90 gün** (production key'de `bypassGovernance` olmayacak)
 - [ ] **4.8** **Create a Bucket** tıkla
 
 ### 4C. Application Key oluşturma
 
 - [ ] **4.9** Sol menü **App Keys** → **Add a New Application Key**
 - [ ] **4.10** Form:
-  - **Name**: `neryth-backup-key`
+  - **Name**: `neryth-backup-uploader`
   - **Allow access to Bucket(s)**: SADECE `neryth-prod-backups` seç (diğerlerine erişemesin — least privilege)
-  - **Type of Access**: `Read and Write`
+  - Web arayüzündeki geniş `Read and Write` profili production için kullanılmayacak. Geçici account-admin oturumundan Native API ile yalnız şu capability'lere sahip bucket-scoped key oluştur:
+    `listBuckets,listFiles,readFiles,writeFiles,readBucketRetentions,readBucketEncryption`
+  - `deleteFiles`, `writeBuckets`, `writeBucketRetentions`, `writeBucketEncryption`, `bypassGovernance`, `writeKeys` ve `deleteKeys` **olmayacak**.
   - **File name prefix**: boş bırak
   - **Duration**: boş bırak
 - [ ] **4.11** **Create New Key** tıkla
 
-- [ ] **4.12** Açılan ekranda **3 değer** göreceksin — **HEMEN KOPYALA** (bir daha gösterilmez):
+- [ ] **4.12** Açılan ekranda **3 değer** göreceksin — **HEMEN güvenli parola kasasına kaydet** (application key bir daha gösterilmez):
   ```
-  keyID:           0123456789abcdef0000000000  ← B2_ACCOUNT_ID
-  applicationKey:  K004abcdefghijklmnopqrstuvw ← B2_APPLICATION_KEY
+  keyID:           0123456789abcdef0000000000
+  applicationKey:  K004abcdefghijklmnopqrstuvw
   S3 Endpoint:     https://s3.us-west-002.backblazeb2.com
   ```
 
-- [ ] **4.13** Not defterine kaydet:
+- [ ] **4.13** Bucket adını deployment `.env` dosyasına ekle; key ID ve application key'i `.env`, shell history veya düz metin notlara koyma. Bunlar yalnız owner-only rclone config'e 4.16 adımında girilecek:
   ```
   B2_BUCKET=neryth-prod-backups
-  B2_ACCOUNT_ID=0123456789abcdef0000000000
-  B2_APPLICATION_KEY=K004abcdefghijklmnopqrstuvw
   ```
 
 ### 4D. rclone kurulum (sunucuda yapılacak — 9. bölümden sonra)
@@ -215,9 +216,9 @@ Not: Bunu **sunucu kurduktan sonra** (Bölüm 9) yapacaksın. Şimdilik "4D'ye s
 
   Storage> 6                    ← "Backblaze B2" seçeneği (numara değişebilir, "b2" yaz)
 
-  account> [4.13'teki B2_ACCOUNT_ID'yi yapıştır]
+  account> [parola kasasındaki keyID'yi yapıştır]
 
-  key> [4.13'teki B2_APPLICATION_KEY'i yapıştır]
+  key> [parola kasasındaki applicationKey'i yapıştır]
 
   hard_delete> false
 
@@ -230,19 +231,35 @@ Not: Bunu **sunucu kurduktan sonra** (Bölüm 9) yapacaksın. Şimdilik "4D'ye s
   q                             ← config'den çık
   ```
 
+  Ardından config'in yalnız sahibi tarafından okunabildiğini doğrula:
+  ```bash
+  chmod 600 ~/.config/rclone/rclone.conf
+  stat -c '%a %U:%G' ~/.config/rclone/rclone.conf
+  ```
+
 - [ ] **4.17** Test et:
   ```bash
   rclone ls b2-backup:neryth-prod-backups
   ```
   **Beklenen:** Boş liste (yeni bucket). Hata YOK.
 
-- [ ] **4.18** Manuel test backup:
+- [ ] **4.18** Manuel append-only test backup:
   ```bash
-  echo "test-$(date)" > /tmp/test.txt
-  rclone copy /tmp/test.txt b2-backup:neryth-prod-backups/test/
-  rclone ls b2-backup:neryth-prod-backups/test/   # "test.txt" görünmeli
-  rclone delete b2-backup:neryth-prod-backups/test/test.txt   # temizlik
+  # Production bucket'ına yazan her işlem backup ile aynı kilidi almalı.
+  flock /home/kaan/neryth/backups/.backup.lock bash -c '
+    echo "test-$(date)" > /tmp/test.txt
+    rclone copyto /tmp/test.txt b2-backup:neryth-prod-backups/test/immutable-upload-probe.txt
+    rclone lsf b2-backup:neryth-prod-backups/test/ --files-only
+  '
   ```
+
+- [ ] **4.19** Bucket ayarlarında üç lifecycle kuralı oluştur ve kaydet:
+  - `db/`: current sürümü **90 gün** sonra gizle; hidden sürümü **30 gün** sonra sil.
+  - `uploads/`: current sürümü **90 gün** sonra gizle; hidden sürümü **30 gün** sonra sil.
+  - `manifests/`: current sürümü **90 gün** sonra gizle; hidden sürümü **30 gün** sonra sil.
+  - Default SSE-B2/AES-256 ve Object Lock Governance 90 günün gerçekten aktif olduğunu doğrula.
+  - Deployment `.env` içinde `B2_REMOTE_RETAIN_DAYS=90`, `B2_HIDDEN_VERSION_GRACE_DAYS=30`, `BACKUP_LOCAL_ENCRYPTION_REQUIRED=true` ve `BACKUP_SIGNED_MANIFEST_REQUIRED=true` kullan.
+  - Backup scripti remote delete çalıştırmaz. Private bucket, SSE-B2, Object Lock, lifecycle, bucket scope ve delete yetkisi olmayan key canlı olarak doğrulanamazsa off-site upload fail-closed durur; doğrulanmış encrypted local set bounded retention altında kalır.
 
 ### Sorun çıkarsa
 - "401 unauthorized" → keyID/applicationKey yanlış. App Keys sayfasında yeni key oluştur.

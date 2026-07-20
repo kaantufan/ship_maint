@@ -15,6 +15,28 @@
     # Global options
     email {$ACME_EMAIL:admin@example.com}
 
+    # The only authored `route` is the fixed-host origin gate below. Caddy's
+    # default directive ordering would otherwise place it after content
+    # handlers, so force that security boundary to run first.
+    order route first
+
+    # Derive {client_ip} from Cloudflare's client-IP header only when the
+    # direct peer belongs to Cloudflare's published network ranges. Direct
+    # origin traffic therefore falls back to its socket address instead of
+    # being able to forge CF-Connecting-IP or X-Forwarded-For.
+    # Source: https://www.cloudflare.com/ips/ (verified 17 July 2026).
+    servers {
+        trusted_proxies static \
+            173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
+            141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
+            197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
+            104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 \
+            2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 \
+            2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+        trusted_proxies_strict
+        client_ip_headers CF-Connecting-IP X-Forwarded-For
+    }
+
     # On-demand TLS for verified custom domains (tenant white-label)
     # Caddy 2.10+ removed all rate-limit params — gating is done by the 'ask' endpoint.
     on_demand_tls {
@@ -48,10 +70,61 @@
     }
 }
 
+# Keep the landing header contract in one place so ordinary responses and
+# file-server errors cannot drift. Caddy's deferred header operations do not
+# run when a later handler returns an error, so the error route imports the
+# same contract before writing the original empty status response.
+(landing_security_headers) {
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'"
+        -Server
+        -Via
+        -Last-Modified
+        -X-Powered-By
+    }
+}
+
+# Every backend route receives one normalized client identity. This includes
+# uploads and sockets: Express middleware runs before route dispatch, so
+# leaving the original CF-Connecting-IP on either path would reopen spoofing.
+(backend_proxy_headers) {
+    header_up CF-Connecting-IP {client_ip}
+    header_up X-Real-IP {client_ip}
+    header_up X-Forwarded-For {client_ip}
+}
+
+# Fixed Neryth hosts are published through Cloudflare, so accepting a public
+# request directly at Caddy would bypass the edge WAF, rate limits and TLS
+# policy. Match the immediate TCP peer (not {client_ip}, which is deliberately
+# rewritten from Cloudflare headers) and terminate every non-Cloudflare HTTP
+# request without a response. The on-demand custom-domain listener remains
+# direct because customer DNS is not guaranteed to use Cloudflare.
+(cloudflare_origin_only) {
+    # `abort` is normally sorted after redirect/file handlers. The globally
+    # first route keeps this gate ahead of every host content handler.
+    route {
+        @direct_origin not remote_ip \
+            173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
+            141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
+            197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
+            104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 \
+            2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 \
+            2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+        abort @direct_origin
+    }
+}
+
 # ═══════════════════════════════════════════════════════════════════
 # 1) ROOT DOMAIN — Landing Page (public, SEO-friendly)
 # ═══════════════════════════════════════════════════════════════════
 {$APP_DOMAIN:localhost} {
+    import cloudflare_origin_only
+
     root * /srv/landing
     encode gzip zstd
 
@@ -90,12 +163,15 @@
         path /urun.html /cozumler.html /fiyatlandirma.html /kaynaklar.html /hakkimizda.html /iletisim.html
     }
     handle @landing_html {
-        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        # Prevent Cloudflare from rewriting static HTML with email-decoder or
+        # JavaScript-detection runtime. The landing CSP intentionally permits
+        # only authored, self-hosted code.
+        header Cache-Control "no-store, no-cache, must-revalidate, no-transform, max-age=0"
         header CDN-Cache-Control "no-store"
         file_server
     }
 
-    @landing_meta path /favicon.ico /favicon-192.png /favicon-512.png /site.webmanifest /robots.txt /sitemap.xml
+    @landing_meta path /favicon.ico /favicon-192.png /favicon-512.png /site.webmanifest /robots.txt /sitemap.xml /.well-known/security.txt
     handle @landing_meta {
         header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         header CDN-Cache-Control "no-store"
@@ -108,28 +184,21 @@
         file_server
     }
 
-    # Security headers (landing is public)
-    header {
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
-        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-        # Landing is a static, self-hosted surface: no analytics, external
-        # fonts, third-party scripts, frames, forms or runtime connections.
-        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'"
-        # SECURITY fingerprint strip
-        -Server
-        -Via
-        -Last-Modified
-        -X-Powered-By
+    handle_errors {
+        import landing_security_headers
+        respond "" {err.status_code}
     }
+
+    # Security headers (landing is public)
+    import landing_security_headers
 }
 
 # ═══════════════════════════════════════════════════════════════════
 # 1b) WWW SUBDOMAIN — 301 redirect to apex
 # ═══════════════════════════════════════════════════════════════════
 www.{$APP_DOMAIN:localhost} {
+    import cloudflare_origin_only
+
     tls {
         dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
     }
@@ -140,6 +209,8 @@ www.{$APP_DOMAIN:localhost} {
 # 2) APP SUBDOMAIN — CMMS SPA + API (private, noindex)
 # ═══════════════════════════════════════════════════════════════════
 app.{$APP_DOMAIN:localhost} {
+    import cloudflare_origin_only
+
     root * /srv/app
     encode gzip zstd
 
@@ -173,25 +244,22 @@ Disallow: /
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
-            # SECURITY: trust Cloudflare's CF-Connecting-IP for the real client IP.
-            # Falls back to {remote_host} if the header is absent (direct hit).
-            # Backend rate-limit + audit log read req.ip — without this, every
-            # request is bucketed by the CF edge IP and one botnet collapses the
-            # whole limiter for legitimate users.
-            header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-            header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
-            header_up X-Forwarded-Proto {scheme}
+            import backend_proxy_headers
         }
     }
 
     # Upload files reverse proxy
     handle /uploads/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
     }
 
     # Socket.io (real-time WO comments)
     handle /socket.io/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
     }
 
     # SPA fallback — all other paths return index.html
@@ -226,6 +294,8 @@ Disallow: /
 # 3) WILDCARD — Tenant white-label custom subdomains (e.g. acme.neryth.com)
 # ═══════════════════════════════════════════════════════════════════
 *.{$APP_DOMAIN:localhost} {
+    import cloudflare_origin_only
+
     root * /srv/app
     encode gzip zstd
     tls {
@@ -244,16 +314,18 @@ Disallow: /
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
-            header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-            header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
-            header_up X-Forwarded-Proto {scheme}
+            import backend_proxy_headers
         }
     }
     handle /uploads/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
     }
     handle /socket.io/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
     }
     handle {
         try_files {path} /index.html
@@ -299,16 +371,18 @@ Disallow: /
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
-            header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-            header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
-            header_up X-Forwarded-Proto {scheme}
+            import backend_proxy_headers
         }
     }
     handle /uploads/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
     }
     handle /socket.io/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
     }
     handle {
         try_files {path} /index.html

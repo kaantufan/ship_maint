@@ -117,7 +117,10 @@ describe('predictPartsDemand inventory reader scope', () => {
 
     expect(result).toEqual(expect.objectContaining({
       demandPerMonth: '2.792',
-      confidence: 0.5,
+      isSufficient: true,
+      estimateKind: 'HEURISTIC',
+      method: 'HISTORICAL_MEAN_AND_VARIABILITY',
+      dataPointCount: 6,
       monthlyHistory: expect.arrayContaining([
         { month: '2026-01', quantity: '2.25' },
         { month: '2026-06', quantity: '3' },
@@ -125,5 +128,6 @@ describe('predictPartsDemand inventory reader scope', () => {
     }));
     expect((result as any).safetyStock).toMatch(/^\d+(?:\.\d+)?$/);
     expect((result as any).recommendedOrder).toMatch(/^\d+(?:\.\d+)?$/);
+    expect(result).not.toHaveProperty('confidence');
   });
 });

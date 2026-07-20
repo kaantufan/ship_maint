@@ -21,6 +21,16 @@ import {
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
+import {
+    confirmSecurityEventInTransaction,
+    digestSecurityActionToken,
+    prepareSecurityAction,
+    queueDeviceDeletionConfirmationSecurityEvent,
+    queueNewDeviceLoginSecurityEvent,
+    SecurityEmailSuppressedError,
+    SECURITY_DEVICE_DELETION_CONFIRMATION,
+    verifySecurityActionToken,
+} from './securityEventOutboxService';
 
 /**
  * Token pair returned after login or refresh.
@@ -398,8 +408,11 @@ export class AuthService {
                     throw new Error('Device session changed during login');
                 }
             } else {
+                const deviceSessionId = crypto.randomUUID();
+                const deviceSessionCreatedAt = new Date();
                 await tx.deviceSession.create({
                     data: {
+                        id: deviceSessionId,
                         userId,
                         companyId,
                         deviceName: deviceInfo.deviceName,
@@ -410,7 +423,19 @@ export class AuthService {
                         lastIpAddress: ipAddress,
                         userAgent,
                         refreshTokenId: issued.refreshTokenId,
+                        createdAt: deviceSessionCreatedAt,
                     },
+                });
+                await queueNewDeviceLoginSecurityEvent(tx, {
+                    companyId,
+                    recipientId: userId,
+                    deviceSessionId,
+                    browser: deviceInfo.browser,
+                    os: deviceInfo.os,
+                    deviceType: deviceInfo.deviceType,
+                    ipAddress,
+                    occurredAt: deviceSessionCreatedAt,
+                    now: deviceSessionCreatedAt,
                 });
             }
 
@@ -679,19 +704,167 @@ export class AuthService {
         });
     }
 
+    async requestDeviceSessionRemoval(
+        companyId: string,
+        userId: string,
+        sessionId: string,
+    ): Promise<boolean> {
+        const tenantDb = getTenantPrisma(companyId);
+        return tenantDb.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" = ${userId}
+                FOR UPDATE
+            `);
+            const owner = await tx.user.findFirst({
+                where: { id: userId, companyId, _includeDeleted: true },
+                select: {
+                    id: true,
+                    isActive: true,
+                    deletedAt: true,
+                    emailDeliveryComplaintAt: true,
+                },
+            });
+            if (!owner || !owner.isActive || owner.deletedAt) return false;
+            if (owner.emailDeliveryComplaintAt) throw new SecurityEmailSuppressedError();
+
+            const session = await tx.deviceSession.findFirst({
+                where: { id: sessionId, userId, companyId, isActive: true },
+                select: {
+                    id: true,
+                    deleteConfirmToken: true,
+                    deleteConfirmExpires: true,
+                },
+            });
+            if (!session) return false;
+            const now = new Date();
+            const activeDeletionRows = await tx.notificationOutbox.findMany({
+                where: {
+                    companyId,
+                    recipientId: userId,
+                    eventType: SECURITY_DEVICE_DELETION_CONFIRMATION,
+                    status: { in: [
+                        'PENDING',
+                        'PROCESSING',
+                        'QUARANTINED',
+                        'SENT',
+                    ] },
+                },
+                select: {
+                    id: true,
+                    invitationId: true,
+                    invitationExpiresAt: true,
+                    payload: true,
+                },
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            });
+            const sameSessionRows = activeDeletionRows.filter((row: {
+                payload?: unknown;
+            }) => (
+                row.payload
+                && typeof row.payload === 'object'
+                && !Array.isArray(row.payload)
+                && (row.payload as { sessionId?: unknown }).sessionId === session.id
+            ));
+            if (
+                session.deleteConfirmToken
+                && session.deleteConfirmExpires
+                && session.deleteConfirmExpires > now
+            ) {
+                const existing = sameSessionRows.find((row: {
+                    invitationId?: string | null;
+                    invitationExpiresAt?: Date | null;
+                }) => row.invitationExpiresAt?.getTime() === session.deleteConfirmExpires?.getTime());
+                if (existing?.invitationId) {
+                    const token = prepareSecurityAction({
+                        purpose: 'device-deletion',
+                        companyId,
+                        userId,
+                        subjectId: session.id,
+                        intentId: existing.invitationId,
+                        expiresAt: session.deleteConfirmExpires,
+                        now,
+                    });
+                    if (token.tokenDigest === session.deleteConfirmToken) return true;
+                }
+            }
+
+            const action = prepareSecurityAction({
+                purpose: 'device-deletion',
+                companyId,
+                userId,
+                subjectId: session.id,
+                now,
+            });
+            const updated = await tx.deviceSession.updateMany({
+                where: {
+                    id: session.id,
+                    userId,
+                    companyId,
+                    isActive: true,
+                    deleteConfirmToken: session.deleteConfirmToken,
+                },
+                data: {
+                    deleteConfirmToken: action.tokenDigest,
+                    deleteConfirmExpires: action.expiresAt,
+                },
+            });
+            if (updated.count !== 1) throw new Error('Device session changed during removal request');
+            const supersededIds = sameSessionRows.map((row: { id: string }) => row.id);
+            if (supersededIds.length > 0) {
+                await tx.notificationOutbox.updateMany({
+                    where: {
+                        companyId,
+                        recipientId: userId,
+                        id: { in: supersededIds },
+                        eventType: SECURITY_DEVICE_DELETION_CONFIRMATION,
+                        status: { in: ['PENDING', 'QUARANTINED'] },
+                    },
+                    data: {
+                        status: 'DEAD_LETTER',
+                        deliveryStatus: 'EXPIRED',
+                        deliveryStatusAt: now,
+                        processedAt: now,
+                        lastError: 'SECURITY_ACTION_SUPERSEDED',
+                    },
+                });
+            }
+            await queueDeviceDeletionConfirmationSecurityEvent(tx, {
+                companyId,
+                recipientId: userId,
+                deviceSessionId: session.id,
+                intentId: action.intentId,
+                expiresAt: action.expiresAt,
+                now,
+            });
+            return true;
+        });
+    }
+
     async confirmDeviceSessionRemoval(token: string): Promise<{
         sessionId: string;
         userId: string;
         companyId: string;
     } | null> {
-        const discovered = await prisma.deviceSession.findFirst({
-            where: {
-                deleteConfirmToken: token,
-                deleteConfirmExpires: { gt: new Date() },
-                isActive: true,
-            },
-            select: { id: true, userId: true, companyId: true },
-        });
+        const claims = verifySecurityActionToken(token, 'device-deletion');
+        // Compatibility for links issued before security actions stored token
+        // digests. New producers never persist the bearer token itself.
+        const discovered = claims
+            ? {
+                id: claims.subjectId,
+                userId: claims.userId,
+                companyId: claims.companyId,
+            }
+            : await prisma.deviceSession.findFirst({
+                where: {
+                    deleteConfirmToken: token,
+                    deleteConfirmExpires: { gt: new Date() },
+                    isActive: true,
+                },
+                select: { id: true, userId: true, companyId: true },
+            });
         if (!discovered) return null;
 
         const removed = await this.removeConfirmedDeviceSession(
@@ -699,6 +872,7 @@ export class AuthService {
             discovered.userId,
             discovered.id,
             token,
+            claims,
         );
         return removed ? {
             sessionId: discovered.id,
@@ -712,6 +886,7 @@ export class AuthService {
         userId: string,
         sessionId: string,
         token: string,
+        claims: ReturnType<typeof verifySecurityActionToken>,
     ): Promise<boolean> {
         const tenantDb = getTenantPrisma(companyId);
         return tenantDb.$transaction(async (tx: any) => {
@@ -727,13 +902,28 @@ export class AuthService {
                     id: sessionId,
                     userId,
                     companyId,
-                    deleteConfirmToken: token,
                     deleteConfirmExpires: { gt: new Date() },
                     isActive: true,
                 },
-                select: { id: true, refreshTokenId: true },
+                select: {
+                    id: true,
+                    refreshTokenId: true,
+                    deleteConfirmToken: true,
+                    deleteConfirmExpires: true,
+                },
             });
             if (!session) return false;
+            const expectedDigest = claims ? digestSecurityActionToken(token) : token;
+            if (
+                session.deleteConfirmToken !== expectedDigest
+                || (claims && (
+                    claims.companyId !== companyId
+                    || claims.userId !== userId
+                    || claims.subjectId !== sessionId
+                    || !session.deleteConfirmExpires
+                    || claims.expiresAt !== session.deleteConfirmExpires.getTime()
+                ))
+            ) return false;
             const owner = await tx.user.findFirst({
                 where: { id: userId, _includeDeleted: true },
                 select: { updatedAt: true },
@@ -755,7 +945,7 @@ export class AuthService {
                     id: session.id,
                     userId,
                     companyId,
-                    deleteConfirmToken: token,
+                    deleteConfirmToken: expectedDigest,
                     isActive: true,
                 },
                 data: {
@@ -771,6 +961,14 @@ export class AuthService {
             });
             if (authorizationInvalidated.count !== 1) {
                 throw new Error('User authorization changed during device removal');
+            }
+            if (claims) {
+                await confirmSecurityEventInTransaction(tx, {
+                    companyId,
+                    recipientId: userId,
+                    eventType: SECURITY_DEVICE_DELETION_CONFIRMATION,
+                    intentId: claims.intentId,
+                });
             }
             return true;
         });

@@ -64,6 +64,7 @@ describe('PersonalAssistant principal-scoped greeting', () => {
         renderAssistant();
 
         expect(await screen.findByText(/welcome\.greeting:Ada/)).toBeInTheDocument();
+        expect(screen.getByRole('dialog', { name: /welcome\.greeting:Ada/ })).toHaveAttribute('aria-modal', 'true');
         expect(storage.write).toHaveBeenCalledWith('assistant-greeting:shown', { companyId: 'company-1', userId: 'user-1' }, true, 'session');
 
         fireEvent.click(screen.getByRole('button', { name: 'welcome.actions.reviewTasks' }));

@@ -7,24 +7,20 @@ import {
   type FacilityScopeUser,
 } from '../facilityScopeService';
 import { decimalToString, type DecimalString } from '../../lib/decimalString';
+import {
+  heuristicEstimate,
+  type HeuristicEstimateMetadata,
+  type InsufficientPredictionResult,
+} from './predictionContract';
 
-interface PartsDemandResult {
+interface PartsDemandResult extends HeuristicEstimateMetadata {
   demandPerMonth: DecimalString;
   safetyStock: DecimalString;
   recommendedOrder: DecimalString;
-  confidence: number;
   monthlyHistory: Array<{ month: string; quantity: DecimalString }>;
 }
 
-interface InsufficientDataResult {
-  prediction: null;
-  isSufficient: false;
-  message: string;
-  currentCount: number;
-  requiredCount: number;
-}
-
-const REQUIRED_MONTHS = 6;
+export const REQUIRED_PARTS_MONTHS = 6;
 
 /**
  * Predict parts demand and recommend safety stock and order quantities.
@@ -36,7 +32,7 @@ export async function predictPartsDemand(
   actor: FacilityScopeUser,
   facilityId: string,
   inventoryItemId: string
-): Promise<PartsDemandResult | InsufficientDataResult> {
+): Promise<PartsDemandResult | InsufficientPredictionResult> {
   const companyId = actor.companyId;
   try {
     const db = getTenantPrisma(companyId);
@@ -87,13 +83,13 @@ export async function predictPartsDemand(
       ORDER BY month
     `;
 
-    if (monthlyMovements.length < REQUIRED_MONTHS) {
+    if (monthlyMovements.length < REQUIRED_PARTS_MONTHS) {
       return {
         prediction: null,
         isSufficient: false,
-        message: `Need at least ${REQUIRED_MONTHS} months of stock movement data. Currently have ${monthlyMovements.length}.`,
+        message: `Need at least ${REQUIRED_PARTS_MONTHS} months of stock movement data. Currently have ${monthlyMovements.length}.`,
         currentCount: monthlyMovements.length,
-        requiredCount: REQUIRED_MONTHS,
+        requiredCount: REQUIRED_PARTS_MONTHS,
       };
     }
 
@@ -125,13 +121,11 @@ export async function predictPartsDemand(
       quantity: decimalToString(new Prisma.Decimal(r.quantity).toDecimalPlaces(3)),
     }));
 
-    const confidence = Math.min(0.85, n / 12);
-
     return {
+      ...heuristicEstimate('HISTORICAL_MEAN_AND_VARIABILITY', n),
       demandPerMonth: decimalToString(mean.toDecimalPlaces(3)),
       safetyStock: decimalToString(safetyStock.toDecimalPlaces(3)),
       recommendedOrder: decimalToString(recommendedOrder.toDecimalPlaces(3)),
-      confidence: Math.round(confidence * 1000) / 1000,
       monthlyHistory,
     };
   } catch (error) {

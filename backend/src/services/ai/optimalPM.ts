@@ -1,24 +1,19 @@
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import {
+  heuristicEstimate,
+  type HeuristicEstimateMetadata,
+  type InsufficientPredictionResult,
+} from './predictionContract';
 
-interface OptimalPMResult {
+interface OptimalPMResult extends HeuristicEstimateMetadata {
   optimalInterval: number;  // days
   currentInterval: number;  // days
   costSavings: number;      // estimated $ savings
   failureRiskReduction: number; // percent
-  confidence: number;
-  sampleSize: number;
 }
 
-interface InsufficientDataResult {
-  prediction: null;
-  isSufficient: false;
-  message: string;
-  currentCount: number;
-  requiredCount: number;
-}
-
-const REQUIRED_RECORDS = 30;
+export const REQUIRED_PM_RECORDS = 30;
 
 /**
  * Optimize preventive maintenance intervals by minimizing total cost.
@@ -30,7 +25,7 @@ export async function optimizePMInterval(
   companyId: string,
   facilityId: string,
   partId: string
-): Promise<OptimalPMResult | InsufficientDataResult> {
+): Promise<OptimalPMResult | InsufficientPredictionResult> {
   try {
     const db = getTenantPrisma(companyId);
 
@@ -51,13 +46,13 @@ export async function optimizePMInterval(
       orderBy: { completedDate: 'asc' },
     });
 
-    if (workOrders.length < REQUIRED_RECORDS) {
+    if (workOrders.length < REQUIRED_PM_RECORDS) {
       return {
         prediction: null,
         isSufficient: false,
-        message: `Need at least ${REQUIRED_RECORDS} completed work orders. Currently have ${workOrders.length}.`,
+        message: `Need at least ${REQUIRED_PM_RECORDS} completed work orders. Currently have ${workOrders.length}.`,
         currentCount: workOrders.length,
-        requiredCount: REQUIRED_RECORDS,
+        requiredCount: REQUIRED_PM_RECORDS,
       };
     }
 
@@ -148,15 +143,12 @@ export async function optimizePMInterval(
         ? Math.max(0, ((currentFailureRate - optimalFailureRate) / currentFailureRate) * 100)
         : 0;
 
-    const confidence = Math.min(0.8, workOrders.length / 60);
-
     return {
+      ...heuristicEstimate('COST_RATE_GRID_SEARCH', workOrders.length),
       optimalInterval: bestInterval,
       currentInterval,
       costSavings: Math.round(costSavings * 100) / 100,
       failureRiskReduction: Math.round(failureRiskReduction * 100) / 100,
-      confidence: Math.round(confidence * 1000) / 1000,
-      sampleSize: workOrders.length,
     };
   } catch (error) {
     logger.error('Optimal PM interval error', { error, companyId, facilityId, partId });

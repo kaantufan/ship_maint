@@ -2,9 +2,25 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
+import fs from 'fs';
 import { isProtectedMediaRequest } from './src/utils/protectedMediaCache';
 
+function releaseEnvDir(): string | undefined {
+    const candidate = process.env.NERYTH_RELEASE_VITE_ENV_DIR;
+    if (!candidate) return undefined;
+    const resolved = path.resolve(candidate);
+    const stat = fs.lstatSync(resolved);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
+        throw new Error('Release Vite envDir must be a private real directory.');
+    }
+    if (fs.readdirSync(resolved).length !== 0) {
+        throw new Error('Release Vite envDir must be empty.');
+    }
+    return resolved;
+}
+
 export default defineConfig(({ mode }) => ({
+    envDir: releaseEnvDir(),
     // SECURITY: drop console.* and debugger statements from production bundles.
     // Default esbuild minifier does NOT drop console.log → leaks user/tenant IDs,
     // API responses, JWT prefixes to anyone with DevTools open.

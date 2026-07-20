@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
     db,
     authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
     facilityResolver: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+    getTenantPrisma: vi.fn(() => db),
     getAccessiblePartFacilityId: vi.fn(),
     assertWorkOrderAccess: vi.fn(),
     predictFailure: vi.fn(),
@@ -38,17 +39,23 @@ vi.mock('../middleware/facilityAccess', () => ({
   assertWorkOrderAccess: mocks.assertWorkOrderAccess,
 }));
 
-vi.mock('../services/ai/failurePrediction', () => ({ predictFailure: mocks.predictFailure }));
+vi.mock('../services/ai/failurePrediction', () => ({
+  predictFailure: mocks.predictFailure,
+  REQUIRED_FAILURE_WORK_ORDERS: 20,
+}));
 vi.mock('../services/ai/costForecast', () => ({ forecastCosts: mocks.forecastCosts }));
 vi.mock('../services/ai/partsDemand', () => ({ predictPartsDemand: mocks.predictPartsDemand }));
-vi.mock('../services/ai/optimalPM', () => ({ optimizePMInterval: mocks.optimizePMInterval }));
+vi.mock('../services/ai/optimalPM', () => ({
+  optimizePMInterval: mocks.optimizePMInterval,
+  REQUIRED_PM_RECORDS: 30,
+}));
 vi.mock('../services/ai/technicianMatching', () => ({ matchTechnicians: mocks.matchTechnicians }));
 
 vi.mock('../config/cache', () => ({
   cache: { get: mocks.cacheGet, set: mocks.cacheSet },
 }));
 
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mocks.db) }));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mocks.getTenantPrisma }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 
 import router, {
@@ -229,17 +236,19 @@ describe('prediction route facility isolation', () => {
     await handler(request(), response());
     await handler(request({ facility: { id: 'facility-b' } }), response());
 
-    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(1, 'company-a', 'facility-a', 3);
-    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(2, 'company-a', 'facility-b', 3);
+    expect(mocks.getTenantPrisma).toHaveBeenNthCalledWith(1, 'company-a');
+    expect(mocks.getTenantPrisma).toHaveBeenNthCalledWith(2, 'company-a');
+    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(1, mocks.db, 'company-a', 'facility-a', 3);
+    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(2, mocks.db, 'company-a', 'facility-b', 3);
     expect(mocks.cacheSet).toHaveBeenNthCalledWith(
       1,
-      'prediction:cost:company-a:facility-a:3',
+      'prediction:cost:v2:company-a:facility-a:3',
       expect.anything(),
       86400
     );
     expect(mocks.cacheSet).toHaveBeenNthCalledWith(
       2,
-      'prediction:cost:company-a:facility-b:3',
+      'prediction:cost:v2:company-a:facility-b:3',
       expect.anything(),
       86400
     );
@@ -389,25 +398,36 @@ describe('prediction route facility isolation', () => {
       .mockResolvedValueOnce([{ assignedToId: 'tech-a', _count: 2 }]);
     mocks.db.part.findMany.mockResolvedValue([{ id: 'part-a', name: 'Pump' }]);
     mocks.db.user.findMany.mockResolvedValue([{ id: 'tech-a', name: 'Tech A' }]);
-    mocks.predictFailure.mockResolvedValue({ failureRisk: 72, confidence: 0.8, dataPoints: 25 });
+    mocks.predictFailure.mockResolvedValue({
+      failureRisk: 72,
+      isSufficient: true,
+      estimateKind: 'HEURISTIC',
+      method: 'WEIBULL_APPROXIMATION',
+      dataPointCount: 25,
+    });
     mocks.forecastCosts.mockResolvedValue({
       forecastedCost: 1200,
       trend: 'up',
-      confidence: 0.75,
-      sampleSize: 14,
+      isSufficient: true,
+      estimateKind: 'HEURISTIC',
+      method: 'ORDINARY_LEAST_SQUARES_TREND',
+      dataPointCount: 14,
     });
     mocks.optimizePMInterval.mockResolvedValue({
       optimalInterval: 60,
       currentInterval: 90,
       costSavings: 400,
-      confidence: 0.7,
-      sampleSize: 35,
+      isSufficient: true,
+      estimateKind: 'HEURISTIC',
+      method: 'COST_RATE_GRID_SEARCH',
+      dataPointCount: 35,
     });
 
     const handler = getHandler('get', '/dashboard-summary');
     const res = response();
     await handler(request(), res);
 
+    expect(mocks.logger.error).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(200);
     expect(mocks.db.workOrder.groupBy).toHaveBeenNthCalledWith(
       1,
@@ -421,25 +441,74 @@ describe('prediction route facility isolation', () => {
       expect.objectContaining({ where: expect.objectContaining({ system: { facilityId: 'facility-a' } }) })
     );
     expect(mocks.predictFailure).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
-    expect(mocks.forecastCosts).toHaveBeenCalledWith('company-a', 'facility-a', 3);
+    expect(mocks.forecastCosts).toHaveBeenCalledWith(mocks.db, 'company-a', 'facility-a', 3);
     expect(mocks.optimizePMInterval).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
     expect(res.body.data.highRiskParts[0]).toMatchObject({
-      confidence: 80,
-      provenance: { method: 'WEIBULL', sampleSize: 25 },
+      estimateKind: 'HEURISTIC',
+      method: 'WEIBULL_APPROXIMATION',
+      dataPointCount: 25,
     });
     expect(res.body.data.costForecast).toMatchObject({
-      confidence: 75,
-      provenance: { method: 'LINEAR_REGRESSION', sampleSize: 14 },
+      estimateKind: 'HEURISTIC',
+      method: 'ORDINARY_LEAST_SQUARES_TREND',
+      dataPointCount: 14,
     });
     expect(res.body.data.pmRecommendations[0]).toMatchObject({
-      confidence: 70,
-      provenance: { method: 'COST_OPTIMIZATION', sampleSize: 35 },
+      estimateKind: 'HEURISTIC',
+      method: 'COST_RATE_GRID_SEARCH',
+      dataPointCount: 35,
     });
+    expect(JSON.stringify(res.body.data)).not.toMatch(/confidence|reliable/i);
     expect(mocks.cacheSet).toHaveBeenCalledWith(
-      'prediction:dashboard:v4:company-a:facility-a',
+      'prediction:dashboard:v5:company-a:facility-a',
       expect.anything(),
       3600
     );
+  });
+
+  it('preserves exact structured insufficiency counts in the dashboard summary', async () => {
+    mocks.db.workOrder.groupBy
+      .mockResolvedValueOnce([{ partId: 'part-a', _count: { partId: 19 } }])
+      .mockResolvedValueOnce([]);
+    mocks.db.part.findMany.mockResolvedValue([{ id: 'part-a', name: 'Pump' }]);
+    mocks.predictFailure.mockResolvedValue({
+      prediction: null,
+      isSufficient: false,
+      currentCount: 19,
+      requiredCount: 20,
+      message: 'Need more history',
+    });
+    mocks.forecastCosts.mockResolvedValue({
+      prediction: null,
+      isSufficient: false,
+      currentCount: 11,
+      requiredCount: 12,
+      message: 'Need more history',
+    });
+    mocks.optimizePMInterval.mockResolvedValue({
+      prediction: null,
+      isSufficient: false,
+      currentCount: 29,
+      requiredCount: 30,
+      message: 'Need more history',
+    });
+
+    const handler = getHandler('get', '/dashboard-summary');
+    const res = response();
+    await handler(request(), res);
+
+    expect(mocks.logger.error).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({
+      highRiskParts: [],
+      costForecast: null,
+      pmRecommendations: [],
+      dataSufficiency: {
+        failure: { isSufficient: false, currentCount: 19, requiredCount: 20 },
+        cost: { isSufficient: false, currentCount: 11, requiredCount: 12 },
+        pm: { isSufficient: false, currentCount: 29, requiredCount: 30 },
+      },
+    });
   });
 
   it('keeps dashboard degradation isolated when one prediction service fails', async () => {
@@ -452,7 +521,7 @@ describe('prediction route facility isolation', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.costForecast).toBeNull();
     expect(mocks.cacheSet).toHaveBeenCalledWith(
-      'prediction:dashboard:v4:company-a:facility-a',
+      'prediction:dashboard:v5:company-a:facility-a',
       expect.objectContaining({ costForecast: null }),
       3600
     );

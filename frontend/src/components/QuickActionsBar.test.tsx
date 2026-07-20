@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import QuickActionsBar from './QuickActionsBar';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
@@ -62,11 +62,22 @@ describe('QuickActionsBar RBAC visibility', () => {
         expect(document.querySelector('[href="/maintenance?create=true"]')).not.toBeNull();
         expect(document.querySelector('[href="/facilities?create=true"]')).toBeNull();
         expect(document.querySelector('[href="/personnel?create=true"]')).toBeNull();
+        expect(document.querySelector('[href="/access-management?create=true"]')).toBeNull();
     });
 
     it('shows all tenant setup actions to an admin', () => {
         renderFor(makeUser('ADMIN'));
 
         expect(document.querySelectorAll('a')).toHaveLength(4);
+        expect(screen.getByRole('link', { name: 'accessManagement.create' }))
+            .toHaveAttribute('href', '/access-management?create=true');
+        expect(document.querySelector('[href="/personnel?create=true"]')).toBeNull();
+    });
+
+    it('does not expose tenant account creation to a SUPER_ADMIN', () => {
+        renderFor(makeUser('SUPER_ADMIN'));
+
+        expect(document.querySelector('[href="/access-management?create=true"]')).toBeNull();
+        expect(screen.queryByRole('link', { name: 'accessManagement.create' })).not.toBeInTheDocument();
     });
 });

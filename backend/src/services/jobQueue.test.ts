@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => {
         checkMaintenanceNotifications: vi.fn().mockResolvedValue(undefined),
         generatePlannedWorkOrders: vi.fn().mockResolvedValue(undefined),
         registerWebhookWorker: vi.fn().mockResolvedValue(undefined),
+        runSendGridDeliverabilityMonitor: vi.fn().mockResolvedValue(undefined),
+        runSendGridDailyEscalation: vi.fn().mockResolvedValue(undefined),
+        setSendGridMonitorReady: vi.fn().mockResolvedValue(undefined),
         logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     };
 });
@@ -29,6 +32,11 @@ vi.mock('../utils/notifications', () => ({ checkMaintenanceNotifications: mocks.
 vi.mock('../utils/workOrderScheduler', () => ({ generatePlannedWorkOrders: mocks.generatePlannedWorkOrders }));
 vi.mock('./webhookService', () => ({ registerWebhookWorker: mocks.registerWebhookWorker }));
 vi.mock('./notificationOutboxService', () => ({ drainNotificationOutbox: mocks.drainNotificationOutbox }));
+vi.mock('./sendgridDeliverabilityMonitor', () => ({
+    runSendGridDeliverabilityMonitor: mocks.runSendGridDeliverabilityMonitor,
+    runSendGridDailyEscalation: mocks.runSendGridDailyEscalation,
+    setSendGridMonitorReady: mocks.setSendGridMonitorReady,
+}));
 
 import { enqueueJob, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
 
@@ -42,12 +50,19 @@ describe('job queue procurement outbox worker', () => {
         mocks.boss.send.mockResolvedValue('job-1');
         mocks.boss.stop.mockResolvedValue(undefined);
         mocks.drainNotificationOutbox.mockResolvedValue({ processed: 0 });
+        mocks.runSendGridDeliverabilityMonitor.mockResolvedValue(undefined);
+        mocks.setSendGridMonitorReady.mockResolvedValue(undefined);
     });
 
     it('registers, schedules, executes, enqueues, and gracefully stops the outbox worker', async () => {
         await initJobQueue();
 
         expect(mocks.PgBoss).toHaveBeenCalledWith({ connectionString: 'postgres://test', schema: 'pgboss' });
+        expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(1, false);
+        expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(2, true);
+        expect(mocks.runSendGridDeliverabilityMonitor).toHaveBeenCalledOnce();
+        expect(mocks.runSendGridDeliverabilityMonitor.mock.invocationCallOrder[0])
+            .toBeGreaterThan(Math.max(...mocks.boss.schedule.mock.invocationCallOrder));
         expect(mocks.boss.createQueue).toHaveBeenCalledWith(JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(mocks.boss.work).toHaveBeenCalledWith(
             JOBS.PROCUREMENT_OUTBOX_DRAIN,
@@ -55,6 +70,18 @@ describe('job queue procurement outbox worker', () => {
             expect.any(Function),
         );
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.PROCUREMENT_OUTBOX_DRAIN, '* * * * *', {}, { tz: 'UTC' });
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DELIVERABILITY_MONITOR, '*/5 * * * *', {}, { tz: 'UTC' });
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DAILY_ESCALATION, '0 7 * * *', {}, { tz: 'UTC' });
+
+        const monitorCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.SENDGRID_DELIVERABILITY_MONITOR);
+        const dailyCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.SENDGRID_DAILY_ESCALATION);
+        expect(monitorCall?.[1]).toEqual({ localConcurrency: 1 });
+        expect(dailyCall?.[1]).toEqual({ localConcurrency: 1 });
+        await monitorCall![2]();
+        await dailyCall![2]();
+        expect(mocks.runSendGridDeliverabilityMonitor).toHaveBeenCalledTimes(2);
+        expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(true);
+        expect(mocks.runSendGridDailyEscalation).toHaveBeenCalledOnce();
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();
@@ -75,5 +102,34 @@ describe('job queue procurement outbox worker', () => {
 
         await stopJobQueue();
         expect(mocks.boss.stop).toHaveBeenCalledWith({ graceful: true, timeout: 10000 });
+    });
+
+    it('durably fails the invitation sender closed when queue initialization is incomplete', async () => {
+        mocks.boss.schedule.mockRejectedValueOnce(new Error('schedule unavailable'));
+        await initJobQueue();
+
+        expect(mocks.runSendGridDeliverabilityMonitor).not.toHaveBeenCalled();
+        expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(1, false);
+        expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(2, false);
+        expect(mocks.setSendGridMonitorReady).not.toHaveBeenCalledWith(true);
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'Failed to initialize pg-boss',
+            expect.objectContaining({ error: expect.any(Error) }),
+        );
+    });
+
+    it('durably fails the invitation sender closed when a scheduled monitor run fails', async () => {
+        await initJobQueue();
+        const monitorCall = mocks.boss.work.mock.calls.find(
+            (call: any[]) => call[0] === JOBS.SENDGRID_DELIVERABILITY_MONITOR,
+        );
+        mocks.runSendGridDeliverabilityMonitor.mockRejectedValueOnce(new Error('monitor unavailable'));
+
+        await expect(monitorCall![2]()).rejects.toThrow('monitor unavailable');
+        expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(false);
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'Job failed: SendGrid deliverability monitor',
+            expect.objectContaining({ error: expect.any(Error) }),
+        );
     });
 });

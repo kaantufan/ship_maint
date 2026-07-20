@@ -223,9 +223,14 @@ export async function writeProcurementOutbox(
   if (ids.length === 0) return;
   const users = await tx.user.findMany({
     where: { companyId, id: { in: ids }, isActive: true, deletedAt: null },
-    select: { id: true, name: true, email: true },
+    select: { id: true, name: true, email: true, emailDeliveryComplaintAt: true },
   });
-  const byId = new Map((users as Array<{ id: string; name: string; email: string }>).map((user) => [user.id, user]));
+  const byId = new Map((users as Array<{
+    id: string;
+    name: string;
+    email: string;
+    emailDeliveryComplaintAt: Date | null;
+  }>).map((user) => [user.id, user]));
   const preferences = typeof tx.notificationPreference?.findMany === 'function'
     ? await tx.notificationPreference.findMany({
       where: { companyId, userId: { in: ids } },
@@ -239,6 +244,7 @@ export async function writeProcurementOutbox(
   for (const recipient of unique.values()) {
     const user = byId.get(recipient.userId);
     if (!user) continue;
+    if (recipient.channel === NotificationOutboxChannel.EMAIL && user.emailDeliveryComplaintAt) continue;
     const preferenceKey = `${recipient.userId}:${recipient.channel}:${recipient.eventType}`;
     const enabled = preferenceByKey.has(preferenceKey)
       ? preferenceByKey.get(preferenceKey) === true

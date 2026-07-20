@@ -12,6 +12,11 @@ import type { Embeddings } from '@langchain/core/embeddings';
 import type { Document as DocumentInterface } from '@langchain/core/documents';
 import { createEmbeddingModel, withRateLimit, AIProviderError } from './aiProviderService';
 import { getAIConfig } from '../../config/aiConfig';
+import {
+    prepareProviderData,
+    resolveProviderDataBoundaryPolicy,
+    type ProviderDataBoundaryPolicy,
+} from './providerDataBoundary';
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
 
@@ -73,6 +78,27 @@ const MAX_BATCH_SIZE = 100;
 /** Delay between batches to avoid rate limits (ms) */
 const BATCH_DELAY_MS = 100;
 
+function getEmbeddingBoundaryPolicy(): ProviderDataBoundaryPolicy {
+    const config = getAIConfig();
+    return resolveProviderDataBoundaryPolicy(config.provider, 'embedding', {
+        anthropicEmbeddingBackend: config.openai.apiKey ? 'openai' : 'ollama',
+        ollamaBaseUrl: config.ollama.baseUrl,
+    });
+}
+
+function selectEmbeddingBoundaryPolicy(
+    embeddingModel?: Embeddings,
+    explicitPolicy?: ProviderDataBoundaryPolicy,
+): ProviderDataBoundaryPolicy {
+    if (explicitPolicy) return explicitPolicy;
+    if (embeddingModel) {
+        // A caller-supplied model has unknown transport. Treat it as external
+        // unless the caller also supplies an opaque, module-issued policy.
+        return resolveProviderDataBoundaryPolicy('openai', 'embedding');
+    }
+    return getEmbeddingBoundaryPolicy();
+}
+
 /**
  * Create a text splitter with configured options.
  *
@@ -133,14 +159,12 @@ export async function chunkDocument(
         });
 
         return chunks;
-    } catch (error) {
+    } catch {
         logger.error('Document chunking failed', {
             sourceDocument,
-            error: error instanceof Error ? error.message : String(error),
+            event: 'AI_DOCUMENT_CHUNKING_FAILED',
         });
-        throw new EmbeddingError(
-            `Failed to chunk document: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new EmbeddingError('Failed to chunk document');
     }
 }
 
@@ -182,10 +206,10 @@ export async function chunkDocuments(
                 total: documents.length,
                 percentage: Math.round(((i + 1) / documents.length) * 100),
             });
-        } catch (error) {
+        } catch {
             logger.error('Failed to chunk document, skipping', {
                 sourceDocument: doc.sourceDocument,
-                error: error instanceof Error ? error.message : String(error),
+                event: 'AI_DOCUMENT_CHUNKING_SKIPPED',
             });
             // Continue with other documents
         }
@@ -199,16 +223,19 @@ export async function chunkDocuments(
  *
  * @param texts - Array of text strings to embed
  * @param embeddingModel - Optional custom embedding model
+ * @param boundaryPolicy - Optional opaque policy for a known custom transport
  * @returns Array of embedding vectors
  */
 export async function generateEmbeddingsBatch(
     texts: string[],
-    embeddingModel?: Embeddings
+    embeddingModel?: Embeddings,
+    boundaryPolicy?: ProviderDataBoundaryPolicy,
 ): Promise<number[][]> {
     if (texts.length === 0) {
         return [];
     }
 
+    const selectedPolicy = selectEmbeddingBoundaryPolicy(embeddingModel, boundaryPolicy);
     const model = embeddingModel || createEmbeddingModel();
 
     try {
@@ -217,9 +244,10 @@ export async function generateEmbeddingsBatch(
         if (validTexts.length === 0) {
             return texts.map(() => []);
         }
+        const providerTexts = validTexts.map(text => prepareProviderData(text, selectedPolicy));
 
         const embeddings = await withRateLimit(
-            () => model.embedDocuments(validTexts),
+            () => model.embedDocuments(providerTexts),
             validTexts.length * 500 // Rough token estimate
         ) as number[][];
 
@@ -232,17 +260,16 @@ export async function generateEmbeddingsBatch(
             return embeddings[validIndex++];
         });
     } catch (error) {
-        if (error instanceof AIProviderError) {
-            throw error;
+        if (error instanceof AIProviderError && error.code === ErrorCode.RATE_LIMITED) {
+            throw new AIProviderError('AI request rate limited', error.provider, error.code);
         }
 
         logger.error('Batch embedding generation failed', {
             batchSize: texts.length,
-            error: error instanceof Error ? error.message : String(error),
+            provider: embeddingModel ? 'custom' : selectedPolicy.destinationProvider,
+            event: 'AI_EMBEDDING_PROVIDER_REQUEST_FAILED',
         });
-        throw new EmbeddingError(
-            `Failed to generate embeddings: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new EmbeddingError('Failed to generate embeddings');
     }
 }
 
@@ -251,35 +278,38 @@ export async function generateEmbeddingsBatch(
  *
  * @param text - Text to embed
  * @param embeddingModel - Optional custom embedding model
+ * @param boundaryPolicy - Optional opaque policy for a known custom transport
  * @returns Embedding vector
  */
 export async function generateEmbedding(
     text: string,
-    embeddingModel?: Embeddings
+    embeddingModel?: Embeddings,
+    boundaryPolicy?: ProviderDataBoundaryPolicy,
 ): Promise<number[]> {
     if (!text || text.trim().length === 0) {
         return new Array(getAIConfig().embeddings.dimensions).fill(0);
     }
 
+    const selectedPolicy = selectEmbeddingBoundaryPolicy(embeddingModel, boundaryPolicy);
     const model = embeddingModel || createEmbeddingModel();
 
     try {
+        const providerText = prepareProviderData(text, selectedPolicy);
         return await withRateLimit(
-            () => model.embedQuery(text),
+            () => model.embedQuery(providerText),
             text.length / 4 // Rough token estimate
         );
     } catch (error) {
-        if (error instanceof AIProviderError) {
-            throw error;
+        if (error instanceof AIProviderError && error.code === ErrorCode.RATE_LIMITED) {
+            throw new AIProviderError('AI request rate limited', error.provider, error.code);
         }
 
         logger.error('Single embedding generation failed', {
             textLength: text.length,
-            error: error instanceof Error ? error.message : String(error),
+            provider: embeddingModel ? 'custom' : selectedPolicy.destinationProvider,
+            event: 'AI_EMBEDDING_PROVIDER_REQUEST_FAILED',
         });
-        throw new EmbeddingError(
-            `Failed to generate embedding: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new EmbeddingError('Failed to generate embedding');
     }
 }
 
@@ -289,12 +319,14 @@ export async function generateEmbedding(
  * @param chunks - Array of document chunks
  * @param onProgress - Optional progress callback
  * @param embeddingModel - Optional custom embedding model
+ * @param boundaryPolicy - Optional opaque policy for a known custom transport
  * @returns Array of embedded chunks
  */
 export async function embedChunks(
     chunks: DocumentChunk[],
     onProgress?: ProgressCallback,
-    embeddingModel?: Embeddings
+    embeddingModel?: Embeddings,
+    boundaryPolicy?: ProviderDataBoundaryPolicy,
 ): Promise<EmbeddedChunk[]> {
     if (chunks.length === 0) {
         return [];
@@ -302,6 +334,7 @@ export async function embedChunks(
 
     const config = getAIConfig();
     const batchSize = Math.min(config.embeddings.batchSize, MAX_BATCH_SIZE);
+    const selectedPolicy = selectEmbeddingBoundaryPolicy(embeddingModel, boundaryPolicy);
     const model = embeddingModel || createEmbeddingModel();
 
     const embeddedChunks: EmbeddedChunk[] = [];
@@ -320,7 +353,7 @@ export async function embedChunks(
 
         try {
             const texts = batch.map(c => c.content);
-            const embeddings = await generateEmbeddingsBatch(texts, model);
+            const embeddings = await generateEmbeddingsBatch(texts, model, selectedPolicy);
 
             // Combine chunks with their embeddings
             for (let i = 0; i < batch.length; i++) {
@@ -345,7 +378,7 @@ export async function embedChunks(
             logger.error('Batch embedding failed', {
                 batchIndex,
                 batchSize: batch.length,
-                error: error instanceof Error ? error.message : String(error),
+                event: 'AI_EMBEDDING_BATCH_FAILED',
             });
             throw error;
         }

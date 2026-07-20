@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { URL } from 'node:url';
-import { assertPublicArtifactPath, isPublicTextArtifact } from './artifact-policy.mjs';
+import { assertPublicArtifactPath, isApprovedPublicDotDirectory, isPublicTextArtifact } from './artifact-policy.mjs';
 import { APPROVED_V61_IMAGES } from './config.mjs';
 import { hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
 
@@ -177,7 +177,9 @@ async function walk(dir, prefix = '') {
     const metadata = await lstat(absolute);
     if (metadata.isSymbolicLink()) throw new Error(`forbidden symlink: ${relative}`);
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.')) throw new Error(`Forbidden landing dotfile directory: ${relative}`);
+      if (entry.name.startsWith('.') && !isApprovedPublicDotDirectory(relative)) {
+        throw new Error(`Forbidden landing dotfile directory: ${relative}`);
+      }
       files.push(...await walk(absolute, relative));
     }
     else if (entry.isFile()) files.push(relative);

@@ -1,26 +1,26 @@
-import { prisma } from '../../config/database';
+import type { TenantPrismaClient } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import {
+  heuristicEstimate,
+  type HeuristicEstimateMetadata,
+  type InsufficientPredictionResult,
+} from './predictionContract';
 
-interface CostForecastResult {
+export type CostForecastDatabase = Pick<TenantPrismaClient, '$queryRaw'>;
+
+interface CostForecastResult extends HeuristicEstimateMetadata {
   forecastedCost: number;
-  lowerBound: number;
-  upperBound: number;
+  residualRange: {
+    lowerEstimate: number;
+    upperEstimate: number;
+    method: 'IN_SAMPLE_RESIDUAL_SPREAD_1_96X';
+  };
   trend: 'up' | 'down' | 'stable';
   trendPercent: number;
-  confidence: number;
-  sampleSize: number;
   monthlyForecasts: Array<{ month: string; cost: number }>;
 }
 
-interface InsufficientDataResult {
-  prediction: null;
-  isSufficient: false;
-  message: string;
-  currentCount: number;
-  requiredCount: number;
-}
-
-const REQUIRED_MONTHS = 12;
+export const REQUIRED_COST_MONTHS = 12;
 
 /**
  * Forecast maintenance costs using linear regression on monthly aggregates.
@@ -29,13 +29,14 @@ const REQUIRED_MONTHS = 12;
  * model, and projects forward for the requested horizon.
  */
 export async function forecastCosts(
+  db: CostForecastDatabase,
   companyId: string,
   facilityId: string,
   horizonMonths: number = 3
-): Promise<CostForecastResult | InsufficientDataResult> {
+): Promise<CostForecastResult | InsufficientPredictionResult> {
   try {
     // Aggregate monthly costs via raw SQL
-    const monthlyCosts = await prisma.$queryRaw<
+    const monthlyCosts = await db.$queryRaw<
       Array<{ month: Date; total: number }>
     >`
       SELECT
@@ -53,13 +54,13 @@ export async function forecastCosts(
       ORDER BY month
     `;
 
-    if (monthlyCosts.length < REQUIRED_MONTHS) {
+    if (monthlyCosts.length < REQUIRED_COST_MONTHS) {
       return {
         prediction: null,
         isSufficient: false,
-        message: `Need at least ${REQUIRED_MONTHS} months of cost data. Currently have ${monthlyCosts.length}.`,
+        message: `Need at least ${REQUIRED_COST_MONTHS} months of cost data. Currently have ${monthlyCosts.length}.`,
         currentCount: monthlyCosts.length,
-        requiredCount: REQUIRED_MONTHS,
+        requiredCount: REQUIRED_COST_MONTHS,
       };
     }
 
@@ -111,22 +112,23 @@ export async function forecastCosts(
       });
     }
 
-    // 95% confidence interval (z = 1.96)
-    const marginOfError = 1.96 * stdError;
+    // Descriptive range derived from in-sample residual spread. This is not a
+    // validated confidence or prediction interval.
+    const residualSpread = 1.96 * stdError;
     const forecastedCost = Math.round((totalForecast / horizonMonths) * 100) / 100;
-    const lowerBound = Math.max(0, Math.round((forecastedCost - marginOfError) * 100) / 100);
-    const upperBound = Math.round((forecastedCost + marginOfError) * 100) / 100;
-
-    const confidence = Math.min(0.9, n / 24);
+    const lowerEstimate = Math.max(0, Math.round((forecastedCost - residualSpread) * 100) / 100);
+    const upperEstimate = Math.round((forecastedCost + residualSpread) * 100) / 100;
 
     return {
+      ...heuristicEstimate('ORDINARY_LEAST_SQUARES_TREND', n),
       forecastedCost,
-      lowerBound,
-      upperBound,
+      residualRange: {
+        lowerEstimate,
+        upperEstimate,
+        method: 'IN_SAMPLE_RESIDUAL_SPREAD_1_96X',
+      },
       trend,
       trendPercent: Math.round(trendPercent * 100) / 100,
-      confidence: Math.round(confidence * 1000) / 1000,
-      sampleSize: n,
       monthlyForecasts,
     };
   } catch (error) {

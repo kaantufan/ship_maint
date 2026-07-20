@@ -4,34 +4,37 @@ import { Pulse as Activity, TrendUp as TrendingUp, TrendDown as TrendingDown, Ge
 import api from '../../services/client';
 import { useFacilityStore } from '../../store/facilityStore';
 
-interface HighRiskPart {
+interface HeuristicEstimateMetadata {
+  isSufficient: true;
+  estimateKind: 'HEURISTIC';
+  method: string;
+  dataPointCount: number;
+}
+
+interface HighRiskPart extends Partial<HeuristicEstimateMetadata> {
   partId: string;
   partName: string;
   riskPercent: number;
-  confidence?: number;
-  provenance?: PredictionProvenance;
 }
 
-interface PredictionProvenance {
-  method: string;
-  sampleSize: number;
-}
-
-interface CostForecast {
+interface CostForecast extends Partial<HeuristicEstimateMetadata> {
   forecastedCost: number;
   trend: 'up' | 'down' | 'stable';
-  confidence: number;
-  provenance?: PredictionProvenance;
 }
 
-interface PMRecommendation {
+interface PMRecommendation extends Partial<HeuristicEstimateMetadata> {
   partId: string;
   partName: string;
   currentIntervalDays: number;
   optimalIntervalDays: number;
   potentialSavings: number;
-  confidence?: number;
-  provenance?: PredictionProvenance;
+}
+
+interface InsufficientData {
+  prediction: null;
+  isSufficient: false;
+  currentCount: number;
+  requiredCount: number;
 }
 
 interface Technician {
@@ -45,6 +48,11 @@ interface DashboardSummary {
   costForecast: CostForecast | null;
   pmRecommendations: PMRecommendation[] | null;
   technicianWorkload?: Technician[] | null;
+  dataSufficiency?: {
+    failure?: InsufficientData | null;
+    cost?: InsufficientData | null;
+    pm?: InsufficientData | null;
+  };
 }
 
 function Skeleton() {
@@ -75,36 +83,29 @@ function CardShell({ icon: Icon, title, children, badge }: {
   );
 }
 
-function Evidence({ confidence, provenance }: {
-  confidence: number;
-  provenance: PredictionProvenance;
+function Evidence({ dataPointCount, placement = 'card' }: {
+  dataPointCount: number;
+  placement?: 'card' | 'row';
 }) {
   const { t } = useTranslation();
   return (
-    <p className="mt-3 border-t border-n-border pt-2 text-xs text-n-muted">
-      {t('dashboard.predictive.confidence', { percent: confidence })}
-      <span aria-hidden="true"> · </span>
-      {t('dashboard.predictive.evidence', { count: provenance.sampleSize })}
+    <p className={placement === 'card'
+      ? 'mt-3 border-t border-n-border pt-2 text-xs text-n-muted'
+      : 'mt-1 text-xs text-n-muted'}>
+      {t('dashboard.predictive.heuristicEvidence', { count: dataPointCount })}
     </p>
   );
 }
 
-function hasTrustMetadata(value: {
-  confidence?: number;
-  provenance?: PredictionProvenance;
-} | null | undefined): value is {
-  confidence: number;
-  provenance: PredictionProvenance;
-} {
+function hasHeuristicMetadata(value: Partial<HeuristicEstimateMetadata> | null | undefined): value is HeuristicEstimateMetadata {
   return !!value
-    && typeof value.confidence === 'number'
-    && Number.isFinite(value.confidence)
-    && value.confidence >= 0
-    && value.confidence <= 100
-    && typeof value.provenance?.method === 'string'
-    && value.provenance.method.length > 0
-    && typeof value.provenance.sampleSize === 'number'
-    && value.provenance.sampleSize > 0;
+    && value.isSufficient === true
+    && value.estimateKind === 'HEURISTIC'
+    && typeof value.method === 'string'
+    && value.method.length > 0
+    && typeof value.dataPointCount === 'number'
+    && Number.isInteger(value.dataPointCount)
+    && value.dataPointCount > 0;
 }
 
 function RiskBadge({ percent }: { percent: number }) {
@@ -121,7 +122,7 @@ function RiskBadge({ percent }: { percent: number }) {
   );
 }
 
-function EquipmentHealthCard({ parts }: { parts: Array<HighRiskPart & { confidence: number; provenance: PredictionProvenance }> }) {
+function EquipmentHealthCard({ parts }: { parts: Array<HighRiskPart & HeuristicEstimateMetadata> }) {
   const { t } = useTranslation();
 
   const top3 = parts.slice(0, 3);
@@ -130,18 +131,20 @@ function EquipmentHealthCard({ parts }: { parts: Array<HighRiskPart & { confiden
     <CardShell icon={Activity} title={t('dashboard.predictive.equipmentHealth')}>
       <ul className="space-y-2">
         {top3.map((part) => (
-          <li key={part.partId} className="flex items-center justify-between">
-            <span className="text-sm text-n-text truncate mr-2">{part.partName}</span>
-            <RiskBadge percent={part.riskPercent} />
+          <li key={part.partId}>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-n-text truncate mr-2">{part.partName}</span>
+              <RiskBadge percent={part.riskPercent} />
+            </div>
+            <Evidence dataPointCount={part.dataPointCount} placement="row" />
           </li>
         ))}
       </ul>
-      <Evidence confidence={top3[0].confidence} provenance={top3[0].provenance} />
     </CardShell>
   );
 }
 
-function CostForecastCard({ forecast }: { forecast: CostForecast & { provenance: PredictionProvenance } }) {
+function CostForecastCard({ forecast }: { forecast: CostForecast & HeuristicEstimateMetadata }) {
   const { t } = useTranslation();
 
   const TrendIcon = forecast.trend === 'up' ? TrendingUp : TrendingDown;
@@ -159,13 +162,13 @@ function CostForecastCard({ forecast }: { forecast: CostForecast & { provenance:
         <TrendIcon className={`w-5 h-5 ${trendColor}`} />
       </div>
       <p className="text-xs text-n-muted mt-1">{t('dashboard.predictive.quarterlyForecast')}</p>
-      <Evidence confidence={forecast.confidence} provenance={forecast.provenance} />
+      <Evidence dataPointCount={forecast.dataPointCount} />
     </CardShell>
   );
 }
 
 function PMOptimizationCard({ recommendations }: {
-  recommendations: Array<PMRecommendation & { confidence: number; provenance: PredictionProvenance }>;
+  recommendations: Array<PMRecommendation & HeuristicEstimateMetadata>;
 }) {
   const { t } = useTranslation();
 
@@ -185,10 +188,10 @@ function PMOptimizationCard({ recommendations }: {
             <div className="text-xs text-n-muted mt-0.5">
               {rec.currentIntervalDays}d → {rec.optimalIntervalDays}d
             </div>
+            <Evidence dataPointCount={rec.dataPointCount} placement="row" />
           </li>
         ))}
       </ul>
-      <Evidence confidence={top3[0].confidence} provenance={top3[0].provenance} />
     </CardShell>
   );
 }
@@ -232,8 +235,29 @@ function WorkloadCard({ technicians }: { technicians: Technician[] | null }) {
   );
 }
 
-function PrerequisiteState() {
+function isInsufficientData(value: unknown): value is InsufficientData {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<InsufficientData>;
+  return candidate.prediction === null
+    && candidate.isSufficient === false
+    && Number.isInteger(candidate.currentCount)
+    && Number.isInteger(candidate.requiredCount)
+    && candidate.currentCount! >= 0
+    && candidate.requiredCount! > 0;
+}
+
+function PrerequisiteState({ dataSufficiency }: {
+  dataSufficiency?: DashboardSummary['dataSufficiency'];
+}) {
   const { t } = useTranslation();
+  const requirements = [
+    { key: 'failure', label: t('dashboard.predictive.equipmentHealth'), value: dataSufficiency?.failure },
+    { key: 'cost', label: t('dashboard.predictive.costForecast'), value: dataSufficiency?.cost },
+    { key: 'pm', label: t('dashboard.predictive.pmOptimization'), value: dataSufficiency?.pm },
+  ].filter((item): item is { key: string; label: string; value: InsufficientData } =>
+    isInsufficientData(item.value)
+  );
+
   return (
     <div role="status" className="rounded-card border border-n-border bg-n-panel p-5">
       <div className="flex items-start gap-3">
@@ -241,11 +265,19 @@ function PrerequisiteState() {
         <div>
           <h3 className="text-sm font-semibold text-n-text">{t('dashboard.predictive.prerequisiteTitle')}</h3>
           <p className="mt-1 text-sm text-n-muted">{t('dashboard.predictive.prerequisiteHint')}</p>
-          <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-n-muted">
-            <li>{t('dashboard.predictive.failurePrerequisite')}</li>
-            <li>{t('dashboard.predictive.costPrerequisite')}</li>
-            <li>{t('dashboard.predictive.pmPrerequisite')}</li>
-          </ul>
+          {requirements.length > 0 && (
+            <ul className="mt-3 space-y-1.5 text-xs text-n-muted">
+              {requirements.map(({ key, label, value }) => (
+                <li key={key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <span>{label}</span>
+                  <span>{t('dashboard.predictive.requiredRecords', {
+                    current: value.currentCount,
+                    required: value.requiredCount,
+                  })}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </div>
@@ -304,8 +336,8 @@ export default function PredictiveWidgets() {
   }
 
   const trustedParts = Array.isArray(data?.highRiskParts)
-    ? data.highRiskParts.filter((part): part is HighRiskPart & { confidence: number; provenance: PredictionProvenance } =>
-        hasTrustMetadata(part)
+    ? data.highRiskParts.filter((part): part is HighRiskPart & HeuristicEstimateMetadata =>
+        hasHeuristicMetadata(part)
         && Number.isFinite(part.riskPercent)
         && part.riskPercent >= 0
         && part.riskPercent <= 100
@@ -315,12 +347,12 @@ export default function PredictiveWidgets() {
     && typeof data.costForecast.forecastedCost === 'number'
     && Number.isFinite(data.costForecast.forecastedCost)
     && data.costForecast.forecastedCost >= 0
-    && hasTrustMetadata(data.costForecast)
-      ? data.costForecast as CostForecast & { provenance: PredictionProvenance }
+    && hasHeuristicMetadata(data.costForecast)
+      ? data.costForecast as CostForecast & HeuristicEstimateMetadata
       : null;
   const trustedRecommendations = Array.isArray(data?.pmRecommendations)
-    ? data.pmRecommendations.filter((recommendation): recommendation is PMRecommendation & { confidence: number; provenance: PredictionProvenance } =>
-        hasTrustMetadata(recommendation)
+    ? data.pmRecommendations.filter((recommendation): recommendation is PMRecommendation & HeuristicEstimateMetadata =>
+        hasHeuristicMetadata(recommendation)
       )
     : [];
   const technicians = Array.isArray(data?.technicianWorkload) ? data.technicianWorkload : [];
@@ -334,7 +366,7 @@ export default function PredictiveWidgets() {
       {trustedForecast && <CostForecastCard forecast={trustedForecast} />}
       {trustedRecommendations.length > 0 && <PMOptimizationCard recommendations={trustedRecommendations} />}
       {technicians.length > 0 && <WorkloadCard technicians={technicians} />}
-      {hasMissingPredictions && <PrerequisiteState />}
+      {hasMissingPredictions && <PrerequisiteState dataSufficiency={data?.dataSufficiency} />}
     </div>
   );
 }

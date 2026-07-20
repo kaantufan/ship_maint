@@ -10,6 +10,7 @@ interface ModalProps {
     title: string;
     children: React.ReactNode;
     size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+    descriptionId?: string;
 }
 
 const focusableSelector = 'input, select, textarea, a[href], button, [tabindex]';
@@ -33,7 +34,7 @@ function getFocusableElements(root: HTMLElement): HTMLElement[] {
     });
 }
 
-export default function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalProps) {
+export default function Modal({ isOpen, onClose, title, children, size = 'md', descriptionId }: ModalProps) {
     const { t } = useTranslation();
     const modalRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
@@ -139,6 +140,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="modal-title"
+                    aria-describedby={descriptionId}
                 >
                     <motion.div
                         key="modal-panel"

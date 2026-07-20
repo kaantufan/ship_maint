@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminRole } from '@prisma/client';
 import { createMockNext, createMockReq, createMockRes } from '../__tests__/helpers';
+
+const auditMocks = vi.hoisted(() => ({
+    write: vi.fn(),
+    loggerError: vi.fn(),
+}));
+
+vi.mock('../services/adminAuditService', () => ({ writeAdminAudit: auditMocks.write }));
+vi.mock('../config/logger', () => ({ default: { error: auditMocks.loggerError } }));
+
 import {
     DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS,
+    requireAuditedAdminPermission,
+    requireAuditedAdminStepUp,
     requireAdminPermission,
     requireAdminStepUp,
     requireNonRecoveryAdminSession,
@@ -73,6 +84,73 @@ describe('requireAdminPermission', () => {
 
         expect(next).toHaveBeenCalledOnce();
         expect(res.statusCode).toBe(200);
+    });
+});
+
+describe('audited mutation authorization gates', () => {
+    beforeEach(() => {
+        auditMocks.write.mockReset();
+        auditMocks.write.mockResolvedValue({ id: 'audit-1' });
+        auditMocks.loggerError.mockReset();
+    });
+
+    it('durably audits an authenticated permission denial before preserving the 403 contract', async () => {
+        const middleware = requireAuditedAdminPermission('security.manage', 'SECURITY_MUTATION');
+        const req = buildAdminRequest({
+            method: 'POST',
+            path: '/security/mutation',
+            originalUrl: '/api/admin/security/mutation',
+            body: { password: 'must-not-be-audited' },
+            adminUser: {
+                id: 'admin-2', email: 'support@neryth.com', name: 'Support', role: AdminRole.PLATFORM_SUPPORT,
+            },
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await middleware(req, res as any, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
+        expect(next).not.toHaveBeenCalled();
+        expect(auditMocks.write).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'SECURITY_MUTATION',
+            result: { outcome: 'denied', code: 'ADMIN_PERMISSION_DENIED' },
+            target: expect.objectContaining({ metadata: { permission: 'security.manage' } }),
+        }));
+        expect(JSON.stringify(auditMocks.write.mock.calls)).not.toContain('must-not-be-audited');
+    });
+
+    it('audits step-up denial before responding and preserves denial semantics if audit persistence is unavailable', async () => {
+        auditMocks.write.mockRejectedValueOnce(new Error('database unavailable'));
+        const middleware = requireAuditedAdminStepUp('TENANT_MUTATION');
+        const req = buildAdminRequest({ adminAuthLevel: 'PASSWORD_TOTP', adminStepUpAt: undefined });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await middleware(req, res as any, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
+        expect(next).not.toHaveBeenCalled();
+        expect(auditMocks.write).toHaveBeenCalledOnce();
+        expect(auditMocks.loggerError).toHaveBeenCalledWith('Admin authorization denial audit failed', expect.objectContaining({
+            action: 'TENANT_MUTATION', code: 'ADMIN_STEP_UP_REQUIRED', adminUserId: 'admin-1',
+        }));
+        expect(JSON.stringify(auditMocks.loggerError.mock.calls)).not.toContain('database unavailable');
+    });
+
+    it('does not invent an AdminAuditLog actor for unauthenticated denials', async () => {
+        const middleware = requireAuditedAdminPermission('tenant.manage', 'TENANT_MUTATION');
+        const req = createMockReq();
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await middleware(req, res as any, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(auditMocks.write).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
     });
 });
 

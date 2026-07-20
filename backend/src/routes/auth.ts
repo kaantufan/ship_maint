@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
@@ -16,7 +15,6 @@ import {
     DeviceLimitReachedError,
     RefreshAlreadyRotatedError,
 } from '../services/authService';
-import { sendNewDeviceAlert, sendPasswordResetEmail } from '../services/emailService';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
@@ -36,6 +34,19 @@ import {
     PASSWORD_POLICY_PATTERN,
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
+import {
+    confirmInvitationInTransaction,
+    verifyInvitationRoutingToken,
+} from '../services/tenantAccessInvitationDelivery';
+import {
+    buildSecurityActionToken,
+    confirmSecurityEventInTransaction,
+    digestSecurityActionToken,
+    prepareSecurityAction,
+    queuePasswordResetSecurityEvent,
+    SECURITY_PASSWORD_RESET,
+    verifySecurityActionToken,
+} from '../services/securityEventOutboxService';
 
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
@@ -320,11 +331,7 @@ router.post('/login',
                 res.status(401).json({ success: false, error: 'Invalid credentials' });
                 return;
             }
-            const { isNewDevice, deviceInfo, user: currentUser } = tokens;
-            if (isNewDevice) {
-                sendNewDeviceAlert(currentUser.email, deviceInfo, ipAddress, currentUser.name)
-                    .catch((err) => logger.warn('Failed to send device alert', { error: err }));
-            }
+            const { isNewDevice, user: currentUser } = tokens;
 
             // Record successful login
             await authService.recordLoginAttempt(identifier, ipAddress, true, user.companyId, userAgent);
@@ -943,15 +950,24 @@ router.post('/verify-email',
 
             const { token } = req.body;
 
-            const user = await prisma.user.findFirst({
-                where: {
-                    emailVerificationToken: token,
-                    emailVerificationExpires: { gt: new Date() },
-                    status: UserStatus.PENDING,
-                    emailVerified: false
-                },
-                select: { id: true, companyId: true },
-            });
+            const now = new Date();
+            const signedRouting = verifyInvitationRoutingToken(token, now);
+            // Legacy links issued before durable invitations contain an opaque
+            // raw token. Their only global read is this metadata-minimal tenant
+            // bootstrap. JWT-shaped invalid tokens never reach the fallback.
+            const user = signedRouting
+                ? { id: signedRouting.userId, companyId: signedRouting.companyId }
+                : token.split('.').length === 3
+                    ? null
+                    : await prisma.user.findFirst({
+                        where: {
+                            emailVerificationToken: token,
+                            emailVerificationExpires: { gt: now },
+                            status: UserStatus.PENDING,
+                            emailVerified: false,
+                        },
+                        select: { id: true, companyId: true },
+                    });
 
             if (!user) {
                 res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
@@ -967,15 +983,30 @@ router.post('/verify-email',
                       AND "id" = ${user.id}
                     FOR UPDATE
                 `);
+                const lockedAt = new Date();
+                const lockedSignedRouting = signedRouting
+                    ? verifyInvitationRoutingToken(token, lockedAt)
+                    : null;
+                if (
+                    signedRouting
+                    && (
+                        !lockedSignedRouting
+                        || lockedSignedRouting.companyId !== signedRouting.companyId
+                        || lockedSignedRouting.userId !== signedRouting.userId
+                        || lockedSignedRouting.invitationId !== signedRouting.invitationId
+                        || lockedSignedRouting.purpose !== signedRouting.purpose
+                    )
+                ) return null;
                 const current = await tx.user.findFirst({
                     where: { id: user.id, _includeDeleted: true },
                     select: {
                         ...USER_AUTHORIZATION_STATE_SELECT,
                         emailVerificationToken: true,
                         emailVerificationExpires: true,
+                        emailVerificationInvitationId: true,
+                        emailVerificationResendAvailableAt: true,
                     },
                 });
-                const now = new Date();
                 if (
                     !current
                     || current.companyId !== user.companyId
@@ -985,25 +1016,11 @@ router.post('/verify-email',
                     || current.emailVerified
                     || current.emailVerificationToken !== token
                     || !current.emailVerificationExpires
-                    || current.emailVerificationExpires <= now
+                    || current.emailVerificationExpires <= lockedAt
+                    || (lockedSignedRouting && current.emailVerificationInvitationId !== lockedSignedRouting.invitationId)
                 ) return null;
 
-                const consumed = await tx.user.updateMany({
-                    where: {
-                        id: current.id,
-                        emailVerificationToken: token,
-                        emailVerificationExpires: current.emailVerificationExpires,
-                        status: UserStatus.PENDING,
-                        emailVerified: false,
-                        updatedAt: current.updatedAt,
-                    },
-                    data: {
-                        emailVerified: true,
-                        emailVerificationToken: null,
-                        emailVerificationExpires: null,
-                    },
-                });
-                if (consumed.count !== 1) return null;
+                if (!(await confirmInvitationInTransaction(tx, current as any, token, lockedAt))) return null;
 
                 return tx.user.findFirst({
                     where: { id: current.id, _includeDeleted: true },
@@ -1168,50 +1185,37 @@ router.post('/set-password',
 router.post('/forgot-password',
     body('email').isEmail().normalizeEmail(),
     async (req: Request, res: Response) => {
+        const successMsg = 'If an account exists with this email, a password reset email has been queued.';
+        const startedAt = Date.now();
+        const TARGET_MS = 800;
+        const finalize = async () => {
+            const elapsed = Date.now() - startedAt;
+            if (elapsed < TARGET_MS) await new Promise(r => setTimeout(r, TARGET_MS - elapsed));
+            res.json({ success: true, message: successMsg });
+        };
         try {
             const errors = validationResult(req);
+            const email = typeof req.body?.email === 'string' ? req.body.email : '';
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid email' });
+                await finalize();
                 return;
             }
 
-            const { email } = req.body;
-
-            // Always respond success to prevent user enumeration
-            const successMsg = 'If an account exists with this email, a password reset link has been sent.';
-
-            // Mark the start of the request so we can pad the response to a constant
-            // wall-clock duration regardless of which branch we take. Without this,
-            // an attacker can distinguish "user exists" (DB write + email send,
-            // ~200–800 ms) from "user does not exist" (early return, <50 ms).
-            const startedAt = Date.now();
-            const TARGET_MS = 800;
-
-            // Find user (in tenant context or dev mode)
             let user;
             if (req.tenantId) {
-                user = await prisma.user.findUnique({
-                    where: { email_companyId: { email, companyId: req.tenantId } }
+                user = await getTenantPrisma(req.tenantId).user.findFirst({
+                    where: { email, companyId: req.tenantId },
                 });
             } else if (config.nodeEnv === 'development') {
                 user = await prisma.user.findFirst({ where: { email } });
             }
-
-            const finalize = async () => {
-                const elapsed = Date.now() - startedAt;
-                if (elapsed < TARGET_MS) {
-                    await new Promise(r => setTimeout(r, TARGET_MS - elapsed));
-                }
-                res.json({ success: true, message: successMsg });
-            };
-
-            if (!user || !user.isActive) {
+            if (!user || !user.isActive || user.deletedAt) {
                 await finalize();
                 return;
             }
 
             const db = getTenantPrisma(user.companyId);
-            const resetState = await db.$transaction(async (tx: any) => {
+            await db.$transaction(async (tx: any) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1226,24 +1230,54 @@ router.post('/forgot-password',
                         deletedAt: true,
                         passwordResetToken: true,
                         passwordResetExpires: true,
+                        emailDeliveryComplaintAt: true,
                         updatedAt: true,
                     },
                 });
-                if (!current || !current.isActive || current.deletedAt) return null;
+                if (!current || !current.isActive || current.deletedAt || current.emailDeliveryComplaintAt) return;
 
                 if (
                     current.passwordResetToken
                     && current.passwordResetExpires
                     && current.passwordResetExpires > new Date()
                 ) {
-                    return {
-                        token: current.passwordResetToken,
-                        expiresAt: current.passwordResetExpires,
-                    };
+                    const existing = await tx.notificationOutbox.findFirst({
+                        where: {
+                            companyId: user.companyId,
+                            recipientId: user.id,
+                            eventType: SECURITY_PASSWORD_RESET,
+                            invitationExpiresAt: current.passwordResetExpires,
+                            status: { in: [
+                                'PENDING',
+                                'PROCESSING',
+                                'QUARANTINED',
+                                'SENT',
+                            ] },
+                        },
+                        select: { invitationId: true },
+                        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                    });
+                    if (existing?.invitationId) {
+                        const existingToken = buildSecurityActionToken({
+                            purpose: 'password-reset',
+                            companyId: user.companyId,
+                            userId: user.id,
+                            subjectId: user.id,
+                            intentId: existing.invitationId,
+                            expiresAt: current.passwordResetExpires,
+                        });
+                        if (digestSecurityActionToken(existingToken) === current.passwordResetToken) return;
+                    }
                 }
 
-                const token = crypto.randomBytes(32).toString('hex');
-                const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+                const now = new Date();
+                const reset = prepareSecurityAction({
+                    purpose: 'password-reset',
+                    companyId: user.companyId,
+                    userId: user.id,
+                    subjectId: user.id,
+                    now,
+                });
                 const resetWrite = await tx.user.updateMany({
                     where: {
                         id: user.id,
@@ -1251,27 +1285,46 @@ router.post('/forgot-password',
                         passwordResetToken: current.passwordResetToken,
                     },
                     data: {
-                        passwordResetToken: token,
-                        passwordResetExpires: expiresAt,
+                        passwordResetToken: reset.tokenDigest,
+                        passwordResetExpires: reset.expiresAt,
                         // Reset-request metadata is not authorization state.
                         updatedAt: current.updatedAt,
                     },
                 });
-                return resetWrite.count === 1 ? { token, expiresAt } : null;
+                if (resetWrite.count !== 1) throw new Error('PASSWORD_RESET_STATE_CHANGED');
+                await tx.notificationOutbox.updateMany({
+                    where: {
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventType: SECURITY_PASSWORD_RESET,
+                        status: { in: ['PENDING', 'QUARANTINED'] },
+                    },
+                    data: {
+                        status: 'DEAD_LETTER',
+                        deliveryStatus: 'EXPIRED',
+                        deliveryStatusAt: now,
+                        processedAt: now,
+                        lastError: 'SECURITY_ACTION_SUPERSEDED',
+                    },
+                });
+                await queuePasswordResetSecurityEvent(tx, {
+                    companyId: user.companyId,
+                    recipientId: user.id,
+                    intentId: reset.intentId,
+                    expiresAt: reset.expiresAt,
+                    now,
+                });
             });
-            if (!resetState) {
-                await finalize();
-                return;
-            }
-
-            // Send reset email (non-blocking)
-            sendPasswordResetEmail(user.email, resetState.token, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
 
             logger.info('Password reset requested', { userId: user.id });
             await finalize();
         } catch (error) {
-            logger.error('Forgot password error', { error });
-            res.status(500).json({ success: false, error: 'Failed to process request' });
+            // The public response is deliberately identical for a missing,
+            // suppressed, stale, or temporarily failed account path.
+            logger.error('Forgot password request could not be queued', {
+                errorType: error instanceof Error ? error.name : typeof error,
+            });
+            await finalize();
         }
     }
 );
@@ -1298,18 +1351,22 @@ router.post('/reset-password',
                 return;
             }
 
-            // Scope to tenant if available for cross-tenant isolation
-            const whereClause: any = {
-                passwordResetToken: token,
-                passwordResetExpires: { gt: new Date() }
-            };
-            if (req.tenantId) {
-                whereClause.companyId = req.tenantId;
-            }
-
-            const user = await prisma.user.findFirst({
-                where: whereClause
-            });
+            const claims = verifySecurityActionToken(token, 'password-reset');
+            const user = claims
+                ? await getTenantPrisma(claims.companyId).user.findFirst({
+                    where: {
+                        id: claims.userId,
+                        companyId: claims.companyId,
+                        ...(req.tenantId ? { companyId: req.tenantId } : {}),
+                    },
+                })
+                : await prisma.user.findFirst({
+                    where: {
+                        passwordResetToken: token,
+                        passwordResetExpires: { gt: new Date() },
+                        ...(req.tenantId ? { companyId: req.tenantId } : {}),
+                    },
+                });
 
             if (!user) {
                 res.status(400).json({ success: false, error: 'Invalid or expired reset token' });
@@ -1340,9 +1397,15 @@ router.post('/reset-password',
                     !current
                     || !current.isActive
                     || current.deletedAt
-                    || current.passwordResetToken !== token
+                    || current.passwordResetToken !== (claims ? digestSecurityActionToken(token) : token)
                     || !current.passwordResetExpires
                     || current.passwordResetExpires <= new Date()
+                    || (claims && (
+                        claims.companyId !== user.companyId
+                        || claims.userId !== user.id
+                        || claims.subjectId !== user.id
+                        || claims.expiresAt !== current.passwordResetExpires.getTime()
+                    ))
                 ) return false;
 
                 await tx.user.update({
@@ -1361,6 +1424,14 @@ router.post('/reset-password',
                     where: { userId: user.id, companyId: user.companyId, isActive: true },
                     data: { isActive: false },
                 });
+                if (claims) {
+                    await confirmSecurityEventInTransaction(tx, {
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventType: SECURITY_PASSWORD_RESET,
+                        intentId: claims.intentId,
+                    });
+                }
                 return true;
             });
             if (!passwordWasReset) {

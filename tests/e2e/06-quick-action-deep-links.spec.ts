@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 const createDeepLinks = [
     '/maintenance',
     '/facilities',
-    '/personnel',
+    '/access-management',
 ] as const;
 
 test.describe('Dashboard quick-action deep links', () => {
@@ -15,7 +15,7 @@ test.describe('Dashboard quick-action deep links', () => {
             await loggedInAdmin.reload();
             await expect(loggedInAdmin.getByRole('dialog')).toBeVisible();
 
-            await loggedInAdmin.getByRole('button', { name: /close dialog/i }).click();
+            await loggedInAdmin.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
             await expect(loggedInAdmin.getByRole('dialog')).toBeHidden();
             await expect(loggedInAdmin).not.toHaveURL(/create=true/);
             expect(new URL(loggedInAdmin.url()).pathname).toBe(path);

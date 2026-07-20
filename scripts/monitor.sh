@@ -93,6 +93,13 @@ check_frontend() {
     return 0
 }
 
+assert_landing_security_header() {
+    local headers="$1"
+    local header="$2"
+
+    grep -iq "^${header}:" <<<"$headers"
+}
+
 # Check the public, static landing independently from the private SPA. This
 # catches a stale/incorrect edge response even when the app container is
 # healthy, and proves that legal HOLD paths do not fall back to the gateway.
@@ -106,6 +113,9 @@ check_landing() {
     local status
     local content_type
     local expected_lang
+    local html_header_response
+    local html_cache_control
+    local html_cache_lc
     local asset_path=""
     local asset_response
     local asset_headers
@@ -118,6 +128,18 @@ check_landing() {
     local asset_cdn_cache_lc
     local hold_path
     local hold_status
+    local unknown_response
+    local unknown_headers
+    local unknown_status
+    local method_response
+    local method_headers
+    local method_status
+    local required_header
+    local security_response
+    local security_body
+    local security_metadata
+    local security_status
+    local security_content_type
 
     for locale in tr en; do
         url="${base}/${locale}/"
@@ -137,6 +159,18 @@ check_landing() {
             log "❌ Landing ${locale}: FAILED (locale or navigation marker missing)"
             return 1
         fi
+        if grep -Eq '/cdn-cgi/(scripts|challenge-platform)/|__CF[$]cv[$]params' <<<"$body"; then
+            log "❌ Landing ${locale}: Cloudflare injected unauthored runtime into HTML"
+            return 1
+        fi
+        html_header_response=$(curl --silent --show-error --dump-header - --output /dev/null \
+            --max-time 10 "$url" 2>/dev/null || true)
+        html_cache_control=$(grep -i '^cache-control:' <<<"$html_header_response" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
+        html_cache_lc=$(tr '[:upper:]' '[:lower:]' <<<"$html_cache_control")
+        if [[ "$html_cache_lc" != *no-store* || "$html_cache_lc" != *no-transform* ]]; then
+            log "❌ Landing ${locale}: transformation-safe cache policy missing (Cache-Control=${html_cache_control:-missing})"
+            return 1
+        fi
         if [ "$locale" = "tr" ]; then
             asset_path=$(grep -oE '/assets/[A-Za-z0-9._-]+\.(css|js|woff2|jpg|jpeg|png|webp|avif)' <<<"$body" | head -n 1 || true)
         fi
@@ -144,6 +178,20 @@ check_landing() {
 
     if [ -z "$asset_path" ]; then
         log "❌ Landing asset: FAILED (hashed asset reference missing)"
+        return 1
+    fi
+
+    security_response=$(curl --silent --show-error --max-time 10 \
+        --write-out $'\n%{http_code}|%{content_type}' "${base}/.well-known/security.txt" 2>/dev/null || true)
+    security_metadata="${security_response##*$'\n'}"
+    security_body="${security_response%$'\n'*}"
+    security_status="${security_metadata%%|*}"
+    security_content_type="${security_metadata#*|}"
+    if [ "$security_status" != "200" ] \
+        || [[ ! "$security_content_type" =~ text/plain ]] \
+        || ! grep -Fxq 'Contact: mailto:sales@neryth.com' <<<"$security_body" \
+        || ! grep -Fxq 'Canonical: https://neryth.com/.well-known/security.txt' <<<"$security_body"; then
+        log "❌ Landing security contact: FAILED (HTTP ${security_status:-000}, type=${security_content_type:-missing})"
         return 1
     fi
 
@@ -173,8 +221,7 @@ check_landing() {
 
     for hold_path in \
         /tr/gizlilik/ /tr/kullanim-kosullari/ /tr/cerez-politikasi/ /tr/guvenlik/ /tr/dpa/ \
-        /en/privacy/ /en/terms/ /en/cookies/ /en/security/ /en/dpa/ \
-        /__neryth_monitor_unknown__/; do
+        /en/privacy/ /en/terms/ /en/cookies/ /en/security/ /en/dpa/; do
         hold_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --max-time 10 "${base}${hold_path}" 2>/dev/null || true)
         if [ "$hold_status" != "404" ]; then
@@ -183,7 +230,38 @@ check_landing() {
         fi
     done
 
-    log "✅ Landing TR/EN, immutable asset, and HOLD/unknown 404 checks: OK"
+    unknown_response=$(curl --silent --show-error --dump-header - --output /dev/null \
+        --write-out $'\n%{http_code}' --max-time 10 "${base}/__neryth_monitor_unknown__/" 2>/dev/null || true)
+    unknown_status="${unknown_response##*$'\n'}"
+    unknown_headers="${unknown_response%$'\n'*}"
+    if [ "$unknown_status" != "404" ]; then
+        log "❌ Landing unknown path: expected HTTP 404, got ${unknown_status:-000}"
+        return 1
+    fi
+
+    method_response=$(curl --silent --show-error --request OPTIONS --dump-header - --output /dev/null \
+        --write-out $'\n%{http_code}' --max-time 10 "${base}/tr/" 2>/dev/null || true)
+    method_status="${method_response##*$'\n'}"
+    method_headers="${method_response%$'\n'*}"
+    if [ "$method_status" != "405" ]; then
+        log "❌ Landing method boundary: expected HTTP 405, got ${method_status:-000}"
+        return 1
+    fi
+
+    for required_header in \
+        content-security-policy strict-transport-security x-content-type-options \
+        x-frame-options referrer-policy permissions-policy; do
+        if ! assert_landing_security_header "$unknown_headers" "$required_header"; then
+            log "❌ Landing unknown path: ${required_header} missing"
+            return 1
+        fi
+        if ! assert_landing_security_header "$method_headers" "$required_header"; then
+            log "❌ Landing method boundary: ${required_header} missing"
+            return 1
+        fi
+    done
+
+    log "✅ Landing TR/EN, security contact, cache policy, HOLD routes, and 404/405 security headers: OK"
     return 0
 }
 

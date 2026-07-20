@@ -100,11 +100,29 @@ export interface LogAiCostInput {
     errorMessage?: string;
 }
 
+export interface LogAiCostOptions {
+    /** Propagate a content-free persistence error for quota-critical finalization. */
+    strict?: boolean;
+}
+
+export class AiCostPersistenceError extends Error {
+    readonly code = 'AI_COST_PERSISTENCE_FAILED';
+
+    constructor() {
+        super('AI usage could not be persisted');
+        this.name = 'AiCostPersistenceError';
+    }
+}
+
 /**
  * Persist an AI cost log entry.
- * Non-throwing — cost tracking should never break the actual AI request.
+ * Best-effort by default. Quota-backed completion paths opt into strict mode
+ * so a missing ledger row cannot silently weaken hard-stop enforcement.
  */
-export async function logAiCost(input: LogAiCostInput): Promise<void> {
+export async function logAiCost(
+    input: LogAiCostInput,
+    options: LogAiCostOptions = {},
+): Promise<void> {
     try {
         const outputTokens = input.outputTokens ?? 0;
         const totalTokens = input.inputTokens + outputTokens;
@@ -136,13 +154,13 @@ export async function logAiCost(input: LogAiCostInput): Promise<void> {
                 errorMessage: input.success === false ? 'AI provider request failed' : null,
             },
         });
-    } catch (error) {
-        // Never throw — cost logging is observability, not critical path
+    } catch {
         logger.error('Failed to log AI cost', {
-            error: error instanceof Error ? error.message : String(error),
             companyId: input.companyId,
             model: input.model,
+            event: 'AI_COST_LOG_PERSIST_FAILED',
         });
+        if (options.strict) throw new AiCostPersistenceError();
     }
 }
 

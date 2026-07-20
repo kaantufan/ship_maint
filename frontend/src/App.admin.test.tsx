@@ -2,7 +2,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 
-const network = vi.hoisted(() => ({ initialize: vi.fn() }));
+const network = vi.hoisted(() => ({ initialize: vi.fn(), cleanup: vi.fn() }));
 
 vi.mock('./store/networkStore', () => ({
     useNetworkStore: Object.assign(
@@ -48,6 +48,7 @@ function useHostname(hostname: string) {
 describe('App host surfaces', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        network.initialize.mockReturnValue(network.cleanup);
         window.history.pushState({}, '', '/');
     });
 
@@ -89,5 +90,16 @@ describe('App host surfaces', () => {
         window.history.pushState({}, '', '/login');
         render(<App />);
         expect(await screen.findByTestId('login')).toBeInTheDocument();
+    });
+
+    it('balances the single root network lease across StrictMode setup and cleanup', () => {
+        useHostname('app.neryth.test');
+        window.history.pushState({}, '', '/login');
+        const view = render(<React.StrictMode><App /></React.StrictMode>);
+
+        expect(network.initialize).toHaveBeenCalledTimes(2);
+        expect(network.cleanup).toHaveBeenCalledTimes(1);
+        view.unmount();
+        expect(network.cleanup).toHaveBeenCalledTimes(2);
     });
 });

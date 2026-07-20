@@ -1,6 +1,8 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { validateAIQueueConfigEnvironment } from './aiConfig';
+import { validateSendGridStartup } from './sendgrid';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -55,6 +57,13 @@ export const config = {
     adminSessionHmacSecret: process.env.ADMIN_SESSION_HMAC_SECRET || '',
     adminWebAuthnRpId: process.env.ADMIN_WEBAUTHN_RP_ID || 'admin.neryth.com',
     adminWebAuthnOrigin: process.env.ADMIN_WEBAUTHN_ORIGIN || 'https://admin.neryth.com',
+
+    emailDeliveryWebhook: {
+        enabled: process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED === 'true',
+        secret: process.env.EMAIL_DELIVERY_WEBHOOK_SECRET || '',
+        correlationSecret: process.env.EMAIL_DELIVERY_CORRELATION_SECRET || '',
+        previousCorrelationSecret: process.env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS || '',
+    },
 
     turnstile: {
         secretKey: process.env.TURNSTILE_SECRET_KEY || '',
@@ -119,6 +128,45 @@ export function validateConfig(): void {
     if (config.jwtSecret.length < 32) {
         throw new Error('JWT_SECRET must be at least 32 characters long. Generate with: openssl rand -hex 32');
     }
+
+    if (config.emailDeliveryWebhook.enabled) {
+        const secret = config.emailDeliveryWebhook.secret;
+        const correlationSecret = config.emailDeliveryWebhook.correlationSecret;
+        const previousCorrelationSecret = config.emailDeliveryWebhook.previousCorrelationSecret;
+        if (
+            Buffer.byteLength(secret, 'utf8') < 32
+            || secret === config.jwtSecret
+            || (config.adminJwtSecret && secret === config.adminJwtSecret)
+            || (config.adminSessionHmacSecret && secret === config.adminSessionHmacSecret)
+        ) {
+            throw new Error('EMAIL_DELIVERY_WEBHOOK_SECRET must be a dedicated 32+ byte secret when the webhook is enabled.');
+        }
+        if (
+            Buffer.byteLength(correlationSecret, 'utf8') < 32
+            || correlationSecret === secret
+            || correlationSecret === config.jwtSecret
+            || (config.adminJwtSecret && correlationSecret === config.adminJwtSecret)
+            || (config.adminSessionHmacSecret && correlationSecret === config.adminSessionHmacSecret)
+        ) {
+            throw new Error('EMAIL_DELIVERY_CORRELATION_SECRET must be a dedicated server-only 32+ byte secret when the webhook is enabled.');
+        }
+        if (
+            previousCorrelationSecret
+            && (
+                Buffer.byteLength(previousCorrelationSecret, 'utf8') < 32
+                || previousCorrelationSecret === correlationSecret
+                || previousCorrelationSecret === secret
+                || previousCorrelationSecret === config.jwtSecret
+                || (config.adminJwtSecret && previousCorrelationSecret === config.adminJwtSecret)
+                || (config.adminSessionHmacSecret && previousCorrelationSecret === config.adminSessionHmacSecret)
+            )
+        ) {
+            throw new Error('EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS must be a distinct server-only 32+ byte secret when set.');
+        }
+    }
+
+    validateAIQueueConfigEnvironment(process.env);
+    validateSendGridStartup(process.env);
 
     if (config.nodeEnv === 'production') {
         if (config.adminJwtSecret.length < 32) {

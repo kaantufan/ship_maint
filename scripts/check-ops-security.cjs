@@ -23,11 +23,225 @@ for (const entry of [
 }
 
 const deploy = read('scripts/deploy.sh');
+const landingCaddy = read('Caddyfile');
+const landingMonitor = read('scripts/monitor.sh');
+for (const range of [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+  '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+  '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22', '2400:cb00::/32',
+  '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+  '2a06:98c0::/29', '2c0f:f248::/32',
+]) {
+  requireMatch(
+    (landingCaddy.match(new RegExp(range.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length === 2,
+    `Caddy trusted-proxy and origin-gate sources must both include Cloudflare range ${range}`,
+  );
+}
+requireMatch(
+  /servers\s*\{[\s\S]*?trusted_proxies static[\s\S]*?trusted_proxies_strict[\s\S]*?client_ip_headers CF-Connecting-IP X-Forwarded-For[\s\S]*?\}/.test(landingCaddy),
+  'Caddy must derive client IPs only through strict trusted-proxy parsing',
+);
+requireMatch(
+  /\border route first\b/.test(landingCaddy) &&
+    (landingCaddy.match(/^\s*route\s*\{/gm) || []).length === 1,
+  'The fixed-host origin-gate route must be the only authored route and execute before content handlers',
+);
+requireMatch(
+  landingCaddy.includes('(backend_proxy_headers)') &&
+    (landingCaddy.match(/import backend_proxy_headers/g) || []).length === 9,
+  'Every API, upload, and socket proxy must import the normalized client-IP contract',
+);
+for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
+  requireMatch(
+    landingCaddy.includes(`header_up ${header} {client_ip}`),
+    `Backend proxy contract must overwrite ${header} with the trusted client IP`,
+  );
+}
+requireMatch(
+  !landingCaddy.includes('{http.request.header.CF-Connecting-IP}'),
+  'Raw client-supplied CF-Connecting-IP must never reach a backend proxy',
+);
+const originGateStart = landingCaddy.indexOf('(cloudflare_origin_only)');
+const originGateEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1)', originGateStart);
+const originGate = landingCaddy.slice(originGateStart, originGateEnd);
+const customDomainStart = landingCaddy.indexOf('# 4) ON-DEMAND TLS');
+const customDomainBlock = landingCaddy.slice(customDomainStart);
+requireMatch(
+  originGateStart >= 0 &&
+    /route\s*\{[\s\S]*?@direct_origin not remote_ip[\s\S]*?abort @direct_origin[\s\S]*?\}/.test(originGate) &&
+    (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 4,
+  'Apex, www, app, and wildcard Neryth hosts must route direct-origin aborts before content handlers',
+);
+requireMatch(
+  !customDomainBlock.includes('import cloudflare_origin_only'),
+  'The on-demand custom-domain listener must remain reachable without Cloudflare',
+);
+const landingBlockStart = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
+const landingBlockEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', landingBlockStart);
+const landingBlock = landingCaddy.slice(landingBlockStart, landingBlockEnd);
+requireMatch(
+  landingCaddy.includes('(landing_security_headers)') &&
+    (landingBlock.match(/import landing_security_headers/g) || []).length === 2,
+  'Landing success and error routes must share one security-header snippet',
+);
+requireMatch(
+  /handle_errors\s*\{[\s\S]*?import landing_security_headers[\s\S]*?respond "" \{err\.status_code\}[\s\S]*?\}/.test(landingBlock),
+  'Landing file-server errors must return an empty original status through the security-header contract',
+);
+for (const header of [
+  'content-security-policy',
+  'strict-transport-security',
+  'x-content-type-options',
+  'x-frame-options',
+  'referrer-policy',
+  'permissions-policy',
+]) {
+  requireMatch(
+    landingMonitor.includes(header),
+    `Production monitor must require ${header} on landing error responses`,
+  );
+}
+requireMatch(
+  landingMonitor.includes('assert_landing_security_header "$unknown_headers" "$required_header"') &&
+    landingMonitor.includes('assert_landing_security_header "$method_headers" "$required_header"'),
+  'Production monitor must verify the complete header list on unknown-route and method-error responses',
+);
 requireMatch(!/--fresh|dist\/prisma\/seed/.test(deploy), 'Production deploy must never expose or execute the development seed');
+requireMatch(deploy.includes('BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"'), 'Deploy backups must use the independent predeploy retention class');
 requireMatch(/flock is required for concurrency-safe production deployments/.test(deploy), 'Production deploy must fail closed without flock');
+requireMatch(deploy.includes('docker builder prune --all --force'), 'Deploy must remove all unused BuildKit cache around no-cache builds');
+requireMatch(!deploy.includes('until=168h'), 'Deploy cleanup must not retain seven days of no-cache build waste');
+requireMatch(deploy.includes('DEPLOY_MIN_FREE_GB:-20'), 'Deploy must reserve at least 20 GB before a no-cache build by default');
+requireMatch(deploy.includes('docker image prune --force') && !deploy.includes('docker image prune -a'), 'Deploy may prune dangling images but must never prune all inactive tagged images');
+requireMatch(!/docker\s+volume\s+prune/.test(deploy), 'Deploy cleanup must never prune named volumes');
+const buildCachePruneCalls = [...deploy.matchAll(/^\s*prune_unused_build_cache\s*$/gm)].map((match) => match.index);
+const buildIndex = deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache');
+const healthIndex = deploy.indexOf('if ! wait_for_health "Application" 12; then');
+const imageCleanupIndex = deploy.indexOf('\nprune_old_rollback_images\n', healthIndex);
+const deployedMarkerIndex = deploy.indexOf('write_deployed_marker "$NEW_SHA"', healthIndex);
+requireMatch(
+  buildCachePruneCalls.length === 2 &&
+    buildCachePruneCalls[0] < buildIndex &&
+    healthIndex < buildCachePruneCalls[1] &&
+    buildCachePruneCalls[1] < imageCleanupIndex &&
+    imageCleanupIndex < deployedMarkerIndex,
+  'Deploy must prune cache before build and prune cache plus dangling images after health but before committing the SHA marker',
+);
 requireMatch(/DIRECT_URL="\$MIGRATION_DATABASE_URL"[\s\S]{0,160}?-e DIRECT_URL/.test(deploy), 'Migration owner URL must be passed through environment, not argv');
 requireMatch(!/-e\s+["']DIRECT_URL=/.test(deploy), 'Migration database credentials must not appear in process argv');
-requireMatch(deploy.indexOf('if [ -f "$DEPLOYED_SHA_FILE" ]') < deploy.indexOf('elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]'), 'Durable deployed marker must take precedence over bootstrap environment state');
+requireMatch(
+  deploy.includes('EMAIL_MIGRATION_ONE="20260719120000_email_submission_quarantine"') &&
+    deploy.includes('EMAIL_MIGRATION_TWO="20260719123000_email_submission_quarantine_hardening"'),
+  'Deploy must pin both email quarantine migration names',
+);
+requireMatch(
+  deploy.includes('sleep 120') && !/EMAIL_QUIESCENCE|QUIESCENCE_SECONDS|sleep\s+"?\$\{?[^\n]*QUIESC/i.test(deploy),
+  'Email migration quiescence must use a fixed non-overridable 120-second wait',
+);
+requireMatch(
+  deploy.includes('neryth:migration-history') &&
+    deploy.includes('neryth:app-sessions') &&
+    deploy.includes('neryth:active-email-leases') &&
+    deploy.includes('neryth:expired-email-leases'),
+  'Deploy must classify migration history and gate app sessions plus active and expired leases through owner psql',
+);
+requireMatch(
+  deploy.includes("[ \"$checksum\" = \"$EMAIL_MIGRATION_ONE_CHECKSUM\" ] || one_invalid=true") &&
+    deploy.includes('one_successes=$((one_successes + 1))') &&
+    deploy.includes('[ "$one_max_rollback_at" -ge "$one_success_at" ]') &&
+    deploy.includes('[ "$one_success_at" -ge "$two_min_started_at" ]') &&
+    deploy.includes("history.migration_name || '|' || history.checksum") &&
+    deploy.includes('ORDER BY expected.ordinal, history.started_at, history.id'),
+  'Migration classifier must consume raw rows and require exact checksum, one success, no unresolved row, and older rollback history',
+);
+requireMatch(
+  deploy.includes("WHERE usename = :'app_user'") && deploy.includes('pid <> pg_backend_pid()'),
+  'Application-session gate must count only the app role and exclude its owner query',
+);
+requireMatch(
+  deploy.includes('bull:email-notification:wait') &&
+    deploy.includes('bull:email-notification:active') &&
+    deploy.includes('bull:email-notification:delayed') &&
+    deploy.includes('bull:email-notification:prioritized') &&
+    deploy.includes('bull:email-notification:waiting-children') &&
+    deploy.includes('bull:email-notification:paused'),
+  'Deploy must aggregate every retired BullMQ runnable state without reading payloads',
+);
+requireMatch(
+  deploy.includes('export REDISCLI_AUTH="$REDIS_PASSWORD"') &&
+    deploy.includes('redis-cli --no-auth-warning --raw EVAL') &&
+    !/redis-cli[^\n]*(?:-a|--pass)\s/.test(deploy),
+  'Retired Redis queue gate must authenticate from container environment without secret argv',
+);
+requireMatch(
+  deploy.includes('RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"') &&
+    deploy.includes('--resume-forward') &&
+    deploy.includes('MIGRATION_STARTED=true'),
+  'Deploy must persist an owner-only recovery manifest and expose explicit forward recovery',
+);
+const maintenanceStart = deploy.indexOf('if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]');
+const maintenanceBlock = deploy.slice(maintenanceStart, deploy.indexOf('\nelse\n    # Both exact migrations', maintenanceStart));
+const replacementAttemptIndex = maintenanceBlock.indexOf('APP_REPLACEMENT_ATTEMPTED=true');
+const exactStopIndex = maintenanceBlock.indexOf('docker stop "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID"');
+const manifestIndex = maintenanceBlock.indexOf('write_recovery_manifest');
+const sessionGateIndexes = [...maintenanceBlock.matchAll(/^\s*require_zero_app_sessions \|\| false$/gm)].map((match) => match.index);
+const boundaryIndex = maintenanceBlock.indexOf('MIGRATION_STARTED=true');
+const prismaIndex = maintenanceBlock.indexOf('backend npx prisma migrate deploy');
+requireMatch(
+  maintenanceStart >= 0 && replacementAttemptIndex >= 0 && replacementAttemptIndex < exactStopIndex,
+  'Maintenance deploy must mark replacement attempted before stopping exact old writers',
+);
+requireMatch(
+  sessionGateIndexes.length === 2 && manifestIndex < sessionGateIndexes[1] && sessionGateIndexes[1] < boundaryIndex && boundaryIndex < prismaIndex,
+  'Maintenance deploy must persist recovery state and recheck app sessions immediately before the migration boundary',
+);
+requireMatch(
+  deploy.includes("trap 'deployment_failed 130' INT") &&
+    deploy.includes("trap 'deployment_failed 143' TERM") &&
+    deploy.includes("trap 'deployment_failed 129' HUP"),
+  'Deploy must route operational signals through the boundary-aware failure handler',
+);
+requireMatch(
+  deploy.includes('stop_current_writers_fail_closed()') &&
+    deploy.includes('docker compose -f "$COMPOSE_FILE" ps -a -q "$service"') &&
+    deploy.includes("docker inspect --format '{{.State.Running}}'") &&
+    deploy.includes('docker container ls -a -q --no-trunc --filter "id=${container_id}"') &&
+    deploy.includes('CRITICAL: application writer stop state is unresolved'),
+  'Post-boundary failure handler must exact-collect, stop, and verify every current writer fail-closed',
+);
+const noRunningWritersFunction = deploy.slice(
+  deploy.indexOf('require_no_running_writers()'),
+  deploy.indexOf('\nrestore_exact_old_writers()', deploy.indexOf('require_no_running_writers()')),
+);
+requireMatch(
+  noRunningWritersFunction.includes('collect_service_container_ids backend') &&
+    noRunningWritersFunction.includes('collect_service_container_ids worker') &&
+    noRunningWritersFunction.includes('verify_collected_containers_stopped') &&
+    !noRunningWritersFunction.includes('|| true'),
+  'Recovery writer gate must enumerate all Compose containers and prove each stopped or absent without swallowing errors',
+);
+requireMatch(
+  !/psql[^\n]*(?:postgresql:\/\/|POSTGRES_PASSWORD|DATABASE_URL)/.test(deploy),
+  'Owner psql checks must not place a database URL or password in argv',
+);
+requireMatch(
+  deploy.includes('RUNNING_RELEASE_SHA="$(read_deployed_marker true)"') &&
+    deploy.indexOf('RUNNING_RELEASE_SHA="$(read_deployed_marker true)"') < deploy.indexOf('elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]'),
+  'Forward recovery must require the existing strict marker before any bootstrap fallback',
+);
+requireMatch(
+  deploy.includes('if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]') &&
+    deploy.includes('remove_recovery_manifest') &&
+    deploy.includes('Deployment state is already committed and finalized'),
+  'Deploy must idempotently finish marker/manifest state after an interrupted commit',
+);
+const quarantineRunbook = read('docs/runbooks/email-submission-quarantine-migration-recovery.md');
+requireMatch(
+  (quarantineRunbook.match(/"deliveryStatus" IS DISTINCT FROM 'SUBMISSION_UNKNOWN'/g) || []).length === 2 &&
+    !/(^|\s)deliveryStatus IS DISTINCT FROM 'SUBMISSION_UNKNOWN'/.test(quarantineRunbook),
+  'Runbook fingerprint SQL must quote both camelCase deliveryStatus references',
+);
 requireMatch(deploy.includes('purge_cloudflare_service_worker_cache'), 'Deploy must purge fixed service-worker URLs from Cloudflare');
 requireMatch(deploy.includes('--header "@${CLOUDFLARE_AUTH_FILE}"'), 'Cloudflare bearer credentials must be passed from an owner-only file, not process argv');
 requireMatch(!/--header\s+["']Authorization: Bearer/.test(deploy), 'Cloudflare bearer credentials must not appear in process argv');
@@ -45,7 +259,7 @@ for (const landingPath of [
   '/en/resources.html', '/en/about.html', '/en/contact.html', '/tr/gizlilik/', '/tr/kullanim-kosullari/',
   '/tr/cerez-politikasi/', '/tr/guvenlik/', '/tr/dpa/', '/en/privacy/', '/en/terms/', '/en/cookies/',
   '/en/security/', '/en/dpa/', '/favicon.ico', '/favicon-192.png', '/favicon-512.png', '/site.webmanifest',
-  '/robots.txt', '/sitemap.xml',
+  '/robots.txt', '/sitemap.xml', '/.well-known/security.txt',
 ]) {
   requireMatch(purgeFunction.includes(`$landing + "${landingPath}"`), `Cloudflare purge must evict apex landing URL ${landingPath}`);
 }
@@ -54,16 +268,321 @@ const backup = read('scripts/backup.sh');
 const lockIndex = backup.indexOf('flock -n 8');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
 requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source immutable B2 policy verification');
+requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-manifest.sh"'), 'Backup workflow must source signed provenance support');
+requireMatch(backup.includes('BACKUP_KIND="${BACKUP_KIND:-scheduled}"') && /scheduled\|predeploy\)/.test(backup), 'Backup kind must default to scheduled and reject unknown classes');
+for (const setting of [
+  'BACKUP_SCHEDULED_MAX_SETS:-7',
+  'BACKUP_PREDEPLOY_MAX_SETS:-3',
+  'BACKUP_LEGACY_MAX_SETS:-3',
+]) {
+  requireMatch(backup.includes(setting), `Backup workflow must define bounded setting ${setting}`);
+}
 requireMatch(backup.includes('chmod 700 "${BACKUP_DIR}"'), 'Backup directory must be owner-only even when it already exists');
 requireMatch(backup.includes('find "${BACKUP_DIR}" -maxdepth 1 -type f -exec chmod 600 {} +'), 'Historical backup files must be repaired to owner-only permissions');
 requireMatch(/_\$\$\.(?:dump|tar\.gz)/.test(backup), 'Backup temporary names must be process-unique');
-requireMatch(!/rclone delete "b2-backup:\$\{B2_BUCKET\}\/"/.test(backup), 'Remote retention must never delete from the bucket root');
-requireMatch(/B2_BUCKET\}\/db\//.test(backup) && /B2_BUCKET\}\/uploads\//.test(backup), 'Remote retention must be scoped to DB and upload prefixes');
+requireMatch(backup.includes('rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP"'), 'Backup temp cleanup must terminate rm options before process-derived paths');
+const localSetIncompleteIndex = backup.indexOf('LOCAL_SET_COMPLETE=false');
+const encryptedDatabaseMoveIndex = backup.indexOf('mv "$GPG_DB_TEMP" "$DB_GPG_BACKUP"');
+const encryptedUploadsMoveIndex = backup.indexOf('mv "$GPG_UPLOADS_TEMP" "$UPLOADS_GPG_BACKUP"');
+const manifestMoveIndex = backup.indexOf('mv "$MANIFEST_TEMP" "$MANIFEST_BACKUP"');
+const signatureMoveIndex = backup.indexOf('mv "$MANIFEST_SIGNATURE_TEMP" "$MANIFEST_SIGNATURE_BACKUP"');
+const localSetCompleteIndex = backup.indexOf('LOCAL_SET_COMPLETE=true');
+const partialSetCleanup = backup.slice(backup.indexOf('cleanup_partial_backups()'), backup.indexOf('\necho "📦 Starting'));
+requireMatch(
+  localSetIncompleteIndex >= 0 &&
+    localSetIncompleteIndex < encryptedDatabaseMoveIndex &&
+    encryptedDatabaseMoveIndex < encryptedUploadsMoveIndex &&
+    encryptedUploadsMoveIndex < manifestMoveIndex &&
+    manifestMoveIndex < signatureMoveIndex &&
+    signatureMoveIndex < localSetCompleteIndex &&
+    partialSetCleanup.includes('if [ "$LOCAL_SET_COMPLETE" != true ]') &&
+    partialSetCleanup.includes('"$MANIFEST_BACKUP" "$MANIFEST_SIGNATURE_BACKUP"'),
+  'Backup creation must remove partial ciphertext and provenance until the complete set is committed',
+);
+requireMatch(
+  backup.includes('create_backup_manifest') &&
+    backup.includes('sign_backup_manifest') &&
+    backup.includes('rm -f -- "$DB_TEMP" "$UPLOADS_TEMP"'),
+  'Production backup must sign ciphertext provenance and remove plaintext staging before local commit',
+);
+requireMatch(
+  backup.includes('BACKUP_LOCAL_ENCRYPTION_REQUIRED:-true') &&
+    backup.includes('BACKUP_SIGNED_MANIFEST_REQUIRED:-true') &&
+    backup.includes('plaintext backups are forbidden') &&
+    backup.includes('unsigned backups are forbidden') &&
+    !backup.includes('mv "$DB_TEMP" "$DB_BACKUP"') &&
+    !backup.includes('mv "$UPLOADS_TEMP" "$UPLOADS_BACKUP"'),
+  'Local and off-site backups must always commit only encrypted signed recovery sets',
+);
+requireMatch(
+  /BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint/.test(backup) &&
+    /BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint/.test(backup) &&
+    /\{40\}.*\{64\}/.test(backup) &&
+    backup.includes('resolve_backup_encryption_recipient') &&
+    backup.includes('"${BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT}!"'),
+  'Encryption and signing identities must use pinned full OpenPGP fingerprints',
+);
+requireMatch(
+  backup.includes('B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7'),
+  'Provider hidden-version cleanup must enforce a conservative minimum grace period',
+);
+const localRetentionIndex = backup.indexOf('prune_local_backup_sets \\');
+const rcloneContractIndex = backup.indexOf('pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT_CONFIG"');
+const immutablePolicyIndex = backup.indexOf('if ! verify_b2_immutable_backup_policy');
+const firstOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$DB_GPG_BACKUP"');
+const secondOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$UPLOADS_GPG_BACKUP"');
+const manifestOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_BACKUP"');
+const signatureOffsiteCopyIndex = backup.indexOf('command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_SIGNATURE_BACKUP"');
+requireMatch(
+  lockIndex >= 0 &&
+    lockIndex < localSetCompleteIndex &&
+    localSetCompleteIndex < localRetentionIndex &&
+    localRetentionIndex < rcloneContractIndex &&
+    rcloneContractIndex < immutablePolicyIndex &&
+    immutablePolicyIndex < firstOffsiteCopyIndex &&
+    firstOffsiteCopyIndex < secondOffsiteCopyIndex &&
+    secondOffsiteCopyIndex < manifestOffsiteCopyIndex &&
+    manifestOffsiteCopyIndex < signatureOffsiteCopyIndex,
+  'Local bounds must run before provider verification, and detached signature must be the final off-site commit marker',
+);
+requireMatch(
+  !/\brclone\b[^\n]*(?:delete|purge|cleanup|sync|move)\b/.test(backup) &&
+    !/\brclone\b[^\n]*backend\s+cleanup/.test(backup),
+  'Production backup host must be append-only and contain no remote mutation beyond copyto',
+);
+
+const backupRetention = read('scripts/lib/backup-retention.sh');
+requireMatch(backupRetention.includes('remove_backup_set()'), 'Retention library must delete complete backup sets through one guarded function');
+requireMatch(
+  backupRetention.includes('_backup_set_is_complete()') &&
+    backupRetention.includes('db_${set_id}.dump.gpg') &&
+    backupRetention.includes('uploads_${set_id}.tar.gz.gpg') &&
+    backupRetention.includes('backup_${set_id}.manifest.json.asc') &&
+    backupRetention.includes('[ -f "${backup_dir}/db_${set_id}.dump" ]'),
+  'Retention quotas must recognize complete signed ciphertext sets and bounded legacy plaintext pairs',
+);
+const b2Lifecycle = read('scripts/lib/b2-lifecycle.sh');
+requireMatch(
+  b2Lifecycle.includes('require_safe_b2_rclone_environment') &&
+    b2Lifecycle.includes('pin_b2_rclone_contract() (') &&
+    b2Lifecycle.includes('umask 077') &&
+    b2Lifecycle.includes('temporary_path=$(mktemp "${output_path}.tmp.XXXXXX")') &&
+    b2Lifecycle.includes('chmod 600 "$temporary_path"') &&
+    b2Lifecycle.includes('b2_authorize_account') &&
+    b2Lifecycle.includes('b2_list_buckets') &&
+    b2Lifecycle.includes('remote_type" != b2') &&
+    b2Lifecycle.includes('hard_delete" != false') &&
+    b2Lifecycle.includes('($allowed.capabilities | sort)') &&
+    b2Lifecycle.includes('($allowed.capabilities | unique | length)') &&
+    b2Lifecycle.includes('["listBuckets", "listFiles", "readFiles", "writeFiles", "readBucketRetentions", "readBucketEncryption"] | sort') &&
+    b2Lifecycle.includes('isFileLockEnabled == true') &&
+    b2Lifecycle.includes('defaultServerSideEncryption.value.mode == "SSE-B2"') &&
+    b2Lifecycle.includes('def overlaps($namespace; $rule_prefix)') &&
+    b2Lifecycle.includes('["db/", "uploads/", "manifests/"]'),
+  'B2 verifier must require native non-destructive config, an exact capability set, encryption, Object Lock, and all lifecycle namespaces',
+);
+requireMatch(
+  b2Lifecycle.includes('--netrc-file "$netrc_file"') &&
+    b2Lifecycle.includes('--header "@${authorization_header}"') &&
+    !/curl[^\n]*(?:-u|--user)\b/.test(b2Lifecycle),
+  'B2 lifecycle verification must keep application credentials and authorization tokens out of process argv',
+);
+requireMatch(
+  (b2Lifecycle.match(/command curl -q -sS/g) || []).length === 2,
+  'Every B2 lifecycle verifier request must ignore user curlrc before processing any other option',
+);
+
+const existingCiphertextRetention = read('scripts/lock-existing-b2-ciphertext.sh');
+const retentionEvidenceIndex = existingCiphertextRetention.indexOf('EVIDENCE_STAGING_PATH="$(mktemp');
+const retentionCredentialIndex = existingCiphertextRetention.indexOf('load_credentials\n');
+requireMatch(
+  existingCiphertextRetention.includes('B2_RETENTION_CUTOVER_APPROVED:-false') &&
+    existingCiphertextRetention.includes('Apply mode requires a durable owner-only --evidence destination.') &&
+    retentionEvidenceIndex >= 0 &&
+    retentionCredentialIndex >= 0 &&
+    retentionEvidenceIndex < retentionCredentialIndex &&
+    existingCiphertextRetention.includes('chmod 600 "$EVIDENCE_STAGING_PATH"') &&
+    existingCiphertextRetention.includes('ln -- "$EVIDENCE_STAGING_PATH" "$EVIDENCE_PATH"'),
+  'Existing ciphertext retention apply must require separate approval and reserve durable owner-only evidence before credentials',
+);
+requireMatch(
+  existingCiphertextRetention.includes('b2_list_file_versions') &&
+    existingCiphertextRetention.includes('api_post b2_update_file_retention') &&
+    existingCiphertextRetention.includes('readFileRetentions') &&
+    existingCiphertextRetention.includes('writeFileRetentions') &&
+    !existingCiphertextRetention.includes('b2_delete_file_version') &&
+    !existingCiphertextRetention.includes('b2_hide_file') &&
+    !existingCiphertextRetention.includes('b2_copy_file') &&
+    !existingCiphertextRetention.includes('b2_upload_file') &&
+    !existingCiphertextRetention.includes('bypassGovernance'),
+  'Existing ciphertext retention must expose only exact version inventory and non-bypass retention updates',
+);
+requireMatch(
+  (existingCiphertextRetention.match(/curl -q /g) || []).length === 2 &&
+    existingCiphertextRetention.includes('handle_signal SIGTERM 143') &&
+    existingCiphertextRetention.includes('mutationMayHaveOccurred'),
+  'Existing ciphertext retention must ignore curlrc and preserve partial-mutation evidence on handled signals',
+);
+
+const backupManifest = read('scripts/lib/backup-manifest.sh');
+requireMatch(
+  backupManifest.includes('\\"version\\":1') &&
+    backupManifest.includes('sha256') &&
+    backupManifest.includes('bytes') &&
+    backupManifest.includes('--detach-sign') &&
+    backupManifest.includes('VALIDSIG') &&
+    backupManifest.includes('total == 1 && exact == 1') &&
+    backupManifest.includes('cmp -s -- "$manifest_path" "$expected_manifest"'),
+  'Signed backup provenance must bind canonical set metadata, hashes, bytes, and one exact signer',
+);
+
+const productionEnv = read('.env.production.example');
+for (const setting of [
+  'BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT=',
+  'BACKUP_SCHEDULED_MAX_SETS=7',
+  'BACKUP_PREDEPLOY_MAX_SETS=3',
+  'BACKUP_LEGACY_MAX_SETS=3',
+  'BACKUP_LOCAL_ENCRYPTION_REQUIRED=true',
+  'BACKUP_SIGNED_MANIFEST_REQUIRED=true',
+  'B2_REMOTE_RETAIN_DAYS=90',
+  'B2_HIDDEN_VERSION_GRACE_DAYS=30',
+]) {
+  requireMatch(productionEnv.split(/\r?\n/).includes(setting), `.env.production.example must document ${setting}`);
+}
+
+const restoreOffsite = read('scripts/restore-offsite.sh');
+requireMatch(restoreOffsite.includes('Usage: $0 SET_ID'), 'Off-site restore help must request the full backup set ID');
+requireMatch(
+  restoreOffsite.includes('scheduled_20260716_030000') &&
+    restoreOffsite.includes('predeploy_20260716_120000') &&
+    restoreOffsite.includes('Legacy timestamp-only IDs remain accepted'),
+  'Off-site restore help must document scheduled, predeploy, and legacy set ID forms',
+);
+requireMatch(restoreOffsite.includes('umask 077'), 'Off-site restore must create encrypted and plaintext artifacts owner-only');
+requireMatch(
+  restoreOffsite.includes('[ -L "${BACKUP_DIR}" ]') && restoreOffsite.includes('chmod 700 "${BACKUP_DIR}"'),
+  'Off-site restore must reject a symlinked backup directory and enforce owner-only directory mode',
+);
+requireMatch(
+  /flock is required for concurrency-safe off-site restores/.test(restoreOffsite) && restoreOffsite.includes('flock -n 8'),
+  'Off-site restore must serialize artifact creation with an owner-only lock',
+);
+requireMatch(
+  restoreOffsite.includes('ALLOW_PLAINTEXT_OFFSITE_RESTORE:-false') &&
+    restoreOffsite.includes('plaintext off-site restore requires ALLOW_PLAINTEXT_OFFSITE_RESTORE=true'),
+  'Legacy plaintext off-site restore must require an explicit operator override',
+);
+requireMatch(
+  restoreOffsite.includes('source "$BACKUP_MANIFEST_LIBRARY"') &&
+    restoreOffsite.includes('ALLOW_UNSIGNED_ENCRYPTED_RESTORE:-false') &&
+    restoreOffsite.includes('Cannot enumerate signed backup manifests; refusing a downgrade to unsigned restore.'),
+  'Encrypted restores must require signed provenance unless an explicit legacy-only override is set',
+);
+const manifestVerifyIndex = restoreOffsite.indexOf('verify_backup_manifest \\');
+const databaseDecryptIndex = restoreOffsite.indexOf('gpg --batch --yes --output "$DB_TEMP" --decrypt');
+const uploadsDecryptIndex = restoreOffsite.indexOf('gpg --batch --yes --output "$UPLOADS_TEMP" --decrypt');
+requireMatch(
+  manifestVerifyIndex >= 0 &&
+    manifestVerifyIndex < databaseDecryptIndex &&
+    manifestVerifyIndex < uploadsDecryptIndex,
+  'Encrypted restore must verify the exact signed ciphertext set before decrypting either artifact',
+);
+requireMatch(
+  restoreOffsite.includes('RESTORE_COMPLETE=false') &&
+    restoreOffsite.includes('trap cleanup_restore_partials EXIT') &&
+    restoreOffsite.includes('if [ "$DB_OUTPUT_CREATED" = true ]; then rm -f -- "$DB_OUTPUT"; fi') &&
+    restoreOffsite.includes('if [ "$UPLOADS_GPG_OUTPUT_CREATED" = true ]; then rm -f -- "$UPLOADS_GPG_OUTPUT"; fi'),
+  'Off-site restore must remove partial final and temporary artifacts on failure',
+);
+requireMatch(
+  restoreOffsite.includes('pg_restore --list "$DB_TEMP"') &&
+    restoreOffsite.includes('tar -tzf "$archive_path"') &&
+    restoreOffsite.includes('tar -tvzf "$archive_path"') &&
+    restoreOffsite.includes('entry_type != "-" && entry_type != "d"') &&
+    restoreOffsite.includes('index(entry, "app/uploads/") != 1') &&
+    restoreOffsite.includes('mv -n -- "$source_path" "$destination_path"') &&
+    restoreOffsite.indexOf('chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"') < restoreOffsite.indexOf('commit_restore_artifact()') &&
+    !restoreOffsite.includes('chmod 600 "$destination_path"'),
+  'Off-site restore must validate database and safe uploads archive policy before the no-clobber final move',
+);
 
 const compose = read('docker-compose.prod.yml');
+requireMatch((compose.match(/dockerfile:\s*Dockerfile\.backend/g) || []).length === 1, 'Production must build Dockerfile.backend exactly once');
+requireMatch((compose.match(/^\s+image:\s+neryth-app\s*$/gm) || []).length === 2, 'Backend and worker must reuse the same neryth-app image');
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
 requireMatch(directUrls.every((line) => line.includes('APP_DB_USER') && !line.includes('POSTGRES_USER')), 'Long-running services must not receive the PostgreSQL owner credential');
+
+const backendDockerfile = read('Dockerfile.backend');
+requireMatch(!/chown -R node:node[^\n]*node_modules/.test(backendDockerfile), 'Backend image must not duplicate node_modules in a recursive chown layer');
+
+const rollbackHelper = read('scripts/lib/deploy-rollback.sh');
+const rollbackPreparation = deploy.slice(deploy.indexOf('prepare_rollback_compose_override()'), deploy.indexOf('\nwait_for_health()'));
+const rollbackFunction = deploy.slice(deploy.indexOf('deployment_failed()'), deploy.indexOf("\ntrap 'deployment_failed"));
+const rollbackSnapshot = deploy.slice(deploy.indexOf('ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"'), deploy.indexOf('\n# Avoid a no-cache build'));
+requireMatch(
+  !deploy.includes('select_shared_app_rollback_image') &&
+    !deploy.includes('APP_ROLLBACK_IMAGE_ID') &&
+    !deploy.includes('neryth-rollback-app') &&
+    !rollbackFunction.includes('restore_image_ref'),
+  'Deploy must not collapse distinct service snapshots into one shared rollback image',
+);
+requireMatch(
+  rollbackSnapshot.includes('BACKEND_ROLLBACK_IMAGE_REF="neryth-rollback-backend:${ROLLBACK_TAG_SHA}"') &&
+    rollbackSnapshot.includes('WORKER_ROLLBACK_IMAGE_REF="neryth-rollback-worker:${ROLLBACK_TAG_SHA}"') &&
+    rollbackSnapshot.includes('FRONTEND_ROLLBACK_IMAGE_REF="neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"') &&
+    rollbackSnapshot.includes('docker image tag "$BACKEND_IMAGE_ID" "$BACKEND_ROLLBACK_IMAGE_REF"') &&
+    rollbackSnapshot.includes('docker image tag "$WORKER_IMAGE_ID" "$WORKER_ROLLBACK_IMAGE_REF"') &&
+    rollbackSnapshot.includes('docker image tag "$FRONTEND_IMAGE_ID" "$FRONTEND_ROLLBACK_IMAGE_REF"'),
+  'Deploy must preserve each service snapshot under its own immutable rollback tag',
+);
+requireMatch(
+  rollbackSnapshot.includes('verify_image_ref_id "$BACKEND_ROLLBACK_IMAGE_REF" "$BACKEND_IMAGE_ID"') &&
+    rollbackSnapshot.includes('verify_image_ref_id "$WORKER_ROLLBACK_IMAGE_REF" "$WORKER_IMAGE_ID"') &&
+    rollbackSnapshot.includes('verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID"'),
+  'Deploy must verify every immutable rollback tag against its original service snapshot ID',
+);
+requireMatch(
+  rollbackPreparation.includes('"$BACKEND_ROLLBACK_IMAGE_REF"') &&
+    rollbackPreparation.includes('"$WORKER_ROLLBACK_IMAGE_REF"') &&
+    rollbackPreparation.includes('"$FRONTEND_ROLLBACK_IMAGE_REF"') &&
+    !rollbackPreparation.includes('BACKEND_IMAGE_REF') &&
+    !rollbackPreparation.includes('WORKER_IMAGE_REF') &&
+    !rollbackPreparation.includes('FRONTEND_IMAGE_REF'),
+  'Rollback override must use immutable service tags rather than mutable Config.Image references',
+);
+requireMatch(
+  rollbackFunction.includes('-f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE"') &&
+    rollbackFunction.includes('up -d --no-build --force-recreate backend worker frontend'),
+  'Rollback must recreate services from the base Compose file plus the exact-image override without building',
+);
+requireMatch(
+  rollbackFunction.includes('[ "$backend_rollback_id" != "$BACKEND_IMAGE_ID" ]') &&
+    rollbackFunction.includes('[ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ]') &&
+    rollbackFunction.includes('[ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]'),
+  'Rollback must verify each recreated service against its own original snapshot ID',
+);
+requireMatch(
+  rollbackHelper.includes('write_rollback_compose_override()') &&
+    rollbackHelper.includes('Rollback override target must be a caller-created regular file.') &&
+    rollbackHelper.includes('chmod 600 "$staging_file"') &&
+    rollbackHelper.includes('mv -f -- "$staging_file" "$override_file"') &&
+    rollbackHelper.includes('backend: { image: $backend }') &&
+    rollbackHelper.includes('worker: { image: $worker }') &&
+    rollbackHelper.includes('frontend: { image: $frontend }'),
+  'Rollback override must atomically replace a caller-owned path with an exact per-service image mapping',
+);
+requireMatch(
+  deploy.includes('trap cleanup_deploy_temp_files EXIT') &&
+    rollbackPreparation.indexOf('ROLLBACK_COMPOSE_OVERRIDE="') < rollbackPreparation.indexOf(': > "$ROLLBACK_COMPOSE_OVERRIDE"') &&
+    !rollbackPreparation.includes('mktemp') &&
+    deploy.includes('rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE_STAGING"') &&
+    deploy.includes('rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE"') &&
+    rollbackFunction.includes('cleanup_rollback_compose_override'),
+  'Rollback temp paths must enter trap coverage before creation and receive best-effort cleanup',
+);
 
 const seed = read('backend/prisma/seed.ts');
 const ownerSeed = seed.slice(seed.indexOf('// GOD USER'), seed.indexOf('Demo Users:'));
@@ -79,12 +598,24 @@ requireMatch(deploy.includes('wait_for_health "Rollback" 12 false'), 'Rollback h
 requireMatch(monitor.includes('LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"'), 'Health monitor must probe the apex landing host');
 requireMatch(monitor.includes('check_landing()'), 'Health monitor must validate the public landing');
 requireMatch(monitor.includes('expected_lang'), 'Health monitor must validate the visible TR/EN locale');
+requireMatch(
+  monitor.includes('/cdn-cgi/(scripts|challenge-platform)/|__CF[$]cv[$]params') &&
+    monitor.includes('html_cache_lc" != *no-transform*'),
+  'Health monitor must reject Cloudflare HTML runtime injection and require no-transform',
+);
 requireMatch(monitor.includes('/__neryth_monitor_unknown__/'), 'Health monitor must validate a real unknown-path 404');
 requireMatch(monitor.includes('max-age=31536000') && monitor.includes('immutable'), 'Health monitor must validate immutable landing asset caching');
 requireMatch(monitor.includes('image/') && monitor.includes('font/'), 'Health monitor must accept immutable landing image and font assets');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false false'), 'Rollback health must disable both landing and service-worker checks');
 
 const caddy = read('Caddyfile');
+const landingHtmlHandler = caddy.slice(caddy.indexOf('handle @landing_html {'), caddy.indexOf('@landing_meta path'));
+requireMatch(
+  landingHtmlHandler.includes('header Cache-Control "no-store, no-cache, must-revalidate, no-transform, max-age=0"'),
+  'Landing HTML must prevent Cloudflare email and JavaScript-detection rewriting with no-transform',
+);
+const landingMetaMatcher = caddy.slice(caddy.indexOf('@landing_meta path'), caddy.indexOf('handle @landing_meta {'));
+requireMatch(landingMetaMatcher.includes('/.well-known/security.txt'), 'Landing metadata handler must serve the standard security contact file');
 const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
 requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
 requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');

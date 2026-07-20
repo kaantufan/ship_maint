@@ -186,6 +186,21 @@ test('release check enforces the exact public artifact extension and rejects all
   await assert.rejects(() => checkRelease(root, []), /forbidden landing dotfile directory/i);
 });
 
+test('release check permits only the standard security contact inside .well-known', async () => {
+  const approvedRoot = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
+  await mkdir(path.join(approvedRoot, '.well-known'));
+  const approved = '.well-known/security.txt';
+  await writeFile(path.join(approvedRoot, approved), 'Contact: mailto:sales@neryth.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n');
+  await checkRelease(approvedRoot, [approved]);
+
+  for (const file of ['.well-known/credentials.txt', '.well-known/.env', '.well-known/nested/security.txt']) {
+    const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), 'safe');
+    await assert.rejects(() => checkRelease(root, [file]), /forbidden landing dotfile/i);
+  }
+});
+
 test('release check rejects arbitrary binary paths despite an allowed extension', async () => {
   for (const file of ['secret.jpg', 'assets/secret.webp', 'assets/secret.woff2']) {
     const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));

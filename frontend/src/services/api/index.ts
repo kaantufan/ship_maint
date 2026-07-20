@@ -20,9 +20,16 @@ export type {
     ChangeTenantAccessRoleInput,
     ChangeTenantAccessStateInput,
     CreateTenantAccessInput,
+    ReconcileTenantInvitationInput,
     TenantAccessAction,
+    TenantAccessMutationResponse,
     TenantAccessUser,
     TenantAssignableRole,
+    TenantInvitationDeliveryStatus,
+    TenantInvitationExecutionStatus,
+    TenantInvitationReconciliationDecision,
+    TenantInvitationReconciliationReasonCode,
+    TenantInvitationSummary,
 } from './tenantAccess';
 export { dashboardAPI, fleetAPI } from './dashboard';
 export { notificationsAPI } from './notifications';

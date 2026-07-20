@@ -8,7 +8,6 @@ import { useFacilityStore } from '../store/facilityStore';
 import type { Sector } from '../store/facilityStore';
 import {
     CAPABILITY_KEYS,
-    FLEET_SECTORS,
     type CapabilityMap,
 } from './capabilityRegistry';
 import {
@@ -281,9 +280,7 @@ describe('rendered capability parity across the desktop shell and direct URLs', 
         }
         if (['ADMIN', 'SUPER_ADMIN'].includes(role)) expect(checklistsLink).not.toBeNull();
         else expect(checklistsLink).toBeNull();
-        const fleetLink = screen.queryByRole('link', { name: 'Fleet' });
-        if (FLEET_SECTORS.includes(sector)) expect(fleetLink).not.toBeNull();
-        else expect(fleetLink).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Systems' })).toHaveAttribute('href', '/assets');
     });
 
     it.each(roles.flatMap((role) => paritySectors.flatMap((sector) => (
