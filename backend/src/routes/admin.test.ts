@@ -1300,6 +1300,239 @@ describe('Admin Routes', () => {
         });
     });
 
+    describe('adversarial admin mutation failures', () => {
+        const targetId = '22222222-2222-4222-8222-222222222222';
+
+        beforeEach(() => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+        });
+
+        afterEach(() => {
+            delete process.env.ENABLE_CUSTOM_DOMAINS;
+        });
+
+        it('audits an already-verified domain without mutating it or recording the hostname', async () => {
+            const hostname = 'private-vessel.example.test';
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-verified', domain: hostname, companyId: 't-1', verified: true,
+                company: { id: 't-1', isActive: true },
+            });
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(
+                buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-verified' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.tenantDomain.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'DOMAIN_VERIFY',
+                    result: { outcome: 'success' },
+                }),
+            }));
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain(hostname);
+        });
+
+        it('does not expose success when a no-op domain verification cannot be audited', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-verified', domain: 'private-vessel.example.test', companyId: 't-1', verified: true,
+                company: { id: 't-1', isActive: true },
+            });
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(
+                buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-verified' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('fails closed when DNS denial auditing is unavailable and redacts the hostname', async () => {
+            const hostname = 'private-vessel.example.test';
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-unverified', domain: hostname, companyId: 't-1', verified: false,
+                company: { id: 't-1', isActive: true },
+            });
+            mockResolveCname.mockImplementationOnce((_domain, callback) => {
+                callback(null, ['attacker-controlled.example.test']);
+            });
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(
+                buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-unverified' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain(hostname);
+        });
+
+        it('rolls domain verification back when its success audit cannot be persisted', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-unverified', domain: 'private-vessel.example.test', companyId: 't-1', verified: false,
+                company: { id: 't-1', isActive: true },
+            });
+            let committed = false;
+            const tx = {
+                tenantDomain: {
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                    findFirst: vi.fn().mockResolvedValue({ id: 'dom-unverified', companyId: 't-1', verified: true }),
+                },
+                adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
+            };
+            mockPrisma.$transaction.mockImplementationOnce(async (callback: (client: typeof tx) => unknown) => {
+                const result = await callback(tx);
+                committed = true;
+                return result;
+            });
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(
+                buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-unverified' } }),
+                res,
+            );
+
+            expect(tx.tenantDomain.updateMany).toHaveBeenCalledOnce();
+            expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
+            expect(committed).toBe(false);
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        });
+
+        it('fails closed when a missing domain denial cannot be audited', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+
+            await getHandler('delete', '/tenants/:id/domains/:domainId')(
+                buildAdminReq({ method: 'DELETE', params: { id: 't-1', domainId: 'dom-missing' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('fails closed before DNS lookup when a domain belongs to another tenant and denial auditing fails', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-cross-tenant', domain: 'private-other-tenant.example.test',
+                companyId: 'other-tenant', verified: false,
+                company: { id: 'other-tenant', isActive: true },
+            });
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(
+                buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-cross-tenant' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(mockResolveCname).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls))
+                .not.toContain('private-other-tenant.example.test');
+        });
+
+        it('audits duplicate admin denial without recording identity or credential material', async () => {
+            const email = 'private-admin@example.test';
+            const password = 'SecretPassword123';
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ id: targetId, email });
+            const res = createMockRes();
+
+            await getHandler('post', '/users')(
+                buildAdminReq({
+                    method: 'POST',
+                    body: { email, name: 'Private Admin', password, role: 'PLATFORM_ADMIN' },
+                }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(409);
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            const auditJson = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls);
+            expect(auditJson).toContain('EMAIL_EXISTS');
+            expect(auditJson).not.toContain(email);
+            expect(auditJson).not.toContain(password);
+            expect(auditJson).not.toContain('Private Admin');
+        });
+
+        it.each([
+            [{ role: 'PLATFORM_SUPPORT' }, 'role'],
+            [{ isActive: false }, 'isActive'],
+        ])('audits self-modification denial for %s without entering a mutation transaction', async (body, changedField) => {
+            const res = createMockRes();
+
+            await getHandler('patch', '/users/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: MOCK_ADMIN_USER.id }, body }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('CANNOT_MODIFY_SELF');
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'ADMIN_USER_UPDATE',
+                    result: { outcome: 'failure', code: 'CANNOT_MODIFY_SELF' },
+                    metadata: expect.objectContaining({
+                        target: expect.objectContaining({ metadata: { changedFields: [changedField] } }),
+                    }),
+                }),
+            }));
+        });
+
+        it('fails closed when a missing-admin update denial cannot be audited or leak the proposed name', async () => {
+            const proposedName = 'Private Proposed Name';
+            mockPrisma.adminUser.findUnique.mockResolvedValue(null);
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+
+            await getHandler('patch', '/users/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: targetId }, body: { name: proposedName } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain(proposedName);
+        });
+
+        it('returns audit-unavailable when both an admin update and its failure audit fail', async () => {
+            const proposedName = 'Private Proposed Name';
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: targetId, email: 'private-admin@example.test', role: 'PLATFORM_ADMIN', isActive: true,
+            });
+            mockPrisma.adminUser.update.mockRejectedValueOnce(new Error('database unavailable'));
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+
+            await getHandler('patch', '/users/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: targetId }, body: { name: proposedName } }),
+                res,
+            );
+
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledOnce();
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain(proposedName);
+        });
+    });
+
     // ==========================================
     // GET /audit-logs
     // ==========================================

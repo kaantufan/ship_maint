@@ -308,6 +308,183 @@ describe('admin auth security mutation audit', () => {
         }));
     });
 
+    it('audits an inactive step-up session without leaking challenge material', async () => {
+        mocks.tx.adminSession.updateMany.mockResolvedValueOnce({ count: 0 });
+        const loginId = 'step-up-login-secret';
+        const responseSecret = 'step-up-response-secret';
+        const res = response();
+
+        await handler('post', '/admin/session/step-up/verify')(request({
+            body: { loginId, response: { id: responseSecret } },
+        }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_SESSION_REQUIRED');
+        expect(mocks.tx.adminUser.findFirst).not.toHaveBeenCalled();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_SESSION_STEP_UP',
+            result: { outcome: 'failure', code: 'ADMIN_SESSION_REQUIRED' },
+        }), undefined);
+        const auditJson = JSON.stringify(mocks.audit.mock.calls);
+        expect(auditJson).not.toContain(loginId);
+        expect(auditJson).not.toContain(responseSecret);
+    });
+
+    it('fails closed when an authenticated step-up denial cannot be audited', async () => {
+        mocks.verifyAuthentication.mockResolvedValueOnce({
+            adminUserId: 'different-admin', credentialId: 'credential-row', newCounter: 1,
+        });
+        mocks.audit.mockRejectedValueOnce(new Error('audit unavailable'));
+        const res = response();
+
+        await handler('post', '/admin/session/step-up/verify')(request({
+            body: { loginId: 'step-up-login-secret', response: { id: 'step-up-response-secret' } },
+        }), res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+    });
+
+    it('clears local cookies without a database mutation when no authenticated session exists', async () => {
+        const res = response();
+
+        await handler('post', '/admin/session/logout')(
+            request({ adminUser: undefined, adminSessionId: undefined }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.loggedOut).toBe(true);
+        expect(res.clearCookie).toHaveBeenCalledTimes(3);
+        expect(mocks.transaction).not.toHaveBeenCalled();
+        expect(mocks.audit).not.toHaveBeenCalled();
+    });
+
+    it('rolls logout back and withholds cookie success when its audit write fails', async () => {
+        let committed = false;
+        mocks.transaction.mockImplementationOnce(async (callback: (client: typeof mocks.tx) => unknown) => {
+            const result = await callback(mocks.tx);
+            committed = true;
+            return result;
+        });
+        mocks.audit.mockRejectedValueOnce(new Error('audit unavailable'));
+        const res = response();
+
+        await handler('post', '/admin/session/logout')(request(), res);
+
+        expect(mocks.tx.adminSession.updateMany).toHaveBeenCalledOnce();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_SESSION_LOGOUT',
+            result: expect.objectContaining({ outcome: 'success' }),
+        }), mocks.tx);
+        expect(committed).toBe(false);
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it('durably audits logout mutation failure outside the failed transaction', async () => {
+        mocks.tx.adminSession.updateMany.mockRejectedValueOnce(new Error('database unavailable'));
+        const res = response();
+
+        await handler('post', '/admin/session/logout')(request(), res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_SESSION_LOGOUT_FAILED');
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_SESSION_LOGOUT',
+            request: expect.objectContaining({ path: '/admin/session/logout', params: {}, query: {} }),
+            result: { outcome: 'failure', code: 'ADMIN_SESSION_LOGOUT_FAILED' },
+        }), undefined);
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it('denies logout-all before a mutation transaction when authentication context is missing', async () => {
+        const res = response();
+
+        await handler('post', '/admin/session/logout-all')(request({ adminUser: undefined }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_AUTH_REQUIRED');
+        expect(mocks.transaction).not.toHaveBeenCalled();
+    });
+
+    it('returns audit-unavailable without exposing logout-all success when audit persistence fails', async () => {
+        mocks.audit.mockRejectedValueOnce(new Error('audit unavailable'));
+        const res = response();
+
+        await handler('post', '/admin/session/logout-all')(request(), res);
+
+        expect(mocks.tx.adminSession.updateMany).toHaveBeenCalledOnce();
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it('audits a targeted session revocation race without reporting success', async () => {
+        mocks.tx.adminSession.updateMany.mockResolvedValueOnce({ count: 0 });
+        const res = response();
+
+        await handler('delete', '/admin/sessions/:sessionId')(
+            request({ method: 'DELETE', params: { sessionId: 'session-target' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('ADMIN_SESSION_NOT_FOUND');
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_SESSION_REVOKE',
+            result: { outcome: 'failure', code: 'ADMIN_SESSION_NOT_FOUND' },
+        }), undefined);
+    });
+
+    it('rolls passkey enrollment back when the authenticated session disappears', async () => {
+        mocks.tx.adminSession.updateMany.mockResolvedValueOnce({ count: 0 });
+        const loginId = 'enrollment-login-secret';
+        const responseSecret = 'enrollment-response-secret';
+        const passkeyName = 'Private bridge laptop';
+        const res = response();
+
+        await handler('post', '/admin/passkeys/verify')(request({
+            body: { loginId, response: { id: responseSecret }, name: passkeyName },
+        }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_SESSION_REQUIRED');
+        expect(mocks.verifyRegistration).toHaveBeenCalledWith(
+            loginId, 'session-current', { id: responseSecret }, passkeyName, mocks.tx,
+        );
+        expect(mocks.tx.adminSession.findUnique).not.toHaveBeenCalled();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_PASSKEY_ENROLL',
+            result: { outcome: 'failure', code: 'ADMIN_SESSION_REQUIRED' },
+        }), undefined);
+        const auditJson = JSON.stringify(mocks.audit.mock.calls);
+        expect(auditJson).not.toContain(loginId);
+        expect(auditJson).not.toContain(responseSecret);
+        expect(auditJson).not.toContain(passkeyName);
+    });
+
+    it('audits a missing passkey deletion without recording its credential identifier', async () => {
+        const credentialId = Buffer.from('private-missing-credential').toString('base64url');
+        mocks.tx.adminWebAuthnCredential.deleteMany.mockResolvedValueOnce({ count: 0 });
+        const res = response();
+
+        await handler('delete', '/admin/passkeys/:credentialId')(
+            request({ method: 'DELETE', params: { credentialId } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('ADMIN_PASSKEY_NOT_FOUND');
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_PASSKEY_DELETE',
+            request: expect.objectContaining({ path: '/admin/passkeys/:credentialId', params: {}, query: {} }),
+            result: { outcome: 'failure', code: 'ADMIN_PASSKEY_NOT_FOUND' },
+        }), undefined);
+        expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(credentialId);
+    });
+
     it('does not audit validation-only challenge option generation', async () => {
         await handler('post', '/admin/passkeys/options')(request(), response());
         await handler('post', '/admin/session/step-up/options')(request(), response());
