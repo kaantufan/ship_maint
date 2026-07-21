@@ -401,7 +401,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         const createCount = await create.count();
         const offlineDiagnostic = {
             ...domDiagnostic,
-            offlineEventObserved,
+            offlineEventObserved: offlineEventObserved,
             createButton: {
                 count: createCount,
                 disabled: createCount > 0 ? await create.first().isDisabled() : null,

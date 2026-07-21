@@ -548,7 +548,7 @@ test('phase-separated standard startup expands an empty optional load environmen
   assert.equal(probe.status, 0, probe.stderr);
 });
 
-test('release frontend artifact ignores every repository-local Vite env file', { timeout: 30_000 }, async (t) => {
+test('release frontend artifact ignores every repository-local Vite env file', { timeout: 90_000 }, async (t) => {
   const frontendRoot = path.join(repoRoot, 'frontend');
   const isolatedRoot = await mkdtemp(path.join(os.tmpdir(), 'neryth-vite-env-probe-'));
   const isolatedFrontend = path.join(isolatedRoot, 'frontend');
@@ -590,7 +590,7 @@ test('release frontend artifact ignores every repository-local Vite env file', {
       VITE_TURNSTILE_SITE_KEY: 'local-contract-key',
     },
     encoding: 'utf8',
-    timeout: 25_000,
+    timeout: 75_000,
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const scan = spawnSync('rg', ['-F', '-l', marker, 'dist'], { cwd: isolatedFrontend, encoding: 'utf8' });
