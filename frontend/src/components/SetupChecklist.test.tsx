@@ -193,7 +193,9 @@ describe('SetupChecklist RBAC visibility', () => {
         expect(document.querySelector('[href="/slas"]')).not.toBeNull();
         expect(screen.queryByText('onboarding.setup.firstFacility')).not.toBeInTheDocument();
 
-        fireEvent.click(screen.getByRole('button', { name: 'onboarding.setup.showCompleted' }));
+        const completedStepsToggle = screen.getByRole('button', { name: 'onboarding.setup.showCompleted' });
+        expect(completedStepsToggle).toHaveClass('min-w-[44px]');
+        fireEvent.click(completedStepsToggle);
         expect(screen.getByText('onboarding.setup.firstFacility')).toBeInTheDocument();
     });
 

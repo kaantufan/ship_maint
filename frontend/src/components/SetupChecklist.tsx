@@ -173,7 +173,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
                                 type="button"
                                 onClick={() => setCompletedExpanded((current) => !current)}
                                 aria-expanded={completedExpanded}
-                                className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 text-sm text-n-muted transition-colors hover:bg-n-panel-alt hover:text-n-text"
+                                className="flex min-h-[44px] min-w-[44px] w-full items-center gap-2 rounded-lg px-2 text-sm text-n-muted transition-colors hover:bg-n-panel-alt hover:text-n-text"
                             >
                                 <CaretDown className={`h-4 w-4 transition-transform ${completedExpanded ? "rotate-180" : ""}`} />
                                 {completedExpanded
