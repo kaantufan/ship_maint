@@ -358,8 +358,6 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             delete probeWindow.__cp4OfflineEventProbe;
             return observed;
         });
-        const materialRequestsPage = page.getByRole('main');
-        const create = materialRequestsPage.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
         const domDiagnostic = await page.evaluate(() => {
             const normalize = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
             const redact = (value: string | null | undefined) => normalize(value)
@@ -376,6 +374,9 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             };
             const main = document.querySelector('main');
             const statuses = Array.from(document.querySelectorAll<HTMLElement>('[role="status"]')).filter(isVisible);
+            const createButton = Array.from(main?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((button) => (
+                /new material request|yeni malzeme talebi/i.test(normalize(button.textContent))
+            ));
             const globalOffline = statuses.find((element) => (
                 !main?.contains(element)
                 && /offline|cached reads only|çevrimdışı|yalnızca önbellekteki veriler/i.test(normalize(element.textContent))
@@ -392,25 +393,22 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
                 globalOfflineBanner: globalOffline
                     ? { visible: true, text: redact(globalOffline.textContent) }
                     : { visible: false, text: null },
+                createButton: createButton
+                    ? { count: 1, disabled: createButton.disabled, ariaDisabled: createButton.getAttribute('aria-disabled') }
+                    : { count: 0, disabled: null, ariaDisabled: null },
                 routeHeading: redact(main?.querySelector('h1, h2')?.textContent),
             };
         });
-        const createCount = await create.count();
-        const createDisabled = createCount > 0 ? await create.first().isDisabled() : null;
-        const createAriaDisabled = createCount > 0 ? await create.first().getAttribute('aria-disabled') : null;
         const offlineDiagnostic = {
             ...domDiagnostic,
             offlineEventObserved: offlineEventObserved,
-            createButton: {
-                count: createCount,
-                disabled: createDisabled,
-                ariaDisabled: createAriaDisabled,
-            },
         };
         const diagnosticMessage = `CP4 offline diagnostic: ${JSON.stringify(offlineDiagnostic)}`;
         const hasOfflineNotice = domDiagnostic.globalOfflineBanner.visible
             || domDiagnostic.visibleStatuses.some(({ text }) => /internet connection is required|internet bağlantısı gerekir|offline|çevrimdışı/i.test(text));
-        const createMutationBlocked = createCount === 0 || createDisabled === true || createAriaDisabled === 'true';
+        const createMutationBlocked = domDiagnostic.createButton.count === 0
+            || domDiagnostic.createButton.disabled === true
+            || domDiagnostic.createButton.ariaDisabled === 'true';
         expect(offlineEventObserved, diagnosticMessage).toBe(true);
         expect(hasOfflineNotice, diagnosticMessage).toBe(true);
         // Capability snapshots deliberately fail closed when their background
