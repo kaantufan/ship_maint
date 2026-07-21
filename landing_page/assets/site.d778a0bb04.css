@@ -184,6 +184,24 @@ html[data-lang="en"] .L-tr { display:none !important; }
 /* ============================================================
    AURORA — hero-scoped atmospheric layer · slow drift, soft
    ============================================================ */
+.hero { overflow:hidden; }
+.hero-blobs { position:absolute; inset:0; z-index:0; pointer-events:none; overflow:hidden; }
+.hero-blobs svg { position:absolute; }
+.hero-blobs .b1 {
+  top:-16%; right:-6%; width:min(46vw,620px); opacity:.5; filter:blur(6px);
+  animation:blobDrift1 26s ease-in-out infinite alternate;
+}
+.hero-blobs .b2 {
+  bottom:-24%; left:-8%; width:min(38vw,500px); opacity:.4; filter:blur(8px);
+  animation:blobDrift2 32s ease-in-out infinite alternate;
+}
+@keyframes blobDrift1 { to { transform:translate(-4%,5%) rotate(12deg); } }
+@keyframes blobDrift2 { to { transform:translate(5%,-4%) rotate(-10deg); } }
+:root[data-anim="calm"] .hero-blobs .b1, :root[data-anim="calm"] .hero-blobs .b2 { opacity:.34; }
+:root[data-anim="off"] .hero-blobs, :root[data-bg="plain"] .hero-blobs { display:none; }
+@media (prefers-reduced-motion: reduce) { .hero-blobs .b1, .hero-blobs .b2 { animation:none; } }
+@media (max-width:860px) { .hero-blobs .b2 { display:none; } }
+
 .aurora { position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0; }
 .aurora i { position:absolute; border-radius:50%; filter:blur(72px); opacity:.85; will-change:transform; }
 .aurora i:nth-child(1) {
