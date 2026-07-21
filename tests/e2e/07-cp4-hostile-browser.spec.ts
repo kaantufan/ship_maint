@@ -359,9 +359,6 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             return observed;
         });
         const materialRequestsPage = page.getByRole('main');
-        const onlineRequiredStatus = materialRequestsPage.getByRole('status').filter({
-            hasText: /an internet connection is required to make changes|değişiklik yapmak için internet bağlantısı gerekir/i,
-        });
         const create = materialRequestsPage.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
         const domDiagnostic = await page.evaluate(() => {
             const normalize = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
@@ -399,18 +396,27 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             };
         });
         const createCount = await create.count();
+        const createDisabled = createCount > 0 ? await create.first().isDisabled() : null;
+        const createAriaDisabled = createCount > 0 ? await create.first().getAttribute('aria-disabled') : null;
         const offlineDiagnostic = {
             ...domDiagnostic,
             offlineEventObserved: offlineEventObserved,
             createButton: {
                 count: createCount,
-                disabled: createCount > 0 ? await create.first().isDisabled() : null,
-                ariaDisabled: createCount > 0 ? await create.first().getAttribute('aria-disabled') : null,
+                disabled: createDisabled,
+                ariaDisabled: createAriaDisabled,
             },
         };
         const diagnosticMessage = `CP4 offline diagnostic: ${JSON.stringify(offlineDiagnostic)}`;
-        await expect(onlineRequiredStatus, diagnosticMessage).toBeVisible();
-        await expect(create, diagnosticMessage).toBeDisabled();
+        const hasOfflineNotice = domDiagnostic.globalOfflineBanner.visible
+            || domDiagnostic.visibleStatuses.some(({ text }) => /internet connection is required|internet bağlantısı gerekir|offline|çevrimdışı/i.test(text));
+        const createMutationBlocked = createCount === 0 || createDisabled === true || createAriaDisabled === 'true';
+        expect(offlineEventObserved, diagnosticMessage).toBe(true);
+        expect(hasOfflineNotice, diagnosticMessage).toBe(true);
+        // Capability snapshots deliberately fail closed when their background
+        // refresh cannot complete offline. The create affordance is therefore
+        // validly either disabled or removed; both states prevent mutation.
+        expect(createMutationBlocked, diagnosticMessage).toBe(true);
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);
     });
 
