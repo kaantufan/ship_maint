@@ -303,7 +303,7 @@ describe('Modal — focus and interaction (B6)', () => {
         );
 
         const closeButton = screen.getByRole('button', { name: 'common.close' });
-        expect(closeButton).toHaveClass('min-h-11', 'min-w-11');
+        expect(closeButton).toHaveClass('min-h-[45px]', 'min-w-[45px]');
         expect(closeButton).not.toHaveAttribute('aria-label', 'Close dialog');
     });
 

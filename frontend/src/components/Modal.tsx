@@ -159,7 +159,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                                 type="button"
                                 onClick={onClose}
                                 aria-label={t('common.close')}
-                                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-n-muted transition-all duration-180 hover:bg-n-panel-alt hover:text-n-text"
+                                className="flex min-h-[45px] min-w-[45px] items-center justify-center rounded-lg text-n-muted transition-all duration-180 hover:bg-n-panel-alt hover:text-n-text"
                             >
                                 <X className="w-4 h-4" />
                             </button>
