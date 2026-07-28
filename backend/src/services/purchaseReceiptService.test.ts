@@ -65,6 +65,16 @@ describe('purchase receipt safety boundary', () => {
     await expect(receivePurchaseOrder(transactional, actor, 'po', { items: [{ purchaseOrderItemId: 'line', quantity: '1' }] }, 'receipt-key')).rejects.toMatchObject({ code: 'PROCUREMENT_RECEIPT_STATE_CONFLICT' });
   });
 
+  it('lets the command boundary replay a completed receipt after the order becomes terminal', async () => {
+    const stored = { receiptId: 'receipt-1', purchaseOrderId: 'po', status: PurchaseOrderStatus.RECEIVED, lines: [] };
+    commandMocks.executeProcurementCommand.mockResolvedValueOnce({ result: stored, replayed: true, commandId: 'command-1' });
+    const client = db({ id: 'po', companyId: 'company', facilityId: 'facility', status: PurchaseOrderStatus.RECEIVED, items: [] });
+
+    await expect(receivePurchaseOrder(client, actor, 'po', {
+      items: [{ purchaseOrderItemId: 'line', quantity: '1' }],
+    }, 'receipt-key')).resolves.toEqual({ result: stored, replayed: true, commandId: 'command-1' });
+  });
+
   it('receives audited stock lines atomically and records exact receipt evidence', async () => {
     const order = {
       id: 'po', companyId: 'company', facilityId: 'facility', status: PurchaseOrderStatus.SENT, version: 1,

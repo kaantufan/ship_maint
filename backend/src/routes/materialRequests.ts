@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware/auth';
+import { requireRole } from '../middleware/requireRole';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { MaterialRequestStatus } from '@prisma/client';
+import { MaterialRequestStatus, UserRole } from '@prisma/client';
 import {
     getMaterialRequest,
     listMaterialRequests,
@@ -72,7 +73,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-router.post('/', authenticate, async (req: Request, res: Response) => {
+router.post('/', authenticate, requireRole(UserRole.TECHNICIAN), async (req: Request, res: Response) => {
     try {
         const currentActor = actor(req);
         const key = requireIdempotency(req, res);
@@ -96,7 +97,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-router.post('/:id/submit', authenticate, async (req: Request, res: Response) => {
+router.post('/:id/submit', authenticate, requireRole(UserRole.TECHNICIAN), async (req: Request, res: Response) => {
     try {
         const currentActor = actor(req);
         const key = requireIdempotency(req, res);

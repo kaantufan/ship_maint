@@ -52,6 +52,7 @@ const orderId = 'order-1';
 const technician = { id: 'tech-1', companyId, name: 'Tech', role: UserRole.TECHNICIAN } as const;
 const manager = { id: 'manager-1', companyId, name: 'Manager', role: UserRole.MANAGER } as const;
 const viewer = { id: 'viewer-1', companyId, name: 'Viewer', role: UserRole.VIEWER } as const;
+const requester = { id: 'requester-1', companyId, name: 'Requester', role: UserRole.REQUESTER } as const;
 
 function requestRow(overrides: Record<string, unknown> = {}): any {
   return {
@@ -133,6 +134,7 @@ describe('procurement workflow durable command coverage', () => {
   it('rejects invalid actors, payloads, keys, and facilities before opening a command', async () => {
     const db = dbWith();
     await expect(createMaterialRequestDurable(db, viewer, { facilityId, reason: 'x', items: [] }, 'key')).rejects.toMatchObject({ code: 'PROCUREMENT_REQUEST_FORBIDDEN' });
+    await expect(createMaterialRequestDurable(db, requester, { facilityId, reason: 'x', items: [] }, 'requester-key')).rejects.toMatchObject({ code: 'PROCUREMENT_REQUEST_FORBIDDEN' });
     await expect(createMaterialRequestDurable(db, technician, { facilityId, reason: 'x', items: [{ inventoryItemId: 'inventory-1', quantity: 1 }] }, 'key')).rejects.toMatchObject({ code: 'INVALID_DECIMAL' });
     await expect(createMaterialRequestDurable(db, technician, { facilityId, reason: 'x', items: [{ inventoryItemId: 'inventory-1', quantity: '1' }] }, '')).rejects.toMatchObject({ code: 'PROCUREMENT_IDEMPOTENCY_REQUIRED' });
     db.facility.findFirst.mockResolvedValueOnce(null);
@@ -172,6 +174,7 @@ describe('procurement workflow durable command coverage', () => {
 
     await expect(updatePurchaseOrderDraftDurable(db, { ...technician, id: 'other-tech' }, orderId, 1, {}, 'forbidden')).rejects.toMatchObject({ code: 'PROCUREMENT_EDIT_FORBIDDEN' });
     await expect(submitMaterialRequestDurable(db, viewer, requestId, 1, 'viewer-submit')).rejects.toMatchObject({ code: 'PROCUREMENT_SUBMIT_FORBIDDEN' });
+    await expect(submitMaterialRequestDurable(db, requester, requestId, 1, 'requester-submit')).rejects.toMatchObject({ code: 'PROCUREMENT_SUBMIT_FORBIDDEN' });
     await expect(submitPurchaseOrderDurable(db, { ...technician, id: 'other-tech' }, orderId, 1, 'other-submit')).rejects.toMatchObject({ code: 'PROCUREMENT_SUBMIT_FORBIDDEN' });
   });
 
@@ -215,6 +218,8 @@ describe('procurement workflow durable command coverage', () => {
     expect((await cancelPurchaseOrderDurable(cancelDb, manager, orderId, 3, 'cancel-po')).result).toBeDefined();
 
     await expect(sendPurchaseOrderDurable(sendDb, technician, orderId, 3, 'bad-send')).rejects.toMatchObject({ code: 'PROCUREMENT_SEND_FORBIDDEN' });
-    await expect(cancelPurchaseOrderDurable(dbWith({ order: orderRow({ status: PurchaseOrderStatus.SENT }) }), manager, orderId, 1, 'bad-cancel')).rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_STATE_CONFLICT' });
+    const terminalDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.SENT }) });
+    terminalDb.purchaseOrder.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(cancelPurchaseOrderDurable(terminalDb, manager, orderId, 1, 'bad-cancel')).rejects.toMatchObject({ code: 'PROCUREMENT_VERSION_CONFLICT' });
   });
 });

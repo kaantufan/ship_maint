@@ -20,6 +20,18 @@ import { buildNestedPurchaseOrderItems, purchaseOrderService } from './purchaseO
 
 const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
 const isAdmin = (role: UserRole) => ADMIN_ROLES.includes(role as (typeof ADMIN_ROLES)[number]);
+const MATERIAL_REQUEST_WRITE_ROLES = [
+  UserRole.TECHNICIAN,
+  UserRole.MANAGER,
+  UserRole.ADMIN,
+  UserRole.SUPER_ADMIN,
+] as const;
+
+function assertMaterialRequestWriter(actor: ProcurementActor, code: string): void {
+  if (!MATERIAL_REQUEST_WRITE_ROLES.includes(actor.role as (typeof MATERIAL_REQUEST_WRITE_ROLES)[number])) {
+    throw new ForbiddenError('Technician or higher permission is required', code);
+  }
+}
 
 function idempotency(input: unknown): string {
   if (typeof input !== 'string' || input.trim().length === 0) {
@@ -334,9 +346,7 @@ export async function createMaterialRequestDurable(
   body: unknown,
   idempotencyKey: string,
 ) {
-  if (actor.role === UserRole.VIEWER) {
-    throw new ForbiddenError('Viewer role cannot create material requests', 'PROCUREMENT_REQUEST_FORBIDDEN');
-  }
+  assertMaterialRequestWriter(actor, 'PROCUREMENT_REQUEST_FORBIDDEN');
   const input = requestPayload(body);
   await assertFacilityAccess(db, actor, input.facilityId);
   const requestId = crypto.randomUUID();
@@ -510,11 +520,9 @@ export async function updatePurchaseOrderDraftDurable(
 }
 
 export async function submitMaterialRequestDurable(db: TenantPrismaClient, actor: ProcurementActor, id: string, expected: unknown, key: string) {
+  assertMaterialRequestWriter(actor, 'PROCUREMENT_SUBMIT_FORBIDDEN');
   const version = expectedVersion(expected);
   const request = await loadRequest(db, actor, id);
-  if (actor.role === UserRole.VIEWER) {
-    throw new ForbiddenError('Viewer role cannot submit material requests', 'PROCUREMENT_SUBMIT_FORBIDDEN');
-  }
   if (request.requestedById !== actor.id && !isAdmin(actor.role) && actor.role !== UserRole.MANAGER) throw new ForbiddenError('Only the requester or an approver may submit this request', 'PROCUREMENT_SUBMIT_FORBIDDEN');
   const approvers = await resolveMaterialRequestApprovers(db, { companyId: actor.companyId, facilityId: request.facilityId, requesterId: request.requestedById });
   if (approvers.eligibleIds.length === 0) throw new ConflictError('No eligible procurement approver remains', 'NO_ELIGIBLE_APPROVER');
@@ -821,9 +829,6 @@ export async function cancelPurchaseOrderDurable(db: TenantPrismaClient, actor: 
   const order = await loadOrder(db, actor, id);
   if (!isAdmin(actor.role) && actor.role !== UserRole.MANAGER) {
     throw new ForbiddenError('Manager or administrator permission is required', 'PROCUREMENT_CANCEL_FORBIDDEN');
-  }
-  if ([PurchaseOrderStatus.SENT, PurchaseOrderStatus.PARTIALLY_RECEIVED, PurchaseOrderStatus.RECEIVED, PurchaseOrderStatus.CANCELLED].includes(order.status)) {
-    throw new ConflictError('A purchase order cannot be cancelled after receipt or cancellation', 'PROCUREMENT_CANCEL_STATE_CONFLICT');
   }
   const command = commandBase(actor, {
     idempotencyKey: idempotency(key),

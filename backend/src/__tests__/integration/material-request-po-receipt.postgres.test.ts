@@ -51,6 +51,15 @@ integrationDescribe('material request PO receipt real PostgreSQL contract', () =
     const replay = await receivePurchaseOrder(db as any, manager, poId, body, `receipt-${suffix}`);
     expect(first.replayed).toBe(false);
     expect(replay).toMatchObject({ replayed: true, result: first.result });
+    expect(replay.commandId).toBe(first.commandId);
+    await expect(receivePurchaseOrder(db as any, manager, poId, body, `receipt-other-${suffix}`))
+      .rejects.toMatchObject({ statusCode: 409, code: 'PROCUREMENT_RECEIPT_STATE_CONFLICT' });
+    await expect(receivePurchaseOrder(db as any, manager, poId, {
+      items: [{ purchaseOrderItemId: convertedLine.id, quantity: '0.5', inventoryItemId }],
+    }, `receipt-${suffix}`)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PROCUREMENT_IDEMPOTENCY_KEY_REUSE',
+    });
     const inventory = await db.inventoryItem.findUniqueOrThrow({ where: { id_companyId: { id: inventoryItemId, companyId } } });
     expect(inventory.currentStock.toString()).toBe('8');
     expect(await db.stockMovement.count({ where: { companyId, inventoryItemId } })).toBe(1);

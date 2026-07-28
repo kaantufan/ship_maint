@@ -330,6 +330,53 @@ describe('material request route contract', () => {
     expect(created.body.commandId).toBe('command-1');
   });
 
+  it.each([UserRole.REQUESTER, UserRole.VIEWER])('blocks %s from creating and submitting material requests', async (role) => {
+    const createResponse = response();
+    await run(routeStack(materialRequestsRouter, 'post', '/'), request({
+      user: { ...request().user, role },
+      body: { facilityId: FACILITY_ID, reason: 'Need filter', items: [{ inventoryItemId: ITEM_ID, quantity: '1' }] },
+    }), createResponse);
+    expect(createResponse.statusCode).toBe(403);
+    expect(createResponse.body.error.code).toBe('INSUFFICIENT_ROLE');
+    expect(mocks.createMaterialRequestDurable).not.toHaveBeenCalled();
+
+    const submitResponse = response();
+    await run(routeStack(materialRequestsRouter, 'post', '/:id/submit'), request({
+      user: { ...request().user, role },
+      params: { id: TARGET_ID },
+      body: { expectedVersion: 1 },
+    }), submitResponse);
+    expect(submitResponse.statusCode).toBe(403);
+    expect(submitResponse.body.error.code).toBe('INSUFFICIENT_ROLE');
+    expect(mocks.submitMaterialRequestDurable).not.toHaveBeenCalled();
+  });
+
+  it('allows a technician to create and submit their material request', async () => {
+    const currentUser = { ...request().user, role: UserRole.TECHNICIAN };
+    const createResponse = response();
+    await run(routeStack(materialRequestsRouter, 'post', '/'), request({
+      user: currentUser,
+      body: { facilityId: FACILITY_ID, reason: 'Need filter', items: [{ inventoryItemId: ITEM_ID, quantity: '1' }] },
+    }), createResponse);
+    expect(createResponse.statusCode).toBe(201);
+    expect(mocks.createMaterialRequestDurable).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      id: currentUser.id,
+      role: UserRole.TECHNICIAN,
+    }), expect.anything(), 'wave-key-1');
+
+    const submitResponse = response();
+    await run(routeStack(materialRequestsRouter, 'post', '/:id/submit'), request({
+      user: currentUser,
+      params: { id: TARGET_ID },
+      body: { expectedVersion: 1 },
+    }), submitResponse);
+    expect(submitResponse.statusCode).toBe(200);
+    expect(mocks.submitMaterialRequestDurable).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      id: currentUser.id,
+      role: UserRole.TECHNICIAN,
+    }), TARGET_ID, 1, 'wave-key-1');
+  });
+
   it.each([
     ['submit', '/:id/submit', mocks.submitMaterialRequestDurable],
     ['approve', '/:id/approve', mocks.approveMaterialRequestDurable],
