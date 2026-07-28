@@ -66,13 +66,19 @@ describe('CP2 inventory service contract', () => {
         expect(db.inventoryItem.create).not.toHaveBeenCalled();
     });
 
-    it('serializes catalog suppliers only from a direct tenant-scoped lookup', async () => {
-        db.supplier.findFirst.mockResolvedValue({ id: 'supplier-1', name: 'Safe supplier' });
+    it('serializes catalog suppliers only after a tenant-scoped key-share lock', async () => {
+        db.$queryRaw.mockResolvedValue([{ id: 'supplier-1', name: 'Safe supplier' }]);
         const created = await createInventoryItem(db, {
             name: 'Bolt', facilityId, supplierId: 'supplier-1',
         }, actor);
         expect(db.inventoryItem.create.mock.calls[0][0]).not.toHaveProperty('include.supplier');
         expect(created.supplier).toEqual({ id: 'supplier-1', name: 'Safe supplier' });
+        const lockQuery = db.$queryRaw.mock.calls[0][0];
+        expect(lockQuery.strings.join('?')).toContain('FOR KEY SHARE');
+        expect(lockQuery.strings.join('?')).toContain('"companyId"');
+        expect(lockQuery.values).toEqual(['supplier-1', actor.companyId]);
+        expect(db.$queryRaw.mock.invocationCallOrder[0])
+            .toBeLessThan(db.inventoryItem.create.mock.invocationCallOrder[0]);
     });
 
     it('rejects false/zero catalog strings on direct service entry', async () => {
@@ -320,6 +326,27 @@ describe('CP2 inventory service contract', () => {
         db.$transaction.mockRejectedValueOnce({ code: 'P2002' });
         await expect(updateInventoryItem(db, 'item-1', { partNumber: 'sku-2', expectedVersion: 1 }, actor))
             .rejects.toMatchObject({ status: 409, code: 'PART_NUMBER_CONFLICT' });
+    });
+
+    it('takes the shared supplier key lock before associating an updated catalog item', async () => {
+        db.$queryRaw.mockResolvedValue([{ id: 'supplier-1', name: 'Safe supplier' }]);
+
+        await updateInventoryItem(db, 'item-1', {
+            supplierId: 'supplier-1',
+            expectedVersion: 1,
+        }, actor);
+
+        const lockQuery = db.$queryRaw.mock.calls[0][0];
+        expect(lockQuery.strings.join('?')).toContain('FOR KEY SHARE');
+        expect(lockQuery.values).toEqual(['supplier-1', actor.companyId]);
+        expect(db.$queryRaw.mock.invocationCallOrder[0])
+            .toBeLessThan(db.inventoryItem.updateMany.mock.invocationCallOrder[0]);
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                supplierId: 'supplier-1',
+                supplierNameSnapshot: 'Safe supplier',
+            }),
+        }));
     });
 
     it('rejects semantic catalog no-ops and maps INT_MAX to a domain conflict', async () => {

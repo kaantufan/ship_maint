@@ -4,6 +4,10 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateSupplierCreate, validateSupplierUpdate} from '../middleware';
 import logger from '../config/logger';
 import {
+    deleteSupplierWithInventoryCleanup,
+    InventoryServiceError,
+} from '../services/inventoryService';
+import {
     FacilityScopeError,
     assertEntityFacilityAccess,
     getAccessibleFacilityIds,
@@ -186,40 +190,13 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
-            const deleted = await db.$transaction(async (tx: any) => {
-                const existing = await tx.supplier.findFirst({
-                    where: {
-                        id: req.params.id,
-                        companyId: req.user!.companyId,
-                        deletedAt: null,
-                    },
-                    select: { id: true, name: true },
-                });
-                if (!existing) return false;
-
-                await tx.inventoryItem.updateMany({
-                    where: {
-                        companyId: req.user!.companyId,
-                        supplierId: existing.id,
-                        deletedAt: null,
-                    },
-                    data: {
-                        supplierId: null,
-                        supplierNameSnapshot: existing.name,
-                    },
-                });
-                await tx.supplier.update({
-                    where: { id: existing.id },
-                    data: { deletedAt: new Date() },
-                });
-                return true;
-            });
-            if (!deleted) {
-                res.status(404).json({ error: { code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' } });
+            await deleteSupplierWithInventoryCleanup(db, req.params.id, req.user!);
+            res.json({ success: true, message: 'Supplier deleted' });
+        } catch (error) {
+            if (error instanceof InventoryServiceError) {
+                res.status(error.status).json({ error: { code: error.code, message: error.message } });
                 return;
             }
-            res.json({ success: true, message: 'Supplier deleted' });
-        } catch {
             res.status(500).json({ error: { code: 'SUPPLIER_DELETE_FAILED', message: 'Failed to delete supplier' } });
         }
     }

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
         inventoryItem: {
             updateMany: vi.fn(),
         },
+        $queryRaw: vi.fn(),
         $transaction: vi.fn(),
     } as any,
 }));
@@ -47,11 +48,10 @@ describe('supplier deletion cleanup', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.db.$transaction.mockImplementation(async (callback: (tx: typeof mocks.db) => unknown) => callback(mocks.db));
-        mocks.db.supplier.findFirst.mockResolvedValue({
+        mocks.db.$queryRaw.mockResolvedValue([{
             id: 'supplier-1',
             name: 'Existing Supplier',
-            deletedAt: null,
-        });
+        }]);
         mocks.db.inventoryItem.updateMany.mockResolvedValue({ count: 2 });
         mocks.db.supplier.update.mockResolvedValue({ id: 'supplier-1' });
     });
@@ -68,14 +68,10 @@ describe('supplier deletion cleanup', () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({ success: true, message: 'Supplier deleted' });
         expect(mocks.db.$transaction).toHaveBeenCalledOnce();
-        expect(mocks.db.supplier.findFirst).toHaveBeenCalledWith({
-            where: {
-                id: 'supplier-1',
-                companyId: req.user!.companyId,
-                deletedAt: null,
-            },
-            select: { id: true, name: true },
-        });
+        const lockQuery = mocks.db.$queryRaw.mock.calls[0][0];
+        expect(lockQuery.strings.join('?')).toContain('FOR UPDATE');
+        expect(lockQuery.strings.join('?')).toContain('"companyId"');
+        expect(lockQuery.values).toEqual(['supplier-1', req.user!.companyId]);
         expect(mocks.db.inventoryItem.updateMany).toHaveBeenCalledWith({
             where: {
                 companyId: req.user!.companyId,
@@ -96,7 +92,7 @@ describe('supplier deletion cleanup', () => {
     });
 
     it('returns the canonical 404 without mutating inventory when the active supplier is absent', async () => {
-        mocks.db.supplier.findFirst.mockResolvedValue(null);
+        mocks.db.$queryRaw.mockResolvedValue([]);
         const req = createMockReq({
             user: createMockUser({ role: UserRole.ADMIN }),
             params: { id: 'missing' },

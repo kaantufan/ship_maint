@@ -92,8 +92,11 @@ vi.mock('express-validator', () => ({
         withMessage: vi.fn().mockReturnThis(),
         toInt: vi.fn().mockReturnThis()}))}));
 
-vi.mock('@prisma/client', () => ({
+vi.mock('@prisma/client', async () => {
+    const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client');
+    return {
     Prisma: {
+        Decimal: actual.Prisma.Decimal,
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
     },
     UserRole: {
@@ -125,7 +128,8 @@ vi.mock('@prisma/client', () => ({
         CERTIFICATE_EXPIRING: 'CERTIFICATE_EXPIRING',
         CERTIFICATE_EXPIRED: 'CERTIFICATE_EXPIRED',
         SURVEY_DUE: 'SURVEY_DUE',
-        SURVEY_OVERDUE: 'SURVEY_OVERDUE'}}));
+        SURVEY_OVERDUE: 'SURVEY_OVERDUE'}};
+});
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
@@ -1760,6 +1764,7 @@ describe('Suppliers Routes', () => {
                 id: 's1',
                 deletedAt: null,
                 _count: { inventoryItems: 0 }});
+            mockPrisma.$queryRaw.mockResolvedValue([{ id: 's1', name: 'Supplier' }]);
             mockPrisma.supplier.update.mockResolvedValue({});
 
             const req = createMockReq({
@@ -1788,6 +1793,7 @@ describe('Suppliers Routes', () => {
                 id: 's1',
                 deletedAt: null,
                 _count: { inventoryItems: 3 }});
+            mockPrisma.$queryRaw.mockResolvedValue([{ id: 's1', name: 'Supplier' }]);
             mockPrisma.supplier.update.mockResolvedValue({});
 
             const req = createMockReq({
@@ -1828,6 +1834,7 @@ describe('Suppliers Routes', () => {
                 id: 's1',
                 deletedAt: null,
                 _count: { inventoryItems: 0 }});
+            mockPrisma.$queryRaw.mockResolvedValue([{ id: 's1', name: 'Supplier' }]);
             mockPrisma.supplier.update.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({

@@ -374,13 +374,58 @@ function validateCatalogInput(input: CreateInventoryItemInput | UpdateInventoryI
     }
 }
 
-async function validateSupplier(tx: any, supplierId: string | null | undefined) {
+type LockedSupplier = { id: string; name: string };
+
+async function lockActiveSupplier(
+    tx: any,
+    supplierId: string,
+    companyId: string,
+    mode: 'ASSOCIATION' | 'DELETION',
+): Promise<LockedSupplier | null> {
+    const rows = mode === 'ASSOCIATION'
+        ? await tx.$queryRaw(Prisma.sql`
+            SELECT "id", "name"
+            FROM "suppliers"
+            WHERE "id" = ${supplierId}
+              AND "companyId" = ${companyId}
+              AND "deletedAt" IS NULL
+            FOR KEY SHARE
+        `) as LockedSupplier[]
+        : await tx.$queryRaw(Prisma.sql`
+            SELECT "id", "name"
+            FROM "suppliers"
+            WHERE "id" = ${supplierId}
+              AND "companyId" = ${companyId}
+              AND "deletedAt" IS NULL
+            FOR UPDATE
+        `) as LockedSupplier[];
+    return rows[0] ?? null;
+}
+
+async function lockActiveSupplierForAssociation(
+    tx: any,
+    supplierId: string,
+    companyId: string,
+): Promise<LockedSupplier | null> {
+    return lockActiveSupplier(tx, supplierId, companyId, 'ASSOCIATION');
+}
+
+async function lockActiveSupplierForDeletion(
+    tx: any,
+    supplierId: string,
+    companyId: string,
+): Promise<LockedSupplier | null> {
+    return lockActiveSupplier(tx, supplierId, companyId, 'DELETION');
+}
+
+async function validateSupplier(
+    tx: any,
+    supplierId: string | null | undefined,
+    companyId: string,
+) {
     if (supplierId === undefined) return undefined;
     if (supplierId === null) return null;
-    const supplier = await tx.supplier.findFirst({
-        where: { id: supplierId, deletedAt: null },
-        select: { id: true, name: true },
-    });
+    const supplier = await lockActiveSupplierForAssociation(tx, supplierId, companyId);
     if (!supplier) fail(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found');
     return supplier;
 }
@@ -509,7 +554,7 @@ export async function createInventoryItem(db: TenantPrismaClient, input: CreateI
     try {
         return await db.$transaction(async (tx: any) => {
             await requireActiveFacility(tx, input.facilityId);
-            const supplier = await validateSupplier(tx, input.supplierId);
+            const supplier = await validateSupplier(tx, input.supplierId, actor.companyId);
             const item = await tx.inventoryItem.create({
                 data: {
                     name: input.name.trim(), partNumber: normalizePartNumber(input.partNumber),
@@ -537,7 +582,7 @@ export async function updateInventoryItem(db: TenantPrismaClient, itemId: string
     const existing = await findAdminCatalogItem(db, itemId, actor);
     try {
         return await db.$transaction(async (tx: any) => {
-            const supplier = await validateSupplier(tx, input.supplierId);
+            const supplier = await validateSupplier(tx, input.supplierId, actor.companyId);
             const data: Record<string, unknown> = {};
             for (const field of ['name', 'description', 'unit', 'minimumStock', 'location'] as const) {
                 if (input[field] !== undefined) data[field] = typeof input[field] === 'string' ? input[field]!.trim() : input[field];
@@ -568,6 +613,38 @@ export async function updateInventoryItem(db: TenantPrismaClient, itemId: string
         if (isP2002(error)) fail(409, 'PART_NUMBER_CONFLICT', 'Part number already exists in this facility');
         throw error;
     }
+}
+
+export async function deleteSupplierWithInventoryCleanup(
+    db: TenantPrismaClient,
+    supplierId: string,
+    actor: FacilityScopeUser,
+) {
+    requireAdmin(actor);
+    return db.$transaction(async (tx: any) => {
+        const lockedSupplier = await lockActiveSupplierForDeletion(tx, supplierId, actor.companyId);
+        if (!lockedSupplier) {
+            throw new InventoryServiceError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found');
+        }
+        const existing = lockedSupplier;
+
+        await tx.inventoryItem.updateMany({
+            where: {
+                companyId: actor.companyId,
+                supplierId: existing.id,
+                deletedAt: null,
+            },
+            data: {
+                supplierId: null,
+                supplierNameSnapshot: existing.name,
+            },
+        });
+        await tx.supplier.update({
+            where: { id: existing.id },
+            data: { deletedAt: new Date() },
+        });
+        return { id: existing.id };
+    });
 }
 
 export async function deleteInventoryItem(db: TenantPrismaClient, itemId: string, expectedVersion: number, actor: InventoryActor) {
