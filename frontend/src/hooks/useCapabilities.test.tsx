@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
 const { mockApi, mockAuthApi, mockAuth, mockFacility, mockNetwork } = vi.hoisted(() => ({
@@ -331,6 +331,101 @@ describe('useCapabilities', () => {
         expect(second.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
         expect(second.result.current.hasAuthoritativeSnapshot).toBe(true);
         expect(mockApi.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('prunes only old capability generations across reconnect flaps', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+        });
+        client.setQueryData(['workOrders', 'sentinel'], { keep: true });
+        const facilitySnapshot = { data: { data: {
+            facilityId: 'facility-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({
+                [CAPABILITY_KEYS.WORK_ORDERS_READ]: true,
+                [CAPABILITY_KEYS.WORK_ORDERS_WRITE]: true,
+            }),
+        } } };
+        mockApi.get.mockResolvedValue(facilitySnapshot);
+
+        const hook = renderHook(
+            ({ globalContext }: { globalContext: boolean }) => (
+                useCapabilities(globalContext ? null : undefined)
+            ),
+            {
+                initialProps: { globalContext: false },
+                wrapper: createWrapper(client),
+            },
+        );
+        await waitFor(() => expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(true));
+
+        for (const generation of [1, 2]) {
+            mockNetwork.isOnline = false;
+            hook.rerender({ globalContext: false });
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+
+            mockNetwork.isOnline = true;
+            mockNetwork.onlineGeneration = generation;
+            hook.rerender({ globalContext: false });
+            await waitFor(() => expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(true));
+        }
+
+        mockAuthApi.me.mockResolvedValueOnce({ data: {
+            id: 'user-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.SETTINGS_MANAGE]: true }),
+        } });
+        hook.rerender({ globalContext: true });
+        await waitFor(() => expect(hook.result.current.can(CAPABILITY_KEYS.SETTINGS_MANAGE)).toBe(true));
+
+        const capabilityKeys = client.getQueryCache().getAll()
+            .map((query) => query.queryKey)
+            .filter((key) => key[0] === 'facility-features' || key[0] === 'auth-capabilities');
+        expect(capabilityKeys).toHaveLength(2);
+        expect(capabilityKeys.every((key) => key[key.length - 1] === 2)).toBe(true);
+        expect(client.getQueryData(['workOrders', 'sentinel'])).toEqual({ keep: true });
+    });
+
+    it('does not prune an old-generation capability query while another observer is active', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+        });
+        const oldKey = ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0] as const;
+        const oldSnapshot = {
+            facilityId: 'facility-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        };
+        client.setQueryData(oldKey, oldSnapshot);
+        const oldObserver = new QueryObserver(client, {
+            queryKey: oldKey,
+            queryFn: async () => oldSnapshot,
+            staleTime: Infinity,
+        });
+        const unsubscribe = oldObserver.subscribe(() => undefined);
+
+        mockNetwork.onlineGeneration = 1;
+        mockAuthApi.me.mockResolvedValueOnce({ data: {
+            id: 'user-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.SETTINGS_MANAGE]: true }),
+        } });
+        const hook = renderHook(() => useCapabilities(null), { wrapper: createWrapper(client) });
+        await waitFor(() => expect(hook.result.current.can(CAPABILITY_KEYS.SETTINGS_MANAGE)).toBe(true));
+        expect(client.getQueryData(oldKey)).toEqual(oldSnapshot);
+
+        unsubscribe();
+        mockNetwork.isOnline = false;
+        hook.rerender();
+        mockNetwork.isOnline = true;
+        mockNetwork.onlineGeneration = 2;
+        mockAuthApi.me.mockResolvedValueOnce({ data: {
+            id: 'user-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.SETTINGS_MANAGE]: true }),
+        } });
+        hook.rerender();
+        await waitFor(() => expect(client.getQueryData(oldKey)).toBeUndefined());
     });
 
     it('requires a successful facility revalidation before reconnect restores any capability', async () => {
