@@ -121,7 +121,7 @@ describe('validateStockMovement', () => {
     it('passes with valid RESTOCK command', async () => {
         const result = await runValidation(validateStockMovement, {
             type: 'RESTOCK',
-            quantity: 10,
+            quantity: '10',
             expectedVersion: 1,
             idempotencyKey,
         });
@@ -131,7 +131,7 @@ describe('validateStockMovement', () => {
     it('fails with invalid type', async () => {
         const result = await runValidation(validateStockMovement, {
             type: 'INVALID',
-            quantity: 10,
+            quantity: '10',
             expectedVersion: 1,
             idempotencyKey,
         });
@@ -141,7 +141,7 @@ describe('validateStockMovement', () => {
     it('fails with negative quantity', async () => {
         const result = await runValidation(validateStockMovement, {
             type: 'RESTOCK',
-            quantity: -5,
+            quantity: '-5',
             expectedVersion: 1,
             idempotencyKey,
         });
@@ -151,7 +151,7 @@ describe('validateStockMovement', () => {
     it('fails without expectedVersion', async () => {
         const result = await runValidation(validateStockMovement, {
             type: 'RESTOCK',
-            quantity: 10,
+            quantity: '10',
             idempotencyKey,
         });
         expect(result.isEmpty()).toBe(false);
@@ -184,11 +184,14 @@ describe('CP2 inventory command validators', () => {
     const facilityId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
     const key = 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22';
 
-    it('requires facility ownership and rejects canonical opening stock on create', async () => {
+    it('accepts canonical decimal minimum stock and rejects caller-owned opening stock on create', async () => {
         expect((await runValidation(validateInventoryItemCreate, { name: '  Bolt  ', facilityId })).isEmpty()).toBe(true);
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt' })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, currentStock: 2 })).isEmpty()).toBe(false);
-        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, minimumStock: '2' })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, minimumStock: '2' })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, minimumStock: '2.125' })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, minimumStock: 2 })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, minimumStock: '02' })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryItemCreate, { name: false, facilityId })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, partNumber: 0 })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, description: false })).isEmpty()).toBe(false);
@@ -198,9 +201,12 @@ describe('CP2 inventory command validators', () => {
 
     it('requires a catalog field plus an in-range integer version and rejects canonical fields', async () => {
         expect((await runValidation(validateInventoryItemUpdate, { name: 'Bolt', expectedVersion: 1 })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryItemUpdate, { minimumStock: '2.125', expectedVersion: 1 })).isEmpty()).toBe(true);
         for (const body of [
             { expectedVersion: 1 },
             { name: 'Bolt', expectedVersion: '1' },
+            { minimumStock: 2, expectedVersion: 1 },
+            { minimumStock: '02', expectedVersion: 1 },
             { name: 'Bolt', expectedVersion: 1, facilityId },
             { name: 'Bolt', expectedVersion: 1, surprise: true },
         ]) expect((await runValidation(validateInventoryItemUpdate, body)).isEmpty()).toBe(false);
@@ -213,16 +219,17 @@ describe('CP2 inventory command validators', () => {
     });
 
     it('accepts only the exact RESTOCK, REMOVE and COUNT_CORRECTION shapes', async () => {
-        expect((await runValidation(validateInventoryAdjustment, { type: 'RESTOCK', quantity: 2, expectedVersion: 1, idempotencyKey: key })).isEmpty()).toBe(true);
-        expect((await runValidation(validateInventoryAdjustment, { type: 'REMOVE', quantity: 2, reason: ' used ', expectedVersion: 1, idempotencyKey: key })).isEmpty()).toBe(true);
-        expect((await runValidation(validateInventoryAdjustment, { type: 'COUNT_CORRECTION', newQuantity: 0, reason: ' count ', expectedVersion: 1, idempotencyKey: key })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryAdjustment, { type: 'RESTOCK', quantity: '2.125', expectedVersion: 1, idempotencyKey: key })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryAdjustment, { type: 'REMOVE', quantity: '2', reason: ' used ', expectedVersion: 1, idempotencyKey: key })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryAdjustment, { type: 'COUNT_CORRECTION', newQuantity: '0', reason: ' count ', expectedVersion: 1, idempotencyKey: key })).isEmpty()).toBe(true);
         for (const body of [
-            { type: 'IN', quantity: 2, expectedVersion: 1, idempotencyKey: key },
-            { type: 'RESTOCK', quantity: '2', expectedVersion: 1, idempotencyKey: key },
+            { type: 'IN', quantity: '2', expectedVersion: 1, idempotencyKey: key },
+            { type: 'RESTOCK', quantity: 2, expectedVersion: 1, idempotencyKey: key },
             { type: 'RESTOCK', quantity: 1.5, expectedVersion: 1, idempotencyKey: key },
-            { type: 'REMOVE', quantity: 2, reason: ' ', expectedVersion: 1, idempotencyKey: key },
-            { type: 'COUNT_CORRECTION', quantity: 2, newQuantity: 2, reason: 'count', expectedVersion: 1, idempotencyKey: key },
-            { type: 'RESTOCK', quantity: 2, expectedVersion: 1, idempotencyKey: key, workOrderId: facilityId },
+            { type: 'RESTOCK', quantity: '02', expectedVersion: 1, idempotencyKey: key },
+            { type: 'REMOVE', quantity: '2', reason: ' ', expectedVersion: 1, idempotencyKey: key },
+            { type: 'COUNT_CORRECTION', quantity: '2', newQuantity: '2', reason: 'count', expectedVersion: 1, idempotencyKey: key },
+            { type: 'RESTOCK', quantity: '2', expectedVersion: 1, idempotencyKey: key, workOrderId: facilityId },
         ]) expect((await runValidation(validateInventoryAdjustment, body)).isEmpty()).toBe(false);
     });
 

@@ -68,7 +68,7 @@ const baseItem = {
     part: { partNumber: 'SP-001', name: 'Spark Plug' },
 };
 
-function makeOrder(status: string) {
+function makeOrder(status: string, version = 4) {
     const allowedActions = status === 'DRAFT'
         ? ['SUBMIT', 'CANCEL']
         : status === 'PENDING_APPROVAL'
@@ -90,7 +90,7 @@ function makeOrder(status: string) {
         notes: 'Deliver to workshop',
         currency: 'EUR',
         totalAmount: '31.25',
-        version: 4,
+        version,
         createdAt: '2026-07-14T10:00:00.000Z',
         approvedAt: status === 'APPROVED' ? '2026-07-14T11:00:00.000Z' : null,
         approvedBy: status === 'APPROVED' ? { name: 'Ada Manager' } : null,
@@ -155,13 +155,29 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-cancel:test-key' }));
     });
 
-    it('approves or rejects pending orders through the manager-only actions', async () => {
-        state.purchaseOrdersAPI.getById.mockResolvedValue({ data: makeOrder('PENDING_APPROVAL') });
+    it('refreshes the detail after approval so a stale approve action cannot be submitted twice', async () => {
+        state.purchaseOrdersAPI.getById
+            .mockResolvedValueOnce({ data: makeOrder('PENDING_APPROVAL') })
+            .mockResolvedValue({ data: makeOrder('APPROVED', 5) });
         const user = userEvent.setup();
         renderPage();
         await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.approve' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.approve).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-approve:test-key' }));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.approve' })).not.toBeInTheDocument());
+        expect(state.purchaseOrdersAPI.approve).toHaveBeenCalledTimes(1);
+        expect(state.purchaseOrdersAPI.getById).toHaveBeenCalledTimes(2);
+        await user.click(screen.getByRole('button', { name: 'purchaseOrders.actions.order' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.order).toHaveBeenCalledWith('po-1', {
+            expectedVersion: 5,
+            idempotencyKey: 'purchase-order-send:test-key',
+        }));
+    });
 
+    it('rejects pending orders through the manager-only action', async () => {
+        state.purchaseOrdersAPI.getById.mockResolvedValue({ data: makeOrder('PENDING_APPROVAL') });
+        const user = userEvent.setup();
+        renderPage();
+        await screen.findByRole('button', { name: 'procurement.rejectRequest' });
         await user.click(screen.getByRole('button', { name: 'procurement.rejectRequest' }));
         const dialog = screen.getByRole('dialog');
         const confirmButton = within(dialog).getByRole('button', { name: 'common.confirm' });

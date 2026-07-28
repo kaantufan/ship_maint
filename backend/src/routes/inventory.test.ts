@@ -54,7 +54,7 @@ async function runRoute(method: string, path: string, req: any, res: any) {
 
 const facilityId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 const key = 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22';
-const adjustment = { type: 'REMOVE', quantity: 2, reason: 'used', expectedVersion: 1, idempotencyKey: key };
+const adjustment = { type: 'REMOVE', quantity: '2', reason: 'used', expectedVersion: 1, idempotencyKey: key };
 
 describe('CP2 facility-scoped inventory routes', () => {
     beforeEach(() => {
@@ -125,6 +125,24 @@ describe('CP2 facility-scoped inventory routes', () => {
         expect(mocks.adjust).toHaveBeenCalledWith(mocks.db, 'item-1', adjustment, req.user);
     });
 
+    it('accepts the exact serialized catalog create payload from the inventory page', async () => {
+        const body = {
+            name: 'Neryth Diagnostic',
+            partNumber: 'NRY-DIAG',
+            description: null,
+            unit: 'pcs',
+            minimumStock: '0',
+            location: null,
+            supplierId: null,
+            facilityId,
+        };
+        const req = createMockReq({ user: createMockUser({ role: UserRole.ADMIN }), body });
+        const res = createMockRes();
+        await runRoute('post', '/', req, res);
+        expect(res.statusCode).toBe(201);
+        expect(mocks.create).toHaveBeenCalledWith(mocks.db, body, req.user);
+    });
+
     it('returns 200 rather than 201 for a persisted replay', async () => {
         mocks.adjust.mockResolvedValue({ kind: 'ADJUSTMENT', replayed: true });
         const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body: adjustment });
@@ -142,13 +160,14 @@ describe('CP2 facility-scoped inventory routes', () => {
         expect(mocks.adjust).not.toHaveBeenCalled();
     });
 
-    it('rejects generic parent IDs, canonical fields, numeric strings, fractions and overflow', async () => {
+    it('rejects generic parent IDs, caller-owned fields and non-canonical decimal quantities', async () => {
         for (const body of [
             { ...adjustment, workOrderId: facilityId },
             { ...adjustment, currentStock: 8 },
-            { ...adjustment, quantity: '2' },
+            { ...adjustment, quantity: 2 },
             { ...adjustment, quantity: 1.5 },
-            { ...adjustment, quantity: 2_147_483_648 },
+            { ...adjustment, quantity: '02' },
+            { ...adjustment, quantity: '9999999999999999' },
         ]) {
             const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body });
             const res = createMockRes();

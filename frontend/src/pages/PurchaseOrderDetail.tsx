@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { inventoryAPI, purchaseOrdersAPI } from '../services/api';
-import type { PurchaseOrderAllowedAction } from '../services/api/purchaseOrders';
+import type { PurchaseOrder, PurchaseOrderAllowedAction } from '../services/api/purchaseOrders';
 import { createProcurementIdempotencyKey } from '../services/api/materialRequests';
 import { useNetworkStore } from '../store/networkStore';
 import { useCapabilities } from '../hooks/useCapabilities';
@@ -108,7 +108,27 @@ export default function PurchaseOrderDetail() {
 
   const approveMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.approve(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onSuccess: async (response: { data?: PurchaseOrder }) => {
+      const detailKey = queryKeys.purchaseOrders.detail(id!);
+      if (response.data) {
+        queryClient.setQueryData<{ data?: PurchaseOrder }>(detailKey, (current) => current ? ({
+          ...current,
+          data: {
+            ...current.data,
+            ...response.data,
+            // The transition response does not calculate actor-specific actions.
+            // Fail closed until the authoritative detail request completes.
+            allowedActions: [],
+          } as PurchaseOrder,
+        }) : current);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: detailKey }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.count() }),
+      ]);
+    },
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 

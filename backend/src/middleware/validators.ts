@@ -1,6 +1,6 @@
 ﻿import { body, param, query } from 'express-validator';
 
-import { parseQuantityDecimalString } from '../lib/decimalString';
+import { parseQuantityDecimalString, parseStockDecimalString } from '../lib/decimalString';
 
 // Common validation chains
 export const validateUUID = (field: string, location: 'param' | 'body' | 'query' = 'param') => {
@@ -227,7 +227,7 @@ export const validateMaintenanceUpdate = [
 ];
 
 // Inventory validations. These deliberately avoid express-validator's numeric
-// coercion: stock/version values are canonical JSON numbers, never strings.
+// coercion: quantities are canonical decimal strings while versions are JSON integers.
 const INT_MAX = 2_147_483_647;
 const INVENTORY_CREATE_FIELDS = new Set([
     'name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId', 'facilityId',
@@ -252,6 +252,18 @@ const jsonInt = (field: string, min: number, max: number, optional = false) => {
             throw new Error(`${field} must be a JSON integer between ${min} and ${max}`);
         }
         return true;
+    });
+};
+const canonicalStockDecimal = (field: string, optional = false) => {
+    let validator = body(field);
+    if (optional) validator = validator.optional({ values: 'undefined' });
+    return validator.custom((value) => {
+        try {
+            parseStockDecimalString(value);
+            return true;
+        } catch {
+            throw new Error(`${field} must be a canonical non-negative decimal quantity`);
+        }
     });
 };
 const optionalNullableUuid = (field: string) => body(field).optional().custom((value) => {
@@ -284,7 +296,7 @@ export const validateInventoryItemCreate = [
     catalogString('partNumber', 100, { nullable: true }),
     catalogString('description', 1000, { nullable: true }),
     catalogString('unit', 50, { nonEmpty: true }),
-    jsonInt('minimumStock', 0, INT_MAX, true),
+    canonicalStockDecimal('minimumStock', true),
     catalogString('location', 255, { nullable: true }),
     optionalNullableUuid('supplierId'),
     validateUUID('facilityId', 'body'),
@@ -302,7 +314,7 @@ export const validateInventoryItemUpdate = [
     catalogString('partNumber', 100, { nullable: true }),
     catalogString('description', 1000, { nullable: true }),
     catalogString('unit', 50, { nonEmpty: true }),
-    jsonInt('minimumStock', 0, INT_MAX, true),
+    canonicalStockDecimal('minimumStock', true),
     catalogString('location', 255, { nullable: true }),
     optionalNullableUuid('supplierId'),
     jsonInt('expectedVersion', 1, INT_MAX),
@@ -317,9 +329,14 @@ export const validateInventoryAdjustment = [
         const allowed = new Set([...ADJUSTMENT_BASE_FIELDS, value.type === 'COUNT_CORRECTION' ? 'newQuantity' : 'quantity']);
         if (Object.keys(value).some((field) => !allowed.has(field))) throw new Error('body contains unsupported fields');
         const amount = value.type === 'COUNT_CORRECTION' ? value.newQuantity : value.quantity;
-        const min = value.type === 'COUNT_CORRECTION' ? 0 : 1;
-        if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < min || amount > INT_MAX) {
-            throw new Error('inventory quantity is out of range');
+        try {
+            if (value.type === 'COUNT_CORRECTION') {
+                parseStockDecimalString(amount);
+            } else {
+                parseQuantityDecimalString(amount);
+            }
+        } catch {
+            throw new Error('inventory quantity must be a canonical decimal string');
         }
         if (typeof value.expectedVersion !== 'number' || !Number.isSafeInteger(value.expectedVersion)
             || value.expectedVersion < 1 || value.expectedVersion > INT_MAX) {
