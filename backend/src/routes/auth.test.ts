@@ -231,6 +231,7 @@ import {
     buildSecurityActionToken,
     digestSecurityActionToken,
 } from '../services/securityEventOutboxService';
+import { PASSWORD_POLICY_MESSAGE } from '../utils/passwordPolicy';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -2303,6 +2304,43 @@ describe('Auth Routes', () => {
     describe('POST /reset-password', () => {
         const handler = getHandler('post', '/reset-password');
 
+        it('returns INVALID_PASSWORD_POLICY without consuming the reset token', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: {
+                    token: 'valid-reset-token-that-is-long-enough',
+                    newPassword: 'Aa1234',
+                },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'INVALID_PASSWORD_POLICY',
+                message: PASSWORD_POLICY_MESSAGE,
+            });
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
+        it('returns RESET_TOKEN_INVALID_OR_EXPIRED for a used or expired token', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(null);
+            const req = createMockReq({
+                method: 'POST',
+                body: {
+                    token: 'expired-reset-token-that-is-long-enough',
+                    newPassword: 'ValidPass1',
+                },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('RESET_TOKEN_INVALID_OR_EXPIRED');
+        });
+
         it('should return 400 for invalid reset token (not found in database)', async () => {
             // Note: In production, express-validator rejects short tokens/passwords.
             // In direct handler tests, the validator doesn't run, so we test with
@@ -2317,7 +2355,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('Invalid or expired reset token');
+            expect(res.body.error).toEqual({
+                code: 'RESET_TOKEN_INVALID_OR_EXPIRED',
+                message: 'This password reset link is invalid, expired, or has already been used',
+            });
         });
 
         it('should return 400 for invalid or expired reset token', async () => {
@@ -2331,7 +2372,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('Invalid or expired reset token');
+            expect(res.body.error).toEqual({
+                code: 'RESET_TOKEN_INVALID_OR_EXPIRED',
+                message: 'This password reset link is invalid, expired, or has already been used',
+            });
         });
 
         it('should reset password, revoke tokens, and deactivate device sessions', async () => {
@@ -2392,7 +2436,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to reset password');
+            expect(res.body.error).toEqual({
+                code: 'RESET_PASSWORD_FAILED',
+                message: 'Failed to reset password',
+            });
         });
     });
 

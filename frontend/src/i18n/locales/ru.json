@@ -215,6 +215,7 @@
     "enterValidCredentials": "Введите действительный адрес эл. почты или имя пользователя",
     "passwordRequired": "Требуется пароль",
     "passwordMinLength": "Пароль должен содержать не менее 8 символов",
+    "passwordPolicy": "Пароль должен содержать не менее 8 символов, прописную и строчную буквы и цифру.",
     "signingIn": "Вход...",
     "noAccount": "Нет аккаунта?",
     "tryFree": "Попробовать бесплатно",
@@ -2815,7 +2816,9 @@
   "auth_resetPassword_redirecting": "Перенаправление на страницу входа...",
   "auth_resetPassword_title": "Установите новый пароль",
   "auth_resetPassword_subtitle": "Введите новый пароль ниже",
-  "auth_resetPassword_minLength": "Не менее 6 символов",
+  "auth_resetPassword_minLength": "Пароль должен содержать не менее 8 символов, прописную и строчную буквы и цифру.",
+  "auth_resetPassword_linkExpired": "Эта ссылка для сброса пароля недействительна, просрочена или уже использована.",
+  "auth_resetPassword_rateLimited": "Слишком много попыток сброса пароля. Повторите попытку позже.",
   "auth_resetPassword_resetting": "Сброс...",
   "offline": {
     "reconnected": "Соединение восстановлено",

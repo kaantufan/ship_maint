@@ -1,0 +1,126 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+
+const { mockAuthAPI } = vi.hoisted(() => ({
+    mockAuthAPI: {
+        resetPassword: vi.fn(),
+    },
+}));
+
+vi.mock('../services/api', () => ({ authAPI: mockAuthAPI }));
+vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
+vi.mock('../components/AuthTip', () => ({ default: () => <div data-testid="auth-tip" /> }));
+vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }));
+vi.mock('framer-motion', () => ({
+    motion: {
+        div: ({ children, initial: _initial, animate: _animate, transition: _transition, ...props }: any) => (
+            <div {...props}>{children}</div>
+        ),
+    },
+}));
+
+const translations: Record<string, string> = {
+    'auth_resetPassword_noToken': 'No reset token was provided.',
+    'auth_resetPassword_invalidLink': 'This password reset link is invalid.',
+    'forgotPassword.backToLogin': 'Back to login',
+    'auth_resetPassword_successTitle': 'Password reset complete',
+    'auth_resetPassword_redirecting': 'Redirecting to login...',
+    'auth_resetPassword_title': 'Reset your password',
+    'auth_resetPassword_subtitle': 'Choose a new password.',
+    'account.newPassword': 'New password',
+    'account.confirmPassword': 'Confirm password',
+    'auth.passwordRequired': 'Password is required.',
+    'auth.passwordPolicy': 'Password must be at least 8 characters with uppercase, lowercase, and a number',
+    'register.confirmRequired': 'Confirm your new password.',
+    'register.passwordsDoNotMatch': 'Passwords do not match.',
+    'auth_resetPassword_resetting': 'Resetting password...',
+    'auth.resetPassword': 'Reset password',
+    'auth_resetPassword_failed': 'Password reset failed.',
+    'auth_resetPassword_linkExpired': 'This password reset link is invalid, expired, or has already been used.',
+    'auth_resetPassword_rateLimited': 'Too many attempts. Please try again later.',
+};
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({ t: (key: string) => translations[key] ?? key }),
+}));
+
+import ResetPassword from './ResetPassword';
+
+function LocationProbe() {
+    const location = useLocation();
+    return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
+}
+
+function renderPage() {
+    return render(
+        <MemoryRouter
+            initialEntries={['/reset-password?token=signed-test-token']}
+            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+            <Routes>
+                <Route path="/reset-password" element={<><ResetPassword /><LocationProbe /></>} />
+            </Routes>
+        </MemoryRouter>,
+    );
+}
+
+function fillPasswords(password: string) {
+    fireEvent.change(document.querySelector('input[name="newPassword"]')!, { target: { value: password } });
+    fireEvent.change(document.querySelector('input[name="confirmPassword"]')!, { target: { value: password } });
+}
+
+describe('ResetPassword', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthAPI.resetPassword.mockResolvedValue({ success: true });
+    });
+
+    it('blocks a six-character password before calling the API', async () => {
+        renderPage();
+        fillPasswords('Aa1234');
+        fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+
+        expect(mockAuthAPI.resetPassword).not.toHaveBeenCalled();
+        expect(await screen.findByText(
+            'Password must be at least 8 characters with uppercase, lowercase, and a number',
+        )).toBeInTheDocument();
+    });
+
+    it('submits a valid password with the captured reset token after URL cleanup', async () => {
+        renderPage();
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/reset-password'));
+        expect(screen.getByLabelText('New password')).toBeInTheDocument();
+
+        fillPasswords('ValidPass1');
+        fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+
+        await waitFor(() => {
+            expect(mockAuthAPI.resetPassword).toHaveBeenCalledWith(
+                'signed-test-token',
+                'ValidPass1',
+            );
+        });
+    });
+
+    it('renders a terminal error for an invalid or expired reset token', async () => {
+        mockAuthAPI.resetPassword.mockRejectedValue({
+            response: {
+                data: {
+                    error: {
+                        code: 'RESET_TOKEN_INVALID_OR_EXPIRED',
+                        message: 'Reset token invalid',
+                    },
+                },
+            },
+        });
+        renderPage();
+        fillPasswords('ValidPass1');
+        fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+
+        expect(await screen.findByText(
+            'This password reset link is invalid, expired, or has already been used.',
+        )).toBeInTheDocument();
+        expect(document.querySelector('input[name="newPassword"]')).not.toBeInTheDocument();
+    });
+});

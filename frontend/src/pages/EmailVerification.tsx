@@ -6,13 +6,12 @@ import { authAPI } from '../services/api';
 import { CheckCircle, XCircle, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import AuthTip from '../components/AuthTip';
+import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
 type Status = 'verifying' | 'password' | 'saving' | 'success' | 'error';
 type VerificationRequest = ReturnType<typeof authAPI.verifyEmail>;
 
 const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
-const MIN_PASSWORD_LENGTH = 8;
-
 function getApiErrorCode(error: unknown): string | undefined {
     if (!error || typeof error !== 'object') return undefined;
     const response = (error as { response?: { data?: unknown } }).response;
@@ -153,8 +152,8 @@ export default function EmailVerification() {
             setFormError(t('auth.verifyEmail.passwordRequired'));
             return;
         }
-        if (password.length < MIN_PASSWORD_LENGTH) {
-            setFormError(t('auth.verifyEmail.passwordMinLength'));
+        if (!satisfiesPasswordPolicy(password)) {
+            setFormError(t('auth.passwordPolicy'));
             return;
         }
         if (!confirmPassword) {
@@ -257,7 +256,6 @@ export default function EmailVerification() {
                                             setPassword(event.target.value);
                                             setFormError('');
                                         }}
-                                        minLength={MIN_PASSWORD_LENGTH}
                                         autoComplete="new-password"
                                         disabled={isSaving}
                                         aria-invalid={Boolean(formError)}
@@ -277,7 +275,6 @@ export default function EmailVerification() {
                                             setConfirmPassword(event.target.value);
                                             setFormError('');
                                         }}
-                                        minLength={MIN_PASSWORD_LENGTH}
                                         autoComplete="new-password"
                                         disabled={isSaving}
                                         aria-invalid={Boolean(formError)}

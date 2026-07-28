@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
@@ -7,7 +7,8 @@ import { authAPI } from '../services/api';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, CheckCircle } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import AuthTip from '../components/AuthTip';
-import toast from 'react-hot-toast';
+import { apiErrorCode, apiErrorMessage } from '../lib/apiError';
+import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
 interface ResetForm {
     newPassword: string;
@@ -17,37 +18,60 @@ interface ResetForm {
 export default function ResetPassword() {
     const { t } = useTranslation();
     const [searchParams] = useSearchParams();
-    const token = searchParams.get('token');
+    const tokenRef = useRef<string | null>(searchParams.get('token'));
+    const token = tokenRef.current;
     const navigate = useNavigate();
     const [isLoading, setIsLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [done, setDone] = useState(false);
+    const [formError, setFormError] = useState('');
+    const [terminalError, setTerminalError] = useState<string | null>(null);
 
     const { register, handleSubmit, formState: { errors }, watch } = useForm<ResetForm>();
 
+    useEffect(() => {
+        if (token) navigate('/reset-password', { replace: true });
+    }, [navigate, token]);
+
     const onSubmit = async (data: ResetForm) => {
         if (!token) {
-            toast.error(t('auth_resetPassword_noToken'));
+            setTerminalError(t('auth_resetPassword_noToken'));
             return;
         }
 
+        setFormError('');
         setIsLoading(true);
         try {
             await authAPI.resetPassword(token, data.newPassword);
+            tokenRef.current = null;
             setDone(true);
             setTimeout(() => navigate('/login'), 3000);
-        } catch (err: any) {
-            toast.error(err.response?.data?.error || t('auth_resetPassword_failed'));
+        } catch (error: unknown) {
+            const code = apiErrorCode(error);
+            if (code === 'RESET_TOKEN_INVALID_OR_EXPIRED') {
+                tokenRef.current = null;
+                setTerminalError(t('auth_resetPassword_linkExpired'));
+                return;
+            }
+            if (code === 'INVALID_PASSWORD_POLICY') {
+                setFormError(t('auth.passwordPolicy'));
+                return;
+            }
+            if (code === 'RATE_LIMITED') {
+                setFormError(t('auth_resetPassword_rateLimited'));
+                return;
+            }
+            setFormError(apiErrorMessage(error, t('auth_resetPassword_failed')));
         } finally {
             setIsLoading(false);
         }
     };
 
-    if (!token) {
+    if (!token || terminalError) {
         return (
             <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
                 <div className="text-center">
-                    <p className="text-n-muted">{t('auth_resetPassword_invalidLink')}</p>
+                    <p className="text-n-muted">{terminalError || t('auth_resetPassword_invalidLink')}</p>
                     <Link to="/login" className="text-sm text-n-accent hover:text-n-accent-light font-medium mt-4 inline-block transition-colors duration-200">
                         {t('forgotPassword.backToLogin')}
                     </Link>
@@ -91,13 +115,15 @@ export default function ResetPassword() {
 
                             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                                 <div>
-                                    <label className="label">{t('account.newPassword')}</label>
+                                    <label htmlFor="reset-new-password" className="label">{t('account.newPassword')}</label>
                                     <div className="relative">
                                         <input
+                                            id="reset-new-password"
                                             type={showPassword ? 'text' : 'password'}
                                             {...register('newPassword', {
                                                 required: t('auth.passwordRequired'),
-                                                minLength: { value: 6, message: t('auth_resetPassword_minLength') }
+                                                validate: (value) =>
+                                                    satisfiesPasswordPolicy(value) || t('auth.passwordPolicy'),
                                             })}
                                             className="input pr-10"
                                             placeholder="••••••••"
@@ -114,11 +140,15 @@ export default function ResetPassword() {
                                     {errors.newPassword && (
                                         <p className="text-xs text-n-crit mt-1.5 font-medium">{errors.newPassword.message}</p>
                                     )}
+                                    {formError && (
+                                        <p role="alert" className="text-xs text-n-crit mt-1.5 font-medium">{formError}</p>
+                                    )}
                                 </div>
 
                                 <div>
-                                    <label className="label">{t('account.confirmPassword')}</label>
+                                    <label htmlFor="reset-confirm-password" className="label">{t('account.confirmPassword')}</label>
                                     <input
+                                        id="reset-confirm-password"
                                         type={showPassword ? 'text' : 'password'}
                                         {...register('confirmPassword', {
                                             required: t('register.confirmRequired'),

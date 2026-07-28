@@ -215,6 +215,7 @@
     "enterValidCredentials": "Ingrese un correo o nombre de usuario valido",
     "passwordRequired": "La contrasena es obligatoria",
     "passwordMinLength": "La contrasena debe tener al menos 8 caracteres",
+    "passwordPolicy": "La contraseña debe tener al menos 8 caracteres, mayúsculas, minúsculas y un número.",
     "signingIn": "Iniciando sesion...",
     "noAccount": "No tiene cuenta?",
     "tryFree": "Prueba gratis",
@@ -2825,7 +2826,9 @@
   "auth_resetPassword_redirecting": "Redirigiendo al inicio de sesión...",
   "auth_resetPassword_title": "Establecer Nueva Contraseña",
   "auth_resetPassword_subtitle": "Introduce tu nueva contraseña a continuación",
-  "auth_resetPassword_minLength": "Al menos 6 caracteres",
+  "auth_resetPassword_minLength": "La contraseña debe tener al menos 8 caracteres, mayúsculas, minúsculas y un número.",
+  "auth_resetPassword_linkExpired": "Este enlace de restablecimiento de contraseña no es válido, ha caducado o ya se ha utilizado.",
+  "auth_resetPassword_rateLimited": "Demasiados intentos de restablecimiento de contraseña. Inténtelo de nuevo más tarde.",
   "auth_resetPassword_resetting": "Restableciendo...",
   "offline": {
     "reconnected": "Conexión restablecida",

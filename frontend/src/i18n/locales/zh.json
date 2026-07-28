@@ -215,6 +215,7 @@
     "enterValidCredentials": "请输入有效的电子邮件或用户名",
     "passwordRequired": "密码为必填项",
     "passwordMinLength": "密码至少需要8个字符",
+    "passwordPolicy": "密码必须至少包含 8 个字符，并包含大写字母、小写字母和数字。",
     "signingIn": "登录中...",
     "noAccount": "没有账户？",
     "tryFree": "免费试用",
@@ -2774,7 +2775,9 @@
   "auth_resetPassword_redirecting": "正在跳转至登录页...",
   "auth_resetPassword_title": "设置新密码",
   "auth_resetPassword_subtitle": "请在下方输入您的新密码",
-  "auth_resetPassword_minLength": "至少6个字符",
+  "auth_resetPassword_minLength": "密码必须至少包含 8 个字符，并包含大写字母、小写字母和数字。",
+  "auth_resetPassword_linkExpired": "此密码重置链接无效、已过期或已被使用。",
+  "auth_resetPassword_rateLimited": "密码重置尝试次数过多。请稍后再试。",
   "auth_resetPassword_resetting": "正在重置...",
   "offline": {
     "reconnected": "连接已恢复",

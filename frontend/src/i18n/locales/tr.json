@@ -259,6 +259,7 @@
     "enterValidCredentials": "Geçerli bir e-posta veya kullanıcı adı girin",
     "passwordRequired": "Şifre gereklidir",
     "passwordMinLength": "Şifre en az 8 karakter olmalıdır",
+    "passwordPolicy": "Parola en az 8 karakter olmalı; büyük harf, küçük harf ve rakam içermelidir.",
     "signingIn": "Giriş yapılıyor...",
     "noAccount": "Hesabınız yok mu?",
     "tryFree": "Ücretsiz Deneyin",
@@ -2859,7 +2860,9 @@
   "auth_resetPassword_redirecting": "Girişe yönlendiriliyor...",
   "auth_resetPassword_title": "Yeni Parola Belirle",
   "auth_resetPassword_subtitle": "Yeni parolanızı aşağıya girin",
-  "auth_resetPassword_minLength": "En az 6 karakter",
+  "auth_resetPassword_minLength": "Parola en az 8 karakter olmalı; büyük harf, küçük harf ve rakam içermelidir.",
+  "auth_resetPassword_linkExpired": "Bu parola sıfırlama bağlantısı geçersiz, süresi dolmuş veya daha önce kullanılmış.",
+  "auth_resetPassword_rateLimited": "Çok fazla parola sıfırlama denemesi yapıldı. Lütfen daha sonra tekrar deneyin.",
   "auth_resetPassword_resetting": "Sıfırlanıyor...",
   "offline": {
     "reconnected": "Bağlantı yeniden kuruldu",

@@ -22,6 +22,7 @@ import {
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
+import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
 interface ChangePasswordForm {
     currentPassword: string;
@@ -228,7 +229,8 @@ export default function MyAccount() {
                                 type="password"
                                 {...register('newPassword', {
                                     required: i18n('account.newPasswordRequired') as string,
-                                    minLength: { value: 6, message: i18n('account.passwordMinLength') as string }
+                                    validate: (value) =>
+                                        satisfiesPasswordPolicy(value) || i18n('auth.passwordPolicy') as string,
                                 })}
                                 className="input"
                                 placeholder={i18n('account.newPasswordPlaceholder') as string}

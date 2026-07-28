@@ -215,6 +215,7 @@
     "enterValidCredentials": "أدخل بريداً إلكترونياً أو اسم مستخدم صالحاً",
     "passwordRequired": "كلمة المرور مطلوبة",
     "passwordMinLength": "يجب أن تكون كلمة المرور 8 أحرف على الأقل",
+    "passwordPolicy": "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل وأن تتضمن حرفًا كبيرًا وحرفًا صغيرًا ورقمًا.",
     "signingIn": "جاري تسجيل الدخول...",
     "noAccount": "ليس لديك حساب؟",
     "tryFree": "جرب مجاناً",
@@ -2774,7 +2775,9 @@
   "auth_resetPassword_redirecting": "جارٍ التوجيه إلى تسجيل الدخول...",
   "auth_resetPassword_title": "تعيين كلمة مرور جديدة",
   "auth_resetPassword_subtitle": "أدخل كلمة المرور الجديدة أدناه",
-  "auth_resetPassword_minLength": "6 أحرف على الأقل",
+  "auth_resetPassword_minLength": "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل وأن تتضمن حرفًا كبيرًا وحرفًا صغيرًا ورقمًا.",
+  "auth_resetPassword_linkExpired": "رابط إعادة تعيين كلمة المرور هذا غير صالح أو منتهي الصلاحية أو تم استخدامه بالفعل.",
+  "auth_resetPassword_rateLimited": "هناك محاولات كثيرة جدًا لإعادة تعيين كلمة المرور. يرجى المحاولة لاحقًا.",
   "auth_resetPassword_resetting": "جارٍ إعادة التعيين...",
   "offline": {
     "reconnected": "تمت إعادة الاتصال",

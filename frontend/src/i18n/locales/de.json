@@ -215,6 +215,7 @@
     "enterValidCredentials": "Geben Sie eine gultige E-Mail oder einen Benutzernamen ein",
     "passwordRequired": "Passwort ist erforderlich",
     "passwordMinLength": "Das Passwort muss mindestens 8 Zeichen lang sein",
+    "passwordPolicy": "Das Passwort muss mindestens 8 Zeichen sowie Großbuchstaben, Kleinbuchstaben und eine Zahl enthalten.",
     "signingIn": "Anmeldung lauft...",
     "noAccount": "Kein Konto?",
     "tryFree": "Kostenlos testen",
@@ -2825,7 +2826,9 @@
   "auth_resetPassword_redirecting": "Weiterleitung zur Anmeldung...",
   "auth_resetPassword_title": "Neues Passwort festlegen",
   "auth_resetPassword_subtitle": "Geben Sie unten Ihr neues Passwort ein",
-  "auth_resetPassword_minLength": "Mindestens 6 Zeichen",
+  "auth_resetPassword_minLength": "Das Passwort muss mindestens 8 Zeichen sowie Großbuchstaben, Kleinbuchstaben und eine Zahl enthalten.",
+  "auth_resetPassword_linkExpired": "Dieser Link zum Zurücksetzen des Passworts ist ungültig, abgelaufen oder wurde bereits verwendet.",
+  "auth_resetPassword_rateLimited": "Zu viele Versuche zum Zurücksetzen des Passworts. Bitte versuchen Sie es später erneut.",
   "auth_resetPassword_resetting": "Wird zurückgesetzt...",
   "offline": {
     "reconnected": "Verbindung wiederhergestellt",

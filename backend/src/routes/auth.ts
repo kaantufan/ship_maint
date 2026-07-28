@@ -34,6 +34,7 @@ import {
     PASSWORD_POLICY_PATTERN,
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
+import { buildErrorResponse } from '../utils/errors';
 import {
     confirmInvitationInTransaction,
     verifyInvitationRoutingToken,
@@ -1334,12 +1335,12 @@ router.post('/forgot-password',
 // ============================================
 router.post('/reset-password',
     body('token').isLength({ min: 10 }),
-    body('newPassword').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
+    body('newPassword').isString(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid input' });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Invalid input'));
                 return;
             }
 
@@ -1347,7 +1348,10 @@ router.post('/reset-password',
 
             // Enforce strong password: min 8 chars, at least 1 uppercase, 1 lowercase, 1 digit
             if (!satisfiesPasswordPolicy(newPassword)) {
-                res.status(400).json({ success: false, error: PASSWORD_POLICY_MESSAGE });
+                res.status(400).json(buildErrorResponse(
+                    'INVALID_PASSWORD_POLICY',
+                    PASSWORD_POLICY_MESSAGE,
+                ));
                 return;
             }
 
@@ -1369,7 +1373,10 @@ router.post('/reset-password',
                 });
 
             if (!user) {
-                res.status(400).json({ success: false, error: 'Invalid or expired reset token' });
+                res.status(400).json(buildErrorResponse(
+                    'RESET_TOKEN_INVALID_OR_EXPIRED',
+                    'This password reset link is invalid, expired, or has already been used',
+                ));
                 return;
             }
 
@@ -1435,7 +1442,10 @@ router.post('/reset-password',
                 return true;
             });
             if (!passwordWasReset) {
-                res.status(400).json({ success: false, error: 'Invalid or expired reset token' });
+                res.status(400).json(buildErrorResponse(
+                    'RESET_TOKEN_INVALID_OR_EXPIRED',
+                    'This password reset link is invalid, expired, or has already been used',
+                ));
                 return;
             }
             invalidateUserCache(user.id);
@@ -1445,7 +1455,7 @@ router.post('/reset-password',
             res.json({ success: true, message: 'Password reset successfully. Please login with your new password.' });
         } catch (error) {
             logger.error('Reset password error', { error });
-            res.status(500).json({ success: false, error: 'Failed to reset password' });
+            res.status(500).json(buildErrorResponse('RESET_PASSWORD_FAILED', 'Failed to reset password'));
         }
     }
 );

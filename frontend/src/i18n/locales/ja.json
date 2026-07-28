@@ -215,6 +215,7 @@
     "enterValidCredentials": "有効なメールまたはユーザー名を入力してください",
     "passwordRequired": "パスワードが必要です",
     "passwordMinLength": "パスワードは8文字以上です",
+    "passwordPolicy": "パスワードは8文字以上で、大文字、小文字、数字を含める必要があります。",
     "signingIn": "サインイン中...",
     "noAccount": "アカウントをお持ちでないですか？",
     "tryFree": "無料で試す",
@@ -2778,7 +2779,9 @@
   "auth_resetPassword_redirecting": "ログインページに移動します...",
   "auth_resetPassword_title": "新しいパスワードを設定",
   "auth_resetPassword_subtitle": "以下に新しいパスワードを入力してください",
-  "auth_resetPassword_minLength": "6文字以上",
+  "auth_resetPassword_minLength": "パスワードは8文字以上で、大文字、小文字、数字を含める必要があります。",
+  "auth_resetPassword_linkExpired": "このパスワードリセットリンクは無効、期限切れ、またはすでに使用されています。",
+  "auth_resetPassword_rateLimited": "パスワードリセットの試行回数が多すぎます。後でもう一度お試しください。",
   "auth_resetPassword_resetting": "リセット中...",
   "offline": {
     "reconnected": "接続が復旧しました",

@@ -215,6 +215,7 @@
     "enterValidCredentials": "Entrez un e-mail ou nom d'utilisateur valide",
     "passwordRequired": "Le mot de passe est requis",
     "passwordMinLength": "Le mot de passe doit contenir au moins 8 caracteres",
+    "passwordPolicy": "Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule et un chiffre.",
     "signingIn": "Connexion en cours...",
     "noAccount": "Pas de compte ?",
     "tryFree": "Essai gratuit",
@@ -2825,7 +2826,9 @@
   "auth_resetPassword_redirecting": "Redirection vers la connexion...",
   "auth_resetPassword_title": "Définir un nouveau mot de passe",
   "auth_resetPassword_subtitle": "Entrez votre nouveau mot de passe ci-dessous",
-  "auth_resetPassword_minLength": "Au moins 6 caractères",
+  "auth_resetPassword_minLength": "Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule et un chiffre.",
+  "auth_resetPassword_linkExpired": "Ce lien de réinitialisation du mot de passe est invalide, expiré ou a déjà été utilisé.",
+  "auth_resetPassword_rateLimited": "Trop de tentatives de réinitialisation du mot de passe. Veuillez réessayer plus tard.",
   "auth_resetPassword_resetting": "Réinitialisation...",
   "offline": {
     "reconnected": "Connexion rétablie",

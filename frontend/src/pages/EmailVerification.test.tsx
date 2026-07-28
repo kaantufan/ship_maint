@@ -36,6 +36,7 @@ const translations: Record<string, string> = {
     'auth.verifyEmail.confirmPassword': 'Confirm password',
     'auth.verifyEmail.passwordRequired': 'Enter a new password.',
     'auth.verifyEmail.passwordMinLength': 'Password must be at least 8 characters.',
+    'auth.passwordPolicy': 'Password must be at least 8 characters with uppercase, lowercase, and a number.',
     'auth.verifyEmail.confirmRequired': 'Confirm your new password.',
     'auth.verifyEmail.passwordsDoNotMatch': 'Passwords do not match.',
     'auth.verifyEmail.completeSetup': 'Complete Account Setup',
@@ -185,5 +186,19 @@ describe('EmailVerification onboarding', () => {
         });
         expect(screen.getByRole('heading', { name: 'Create Your Password' })).toBeInTheDocument();
         expect(screen.queryByRole('link', { name: 'Go to Login' })).not.toBeInTheDocument();
+    });
+
+    it('blocks a weak password before calling the setup API', async () => {
+        renderPage();
+        await reachPasswordForm();
+
+        fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'Aa1234' } });
+        fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'Aa1234' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Complete Account Setup' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Password must be at least 8 characters with uppercase, lowercase, and a number.',
+        );
+        expect(mockAuthAPI.setPassword).not.toHaveBeenCalled();
     });
 });

@@ -259,6 +259,7 @@
     "enterValidCredentials": "Enter a valid email or username",
     "passwordRequired": "Password is required",
     "passwordMinLength": "Password must be at least 8 characters",
+    "passwordPolicy": "Password must be at least 8 characters with uppercase, lowercase, and a number.",
     "signingIn": "Signing in...",
     "noAccount": "Don't have an account?",
     "tryFree": "Try Free",
@@ -2964,7 +2965,9 @@
   "auth_resetPassword_redirecting": "Redirecting to login...",
   "auth_resetPassword_title": "Set New Password",
   "auth_resetPassword_subtitle": "Enter your new password below",
-  "auth_resetPassword_minLength": "At least 6 characters",
+  "auth_resetPassword_minLength": "Password must be at least 8 characters with uppercase, lowercase, and a number.",
+  "auth_resetPassword_linkExpired": "This password reset link is invalid, expired, or has already been used.",
+  "auth_resetPassword_rateLimited": "Too many password reset attempts. Please try again later.",
   "auth_resetPassword_resetting": "Resetting...",
   "offline": {
     "reconnected": "Connection re-established",
