@@ -4,10 +4,11 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
-const { mockApi, mockAuth, mockFacility } = vi.hoisted(() => ({
+const { mockApi, mockAuth, mockFacility, mockNetwork } = vi.hoisted(() => ({
     mockApi: { get: vi.fn() },
     mockAuth: { user: null as any },
     mockFacility: { currentFacilityId: null as string | null },
+    mockNetwork: { isOnline: true },
 }));
 
 vi.mock('../services/client', () => ({ default: mockApi }));
@@ -16,6 +17,9 @@ vi.mock('../store/authStore', () => ({
 }));
 vi.mock('../store/facilityStore', () => ({
     useFacilityStore: <T,>(selector: (state: typeof mockFacility) => T): T => selector(mockFacility),
+}));
+vi.mock('../store/networkStore', () => ({
+    useNetworkStore: <T,>(selector: (state: typeof mockNetwork) => T): T => selector(mockNetwork),
 }));
 
 import { useCapabilities } from './useCapabilities';
@@ -61,6 +65,7 @@ describe('useCapabilities', () => {
             capabilities: { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
         };
         mockFacility.currentFacilityId = 'facility-a';
+        mockNetwork.isOnline = true;
     });
 
     it('loads actor/facility capabilities and exposes the authorization epoch', async () => {
@@ -153,6 +158,117 @@ describe('useCapabilities', () => {
         pending.resolve(freshSnapshot);
         await refetch;
         await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true));
+    });
+
+    it('preserves only same-identity read capabilities while offline during a refetch', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const freshSnapshot = {
+            data: {
+                data: {
+                    facilityId: 'facility-a',
+                    authzEpoch: 'epoch-a',
+                    capabilities: completeCapabilities({
+                        [CAPABILITY_KEYS.WORK_ORDERS_READ]: true,
+                        [CAPABILITY_KEYS.INVENTORY_READ]: true,
+                        [CAPABILITY_KEYS.WORK_ORDERS_WRITE]: true,
+                        [CAPABILITY_KEYS.INVENTORY_WRITE]: true,
+                        [CAPABILITY_KEYS.MATERIAL_REQUESTS_CREATE]: true,
+                        [CAPABILITY_KEYS.PROCUREMENT_APPROVE]: true,
+                        [CAPABILITY_KEYS.SLA_CONFIGURE]: true,
+                    }),
+                },
+            },
+        };
+        mockApi.get.mockResolvedValueOnce(freshSnapshot);
+
+        const { result, rerender } = renderHook(() => useCapabilities(), {
+            wrapper: createWrapper(client),
+        });
+        await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(true));
+
+        const pending = deferred<typeof freshSnapshot>();
+        mockApi.get.mockReturnValueOnce(pending.promise);
+        const refetch = client.refetchQueries({
+            queryKey: ['facility-features', 'facility-a', 'user-a', 'epoch-a'],
+            exact: true,
+        });
+        await waitFor(() => expect(result.current.isFetching).toBe(true));
+
+        mockNetwork.isOnline = false;
+        rerender();
+
+        expect(result.current.hasAuthoritativeSnapshot).toBe(true);
+        expect(result.current.isFetching).toBe(false);
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+        expect(result.current.can(CAPABILITY_KEYS.INVENTORY_READ)).toBe(true);
+        for (const capability of Object.values(CAPABILITY_KEYS)) {
+            if (!capability.endsWith('.read')) {
+                expect(result.current.can(capability)).toBe(false);
+            }
+        }
+        expect(freshSnapshot.data.data.capabilities[CAPABILITY_KEYS.WORK_ORDERS_WRITE]).toBe(true);
+
+        pending.reject(new Error('offline'));
+        await refetch;
+        await waitFor(() => expect(result.current.isError).toBe(true));
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
+    });
+
+    it.each([
+        {
+            name: 'logout',
+            changeIdentity: () => {
+                mockAuth.user = null;
+            },
+        },
+        {
+            name: 'actor change',
+            changeIdentity: () => {
+                mockAuth.user = { ...mockAuth.user, id: 'user-b' };
+            },
+        },
+        {
+            name: 'authorization epoch change',
+            changeIdentity: () => {
+                mockAuth.user = { ...mockAuth.user, authzEpoch: 'epoch-b' };
+            },
+        },
+        {
+            name: 'facility switch',
+            changeIdentity: () => {
+                mockFacility.currentFacilityId = 'facility-b';
+            },
+        },
+    ])('does not reuse the offline read snapshot after $name', async ({ changeIdentity }) => {
+        mockApi.get.mockResolvedValueOnce({ data: { data: {
+            facilityId: 'facility-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+        const { result, rerender } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true));
+
+        mockNetwork.isOnline = false;
+        changeIdentity();
+        rerender();
+
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+        expect(result.current.hasAuthoritativeSnapshot).toBe(false);
+    });
+
+    it('denies all capabilities when first mounted offline without a prior complete snapshot', async () => {
+        mockNetwork.isOnline = false;
+        mockApi.get.mockRejectedValueOnce(new Error('offline'));
+
+        const { result } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.isError).toBe(true));
+
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
+        expect(result.current.hasAuthoritativeSnapshot).toBe(false);
     });
 
     it('never carries a previous facility snapshot across a facility identity switch', async () => {

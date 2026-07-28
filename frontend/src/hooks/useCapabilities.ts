@@ -4,6 +4,7 @@ import api from '../services/client';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { useNetworkStore } from '../store/networkStore';
 import {
     CAPABILITY_KEYS,
     type CapabilityKey,
@@ -27,6 +28,18 @@ interface AuthoritativeCapabilitySnapshot {
 const EMPTY_CAPABILITIES: CapabilityMap = Object.fromEntries(
     Object.values(CAPABILITY_KEYS).map((key) => [key, false]),
 ) as CapabilityMap;
+
+const READ_CAPABILITY_KEYS = Object.values(CAPABILITY_KEYS).filter(
+    (key) => key.endsWith('.read'),
+);
+
+function projectReadOnlyCapabilities(capabilities: CapabilityMap): CapabilityMap {
+    const readOnlyCapabilities = { ...EMPTY_CAPABILITIES };
+    for (const key of READ_CAPABILITY_KEYS) {
+        readOnlyCapabilities[key] = capabilities[key] === true;
+    }
+    return readOnlyCapabilities;
+}
 
 function isCompleteCapabilitySnapshot(
     response: FacilityCapabilityResponse | null | undefined,
@@ -58,6 +71,7 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const actorId = user?.id ?? null;
     const authzEpoch = user?.authzEpoch ?? 'unknown';
     const globalCapabilities = user?.capabilities as CapabilityMap | undefined;
+    const isOnline = useNetworkStore((state) => state.isOnline);
     const previousSnapshotRef = useRef<AuthoritativeCapabilitySnapshot | null>(null);
 
     const featuresKeyFactory = queryKeys.facilities?.features;
@@ -89,6 +103,7 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     if (
         actorId
         && facilityId
+        && isOnline
         && hasCompleteFacilitySnapshot
         && !query.isError
         && !query.isFetching
@@ -113,11 +128,23 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const hasFreshFacilitySnapshot = Boolean(
         facilityId
         && actorId
+        && isOnline
         && hasCompleteFacilitySnapshot
         && currentSnapshotIdentityMatches
         && !query.isError
         && !query.isFetching
         && !query.isStale
+    );
+
+    // Offline access is intentionally narrower than the last online
+    // authorization decision. It is available only to the same principal,
+    // facility and authorization epoch, and only for canonical `.read`
+    // capabilities. Mutations remain denied even if the online snapshot
+    // previously allowed them.
+    const hasOfflineReadSnapshot = Boolean(
+        !isOnline
+        && currentSnapshotIdentityMatches
+        && previousSnapshotRef.current,
     );
 
     const capabilities = useMemo<CapabilityMap>(() => {
@@ -126,20 +153,30 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         // In particular, never spread global permissions while a facility
         // switch is loading or the request has failed.
         if (facilityId) {
-            return hasFreshFacilitySnapshot
-                ? { ...EMPTY_CAPABILITIES, ...query.data!.capabilities }
-                : EMPTY_CAPABILITIES;
+            if (hasFreshFacilitySnapshot) {
+                return { ...EMPTY_CAPABILITIES, ...query.data!.capabilities };
+            }
+            if (hasOfflineReadSnapshot && previousSnapshotRef.current) {
+                return projectReadOnlyCapabilities(previousSnapshotRef.current.response.capabilities);
+            }
+            return EMPTY_CAPABILITIES;
         }
 
         // A null facility is the explicit tenant/global context (admin access
         // management, settings, facility list). Partial global snapshots are
         // safe because missing keys remain false.
         return { ...EMPTY_CAPABILITIES, ...(globalCapabilities ?? {}) };
-    }, [facilityId, globalCapabilities, hasFreshFacilitySnapshot, query.data]);
+    }, [
+        facilityId,
+        globalCapabilities,
+        hasFreshFacilitySnapshot,
+        hasOfflineReadSnapshot,
+        query.data,
+    ]);
 
     const can = (capability: CapabilityKey): boolean => hasCapability(capabilities, capability);
     const hasAuthoritativeSnapshot = facilityId
-        ? hasFreshFacilitySnapshot
+        ? hasFreshFacilitySnapshot || hasOfflineReadSnapshot
         : Boolean(globalCapabilities);
 
     return {
@@ -148,8 +185,10 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         can,
         facilityId,
         authzEpoch: hasCompleteFacilitySnapshot ? query.data!.authzEpoch : authzEpoch,
-        isLoading: Boolean(facilityId && actorId) && query.isLoading,
-        isFetching: query.isFetching,
+        isLoading: hasOfflineReadSnapshot
+            ? false
+            : Boolean(facilityId && actorId) && query.isLoading,
+        isFetching: hasOfflineReadSnapshot ? false : query.isFetching,
         isError: query.isError,
         error: query.error,
         refetch: query.refetch,
