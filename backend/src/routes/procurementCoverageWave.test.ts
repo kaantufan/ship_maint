@@ -195,7 +195,45 @@ const command = (result: unknown = { id: 'result-1' }) => ({
   commandId: 'command-1',
 });
 
-const purchaseOrder = { id: TARGET_ID, facilityId: FACILITY_ID, status: PurchaseOrderStatus.DRAFT };
+const purchaseOrder = {
+  id: TARGET_ID,
+  poNumber: 'PO-2026-TEST01',
+  facilityId: FACILITY_ID,
+  status: PurchaseOrderStatus.DRAFT,
+  version: 3,
+  createdAt: new Date('2026-07-28T10:00:00.000Z'),
+  updatedAt: new Date('2026-07-28T11:00:00.000Z'),
+  vendorName: 'Private Supplier',
+  vendorEmail: 'sales@private.example',
+  vendorPhone: '+90 555 111 22 33',
+  totalAmount: 1250,
+  facility: { id: FACILITY_ID, name: 'Main facility', address: 'not for this DTO' },
+  _count: { items: 1, procurementCommands: 99 },
+  approvedByUser: { id: 'manager-1', name: 'Procurement Manager', email: 'manager@private.example' },
+  items: [{
+    id: ITEM_ID,
+    partId: 'part-1',
+    part: { id: 'part-1', name: 'Filter assembly', partNumber: 'FLT-1', systemId: 'not for this DTO' },
+    description: 'Filter',
+    quantityDecimal: '1.500',
+    receivedQuantityDecimal: '0.500',
+    inventoryDisposition: 'STOCK',
+    inventoryItemId: ITEM_ID,
+    unitPrice: 500,
+    unitPriceDecimal: '500.0000',
+    totalPrice: 750,
+    totalPriceDecimal: '750.0000',
+  }],
+};
+
+const receipt = {
+  receiptId: 'receipt-1',
+  purchaseOrderId: TARGET_ID,
+  status: PurchaseOrderStatus.PARTIALLY_RECEIVED,
+  vendorName: 'Private Supplier',
+  totalAmount: 1250,
+  lines: [{ purchaseOrderItemId: ITEM_ID, quantity: '0.500', inventoryItemId: ITEM_ID, stockMovementId: 'movement-1', unitPrice: 500 }],
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -224,7 +262,7 @@ beforeEach(() => {
   mocks.resolveMaterialRequestAllowedActions.mockResolvedValue([]);
   mocks.purchaseOrderService.delete.mockResolvedValue(undefined);
   mocks.purchaseOrderService.generatePdf.mockResolvedValue(Buffer.from('pdf'));
-  mocks.receivePurchaseOrder.mockResolvedValue(purchaseOrder);
+  mocks.receivePurchaseOrder.mockResolvedValue(receipt);
   mocks.approvePurchaseOrderDurable.mockResolvedValue(command());
   mocks.cancelPurchaseOrderDurable.mockResolvedValue(command());
   mocks.createPurchaseOrderDurable.mockResolvedValue(command());
@@ -414,14 +452,25 @@ describe('purchase-order route workflow', () => {
   const createBody = { facilityId: FACILITY_ID, vendorName: 'Vendor', vendorEmail: 'vendor@example.com', items: [validItem] };
 
   it('covers list/stats scopes, validation, and access guards', async () => {
+    mocks.purchaseOrderService.getAll.mockResolvedValueOnce({ items: [purchaseOrder], total: 1, page: 2, limit: 10 });
     const list = response();
     await run(routeStack(purchaseOrdersRouter, 'get', '/'), request({ user: { ...request().user, role: UserRole.VIEWER }, query: { facilityId: FACILITY_ID, page: '2', limit: '10', status: PurchaseOrderStatus.DRAFT } }), list);
     expect(list.body.success).toBe(true);
+    expect(list.body.data.items[0]).toMatchObject({ id: TARGET_ID, status: PurchaseOrderStatus.DRAFT, version: 3, facility: { id: FACILITY_ID, name: 'Main facility' }, _count: { items: 1 } });
+    expect(list.body.data.items[0]).not.toHaveProperty('vendorName');
+    expect(list.body.data.items[0]._count).not.toHaveProperty('procurementCommands');
+    expect(list.body.data.items[0].items[0]).not.toHaveProperty('unitPriceDecimal');
     expect(mocks.purchaseOrderService.getAll).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, expect.objectContaining({ facilityId: FACILITY_ID }), { page: 2, limit: 10 });
+    expect(mocks.purchaseOrderService.getAll).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, expect.objectContaining({ canSeeCommercial: false }), expect.anything());
 
     const scopedList = response();
     await run(routeStack(purchaseOrdersRouter, 'get', '/'), request({ user: { ...request().user, role: UserRole.VIEWER }, query: {} }), scopedList);
     expect(mocks.getAssignedFacilityIds).toHaveBeenCalled();
+
+    const vendorOracle = response();
+    await run(routeStack(purchaseOrdersRouter, 'get', '/'), request({ user: { ...request().user, role: UserRole.VIEWER }, query: { vendorName: 'Private Supplier' } }), vendorOracle);
+    expect(vendorOracle.statusCode).toBe(403);
+    expect(vendorOracle.body.error.code).toBe('PROCUREMENT_COMMERCIAL_FILTER_FORBIDDEN');
 
     mocks.assertFacilityAccess.mockResolvedValueOnce(false);
     const denied = response();
@@ -443,7 +492,25 @@ describe('purchase-order route workflow', () => {
 
     const detail = response();
     await run(routeStack(purchaseOrdersRouter, 'get', '/:id'), request({ params: { id: TARGET_ID } }), detail);
-    expect(detail.body.data).toEqual({ ...purchaseOrder, allowedActions: [] });
+    expect(detail.body.data).toMatchObject({
+      id: TARGET_ID,
+      status: PurchaseOrderStatus.DRAFT,
+      version: 3,
+      vendorName: 'Private Supplier',
+      allowedActions: [],
+      approvedBy: { id: 'manager-1', name: 'Procurement Manager' },
+      items: [{ id: ITEM_ID, part: { id: 'part-1', name: 'Filter assembly', partNumber: 'FLT-1' }, inventoryDisposition: 'STOCK', inventoryItemId: ITEM_ID, unitPriceDecimal: '500.0000' }],
+    });
+
+    const restrictedDetail = response();
+    await run(routeStack(purchaseOrdersRouter, 'get', '/:id'), request({ user: { ...request().user, role: UserRole.TECHNICIAN }, params: { id: TARGET_ID } }), restrictedDetail);
+    expect(restrictedDetail.body.data).toMatchObject({ id: TARGET_ID, status: PurchaseOrderStatus.DRAFT, version: 3, allowedActions: [] });
+    expect(restrictedDetail.body.data).not.toHaveProperty('vendorName');
+    expect(restrictedDetail.body.data.approvedBy).toEqual({ id: 'manager-1', name: 'Procurement Manager' });
+    expect(restrictedDetail.body.data.approvedBy).not.toHaveProperty('email');
+    expect(restrictedDetail.body.data.items[0].part).toEqual({ id: 'part-1', name: 'Filter assembly', partNumber: 'FLT-1' });
+    expect(restrictedDetail.body.data.items[0].part).not.toHaveProperty('systemId');
+    expect(restrictedDetail.body.data.items[0]).not.toHaveProperty('unitPriceDecimal');
 
     mocks.assertFacilityAccess.mockResolvedValueOnce(false);
     const accessDenied = response();
@@ -521,7 +588,12 @@ describe('purchase-order route workflow', () => {
 
     const received = response();
     await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', inventoryItemId: ITEM_ID }] } }), received);
-    expect(received.body.data).toEqual(purchaseOrder);
+    expect(received.body.data).toEqual({
+      receiptId: 'receipt-1',
+      purchaseOrderId: TARGET_ID,
+      status: PurchaseOrderStatus.PARTIALLY_RECEIVED,
+      lines: [{ purchaseOrderItemId: ITEM_ID, quantity: '0.500', inventoryItemId: ITEM_ID, stockMovementId: 'movement-1' }],
+    });
   });
 
   it('passes handler failures to Express error middleware instead of changing the error contract', async () => {

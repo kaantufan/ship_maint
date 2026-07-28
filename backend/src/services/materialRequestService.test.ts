@@ -60,8 +60,8 @@ describe('material request legacy compatibility surface', () => {
         expect((db as any).$transaction).toBeUndefined();
     });
 
-    it('lists only assigned facilities and requester-owned rows for technicians', async () => {
-        await listMaterialRequests(db, actor, { status: MaterialRequestStatus.DRAFT });
+    it.each([UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])('lists only assigned facilities and requester-owned rows for %s', async (role) => {
+        await listMaterialRequests(db, { ...actor, role }, { status: MaterialRequestStatus.DRAFT });
         expect(db.materialRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 companyId: actor.companyId,
@@ -86,6 +86,23 @@ describe('material request legacy compatibility surface', () => {
         expect(db.materialRequest.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: { id: requestId, companyId: actor.companyId },
         }));
+    });
+
+    it.each([UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])('does not disclose a same-facility request to a non-owner %s', async (role) => {
+        const nonOwner = { ...actor, id: `${role.toLowerCase()}-other`, role };
+        db.materialRequest.findFirst.mockResolvedValue({ ...request, requestedById: 'request-owner' });
+
+        await expect(getMaterialRequest(db, requestId, nonOwner)).rejects.toMatchObject({
+            status: 404,
+            code: 'MATERIAL_REQUEST_NOT_FOUND',
+        });
+    });
+
+    it.each([UserRole.MANAGER, UserRole.ADMIN])('keeps same-facility reads available to %s', async (role) => {
+        const managerOrAdmin = { ...actor, id: `${role.toLowerCase()}-1`, role };
+        db.materialRequest.findFirst.mockResolvedValue({ ...request, requestedById: 'request-owner' });
+
+        await expect(getMaterialRequest(db, requestId, managerOrAdmin)).resolves.toMatchObject({ id: requestId });
     });
 
     it('returns a metadata-safe not found when the request is absent', async () => {

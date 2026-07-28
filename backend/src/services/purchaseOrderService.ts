@@ -156,6 +156,7 @@ export const purchaseOrderService = {
       facilityIds?: string[];
       vendorName?: string;
       search?: string;
+      canSeeCommercial?: boolean;
       startDate?: Date;
       endDate?: Date;
     },
@@ -166,11 +167,14 @@ export const purchaseOrderService = {
     if (filters.status) where.status = filters.status;
     if (filters.facilityId) where.facilityId = filters.facilityId;
     if (filters.facilityIds) where.facilityId = { in: filters.facilityIds };
-    if (filters.vendorName) where.vendorName = filters.vendorName;
+    // The HTTP route always sets this actor-derived flag. Existing internal
+    // callers predate it, so only an explicit low-role value disables a
+    // supplier filter rather than silently changing their manager workflows.
+    if (filters.vendorName && filters.canSeeCommercial !== false) where.vendorName = filters.vendorName;
     if (filters.search) {
       where.OR = [
         { poNumber: { contains: filters.search, mode: 'insensitive' } },
-        { vendorName: { contains: filters.search, mode: 'insensitive' } },
+        ...(filters.canSeeCommercial ? [{ vendorName: { contains: filters.search, mode: 'insensitive' } }] : []),
       ];
     }
     if (filters.startDate || filters.endDate) {
@@ -186,6 +190,7 @@ export const purchaseOrderService = {
           items: {
             select: {
               id: true,
+              partId: true,
               description: true,
               // Decimal columns are the authoritative read contract.  The
               // nullable legacy mirrors are included only for old clients.
@@ -197,6 +202,11 @@ export const purchaseOrderService = {
               totalPriceDecimal: true,
               receivedQty: true,
               receivedQuantityDecimal: true,
+              inventoryDisposition: true,
+              inventoryItemId: true,
+              version: true,
+              createdAt: true,
+              updatedAt: true,
             },
           },
           _count: { select: { items: true } }
@@ -228,6 +238,7 @@ export const purchaseOrderService = {
       where: { id, companyId },
       include: {
         items: { include: { part: true } },
+        approvedByUser: { select: { id: true, name: true } },
         materialRequest: { select: { id: true, requestedById: true } },
       }
     });

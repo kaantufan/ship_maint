@@ -19,6 +19,12 @@ import {
   updatePurchaseOrderDraftDurable,
 } from '../services/procurementWorkflowService';
 import { resolvePurchaseOrderAllowedActions } from '../services/procurementAuthorizationService';
+import {
+  canSeePurchaseOrderCommercial,
+  serializePurchaseOrderForActor,
+  serializePurchaseOrderReceiptForActor,
+  serializePurchaseOrderStatsForActor,
+} from '../services/procurementResponsePolicy';
 
 const router = Router();
 
@@ -112,6 +118,13 @@ function procurementActor(req: Request) {
   return { id: user.id, companyId: user.companyId, name: user.name, role: user.role };
 }
 
+function serializePurchaseOrderCommand(req: Request, command: { result: unknown; replayed: boolean; commandId: string }) {
+  return {
+    ...command,
+    result: serializePurchaseOrderForActor(procurementActor(req), command.result as Record<string, any>),
+  };
+}
+
 function requireIdempotencyKey(req: Request, res: Response): string | null {
   const key = req.header('Idempotency-Key');
   if (!key || !key.trim()) {
@@ -172,11 +185,18 @@ router.get(
       const db = getTenantPrisma(req.user!.companyId);
       const page = parseInt(req.query.page as string) || 1;
       const limit = parseInt(req.query.limit as string) || 20;
+      const actor = procurementActor(req);
+      if (req.query.vendorName && !canSeePurchaseOrderCommercial(actor)) {
+        return res.status(403).json({
+          error: { code: 'PROCUREMENT_COMMERCIAL_FILTER_FORBIDDEN', message: 'Commercial purchase-order filters require manager permission' },
+        });
+      }
       const filters = {
         status: req.query.status as PurchaseOrderStatus | undefined,
         ...facilityScope,
         vendorName: req.query.vendorName as string | undefined,
         search: req.query.search as string | undefined,
+        canSeeCommercial: canSeePurchaseOrderCommercial(actor),
         startDate: req.query.startDate ? new Date(req.query.startDate as string) : undefined,
         endDate: req.query.endDate ? new Date(req.query.endDate as string) : undefined
       };
@@ -188,7 +208,10 @@ router.get(
         { page, limit }
       );
 
-      res.json({ success: true, data: result });
+      res.json({
+        success: true,
+        data: { ...result, items: result.items.map((purchaseOrder) => serializePurchaseOrderForActor(actor, purchaseOrder)) },
+      });
     } catch (error) {
       next(error);
     }
@@ -213,7 +236,7 @@ router.get(
         facilityScope.facilityId,
         facilityScope.facilityIds
       );
-      res.json({ success: true, data: stats });
+      res.json({ success: true, data: serializePurchaseOrderStatsForActor(procurementActor(req), stats) });
     } catch (error) {
       next(error);
     }
@@ -238,7 +261,7 @@ router.get(
       );
       const allowedActions = await resolvePurchaseOrderAllowedActions(db, procurementActor(req), po);
 
-      res.json({ success: true, data: { ...po, allowedActions } });
+      res.json({ success: true, data: { ...serializePurchaseOrderForActor(procurementActor(req), po), allowedActions } });
     } catch (error) {
       next(error);
     }
@@ -276,7 +299,8 @@ router.post(
         key,
       );
 
-      res.status(201).json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.status(201).json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -320,7 +344,8 @@ router.put(
         key,
       );
 
-      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -373,7 +398,8 @@ router.post(
         key,
       );
 
-      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -401,7 +427,8 @@ router.post(
         key,
       );
 
-      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -430,7 +457,8 @@ router.post(
         key,
       );
 
-      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -458,7 +486,8 @@ router.post(
         key,
       );
 
-      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -496,7 +525,7 @@ router.post(
         idempotencyKey,
       );
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: serializePurchaseOrderReceiptForActor(procurementActor(req), po) });
     } catch (error) {
       next(error);
     }
@@ -524,7 +553,8 @@ router.post(
         key,
       );
 
-      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {
       next(error);
     }
@@ -535,7 +565,7 @@ router.post(
 router.get(
   '/:id/pdf',
   authenticate,
-  requireRole(UserRole.VIEWER),
+  requireRole(UserRole.MANAGER),
   [param('id').isUUID()],
   checkValidation,
   requirePurchaseOrderAccess,

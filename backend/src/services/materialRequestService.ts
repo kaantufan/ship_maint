@@ -17,6 +17,7 @@ export class MaterialRequestError extends Error {
 }
 
 const isTenantAdmin = (role: UserRole): boolean => role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
+const OWNER_SCOPED_ROLES: UserRole[] = [UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER];
 
 async function assertFacilityAccess(db: TenantPrismaClient, actor: MaterialRequestActor, facilityId: string): Promise<void> {
     const facility = await db.facility.findFirst({
@@ -45,7 +46,18 @@ async function loadRequest(db: TenantPrismaClient, id: string, actor: MaterialRe
     });
     if (!request) throw new MaterialRequestError(404, 'MATERIAL_REQUEST_NOT_FOUND', 'Material request not found');
     await assertFacilityAccess(db, actor, request.facilityId);
+    assertCanReadMaterialRequest(actor, request);
     return request;
+}
+
+/** Applies after facility access so a same-facility non-owner gets no existence oracle. */
+export function assertCanReadMaterialRequest(actor: MaterialRequestActor, request: { requestedById: string }): void {
+    if (
+        OWNER_SCOPED_ROLES.includes(actor.role)
+        && request.requestedById !== actor.id
+    ) {
+        throw new MaterialRequestError(404, 'MATERIAL_REQUEST_NOT_FOUND', 'Material request not found');
+    }
 }
 
 const legacyMutatorDisabled = (): never => {
@@ -100,7 +112,7 @@ export async function listMaterialRequests(
             companyId: actor.companyId,
             ...(filters.facilityId ? { facilityId: filters.facilityId } : facilityIds ? { facilityId: { in: facilityIds } } : {}),
             ...(filters.status ? { status: filters.status } : {}),
-            ...(actor.role === UserRole.TECHNICIAN || actor.role === UserRole.REQUESTER ? { requestedById: actor.id } : {}),
+            ...(OWNER_SCOPED_ROLES.includes(actor.role) ? { requestedById: actor.id } : {}),
         },
         include: {
             facility: { select: { id: true, name: true } },
