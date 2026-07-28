@@ -158,7 +158,9 @@ describe('PurchaseOrderDetail procurement workflow', () => {
     it('refreshes the detail after approval so a stale approve action cannot be submitted twice', async () => {
         state.purchaseOrdersAPI.getById
             .mockResolvedValueOnce({ data: makeOrder('PENDING_APPROVAL') })
-            .mockResolvedValue({ data: makeOrder('APPROVED', 5) });
+            .mockResolvedValueOnce({ data: makeOrder('APPROVED', 5) })
+            .mockResolvedValue({ data: makeOrder('SENT', 6) });
+        state.purchaseOrdersAPI.order.mockResolvedValue({ data: makeOrder('SENT', 6) });
         const user = userEvent.setup();
         renderPage();
         await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.approve' }));
@@ -171,6 +173,8 @@ describe('PurchaseOrderDetail procurement workflow', () => {
             expectedVersion: 5,
             idempotencyKey: 'purchase-order-send:test-key',
         }));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.order' })).not.toBeInTheDocument());
+        expect(state.purchaseOrdersAPI.getById).toHaveBeenCalledTimes(3);
     });
 
     it('rejects pending orders through the manager-only action', async () => {

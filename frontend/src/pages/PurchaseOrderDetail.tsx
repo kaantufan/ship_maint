@@ -100,6 +100,28 @@ export default function PurchaseOrderDetail() {
   });
   const receiptInventory = inventoryData?.data ?? [];
 
+  const reconcilePurchaseOrderTransition = async (response: { data?: PurchaseOrder }) => {
+    const detailKey = queryKeys.purchaseOrders.detail(id!);
+    if (response.data) {
+      queryClient.setQueryData<{ data?: PurchaseOrder }>(detailKey, (current) => current ? ({
+        ...current,
+        data: {
+          ...current.data,
+          ...response.data,
+          // Transition responses do not calculate actor-specific actions.
+          // Fail closed until the authoritative detail request completes.
+          allowedActions: [],
+        } as PurchaseOrder,
+      }) : current);
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: detailKey }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.count() }),
+    ]);
+  };
+
   const submitMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.submit(purchaseOrderId, { expectedVersion, idempotencyKey }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
@@ -108,33 +130,13 @@ export default function PurchaseOrderDetail() {
 
   const approveMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.approve(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: async (response: { data?: PurchaseOrder }) => {
-      const detailKey = queryKeys.purchaseOrders.detail(id!);
-      if (response.data) {
-        queryClient.setQueryData<{ data?: PurchaseOrder }>(detailKey, (current) => current ? ({
-          ...current,
-          data: {
-            ...current.data,
-            ...response.data,
-            // The transition response does not calculate actor-specific actions.
-            // Fail closed until the authoritative detail request completes.
-            allowedActions: [],
-          } as PurchaseOrder,
-        }) : current);
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: detailKey }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.count() }),
-      ]);
-    },
+    onSuccess: reconcilePurchaseOrderTransition,
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const orderMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.order(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onSuccess: reconcilePurchaseOrderTransition,
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
