@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const mocks = vi.hoisted(() => ({
@@ -187,6 +187,31 @@ describe('CP2 facility-scoped inventory routes', () => {
         expect(mocks.db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ facilityId: expect.objectContaining({ in: [] }) }),
         }));
+    });
+
+    it('evaluates low-stock and shortage filters with exact Prisma Decimal semantics', async () => {
+        const items = [
+            { id: 'healthy', name: 'Healthy', currentStock: new Prisma.Decimal('10'), minimumStock: new Prisma.Decimal('2') },
+            { id: 'low', name: 'Low', currentStock: new Prisma.Decimal('2'), minimumStock: new Prisma.Decimal('10') },
+            { id: 'zero', name: 'Zero', currentStock: new Prisma.Decimal('0'), minimumStock: new Prisma.Decimal('1') },
+        ];
+        mocks.db.inventoryItem.findMany.mockResolvedValue(items);
+
+        const lowStockRes = createMockRes();
+        await runRoute('get', '/', createMockReq({
+            user: createMockUser(),
+            query: { lowStock: 'true' },
+        }), lowStockRes);
+        expect(lowStockRes.statusCode).toBe(200);
+        expect(lowStockRes.body.data.map((item: any) => item.id)).toEqual(['low', 'zero']);
+
+        const shortageRes = createMockRes();
+        await runRoute('get', '/', createMockReq({
+            user: createMockUser(),
+            query: { shortageOnly: 'true' },
+        }), shortageRes);
+        expect(shortageRes.statusCode).toBe(200);
+        expect(shortageRes.body.data.map((item: any) => item.id)).toEqual(['zero']);
     });
 
     it('turns an explicit inaccessible/invalid selector into indistinguishable 403', async () => {

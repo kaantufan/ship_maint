@@ -180,23 +180,44 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateSupplierUpdate,
 );
 
 // Delete supplier (admin only)
-// Linked inventory items will have their supplierId set to NULL by the DB (onDelete: SetNull).
-// The supplierNameSnapshot field preserves the name for historical display.
+// Soft deletion does not trigger the FK's onDelete behavior. Snapshot and unlink
+// active inventory rows in the same transaction before hiding the supplier.
 router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
-            const existing = await db.supplier.findFirst({
-                where: { id: req.params.id, deletedAt: null }
+            const deleted = await db.$transaction(async (tx: any) => {
+                const existing = await tx.supplier.findFirst({
+                    where: {
+                        id: req.params.id,
+                        companyId: req.user!.companyId,
+                        deletedAt: null,
+                    },
+                    select: { id: true, name: true },
+                });
+                if (!existing) return false;
+
+                await tx.inventoryItem.updateMany({
+                    where: {
+                        companyId: req.user!.companyId,
+                        supplierId: existing.id,
+                        deletedAt: null,
+                    },
+                    data: {
+                        supplierId: null,
+                        supplierNameSnapshot: existing.name,
+                    },
+                });
+                await tx.supplier.update({
+                    where: { id: existing.id },
+                    data: { deletedAt: new Date() },
+                });
+                return true;
             });
-            if (!existing) {
+            if (!deleted) {
                 res.status(404).json({ error: { code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' } });
                 return;
             }
-            await db.supplier.update({
-                where: { id: req.params.id },
-                data: { deletedAt: new Date() }
-            });
             res.json({ success: true, message: 'Supplier deleted' });
         } catch {
             res.status(500).json({ error: { code: 'SUPPLIER_DELETE_FAILED', message: 'Failed to delete supplier' } });

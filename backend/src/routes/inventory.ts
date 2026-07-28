@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { Router, type Request, type Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -69,6 +70,10 @@ async function hydrateSupplierSummaries(db: any, items: any[]) {
     return items.map((item) => ({ ...item, supplier: item.supplierId ? byId.get(item.supplierId) ?? null : null }));
 }
 
+function inventoryDecimal(value: unknown): Prisma.Decimal {
+    return new Prisma.Decimal(String(value));
+}
+
 // Static paths are intentionally declared before /:id.
 router.get('/capabilities', authenticate, (req: Request, res: Response) => {
     const canManage = isTenantAdmin(req.user!.role);
@@ -116,8 +121,14 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             orderBy: { name: 'asc' },
         });
         let result = await hydrateSupplierSummaries(db, items);
-        if (req.query.lowStock === 'true') result = result.filter((item) => item.currentStock <= item.minimumStock);
-        if (req.query.shortageOnly === 'true') result = result.filter((item) => item.currentStock === 0);
+        if (req.query.lowStock === 'true') {
+            result = result.filter((item) =>
+                inventoryDecimal(item.currentStock).lessThanOrEqualTo(inventoryDecimal(item.minimumStock))
+            );
+        }
+        if (req.query.shortageOnly === 'true') {
+            result = result.filter((item) => inventoryDecimal(item.currentStock).isZero());
+        }
         res.json({ success: true, data: result });
     } catch (error: any) {
         if (error?.code === 'FACILITY_ACCESS_DENIED') sendError(res, 403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility');
