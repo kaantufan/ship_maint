@@ -732,7 +732,8 @@ test('CP4 offline mutation captures a redacted native-event diagnostic without w
   assert.match(flow, /addEventListener\('offline',[\s\S]*once: true/);
   assert.match(flow, /offlineEventObserved/);
   assert.doesNotMatch(flow, /dispatchEvent\(new Event\('offline'\)\)/);
-  assert.match(flow, /getByRole\('main'\)[\s\S]*getByRole\('status'\)/);
+  assert.match(flow, /document\.querySelector\('main'\)/);
+  assert.match(flow, /document\.querySelectorAll<HTMLElement>\('\[role="status"\]'\)[\s\S]*filter\(isVisible\)/);
   for (const field of [
     'path', 'navigatorOnline', 'readyState', 'mainCount', 'visibleStatuses',
     'createButton', 'globalOfflineBanner', 'routeHeading', 'offlineEventObserved',
@@ -740,8 +741,10 @@ test('CP4 offline mutation captures a redacted native-event diagnostic without w
     assert.match(flow, new RegExp(`${field}:`));
   }
   assert.match(flow, /const diagnosticMessage = `CP4 offline diagnostic: \$\{JSON\.stringify\(offlineDiagnostic\)\}`/);
-  assert.match(flow, /expect\(onlineRequiredStatus, diagnosticMessage\)\.toBeVisible\(\)/);
-  assert.match(flow, /expect\(create, diagnosticMessage\)\.toBeDisabled\(\)/);
+  assert.match(flow, /const hasOfflineNotice = domDiagnostic\.globalOfflineBanner\.visible/);
+  assert.match(flow, /expect\(hasOfflineNotice, diagnosticMessage\)\.toBe\(true\)/);
+  assert.match(flow, /const createMutationBlocked = domDiagnostic\.createButton\.count === 0/);
+  assert.match(flow, /expect\(createMutationBlocked, diagnosticMessage\)\.toBe\(true\)/);
   assert.doesNotMatch(flow, /getByText\(\/offline/);
   assert.doesNotMatch(flow, /expect\.poll/);
   assert.doesNotMatch(flow, /document\.cookie|localStorage|sessionStorage|authorization|accessToken|refreshToken|innerHTML|outerHTML|location\.href/i);
