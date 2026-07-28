@@ -11,7 +11,8 @@ import {
 } from '@phosphor-icons/react';
 import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { apiErrorMessage } from '../lib/apiError';
+import { useAuthStore, isAdmin, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useSocket } from '../hooks/useSocket';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -158,7 +159,7 @@ export default function WorkOrderDetail() {
 
     const canManage = hasPermission(user, 'WORK_ORDER_MANAGE') || isAdmin(user);
     const isAssignee = workOrder?.assignedToId === user?.id;
-    const canEdit = canManage || isAssignee;
+    const canEdit = isRoleAtLeast(user, 'TECHNICIAN') && (canManage || isAssignee);
     const isFinished = workOrder?.status === 'COMPLETED' || workOrder?.status === 'CANCELLED';
 
     const handleStatusChange = async (newStatus: string) => {
@@ -172,7 +173,7 @@ export default function WorkOrderDetail() {
                 await invalidate();
                 return;
             }
-            toast.error(error.response?.data?.error || i18t('workOrders.statusChangeFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.statusChangeFailed')));
         }
     };
 
@@ -195,7 +196,7 @@ export default function WorkOrderDetail() {
                 setShowCompleteModal(false);
                 return;
             }
-            toast.error(error.response?.data?.error || i18t('workOrders.completeFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.completeFailed')));
         } finally {
             setSubmitting(false);
         }
@@ -242,7 +243,7 @@ export default function WorkOrderDetail() {
             setEditingWaitReason(false);
             await invalidate();
         } catch (error: any) {
-            toast.error(error.response?.data?.error || i18t('workOrders.waitReasonFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.waitReasonFailed')));
         } finally {
             setWaitReasonSaving(false);
         }
@@ -260,7 +261,7 @@ export default function WorkOrderDetail() {
             toast.success(i18t('workOrders.deletedToast'));
             navigate('/work-orders');
         } catch (error: any) {
-            toast.error(error.response?.data?.error || i18t('workOrders.deleteFailedToast'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.deleteFailedToast')));
         }
     };
 
@@ -405,17 +406,26 @@ export default function WorkOrderDetail() {
                         <div className="space-y-2">
                             {workOrder.checklist?.map((item: any) => (
                                 <div key={item.id} className="flex items-center gap-3 group">
-                                    <button
-                                        onClick={() => !isFinished && handleToggleChecklist(item.id)}
-                                        disabled={isFinished}
-                                        className={`flex-shrink-0 ${isFinished ? 'cursor-default' : 'cursor-pointer'}`}
-                                    >
-                                        {item.isCompleted ? (
-                                            <CheckCircle2 size={20} className="text-n-ok" />
-                                        ) : (
-                                            <Circle size={20} className="text-n-border group-hover:text-n-muted transition-colors duration-200 ease-maritime" />
-                                        )}
-                                    </button>
+                                    {canEdit && !isFinished ? (
+                                        <button
+                                            onClick={() => handleToggleChecklist(item.id)}
+                                            className="flex-shrink-0 cursor-pointer"
+                                        >
+                                            {item.isCompleted ? (
+                                                <CheckCircle2 size={20} className="text-n-ok" />
+                                            ) : (
+                                                <Circle size={20} className="text-n-border group-hover:text-n-muted transition-colors duration-200 ease-maritime" />
+                                            )}
+                                        </button>
+                                    ) : (
+                                        <span className="flex-shrink-0" aria-hidden="true">
+                                            {item.isCompleted ? (
+                                                <CheckCircle2 size={20} className="text-n-ok" />
+                                            ) : (
+                                                <Circle size={20} className="text-n-border" />
+                                            )}
+                                        </span>
+                                    )}
                                     <span className={`text-sm flex-1 ${item.isCompleted ? 'line-through text-n-muted' : 'text-n-text-sub'}`}>
                                         {item.description}
                                     </span>

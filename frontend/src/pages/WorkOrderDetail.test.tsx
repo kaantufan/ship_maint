@@ -44,6 +44,10 @@ vi.mock('../store/authStore', () => ({
     useAuthStore: () => mockAuthState,
     isAdmin: () => false,
     hasPermission: () => mockAuthState.user.role === 'MANAGER',
+    isRoleAtLeast: (user: { role: string } | null, minimumRole: string) => {
+        const hierarchy = ['REQUESTER', 'VIEWER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'];
+        return !!user && hierarchy.indexOf(user.role) >= hierarchy.indexOf(minimumRole);
+    },
 }));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', system: 'System', part: 'Part' }),
@@ -214,7 +218,35 @@ describe('WorkOrderDetail', () => {
         expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
     });
 
-    it('refreshes caches after adding, toggling, and deleting checklist items', async () => {
+    it.each([400, 403])('renders the canonical completion error message for HTTP %s', async (status) => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({ status: 'IN_PROGRESS' }),
+        });
+        mockWorkOrdersAPI.complete.mockRejectedValue({
+            response: {
+                status,
+                data: {
+                    error: {
+                        code: status === 400 ? 'INVALID_COMPLETION' : 'FORBIDDEN',
+                        message: 'Completion is not allowed for this work order',
+                    },
+                },
+            },
+        });
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+        const completeButtons = await screen.findAllByRole('button', { name: 'workOrders.complete' });
+        fireEvent.click(completeButtons[completeButtons.length - 1]);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Completion is not allowed for this work order'
+        ));
+        expect(mockToast.success).not.toHaveBeenCalledWith('workOrders.completedToast');
+    });
+
+    it('refreshes caches immediately after toggling a checklist item', async () => {
         mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
         mockWorkOrdersAPI.getById.mockResolvedValue({
             data: buildWorkOrder({
@@ -230,19 +262,47 @@ describe('WorkOrderDetail', () => {
         const checklistRow = checklistText.parentElement!;
         const checklistButtons = checklistRow.querySelectorAll('button');
         fireEvent.click(checklistButtons[0]);
+
         await waitFor(() => expect(mockWorkOrdersAPI.toggleChecklistItem).toHaveBeenCalledWith('wo-1', 'check-1'));
+        await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
+    });
 
+    it('refreshes caches immediately after deleting a checklist item', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({
+                status: 'OPEN',
+                checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: false }],
+            }),
+        });
+        const { client } = renderWorkOrder();
+        const listKey = queryKeys.workOrders.list({ facilityId: 'facility-1' });
         client.setQueryData(listKey, { data: [{ id: 'wo-1' }] });
+
+        const checklistText = await screen.findByText('Inspect seal');
+        const checklistRow = checklistText.parentElement!;
+        const checklistButtons = checklistRow.querySelectorAll('button');
         fireEvent.click(checklistButtons[1]);
-        await waitFor(() => expect(mockWorkOrdersAPI.deleteChecklistItem).toHaveBeenCalledWith('wo-1', 'check-1'));
 
+        await waitFor(() => expect(mockWorkOrdersAPI.deleteChecklistItem).toHaveBeenCalledWith('wo-1', 'check-1'));
+        await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
+    });
+
+    it('refreshes caches immediately after adding a checklist item', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({ status: 'OPEN' }),
+        });
+        const { client } = renderWorkOrder();
+        const listKey = queryKeys.workOrders.list({ facilityId: 'facility-1' });
         client.setQueryData(listKey, { data: [{ id: 'wo-1' }] });
-        const newItemInput = screen.getByPlaceholderText('Add new step...');
+
+        const newItemInput = await screen.findByPlaceholderText('Add new step...');
         fireEvent.change(newItemInput, { target: { value: 'Verify pressure' } });
         fireEvent.keyDown(newItemInput, { key: 'Enter' });
-        await waitFor(() => expect(mockWorkOrdersAPI.addChecklistItem).toHaveBeenCalledWith('wo-1', 'Verify pressure'));
 
-        expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+        await waitFor(() => expect(mockWorkOrdersAPI.addChecklistItem).toHaveBeenCalledWith('wo-1', 'Verify pressure'));
+        await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
     });
 
     it('refreshes caches after saving a waiting reason', async () => {
@@ -263,5 +323,46 @@ describe('WorkOrderDetail', () => {
             waitReasonNote: null,
         }));
         expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+    });
+
+    it.each(['VIEWER', 'REQUESTER'] as const)(
+        'does not expose write controls to an assigned %s',
+        async (role) => {
+            const userId = `${role.toLowerCase()}-1`;
+            mockAuthState.user = { id: userId, role };
+            mockWorkOrdersAPI.getById.mockResolvedValue({
+                data: buildWorkOrder({
+                    status: 'IN_PROGRESS',
+                    assignedToId: userId,
+                    checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: false }],
+                }),
+            });
+            const { container } = renderWorkOrder();
+
+            const checklistText = await screen.findByText('Inspect seal');
+            expect(screen.queryByRole('button', { name: 'workOrders.complete' })).not.toBeInTheDocument();
+            expect(screen.queryByPlaceholderText('Add new step...')).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Set Waiting Reason' })).not.toBeInTheDocument();
+            expect(checklistText.parentElement?.querySelectorAll('button')).toHaveLength(0);
+            expect(container.querySelector('button[class*="text-n-crit/60"]')).not.toBeInTheDocument();
+        }
+    );
+
+    it('preserves operational controls for an assigned technician', async () => {
+        mockAuthState.user = { id: 'technician-1', role: 'TECHNICIAN' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                assignedToId: 'technician-1',
+                checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: false }],
+            }),
+        });
+        renderWorkOrder();
+
+        const checklistText = await screen.findByText('Inspect seal');
+        expect(screen.getByRole('button', { name: 'workOrders.complete' })).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Add new step...')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Set Waiting Reason' })).toBeInTheDocument();
+        expect(checklistText.parentElement?.querySelectorAll('button')).toHaveLength(2);
     });
 });
