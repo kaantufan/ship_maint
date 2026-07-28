@@ -231,23 +231,19 @@ export function getTenantPrisma(companyId: string) {
                         if (!(args.where as any)?.id && !whereCarriesMatchingCompanyId(args.where, companyId)) {
                             throw new Error(`Cross-tenant guard: ${prismaDelegate}.update requires 'id' or a companyId-scoped unique selector`);
                         }
-                        // Build the same where clause used previously, then wrap both
-                        // the verification check and the mutation in a single DB transaction
-                        // to eliminate the TOCTOU window between check and write (R2).
+                        // Keep the mutation on Prisma's provided query callback so an
+                        // interactive transaction retains its connection and visibility.
+                        // Filtering the unique update by tenant in the same SQL statement
+                        // is atomic and removes the ownership-check TOCTOU window.
                         if ((args.where as any)?.id) {
-                            const whereClause: Record<string, unknown> = {
-                                id: (args.where as any).id,
+                            args.where = {
+                                ...args.where,
                                 companyId,
                             };
-                            if (SOFT_DELETE_MODELS.has(key)) whereClause.deletedAt = null;
-                            const [, result] = await prisma.$transaction([
-                                (prisma as any)[prismaDelegate].findFirstOrThrow({
-                                    where: whereClause,
-                                    select: { id: true },
-                                }),
-                                (prisma as any)[prismaDelegate].update(args),
-                            ]);
-                            return result;
+                            if (SOFT_DELETE_MODELS.has(key)) {
+                                (args.where as any).deletedAt = null;
+                            }
+                            return query(args);
                         }
 
                         // A compound selector that contains the caller's exact companyId
@@ -275,17 +271,15 @@ export function getTenantPrisma(companyId: string) {
                         if (!(args.where as any)?.id && !whereCarriesMatchingCompanyId(args.where, companyId)) {
                             throw new Error(`Cross-tenant guard: ${prismaDelegate}.delete requires 'id' or a companyId-scoped unique selector`);
                         }
-                        // Verify the record belongs to this tenant AND perform the delete in a
-                        // single DB transaction to eliminate the TOCTOU window (R2).
+                        // Scope the unique delete in the mutation itself. Using Prisma's
+                        // provided query callback preserves any caller transaction instead
+                        // of escaping to the base client on a separate connection.
                         if (args.where && (args.where as any).id) {
-                            const [, result] = await prisma.$transaction([
-                                (prisma as any)[prismaDelegate].findFirstOrThrow({
-                                    where: { id: (args.where as any).id, companyId },
-                                    select: { id: true },
-                                }),
-                                (prisma as any)[prismaDelegate].delete(args),
-                            ]);
-                            return result;
+                            args.where = {
+                                ...args.where,
+                                companyId,
+                            };
+                            return query(args);
                         }
                         return query(args);
                     }

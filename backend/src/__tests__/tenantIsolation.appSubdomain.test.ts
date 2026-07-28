@@ -16,7 +16,7 @@
  *  - User-A (companyId=cA) logged in via app subdomain CANNOT read User-B's
  *    (companyId=cB) records: findFirst/findMany return only cA's data
  *  - User-A CANNOT update a cB-owned record by passing its id: extension
- *    update() throws "Record not found or access denied for tenant"
+ *    update() scopes the mutation to company A and Prisma returns P2025
  *  - User-A CANNOT delete a cB-owned record: same protection
  *  - findUnique is converted to a tenant-scoped findFirst query
  *  - auth.ts does not enforce cross-validation when req.tenantId is undefined
@@ -45,9 +45,6 @@ vi.mock('../config/database', () => {
         update: updateMock,
         delete: deleteMock,
         create: createMock,
-        // v7.3: R2 moved the update/delete tenant pre-check to
-        // findFirstOrThrow inside a $transaction — emulate Prisma semantics
-        // on top of findFirstMock (null → throw P2025-style).
         findFirstOrThrow: async (args: any) => {
             const r = await findFirstMock(args);
             if (!r) {
@@ -62,8 +59,6 @@ vi.mock('../config/database', () => {
         facility: fakeModel,
         workOrder: fakeModel,
         webhookSubscription: fakeModel,
-        // v7.3: sequential execution; first rejection aborts (mirrors the
-        // all-or-nothing behaviour the real interactive array transaction has).
         $transaction: async (ops: any[]) => {
             const results: any[] = [];
             for (const op of ops) results.push(await op);
@@ -198,11 +193,14 @@ describe('Tenant isolation — app subdomain edge case', () => {
         });
 
         it('update throws when target record does not belong to caller tenant', async () => {
-            // v7.2 R2: tenantPrisma's update wrapper runs findFirstOrThrow scoped to
-            // { id, companyId } inside a $transaction with the mutation; for a
-            // cross-tenant id the lookup throws (P2025) and the transaction aborts,
-            // so the write never commits.
-            findFirstMock.mockResolvedValue(null);
+            updateMock.mockImplementationOnce(async (args: any) => {
+                expect(args.where).toEqual({
+                    id: 'fac-from-B',
+                    companyId: COMPANY_A,
+                    deletedAt: null,
+                });
+                throw Object.assign(new Error('No record found'), { code: 'P2025' });
+            });
             const db = getTenantPrisma(COMPANY_A);
 
             await expect(
@@ -211,26 +209,25 @@ describe('Tenant isolation — app subdomain edge case', () => {
                     data: { name: 'tampered' },
                 })
             ).rejects.toThrow(/no record found/i);
-            // The pre-check MUST be tenant-scoped — this is the actual isolation guarantee.
-            expect(findFirstMock).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: expect.objectContaining({ id: 'fac-from-B', companyId: COMPANY_A }),
-                })
-            );
+            expect(updateMock).toHaveBeenCalledTimes(1);
+            expect(findFirstMock).not.toHaveBeenCalled();
         });
 
         it('delete throws when target record does not belong to caller tenant', async () => {
-            findFirstMock.mockResolvedValue(null);
+            deleteMock.mockImplementationOnce(async (args: any) => {
+                expect(args.where).toEqual({
+                    id: 'fac-from-B',
+                    companyId: COMPANY_A,
+                });
+                throw Object.assign(new Error('No record found'), { code: 'P2025' });
+            });
             const db = getTenantPrisma(COMPANY_A);
 
             await expect(
                 db.facility.delete({ where: { id: 'fac-from-B' } })
             ).rejects.toThrow(/no record found/i);
-            expect(findFirstMock).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: expect.objectContaining({ id: 'fac-from-B', companyId: COMPANY_A }),
-                })
-            );
+            expect(deleteMock).toHaveBeenCalledTimes(1);
+            expect(findFirstMock).not.toHaveBeenCalled();
         });
 
         it('create auto-injects caller companyId (cannot create records for another tenant)', async () => {

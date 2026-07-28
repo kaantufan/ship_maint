@@ -13,7 +13,7 @@
  *   - create / createMany (auto-inject companyId)
  *   - Soft-delete filter (deletedAt: null) on read paths
  *   - Cross-tenant findUnique SQL scoping (returns null before projection)
- *   - Update/delete pre-flight tenant ownership check
+ *   - Update/delete tenant predicates in the mutation itself
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -23,7 +23,6 @@ const { mockPrisma } = vi.hoisted(() => {
     const makeModelMock = () => ({
         findMany: vi.fn().mockResolvedValue([]),
         findFirst: vi.fn().mockResolvedValue(null),
-        // R2 hardening: update/delete handlers now use findFirstOrThrow in $transaction
         findFirstOrThrow: vi.fn().mockResolvedValue({ id: 'x' }),
         findUnique: vi.fn().mockResolvedValue(null),
         count: vi.fn().mockResolvedValue(0),
@@ -54,8 +53,6 @@ const { mockPrisma } = vi.hoisted(() => {
         sensorReading: makeModelMock(),
     };
 
-    // R2 hardening: update/delete handlers use prisma.$transaction([findFirstOrThrow, mutation]).
-    // Provide an array-form $transaction implementation so the handlers work correctly.
     mockPrisma.$transaction = async (ops: any[]) => Promise.all(ops);
 
     // Simulate Prisma's $extends API: returns a proxy that invokes the
@@ -206,15 +203,21 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
         });
     });
 
-    // ─── update tenant ownership check ──────────────────────────────
-    describe('TENANT-INT-04: update verifies tenant ownership before mutating', () => {
+    // ─── update tenant ownership predicate ──────────────────────────
+    describe('TENANT-INT-04: update scopes tenant ownership in the mutation', () => {
         it('throws when target record is in another tenant', async () => {
             const db = getTenantPrisma(TENANT_A);
-            // R2 hardening: ownership check now uses findFirstOrThrow inside $transaction.
-            // Simulate a cross-tenant record: findFirstOrThrow throws P2025.
-            mockPrisma.workOrder.findFirstOrThrow.mockRejectedValueOnce(
-                Object.assign(new Error('Record not found or access denied for tenant'), { code: 'P2025' })
-            );
+            mockPrisma.workOrder.update.mockImplementationOnce(async (args: any) => {
+                expect(args.where).toEqual({
+                    id: 'wo-belongs-to-B',
+                    companyId: TENANT_A,
+                    deletedAt: null,
+                });
+                throw Object.assign(
+                    new Error('Record not found or access denied for tenant'),
+                    { code: 'P2025' }
+                );
+            });
 
             await expect(
                 db.workOrder.update({
@@ -226,8 +229,6 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
 
         it('proceeds when target record is in current tenant', async () => {
             const db = getTenantPrisma(TENANT_A);
-            // findFirstOrThrow resolves → ownership confirmed → update proceeds
-            mockPrisma.workOrder.findFirstOrThrow.mockResolvedValueOnce({ id: 'wo-1' });
             mockPrisma.workOrder.update.mockResolvedValueOnce({ id: 'wo-1', status: 'COMPLETED' });
 
             await db.workOrder.update({
@@ -236,17 +237,32 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
             });
 
             expect(mockPrisma.workOrder.update).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.workOrder.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: {
+                        id: 'wo-1',
+                        companyId: TENANT_A,
+                        deletedAt: null,
+                    },
+                })
+            );
         });
     });
 
-    // ─── delete tenant ownership check ──────────────────────────────
-    describe('TENANT-INT-05: delete verifies tenant ownership before mutating', () => {
+    // ─── delete tenant ownership predicate ──────────────────────────
+    describe('TENANT-INT-05: delete scopes tenant ownership in the mutation', () => {
         it('throws when target record is in another tenant', async () => {
             const db = getTenantPrisma(TENANT_A);
-            // R2 hardening: ownership check now uses findFirstOrThrow inside $transaction.
-            mockPrisma.part.findFirstOrThrow.mockRejectedValueOnce(
-                Object.assign(new Error('Record not found or access denied for tenant'), { code: 'P2025' })
-            );
+            mockPrisma.part.delete.mockImplementationOnce(async (args: any) => {
+                expect(args.where).toEqual({
+                    id: 'part-of-B',
+                    companyId: TENANT_A,
+                });
+                throw Object.assign(
+                    new Error('Record not found or access denied for tenant'),
+                    { code: 'P2025' }
+                );
+            });
 
             await expect(
                 db.part.delete({ where: { id: 'part-of-B' } })

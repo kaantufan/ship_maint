@@ -1,19 +1,18 @@
 /**
- * Task 3.1 — tenantPrisma update/delete atomic transaction tests (R2)
+ * Tenant-scoped single-record mutation tests.
  *
  * Verifies that the update and delete handlers in getTenantPrisma:
- *  1. Wrap the tenant-ownership check and the mutation in a single $transaction
- *     (array form) so there is no TOCTOU window between the two queries.
- *  2. Throw "Record not found or access denied for tenant" (via findFirstOrThrow)
- *     when the record does not belong to the caller's tenant.
- *  3. Pass through non-tenant-scoped models unchanged (no transaction wrapping).
- *  4. deleteMany / updateMany are left as-is (already filtered by companyId where;
- *     no per-record check needed).
+ *  1. Add tenant ownership to the unique mutation's own WHERE clause so the
+ *     permission check and write are one atomic SQL statement.
+ *  2. Use Prisma's provided query callback, preserving an interactive caller
+ *     transaction and its uncommitted writes.
+ *  3. Pass through non-tenant-scoped models unchanged.
+ *  4. Keep deleteMany / updateMany filtered by companyId; no per-record check
+ *     is needed.
  *
- * Attack vector closed (R2): between the old findFirst check and the subsequent
- * query call, a concurrent raw-SQL write could flip the row's companyId. The
- * array-form $transaction collapses both operations into a single DB round-trip
- * and wraps them in one serialisable transaction.
+ * This closes both the ownership-check TOCTOU window and the transaction escape
+ * that made a work-order update unable to see a maintenance record created
+ * earlier in the same interactive transaction.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -121,7 +120,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 const COMPANY_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const COMPANY_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
-describe('tenantPrisma — update handler atomic transaction (R2)', () => {
+describe('tenantPrisma — update handler atomic tenant scope', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         // Default: findFirstOrThrow resolves (record exists and belongs to tenant)
@@ -130,32 +129,42 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
         updateMock.mockResolvedValue({ id: 'rec-1', name: 'Updated', companyId: COMPANY_A });
     });
 
-    // ─── 1. Same-tenant update goes through $transaction ──────────────────────
-    it('wraps findFirstOrThrow + update in $transaction for tenant-scoped model', async () => {
+    it('keeps a tenant-scoped update in the caller transaction query context', async () => {
+        const db = getTenantPrisma(COMPANY_A);
+
+        await db.workOrder.update({
+            where: { id: 'work-order-1' },
+            data: { maintenanceRecordId: 'uncommitted-maintenance-record' },
+        } as any);
+
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                id: 'work-order-1',
+                companyId: COMPANY_A,
+                deletedAt: null,
+            },
+        }));
+    });
+
+    // ─── 1. Same-tenant update is scoped in the mutation itself ───────────────
+    it('adds tenant and soft-delete filters to a tenant-scoped update', async () => {
         const db = getTenantPrisma(COMPANY_A);
         const result = await db.user.update({
             where: { id: 'rec-1' },
             data: { name: 'Updated' },
         } as any);
 
-        // $transaction must have been called once
-        expect(transactionMock).toHaveBeenCalledTimes(1);
-
-        // findFirstOrThrow must have been called with the correct tenant where clause
-        expect(findFirstOrThrowMock).toHaveBeenCalledTimes(1);
-        const checkArgs = findFirstOrThrowMock.mock.calls[0][0];
-        expect(checkArgs.where.id).toBe('rec-1');
-        expect(checkArgs.where.companyId).toBe(COMPANY_A);
-        // user is a SOFT_DELETE_MODEL — deletedAt: null must be present
-        expect(checkArgs.where.deletedAt).toBe(null);
-
-        // update must have been called with the original args (untouched)
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(findFirstOrThrowMock).not.toHaveBeenCalled();
         expect(updateMock).toHaveBeenCalledTimes(1);
         const updateArgs = updateMock.mock.calls[0][0];
-        expect(updateArgs.where.id).toBe('rec-1');
+        expect(updateArgs.where).toEqual({
+            id: 'rec-1',
+            companyId: COMPANY_A,
+            deletedAt: null,
+        });
         expect(updateArgs.data.name).toBe('Updated');
-
-        // The result returned must be the update result (second element)
         expect(result).toEqual({ id: 'rec-1', name: 'Updated', companyId: COMPANY_A });
     });
 
@@ -169,12 +178,12 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
             data: { isRead: true },
         } as any);
 
-        expect(transactionMock).toHaveBeenCalledTimes(1);
-        const checkArgs = findFirstOrThrowMock.mock.calls[0][0];
-        expect(checkArgs.where.companyId).toBe(COMPANY_A);
-        expect(checkArgs.where.id).toBe('notif-1');
+        expect(transactionMock).not.toHaveBeenCalled();
+        const updateArgs = updateMock.mock.calls[0][0];
+        expect(updateArgs.where.companyId).toBe(COMPANY_A);
+        expect(updateArgs.where.id).toBe('notif-1');
         // notification is NOT in SOFT_DELETE_MODELS — no deletedAt filter
-        expect(checkArgs.where.deletedAt).toBeUndefined();
+        expect(updateArgs.where.deletedAt).toBeUndefined();
     });
 
     it.each([
@@ -188,20 +197,22 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
             data: { updatedAt: new Date() },
         });
 
-        expect(transactionMock).toHaveBeenCalledTimes(1);
-        expect(findFirstOrThrowMock).toHaveBeenCalledWith(expect.objectContaining({
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: 'acronym-1', companyId: COMPANY_A }),
         }));
     });
 
-    // ─── 3. Cross-tenant update attempt → findFirstOrThrow rejects ────────────
-    it('throws when findFirstOrThrow rejects (cross-tenant record)', async () => {
-        // Simulate Prisma NotFoundError — record belongs to COMPANY_B, not COMPANY_A
-        findFirstOrThrowMock.mockRejectedValue(
-            Object.assign(new Error('Record not found or access denied for tenant'), {
-                code: 'P2025',
-            })
-        );
+    // ─── 3. Cross-tenant update is rejected by the scoped mutation ────────────
+    it('propagates not-found when the tenant-scoped mutation matches no row', async () => {
+        updateMock.mockImplementation(async (args: any) => {
+            expect(args.where).toEqual({
+                id: 'rec-from-b',
+                companyId: COMPANY_A,
+                deletedAt: null,
+            });
+            throw Object.assign(new Error('Record not found'), { code: 'P2025' });
+        });
 
         const db = getTenantPrisma(COMPANY_A);
         await expect(
@@ -211,8 +222,8 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
             } as any)
         ).rejects.toThrow();
 
-        // update must NOT have been called — blocked by transaction
-        expect(transactionMock).toHaveBeenCalledTimes(1);
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updateMock).toHaveBeenCalledTimes(1);
     });
 
     // ─── 4. Non-tenant-scoped model bypasses $transaction entirely ────────────
@@ -298,48 +309,47 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
     });
 });
 
-describe('tenantPrisma — delete handler atomic transaction (R2)', () => {
+describe('tenantPrisma — delete handler atomic tenant scope', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         findFirstOrThrowMock.mockResolvedValue({ id: 'rec-1' });
         deleteMock.mockResolvedValue({ id: 'rec-1' });
     });
 
-    // ─── 1. Same-tenant delete goes through $transaction ──────────────────────
-    it('wraps findFirstOrThrow + delete in $transaction for tenant-scoped model', async () => {
+    // ─── 1. Same-tenant delete is scoped in the mutation itself ───────────────
+    it('adds tenant ownership to a tenant-scoped delete', async () => {
         const db = getTenantPrisma(COMPANY_A);
         const result = await db.user.delete({
             where: { id: 'rec-1' },
         } as any);
 
-        expect(transactionMock).toHaveBeenCalledTimes(1);
-
-        // findFirstOrThrow called with id + companyId
-        expect(findFirstOrThrowMock).toHaveBeenCalledTimes(1);
-        const checkArgs = findFirstOrThrowMock.mock.calls[0][0];
-        expect(checkArgs.where.id).toBe('rec-1');
-        expect(checkArgs.where.companyId).toBe(COMPANY_A);
-
-        // delete called with original args
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(findFirstOrThrowMock).not.toHaveBeenCalled();
         expect(deleteMock).toHaveBeenCalledTimes(1);
+        expect(deleteMock.mock.calls[0][0].where).toEqual({
+            id: 'rec-1',
+            companyId: COMPANY_A,
+        });
         expect(result).toEqual({ id: 'rec-1' });
     });
 
-    // ─── 2. Cross-tenant delete → findFirstOrThrow rejects ───────────────────
-    it('throws when findFirstOrThrow rejects (cross-tenant delete attempt)', async () => {
-        findFirstOrThrowMock.mockRejectedValue(
-            Object.assign(new Error('Record not found or access denied for tenant'), {
-                code: 'P2025',
-            })
-        );
+    // ─── 2. Cross-tenant delete is rejected by the scoped mutation ───────────
+    it('propagates not-found when the tenant-scoped delete matches no row', async () => {
+        deleteMock.mockImplementation(async (args: any) => {
+            expect(args.where).toEqual({
+                id: 'rec-from-b',
+                companyId: COMPANY_A,
+            });
+            throw Object.assign(new Error('Record not found'), { code: 'P2025' });
+        });
 
         const db = getTenantPrisma(COMPANY_A);
         await expect(
             db.user.delete({ where: { id: 'rec-from-b' } } as any)
         ).rejects.toThrow();
 
-        expect(transactionMock).toHaveBeenCalledTimes(1);
-        // delete must NOT have been executed
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(deleteMock).toHaveBeenCalledTimes(1);
     });
 
     // ─── 3. Delete with no id in where passes through without check ───────────
@@ -394,15 +404,13 @@ describe('tenantPrisma — delete handler atomic transaction (R2)', () => {
     });
 });
 
-describe('tenantPrisma — concurrent update safety (R2 — simulated)', () => {
+describe('tenantPrisma — concurrent update safety (simulated)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
     });
 
     // ─── Simulates 10 concurrent updates against the same tenant-owned record ─
     it('all concurrent same-tenant updates succeed without errors', async () => {
-        // Each call: findFirstOrThrow resolves, update resolves
-        findFirstOrThrowMock.mockResolvedValue({ id: 'rec-1' });
         updateMock.mockResolvedValue({ id: 'rec-1', companyId: COMPANY_A });
 
         const db = getTenantPrisma(COMPANY_A);
@@ -416,24 +424,29 @@ describe('tenantPrisma — concurrent update safety (R2 — simulated)', () => {
 
         const results = await Promise.all(ops);
         expect(results).toHaveLength(10);
-        expect(transactionMock).toHaveBeenCalledTimes(10);
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updateMock).toHaveBeenCalledTimes(10);
+        for (const [args] of updateMock.mock.calls) {
+            expect(args.where).toEqual({
+                id: 'rec-1',
+                companyId: COMPANY_A,
+                deletedAt: null,
+            });
+        }
     });
 
-    // ─── Cross-tenant concurrent scenario: tenant A cannot update tenant B's record ─
-    //
-    // Note on array-form $transaction semantics: Prisma batches both operations
-    // into a single DB transaction. The DB atomicity guarantee means: if
-    // findFirstOrThrow raises P2025 (no matching row), the transaction rolls back
-    // and the update's effect is never committed — even if updateMock was called
-    // before the rejection propagates. From the caller's perspective, every
-    // operation rejects. This test verifies the caller-visible outcome (all reject).
+    // ─── Cross-tenant concurrent scenario: scoped mutations match no row ─────
     it('rejects all cross-tenant updates even under concurrency', async () => {
-        // Simulate: findFirstOrThrow always throws (record not found for COMPANY_A)
-        findFirstOrThrowMock.mockRejectedValue(
-            Object.assign(new Error('Record not found or access denied for tenant'), {
+        updateMock.mockImplementation(async (args: any) => {
+            expect(args.where).toEqual({
+                id: 'rec-belongs-to-b',
+                companyId: COMPANY_A,
+                deletedAt: null,
+            });
+            throw Object.assign(new Error('Record not found or access denied for tenant'), {
                 code: 'P2025',
-            })
-        );
+            });
+        });
 
         const dbA = getTenantPrisma(COMPANY_A);
         const ops = Array.from({ length: 5 }, () =>
@@ -450,5 +463,6 @@ describe('tenantPrisma — concurrent update safety (R2 — simulated)', () => {
         // Verify the error message propagates correctly
         const firstRejection = settled[0] as PromiseRejectedResult;
         expect(firstRejection.reason.message).toContain('access denied');
+        expect(transactionMock).not.toHaveBeenCalled();
     });
 });

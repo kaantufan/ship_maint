@@ -720,32 +720,33 @@ describe('getTenantPrisma', () => {
             expect(args.where).toHaveProperty('companyId', 'tenant-001');
         });
 
-        it('update verifies record belongs to tenant before updating', async () => {
-            // New behavior: ownership check + mutation are wrapped in $transaction (R2).
-            // findFirstOrThrow resolves → $transaction succeeds → update result returned.
-            mockPrismaBase.user.findFirstOrThrow.mockResolvedValue({ id: 'u1' });
+        it('update scopes tenant ownership in the mutation itself', async () => {
             mockPrismaBase.user.update.mockResolvedValue({ id: 'u1', updated: true });
             const mockQuery = vi.fn(async (args: any) => mockPrismaBase.user.update(args));
             const args = { where: { id: 'u1' }, data: { name: 'Updated' } };
 
             const result = await allModels.update({ model: 'User', args, query: mockQuery });
 
-            // findFirstOrThrow must have been called with tenant + soft-delete filter
-            expect(mockPrismaBase.user.findFirstOrThrow).toHaveBeenCalledWith({
+            expect(mockQuery).toHaveBeenCalledWith({
                 where: { id: 'u1', companyId: 'tenant-001', deletedAt: null },
-                select: { id: true },
+                data: { name: 'Updated' },
             });
-            // $transaction must have been used (not a direct findFirst+query sequence)
-            expect(mockPrismaBase.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrismaBase.$transaction).not.toHaveBeenCalled();
             expect(result).toEqual({ id: 'u1', updated: true });
         });
 
         it('update throws when record belongs to different tenant', async () => {
-            // findFirstOrThrow rejects (Prisma P2025) → $transaction propagates the error
-            mockPrismaBase.user.findFirstOrThrow.mockRejectedValue(
-                Object.assign(new Error('Record not found or access denied for tenant'), { code: 'P2025' })
-            );
-            const mockQuery = vi.fn();
+            const mockQuery = vi.fn(async (scopedArgs: any) => {
+                expect(scopedArgs.where).toEqual({
+                    id: 'u-foreign',
+                    companyId: 'tenant-001',
+                    deletedAt: null,
+                });
+                throw Object.assign(
+                    new Error('Record not found or access denied for tenant'),
+                    { code: 'P2025' }
+                );
+            });
             const args = { where: { id: 'u-foreign' }, data: { name: 'Hack' } };
 
             await expect(
@@ -753,27 +754,30 @@ describe('getTenantPrisma', () => {
             ).rejects.toThrow(/access denied|not found/i);
         });
 
-        it('delete verifies record belongs to tenant before deleting', async () => {
-            // New behavior: ownership check + delete wrapped in $transaction (R2).
-            mockPrismaBase.user.findFirstOrThrow.mockResolvedValue({ id: 'u-del' });
+        it('delete scopes tenant ownership in the mutation itself', async () => {
             mockPrismaBase.user.delete.mockResolvedValue({ id: 'u-del' });
             const mockQuery = vi.fn(async (args: any) => mockPrismaBase.user.delete(args));
             const args = { where: { id: 'u-del' } };
 
             await allModels.delete({ model: 'User', args, query: mockQuery });
 
-            expect(mockPrismaBase.user.findFirstOrThrow).toHaveBeenCalledWith({
+            expect(mockQuery).toHaveBeenCalledWith({
                 where: { id: 'u-del', companyId: 'tenant-001' },
-                select: { id: true },
             });
-            expect(mockPrismaBase.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrismaBase.$transaction).not.toHaveBeenCalled();
         });
 
         it('delete throws when record belongs to different tenant', async () => {
-            mockPrismaBase.user.findFirstOrThrow.mockRejectedValue(
-                Object.assign(new Error('Record not found or access denied for tenant'), { code: 'P2025' })
-            );
-            const mockQuery = vi.fn();
+            const mockQuery = vi.fn(async (scopedArgs: any) => {
+                expect(scopedArgs.where).toEqual({
+                    id: 'u-foreign-del',
+                    companyId: 'tenant-001',
+                });
+                throw Object.assign(
+                    new Error('Record not found or access denied for tenant'),
+                    { code: 'P2025' }
+                );
+            });
             const args = { where: { id: 'u-foreign-del' } };
 
             await expect(
