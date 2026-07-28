@@ -39,6 +39,7 @@ function createMockDb() {
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({}),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             count: vi.fn().mockResolvedValue(0),
         },
         facility: {
@@ -369,9 +370,10 @@ describe('updateWorkOrder', () => {
 
     it('updates work order and increments version', async () => {
         const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
-        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, title: 'Updated', version: 2 });
         db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
-        db.workOrder.update.mockResolvedValue({ ...existing, title: 'Updated', version: 2 });
 
         const result = await updateWorkOrder(
             db,
@@ -380,9 +382,15 @@ describe('updateWorkOrder', () => {
             testUser
         );
 
-        expect(db.workOrder.update).toHaveBeenCalledWith(
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: existing.id },
+                where: {
+                    id: existing.id,
+                    companyId: testUser.companyId,
+                    deletedAt: null,
+                    status: 'OPEN',
+                    version: 1,
+                },
                 data: expect.objectContaining({
                     version: { increment: 1 },
                     title: 'Updated',
@@ -397,7 +405,6 @@ describe('updateWorkOrder', () => {
         const existing = buildWorkOrder({ status: 'DRAFT', version: 0, scheduledDate: new Date(), estimatedHours: 5 });
         db.workOrder.findFirst.mockResolvedValue(existing);
         db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
-        db.workOrder.update.mockResolvedValue({ ...existing, scheduledDate: null, estimatedHours: null });
 
         await updateWorkOrder(
             db,
@@ -406,9 +413,32 @@ describe('updateWorkOrder', () => {
             testUser
         );
 
-        const updateCall = db.workOrder.update.mock.calls[0][0];
+        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.scheduledDate).toBeNull();
         expect(updateCall.data.estimatedHours).toBeNull();
+    });
+
+    it('throws OptimisticLockError when the CAS claim loses after validation', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(updateWorkOrder(
+            db,
+            existing.id,
+            { version: 1, title: 'Stale update' },
+            testUser
+        )).rejects.toThrow(OptimisticLockError);
+
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: testUser.companyId,
+                deletedAt: null,
+                status: 'OPEN',
+                version: 1,
+            }),
+        }));
     });
 
     it('moves only unambiguous linked-document embeddings to the new facility', async () => {
@@ -538,12 +568,21 @@ describe('changeWorkOrderStatus', () => {
     it('allows DRAFT -> OPEN transition', async () => {
         const existing = buildWorkOrder({ status: 'DRAFT', version: 0 });
         db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'OPEN' });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'OPEN', version: 1 });
 
         const result = await changeWorkOrderStatus(db, existing.id, 'OPEN' as any, 0, testUser);
 
-        expect(db.workOrder.update).toHaveBeenCalledWith(
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
+                where: {
+                    id: existing.id,
+                    companyId: testUser.companyId,
+                    deletedAt: null,
+                    status: 'DRAFT',
+                    version: 0,
+                },
                 data: expect.objectContaining({
                     status: 'OPEN',
                     version: { increment: 1 },
@@ -556,20 +595,18 @@ describe('changeWorkOrderStatus', () => {
     it('allows OPEN -> IN_PROGRESS transition', async () => {
         const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
         db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'IN_PROGRESS' });
 
         await changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 1, testUser);
-        expect(db.workOrder.update).toHaveBeenCalled();
+        expect(db.workOrder.updateMany).toHaveBeenCalled();
     });
 
     it('sets completedDate and completedById when transitioning to COMPLETED', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2 });
         db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED' });
 
         await changeWorkOrderStatus(db, existing.id, 'COMPLETED' as any, 2, testUser);
 
-        const updateCall = db.workOrder.update.mock.calls[0][0];
+        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.completedDate).toBeInstanceOf(Date);
         expect(updateCall.data.completedById).toBe(testUser.id);
     });
@@ -577,22 +614,40 @@ describe('changeWorkOrderStatus', () => {
     it('does not set completedDate for non-COMPLETED transitions', async () => {
         const existing = buildWorkOrder({ status: 'OPEN', version: 0 });
         db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'IN_PROGRESS' });
 
         await changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 0, testUser);
 
-        const updateCall = db.workOrder.update.mock.calls[0][0];
+        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.completedDate).toBeUndefined();
         expect(updateCall.data.completedById).toBeUndefined();
     });
 
     it('allows CANCELLED -> DRAFT transition', async () => {
         const existing = buildWorkOrder({ status: 'CANCELLED', version: 3 });
-        db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'DRAFT' });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'DRAFT', version: 4 });
 
         const result = await changeWorkOrderStatus(db, existing.id, 'DRAFT' as any, 3, testUser);
         expect(result.status).toBe('DRAFT');
+    });
+
+    it('throws OptimisticLockError when the status CAS claim loses', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 1, testUser))
+            .rejects.toThrow(OptimisticLockError);
+
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: testUser.companyId,
+                deletedAt: null,
+                status: 'OPEN',
+                version: 1,
+            }),
+        }));
     });
 });
 
@@ -643,9 +698,9 @@ describe('completeWorkOrder', () => {
 
     it('completes the work order with actualHours within a transaction', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2, partId: null });
-        db.workOrder.findFirst.mockResolvedValue(existing);
-        const completed = { ...existing, status: 'COMPLETED', actualHours: 6 };
-        db.workOrder.update.mockResolvedValue(completed);
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'COMPLETED', actualHours: 6, version: 3 });
 
         const result = await completeWorkOrder(
             db,
@@ -655,8 +710,15 @@ describe('completeWorkOrder', () => {
         );
 
         expect(db.$transaction).toHaveBeenCalled();
-        expect(db.workOrder.update).toHaveBeenCalledWith(
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
+                where: {
+                    id: existing.id,
+                    companyId: testUser.companyId,
+                    deletedAt: null,
+                    status: 'IN_PROGRESS',
+                    version: 2,
+                },
                 data: expect.objectContaining({
                     status: 'COMPLETED',
                     completedById: testUser.id,
@@ -672,7 +734,6 @@ describe('completeWorkOrder', () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: 'part-42' });
         db.workOrder.findFirst.mockResolvedValue(existing);
         db.maintenanceRecord.create.mockResolvedValue({ id: 'mr-new' });
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED', maintenanceRecordId: 'mr-new' });
 
         await completeWorkOrder(
             db,
@@ -696,7 +757,6 @@ describe('completeWorkOrder', () => {
     it('does not create maintenance record when partId is null', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 0, partId: null });
         db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED' });
 
         await completeWorkOrder(db, existing.id, { version: 0 }, testUser);
 
@@ -713,13 +773,32 @@ describe('completeWorkOrder', () => {
         });
         db.workOrder.findFirst.mockResolvedValue(existing);
         db.maintenanceRecord.create.mockResolvedValue({ id: 'mr-x' });
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED' });
 
         await completeWorkOrder(db, existing.id, { version: 0 }, testUser);
 
         const mrCreateCall = db.maintenanceRecord.create.mock.calls[0][0];
         expect(mrCreateCall.data.workDescription).toBe('Replace gasket');
         expect(mrCreateCall.data.notes).toBe('Engine room gasket');
+    });
+
+    it('throws OptimisticLockError when the completion CAS claim loses after record creation', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: 'part-42' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.maintenanceRecord.create.mockResolvedValue({ id: 'mr-loser' });
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(completeWorkOrder(db, existing.id, { version: 1 }, testUser))
+            .rejects.toThrow(OptimisticLockError);
+
+        expect(db.maintenanceRecord.create).toHaveBeenCalled();
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: testUser.companyId,
+                deletedAt: null,
+                status: 'IN_PROGRESS',
+                version: 1,
+            }),
+        }));
     });
 });
 
@@ -770,11 +849,10 @@ describe('assignWorkOrder', () => {
         const existing = buildWorkOrder({ status: 'DRAFT', version: 0 });
         db.workOrder.findFirst.mockResolvedValue(existing);
         db.user.findFirst.mockResolvedValue({ name: 'Assigned Tech' });
-        db.workOrder.update.mockResolvedValue({ ...existing, status: 'OPEN', assignedToId: 'user-2' });
 
         await assignWorkOrder(db, existing.id, 'user-2', 0, testUser);
 
-        const updateCall = db.workOrder.update.mock.calls[0][0];
+        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.status).toBe('OPEN');
         expect(updateCall.data.assignedToId).toBe('user-2');
     });
@@ -783,11 +861,10 @@ describe('assignWorkOrder', () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1 });
         db.workOrder.findFirst.mockResolvedValue(existing);
         db.user.findFirst.mockResolvedValue({ name: 'Assigned Tech' });
-        db.workOrder.update.mockResolvedValue({ ...existing, assignedToId: 'user-3' });
 
         await assignWorkOrder(db, existing.id, 'user-3', 1, testUser);
 
-        const updateCall = db.workOrder.update.mock.calls[0][0];
+        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.status).toBe('IN_PROGRESS');
     });
 
@@ -808,7 +885,7 @@ describe('assignWorkOrder', () => {
                 },
             }),
         }));
-        expect(db.workOrder.update).not.toHaveBeenCalled();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects assigning a legacy work order that has no facility', async () => {
@@ -819,18 +896,35 @@ describe('assignWorkOrder', () => {
             .rejects.toThrow('Select a facility before assigning a technician');
 
         expect(db.user.findFirst).not.toHaveBeenCalled();
-        expect(db.workOrder.update).not.toHaveBeenCalled();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
     });
 
     it('can unassign by passing null', async () => {
         const existing = buildWorkOrder({ status: 'OPEN', version: 0, assignedToId: 'user-2' });
         db.workOrder.findFirst.mockResolvedValue(existing);
-        db.workOrder.update.mockResolvedValue({ ...existing, assignedToId: null });
 
         await assignWorkOrder(db, existing.id, null, 0, testUser);
 
-        const updateCall = db.workOrder.update.mock.calls[0][0];
+        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.assignedToId).toBeNull();
+    });
+
+    it('throws OptimisticLockError when the assignment CAS claim loses', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: 'user-2' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(assignWorkOrder(db, existing.id, null, 1, testUser))
+            .rejects.toThrow(OptimisticLockError);
+
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: testUser.companyId,
+                deletedAt: null,
+                status: 'OPEN',
+                version: 1,
+            }),
+        }));
     });
 });
 

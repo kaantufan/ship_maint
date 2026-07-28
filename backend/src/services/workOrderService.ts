@@ -357,11 +357,19 @@ export async function updateWorkOrder(
                 FOR UPDATE
             `);
         }
-        const workOrder = await tx.workOrder.update({
-            where: { id },
+        const claimed = await tx.workOrder.updateMany({
+            where: {
+                id,
+                companyId: user.companyId,
+                deletedAt: null,
+                status: existing.status,
+                version: input.version,
+            },
             data: updateData,
-            include: WO_INCLUDE
         });
+        if (claimed.count !== 1) {
+            throw new OptimisticLockError();
+        }
 
         if (facilityChanged) {
             const linkedDocuments = await tx.document.findMany({
@@ -405,6 +413,14 @@ export async function updateWorkOrder(
                     },
                 });
             }
+        }
+
+        const workOrder = await tx.workOrder.findFirst({
+            where: { id },
+            include: WO_INCLUDE,
+        });
+        if (!workOrder) {
+            throw new OptimisticLockError();
         }
 
         return workOrder;
@@ -456,10 +472,29 @@ export async function changeWorkOrderStatus(
         updateData.completedByNameSnapshot = completor?.name ?? null;
     }
 
-    const updated = await db.workOrder.update({
-        where: { id },
-        data: updateData,
-        include: WO_INCLUDE
+    const updated = await db.$transaction(async (tx: any) => {
+        const claimed = await tx.workOrder.updateMany({
+            where: {
+                id,
+                companyId: user.companyId,
+                deletedAt: null,
+                status: existing.status,
+                version: expectedVersion,
+            },
+            data: updateData,
+        });
+        if (claimed.count !== 1) {
+            throw new OptimisticLockError();
+        }
+
+        const workOrder = await tx.workOrder.findFirst({
+            where: { id },
+            include: WO_INCLUDE,
+        });
+        if (!workOrder) {
+            throw new OptimisticLockError();
+        }
+        return workOrder;
     });
 
     // Notify creator when completed by someone else
@@ -533,9 +568,16 @@ export async function completeWorkOrder(
         // Snapshot of completor
         const completor = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
 
-        // Update work order with version increment
-        const updated = await tx.workOrder.update({
-            where: { id },
+        // Claim exactly the version and status that were validated above.
+        // A loser throws so its just-created maintenance record is rolled back.
+        const claimed = await tx.workOrder.updateMany({
+            where: {
+                id,
+                companyId: user.companyId,
+                deletedAt: null,
+                status: 'IN_PROGRESS',
+                version: input.version,
+            },
             data: {
                 status: 'COMPLETED',
                 completedDate: new Date(),
@@ -545,9 +587,19 @@ export async function completeWorkOrder(
                 notes: input.notes || existing.notes,
                 maintenanceRecordId,
                 version: { increment: 1 }
-            },
+            }
+        });
+        if (claimed.count !== 1) {
+            throw new OptimisticLockError();
+        }
+
+        const updated = await tx.workOrder.findFirst({
+            where: { id },
             include: WO_INCLUDE
         });
+        if (!updated) {
+            throw new OptimisticLockError();
+        }
 
         return updated;
     });
@@ -617,15 +669,34 @@ export async function assignWorkOrder(
         assignedToNameSnapshot = assignee.name;
     }
 
-    const updated = await db.workOrder.update({
-        where: { id },
-        data: {
-            assignedToId: assignedToId || null,
-            assignedToNameSnapshot,
-            status: assignedToId && existing.status === 'DRAFT' ? 'OPEN' : existing.status,
-            version: { increment: 1 }
-        } as any,
-        include: WO_INCLUDE
+    const updated = await db.$transaction(async (tx: any) => {
+        const claimed = await tx.workOrder.updateMany({
+            where: {
+                id,
+                companyId: user.companyId,
+                deletedAt: null,
+                status: existing.status,
+                version: expectedVersion,
+            },
+            data: {
+                assignedToId: assignedToId || null,
+                assignedToNameSnapshot,
+                status: assignedToId && existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+                version: { increment: 1 }
+            } as any
+        });
+        if (claimed.count !== 1) {
+            throw new OptimisticLockError();
+        }
+
+        const workOrder = await tx.workOrder.findFirst({
+            where: { id },
+            include: WO_INCLUDE
+        });
+        if (!workOrder) {
+            throw new OptimisticLockError();
+        }
+        return workOrder;
     });
 
     if (assignedToId && assignedToId !== user.id) {
