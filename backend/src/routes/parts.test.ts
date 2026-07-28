@@ -148,3 +148,92 @@ describe('component facility visibility', () => {
         }));
     });
 });
+
+describe('PUT /parts/:id optimistic concurrency', () => {
+    it('allows exactly one update for two requests carrying the same observed version', async () => {
+        const companyId = 'company-1';
+        const partId = 'part-cas';
+        let persisted = {
+            id: partId,
+            companyId,
+            name: 'Original name',
+            version: 1,
+            deletedAt: null,
+        };
+
+        db.part.findFirst.mockImplementation(async ({ where }: any) => {
+            if (where.id !== partId || where.companyId !== companyId) return null;
+            if (where.version !== undefined && where.version !== persisted.version) return null;
+            return { ...persisted };
+        });
+        db.part.updateMany.mockImplementation(async ({ where, data }: any) => {
+            if (
+                where.id !== partId
+                || where.companyId !== companyId
+                || where.version !== persisted.version
+            ) {
+                return { count: 0 };
+            }
+            persisted = {
+                ...persisted,
+                name: data.name,
+                version: persisted.version + data.version.increment,
+            };
+            return { count: 1 };
+        });
+
+        const handler = getRouteHandler('put', '/:id');
+        const firstRes = createMockRes();
+        const secondRes = createMockRes();
+
+        await Promise.all([
+            handler(
+                createMockReq({
+                    user: createMockPersonnel({ companyId }),
+                    params: { id: partId },
+                    body: { name: 'First edit', expectedVersion: 1 },
+                }),
+                firstRes,
+            ),
+            handler(
+                createMockReq({
+                    user: createMockPersonnel({ companyId }),
+                    params: { id: partId },
+                    body: { name: 'Second edit', expectedVersion: 1 },
+                }),
+                secondRes,
+            ),
+        ]);
+
+        expect([firstRes.statusCode, secondRes.statusCode].sort()).toEqual([200, 409]);
+        expect([firstRes.body, secondRes.body]).toContainEqual({
+            success: false,
+            error: {
+                code: 'OPTIMISTIC_LOCK',
+                message: 'Part changed; refresh and retry',
+            },
+        });
+        expect(persisted.version).toBe(2);
+        expect(db.part.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                id: partId,
+                companyId,
+                version: 1,
+                deletedAt: null,
+                system: {
+                    companyId,
+                    deletedAt: null,
+                    facility: {
+                        companyId,
+                        deletedAt: null,
+                        isActive: true,
+                    },
+                },
+            },
+            data: expect.objectContaining({
+                version: { increment: 1 },
+            }),
+        }));
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+    });
+});

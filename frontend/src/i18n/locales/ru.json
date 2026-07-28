@@ -624,6 +624,7 @@
     "partAddFailed": "Не удалось добавить {{part}}",
     "partUpdated": "{{part}} обновлена",
     "partUpdateFailed": "Не удалось обновить {{part}}",
+    "partVersionConflict": "{{part}} была изменена в другом месте. Загружены последние данные; проверьте свои изменения и повторите попытку.",
     "partDeleted": "{{part}} удалена",
     "partDeleteFailed": "Не удалось удалить {{part}}",
     "loadDetailError": "Не удалось загрузить данные {{facility}}",

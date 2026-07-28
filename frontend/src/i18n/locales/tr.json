@@ -668,6 +668,7 @@
     "partAddFailed": "{{part}} eklenemedi",
     "partUpdated": "{{part}} güncellendi",
     "partUpdateFailed": "{{part}} güncellenemedi",
+    "partVersionConflict": "{{part}} başka bir yerde değiştirildi. Güncel veriler yüklendi; düzenlemelerinizi kontrol edip tekrar deneyin.",
     "partDeleted": "{{part}} silindi",
     "partDeleteFailed": "{{part}} silinemedi",
     "loadDetailError": "{{facility}} verileri yüklenemedi",

@@ -624,6 +624,7 @@
     "partAddFailed": "Impossible d'ajouter {{part}}",
     "partUpdated": "{{part}} mise à jour",
     "partUpdateFailed": "Impossible de mettre à jour {{part}}",
+    "partVersionConflict": "{{part}} a été modifié ailleurs. Les données les plus récentes ont été chargées ; vérifiez vos modifications et réessayez.",
     "partDeleted": "{{part}} supprimée",
     "partDeleteFailed": "Impossible de supprimer {{part}}",
     "loadDetailError": "Impossible de charger les données de {{facility}}",

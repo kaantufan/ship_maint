@@ -624,6 +624,7 @@
     "partAddFailed": "تعذرت إضافة {{part}}",
     "partUpdated": "تم تحديث {{part}}",
     "partUpdateFailed": "تعذر تحديث {{part}}",
+    "partVersionConflict": "تم تغيير {{part}} في مكان آخر. تم تحميل أحدث البيانات؛ راجع تعديلاتك وحاول مرة أخرى.",
     "partDeleted": "تم حذف {{part}}",
     "partDeleteFailed": "تعذر حذف {{part}}",
     "loadDetailError": "تعذر تحميل بيانات {{facility}}",

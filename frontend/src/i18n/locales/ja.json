@@ -624,6 +624,7 @@
     "partAddFailed": "{{part}}を追加できませんでした",
     "partUpdated": "{{part}}を更新しました",
     "partUpdateFailed": "{{part}}を更新できませんでした",
+    "partVersionConflict": "{{part}}が別の場所で変更されました。最新のデータを読み込みました。編集内容を確認して、もう一度お試しください。",
     "partDeleted": "{{part}}を削除しました",
     "partDeleteFailed": "{{part}}を削除できませんでした",
     "loadDetailError": "{{facility}}のデータを読み込めませんでした",

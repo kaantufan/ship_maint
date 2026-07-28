@@ -1,6 +1,10 @@
 import api from '../client';
 import type { DecimalString } from '../../lib/decimalString';
 
+export type PartUpdatePayload = Record<string, unknown> & {
+    expectedVersion: number;
+};
+
 export const partsAPI = {
     getBySystem: async (systemId: string) => {
         const { data } = await api.get('/parts', { params: { systemId } });
@@ -18,7 +22,7 @@ export const partsAPI = {
         const { data } = await api.post('/parts', partData);
         return data;
     },
-    update: async (id: string, partData: any) => {
+    update: async (id: string, partData: PartUpdatePayload) => {
         const { data } = await api.put(`/parts/${id}`, partData);
         return data;
     },

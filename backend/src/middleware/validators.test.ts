@@ -16,6 +16,7 @@ import {
     validateInventoryFacilityAssignment,
     validateBomCreate,
     validateBomUpdate,
+    validatePartUpdate,
 } from './validators';
 
 /**
@@ -113,6 +114,27 @@ describe('validateWorkOrderAssign', () => {
             assignedToId: 'not-a-uuid',
         });
         expect(result.isEmpty()).toBe(false);
+    });
+});
+
+describe('validatePartUpdate', () => {
+    it('requires a positive integer expectedVersion and normalizes a numeric string', async () => {
+        expect((await runValidation(validatePartUpdate, {
+            name: 'Cooling pump',
+            expectedVersion: 1,
+        })).isEmpty()).toBe(true);
+
+        const numericString = { name: 'Cooling pump', expectedVersion: '2' as any };
+        expect((await runValidation(validatePartUpdate, numericString)).isEmpty()).toBe(true);
+        expect(numericString.expectedVersion).toBe(2);
+
+        for (const expectedVersion of [undefined, 0, -1, 1.5, '1.5']) {
+            const result = await runValidation(validatePartUpdate, {
+                name: 'Cooling pump',
+                ...(expectedVersion === undefined ? {} : { expectedVersion }),
+            });
+            expect(result.isEmpty()).toBe(false);
+        }
     });
 });
 

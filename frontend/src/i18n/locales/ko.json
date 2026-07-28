@@ -624,6 +624,7 @@
     "partAddFailed": "{{part}}을(를) 추가할 수 없습니다",
     "partUpdated": "{{part}}이(가) 업데이트되었습니다",
     "partUpdateFailed": "{{part}}을(를) 업데이트할 수 없습니다",
+    "partVersionConflict": "{{part}}이(가) 다른 곳에서 변경되었습니다. 최신 데이터를 불러왔습니다. 편집 내용을 확인한 후 다시 시도하세요.",
     "partDeleted": "{{part}}이(가) 삭제되었습니다",
     "partDeleteFailed": "{{part}}을(를) 삭제할 수 없습니다",
     "loadDetailError": "{{facility}} 데이터를 로드할 수 없습니다",

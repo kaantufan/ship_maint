@@ -9,6 +9,7 @@ import {
     assertEntityFacilityAccess,
     getAccessibleFacilityIds,
 } from '../services/facilityScopeService';
+import { buildErrorResponse } from '../utils/errors';
 
 const router = Router();
 
@@ -25,6 +26,83 @@ function buildActiveSystemScope(
                 : {}),
         facility: { deletedAt: null, isActive: true },
     };
+}
+
+type PartUpdateResult =
+    | { outcome: 'not_found' }
+    | { outcome: 'conflict' }
+    | { outcome: 'updated'; part: Record<string, unknown> };
+
+type PartUpdateDatabase = {
+    $transaction<T>(callback: (tx: any) => Promise<T>): Promise<T>;
+};
+
+/**
+ * Atomically applies a part edit against the caller's observed version.
+ *
+ * The existence check, compare-and-swap, and authoritative refetch all use the
+ * same transaction. Explicit tenant and active-facility predicates keep the
+ * mutation safe even when this helper is exercised with a base Prisma client
+ * in the PostgreSQL concurrency regression test.
+ */
+export async function updatePartWithVersion(
+    db: PartUpdateDatabase,
+    partId: string,
+    companyId: string,
+    expectedVersion: number,
+    changes: Record<string, unknown>,
+): Promise<PartUpdateResult> {
+    const activePartScope = {
+        id: partId,
+        companyId,
+        deletedAt: null,
+        system: {
+            companyId,
+            deletedAt: null,
+            facility: {
+                companyId,
+                deletedAt: null,
+                isActive: true,
+            },
+        },
+    };
+
+    return db.$transaction(async (tx) => {
+        const existing = await tx.part.findFirst({
+            where: activePartScope,
+            select: { id: true },
+        });
+        if (!existing) {
+            return { outcome: 'not_found' } as const;
+        }
+
+        const updated = await tx.part.updateMany({
+            where: {
+                ...activePartScope,
+                version: expectedVersion,
+            },
+            data: {
+                ...changes,
+                version: { increment: 1 },
+            },
+        });
+        if (updated.count !== 1) {
+            return { outcome: 'conflict' } as const;
+        }
+
+        const part = await tx.part.findFirst({
+            where: {
+                ...activePartScope,
+                version: expectedVersion + 1,
+            },
+        });
+        if (!part) {
+            // Throwing before commit rolls the successful CAS back rather than
+            // returning an update that the API cannot prove or serialize.
+            throw new Error('Updated part could not be refetched');
+        }
+        return { outcome: 'updated', part } as const;
+    });
 }
 
 const SAFE_DOCUMENT_SELECT = {
@@ -425,45 +503,57 @@ router.put('/:id',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse(
+                    'VALIDATION_ERROR',
+                    'Validation failed',
+                    errors.array(),
+                ));
                 return;
             }
 
-            const db = getTenantPrisma(req.user!.companyId);
-
-            const existing = await db.part.findFirst({
-                where: {
-                    id: req.params.id,
-                    deletedAt: null,
-                    system: buildActiveSystemScope(null),
-                }
-            });
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Part not found' });
-                return;
-            }
+            const companyId = req.user!.companyId;
+            const db = getTenantPrisma(companyId);
 
             const { name, partNumber: rawPN, description: rawDesc, criticality, maintenanceIntervalDays, warningDaysBefore,
                     runningHoursEnabled, currentRunningHours, maintenanceIntervalHours, warningHoursBefore,
-                    substitutePartNumber: rawSubPN, substitutePartNote: rawSubNote } = req.body;
+                    substitutePartNumber: rawSubPN, substitutePartNote: rawSubNote, expectedVersion } = req.body;
 
             const partNumber = rawPN !== undefined ? (rawPN?.trim() || null) : undefined;
             const description = rawDesc !== undefined ? (rawDesc?.trim() || null) : undefined;
             const substitutePartNumber = rawSubPN !== undefined ? (rawSubPN?.trim() || null) : undefined;
             const substitutePartNote = rawSubNote !== undefined ? (rawSubNote?.trim() || null) : undefined;
 
-            const part = await db.part.update({
-                where: { id: req.params.id },
-                data: {
+            const result = await updatePartWithVersion(
+                db,
+                req.params.id,
+                companyId,
+                expectedVersion,
+                {
                     name, partNumber, description, criticality, maintenanceIntervalDays, warningDaysBefore,
                     runningHoursEnabled, currentRunningHours, maintenanceIntervalHours,
                     warningHoursBefore, substitutePartNumber, substitutePartNote
-                }
-            });
+                },
+            );
 
-            res.json({ success: true, data: part });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to update part' });
+            if (result.outcome === 'not_found') {
+                res.status(404).json(buildErrorResponse('PART_NOT_FOUND', 'Part not found'));
+                return;
+            }
+            if (result.outcome === 'conflict') {
+                res.status(409).json(buildErrorResponse(
+                    'OPTIMISTIC_LOCK',
+                    'Part changed; refresh and retry',
+                ));
+                return;
+            }
+
+            res.json({ success: true, data: result.part });
+        } catch (error) {
+            logger.error('Error updating part', { error, partId: req.params.id });
+            res.status(500).json(buildErrorResponse(
+                'PART_UPDATE_FAILED',
+                'Failed to update part',
+            ));
         }
     }
 );

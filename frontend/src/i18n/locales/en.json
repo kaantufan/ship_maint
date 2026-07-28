@@ -668,6 +668,7 @@
     "partAddFailed": "Could not add {{part}}",
     "partUpdated": "{{part}} updated",
     "partUpdateFailed": "Could not update {{part}}",
+    "partVersionConflict": "{{part}} changed elsewhere. The latest data was loaded; review your edits and try again.",
     "partDeleted": "{{part}} deleted",
     "partDeleteFailed": "Could not delete {{part}}",
     "loadDetailError": "Could not load {{facility}} data",

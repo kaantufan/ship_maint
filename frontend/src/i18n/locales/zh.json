@@ -624,6 +624,7 @@
     "partAddFailed": "无法添加{{part}}",
     "partUpdated": "{{part}}已更新",
     "partUpdateFailed": "无法更新{{part}}",
+    "partVersionConflict": "{{part}}已在其他位置被修改。最新数据已加载；请检查您的编辑后重试。",
     "partDeleted": "{{part}}已删除",
     "partDeleteFailed": "无法删除{{part}}",
     "loadDetailError": "无法加载{{facility}}数据",

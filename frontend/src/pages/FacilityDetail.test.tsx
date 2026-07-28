@@ -3,8 +3,19 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
-const { mockFacilitiesAPI, mockInventoryAPI, mockBomAPI, mockAuthState, mockCapabilities } = vi.hoisted(() => ({
+const {
+    mockFacilitiesAPI,
+    mockSystemsAPI,
+    mockPartsAPI,
+    mockInventoryAPI,
+    mockBomAPI,
+    mockAuthState,
+    mockCapabilities,
+    mockToast,
+} = vi.hoisted(() => ({
     mockFacilitiesAPI: { getById: vi.fn(), setSlaModule: vi.fn() },
+    mockSystemsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    mockPartsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     mockInventoryAPI: { getAll: vi.fn() },
     mockBomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
     mockAuthState: {
@@ -18,16 +29,21 @@ const { mockFacilitiesAPI, mockInventoryAPI, mockBomAPI, mockAuthState, mockCapa
         },
     },
     mockCapabilities: { 'sla.configure': true } as Record<string, boolean>,
+    mockToast: { success: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock('../services/api', () => ({
     facilitiesAPI: mockFacilitiesAPI,
-    systemsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
-    partsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    systemsAPI: mockSystemsAPI,
+    partsAPI: mockPartsAPI,
     runningHoursAPI: { update: vi.fn() },
     bomAPI: mockBomAPI,
     inventoryAPI: mockInventoryAPI,
     qrAPI: { getQRInfo: vi.fn() },
+}));
+
+vi.mock('react-hot-toast', () => ({
+    default: mockToast,
 }));
 
 vi.mock('../store/authStore', () => ({
@@ -68,6 +84,7 @@ const translations: Record<string, string> = {
     'runningHours.updateCounter': 'Update counter',
     'qr.title': 'QR Code',
     'qrPrint.printLabels': 'Print labels',
+    'facilities.partVersionConflict': 'Part changed elsewhere. Latest data loaded; review and retry.',
 };
 
 vi.mock('react-i18next', () => ({
@@ -92,6 +109,7 @@ const facility = {
         name: 'Main Propulsion and Auxiliary Power Generation System',
         parts: [{
             id: 'part-1',
+            version: 1,
             name: 'High Pressure Cooling Water Circulation Pump Assembly',
             partNumber: 'P-100',
             criticality: 'HIGH',
@@ -224,6 +242,111 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(screen.queryByRole('switch', { name: 'facilities.slaModule' })).toBeNull();
         expect(screen.queryByText('facilities.slaModuleDescription')).toBeNull();
         expect(mockFacilitiesAPI.setSlaModule).not.toHaveBeenCalled();
+    });
+
+    it('sends the observed part version and disables part submission while the update is pending', async () => {
+        let resolveUpdate!: (value: unknown) => void;
+        mockPartsAPI.update.mockReturnValue(new Promise((resolve) => {
+            resolveUpdate = resolve;
+        }));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', {
+            name: `Edit: ${facility.systems[0].parts[0].name}`,
+        }));
+        const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: facility.systems[0].parts[0].name } });
+        const submit = screen.getByRole('button', { name: 'common.update' });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledWith(
+            'part-1',
+            expect.objectContaining({ expectedVersion: 1 }),
+        ));
+        expect(submit).toBeDisabled();
+
+        resolveUpdate({ success: true, data: { ...facility.systems[0].parts[0], version: 2 } });
+        await waitFor(() => expect(submit).not.toBeInTheDocument());
+    });
+
+    it('disables system submission while creation is pending', async () => {
+        let resolveCreate!: (value: unknown) => void;
+        mockSystemsAPI.create.mockReturnValue(new Promise((resolve) => {
+            resolveCreate = resolve;
+        }));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.systemNamePlaceholder'), {
+            target: { value: 'Emergency generator' },
+        });
+        const submit = screen.getByRole('button', { name: 'common.add' });
+        fireEvent.click(submit);
+
+        await waitFor(() => expect(mockSystemsAPI.create).toHaveBeenCalled());
+        expect(submit).toBeDisabled();
+
+        resolveCreate({ success: true, data: {} });
+        await waitFor(() => expect(submit).not.toBeInTheDocument());
+    });
+
+    it('keeps the part dialog and draft open, refetches, and retries with the refreshed version on conflict', async () => {
+        const refreshedFacility = {
+            ...facility,
+            systems: [{
+                ...facility.systems[0],
+                parts: [{
+                    ...facility.systems[0].parts[0],
+                    version: 2,
+                    name: 'Server-side edit',
+                }],
+            }],
+        };
+        mockFacilitiesAPI.getById
+            .mockResolvedValueOnce({ data: facility })
+            .mockResolvedValueOnce({ data: refreshedFacility });
+        mockPartsAPI.update
+            .mockRejectedValueOnce({
+                response: {
+                    status: 409,
+                    data: {
+                        error: {
+                            code: 'OPTIMISTIC_LOCK',
+                            message: 'unsafe raw server conflict',
+                        },
+                    },
+                },
+            })
+            .mockResolvedValueOnce({
+                success: true,
+                data: { ...facility.systems[0].parts[0], version: 3, name: 'Local draft' },
+            });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', {
+            name: `Edit: ${facility.systems[0].parts[0].name}`,
+        }));
+        const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Local draft' } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Part changed elsewhere. Latest data loaded; review and retry.',
+        ));
+        expect(mockToast.error).not.toHaveBeenCalledWith('unsafe raw server conflict');
+        expect(mockFacilitiesAPI.getById).toHaveBeenCalledTimes(2);
+        expect(nameInput).toHaveValue('Local draft');
+
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenLastCalledWith(
+            'part-1',
+            expect.objectContaining({
+                name: 'Local draft',
+                expectedVersion: 2,
+            }),
+        ));
     });
 });
 

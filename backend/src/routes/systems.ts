@@ -8,6 +8,7 @@ import {
     assertEntityFacilityAccess,
     getAccessibleFacilityIds,
 } from '../services/facilityScopeService';
+import { buildErrorResponse } from '../utils/errors';
 
 const router = Router();
 
@@ -102,19 +103,33 @@ router.post('/',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse(
+                    'VALIDATION_ERROR',
+                    'Validation failed',
+                    errors.array(),
+                ));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
             const { name, description: rawDesc, facilityId } = req.body;
 
-            // Verify facility belongs to user's company (extension handles scoping)
+            // Keep the tenant and lifecycle predicates visible at the write
+            // boundary even though the tenant extension also scopes the query.
             const facility = await db.facility.findFirst({
-                where: { id: facilityId, deletedAt: null }
+                where: {
+                    id: facilityId,
+                    companyId: req.user!.companyId,
+                    isActive: true,
+                    deletedAt: null,
+                },
+                select: { id: true },
             });
             if (!facility) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
+                res.status(404).json(buildErrorResponse(
+                    'FACILITY_NOT_FOUND',
+                    'Facility not found',
+                ));
                 return;
             }
 
@@ -135,7 +150,10 @@ router.post('/',
             res.status(201).json({ success: true, data: system });
         } catch (error) {
             logger.error('Error creating system', { error });
-            res.status(500).json({ success: false, error: 'Failed to create system' });
+            res.status(500).json(buildErrorResponse(
+                'SYSTEM_CREATE_FAILED',
+                'Failed to create system',
+            ));
         }
     }
 );

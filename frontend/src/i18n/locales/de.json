@@ -624,6 +624,7 @@
     "partAddFailed": "{{part}} konnte nicht hinzugefügt werden",
     "partUpdated": "{{part}} aktualisiert",
     "partUpdateFailed": "{{part}} konnte nicht aktualisiert werden",
+    "partVersionConflict": "{{part}} wurde an anderer Stelle geändert. Die neuesten Daten wurden geladen; prüfen Sie Ihre Änderungen und versuchen Sie es erneut.",
     "partDeleted": "{{part}} gelöscht",
     "partDeleteFailed": "{{part}} konnte nicht gelöscht werden",
     "loadDetailError": "{{facility}}-Daten konnten nicht geladen werden",

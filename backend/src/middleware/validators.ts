@@ -168,7 +168,11 @@ export const validatePartUpdate = [
         .withMessage('warningHoursBefore must be a non-negative number'),
     // Substitute Part fields
     validateOptionalString('substitutePartNumber', 100),
-    validateOptionalString('substitutePartNote', 1000)
+    validateOptionalString('substitutePartNote', 1000),
+    body('expectedVersion')
+        .isInt({ min: 1, max: 2_147_483_646 })
+        .withMessage('expectedVersion must be a positive integer')
+        .toInt(),
 ];
 
 // Maintenance validations

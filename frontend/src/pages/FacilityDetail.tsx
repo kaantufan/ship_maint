@@ -178,7 +178,38 @@ export default function FacilityDetail() {
         update: useMutation({
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
             onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partUpdated', { part: t.part })); setPartModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partUpdateFailed', { part: t.part }))
+            onError: async (error: any, variables) => {
+                const errorEnvelope = error.response?.data?.error;
+                if (
+                    error.response?.status === 409
+                    && errorEnvelope?.code === 'OPTIMISTIC_LOCK'
+                    && id
+                ) {
+                    const detailKey = queryKeys.facilities.detail(id);
+                    await queryClient.refetchQueries({
+                        queryKey: detailKey,
+                        exact: true,
+                        type: 'active',
+                    });
+                    const refreshed = queryClient.getQueryData<any>(detailKey)?.data;
+                    const refreshedPart = refreshed?.systems
+                        ?.flatMap((system: any) => system.parts ?? [])
+                        .find((part: any) => part.id === variables.partId);
+                    if (refreshedPart) {
+                        setPartModal((current) => (
+                            current.isOpen && current.editing?.id === variables.partId
+                                ? { ...current, editing: refreshedPart }
+                                : current
+                        ));
+                    }
+                    toast.error(i18t('facilities.partVersionConflict', { part: t.part }));
+                    return;
+                }
+                toast.error(
+                    errorEnvelope?.message
+                    || i18t('facilities.partUpdateFailed', { part: t.part }),
+                );
+            }
         }),
         delete: useMutation({
             mutationFn: (partId: string) => partsAPI.delete(partId),
@@ -269,7 +300,13 @@ export default function FacilityDetail() {
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
         };
         if (partModal.editing) {
-            partMutations.update.mutate({ partId: partModal.editing.id, data: cleaned });
+            partMutations.update.mutate({
+                partId: partModal.editing.id,
+                data: {
+                    ...cleaned,
+                    expectedVersion: partModal.editing.version,
+                },
+            });
         } else {
             partMutations.create.mutate({ ...cleaned, systemId: partModal.systemId });
         }
@@ -621,7 +658,15 @@ export default function FacilityDetail() {
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setSystemModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
-                        <button type="submit" className="btn-primary">{systemModal.editing ? i18t('common.update') : i18t('common.add')}</button>
+                        <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={systemModal.editing
+                                ? systemMutations.update.isPending
+                                : systemMutations.create.isPending}
+                        >
+                            {systemModal.editing ? i18t('common.update') : i18t('common.add')}
+                        </button>
                     </div>
                 </form>
             </Modal>
@@ -715,7 +760,15 @@ export default function FacilityDetail() {
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setPartModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
-                        <button type="submit" className="btn-primary">{partModal.editing ? i18t('common.update') : i18t('common.add')}</button>
+                        <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={partModal.editing
+                                ? partMutations.update.isPending
+                                : partMutations.create.isPending}
+                        >
+                            {partModal.editing ? i18t('common.update') : i18t('common.add')}
+                        </button>
                     </div>
                 </form>
             </Modal>
