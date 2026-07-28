@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
     navigate: vi.fn(),
     purchaseOrdersAPI: {
         getById: vi.fn(), submit: vi.fn(), approve: vi.fn(), order: vi.fn(),
-        receiveDurable: vi.fn(), cancel: vi.fn(), reject: vi.fn(), getPdf: vi.fn(),
+        receiveDurable: vi.fn(), cancel: vi.fn(), reject: vi.fn(), getPdf: vi.fn(), mapInventoryItem: vi.fn(),
     },
     inventoryAPI: { getAll: vi.fn() },
     toast: { error: vi.fn() },
@@ -63,6 +63,8 @@ const baseItem = {
     quantityDecimal: '2.5',
     receivedQuantityDecimal: '0.5',
     inventoryDisposition: 'STOCK',
+    inventoryItemId: 'inventory-1',
+    inventoryItem: { id: 'inventory-1', name: 'Spark Plug stock', unit: 'pcs', version: 3 },
     unitPriceDecimal: '12.50',
     totalPriceDecimal: '31.25',
     part: { partNumber: 'SP-001', name: 'Spark Plug' },
@@ -123,6 +125,7 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         state.purchaseOrdersAPI.approve.mockResolvedValue({ data: makeOrder('APPROVED') });
         state.purchaseOrdersAPI.order.mockResolvedValue({ data: makeOrder('SENT') });
         state.purchaseOrdersAPI.receiveDurable.mockResolvedValue({ data: makeOrder('RECEIVED') });
+        state.purchaseOrdersAPI.mapInventoryItem.mockResolvedValue({ data: { id: 'po-item-1', inventoryDisposition: 'STOCK', inventoryItemId: 'inventory-1', version: 5 } });
         state.purchaseOrdersAPI.cancel.mockResolvedValue({ data: makeOrder('CANCELLED') });
         state.purchaseOrdersAPI.reject.mockResolvedValue({ data: makeOrder('DRAFT') });
         state.purchaseOrdersAPI.getPdf.mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
@@ -221,7 +224,7 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await waitFor(() => expect(state.purchaseOrdersAPI.order).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-send:test-key' }));
     });
 
-    it('requires an inventory destination for stock receipts and sends decimal quantities', async () => {
+    it('uses the audited fixed inventory destination for stock receipts and sends decimal quantities', async () => {
         state.purchaseOrdersAPI.getById.mockResolvedValue({ data: makeOrder('SENT') });
         const user = userEvent.setup();
         renderPage();
@@ -230,11 +233,43 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         const quantity = within(dialog).getByPlaceholderText('0');
         const confirm = within(dialog).getByRole('button', { name: 'purchaseOrders.receive.confirm' });
         await user.type(quantity, '1.25');
-        expect(confirm).toBeDisabled();
-        await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Spark plug' }), 'inventory-1');
+        expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
         expect(confirm).toBeEnabled();
         await user.click(confirm);
         await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1.25', inventoryItemId: 'inventory-1' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
+    });
+
+    it('requires a manager mapping for unresolved legacy lines then refetches the new version', async () => {
+        const unresolved: any = makeOrder('SENT');
+        unresolved.items = [{ ...baseItem, inventoryDisposition: 'UNRESOLVED', inventoryItemId: null, inventoryItem: null, version: 7 }];
+        const resolved: any = makeOrder('SENT', 5);
+        resolved.items = [{ ...baseItem, version: 8 }];
+        state.purchaseOrdersAPI.getById.mockReset().mockResolvedValueOnce({ data: unresolved }).mockResolvedValueOnce({ data: resolved });
+        const user = userEvent.setup();
+        renderPage();
+        await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.receive' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByRole('button', { name: 'purchaseOrders.receive.confirm' })).toBeDisabled();
+        await user.selectOptions(within(dialog).getByRole('combobox', { name: 'purchaseOrders.receive.mappingLabel' }), 'inventory-1');
+        await user.click(within(dialog).getByRole('button', { name: 'purchaseOrders.receive.mapInventory' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.mapInventoryItem).toHaveBeenCalledWith('po-1', 'po-item-1', {
+            inventoryItemId: 'inventory-1', expectedItemVersion: 7, idempotencyKey: 'purchase-order-inventory-mapping:test-key',
+        }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.getById).toHaveBeenCalledTimes(2));
+    });
+
+    it('does not render an inventory selector or create stock movement input for non-stock receipts', async () => {
+        const nonStock: any = makeOrder('SENT');
+        nonStock.items = [{ ...baseItem, inventoryDisposition: 'NON_STOCK', inventoryItemId: null, inventoryItem: null }];
+        state.purchaseOrdersAPI.getById.mockReset().mockResolvedValue({ data: nonStock });
+        const user = userEvent.setup();
+        renderPage();
+        await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.receive' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
+        await user.type(within(dialog).getByPlaceholderText('0'), '1');
+        await user.click(within(dialog).getByRole('button', { name: 'purchaseOrders.receive.confirm' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
     });
 
     it('blocks every state-changing action while offline and still allows read-only rendering', async () => {

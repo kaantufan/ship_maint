@@ -1454,6 +1454,13 @@
       "confirm": "Confirmer la réception",
       "title": "Réceptionner les articles",
       "alreadyReceived": "Déjà reçu",
+      "fixedInventory": "Destination du stock : {{name}}",
+      "mappingRequired": "Un responsable doit associer cette ligne héritée avant sa réception.",
+      "selectInventory": "Sélectionner un article en stock",
+      "mapInventory": "Associer le stock",
+      "nonStock": "Article hors stock",
+      "mappingLabel": "Association de stock pour {{description}}",
+      "mappingChanged": "Cette association de stock a changé. Le bon de commande a été actualisé.",
       "description": "Saisissez les quantités reçues",
       "ordered": "Commandé"
     },

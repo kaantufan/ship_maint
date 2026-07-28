@@ -1885,7 +1885,14 @@
       "description": "Enter received quantities",
       "confirm": "Confirm Receipt",
       "ordered": "Ordered",
-      "alreadyReceived": "Already Received"
+      "alreadyReceived": "Already Received",
+      "fixedInventory": "Stock destination: {{name}}",
+      "mappingRequired": "A manager must map this legacy line before it can be received.",
+      "selectInventory": "Select inventory item",
+      "mapInventory": "Map inventory",
+      "nonStock": "Non-stock item",
+      "mappingLabel": "{{description}} inventory mapping",
+      "mappingChanged": "This inventory mapping changed. The purchase order was refreshed."
     },
     "notFound": "Purchase order could not be loaded"
   },

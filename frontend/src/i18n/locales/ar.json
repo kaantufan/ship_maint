@@ -1403,6 +1403,13 @@
       "confirm": "تأكيد الاستلام",
       "title": "استلام الأصناف",
       "alreadyReceived": "مُستلم بالفعل",
+      "fixedInventory": "وجهة المخزون: {{name}}",
+      "mappingRequired": "يجب أن يقوم مدير بربط هذا السطر القديم بالمخزون قبل استلامه.",
+      "selectInventory": "اختر عنصر المخزون",
+      "mapInventory": "ربط المخزون",
+      "nonStock": "عنصر غير مخزني",
+      "mappingLabel": "ربط مخزون {{description}}",
+      "mappingChanged": "تم تغيير ربط المخزون هذا. تم تحديث أمر الشراء.",
       "description": "أدخل الكميات المُستلمة",
       "ordered": "المطلوب"
     },

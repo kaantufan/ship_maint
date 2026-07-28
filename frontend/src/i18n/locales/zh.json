@@ -1403,6 +1403,13 @@
       "confirm": "确认收货",
       "title": "接收物料",
       "alreadyReceived": "已收货",
+      "fixedInventory": "入库目标：{{name}}",
+      "mappingRequired": "必须先由经理映射此历史行，才能收货。",
+      "selectInventory": "选择库存项目",
+      "mapInventory": "映射库存",
+      "nonStock": "非库存项目",
+      "mappingLabel": "{{description}} 的库存映射",
+      "mappingChanged": "此库存映射已更改。采购订单已刷新。",
       "description": "输入收货数量",
       "ordered": "已下单"
     },

@@ -1694,6 +1694,13 @@
     "notesPlaceholder": "Zusätzliche Informationen, besondere Anweisungen...",
     "receive": {
       "alreadyReceived": "Bereits erhalten",
+      "fixedInventory": "Lagerziel: {{name}}",
+      "mappingRequired": "Ein Manager muss diese alte Position zuordnen, bevor sie empfangen werden kann.",
+      "selectInventory": "Lagerartikel auswählen",
+      "mapInventory": "Lagerbestand zuordnen",
+      "nonStock": "Kein Lagerartikel",
+      "mappingLabel": "Bestandszuordnung für {{description}}",
+      "mappingChanged": "Diese Bestandszuordnung wurde geändert. Die Bestellung wurde aktualisiert.",
       "confirm": "Empfang bestätigen",
       "description": "Erhaltene Mengen eingeben",
       "ordered": "Bestellt",

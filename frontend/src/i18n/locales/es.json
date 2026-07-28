@@ -1454,6 +1454,13 @@
       "confirm": "Confirmar recepción",
       "title": "Recibir artículos",
       "alreadyReceived": "Ya recibido",
+      "fixedInventory": "Destino de existencias: {{name}}",
+      "mappingRequired": "Un gerente debe asignar esta línea heredada antes de recibirla.",
+      "selectInventory": "Seleccionar artículo de inventario",
+      "mapInventory": "Asignar inventario",
+      "nonStock": "Artículo sin existencias",
+      "mappingLabel": "Asignación de inventario de {{description}}",
+      "mappingChanged": "Esta asignación de inventario cambió. La orden de compra se actualizó.",
       "description": "Ingrese las cantidades recibidas",
       "ordered": "Pedido"
     },

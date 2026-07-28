@@ -79,6 +79,7 @@ export default function PurchaseOrderDetail() {
 
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
   const [receivedItems, setReceivedItems] = useState<Record<string, { receivedQty: string; inventoryItemId?: string }>>({});
+  const [mappingInventoryIds, setMappingInventoryIds] = useState<Record<string, string>>({});
   const [isRejectOpen, setIsRejectOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
 
@@ -96,7 +97,7 @@ export default function PurchaseOrderDetail() {
   const { data: inventoryData, isLoading: isInventoryLoading } = useQuery({
     queryKey: queryKeys.inventory.list({ facilityId, limit: 500 }),
     queryFn: () => inventoryAPI.getAll({ facilityId, limit: 500 }),
-    enabled: isReceiveOpen && !!facilityId,
+    enabled: isReceiveOpen && !!facilityId && Boolean(poData?.data?.items?.some((item: any) => item.inventoryDisposition === 'UNRESOLVED')),
   });
   const receiptInventory = inventoryData?.data ?? [];
 
@@ -149,6 +150,30 @@ export default function PurchaseOrderDetail() {
       setReceivedItems({});
     },
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
+  });
+
+  const mappingMutation = useMutation({
+    mutationFn: ({ purchaseOrderId, itemId, inventoryItemId, expectedItemVersion }: { purchaseOrderId: string; itemId: string; inventoryItemId: string; expectedItemVersion: number }) =>
+      purchaseOrdersAPI.mapInventoryItem(purchaseOrderId, itemId, {
+        inventoryItemId,
+        expectedItemVersion,
+        idempotencyKey: createProcurementIdempotencyKey('purchase-order-inventory-mapping'),
+      }),
+    onSuccess: async () => {
+      setMappingInventoryIds({});
+      // The map command advances the line version. Re-read the authoritative
+      // detail before another receipt can use the newly fixed destination.
+      await queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.detail(id!) });
+    },
+    onError: async (error: any) => {
+      const code = error?.response?.data?.error?.code;
+      if (code === 'PROCUREMENT_VERSION_CONFLICT' || code === 'INVENTORY_MAPPING_ALREADY_RESOLVED') {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.detail(id!) });
+        toast.error(t('purchaseOrders.receive.mappingChanged'));
+        return;
+      }
+      toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed'));
+    },
   });
 
   const cancelMutation = useMutation({
@@ -216,10 +241,16 @@ export default function PurchaseOrderDetail() {
 
   const handleReceive = async () => {
     const items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; inventoryItemId?: string }> = [];
-    for (const [purchaseOrderItemId, entry] of Object.entries(receivedItems)) {
+    for (const item of po.items ?? []) {
+      const entry = receivedItems[item.id];
+      if (!entry) continue;
       if (!entry.receivedQty.trim()) continue;
       try {
-        items.push({ purchaseOrderItemId, quantity: parseQuantityDecimalString(entry.receivedQty), inventoryItemId: entry.inventoryItemId });
+        items.push({
+          purchaseOrderItemId: item.id,
+          quantity: parseQuantityDecimalString(entry.receivedQty),
+          ...(item.inventoryDisposition === 'STOCK' && item.inventoryItemId ? { inventoryItemId: item.inventoryItemId } : {}),
+        });
       } catch {
         toast.error(t('procurement.invalidQuantity', 'Enter a valid quantity.'));
         return;
@@ -232,13 +263,18 @@ export default function PurchaseOrderDetail() {
     await receiveMutation.mutateAsync({ id: po.id, items });
   };
 
-  const hasUnmappedStockReceipt = (po.items ?? []).some((item: any) => {
-    const entry = receivedItems[item.id];
-    if (!entry?.receivedQty) return false;
-    let positive = false;
-    try { positive = parseQuantityDecimalString(entry.receivedQty).length > 0; } catch { positive = false; }
-    return Boolean(item.inventoryDisposition === 'STOCK' && positive && !entry.inventoryItemId);
-  });
+  const hasUnresolvedReceiptLine = (po.items ?? []).some((item: any) => item.inventoryDisposition === 'UNRESOLVED');
+
+  const handleMapInventory = (item: any) => {
+    const inventoryItemId = mappingInventoryIds[item.id];
+    if (!inventoryItemId || !id) return;
+    mappingMutation.mutate({
+      purchaseOrderId: id,
+      itemId: item.id,
+      inventoryItemId,
+      expectedItemVersion: Number(item.version),
+    });
+  };
 
   const handleCancel = async () => {
     if (!window.confirm(t('purchaseOrders.confirmCancel'))) return;
@@ -550,23 +586,37 @@ export default function PurchaseOrderDetail() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <select
-                    aria-label={item.description}
-                    value={receivedItems[item.id]?.inventoryItemId ?? ''}
-                    onChange={(e) => setReceivedItems(prev => ({
-                      ...prev,
-                      [item.id]: { ...(prev[item.id] ?? { receivedQty: '' }), inventoryItemId: e.target.value || undefined },
-                    }))}
-                    disabled={isInventoryLoading}
-                    className="input max-w-48"
-                  >
-                    <option value="">{t('purchaseOrders.receive.description')}</option>
-                    {receiptInventory.map((inventoryItem: any) => (
-                      <option key={inventoryItem.id} value={inventoryItem.id}>
-                        {inventoryItem.name} ({inventoryItem.currentStock} {inventoryItem.unit})
-                      </option>
-                    ))}
-                  </select>
+                  {item.inventoryDisposition === 'STOCK' && (
+                    <p className="max-w-48 text-xs text-n-muted" aria-label={t('purchaseOrders.receive.mappingLabel', { description: item.description })}>
+                      {t('purchaseOrders.receive.fixedInventory', { name: item.inventoryItem?.name ?? item.inventoryItemId })}
+                    </p>
+                  )}
+                  {item.inventoryDisposition === 'UNRESOLVED' && (
+                    canManage ? (
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label={t('purchaseOrders.receive.mappingLabel', { description: item.description })}
+                          value={mappingInventoryIds[item.id] ?? ''}
+                          onChange={(e) => setMappingInventoryIds((previous) => ({ ...previous, [item.id]: e.target.value }))}
+                          disabled={isInventoryLoading || mappingMutation.isPending}
+                          className="input max-w-48"
+                        >
+                          <option value="">{t('purchaseOrders.receive.selectInventory')}</option>
+                          {receiptInventory.map((inventoryItem: any) => (
+                            <option key={inventoryItem.id} value={inventoryItem.id}>
+                              {inventoryItem.name} ({inventoryItem.currentStock} {inventoryItem.unit})
+                            </option>
+                          ))}
+                        </select>
+                        <Button variant="secondary" onClick={() => handleMapInventory(item)} disabled={!mappingInventoryIds[item.id] || mappingMutation.isPending || !isOnline}>
+                          {t('purchaseOrders.receive.mapInventory')}
+                        </Button>
+                      </div>
+                    ) : <p className="max-w-48 text-xs text-n-danger">{t('purchaseOrders.receive.mappingRequired')}</p>
+                  )}
+                  {item.inventoryDisposition === 'NON_STOCK' && (
+                    <p className="max-w-48 text-xs text-n-muted">{t('purchaseOrders.receive.nonStock')}</p>
+                  )}
                   <input
                     type="text"
                     inputMode="decimal"
@@ -593,7 +643,7 @@ export default function PurchaseOrderDetail() {
                 className="flex-1"
                 onClick={handleReceive}
                 disabled={receiveMutation.isPending
-                  || hasUnmappedStockReceipt
+                  || hasUnresolvedReceiptLine
                   || !isOnline
                   || Object.values(receivedItems).every(entry => {
                     try { return parseQuantityDecimalString(entry.receivedQty).length === 0; } catch { return true; }

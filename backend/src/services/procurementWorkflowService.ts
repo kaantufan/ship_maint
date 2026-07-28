@@ -294,6 +294,22 @@ async function authorizePurchaseOrderApprovalInTransaction(
   await assertCanApprovePurchaseOrder(tx, actor, order);
 }
 
+async function authorizePurchaseOrderInventoryMappingInTransaction(
+  tx: TenantPrismaClient,
+  actor: ProcurementActor,
+  purchaseOrderId: string,
+): Promise<void> {
+  if (!([UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN] as string[]).includes(actor.role)) {
+    throw new ForbiddenError('Manager or administrator permission is required to map inventory', 'PROCUREMENT_MAPPING_FORBIDDEN');
+  }
+  const order = await tx.purchaseOrder.findFirst({
+    where: { id: purchaseOrderId, companyId: actor.companyId },
+    select: { id: true, facilityId: true, status: true },
+  });
+  if (!order) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
+  await assertFacilityAccess(tx, actor, order.facilityId);
+}
+
 /**
  * Prisma Decimal values must never be allowed to leak into a JSON command
  * result.  Keeping the wire value as a canonical decimal string also makes a
@@ -568,6 +584,22 @@ export async function convertMaterialRequestDurable(db: TenantPrismaClient, acto
     const current = await tx.materialRequest.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true, purchaseOrder: true } });
     if (!current || current.status !== MaterialRequestStatus.APPROVED || current.version !== version) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     if (current.purchaseOrder) throw new ConflictError('This request already has a purchase order', 'MATERIAL_REQUEST_ALREADY_CONVERTED');
+    const sourceInventoryIds = [...new Set(current.items.map((item: any) => item.inventoryItemId).filter((value: unknown): value is string => typeof value === 'string' && value.length > 0))];
+    if (sourceInventoryIds.length !== current.items.length) {
+      throw new ConflictError('Material request contains an invalid inventory mapping', 'MATERIAL_REQUEST_INVENTORY_SCOPE');
+    }
+    const activeInventory = await tx.inventoryItem.findMany({
+      where: {
+        id: { in: sourceInventoryIds },
+        companyId: actor.companyId,
+        facilityId: current.facilityId,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    if (activeInventory.length !== sourceInventoryIds.length || new Set(activeInventory.map((item: { id: string }) => item.id)).size !== sourceInventoryIds.length) {
+      throw new ConflictError('Material request inventory is no longer active in this facility', 'MATERIAL_REQUEST_INVENTORY_SCOPE');
+    }
     const commercialApprovers = await resolvePurchaseOrderApprovers(tx as TenantPrismaClient, { companyId: actor.companyId, facilityId: current.facilityId, creatorId: actor.id, submitterId: actor.id, requesterId: current.requestedById });
     if (commercialApprovers.eligibleIds.length === 0) throw new ConflictError('No eligible commercial approver remains', 'NO_ELIGIBLE_COMMERCIAL_APPROVER');
     const poId = crypto.randomUUID();
@@ -593,7 +625,7 @@ export async function convertMaterialRequestDurable(db: TenantPrismaClient, acto
         items: { create: buildNestedPurchaseOrderItems(current.items.map((item: any) => {
           const quantity = item.quantity.toString();
           const quantityDecimal = toPrismaDecimal(quantity as any);
-          return { companyId: actor.companyId, facilityId: current.facilityId, description: `${item.itemNameSnapshot}${item.partNumberSnapshot ? ` (${item.partNumberSnapshot})` : ''}`, quantity: legacyIntegerOrNull(quantityDecimal), unitPrice: 0, totalPrice: 0, receivedQty: 0, quantityDecimal, unitPriceDecimal: new Prisma.Decimal('0'), totalPriceDecimal: new Prisma.Decimal('0'), receivedQuantityDecimal: new Prisma.Decimal('0'), inventoryDisposition: 'UNRESOLVED' };
+          return { companyId: actor.companyId, facilityId: current.facilityId, description: `${item.itemNameSnapshot}${item.partNumberSnapshot ? ` (${item.partNumberSnapshot})` : ''}`, quantity: legacyIntegerOrNull(quantityDecimal), unitPrice: 0, totalPrice: 0, receivedQty: 0, quantityDecimal, unitPriceDecimal: new Prisma.Decimal('0'), totalPriceDecimal: new Prisma.Decimal('0'), receivedQuantityDecimal: new Prisma.Decimal('0'), inventoryItemId: item.inventoryItemId, inventoryDisposition: 'STOCK' };
         }), actor.companyId, current.facilityId) },
       },
       include: { items: true },
@@ -614,6 +646,93 @@ export async function convertMaterialRequestDurable(db: TenantPrismaClient, acto
     return po;
   }, {
     authorizeInTransaction: (tx) => authorizeMaterialRequestApprovalInTransaction(tx as TenantPrismaClient, actor, id),
+  });
+}
+
+/**
+ * Resolves a legacy material-request PO line exactly once.  The mapping is a
+ * durable procurement command rather than an ad-hoc update so retries retain
+ * their audit evidence and cannot race a receipt into a different catalogue
+ * item.  Only a manager or administrator may make this historical decision.
+ */
+export async function mapPurchaseOrderItemInventoryDurable(
+  db: TenantPrismaClient,
+  actor: ProcurementActor,
+  purchaseOrderId: string,
+  itemId: string,
+  input: unknown,
+) {
+  if (!([UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN] as string[]).includes(actor.role)) {
+    throw new ForbiddenError('Manager or administrator permission is required to map inventory', 'PROCUREMENT_MAPPING_FORBIDDEN');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new BadRequestError('Mapping body must be an object', 'PROCUREMENT_INVALID_INPUT');
+  }
+  const body = input as Record<string, unknown>;
+  assertExactFields(body, new Set(['inventoryItemId', 'expectedItemVersion', 'idempotencyKey']));
+  const inventoryItemId = text(body.inventoryItemId, 'inventoryItemId', 100)!;
+  const version = expectedVersion(body.expectedItemVersion);
+  const key = idempotency(body.idempotencyKey);
+  const order = await loadOrder(db, actor, purchaseOrderId);
+  const command = commandBase(actor, {
+    idempotencyKey: key,
+    commandType: ProcurementCommandType.PURCHASE_ORDER_UPDATE,
+    facilityId: order.facilityId,
+    purchaseOrderId,
+    expectedVersion: version,
+    payload: { purchaseOrderItemId: itemId, inventoryItemId, expectedItemVersion: String(version), operation: 'MAP_INVENTORY' },
+  });
+  return executeProcurementCommand(db, actor, command, async () => undefined, async (tx, commandId) => {
+    const currentOrder = await tx.purchaseOrder.findFirst({
+      where: { id: purchaseOrderId, companyId: actor.companyId },
+      select: { id: true, facilityId: true, status: true },
+    });
+    if (!currentOrder || currentOrder.facilityId !== order.facilityId) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
+    if ([PurchaseOrderStatus.RECEIVED, PurchaseOrderStatus.CANCELLED].includes(currentOrder.status)) {
+      throw new ConflictError('Terminal purchase orders cannot be remapped', 'PROCUREMENT_MAPPING_STATE_CONFLICT');
+    }
+    const line = await tx.purchaseOrderItem.findFirst({
+      where: { id: itemId, purchaseOrderId, companyId: actor.companyId, facilityId: currentOrder.facilityId },
+      select: { id: true, inventoryDisposition: true, version: true, receivedQuantityDecimal: true },
+    });
+    if (!line) throw new NotFoundError('Purchase-order item not found', 'PURCHASE_ORDER_ITEM_NOT_FOUND');
+    if (line.inventoryDisposition !== 'UNRESOLVED') {
+      throw new ConflictError('Purchase-order item inventory mapping is already resolved', 'INVENTORY_MAPPING_ALREADY_RESOLVED');
+    }
+    if (line.version !== version) throw new ConflictError('Purchase-order item was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    if (!new Prisma.Decimal(line.receivedQuantityDecimal ?? 0).isZero()) {
+      throw new ConflictError('Received purchase-order items cannot be remapped', 'PROCUREMENT_MAPPING_STATE_CONFLICT');
+    }
+    const currentInventory = await tx.inventoryItem.findFirst({
+      where: { id: inventoryItemId, companyId: actor.companyId, facilityId: currentOrder.facilityId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!currentInventory) throw new ConflictError('Inventory item is unavailable for this facility', 'INVENTORY_MAPPING_NOT_FOUND');
+    const updated = await tx.purchaseOrderItem.updateMany({
+      where: {
+        id: itemId,
+        purchaseOrderId,
+        companyId: actor.companyId,
+        facilityId: currentOrder.facilityId,
+        inventoryDisposition: 'UNRESOLVED',
+        version,
+        receivedQuantityDecimal: new Prisma.Decimal(0),
+      },
+      data: { inventoryDisposition: 'STOCK', inventoryItemId, version: { increment: 1 } },
+    });
+    if (updated.count !== 1) throw new ConflictError('Purchase-order item was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    await writeProcurementAudit(tx, actor, {
+      companyId: actor.companyId,
+      facilityId: currentOrder.facilityId,
+      purchaseOrderId,
+      action: ProcurementAuditAction.MAP_INVENTORY,
+      fromState: 'UNRESOLVED',
+      toState: 'STOCK',
+      metadata: { purchaseOrderItemId: itemId, inventoryItemId, commandId },
+    });
+    return { id: itemId, purchaseOrderId, inventoryDisposition: 'STOCK', inventoryItemId, version: version + 1 };
+  }, {
+    authorizeInTransaction: (tx) => authorizePurchaseOrderInventoryMappingInTransaction(tx as TenantPrismaClient, actor, purchaseOrderId),
   });
 }
 

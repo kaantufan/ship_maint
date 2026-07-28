@@ -1403,6 +1403,13 @@
       "confirm": "입고 확인",
       "title": "품목 입고",
       "alreadyReceived": "이미 입고됨",
+      "fixedInventory": "재고 입고 대상: {{name}}",
+      "mappingRequired": "이 레거시 항목은 입고 전에 관리자가 재고에 매핑해야 합니다.",
+      "selectInventory": "재고 품목 선택",
+      "mapInventory": "재고 매핑",
+      "nonStock": "비재고 품목",
+      "mappingLabel": "{{description}} 재고 매핑",
+      "mappingChanged": "이 재고 매핑이 변경되었습니다. 구매 주문을 새로고침했습니다.",
       "description": "입고 수량 입력",
       "ordered": "주문됨"
     },

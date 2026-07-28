@@ -4,7 +4,7 @@ import { PurchaseOrderStatus } from '@prisma/client';
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }));
 vi.mock('../config/logger', () => ({ default: logger }));
 
-import { purchaseOrderService } from './purchaseOrderService';
+import { buildNestedPurchaseOrderItems, purchaseOrderService } from './purchaseOrderService';
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const FACILITY_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -39,6 +39,22 @@ function tenantClient(tx: any) {
 }
 
 describe('purchaseOrderService.update hardening', () => {
+  it('uses checked tenant relation connects for a source inventory mapping', () => {
+    const [line] = buildNestedPurchaseOrderItems([{
+      description: 'Mapped filter',
+      inventoryItemId: 'inventory-1',
+      inventoryDisposition: 'STOCK',
+    }], COMPANY_ID, FACILITY_ID);
+
+    expect(line).not.toHaveProperty('inventoryItemId');
+    expect(line).toMatchObject({
+      inventoryDisposition: 'STOCK',
+      inventoryItem: { connect: { id_companyId: { id: 'inventory-1', companyId: COMPANY_ID } } },
+      company: { connect: { id: COMPANY_ID } },
+      facility: { connect: { id_companyId: { id: FACILITY_ID, companyId: COMPANY_ID } } },
+    });
+  });
+
   it('rejects replacement parts from another facility before deleting existing items', async () => {
     const tx = transactionClient();
     tx.part.findMany.mockResolvedValue([{

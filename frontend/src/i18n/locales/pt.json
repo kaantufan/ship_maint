@@ -1454,6 +1454,13 @@
       "confirm": "Confirmar recebimento",
       "title": "Receber itens",
       "alreadyReceived": "Já recebido",
+      "fixedInventory": "Destino de estoque: {{name}}",
+      "mappingRequired": "Um gestor deve mapear esta linha legada antes do recebimento.",
+      "selectInventory": "Selecionar item de inventário",
+      "mapInventory": "Mapear inventário",
+      "nonStock": "Item sem estoque",
+      "mappingLabel": "Mapeamento de inventário de {{description}}",
+      "mappingChanged": "Este mapeamento de inventário foi alterado. O pedido de compra foi atualizado.",
       "description": "Insira as quantidades recebidas",
       "ordered": "Pedido"
     },

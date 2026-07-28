@@ -17,6 +17,7 @@ import {
   sendPurchaseOrderDurable,
   submitPurchaseOrderDurable,
   updatePurchaseOrderDraftDurable,
+  mapPurchaseOrderItemInventoryDurable,
 } from '../services/procurementWorkflowService';
 import { resolvePurchaseOrderAllowedActions } from '../services/procurementAuthorizationService';
 import {
@@ -93,8 +94,9 @@ const resolveFacilityScope = async (req: Request, res: Response) => {
 const requirePurchaseOrderAccess = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const db = getTenantPrisma(req.user!.companyId);
+    const purchaseOrderId = req.params.id ?? req.params.purchaseOrderId;
     const po = await db.purchaseOrder.findFirst({
-      where: { id: req.params.id },
+      where: { id: purchaseOrderId, companyId: req.user!.companyId },
       select: { facilityId: true },
     });
     if (!po) {
@@ -497,6 +499,40 @@ router.post(
       next(error);
     }
   }
+);
+
+// POST /api/purchase-orders/:purchaseOrderId/items/:itemId/inventory-mapping
+// Legacy converted requests have no audited receipt destination. A manager
+// resolves that historical ambiguity once; the service owns the CAS + audit.
+router.post(
+  '/:purchaseOrderId/items/:itemId/inventory-mapping',
+  authenticate,
+  requireRole(UserRole.MANAGER),
+  [
+    param('purchaseOrderId').isUUID(),
+    param('itemId').isUUID(),
+    body('inventoryItemId').isUUID(),
+    body('expectedItemVersion').isInt({ min: 1 }).toInt(),
+    body('idempotencyKey').isString().trim().isLength({ min: 1, max: 200 }).matches(/^[\x21-\x7E]+$/),
+  ],
+  checkValidation,
+  requirePurchaseOrderAccess,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const command = await mapPurchaseOrderItemInventoryDurable(
+        getTenantPrisma(req.user!.companyId),
+        procurementActor(req),
+        req.params.purchaseOrderId,
+        req.params.itemId,
+        req.body,
+      );
+      // This result deliberately contains only the audited mapping fields;
+      // commercial data remains behind the existing role-shaped PO serializer.
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+    } catch (error) {
+      next(error);
+    }
+  },
 );
 
 // POST /api/purchase-orders/:id/receive - Receive items

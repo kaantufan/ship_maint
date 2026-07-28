@@ -1407,6 +1407,13 @@
       "confirm": "受領を確認",
       "title": "品目を受領",
       "alreadyReceived": "受領済み",
+      "fixedInventory": "在庫受入先: {{name}}",
+      "mappingRequired": "この旧明細は受領前にマネージャーが在庫へ紐付ける必要があります。",
+      "selectInventory": "在庫品目を選択",
+      "mapInventory": "在庫を紐付け",
+      "nonStock": "在庫対象外品目",
+      "mappingLabel": "{{description}} の在庫紐付け",
+      "mappingChanged": "この在庫紐付けは変更されました。発注書を更新しました。",
       "description": "受領数量を入力してください",
       "ordered": "発注数量"
     },

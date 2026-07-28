@@ -134,12 +134,15 @@ export function buildNestedPurchaseOrderItems(
   return items.map((item) => {
     const commercialFields = { ...item };
     const partId = commercialFields.partId;
+    const inventoryItemId = commercialFields.inventoryItemId;
     delete commercialFields.partId;
+    delete commercialFields.inventoryItemId;
     delete commercialFields.companyId;
     delete commercialFields.facilityId;
     return {
       ...commercialFields,
       ...(partId ? { part: { connect: { id_companyId: { id: partId, companyId } } } } : {}),
+      ...(inventoryItemId ? { inventoryItem: { connect: { id_companyId: { id: inventoryItemId, companyId } } } } : {}),
       company: { connect: { id: companyId } },
       facility: { connect: { id_companyId: { id: facilityId, companyId } } },
     };
@@ -237,7 +240,12 @@ export const purchaseOrderService = {
     const po = await prisma.purchaseOrder.findFirst({
       where: { id, companyId },
       include: {
-        items: { include: { part: true } },
+        items: {
+          include: {
+            part: true,
+            inventoryItem: { select: { id: true, name: true, unit: true, version: true } },
+          },
+        },
         approvedByUser: { select: { id: true, name: true } },
         materialRequest: { select: { id: true, requestedById: true } },
       }

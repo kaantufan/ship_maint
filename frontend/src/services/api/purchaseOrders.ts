@@ -13,6 +13,12 @@ export interface PurchaseOrderMutationOptions {
   idempotencyKey?: string;
 }
 
+export interface PurchaseOrderInventoryMappingInput {
+  inventoryItemId: string;
+  expectedItemVersion: number;
+  idempotencyKey: string;
+}
+
 export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'ORDER' | 'RECEIVE' | 'CANCEL';
 
 export interface PurchaseOrder {
@@ -146,6 +152,11 @@ export const purchaseOrdersAPI = {
     const { data } = await api.post(`/purchase-orders/${id}/order`, {
       expectedVersion: options.expectedVersion,
     }, mutationConfig('purchase-order-send', options));
+    return data;
+  },
+
+  mapInventoryItem: async (purchaseOrderId: string, itemId: string, input: PurchaseOrderInventoryMappingInput) => {
+    const { data } = await api.post(`/purchase-orders/${purchaseOrderId}/items/${itemId}/inventory-mapping`, input);
     return data;
   },
 

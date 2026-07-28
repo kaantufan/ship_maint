@@ -1992,7 +1992,14 @@
       "description": "Teslim alınan miktarları girin",
       "confirm": "Teslim Almayı Onayla",
       "ordered": "Sipariş Edilen",
-      "alreadyReceived": "Zaten Alındı"
+      "alreadyReceived": "Zaten Alındı",
+      "fixedInventory": "Stok hedefi: {{name}}",
+      "mappingRequired": "Bu eski satır teslim alınmadan önce bir yönetici tarafından envanterle eşleştirilmelidir.",
+      "selectInventory": "Envanter öğesi seçin",
+      "mapInventory": "Envanterle eşleştir",
+      "nonStock": "Stok dışı kalem",
+      "mappingLabel": "{{description}} envanter eşlemesi",
+      "mappingChanged": "Bu envanter eşlemesi değişti. Satınalma emri yenilendi."
     },
     "notFound": "Satınalma emri yüklenemedi"
   },

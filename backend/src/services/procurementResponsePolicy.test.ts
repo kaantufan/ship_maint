@@ -33,6 +33,7 @@ const purchaseOrder = {
     totalPriceDecimal: { toString: () => '1234.5600' },
     inventoryDisposition: 'STOCK',
     inventoryItemId: 'inventory-1',
+    inventoryItem: { id: 'inventory-1', name: 'Mapped filter', unit: 'piece', version: 3, supplierNameSnapshot: 'must-not-leak' },
   }],
 };
 
@@ -54,6 +55,7 @@ describe('procurement response policy', () => {
       part: { id: 'part-1', name: 'Hydraulic assembly', partNumber: 'HYD-01' },
       quantityDecimal: '2.500',
       receivedQuantityDecimal: '0',
+      inventoryItem: { id: 'inventory-1', name: 'Mapped filter', unit: 'piece', version: 3 },
     });
     expect(response).toMatchObject({
       _count: { items: 1 },
@@ -61,6 +63,7 @@ describe('procurement response policy', () => {
     });
     expect(response._count).not.toHaveProperty('procurementCommands');
     expect(response.approvedBy).not.toHaveProperty('email');
+    expect(response.items[0].inventoryItem).not.toHaveProperty('supplierNameSnapshot');
     expect(purchaseOrder.vendorName).toBe('Secret Vendor');
     expect(purchaseOrder.items[0].unitPriceDecimal.toString()).toBe('493.8240');
   });

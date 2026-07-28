@@ -45,6 +45,18 @@ function safePart(part: unknown): { id?: string; name?: string; partNumber?: str
   };
 }
 
+function safeInventoryItem(item: unknown): { id?: string; name?: string; unit?: string; version?: number } | null | undefined {
+  if (item === null || item === undefined) return item;
+  if (typeof item !== 'object' || Array.isArray(item)) return undefined;
+  const value = item as Record<string, unknown>;
+  return {
+    ...(typeof value.id === 'string' ? { id: value.id } : {}),
+    ...(typeof value.name === 'string' ? { name: value.name } : {}),
+    ...(typeof value.unit === 'string' ? { unit: value.unit } : {}),
+    ...(typeof value.version === 'number' ? { version: value.version } : {}),
+  };
+}
+
 function safeUser(user: unknown): { id?: string; name?: string } | null | undefined {
   if (user === null || user === undefined) return user;
   if (typeof user !== 'object' || Array.isArray(user)) return undefined;
@@ -73,6 +85,7 @@ export function serializePurchaseOrderForActor(actor: ProcurementResponseActor, 
   const items = Array.isArray(purchaseOrder?.items) ? purchaseOrder.items.map((item: PurchaseOrderRecord) => ({
     ...allow(item, ['id', 'partId', 'description', 'quantity', 'receivedQty', 'inventoryDisposition', 'inventoryItemId', 'version', 'createdAt', 'updatedAt']),
     ...(item.part !== undefined ? { part: safePart(item.part) } : {}),
+    ...(item.inventoryItem !== undefined ? { inventoryItem: safeInventoryItem(item.inventoryItem) } : {}),
     ...(item.quantityDecimal !== undefined ? { quantityDecimal: decimalString(item.quantityDecimal) } : {}),
     ...(item.receivedQuantityDecimal !== undefined ? { receivedQuantityDecimal: decimalString(item.receivedQuantityDecimal) } : {}),
     ...(commercial ? {
