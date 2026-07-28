@@ -248,6 +248,26 @@ function getHandler(method: string, path: string): (...args: unknown[]) => unkno
     return handlers[handlers.length - 1];
 }
 
+async function runRouteStack(method: string, path: string, req: any, res: any): Promise<void> {
+    const layer = (router as any).stack.find((candidate: any) =>
+        candidate.route?.path === path && candidate.route?.methods[method]
+    );
+    if (!layer) {
+        throw new Error(`No route found for ${method.toUpperCase()} ${path}`);
+    }
+
+    const handlers = layer.route.stack.map((entry: any) => entry.handle);
+    for (const middleware of handlers.slice(0, -1)) {
+        await new Promise<void>((resolve, reject) => {
+            Promise.resolve(middleware(req, res, (error?: unknown) => {
+                if (error) reject(error);
+                else resolve();
+            })).catch(reject);
+        });
+    }
+    await handlers[handlers.length - 1](req, res);
+}
+
 // ============================================
 // Helper: build a mock Response with cookie/clearCookie support
 // ============================================
@@ -2304,6 +2324,26 @@ describe('Auth Routes', () => {
     describe('POST /reset-password', () => {
         const handler = getHandler('post', '/reset-password');
 
+        it('returns the canonical validation error when route validators reject the payload', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: {
+                    token: 'short',
+                    newPassword: 123,
+                },
+            });
+            const res = buildRes();
+
+            await runRouteStack('post', '/reset-password', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'VALIDATION_ERROR',
+                message: 'Invalid input',
+            });
+            expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        });
+
         it('returns INVALID_PASSWORD_POLICY without consuming the reset token', async () => {
             const req = createMockReq({
                 method: 'POST',
@@ -2339,6 +2379,47 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(400);
             expect(res.body.error.code).toBe('RESET_TOKEN_INVALID_OR_EXPIRED');
+        });
+
+        it('rejects a reset token consumed after lookup without changing credentials', async () => {
+            const expiresAt = new Date(Date.now() + 3600000);
+            const userWithResetToken = {
+                id: 'user-1',
+                companyId: 'company-1',
+                email: 'test@example.com',
+                name: 'Test User',
+                isActive: true,
+                deletedAt: null,
+                passwordResetToken: 'reset-token-consumed-during-request',
+                passwordResetExpires: expiresAt,
+            };
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(userWithResetToken)
+                .mockResolvedValueOnce({
+                    ...userWithResetToken,
+                    passwordResetToken: null,
+                    passwordResetExpires: null,
+                });
+
+            const req = createMockReq({
+                method: 'POST',
+                body: {
+                    token: 'reset-token-consumed-during-request',
+                    newPassword: 'NewPassword123',
+                },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'RESET_TOKEN_INVALID_OR_EXPIRED',
+                message: 'This password reset link is invalid, expired, or has already been used',
+            });
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+            expect(mockInvalidateUserCache).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
         });
 
         it('should return 400 for invalid reset token (not found in database)', async () => {
