@@ -137,8 +137,46 @@ export async function executeMaterialRequestPoReconciliation(
       continue;
     }
     const outcome = await db.$transaction(async (tx: any) => {
+      // Serialise against PO cancellation/receipt before trusting the outer
+      // candidate. Prisma's tenant extension cannot scope raw SQL, so the
+      // company predicate is explicit and bound in this static query.
+      await tx.$queryRaw(Prisma.sql`
+        SELECT "id"
+        FROM "purchase_orders"
+        WHERE "id" = ${line.purchaseOrderId}
+          AND "companyId" = ${options.companyId}
+        FOR UPDATE
+      `);
+      const currentOrder = await tx.purchaseOrder.findFirst({
+        where: { id: line.purchaseOrderId, companyId: options.companyId },
+        select: {
+          id: true,
+          facilityId: true,
+          status: true,
+          materialRequest: {
+            select: {
+              id: true,
+              facilityId: true,
+              items: { select: { inventoryItemId: true, itemNameSnapshot: true, partNumberSnapshot: true, quantity: true } },
+            },
+          },
+        },
+      });
+      const currentRequest = currentOrder?.materialRequest;
+      if (!currentOrder || !currentRequest || currentOrder.facilityId !== line.facilityId || currentRequest.facilityId !== currentOrder.facilityId) {
+        return 'SCOPE_MISMATCH' as const;
+      }
+      if (currentOrder.status === 'RECEIVED' || currentOrder.status === 'CANCELLED') {
+        return 'TERMINAL' as const;
+      }
+      const currentDecision = decideLegacyMapping(line, currentRequest.items);
+      if (currentDecision.kind === 'NO_MATCH') return 'NO_MATCH' as const;
+      if (currentDecision.kind === 'AMBIGUOUS') return 'AMBIGUOUS' as const;
+      // A changed source must be handled by an operator; never silently map
+      // a line to a different item between the outer read and APPLY.
+      if (currentDecision.inventoryItemId !== decision.inventoryItemId) return 'STALE' as const;
       const inventory = await tx.inventoryItem.findFirst({
-        where: { id: decision.inventoryItemId, companyId: options.companyId, facilityId: line.facilityId, deletedAt: null },
+        where: { id: currentDecision.inventoryItemId, companyId: options.companyId, facilityId: line.facilityId, deletedAt: null },
         select: { id: true },
       });
       if (!inventory) return 'UNAVAILABLE' as const;
@@ -152,7 +190,7 @@ export async function executeMaterialRequestPoReconciliation(
           receivedQuantityDecimal: new Prisma.Decimal(0),
           version: line.version,
         },
-        data: { inventoryDisposition: 'STOCK', inventoryItemId: decision.inventoryItemId, version: { increment: 1 } },
+        data: { inventoryDisposition: 'STOCK', inventoryItemId: currentDecision.inventoryItemId, version: { increment: 1 } },
       });
       if (updated.count !== 1) return 'STALE' as const;
       await tx.procurementAudit.create({
@@ -163,7 +201,7 @@ export async function executeMaterialRequestPoReconciliation(
           action: 'MAP_INVENTORY',
           fromState: 'UNRESOLVED',
           toState: 'STOCK',
-          metadata: { purchaseOrderItemId: line.id, inventoryItemId: decision.inventoryItemId, source: 'MATERIAL_REQUEST_PO_RECONCILIATION' },
+          metadata: { purchaseOrderItemId: line.id, inventoryItemId: currentDecision.inventoryItemId, source: 'MATERIAL_REQUEST_PO_RECONCILIATION' },
           actorId: null,
           actorNameSnapshot: 'material-request-po-reconciliation',
           actorRoleSnapshot: UserRole.SUPER_ADMIN,
@@ -174,6 +212,10 @@ export async function executeMaterialRequestPoReconciliation(
     if (outcome === 'APPLIED') counts.applied += 1;
     if (outcome === 'UNAVAILABLE') counts.unavailable += 1;
     if (outcome === 'STALE') counts.stale += 1;
+    if (outcome === 'SCOPE_MISMATCH') counts.scopeMismatch += 1;
+    if (outcome === 'TERMINAL') counts.terminal += 1;
+    if (outcome === 'NO_MATCH') counts.noMatch += 1;
+    if (outcome === 'AMBIGUOUS') counts.ambiguous += 1;
     decisions.push({ ...opaque, outcome, ...(outcome === 'APPLIED' ? { inventoryItemId: decision.inventoryItemId } : {}) });
   }
   // IDs are opaque UUIDs. Deliberately omit vendors, users, e-mails and all prices.

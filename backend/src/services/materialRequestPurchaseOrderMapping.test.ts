@@ -171,8 +171,10 @@ describe('material request purchase-order inventory mappings', () => {
       purchaseOrder: { id: 'po', facilityId: 'facility', status: 'SENT', materialRequest: { id: 'request', facilityId: 'facility', items: [{ inventoryItemId: 'inventory', itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', quantity: '1' }] } },
       ...overrides,
     });
-    const makeDb = (lines: any[], updateCount = 1, inventory: any = { id: 'inventory' }) => {
+    const makeDb = (lines: any[], updateCount = 1, inventory: any = { id: 'inventory' }, currentOrder?: any) => {
       const tx = {
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        purchaseOrder: { findFirst: vi.fn().mockResolvedValue(currentOrder ?? lines[0]?.purchaseOrder ?? null) },
         inventoryItem: { findFirst: vi.fn().mockResolvedValue(inventory) },
         purchaseOrderItem: { updateMany: vi.fn().mockResolvedValue({ count: updateCount }) },
         procurementAudit: { create: vi.fn().mockResolvedValue({}) },
@@ -217,5 +219,71 @@ describe('material request purchase-order inventory mappings', () => {
       where: expect.objectContaining({ inventoryDisposition: 'UNRESOLVED', version: 1, receivedQuantityDecimal: expect.anything() }),
     }));
     expect(apply.tx.procurementAudit.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'MAP_INVENTORY', metadata: expect.objectContaining({ purchaseOrderItemId: 'line', inventoryItemId: 'inventory' }) }) }));
+  });
+
+  it('re-reads the locked parent during APPLY and fails closed on terminal, source drift, or unavailable targets', async () => {
+    const { executeMaterialRequestPoReconciliation } = require(`${process.cwd()}/scripts/reconcile-material-request-po-mappings.ts`);
+    const candidate = (overrides: Record<string, unknown> = {}) => ({
+      id: 'line', purchaseOrderId: 'po', companyId: 'company', facilityId: 'facility', description: 'Filter (F-1)', quantityDecimal: '1', version: 1,
+      purchaseOrder: { id: 'po', facilityId: 'facility', status: 'SENT', materialRequest: { id: 'request', facilityId: 'facility', items: [{ inventoryItemId: 'inventory', itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', quantity: '1' }] } },
+      ...overrides,
+    });
+    const makeDb = (outerLine: any, currentOrder: any) => {
+      const tx = {
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        purchaseOrder: { findFirst: vi.fn().mockResolvedValue(currentOrder) },
+        inventoryItem: { findFirst: vi.fn().mockResolvedValue({ id: 'inventory' }) },
+        purchaseOrderItem: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        procurementAudit: { create: vi.fn().mockResolvedValue({}) },
+      };
+      return {
+        purchaseOrderItem: { findMany: vi.fn().mockResolvedValue([outerLine]) },
+        inventoryItem: { findFirst: vi.fn().mockResolvedValue({ id: 'inventory' }) },
+        $transaction: vi.fn(async (callback: any) => callback(tx)),
+        tx,
+      };
+    };
+    const options = { companyId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', apply: true };
+    const outer = candidate();
+    const cancelled = makeDb(outer, { ...outer.purchaseOrder, status: 'CANCELLED' });
+    const cancelledOutput = vi.fn();
+    await expect(executeMaterialRequestPoReconciliation(options, cancelled, cancelledOutput)).resolves.toBe(2);
+    expect(cancelled.tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(cancelled.tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
+    expect(cancelled.tx.procurementAudit.create).not.toHaveBeenCalled();
+    expect(JSON.parse(cancelledOutput.mock.calls[0][0])).toMatchObject({ counts: { terminal: 1 }, decisions: [expect.objectContaining({ outcome: 'TERMINAL' })] });
+
+    const ambiguous = makeDb(outer, {
+      ...outer.purchaseOrder,
+      materialRequest: {
+        ...outer.purchaseOrder.materialRequest,
+        items: [
+          ...outer.purchaseOrder.materialRequest.items,
+          { inventoryItemId: 'other-inventory', itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', quantity: '1' },
+        ],
+      },
+    });
+    await expect(executeMaterialRequestPoReconciliation(options, ambiguous, vi.fn())).resolves.toBe(2);
+    expect(ambiguous.tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
+    expect(ambiguous.tx.procurementAudit.create).not.toHaveBeenCalled();
+
+    const changedSource = makeDb(outer, {
+      ...outer.purchaseOrder,
+      materialRequest: {
+        ...outer.purchaseOrder.materialRequest,
+        items: [{ inventoryItemId: 'different-inventory', itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', quantity: '1' }],
+      },
+    });
+    await expect(executeMaterialRequestPoReconciliation(options, changedSource, vi.fn())).resolves.toBe(2);
+    expect(changedSource.tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
+    expect(changedSource.tx.procurementAudit.create).not.toHaveBeenCalled();
+
+    const unavailable = makeDb(outer, outer.purchaseOrder);
+    unavailable.tx.inventoryItem.findFirst.mockResolvedValue(null);
+    const unavailableOutput = vi.fn();
+    await expect(executeMaterialRequestPoReconciliation(options, unavailable, unavailableOutput)).resolves.toBe(2);
+    expect(unavailable.tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
+    expect(unavailable.tx.procurementAudit.create).not.toHaveBeenCalled();
+    expect(JSON.parse(unavailableOutput.mock.calls[0][0])).toMatchObject({ counts: { unavailable: 1 }, decisions: [expect.objectContaining({ outcome: 'UNAVAILABLE' })] });
   });
 });
