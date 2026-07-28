@@ -67,7 +67,7 @@ export default function ResetPassword() {
         }
     };
 
-    if (!token || terminalError) {
+    if (terminalError || (!token && !done)) {
         return (
             <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
                 <div className="text-center">

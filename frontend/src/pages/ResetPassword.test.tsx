@@ -89,7 +89,9 @@ describe('ResetPassword', () => {
 
     it('submits a valid password with the captured reset token after URL cleanup', async () => {
         renderPage();
-        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/reset-password'));
+        await waitFor(() => {
+            expect(screen.getByTestId('location')).toHaveTextContent(/^\/reset-password$/);
+        });
         expect(screen.getByLabelText('New password')).toBeInTheDocument();
 
         fillPasswords('ValidPass1');
@@ -101,6 +103,8 @@ describe('ResetPassword', () => {
                 'ValidPass1',
             );
         });
+        expect(await screen.findByRole('heading', { name: 'Password reset complete' })).toBeInTheDocument();
+        expect(screen.queryByText('This password reset link is invalid.')).not.toBeInTheDocument();
     });
 
     it('renders a terminal error for an invalid or expired reset token', async () => {
