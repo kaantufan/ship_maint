@@ -703,6 +703,23 @@ test('CP4 requester approval denial targets the fixture heading unambiguously', 
   assert.doesNotMatch(flow, /getByRole\('heading'\)\)/);
 });
 
+test('CP4 fixed-stock receipt proves the authoritative destination and durable partial quantity', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('manager records"),
+    source.indexOf("test('capability direct"),
+  );
+  assert.match(flow, /detailResponse\.json\(\)/);
+  assert.match(flow, /inventoryDisposition === 'STOCK'/);
+  assert.match(flow, /inventoryItem\.id\)\.toBe\(stockLine\.inventoryItemId\)/);
+  assert.match(flow, /fixedDestination[\s\S]*toContainText\(stockLine\.inventoryItem\.name\)/);
+  assert.match(flow, /getByRole\('combobox'\)[\s\S]*toHaveCount\(0\)/);
+  assert.match(flow, /receiptRequest\.postDataJSON\(\)/);
+  assert.match(flow, /inventoryItemId: stockLine\.inventoryItemId/);
+  assert.match(flow, /durableDetailResponse\.json\(\)/);
+  assert.match(flow, /receivedQuantityDecimal\)\.toBe\(receiptQuantity\)/);
+});
+
 test('CP4 offline mutation captures a redacted native-event diagnostic without weakening assertions', async () => {
   const source = await readFile(cp4HostileBrowser, 'utf8');
   const flow = source.slice(

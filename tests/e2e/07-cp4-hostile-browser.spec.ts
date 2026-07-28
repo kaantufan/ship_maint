@@ -243,28 +243,117 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
 
     test('manager records a durable partial receipt with explicit stock mapping', async ({ page }, testInfo) => {
         requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_PURCHASE_ORDER_ID), 'Requires manager credentials and a disposable SENT purchase order id.');
+        const purchaseOrderId = process.env.E2E_CP4_PURCHASE_ORDER_ID!;
+        const receiptQuantity = process.env.E2E_CP4_PARTIAL_RECEIPT_QUANTITY ?? '0.5';
+        const isPurchaseOrderDetailResponse = (response: import('@playwright/test').Response) => (
+            new URL(response.url()).pathname === `/api/purchase-orders/${purchaseOrderId}`
+            && response.request().method() === 'GET'
+        );
         await login(page, managerUser!);
-        await page.goto(`/purchase-orders/${process.env.E2E_CP4_PURCHASE_ORDER_ID}`);
+        const detailResponsePromise = page.waitForResponse(isPurchaseOrderDetailResponse);
+        await page.goto(`/purchase-orders/${purchaseOrderId}`);
+        const detailResponse = await detailResponsePromise;
+        expect(detailResponse.ok(), `Purchase-order detail returned HTTP ${detailResponse.status()}`).toBe(true);
+        const detailPayload = await detailResponse.json() as {
+            data?: {
+                status?: string;
+                items?: Array<{
+                    id: string;
+                    description?: string;
+                    inventoryDisposition?: string;
+                    inventoryItemId?: string | null;
+                    inventoryItem?: { id?: string; name?: string } | null;
+                    receivedQuantityDecimal?: string;
+                }>;
+            };
+        };
+        expect(detailPayload.data?.status).toBe('SENT');
+        const stockLines = detailPayload.data?.items?.filter((item) => item.inventoryDisposition === 'STOCK') ?? [];
+        expect(stockLines).toHaveLength(1);
+        const stockLine = stockLines[0];
+        if (!stockLine?.inventoryItemId || !stockLine.inventoryItem?.id || !stockLine.inventoryItem.name) {
+            throw new Error('The disposable SENT purchase-order line has no authoritative stock destination.');
+        }
+        expect(stockLine.inventoryItem.id).toBe(stockLine.inventoryItemId);
+
         const receive = page.getByRole('button', { name: /receive|teslim al/i });
         await expect(receive).toBeVisible();
         await receive.click();
         const dialog = page.getByRole('dialog');
         await expect(dialog).toBeVisible();
-        const destination = dialog.getByRole('combobox').first();
-        await expect.poll(async () => destination.locator('option').count()).toBeGreaterThan(1);
-        await destination.selectOption({ index: 1 });
+        const fixedDestination = dialog.getByLabel(/inventory mapping|envanter eşlemesi/i);
+        await expect(fixedDestination).toBeVisible();
+        await expect(fixedDestination).toContainText(stockLine.inventoryItem.name);
+        await expect(dialog.getByRole('combobox')).toHaveCount(0);
+
         const quantity = dialog.locator('input[inputmode="decimal"]').first();
-        await quantity.fill(process.env.E2E_CP4_PARTIAL_RECEIPT_QUANTITY ?? '0.5');
+        await quantity.fill(receiptQuantity);
         const responsePromise = page.waitForResponse((response) => (
             response.url().includes('/receive')
             && response.request().method() === 'POST'
         ));
         await dialog.getByRole('button', { name: /confirm|onayla/i }).click();
         const response = await responsePromise;
-        expect(response.ok(), await response.text()).toBe(true);
-        const idempotencyKey = response.request().headers()['idempotency-key'];
+        expect(response.ok(), `Purchase-order receipt returned HTTP ${response.status()}`).toBe(true);
+        const receiptRequest = response.request();
+        const receiptBody = receiptRequest.postDataJSON() as {
+            items?: Array<{
+                purchaseOrderItemId?: string;
+                quantity?: string;
+                inventoryItemId?: string;
+            }>;
+        };
+        expect(receiptBody).toEqual({
+            items: [{
+                purchaseOrderItemId: stockLine.id,
+                quantity: receiptQuantity,
+                inventoryItemId: stockLine.inventoryItemId,
+            }],
+        });
+        const idempotencyKey = receiptRequest.headers()['idempotency-key'];
         expect(idempotencyKey).toBeTruthy();
+
+        const receiptPayload = await response.json() as {
+            success?: boolean;
+            replayed?: boolean;
+            commandId?: string;
+            data?: {
+                receiptId?: string;
+                purchaseOrderId?: string;
+                status?: string;
+                lines?: Array<{
+                    purchaseOrderItemId?: string;
+                    inventoryItemId?: string;
+                    quantity?: string;
+                }>;
+            };
+        };
+        expect(receiptPayload).toEqual(expect.objectContaining({
+            success: true,
+            replayed: false,
+            commandId: expect.any(String),
+            data: expect.objectContaining({
+                receiptId: expect.any(String),
+                purchaseOrderId,
+                status: 'PARTIALLY_RECEIVED',
+                lines: [expect.objectContaining({
+                    purchaseOrderItemId: stockLine.id,
+                    inventoryItemId: stockLine.inventoryItemId,
+                    quantity: receiptQuantity,
+                })],
+            }),
+        }));
+
+        const durableDetailPromise = page.waitForResponse(isPurchaseOrderDetailResponse);
         await page.reload();
+        const durableDetailResponse = await durableDetailPromise;
+        expect(durableDetailResponse.ok(), `Reloaded purchase-order detail returned HTTP ${durableDetailResponse.status()}`).toBe(true);
+        const durableDetailPayload = await durableDetailResponse.json() as typeof detailPayload;
+        expect(durableDetailPayload.data?.status).toBe('PARTIALLY_RECEIVED');
+        const durableStockLine = durableDetailPayload.data?.items?.find((item) => item.id === stockLine.id);
+        expect(durableStockLine?.inventoryDisposition).toBe('STOCK');
+        expect(durableStockLine?.inventoryItemId).toBe(stockLine.inventoryItemId);
+        expect(durableStockLine?.receivedQuantityDecimal).toBe(receiptQuantity);
         await expect(page.getByText(/partially received|kısmi teslim/i)).toBeVisible();
     });
 
