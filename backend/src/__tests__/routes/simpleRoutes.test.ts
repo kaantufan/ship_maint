@@ -514,15 +514,17 @@ describe('Parts Routes', () => {
         const handler = getRouteHandler(partsRouter, 'put', '/:id');
 
         it('updates a part successfully', async () => {
-            const existing = buildPart({ id: 'part-1' });
-            mockPrisma.part.findFirst.mockResolvedValue(existing);
-            const updated = { ...existing, name: 'Updated Filter' };
-            mockPrisma.part.update.mockResolvedValue(updated);
+            const existing = buildPart({ id: 'part-1', version: 3 });
+            const updated = { ...existing, name: 'Updated Filter', version: 4 };
+            mockPrisma.part.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce(updated);
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'part-1' },
-                body: { name: 'Updated Filter' },
+                body: { name: 'Updated Filter', expectedVersion: 3 },
                 query: {}});
             const res = createMockRes();
 
@@ -530,10 +532,20 @@ describe('Parts Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.name).toBe('Updated Filter');
-            expect(mockPrisma.part.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'part-1' }})
-            );
+            expect(res.body.data.version).toBe(4);
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.part.updateMany).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    id: 'part-1',
+                    companyId: 'company-1',
+                    version: 3,
+                }),
+                data: expect.objectContaining({
+                    name: 'Updated Filter',
+                    version: { increment: 1 },
+                }),
+            });
+            expect(mockPrisma.part.update).not.toHaveBeenCalled();
         });
 
         it('returns 404 when part to update is not found', async () => {
@@ -542,14 +554,21 @@ describe('Parts Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                body: { name: 'X' },
+                body: { name: 'X', expectedVersion: 1 },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'PART_NOT_FOUND',
+                    message: 'Part not found',
+                },
+            });
+            expect(mockPrisma.part.updateMany).not.toHaveBeenCalled();
         });
 
         it('returns 400 when validation fails on update', async () => {
@@ -560,31 +579,66 @@ describe('Parts Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'part-1' },
-                body: { name: 'x'.repeat(300) },
+                body: { name: 'x'.repeat(300), expectedVersion: 1 },
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Validation failed');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'VALIDATION_ERROR',
+                    message: 'Validation failed',
+                },
+                details: [{ msg: 'name too long' }],
+            });
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
         });
 
-        it('returns 500 on update error', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
-            mockPrisma.part.update.mockRejectedValue(new Error('DB error'));
+        it('distinguishes optimistic conflicts from internal update errors', async () => {
+            const existing = buildPart({ id: 'part-1', version: 2 });
+            mockPrisma.part.findFirst.mockResolvedValue(existing);
+            mockPrisma.part.updateMany
+                .mockResolvedValueOnce({ count: 0 })
+                .mockRejectedValueOnce(new Error('DB error'));
 
-            const req = createMockReq({
+            const conflictReq = createMockReq({
                 user: createMockUser(),
                 params: { id: 'part-1' },
-                body: { name: 'Y' },
+                body: { name: 'Y', expectedVersion: 2 },
                 query: {}});
-            const res = createMockRes();
+            const conflictRes = createMockRes();
 
-            await handler(req, res);
+            await handler(conflictReq, conflictRes);
 
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update part');
+            expect(conflictRes.statusCode).toBe(409);
+            expect(conflictRes.body).toEqual({
+                success: false,
+                error: {
+                    code: 'OPTIMISTIC_LOCK',
+                    message: 'Part changed; refresh and retry',
+                },
+            });
+
+            const failureReq = createMockReq({
+                user: createMockUser(),
+                params: { id: 'part-1' },
+                body: { name: 'Z', expectedVersion: 2 },
+                query: {}});
+            const failureRes = createMockRes();
+
+            await handler(failureReq, failureRes);
+
+            expect(failureRes.statusCode).toBe(500);
+            expect(failureRes.body).toEqual({
+                success: false,
+                error: {
+                    code: 'PART_UPDATE_FAILED',
+                    message: 'Failed to update part',
+                },
+            });
         });
     });
 
@@ -810,8 +864,10 @@ describe('Systems Routes', () => {
         const handler = getRouteHandler(systemsRouter, 'post', '/');
 
         it('creates a system successfully when facility exists', async () => {
-            const facility = buildFacility({ id: 'fac-1' });
-            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+            mockPrisma.$queryRaw.mockResolvedValue([{
+                id: 'fac-1',
+                isActive: true,
+            }]);
 
             const newSystem = buildSystem({ name: 'Propulsion', facilityId: 'fac-1' });
             mockPrisma.system.create.mockResolvedValue(newSystem);
@@ -830,6 +886,12 @@ describe('Systems Routes', () => {
 
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            const lockQuery = mockPrisma.$queryRaw.mock.calls[0][0];
+            expect(lockQuery.strings.join('?')).toContain('FROM "facilities"');
+            expect(lockQuery.strings.join('?')).toContain('"deletedAt" IS NULL');
+            expect(lockQuery.strings.join('?')).toContain('FOR UPDATE');
+            expect(lockQuery.values).toEqual(['fac-1', 'company-1']);
             expect(mockPrisma.system.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -854,12 +916,19 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Validation failed');
-            expect(res.body.details).toBeDefined();
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'VALIDATION_ERROR',
+                    message: 'Validation failed',
+                },
+                details: [{ msg: 'name is required' }],
+            });
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
         });
 
         it('returns 404 when facility does not exist', async () => {
-            mockPrisma.facility.findFirst.mockResolvedValue(null);
+            mockPrisma.$queryRaw.mockResolvedValue([]);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -871,11 +940,22 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Facility not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'FACILITY_NOT_FOUND',
+                    message: 'Facility not found',
+                },
+            });
+            expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+            expect(mockPrisma.system.create).not.toHaveBeenCalled();
         });
 
         it('trims description whitespace and sets null for empty', async () => {
-            mockPrisma.facility.findFirst.mockResolvedValue(buildFacility({ id: 'fac-1' }));
+            mockPrisma.$queryRaw.mockResolvedValue([{
+                id: 'fac-1',
+                isActive: true,
+            }]);
             mockPrisma.system.create.mockResolvedValue(buildSystem());
 
             const req = createMockReq({
@@ -896,7 +976,10 @@ describe('Systems Routes', () => {
         });
 
         it('returns 500 on creation error', async () => {
-            mockPrisma.facility.findFirst.mockResolvedValue(buildFacility({ id: 'fac-1' }));
+            mockPrisma.$queryRaw.mockResolvedValue([{
+                id: 'fac-1',
+                isActive: true,
+            }]);
             mockPrisma.system.create.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
@@ -909,7 +992,13 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create system');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'SYSTEM_CREATE_FAILED',
+                    message: 'Failed to create system',
+                },
+            });
         });
     });
 
