@@ -31,6 +31,7 @@ function buildDb(options: {
     failStage?: 'command' | 'movement' | 'complete';
     facilityOverride?: Record<string, unknown>;
     actorOverride?: Record<string, unknown>;
+    supplierRows?: Array<{ id: string; name: string }>;
 } = {}) {
     const state: State = { items: [], commands: [], movements: [] };
     const db: any = {};
@@ -137,6 +138,10 @@ function buildDb(options: {
             return movement;
         }),
     };
+    db.$queryRaw = vi.fn(async () => options.supplierRows ?? [{
+        id: 'supplier-a',
+        name: 'Seed Supplier',
+    }]);
     db.$transaction = vi.fn(async (callback: any) => {
         const snapshot = structuredClone(state);
         try {
@@ -223,6 +228,38 @@ const itemEvidenceMutations: EvidenceMutation[] = [
 ];
 
 describe('seedInventoryItemWithOpeningBalance', () => {
+    it('takes a tenant-scoped key-share lock before creating a supplier-linked item', async () => {
+        const { db, state } = buildDb();
+
+        await seedInventoryItemWithOpeningBalance(db, {
+            ...baseInput,
+            supplierId: 'supplier-a',
+        });
+
+        const lockQuery = db.$queryRaw.mock.calls[0][0];
+        expect(lockQuery.strings.join('?')).toContain('FOR KEY SHARE');
+        expect(lockQuery.strings.join('?')).toContain('"companyId"');
+        expect(lockQuery.values).toEqual(['supplier-a', 'company-a']);
+        expect(db.$queryRaw.mock.invocationCallOrder[0])
+            .toBeLessThan(db.inventoryItem.create.mock.invocationCallOrder[0]);
+        expect(state.items[0]).toMatchObject({
+            supplierId: 'supplier-a',
+            supplierNameSnapshot: 'Seed Supplier',
+        });
+    });
+
+    it('fails closed before item creation when the scoped supplier lock finds no active row', async () => {
+        const { db, state } = buildDb({ supplierRows: [] });
+
+        await expect(seedInventoryItemWithOpeningBalance(db, {
+            ...baseInput,
+            supplierId: 'missing-or-deleted',
+        })).rejects.toThrow('Seed inventory supplier must be active in the same tenant');
+
+        expect(state).toEqual({ items: [], commands: [], movements: [] });
+        expect(db.inventoryItem.create).not.toHaveBeenCalled();
+    });
+
     it('persists an exact RESTOCK command lifecycle and one opening IN movement', async () => {
         const { db, state } = buildDb();
 

@@ -45,6 +45,23 @@ function validateInput(input: SeedInventoryItemInput): void {
 }
 
 const EVIDENCE_CONFLICT = 'Stored seed inventory evidence conflict';
+const SUPPLIER_UNAVAILABLE = 'Seed inventory supplier must be active in the same tenant';
+
+async function lockActiveSeedSupplier(
+    tx: any,
+    supplierId: string,
+    companyId: string,
+): Promise<{ id: string; name: string } | null> {
+    const rows = await tx.$queryRaw(Prisma.sql`
+        SELECT "id", "name"
+        FROM "suppliers"
+        WHERE "id" = ${supplierId}
+          AND "companyId" = ${companyId}
+          AND "deletedAt" IS NULL
+        FOR KEY SHARE
+    `) as Array<{ id: string; name: string }>;
+    return rows[0] ?? null;
+}
 
 function exactCompletedResult(
     command: any,
@@ -185,6 +202,14 @@ export async function seedInventoryItemWithOpeningBalance(
         }
 
         if (!item) {
+            const requestedSupplierId = input.supplierId;
+            const hasSupplier = requestedSupplierId !== undefined && requestedSupplierId !== null;
+            const supplier = hasSupplier
+                ? await lockActiveSeedSupplier(tx, requestedSupplierId, input.companyId)
+                : null;
+            if (hasSupplier && !supplier) {
+                throw new Error(SUPPLIER_UNAVAILABLE);
+            }
             item = await tx.inventoryItem.create({
                 data: {
                     name: input.name.trim(),
@@ -196,7 +221,8 @@ export async function seedInventoryItemWithOpeningBalance(
                     location: input.location ?? null,
                     facilityId: input.facilityId,
                     companyId: input.companyId,
-                    supplierId: input.supplierId ?? null,
+                    supplierId: supplier?.id ?? null,
+                    supplierNameSnapshot: supplier?.name ?? null,
                 },
             });
         }

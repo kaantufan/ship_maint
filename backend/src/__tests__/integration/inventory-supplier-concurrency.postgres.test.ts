@@ -6,6 +6,7 @@ import {
     InventoryServiceError,
     updateInventoryItem,
 } from '../../services/inventoryService';
+import { seedInventoryItemWithOpeningBalance } from '../../services/seedInventoryLedger';
 
 // Opt in only with a URL produced by an isolated disposable pgvector:pg16
 // container. This suite never falls back to DATABASE_URL.
@@ -49,6 +50,44 @@ function pauseAfterLock(db: PrismaClient, clause: 'FOR KEY SHARE' | 'FOR UPDATE'
                                     }
                                     return result;
                                 };
+                            }
+                            const value = Reflect.get(txTarget, txProperty);
+                            return typeof value === 'function' ? value.bind(txTarget) : value;
+                        },
+                    })), options);
+            }
+            const value = Reflect.get(target, property);
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+    return { client, observed: observed.promise, release: release.resolve };
+}
+
+function pauseBeforeInventoryCreate(db: PrismaClient) {
+    const observed = deferred();
+    const release = deferred();
+    let paused = false;
+    const client = new Proxy(db as any, {
+        get(target, property) {
+            if (property === '$transaction') {
+                return (callback: (tx: any) => unknown, options?: unknown) =>
+                    target.$transaction(async (tx: any) => callback(new Proxy(tx, {
+                        get(txTarget, txProperty) {
+                            if (txProperty === 'inventoryItem') {
+                                return new Proxy(txTarget.inventoryItem, {
+                                    get(delegate, operation) {
+                                        if (!paused && operation === 'create') {
+                                            return async (...args: unknown[]) => {
+                                                paused = true;
+                                                observed.resolve();
+                                                await release.promise;
+                                                return delegate.create(...args);
+                                            };
+                                        }
+                                        const value = Reflect.get(delegate, operation);
+                                        return typeof value === 'function' ? value.bind(delegate) : value;
+                                    },
+                                });
                             }
                             const value = Reflect.get(txTarget, txProperty);
                             return typeof value === 'function' ? value.bind(txTarget) : value;
@@ -122,13 +161,17 @@ integrationDescribe('inventory supplier locking against disposable PostgreSQL', 
                 passwordHash: 'not-used',
                 name: actor.name,
                 role: actor.role,
+                status: 'APPROVED',
             },
         });
     });
 
     afterAll(async () => {
-        await db?.company.delete({ where: { id: companyId } }).catch(() => undefined);
-        await db?.$disconnect();
+        try {
+            await db.company.delete({ where: { id: companyId } });
+        } finally {
+            await db.$disconnect();
+        }
     });
 
     async function createSupplier(name: string) {
@@ -148,6 +191,21 @@ integrationDescribe('inventory supplier locking against disposable PostgreSQL', 
                 minimumStock: 0,
             },
         });
+    }
+
+    function seedInput(partNumber: string, supplierId: string) {
+        return {
+            companyId,
+            facilityId,
+            actorId,
+            actorName: actor.name,
+            name: `Seed ${partNumber}`,
+            partNumber,
+            unit: 'piece',
+            openingStock: 0,
+            minimumStock: 0,
+            supplierId,
+        };
     }
 
     it('rolls inventory unlinking back when the later supplier update fails', async () => {
@@ -278,5 +336,69 @@ integrationDescribe('inventory supplier locking against disposable PostgreSQL', 
         expect((rejected as PromiseRejectedResult).reason).toBeInstanceOf(InventoryServiceError);
         expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } }))
             .toMatchObject({ supplierId: null, supplierNameSnapshot: supplier.name });
+    });
+
+    it('lets a locked demo seed finish, then deletes and cleans its supplier link', async () => {
+        const supplier = await createSupplier('Seed wins supplier');
+        const partNumber = `SEED-WINS-${crypto.randomUUID()}`;
+        const pausedSeed = pauseBeforeInventoryCreate(db);
+        const seedPromise = seedInventoryItemWithOpeningBalance(
+            pausedSeed.client,
+            seedInput(partNumber, supplier.id),
+        );
+        await pausedSeed.observed;
+
+        const deletePromise = deleteSupplierWithInventoryCleanup(db as any, supplier.id, actor);
+        try {
+            await expectStillPending(deletePromise);
+        } finally {
+            pausedSeed.release();
+        }
+
+        const [seeded] = await Promise.all([seedPromise, deletePromise]);
+        expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: seeded.id } }))
+            .toMatchObject({
+                supplierId: null,
+                supplierNameSnapshot: supplier.name,
+            });
+        expect(await db.inventoryItem.count({
+            where: { companyId, supplierId: supplier.id, deletedAt: null },
+        })).toBe(0);
+    });
+
+    it('rejects demo seed association after deletion wins the supplier lock', async () => {
+        const supplier = await createSupplier('Delete wins seed supplier');
+        const partNumber = `DELETE-WINS-${crypto.randomUUID()}`;
+        const pausedDelete = pauseAfterLock(db, 'FOR UPDATE');
+        const deletePromise = deleteSupplierWithInventoryCleanup(
+            pausedDelete.client,
+            supplier.id,
+            actor,
+        );
+        await pausedDelete.observed;
+
+        const seedPromise = seedInventoryItemWithOpeningBalance(
+            db,
+            seedInput(partNumber, supplier.id),
+        );
+        try {
+            await expectStillPending(seedPromise);
+        } finally {
+            pausedDelete.release();
+        }
+
+        await deletePromise;
+        await expect(seedPromise)
+            .rejects.toThrow('Seed inventory supplier must be active in the same tenant');
+        expect(await db.inventoryItem.count({
+            where: {
+                companyId,
+                partNumber,
+                deletedAt: null,
+            },
+        })).toBe(0);
+        expect(await db.inventoryItem.count({
+            where: { companyId, supplierId: supplier.id, deletedAt: null },
+        })).toBe(0);
     });
 });

@@ -218,6 +218,10 @@ describe('seedDemoData', () => {
             id: 'supplier-1',
             ...data,
         }));
+        mockPrisma.$queryRaw.mockResolvedValue([{
+            id: 'supplier-1',
+            name: 'Marine Spare Parts Inc.',
+        }]);
         mockPrisma.inventoryItem.create.mockImplementation(async ({ data }: any) => ({
             id: `inv-${Math.random().toString(36).substring(7)}`,
             version: 1,
@@ -475,6 +479,10 @@ describe('seedDemoData (MANUFACTURING sector)', () => {
             id: 'supplier-1',
             ...data,
         }));
+        mockPrisma.$queryRaw.mockResolvedValue([{
+            id: 'supplier-1',
+            name: 'Industrial Components Co.',
+        }]);
         mockPrisma.inventoryItem.create.mockImplementation(async ({ data }: any) => ({
             id: `inv-${Math.random().toString(36).substring(7)}`,
             version: 1,
