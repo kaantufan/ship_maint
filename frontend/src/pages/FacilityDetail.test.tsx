@@ -291,6 +291,53 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         await waitFor(() => expect(submit).not.toBeInTheDocument());
     });
 
+    it('extracts a safe string from the canonical system-create error envelope', async () => {
+        mockSystemsAPI.create.mockRejectedValueOnce({
+            response: {
+                data: {
+                    error: {
+                        code: 'FACILITY_NOT_FOUND',
+                        message: 'Facility is no longer active',
+                    },
+                },
+            },
+        });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Must not exist' } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Facility is no longer active',
+        ));
+        expect(mockToast.error).not.toHaveBeenCalledWith(expect.any(Object));
+    });
+
+    it('uses the localized system-create fallback when the server error is not a safe string', async () => {
+        mockSystemsAPI.create.mockRejectedValueOnce({
+            response: {
+                data: {
+                    error: {
+                        code: 'BROKEN_ERROR',
+                        message: { unsafe: true },
+                    },
+                },
+            },
+        });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Must not exist' } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'facilities.systemAddFailed',
+        ));
+    });
+
     it('keeps the part dialog and draft open, refetches, and retries with the refreshed version on conflict', async () => {
         const refreshedFacility = {
             ...facility,

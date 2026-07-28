@@ -46,15 +46,15 @@ beforeEach(() => {
 
 describe('POST /systems active facility guard', () => {
     it('returns metadata-safe not found and performs zero inserts for an inactive facility', async () => {
-        db.facility.findFirst.mockImplementation(async ({ where }: any) => (
-            where.isActive === true
-                ? null
-                : {
-                    id: 'facility-inactive',
-                    isActive: false,
-                    deletedAt: null,
-                }
-        ));
+        db.facility.findFirst.mockResolvedValue({
+            id: 'facility-inactive',
+            isActive: false,
+            deletedAt: null,
+        });
+        db.$queryRaw.mockResolvedValue([{
+            id: 'facility-inactive',
+            isActive: false,
+        }]);
         const res = createMockRes();
 
         await getRouteHandler('post', '/')(
@@ -76,15 +76,50 @@ describe('POST /systems active facility guard', () => {
                 message: 'Facility not found',
             },
         });
-        expect(db.facility.findFirst).toHaveBeenCalledWith({
-            where: {
-                id: 'facility-inactive',
-                companyId: 'company-1',
-                isActive: true,
-                deletedAt: null,
-            },
-            select: { id: true },
-        });
+        expect(db.$transaction).toHaveBeenCalledOnce();
+        const lockQuery = db.$queryRaw.mock.calls[0][0];
+        expect(lockQuery.strings.join('?')).toContain('FROM "facilities"');
+        expect(lockQuery.strings.join('?')).toContain('"deletedAt" IS NULL');
+        expect(lockQuery.strings.join('?')).toContain('FOR UPDATE');
+        expect(lockQuery.values).toEqual(['facility-inactive', 'company-1']);
         expect(db.system.create).not.toHaveBeenCalled();
+    });
+
+    it('creates under the same transaction after locking and revalidating an active tenant facility', async () => {
+        db.$queryRaw.mockResolvedValue([{
+            id: 'facility-active',
+            isActive: true,
+        }]);
+        db.system.create.mockResolvedValue({
+            id: 'system-1',
+            name: 'Main engine',
+            facilityId: 'facility-active',
+            companyId: 'company-1',
+        });
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/')(
+            createMockReq({
+                user: createMockPersonnel({ companyId: 'company-1' }),
+                body: {
+                    name: 'Main engine',
+                    description: ' Propulsion ',
+                    facilityId: 'facility-active',
+                },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(201);
+        expect(db.$transaction).toHaveBeenCalledOnce();
+        expect(db.system.create).toHaveBeenCalledWith({
+            data: {
+                name: 'Main engine',
+                description: 'Propulsion',
+                facilityId: 'facility-active',
+                companyId: 'company-1',
+            },
+            include: { facility: true },
+        });
     });
 });

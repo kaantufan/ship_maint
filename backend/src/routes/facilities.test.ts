@@ -490,8 +490,18 @@ describe('Facilities Routes', () => {
     describe('GET /:id', () => {
         const handler = getRouteHandler(facilitiesRouter, 'get', '/:id');
 
-        it('returns facility detail for admin', async () => {
-            const facility = buildFacility({ id: 'fac-1' });
+        it('returns facility detail with the authoritative part version required by update CAS', async () => {
+            const facility = buildFacility({
+                id: 'fac-1',
+                systems: [{
+                    id: 'system-1',
+                    parts: [{
+                        id: 'part-1',
+                        name: 'Cooling pump',
+                        version: 7,
+                    }],
+                }],
+            });
             mockPrisma.facility.findFirst.mockResolvedValue(facility);
 
             const req = createMockReq({
@@ -504,6 +514,10 @@ describe('Facilities Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.id).toBe('fac-1');
+            expect(res.body.data.systems[0].parts[0]).toMatchObject({
+                id: 'part-1',
+                version: 7,
+            });
             expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith({
                 where: {
                     id: 'fac-1',
@@ -527,6 +541,7 @@ describe('Facilities Routes', () => {
                                 select: {
                                     id: true,
                                     name: true,
+                                    version: true,
                                     criticality: true,
                                     nextMaintenanceDate: true,
                                     warningDaysBefore: true,

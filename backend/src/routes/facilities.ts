@@ -266,6 +266,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                             select: {
                                 id: true,
                                 name: true,
+                                version: true,
                                 criticality: true,
                                 nextMaintenanceDate: true,
                                 warningDaysBefore: true,

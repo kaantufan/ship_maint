@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
+import { Prisma } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateSystemCreate, validateSystemUpdate} from '../middleware';
 import logger from '../config/logger';
@@ -11,6 +12,76 @@ import {
 import { buildErrorResponse } from '../utils/errors';
 
 const router = Router();
+
+type SystemCreateTransaction = {
+    $queryRaw<T = unknown>(query: Prisma.Sql): Promise<T>;
+    system: {
+        create(args: {
+            data: {
+                name: string;
+                description: string | null;
+                facilityId: string;
+                companyId: string;
+            };
+            include: { facility: true };
+        }): Promise<Record<string, unknown>>;
+    };
+};
+
+type SystemCreateDatabase = {
+    $transaction<T>(callback: (tx: SystemCreateTransaction) => Promise<T>): Promise<T>;
+};
+
+type SystemCreateInput = {
+    name: string;
+    description: string | null;
+    facilityId: string;
+};
+
+type SystemCreateResult =
+    | { outcome: 'not_found' }
+    | { outcome: 'created'; system: Record<string, unknown> };
+
+/**
+ * Serializes system creation with facility lifecycle changes.
+ *
+ * A facility UPDATE and this FOR UPDATE acquire the same row lock. The query
+ * deliberately does not filter by isActive so a create that waited behind a
+ * deactivation sees the new false value and fails closed before inserting.
+ */
+export async function createSystemInActiveFacility(
+    db: SystemCreateDatabase,
+    companyId: string,
+    input: SystemCreateInput,
+): Promise<SystemCreateResult> {
+    return db.$transaction(async (tx) => {
+        const facilities = await tx.$queryRaw<Array<{ id: string; isActive: boolean }>>(
+            Prisma.sql`
+                SELECT "id", "isActive"
+                FROM "facilities"
+                WHERE "id" = ${input.facilityId}
+                  AND "companyId" = ${companyId}
+                  AND "deletedAt" IS NULL
+                FOR UPDATE
+            `,
+        );
+        const facility = facilities[0];
+        if (!facility || facility.isActive !== true) {
+            return { outcome: 'not_found' } as const;
+        }
+
+        const system = await tx.system.create({
+            data: {
+                name: input.name,
+                description: input.description,
+                facilityId: input.facilityId,
+                companyId,
+            },
+            include: { facility: true },
+        });
+        return { outcome: 'created', system } as const;
+    });
+}
 
 // List systems (company-scoped via extension)
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -111,21 +182,15 @@ router.post('/',
                 return;
             }
 
-            const db = getTenantPrisma(req.user!.companyId);
+            const companyId = req.user!.companyId;
+            const db = getTenantPrisma(companyId);
             const { name, description: rawDesc, facilityId } = req.body;
-
-            // Keep the tenant and lifecycle predicates visible at the write
-            // boundary even though the tenant extension also scopes the query.
-            const facility = await db.facility.findFirst({
-                where: {
-                    id: facilityId,
-                    companyId: req.user!.companyId,
-                    isActive: true,
-                    deletedAt: null,
-                },
-                select: { id: true },
+            const result = await createSystemInActiveFacility(db, companyId, {
+                name,
+                description: rawDesc?.trim() || null,
+                facilityId,
             });
-            if (!facility) {
+            if (result.outcome === 'not_found') {
                 res.status(404).json(buildErrorResponse(
                     'FACILITY_NOT_FOUND',
                     'Facility not found',
@@ -133,21 +198,7 @@ router.post('/',
                 return;
             }
 
-            const description = rawDesc?.trim() || null;
-
-            const system = await db.system.create({
-                data: {
-                    name,
-                    description,
-                    facilityId,
-                    companyId: req.user!.companyId
-                },
-                include: {
-                    facility: true
-                }
-            });
-
-            res.status(201).json({ success: true, data: system });
+            res.status(201).json({ success: true, data: result.system });
         } catch (error) {
             logger.error('Error creating system', { error });
             res.status(500).json(buildErrorResponse(

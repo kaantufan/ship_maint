@@ -42,6 +42,22 @@ import { parseQuantityDecimalString } from '../lib/decimalString';
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
 
+function mutationErrorMessage(error: unknown, fallback: string): string {
+    const payload = (error as any)?.response?.data?.error;
+    if (typeof payload === 'string' && payload.trim()) {
+        return payload;
+    }
+    if (
+        payload
+        && typeof payload === 'object'
+        && typeof payload.message === 'string'
+        && payload.message.trim()
+    ) {
+        return payload.message;
+    }
+    return fallback;
+}
+
 export default function FacilityDetail() {
     const { id } = useParams<{ id: string }>();
     const facilityId = id?.trim() ?? '';
@@ -155,7 +171,10 @@ export default function FacilityDetail() {
         create: useMutation({
             mutationFn: (data: any) => systemsAPI.create({ ...data, facilityId: id }),
             onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemAdded', { system: t.system })); setSystemModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemAddFailed', { system: t.system }))
+            onError: (error: unknown) => toast.error(mutationErrorMessage(
+                error,
+                i18t('facilities.systemAddFailed', { system: t.system }),
+            )),
         }),
         update: useMutation({
             mutationFn: ({ systemId, data }: { systemId: string; data: any }) => systemsAPI.update(systemId, data),
