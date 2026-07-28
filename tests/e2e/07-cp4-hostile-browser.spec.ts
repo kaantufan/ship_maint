@@ -493,6 +493,14 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             offlineEventObserved: offlineEventObserved,
         };
         const diagnosticMessage = `CP4 offline diagnostic: ${JSON.stringify(offlineDiagnostic)}`;
+        // A missing create affordance is only an acceptable fail-closed state
+        // when the intended route and authenticated shell are still alive.
+        // Otherwise an error boundary or unmounted page could false-green this
+        // mutation check merely by removing every button from the document.
+        expect(domDiagnostic.path, diagnosticMessage).toBe('/material-requests');
+        expect(domDiagnostic.mainCount, diagnosticMessage).toBe(1);
+        expect(domDiagnostic.navigatorOnline, diagnosticMessage).toBe(false);
+        expect(domDiagnostic.routeHeading, diagnosticMessage).toMatch(/material requests|malzeme talepleri/i);
         const hasOfflineNotice = domDiagnostic.globalOfflineBanner.visible
             || domDiagnostic.visibleStatuses.some(({ text }) => /internet connection is required|internet bağlantısı gerekir|offline|çevrimdışı/i.test(text));
         const createMutationBlocked = domDiagnostic.createButton.count === 0

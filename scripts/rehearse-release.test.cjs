@@ -741,6 +741,10 @@ test('CP4 offline mutation captures a redacted native-event diagnostic without w
     assert.match(flow, new RegExp(`${field}:`));
   }
   assert.match(flow, /const diagnosticMessage = `CP4 offline diagnostic: \$\{JSON\.stringify\(offlineDiagnostic\)\}`/);
+  assert.match(flow, /expect\(domDiagnostic\.path, diagnosticMessage\)\.toBe\('\/material-requests'\)/);
+  assert.match(flow, /expect\(domDiagnostic\.mainCount, diagnosticMessage\)\.toBe\(1\)/);
+  assert.match(flow, /expect\(domDiagnostic\.navigatorOnline, diagnosticMessage\)\.toBe\(false\)/);
+  assert.match(flow, /expect\(domDiagnostic\.routeHeading, diagnosticMessage\)\.toMatch\(\/material requests\|malzeme talepleri\/i\)/);
   assert.match(flow, /const hasOfflineNotice = domDiagnostic\.globalOfflineBanner\.visible/);
   assert.match(flow, /expect\(hasOfflineNotice, diagnosticMessage\)\.toBe\(true\)/);
   assert.match(flow, /const createMutationBlocked = domDiagnostic\.createButton\.count === 0/);
