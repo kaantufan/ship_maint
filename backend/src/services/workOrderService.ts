@@ -319,21 +319,22 @@ export async function updateWorkOrder(
     if (input.systemId !== undefined) updateData.systemId = input.systemId || null;
     if (input.partId !== undefined) updateData.partId = input.partId || null;
 
-    // Handle assignee change with notification
+    let assignmentNotification: {
+        recipientId: string;
+        message: string;
+    } | null = null;
+
+    // Handle assignee change and prepare the notification for post-commit delivery.
     if (input.assignedToId !== undefined && input.assignedToId !== existing.assignedToId) {
         updateData.assignedToId = input.assignedToId || null;
         if (input.assignedToId) {
             const assignee = await db.user.findFirst({ where: { id: input.assignedToId }, select: { name: true } });
             updateData.assignedToNameSnapshot = assignee?.name ?? null;
             if (input.assignedToId !== user.id) {
-                sendNotificationSafe(
-                    input.assignedToId,
-                    'WORK_ORDER_ASSIGNED',
-                    'Work Order Assigned to You',
-                    `${existing.workOrderNumber} - ${input.title || existing.title}`,
-                    { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
-                    user.companyId
-                );
+                assignmentNotification = {
+                    recipientId: input.assignedToId,
+                    message: `${existing.workOrderNumber} - ${input.title || existing.title}`,
+                };
             }
         } else {
             updateData.assignedToNameSnapshot = null;
@@ -425,6 +426,17 @@ export async function updateWorkOrder(
 
         return workOrder;
     });
+
+    if (assignmentNotification) {
+        sendNotificationSafe(
+            assignmentNotification.recipientId,
+            'WORK_ORDER_ASSIGNED',
+            'Work Order Assigned to You',
+            assignmentNotification.message,
+            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            user.companyId
+        );
+    }
 
     return updated;
 }

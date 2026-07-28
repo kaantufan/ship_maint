@@ -19,6 +19,7 @@ import {
     CompleteWorkOrderInput,
 } from './workOrderService';
 import { buildWorkOrder } from '../__tests__/helpers/factories';
+import { createNotification } from '../utils/notifications';
 
 // Mock logger
 vi.mock('../config/logger', () => ({
@@ -334,6 +335,7 @@ describe('updateWorkOrder', () => {
 
     beforeEach(() => {
         db = createMockDb();
+        vi.mocked(createNotification).mockClear();
     });
 
     it('throws BusinessRuleError when work order not found', async () => {
@@ -439,6 +441,57 @@ describe('updateWorkOrder', () => {
                 version: 1,
             }),
         }));
+    });
+
+    it('does not notify an assignee when the assignment-changing update loses its CAS claim', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: null });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
+        db.user.findFirst.mockResolvedValue({ id: 'user-2', name: 'Assigned Tech' });
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(updateWorkOrder(
+            db,
+            existing.id,
+            { version: 1, assignedToId: 'user-2' },
+            testUser
+        )).rejects.toThrow(OptimisticLockError);
+
+        expect(createNotification).not.toHaveBeenCalled();
+    });
+
+    it('notifies an assignee once only after a successful assignment-changing transaction', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: null });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, assignedToId: 'user-2', version: 2 });
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
+        db.user.findFirst.mockResolvedValue({ id: 'user-2', name: 'Assigned Tech' });
+        let transactionCompleted = false;
+        db.$transaction.mockImplementation(async (fn: any) => {
+            const result = await fn(db);
+            expect(createNotification).not.toHaveBeenCalled();
+            transactionCompleted = true;
+            return result;
+        });
+
+        await updateWorkOrder(
+            db,
+            existing.id,
+            { version: 1, assignedToId: 'user-2' },
+            testUser
+        );
+
+        expect(transactionCompleted).toBe(true);
+        expect(createNotification).toHaveBeenCalledTimes(1);
+        expect(createNotification).toHaveBeenCalledWith(
+            'user-2',
+            'WORK_ORDER_ASSIGNED',
+            'Work Order Assigned to You',
+            `${existing.workOrderNumber} - ${existing.title}`,
+            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            testUser.companyId
+        );
     });
 
     it('moves only unambiguous linked-document embeddings to the new facility', async () => {
