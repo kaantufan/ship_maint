@@ -53,6 +53,7 @@ const mocks = vi.hoisted(() => {
     sendPurchaseOrderDurable: vi.fn(),
     submitPurchaseOrderDurable: vi.fn(),
     updatePurchaseOrderDraftDurable: vi.fn(),
+    mapPurchaseOrderItemInventoryDurable: vi.fn(),
     assertFacilityAccess: vi.fn(),
     getAssignedFacilityIds: vi.fn(),
     logger: { error: vi.fn() },
@@ -111,6 +112,7 @@ vi.mock('../services/procurementWorkflowService', () => ({
   submitMaterialRequestDurable: mocks.submitMaterialRequestDurable,
   submitPurchaseOrderDurable: mocks.submitPurchaseOrderDurable,
   updatePurchaseOrderDraftDurable: mocks.updatePurchaseOrderDraftDurable,
+  mapPurchaseOrderItemInventoryDurable: mocks.mapPurchaseOrderItemInventoryDurable,
   approvePurchaseOrderDurable: mocks.approvePurchaseOrderDurable,
 }));
 vi.mock('../services/procurementAuthorizationService', () => ({
@@ -288,6 +290,7 @@ beforeEach(() => {
   mocks.sendPurchaseOrderDurable.mockResolvedValue(command());
   mocks.submitPurchaseOrderDurable.mockResolvedValue(command());
   mocks.updatePurchaseOrderDraftDurable.mockResolvedValue(command());
+  mocks.mapPurchaseOrderItemInventoryDurable.mockResolvedValue(command({ id: ITEM_ID, purchaseOrderId: TARGET_ID, inventoryDisposition: 'STOCK', inventoryItemId: ITEM_ID, version: 2 }));
 });
 
 describe('material request route contract', () => {
@@ -642,6 +645,40 @@ describe('purchase-order route workflow', () => {
       replayed: true,
       commandId: 'command-1',
     });
+  });
+
+  it('guards and forwards durable legacy inventory mapping by role, facility, validation, and replay envelope', async () => {
+    const stack = routeStack(purchaseOrdersRouter, 'post', '/:purchaseOrderId/items/:itemId/inventory-mapping');
+    const body = { inventoryItemId: ITEM_ID, expectedItemVersion: 1, idempotencyKey: 'mapping-key' };
+    for (const role of [UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER]) {
+      const res = response();
+      await run(stack, request({ user: { ...request().user, role }, params: { purchaseOrderId: TARGET_ID, itemId: ITEM_ID }, body }), res);
+      expect(res.statusCode).toBe(403);
+      expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+    }
+    for (const role of [UserRole.MANAGER, UserRole.ADMIN]) {
+      mocks.mapPurchaseOrderItemInventoryDurable.mockResolvedValueOnce(command({ id: ITEM_ID, purchaseOrderId: TARGET_ID, inventoryDisposition: 'STOCK', inventoryItemId: ITEM_ID, version: 2 }, role === UserRole.ADMIN));
+      const res = response();
+      await run(stack, request({ user: { ...request().user, role }, params: { purchaseOrderId: TARGET_ID, itemId: ITEM_ID }, body }), res);
+      expect(res.body).toEqual(expect.objectContaining({ success: true, replayed: role === UserRole.ADMIN, commandId: 'command-1', data: expect.objectContaining({ inventoryDisposition: 'STOCK', inventoryItemId: ITEM_ID }) }));
+    }
+    expect(mocks.mapPurchaseOrderItemInventoryDurable).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ role: UserRole.MANAGER }), TARGET_ID, ITEM_ID, body);
+
+    const invalid = response();
+    await run(stack, request({ params: { purchaseOrderId: 'bad', itemId: ITEM_ID }, body }), invalid);
+    expect(invalid.statusCode).toBe(400);
+
+    mocks.assertFacilityAccess.mockResolvedValueOnce(false);
+    const denied = response();
+    await run(stack, request({ params: { purchaseOrderId: TARGET_ID, itemId: ITEM_ID }, body }), denied);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+
+    const typed = new mocks.MaterialRequestError(409, 'PROCUREMENT_VERSION_CONFLICT', 'stale');
+    mocks.mapPurchaseOrderItemInventoryDurable.mockRejectedValueOnce(typed);
+    const failure = response();
+    const errors = await run(stack, request({ params: { purchaseOrderId: TARGET_ID, itemId: ITEM_ID }, body }), failure);
+    expect(errors).toEqual([typed]);
   });
 
   it.each([
