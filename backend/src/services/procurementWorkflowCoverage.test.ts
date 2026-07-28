@@ -64,7 +64,7 @@ function requestRow(overrides: Record<string, unknown> = {}): any {
     reason: 'Need filters',
     requestedBy: { id: technician.id, name: technician.name, email: 'tech@example.test' },
     facility: { id: facilityId, name: 'Workshop' },
-    items: [{ id: 'request-line', quantity: new Prisma.Decimal('2'), itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', unitSnapshot: 'piece' }],
+    items: [{ id: 'request-line', inventoryItemId: 'inventory-1', quantity: new Prisma.Decimal('2'), itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', unitSnapshot: 'piece' }],
     purchaseOrder: null,
     ...overrides,
   };
@@ -93,7 +93,9 @@ function dbWith(rows: { request?: any; order?: any } = {}): any {
     facility: { findFirst: vi.fn().mockResolvedValue({ id: facilityId }) },
     facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment-1' }) },
     inventoryItem: {
-      findMany: vi.fn().mockResolvedValue([{ id: 'inventory-1', name: 'Filter', unit: 'piece', partNumber: 'F-1' }]),
+      findMany: vi.fn().mockResolvedValue([{
+        id: 'inventory-1', companyId, facilityId, deletedAt: null, name: 'Filter', unit: 'piece', partNumber: 'F-1',
+      }]),
     },
     materialRequest: {
       findFirst: vi.fn().mockResolvedValue(rows.request ?? requestRow()),
@@ -187,6 +189,13 @@ describe('procurement workflow durable command coverage', () => {
     const converted = await convertMaterialRequestDurable(convertible, manager, requestId, 2, { vendorName: 'Vendor', notes: 'Quote' }, 'convert');
     expect(converted.result).toBeDefined();
     expect(convertible.purchaseOrder.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: PurchaseOrderStatus.PENDING_APPROVAL, materialRequestId: requestId }) }));
+    expect(convertible.purchaseOrder.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        items: expect.objectContaining({
+          create: [expect.objectContaining({ inventoryItemId: 'inventory-1', inventoryDisposition: 'STOCK' })],
+        }),
+      }),
+    }));
 
     convertible.materialRequest.findFirst.mockResolvedValue(requestRow({ status: MaterialRequestStatus.DRAFT, version: 2 }));
     await expect(convertMaterialRequestDurable(convertible, manager, requestId, 2, { vendorName: 'Vendor' }, 'bad-state')).rejects.toMatchObject({ code: 'PROCUREMENT_VERSION_CONFLICT' });
