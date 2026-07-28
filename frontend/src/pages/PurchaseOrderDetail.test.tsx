@@ -210,12 +210,14 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         expect(await screen.findByText('procurement.supplierRestricted')).toBeInTheDocument();
         expect(screen.queryByText('Reliable Parts')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.order' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.print' })).not.toBeInTheDocument();
 
         state.canManage = true;
         // The capability hook reads the shared snapshot; this second mount
         // covers the manager action branch without leaking commercial data.
         renderPage();
         await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.order' }));
+        expect(screen.getByRole('button', { name: 'purchaseOrders.actions.print' })).toBeInTheDocument();
         await waitFor(() => expect(state.purchaseOrdersAPI.order).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-send:test-key' }));
     });
 

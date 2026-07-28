@@ -463,14 +463,14 @@ export default function PurchaseOrderDetail() {
                   {action.label}
                 </Button>
               ))}
-              <Button
+              {canManage && <Button
                 variant="secondary"
                 className="w-full justify-center"
                 leftIcon={<Printer className="w-4 h-4" />}
                 onClick={handlePrint}
               >
                 {t('purchaseOrders.actions.print')}
-              </Button>
+              </Button>}
             </CardContent>
           </Card>
 

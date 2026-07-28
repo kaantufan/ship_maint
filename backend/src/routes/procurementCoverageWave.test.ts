@@ -67,7 +67,25 @@ vi.mock('../middleware/auth', () => ({
   authenticate: (_req: any, _res: any, next: any) => next(),
 }));
 vi.mock('../middleware/requireRole', () => ({
-  requireRole: (_minimum: string) => (_req: any, _res: any, next: any) => next(),
+  requireRole: (minimum: string) => (req: any, res: any, next: any) => {
+    const levels: Record<string, number> = {
+      REQUESTER: 0,
+      VIEWER: 1,
+      TECHNICIAN: 2,
+      MANAGER: 3,
+      ADMIN: 4,
+      SUPER_ADMIN: 5,
+    };
+    if (!req.user) {
+      res.status(401).json({ error: { code: 'NOT_AUTHENTICATED', message: 'Authentication required' } });
+      return;
+    }
+    if ((levels[req.user.role] ?? -1) < (levels[minimum] ?? Infinity)) {
+      res.status(403).json({ error: { code: 'INSUFFICIENT_ROLE', message: `This action requires at least ${minimum} role` } });
+      return;
+    }
+    next();
+  },
 }));
 vi.mock('../middleware/facilityAccess', () => ({
   assertFacilityAccess: mocks.assertFacilityAccess,
@@ -189,9 +207,9 @@ async function run(stack: any[], req: any, res: any): Promise<any[]> {
   return errors;
 }
 
-const command = (result: unknown = { id: 'result-1' }) => ({
+const command = (result: unknown = { id: 'result-1' }, replayed = false) => ({
   result,
-  replayed: false,
+  replayed,
   commandId: 'command-1',
 });
 
@@ -262,7 +280,7 @@ beforeEach(() => {
   mocks.resolveMaterialRequestAllowedActions.mockResolvedValue([]);
   mocks.purchaseOrderService.delete.mockResolvedValue(undefined);
   mocks.purchaseOrderService.generatePdf.mockResolvedValue(Buffer.from('pdf'));
-  mocks.receivePurchaseOrder.mockResolvedValue(receipt);
+  mocks.receivePurchaseOrder.mockResolvedValue(command(receipt));
   mocks.approvePurchaseOrderDurable.mockResolvedValue(command());
   mocks.cancelPurchaseOrderDurable.mockResolvedValue(command());
   mocks.createPurchaseOrderDurable.mockResolvedValue(command());
@@ -452,7 +470,14 @@ describe('purchase-order route workflow', () => {
   const createBody = { facilityId: FACILITY_ID, vendorName: 'Vendor', vendorEmail: 'vendor@example.com', items: [validItem] };
 
   it('covers list/stats scopes, validation, and access guards', async () => {
-    mocks.purchaseOrderService.getAll.mockResolvedValueOnce({ items: [purchaseOrder], total: 1, page: 2, limit: 10 });
+    mocks.purchaseOrderService.getAll.mockResolvedValueOnce({
+      items: [purchaseOrder],
+      total: 1,
+      page: 2,
+      limit: 10,
+      futureCommercialAmount: 1000000,
+      futureInternalCursor: 'do-not-egress',
+    });
     const list = response();
     await run(routeStack(purchaseOrdersRouter, 'get', '/'), request({ user: { ...request().user, role: UserRole.VIEWER }, query: { facilityId: FACILITY_ID, page: '2', limit: '10', status: PurchaseOrderStatus.DRAFT } }), list);
     expect(list.body.success).toBe(true);
@@ -460,6 +485,9 @@ describe('purchase-order route workflow', () => {
     expect(list.body.data.items[0]).not.toHaveProperty('vendorName');
     expect(list.body.data.items[0]._count).not.toHaveProperty('procurementCommands');
     expect(list.body.data.items[0].items[0]).not.toHaveProperty('unitPriceDecimal');
+    expect(list.body.data).toEqual(expect.objectContaining({ items: expect.any(Array), total: 1, page: 2, limit: 10 }));
+    expect(list.body.data).not.toHaveProperty('futureCommercialAmount');
+    expect(list.body.data).not.toHaveProperty('futureInternalCursor');
     expect(mocks.purchaseOrderService.getAll).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, expect.objectContaining({ facilityId: FACILITY_ID }), { page: 2, limit: 10 });
     expect(mocks.purchaseOrderService.getAll).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, expect.objectContaining({ canSeeCommercial: false }), expect.anything());
 
@@ -517,10 +545,18 @@ describe('purchase-order route workflow', () => {
     await run(routeStack(purchaseOrdersRouter, 'get', '/:id'), request({ params: { id: TARGET_ID } }), accessDenied);
     expect(accessDenied.statusCode).toBe(403);
 
-    const pdf = response();
-    await run(routeStack(purchaseOrdersRouter, 'get', '/:id/pdf'), request({ params: { id: TARGET_ID } }), pdf);
-    expect(pdf.headers['Content-Type']).toBe('application/pdf');
-    expect(pdf.body).toEqual(Buffer.from('pdf'));
+    for (const role of [UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER]) {
+      const forbiddenPdf = response();
+      await run(routeStack(purchaseOrdersRouter, 'get', '/:id/pdf'), request({ user: { ...request().user, role }, params: { id: TARGET_ID } }), forbiddenPdf);
+      expect(forbiddenPdf.statusCode).toBe(403);
+      expect(forbiddenPdf.body.error.code).toBe('INSUFFICIENT_ROLE');
+    }
+    for (const role of [UserRole.MANAGER, UserRole.ADMIN]) {
+      const pdf = response();
+      await run(routeStack(purchaseOrdersRouter, 'get', '/:id/pdf'), request({ user: { ...request().user, role }, params: { id: TARGET_ID } }), pdf);
+      expect(pdf.headers['Content-Type']).toBe('application/pdf');
+      expect(pdf.body).toEqual(Buffer.from('pdf'));
+    }
 
     const badId = response();
     await run(routeStack(purchaseOrdersRouter, 'get', '/:id/pdf'), request({ params: { id: 'bad' } }), badId);
@@ -586,14 +622,60 @@ describe('purchase-order route workflow', () => {
     await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1' }] }, headers: {} }), receiveMissingKey);
     expect(receiveMissingKey.statusCode).toBe(400);
 
+    mocks.receivePurchaseOrder.mockResolvedValueOnce(command(receipt));
     const received = response();
-    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', inventoryItemId: ITEM_ID }] } }), received);
+    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.TECHNICIAN }, params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', inventoryItemId: ITEM_ID }] } }), received);
     expect(received.body.data).toEqual({
       receiptId: 'receipt-1',
       purchaseOrderId: TARGET_ID,
       status: PurchaseOrderStatus.PARTIALLY_RECEIVED,
       lines: [{ purchaseOrderItemId: ITEM_ID, quantity: '0.500', inventoryItemId: ITEM_ID, stockMovementId: 'movement-1' }],
     });
+    expect(received.body).toEqual(expect.objectContaining({ success: true, replayed: false, commandId: 'command-1' }));
+
+    mocks.receivePurchaseOrder.mockResolvedValueOnce(command(receipt, true));
+    const replayedReceipt = response();
+    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.TECHNICIAN }, params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', inventoryItemId: ITEM_ID }] } }), replayedReceipt);
+    expect(replayedReceipt.body).toEqual({
+      success: true,
+      data: received.body.data,
+      replayed: true,
+      commandId: 'command-1',
+    });
+  });
+
+  it.each([
+    ['create', 'post', '/', UserRole.TECHNICIAN, createBody, mocks.createPurchaseOrderDurable, false],
+    ['update', 'put', '/:id', UserRole.TECHNICIAN, { expectedVersion: 1, notes: 'updated' }, mocks.updatePurchaseOrderDraftDurable, false],
+    ['submit', 'post', '/:id/submit', UserRole.TECHNICIAN, { expectedVersion: 1 }, mocks.submitPurchaseOrderDurable, false],
+    ['approve', 'post', '/:id/approve', UserRole.MANAGER, { expectedVersion: 1 }, mocks.approvePurchaseOrderDurable, true],
+    ['reject', 'post', '/:id/reject', UserRole.MANAGER, { expectedVersion: 1, reason: 'too expensive' }, mocks.rejectPurchaseOrderDurable, true],
+    ['send', 'post', '/:id/order', UserRole.MANAGER, { expectedVersion: 1 }, mocks.sendPurchaseOrderDurable, true],
+    ['cancel', 'post', '/:id/cancel', UserRole.MANAGER, { expectedVersion: 1 }, mocks.cancelPurchaseOrderDurable, true],
+  ])('serializes a %s command by actor commercial scope, including replay envelopes', async (_name, method, path, role, body, service, canSeeCommercial) => {
+    service.mockResolvedValueOnce(command(purchaseOrder, true));
+    const res = response();
+    await run(routeStack(purchaseOrdersRouter, method, path), request({ user: { ...request().user, role }, params: { id: TARGET_ID }, body }), res);
+
+    expect(res.body).toEqual(expect.objectContaining({ success: true, replayed: true, commandId: 'command-1' }));
+    expect(Object.keys(res.body).sort()).toEqual(['commandId', 'data', 'replayed', 'success']);
+    expect(res.body.data).toMatchObject({ id: TARGET_ID, status: PurchaseOrderStatus.DRAFT, version: 3 });
+    if (canSeeCommercial) {
+      expect(res.body.data).toMatchObject({
+        vendorName: 'Private Supplier',
+        vendorEmail: 'sales@private.example',
+        vendorPhone: '+90 555 111 22 33',
+        totalAmount: 1250,
+        items: [{ unitPrice: 500, unitPriceDecimal: '500.0000', totalPrice: 750, totalPriceDecimal: '750.0000' }],
+      });
+    } else {
+      for (const field of ['vendorName', 'vendorEmail', 'vendorPhone', 'totalAmount']) {
+        expect(res.body.data).not.toHaveProperty(field);
+      }
+      for (const field of ['unitPrice', 'unitPriceDecimal', 'totalPrice', 'totalPriceDecimal']) {
+        expect(res.body.data.items[0]).not.toHaveProperty(field);
+      }
+    }
   });
 
   it('passes handler failures to Express error middleware instead of changing the error contract', async () => {

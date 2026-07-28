@@ -210,7 +210,12 @@ router.get(
 
       res.json({
         success: true,
-        data: { ...result, items: result.items.map((purchaseOrder) => serializePurchaseOrderForActor(actor, purchaseOrder)) },
+        data: {
+          items: result.items.map((purchaseOrder) => serializePurchaseOrderForActor(actor, purchaseOrder)),
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+        },
       });
     } catch (error) {
       next(error);
@@ -517,7 +522,7 @@ router.post(
       if (!idempotencyKey) {
         return res.status(400).json({ error: { code: 'PROCUREMENT_IDEMPOTENCY_REQUIRED', message: 'Idempotency-Key header is required' } });
       }
-      const po = await receivePurchaseOrder(
+      const command = await receivePurchaseOrder(
         db,
         { id: req.user!.id, companyId: req.user!.companyId, name: req.user!.name, role: req.user!.role },
         req.params.id,
@@ -525,7 +530,12 @@ router.post(
         idempotencyKey,
       );
 
-      res.json({ success: true, data: serializePurchaseOrderReceiptForActor(procurementActor(req), po) });
+      res.json({
+        success: true,
+        data: serializePurchaseOrderReceiptForActor(procurementActor(req), command.result as Record<string, any>),
+        replayed: command.replayed,
+        commandId: command.commandId,
+      });
     } catch (error) {
       next(error);
     }
