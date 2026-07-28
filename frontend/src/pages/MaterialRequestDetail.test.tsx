@@ -133,7 +133,13 @@ describe('MaterialRequestDetail', () => {
         materialRequestsAPI.get
             .mockResolvedValueOnce({ data: approvedRequest })
             .mockReturnValueOnce(authoritative.promise);
-        materialRequestsAPI.convertToPurchaseOrder.mockResolvedValue({ data: { purchaseOrder: { id: 'po-9' } } });
+        materialRequestsAPI.convertToPurchaseOrder.mockResolvedValue({
+            data: {
+                id: 'po-9',
+                poNumber: 'PO-2026-009',
+                status: 'PENDING_APPROVAL',
+            },
+        });
 
         const { client } = renderPage();
         fireEvent.click(await screen.findByRole('button', { name: /create purchase order/i }));
@@ -156,8 +162,9 @@ describe('MaterialRequestDetail', () => {
         )?.data).toEqual(expect.objectContaining({
             id: 'request-1',
             status: 'CONVERTED',
-            purchaseOrder: { id: 'po-9' },
+            purchaseOrder: expect.objectContaining({ id: 'po-9' }),
         })));
+        expect(client.isMutating()).toBe(1);
         authoritative.resolve({
             data: {
                 ...approvedRequest,
@@ -168,6 +175,7 @@ describe('MaterialRequestDetail', () => {
             },
         });
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/purchase-orders/po-9'));
+        expect(client.isMutating()).toBe(0);
     });
 
     it('fails closed when the request cannot be loaded and supports the back action', async () => {

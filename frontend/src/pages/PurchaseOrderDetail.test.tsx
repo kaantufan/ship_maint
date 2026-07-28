@@ -134,7 +134,19 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         state.purchaseOrdersAPI.submit.mockResolvedValue({ data: makeOrder('PENDING_APPROVAL') });
         state.purchaseOrdersAPI.approve.mockResolvedValue({ data: makeOrder('APPROVED') });
         state.purchaseOrdersAPI.order.mockResolvedValue({ data: makeOrder('SENT') });
-        state.purchaseOrdersAPI.receiveDurable.mockResolvedValue({ data: makeOrder('RECEIVED') });
+        state.purchaseOrdersAPI.receiveDurable.mockResolvedValue({
+            data: {
+                receiptId: 'receipt-1',
+                purchaseOrderId: 'po-1',
+                status: 'PARTIALLY_RECEIVED',
+                lines: [{
+                    purchaseOrderItemId: 'po-item-1',
+                    quantity: '1.25',
+                    inventoryItemId: 'inventory-1',
+                    stockMovementId: 'movement-1',
+                }],
+            },
+        });
         state.purchaseOrdersAPI.mapInventoryItem.mockResolvedValue({ data: { id: 'po-item-1', inventoryDisposition: 'STOCK', inventoryItemId: 'inventory-1', version: 5 } });
         state.purchaseOrdersAPI.cancel.mockResolvedValue({ data: makeOrder('CANCELLED') });
         state.purchaseOrdersAPI.reject.mockResolvedValue({ data: makeOrder('DRAFT') });
@@ -261,7 +273,10 @@ describe('PurchaseOrderDetail procurement workflow', () => {
     });
 
     it('uses the audited fixed inventory destination for stock receipts and sends decimal quantities', async () => {
-        state.purchaseOrdersAPI.getById.mockResolvedValue({ data: makeOrder('SENT') });
+        const authoritative = deferred<{ data: ReturnType<typeof makeOrder> }>();
+        state.purchaseOrdersAPI.getById
+            .mockResolvedValueOnce({ data: makeOrder('SENT') })
+            .mockReturnValueOnce(authoritative.promise);
         const user = userEvent.setup();
         const { client } = renderPage();
         const inventoryListKey = queryKeys.inventory.list({ facilityId: 'facility-2', limit: 20 });
@@ -277,10 +292,37 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         expect(confirm).toBeEnabled();
         await user.click(confirm);
         await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1.25', inventoryItemId: 'inventory-1' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
+        await waitFor(() => expect(client.getQueryData<{
+            data: ReturnType<typeof makeOrder> & {
+                receiptId: string;
+                purchaseOrderId: string;
+                lines: Array<{ purchaseOrderItemId: string; quantity: string }>;
+            };
+        }>(queryKeys.purchaseOrders.detail('po-1'))?.data).toEqual(expect.objectContaining({
+            id: 'po-1',
+            receiptId: 'receipt-1',
+            purchaseOrderId: 'po-1',
+            status: 'PARTIALLY_RECEIVED',
+            allowedActions: [],
+            lines: [expect.objectContaining({
+                purchaseOrderItemId: 'po-item-1',
+                quantity: '1.25',
+            })],
+        })));
+        expect(client.isMutating()).toBe(1);
         await waitFor(() => {
             expect(client.getQueryState(inventoryListKey)?.isInvalidated).toBe(true);
             expect(client.getQueryState(inventoryDetailKey)?.isInvalidated).toBe(true);
         });
+        authoritative.resolve({ data: makeOrder('PARTIALLY_RECEIVED', 5) });
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+        expect(client.getQueryData<{ data: ReturnType<typeof makeOrder> }>(
+            queryKeys.purchaseOrders.detail('po-1'),
+        )?.data).toEqual(expect.objectContaining({
+            id: 'po-1',
+            status: 'PARTIALLY_RECEIVED',
+            version: 5,
+        }));
     });
 
     it('requires a manager mapping for unresolved legacy lines then refetches the new version', async () => {
