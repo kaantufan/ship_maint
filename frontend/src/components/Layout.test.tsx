@@ -23,10 +23,16 @@ import {
 } from '../services/inventoryCommandRegistry';
 import Layout from './Layout';
 import { parseQuantityDecimalString } from '../lib/decimalString';
+import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
 // ─── Stub every complex dependency ───────────────────────────────────────────
 
-const network = vi.hoisted(() => ({ initialize: vi.fn(), cleanup: vi.fn() }));
+const network = vi.hoisted(() => ({
+    initialize: vi.fn(),
+    cleanup: vi.fn(),
+    isOnline: true,
+    onlineGeneration: 0,
+}));
 
 vi.mock('react-router-dom', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router-dom')>();
@@ -65,7 +71,10 @@ vi.mock('../store/adminStore', () => ({
 }));
 
 vi.mock('../store/networkStore', () => ({
-    useNetworkStore: () => ({ initialize: network.initialize }),
+    useNetworkStore: Object.assign(
+        <T,>(selector: (state: typeof network) => T): T => selector(network),
+        { getState: () => network },
+    ),
 }));
 
 vi.mock('../hooks/useBranding', () => ({
@@ -170,6 +179,13 @@ vi.mock('../utils/pwa', () => ({
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+function completeCapabilities(overrides: CapabilityMap = {}): CapabilityMap {
+    return {
+        ...Object.fromEntries(Object.values(CAPABILITY_KEYS).map((key) => [key, false])),
+        ...overrides,
+    } as CapabilityMap;
+}
+
 const makeUser = (role: string): User => ({
     id: 'u-1',
     email: 'test@neryth.com',
@@ -177,9 +193,10 @@ const makeUser = (role: string): User => ({
     role: role as any,
     companyId: 'c-1',
     companyName: 'Neryth Co',
+    authzEpoch: 'epoch-1',
     // The shell now consumes server-authoritative capabilities. Keep this
     // isolated fixture explicit instead of relying on role mirrors.
-    capabilities: role === 'VIEWER'
+    capabilities: completeCapabilities(role === 'VIEWER'
         ? { 'reports.read': true, 'procurement.read': true }
         : role === 'ADMIN' || role === 'SUPER_ADMIN'
             ? {
@@ -191,7 +208,7 @@ const makeUser = (role: string): User => ({
                 'manuals.read': true,
                 'personnel.operational.manage': true,
             }
-            : {},
+            : {}),
 });
 
 function renderLayout(role: string, user = makeUser(role)) {
@@ -231,8 +248,20 @@ beforeEach(() => {
     network.initialize.mockReset();
     network.cleanup.mockReset();
     network.initialize.mockReturnValue(network.cleanup);
+    network.isOnline = true;
+    network.onlineGeneration = 0;
     mockViewport(true);
-    vi.mocked(authAPI.me).mockResolvedValue({ data: { company: null } } as never);
+    vi.mocked(authAPI.me).mockImplementation(async () => {
+        const user = useAuthStore.getState().user;
+        return {
+            data: user
+                ? {
+                    ...user,
+                    company: { name: user.companyName, terminology: null },
+                }
+                : { company: null },
+        } as never;
+    });
     clearInventoryCommandRegistry();
     useAuthStore.setState({
         token: null,
@@ -377,16 +406,14 @@ describe('Layout — same-principal auth hydration', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('Layout — settings nav link visibility (admin-only)', () => {
-    it('shows settings navigation link for ADMIN role', () => {
+    it('shows settings navigation link for ADMIN role after /auth/me capability validation', async () => {
         renderLayout('ADMIN');
-        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
-        expect(settingsLink).not.toBeNull();
+        await waitFor(() => expect(document.querySelector('[href="/settings"]')).not.toBeNull());
     });
 
-    it('shows settings navigation link for SUPER_ADMIN', () => {
+    it('shows settings navigation link for SUPER_ADMIN after /auth/me capability validation', async () => {
         renderLayout('SUPER_ADMIN');
-        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
-        expect(settingsLink).not.toBeNull();
+        await waitFor(() => expect(document.querySelector('[href="/settings"]')).not.toBeNull());
     });
 
     it('does NOT show settings link for TECHNICIAN', () => {
@@ -425,10 +452,10 @@ describe('Layout — route-aligned sidebar visibility', () => {
         expect(document.querySelector('[href="/checklists"]')).toBeNull();
     });
 
-    it('keeps VIEWER read-only report and purchase-order links', () => {
+    it('keeps VIEWER read-only report and purchase-order links after validation', async () => {
         renderLayout('VIEWER');
 
-        expect(document.querySelector('[href="/reports"]')).not.toBeNull();
+        await waitFor(() => expect(document.querySelector('[href="/reports"]')).not.toBeNull());
         expect(document.querySelector('[href="/purchase-orders"]')).not.toBeNull();
         expect(document.querySelector('[href="/slas"]')).toBeNull();
         expect(document.querySelector('[href="/checklists"]')).toBeNull();

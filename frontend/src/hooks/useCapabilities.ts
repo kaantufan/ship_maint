@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import api from '../services/client';
+import { authAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -18,11 +19,10 @@ interface FacilityCapabilityResponse {
     authzEpoch?: string;
 }
 
-interface AuthoritativeCapabilitySnapshot {
-    actorId: string;
-    facilityId: string;
-    authzEpoch: string;
-    response: FacilityCapabilityResponse & { capabilities: CapabilityMap; authzEpoch: string };
+interface GlobalCapabilityResponse {
+    id?: string;
+    capabilities?: CapabilityMap;
+    authzEpoch?: string;
 }
 
 const EMPTY_CAPABILITIES: CapabilityMap = Object.fromEntries(
@@ -57,6 +57,29 @@ function isCompleteCapabilitySnapshot(
     ));
 }
 
+function isCompleteGlobalCapabilitySnapshot(
+    response: GlobalCapabilityResponse | null | undefined,
+    actorId: string,
+    authzEpoch: string,
+): response is GlobalCapabilityResponse & { id: string; capabilities: CapabilityMap; authzEpoch: string } {
+    if (!response || response.id !== actorId || response.authzEpoch !== authzEpoch) {
+        return false;
+    }
+    const capabilities = response.capabilities;
+    if (!capabilities) return false;
+    return Object.values(CAPABILITY_KEYS).every((key) => (
+        Object.prototype.hasOwnProperty.call(capabilities, key)
+        && typeof capabilities[key] === 'boolean'
+    ));
+}
+
+function assertCurrentOnlineGeneration(expectedGeneration: number): void {
+    const network = useNetworkStore.getState();
+    if (!network.isOnline || network.onlineGeneration !== expectedGeneration) {
+        throw new Error('Capability response crossed a connectivity boundary');
+    }
+}
+
 /**
  * Reads the server-authoritative actor/facility capability snapshot.
  *
@@ -70,59 +93,54 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const facilityId = facilityIdOverride === undefined ? selectedFacilityId : facilityIdOverride;
     const actorId = user?.id ?? null;
     const authzEpoch = user?.authzEpoch ?? 'unknown';
-    const globalCapabilities = user?.capabilities as CapabilityMap | undefined;
     const isOnline = useNetworkStore((state) => state.isOnline);
-    const previousSnapshotRef = useRef<AuthoritativeCapabilitySnapshot | null>(null);
+    const onlineGeneration = useNetworkStore((state) => state.onlineGeneration);
 
     const featuresKeyFactory = queryKeys.facilities?.features;
-    const query = useQuery<FacilityCapabilityResponse | null>({
+    const facilityQuery = useQuery<FacilityCapabilityResponse | null>({
         // A minimal isolated shell test may mock only auth query keys. Keep
         // the hook deterministic there while the real app always uses the
         // actor/epoch-aware factory above.
-        queryKey: featuresKeyFactory
-            ? featuresKeyFactory(facilityId ?? '', actorId ?? '', authzEpoch)
-            : ['facility-features', facilityId ?? '', actorId ?? '', authzEpoch],
+        queryKey: [
+            ...(featuresKeyFactory
+                ? featuresKeyFactory(facilityId ?? '', actorId ?? '', authzEpoch)
+                : ['facility-features', facilityId ?? '', actorId ?? '', authzEpoch]),
+            onlineGeneration,
+        ],
         queryFn: async () => {
             if (!facilityId) return null;
+            const requestedGeneration = onlineGeneration;
             const response = await api.get(`/facilities/${facilityId}/features`);
+            assertCurrentOnlineGeneration(requestedGeneration);
             return response.data?.data as FacilityCapabilityResponse;
         },
-        enabled: Boolean(facilityId && actorId),
+        enabled: Boolean(facilityId && actorId && isOnline),
         staleTime: 5 * 60 * 1000,
+        gcTime: Infinity,
+        refetchOnReconnect: 'always',
+    });
+
+    const globalQuery = useQuery<GlobalCapabilityResponse | null>({
+        queryKey: ['auth-capabilities', actorId ?? '', authzEpoch, onlineGeneration],
+        queryFn: async () => {
+            if (!actorId) return null;
+            const requestedGeneration = onlineGeneration;
+            const response = await authAPI.me();
+            assertCurrentOnlineGeneration(requestedGeneration);
+            return response?.data as GlobalCapabilityResponse;
+        },
+        enabled: Boolean(!facilityId && actorId && isOnline),
+        staleTime: 5 * 60 * 1000,
+        gcTime: Infinity,
+        refetchOnReconnect: 'always',
     });
 
     const hasCompleteFacilitySnapshot = Boolean(
-        facilityId && isCompleteCapabilitySnapshot(query.data, facilityId, authzEpoch),
+        facilityId && isCompleteCapabilitySnapshot(facilityQuery.data, facilityId, authzEpoch),
     );
-
-    // React Query intentionally retains `data` while an invalidation or
-    // background refetch is running. That value is only safe when it belongs
-    // to the exact actor/facility/authorization epoch currently in scope.
-    // Keep a typed copy for identity comparison, but never expose it while
-    // the current query is fetching, stale, or errored.
-    if (
+    const hasCompleteGlobalSnapshot = Boolean(
         actorId
-        && facilityId
-        && isOnline
-        && hasCompleteFacilitySnapshot
-        && !query.isError
-        && !query.isFetching
-        && !query.isStale
-    ) {
-        previousSnapshotRef.current = {
-            actorId,
-            facilityId,
-            authzEpoch,
-            response: query.data as FacilityCapabilityResponse & { capabilities: CapabilityMap; authzEpoch: string },
-        };
-    }
-
-    const currentSnapshotIdentityMatches = Boolean(
-        actorId
-        && facilityId
-        && previousSnapshotRef.current?.actorId === actorId
-        && previousSnapshotRef.current.facilityId === facilityId
-        && previousSnapshotRef.current.authzEpoch === authzEpoch,
+        && isCompleteGlobalCapabilitySnapshot(globalQuery.data, actorId, authzEpoch),
     );
 
     const hasFreshFacilitySnapshot = Boolean(
@@ -130,21 +148,35 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         && actorId
         && isOnline
         && hasCompleteFacilitySnapshot
-        && currentSnapshotIdentityMatches
-        && !query.isError
-        && !query.isFetching
-        && !query.isStale
+        && !facilityQuery.isError
+        && !facilityQuery.isFetching
+        && !facilityQuery.isStale
+    );
+    const hasFreshGlobalSnapshot = Boolean(
+        !facilityId
+        && actorId
+        && isOnline
+        && hasCompleteGlobalSnapshot
+        && !globalQuery.isError
+        && !globalQuery.isFetching
+        && !globalQuery.isStale
     );
 
-    // Offline access is intentionally narrower than the last online
-    // authorization decision. It is available only to the same principal,
-    // facility and authorization epoch, and only for canonical `.read`
-    // capabilities. Mutations remain denied even if the online snapshot
-    // previously allowed them.
-    const hasOfflineReadSnapshot = Boolean(
+    // The connectivity generation is part of both query identities. Going
+    // offline keeps the exact last online generation available for read-only
+    // route survival, while reconnecting advances the generation and forces a
+    // new empty query state until the server revalidates it.
+    const hasOfflineFacilityReadSnapshot = Boolean(
         !isOnline
-        && currentSnapshotIdentityMatches
-        && previousSnapshotRef.current,
+        && facilityId
+        && actorId
+        && hasCompleteFacilitySnapshot
+    );
+    const hasOfflineGlobalReadSnapshot = Boolean(
+        !isOnline
+        && !facilityId
+        && actorId
+        && hasCompleteGlobalSnapshot
     );
 
     const capabilities = useMemo<CapabilityMap>(() => {
@@ -154,43 +186,58 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         // switch is loading or the request has failed.
         if (facilityId) {
             if (hasFreshFacilitySnapshot) {
-                return { ...EMPTY_CAPABILITIES, ...query.data!.capabilities };
+                return { ...EMPTY_CAPABILITIES, ...facilityQuery.data!.capabilities };
             }
-            if (hasOfflineReadSnapshot && previousSnapshotRef.current) {
-                return projectReadOnlyCapabilities(previousSnapshotRef.current.response.capabilities);
+            if (hasOfflineFacilityReadSnapshot) {
+                return projectReadOnlyCapabilities(facilityQuery.data!.capabilities!);
             }
             return EMPTY_CAPABILITIES;
         }
 
-        // A null facility is the explicit tenant/global context (admin access
-        // management, settings, facility list). Partial global snapshots are
-        // safe because missing keys remain false.
-        return { ...EMPTY_CAPABILITIES, ...(globalCapabilities ?? {}) };
+        // Global writes are not restored from the persisted auth store. The
+        // dedicated /auth/me decision must be complete for this actor/epoch
+        // and the current online generation.
+        if (hasFreshGlobalSnapshot) {
+            return { ...EMPTY_CAPABILITIES, ...globalQuery.data!.capabilities };
+        }
+        if (hasOfflineGlobalReadSnapshot) {
+            return projectReadOnlyCapabilities(globalQuery.data!.capabilities!);
+        }
+        return EMPTY_CAPABILITIES;
     }, [
         facilityId,
-        globalCapabilities,
+        facilityQuery.data,
+        globalQuery.data,
         hasFreshFacilitySnapshot,
-        hasOfflineReadSnapshot,
-        query.data,
+        hasFreshGlobalSnapshot,
+        hasOfflineFacilityReadSnapshot,
+        hasOfflineGlobalReadSnapshot,
     ]);
 
     const can = (capability: CapabilityKey): boolean => hasCapability(capabilities, capability);
     const hasAuthoritativeSnapshot = facilityId
-        ? hasFreshFacilitySnapshot || hasOfflineReadSnapshot
-        : Boolean(globalCapabilities);
+        ? hasFreshFacilitySnapshot || hasOfflineFacilityReadSnapshot
+        : hasFreshGlobalSnapshot || hasOfflineGlobalReadSnapshot;
+    const activeQuery = facilityId ? facilityQuery : globalQuery;
+    const hasOfflineReadSnapshot = facilityId
+        ? hasOfflineFacilityReadSnapshot
+        : hasOfflineGlobalReadSnapshot;
+    const snapshotAuthzEpoch = facilityId
+        ? hasCompleteFacilitySnapshot ? facilityQuery.data?.authzEpoch : undefined
+        : hasCompleteGlobalSnapshot ? globalQuery.data?.authzEpoch : undefined;
 
     return {
         capabilities,
         hasAuthoritativeSnapshot,
         can,
         facilityId,
-        authzEpoch: hasCompleteFacilitySnapshot ? query.data!.authzEpoch : authzEpoch,
+        authzEpoch: snapshotAuthzEpoch ?? authzEpoch,
         isLoading: hasOfflineReadSnapshot
             ? false
-            : Boolean(facilityId && actorId) && query.isLoading,
-        isFetching: hasOfflineReadSnapshot ? false : query.isFetching,
-        isError: query.isError,
-        error: query.error,
-        refetch: query.refetch,
+            : Boolean(actorId) && activeQuery.isLoading,
+        isFetching: hasOfflineReadSnapshot ? false : activeQuery.isFetching,
+        isError: activeQuery.isError,
+        error: activeQuery.error,
+        refetch: activeQuery.refetch,
     };
 }

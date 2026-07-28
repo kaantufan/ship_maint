@@ -32,6 +32,7 @@ describe('networkStore subscription lifecycle', () => {
 
         expect(transitionInjected).toBe(true);
         expect(useNetworkStore.getState().isOnline).toBe(false);
+        expect(useNetworkStore.getState().onlineGeneration).toBe(0);
         cleanup();
     });
 
@@ -65,6 +66,7 @@ describe('networkStore subscription lifecycle', () => {
         setNavigatorOnline(true);
         window.dispatchEvent(new Event('online'));
         expect(useNetworkStore.getState().isOnline).toBe(true);
+        expect(useNetworkStore.getState().onlineGeneration).toBe(1);
         expect(removed.size).toBe(0);
 
         releaseSecond();
@@ -76,5 +78,25 @@ describe('networkStore subscription lifecycle', () => {
 
         releaseSecond();
         expect(window.removeEventListener).toHaveBeenCalledTimes(2);
+    });
+
+    it('increments the online generation only for an offline-to-online transition', async () => {
+        setNavigatorOnline(true);
+        const { useNetworkStore } = await import('./networkStore');
+        const cleanup = useNetworkStore.getState().initialize();
+        const initialGeneration = useNetworkStore.getState().onlineGeneration;
+
+        useNetworkStore.getState().setOnline(true);
+        window.dispatchEvent(new Event('online'));
+        expect(useNetworkStore.getState().onlineGeneration).toBe(initialGeneration);
+
+        useNetworkStore.getState().setOnline(false);
+        expect(useNetworkStore.getState().onlineGeneration).toBe(initialGeneration);
+        useNetworkStore.getState().setOnline(true);
+        expect(useNetworkStore.getState().onlineGeneration).toBe(initialGeneration + 1);
+
+        useNetworkStore.getState().setOnline(true);
+        expect(useNetworkStore.getState().onlineGeneration).toBe(initialGeneration + 1);
+        cleanup();
     });
 });

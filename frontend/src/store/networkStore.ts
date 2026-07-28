@@ -2,18 +2,36 @@ import { create } from 'zustand';
 
 interface NetworkState {
     isOnline: boolean;
+    /**
+     * Monotonic connectivity identity. It advances only after a confirmed
+     * offline -> online transition so authorization queries can require a new
+     * server decision instead of trusting a still-fresh pre-disconnect cache.
+     */
+    onlineGeneration: number;
     setOnline: (online: boolean) => void;
     initialize: () => () => void;
 }
 
 let networkLeaseCount = 0;
 
+function applyOnlineState(isOnline: boolean) {
+    useNetworkStore.setState((state) => {
+        if (state.isOnline === isOnline) return state;
+        return {
+            isOnline,
+            onlineGeneration: isOnline
+                ? state.onlineGeneration + 1
+                : state.onlineGeneration,
+        };
+    });
+}
+
 function handleOnline() {
-    useNetworkStore.setState({ isOnline: true });
+    applyOnlineState(true);
 }
 
 function handleOffline() {
-    useNetworkStore.setState({ isOnline: false });
+    applyOnlineState(false);
 }
 
 function initializeNetworkSubscription(): () => void {
@@ -33,7 +51,7 @@ function initializeNetworkSubscription(): () => void {
     // Register both listeners before reconciling the current snapshot. If the
     // browser changes state between listener registration calls, this read
     // closes the gap; later events are handled by the named listeners.
-    useNetworkStore.setState({ isOnline: navigator.onLine });
+    applyOnlineState(navigator.onLine);
 
     let released = false;
     return () => {
@@ -49,7 +67,18 @@ function initializeNetworkSubscription(): () => void {
 
 export const useNetworkStore = create<NetworkState>((set) => ({
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    onlineGeneration: 0,
 
-    setOnline: (online) => set({ isOnline: online }),
+    setOnline: (online) => {
+        set((state) => {
+            if (state.isOnline === online) return state;
+            return {
+                isOnline: online,
+                onlineGeneration: online
+                    ? state.onlineGeneration + 1
+                    : state.onlineGeneration,
+            };
+        });
+    },
     initialize: initializeNetworkSubscription,
 }));
