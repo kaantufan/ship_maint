@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Prisma, NotificationDeliveryStatus, NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
+import { Prisma, NotificationDeliveryStatus, NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
@@ -33,6 +33,8 @@ export const NOTIFICATION_OUTBOX_MAX_ATTEMPTS = 5;
 export const NOTIFICATION_OUTBOX_BATCH_SIZE = 100;
 const EMAIL_RECIPIENT_LOCK_TIMEOUT_MS = 5_000;
 const EMAIL_SUBMISSION_TRANSACTION_TIMEOUT_MS = 130_000;
+const NOTIFICATION_ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
+const RECIPIENT_FACILITY_ACCESS_REVOKED = 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED';
 
 type OutboxRow = {
   id: string;
@@ -59,6 +61,106 @@ type OutboxRow = {
 };
 
 type ClaimedOutboxRow = OutboxRow & { lockToken: string };
+
+type RecipientScopeResult = {
+  allowed: true;
+  recipient: {
+    id: string;
+    companyId: string;
+    role: UserRole;
+    isActive: boolean;
+    deletedAt: Date | null;
+    emailDeliveryComplaintAt: Date | null;
+  };
+} | {
+  allowed: false;
+  reason: string;
+};
+
+async function resolveRecipientScope(
+  db: TenantPrismaClient,
+  row: Pick<OutboxRow, 'recipientId' | 'companyId' | 'facilityId'>,
+  lockRows = false,
+): Promise<RecipientScopeResult> {
+  if (!row.recipientId) return { allowed: false, reason: 'NOTIFICATION_RECIPIENT_MISSING' };
+  if (lockRows && typeof (db as any).$queryRaw === 'function') {
+    await (db as any).$queryRaw(Prisma.sql`
+      SELECT "id"
+        FROM "users"
+       WHERE "id" = ${row.recipientId}
+         AND "companyId" = ${row.companyId}
+       FOR UPDATE
+    `);
+  }
+  const recipient = await db.user.findFirst({
+    where: {
+      id: row.recipientId,
+      companyId: row.companyId,
+      isActive: true,
+      deletedAt: null,
+    },
+    select: {
+      id: true,
+      companyId: true,
+      role: true,
+      isActive: true,
+      deletedAt: true,
+      emailDeliveryComplaintAt: true,
+    },
+  });
+  if (
+    !recipient
+    || recipient.companyId !== row.companyId
+    || recipient.deletedAt
+    || !recipient.isActive
+  ) {
+    return { allowed: false, reason: 'NOTIFICATION_RECIPIENT_UNAVAILABLE' };
+  }
+  if (NOTIFICATION_ADMIN_ROLES.includes(
+    recipient.role as (typeof NOTIFICATION_ADMIN_ROLES)[number],
+  )) {
+    return { allowed: true, recipient };
+  }
+  if (!row.facilityId) {
+    return { allowed: false, reason: 'NOTIFICATION_RECIPIENT_FACILITY_SCOPE_REQUIRED' };
+  }
+  if (lockRows && typeof (db as any).$queryRaw === 'function') {
+    await (db as any).$queryRaw(Prisma.sql`
+      SELECT "id"
+        FROM "facility_assignments"
+       WHERE "companyId" = ${row.companyId}
+         AND "facilityId" = ${row.facilityId}
+         AND "userId" = ${row.recipientId}
+       FOR UPDATE
+    `);
+  }
+  if (typeof (db as any).facilityAssignment?.findFirst !== 'function') {
+    return { allowed: false, reason: RECIPIENT_FACILITY_ACCESS_REVOKED };
+  }
+  const assignment = await (db as any).facilityAssignment.findFirst({
+    where: {
+      companyId: row.companyId,
+      facilityId: row.facilityId,
+      userId: row.recipientId,
+    },
+    select: { id: true },
+  });
+  if (!assignment) return { allowed: false, reason: RECIPIENT_FACILITY_ACCESS_REVOKED };
+  return { allowed: true, recipient };
+}
+
+async function withRecipientScopeLock<T>(
+  db: TenantPrismaClient,
+  row: ClaimedOutboxRow,
+  run: (lockedDb: TenantPrismaClient, scope: RecipientScopeResult) => Promise<T>,
+): Promise<T> {
+  if (typeof (db as any).$transaction !== 'function') {
+    return run(db, await resolveRecipientScope(db, row));
+  }
+  return (db as any).$transaction(async (tx: TenantPrismaClient) => (
+    run(tx, await resolveRecipientScope(tx, row, true))
+  ));
+}
 
 function validActionUrl(value: string): boolean {
   if (!value.startsWith('/') || value.startsWith('//')) return false;
@@ -424,36 +526,38 @@ export async function processNotificationOutboxRow(
     return (await markDead(db, row, 'INVALID_NOTIFICATION_ACTION_URL')) ? 'dead' : 'retry';
   }
   if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
+  if (row.channel === NotificationOutboxChannel.IN_APP) {
+    return withRecipientScopeLock(db, row, async (lockedDb, scope) => {
+      if (!scope.allowed) {
+        return (await markDead(lockedDb, row, scope.reason)) ? 'dead' : 'retry';
+      }
+      if (!(await preferenceEnabled(lockedDb, row, policy.preferenceType))) {
+        return (await markSent(lockedDb, row)) ? 'sent' : 'retry';
+      }
+      try {
+        await deliverInApp(lockedDb, row, policy.notificationType);
+        return (await markSent(lockedDb, row)) ? 'sent' : 'retry';
+      } catch (error) {
+        if (!(await markFailure(lockedDb, row, error))) return 'retry';
+        return row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS ? 'dead' : 'retry';
+      }
+    });
+  }
+
+  const initialScope = await resolveRecipientScope(db, row);
+  if (!initialScope.allowed) {
+    return (await markDead(db, row, initialScope.reason)) ? 'dead' : 'retry';
+  }
   if (!(await preferenceEnabled(db, row, policy.preferenceType))) {
     return (await markSent(db, row)) ? 'sent' : 'retry';
   }
-  if (row.channel === NotificationOutboxChannel.IN_APP) {
-    try {
-      await deliverInApp(db, row, policy.notificationType);
-      return (await markSent(db, row)) ? 'sent' : 'retry';
-    } catch (error) {
-      if (!(await markFailure(db, row, error))) return 'retry';
-      return row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS ? 'dead' : 'retry';
-    }
-  }
-
   if (!row.recipientEmailSnapshot) {
     const missing = new Error('NOTIFICATION_EMAIL_MISSING');
     if (!(await markFailure(db, row, missing))) return 'retry';
     return row.attemptCount >= NOTIFICATION_OUTBOX_MAX_ATTEMPTS ? 'dead' : 'retry';
   }
-  if (!row.recipientId) {
-    return (await markDead(db, row, 'NOTIFICATION_RECIPIENT_MISSING')) ? 'dead' : 'retry';
-  }
-  const recipientId = row.recipientId;
-
-  const recipient = await db.user.findFirst({
-    where: { id: recipientId, companyId: row.companyId },
-    select: { id: true, companyId: true, isActive: true, deletedAt: true, emailDeliveryComplaintAt: true },
-  });
-  if (!recipient || recipient.companyId !== row.companyId || recipient.deletedAt || !recipient.isActive) {
-    return (await markDead(db, row, 'NOTIFICATION_RECIPIENT_UNAVAILABLE')) ? 'dead' : 'retry';
-  }
+  const recipientId = initialScope.recipient.id;
+  const recipient = initialScope.recipient;
   if (recipient.emailDeliveryComplaintAt) {
     return (await markDead(db, row, 'EMAIL_COMPLAINT_SUPPRESSED')) ? 'dead' : 'retry';
   }
@@ -466,21 +570,14 @@ export async function processNotificationOutboxRow(
   );
   if (!armed) return 'retry';
   return withEmailRecipientSubmissionLock<'sent' | 'dead' | 'retry' | 'unknown'>(db, row, async (lockedDb) => {
-    const lockedRecipient = await lockedDb.user.findFirst({
-      where: { id: recipientId, companyId: row.companyId },
-      select: { id: true, companyId: true, isActive: true, deletedAt: true, emailDeliveryComplaintAt: true },
-    });
-    if (
-      !lockedRecipient
-      || lockedRecipient.companyId !== row.companyId
-      || lockedRecipient.deletedAt
-      || !lockedRecipient.isActive
-    ) {
+    const lockedScope = await resolveRecipientScope(lockedDb, row, true);
+    if (!lockedScope.allowed) {
       return finalizeEmailFailure(lockedDb, row, armed.attemptId, {
-        code: 'NOTIFICATION_RECIPIENT_UNAVAILABLE',
+        code: lockedScope.reason,
         retryable: false,
       });
     }
+    const lockedRecipient = lockedScope.recipient;
     if (lockedRecipient.emailDeliveryComplaintAt) {
       return finalizeEmailFailure(lockedDb, row, armed.attemptId, {
         code: 'EMAIL_COMPLAINT_SUPPRESSED',
@@ -704,18 +801,78 @@ export async function replayNotificationOutbox(
   companyId: string,
   outboxId: string,
 ): Promise<boolean> {
-  const result = await db.notificationOutbox.updateMany({
-    where: {
-      id: outboxId,
-      companyId,
-      status: NotificationOutboxStatus.DEAD_LETTER,
-      eventType: { notIn: [TENANT_ACCESS_INVITATION_EVENT, ...SECURITY_EVENT_TYPES] },
-      OR: [
-        { deliveryStatus: null },
-        { deliveryStatus: { not: NotificationDeliveryStatus.SUBMISSION_UNKNOWN } },
-      ],
-    },
-    data: { status: NotificationOutboxStatus.PENDING, availableAt: new Date(), processedAt: null, lockExpiresAt: null, lockToken: null, lastError: null, attemptCount: 0 },
-  });
-  return result.count === 1;
+  const run = async (tx: TenantPrismaClient): Promise<boolean> => {
+    if (typeof (tx as any).$queryRaw === 'function') {
+      await (tx as any).$queryRaw(Prisma.sql`
+        SELECT "id"
+          FROM "notification_outbox"
+         WHERE "id" = ${outboxId}
+           AND "companyId" = ${companyId}
+         FOR UPDATE
+      `);
+    }
+    if (typeof (tx as any).notificationOutbox?.findFirst !== 'function') return false;
+    const candidate = await (tx as any).notificationOutbox.findFirst({
+      where: {
+        id: outboxId,
+        companyId,
+        status: NotificationOutboxStatus.DEAD_LETTER,
+        eventType: { notIn: [TENANT_ACCESS_INVITATION_EVENT, ...SECURITY_EVENT_TYPES] },
+        OR: [
+          { deliveryStatus: null },
+          { deliveryStatus: { not: NotificationDeliveryStatus.SUBMISSION_UNKNOWN } },
+        ],
+      },
+      select: {
+        id: true,
+        companyId: true,
+        facilityId: true,
+        recipientId: true,
+      },
+    });
+    if (!candidate) return false;
+    const scope = await resolveRecipientScope(tx, candidate, true);
+    if (!scope.allowed) {
+      await tx.notificationOutbox.updateMany({
+        where: {
+          id: outboxId,
+          companyId,
+          status: NotificationOutboxStatus.DEAD_LETTER,
+        },
+        data: {
+          processedAt: new Date(),
+          lockExpiresAt: null,
+          lockToken: null,
+          lastError: scope.reason,
+        },
+      });
+      return false;
+    }
+    const result = await tx.notificationOutbox.updateMany({
+      where: {
+        id: outboxId,
+        companyId,
+        status: NotificationOutboxStatus.DEAD_LETTER,
+        eventType: { notIn: [TENANT_ACCESS_INVITATION_EVENT, ...SECURITY_EVENT_TYPES] },
+        OR: [
+          { deliveryStatus: null },
+          { deliveryStatus: { not: NotificationDeliveryStatus.SUBMISSION_UNKNOWN } },
+        ],
+      },
+      data: {
+        status: NotificationOutboxStatus.PENDING,
+        availableAt: new Date(),
+        processedAt: null,
+        lockExpiresAt: null,
+        lockToken: null,
+        lastError: null,
+        attemptCount: 0,
+      },
+    });
+    return result.count === 1;
+  };
+  if (typeof (db as any).$transaction === 'function') {
+    return (db as any).$transaction((tx: TenantPrismaClient) => run(tx));
+  }
+  return run(db);
 }

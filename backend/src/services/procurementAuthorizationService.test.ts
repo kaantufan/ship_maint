@@ -214,6 +214,35 @@ describe('procurement approver resolver', () => {
     })).resolves.toEqual([]);
   });
 
+  it.each([UserRole.VIEWER, UserRole.REQUESTER])(
+    'never advertises material-request writes to a %s owner',
+    async (role) => {
+      const owner = { id: REQUESTER_ID, companyId: COMPANY_ID, name: role, role };
+      const rows = [{ id: 'manager', role: UserRole.MANAGER, facilityAssignments: [{ id: 'assignment' }] }];
+      const request = {
+        companyId: COMPANY_ID,
+        facilityId: FACILITY_ID,
+        requestedById: REQUESTER_ID,
+      };
+
+      await expect(resolveMaterialRequestAllowedActions(
+        dbWith(rows, owner),
+        owner,
+        { ...request, status: 'DRAFT' },
+      )).resolves.toEqual([]);
+      await expect(resolveMaterialRequestAllowedActions(
+        dbWith(rows, owner),
+        owner,
+        { ...request, status: 'PENDING_APPROVAL' },
+      )).resolves.toEqual([]);
+      await expect(resolveMaterialRequestAllowedActions(
+        dbWith(rows, owner),
+        owner,
+        { ...request, status: 'REJECTED' },
+      )).resolves.toEqual([]);
+    },
+  );
+
   it('advertises SENT cancellation only when receipts and both received mirrors are zero', async () => {
     const manager = { id: 'manager', companyId: COMPANY_ID, name: 'Manager', role: UserRole.MANAGER };
     const base = {

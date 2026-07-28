@@ -177,7 +177,15 @@ describe('procurement command idempotency', () => {
   it('writes tenant-scoped audit and preference-aware outbox rows', async () => {
     const tx: any = {
       procurementAudit: { create: vi.fn().mockResolvedValue({}) },
-      user: { findMany: vi.fn().mockResolvedValue([{ id: 'manager', name: 'Manager', email: 'manager@example.test' }]) },
+      user: { findMany: vi.fn().mockResolvedValue([{
+        id: 'manager',
+        companyId: actor.companyId,
+        name: 'Manager',
+        email: 'manager@example.test',
+        role: UserRole.MANAGER,
+        emailDeliveryComplaintAt: null,
+      }]) },
+      facilityAssignment: { findMany: vi.fn().mockResolvedValue([{ userId: 'manager' }]) },
       notificationPreference: { findMany: vi.fn().mockResolvedValue([{ userId: 'manager', channel: NotificationOutboxChannel.EMAIL, type: 'PURCHASE_ORDER_APPROVAL_REQUIRED', enabled: true }]) },
       notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
     };
@@ -288,7 +296,15 @@ describe('procurement command idempotency', () => {
 
   it('uses safe in-app defaults when notification preferences are unavailable', async () => {
     const tx: any = {
-      user: { findMany: vi.fn().mockResolvedValue([{ id: 'manager', name: 'Manager', email: 'manager@example.test' }]) },
+      user: { findMany: vi.fn().mockResolvedValue([{
+        id: 'manager',
+        companyId: actor.companyId,
+        name: 'Manager',
+        email: 'manager@example.test',
+        role: UserRole.MANAGER,
+        emailDeliveryComplaintAt: null,
+      }]) },
+      facilityAssignment: { findMany: vi.fn().mockResolvedValue([{ userId: 'manager' }]) },
       notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
     };
     await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'event-no-preferences', [
@@ -296,5 +312,47 @@ describe('procurement command idempotency', () => {
     ]);
     expect(tx.notificationOutbox.create).toHaveBeenCalledTimes(1);
     expect(tx.notificationOutbox.create.mock.calls[0][0].data.channel).toBe(NotificationOutboxChannel.IN_APP);
+  });
+
+  it('filters recipients by live tenant and facility scope while keeping tenant admins exempt', async () => {
+    const recipient = {
+      id: 'recipient',
+      companyId: actor.companyId,
+      name: 'Recipient',
+      email: 'recipient@example.test',
+      role: UserRole.TECHNICIAN,
+      emailDeliveryComplaintAt: null,
+    };
+    const notificationOutbox = { create: vi.fn().mockResolvedValue({}) };
+    const tx: any = {
+      user: { findMany: vi.fn().mockResolvedValue([recipient]) },
+      facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
+      notificationOutbox,
+    };
+    const event = [{
+      userId: recipient.id,
+      actionUrl: '/material-requests/request-1',
+      title: 'Cancelled',
+      message: 'Cancelled',
+      eventType: 'MATERIAL_REQUEST_CANCELLED',
+    }];
+
+    await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'revoked-event', event);
+    expect(notificationOutbox.create).not.toHaveBeenCalled();
+
+    tx.user.findMany.mockResolvedValueOnce([{ ...recipient, companyId: 'other-company' }]);
+    tx.facilityAssignment.findMany.mockResolvedValueOnce([{ userId: recipient.id }]);
+    await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'cross-tenant-event', event);
+    expect(notificationOutbox.create).not.toHaveBeenCalled();
+
+    tx.user.findMany.mockResolvedValueOnce([{ ...recipient, role: UserRole.ADMIN }]);
+    tx.facilityAssignment.findMany.mockResolvedValueOnce([]);
+    await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'admin-event', event);
+    expect(notificationOutbox.create).toHaveBeenCalledTimes(1);
+
+    tx.user.findMany.mockResolvedValueOnce([recipient]);
+    tx.facilityAssignment.findMany.mockResolvedValueOnce([{ userId: recipient.id }]);
+    await writeProcurementOutbox(tx, actor, actor.companyId, 'facility', 'assigned-event', event);
+    expect(notificationOutbox.create).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { ProcurementCommandStatus, ProcurementCommandType, ProcurementAuditAction, NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
+import { Prisma, ProcurementCommandStatus, ProcurementCommandType, ProcurementAuditAction, NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import type { ProcurementActor } from './procurementAuthorizationService';
 import { BadRequestError, ConflictError } from '../utils/errors';
@@ -221,19 +221,70 @@ export async function writeProcurementOutbox(
   }
   const ids = [...new Set([...unique.values()].map((recipient) => recipient.userId))];
   if (ids.length === 0) return;
+  if (typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw(Prisma.sql`
+      SELECT "id"
+        FROM "users"
+       WHERE "companyId" = ${companyId}
+         AND "id" IN (${Prisma.join(ids)})
+       FOR UPDATE
+    `);
+  }
   const users = await tx.user.findMany({
     where: { companyId, id: { in: ids }, isActive: true, deletedAt: null },
-    select: { id: true, name: true, email: true, emailDeliveryComplaintAt: true },
+    select: {
+      id: true,
+      companyId: true,
+      name: true,
+      email: true,
+      role: true,
+      emailDeliveryComplaintAt: true,
+    },
   });
-  const byId = new Map((users as Array<{
+  const liveUsers = (users as Array<{
     id: string;
+    companyId: string;
     name: string;
     email: string;
+    role: UserRole;
     emailDeliveryComplaintAt: Date | null;
-  }>).map((user) => [user.id, user]));
+  }>).filter((user) => user.companyId === companyId);
+  const scopedIds = liveUsers
+    .filter((user) => !ADMIN_ROLES.includes(user.role as (typeof ADMIN_ROLES)[number]))
+    .map((user) => user.id);
+  if (scopedIds.length > 0 && typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw(Prisma.sql`
+      SELECT "id"
+        FROM "facility_assignments"
+       WHERE "companyId" = ${companyId}
+         AND "facilityId" = ${facilityId}
+         AND "userId" IN (${Prisma.join(scopedIds)})
+       FOR UPDATE
+    `);
+  }
+  const assignments = scopedIds.length > 0 && typeof tx.facilityAssignment?.findMany === 'function'
+    ? await tx.facilityAssignment.findMany({
+      where: {
+        companyId,
+        facilityId,
+        userId: { in: scopedIds },
+      },
+      select: { userId: true },
+    })
+    : [];
+  const assignedIds = new Set(
+    (assignments as Array<{ userId: string }>).map((assignment) => assignment.userId),
+  );
+  const eligibleUsers = liveUsers.filter((user) => (
+    ADMIN_ROLES.includes(user.role as (typeof ADMIN_ROLES)[number])
+    || assignedIds.has(user.id)
+  ));
+  const byId = new Map(eligibleUsers.map((user) => [user.id, user]));
+  const eligibleIds = eligibleUsers.map((user) => user.id);
+  if (eligibleIds.length === 0) return;
   const preferences = typeof tx.notificationPreference?.findMany === 'function'
     ? await tx.notificationPreference.findMany({
-      where: { companyId, userId: { in: ids } },
+      where: { companyId, userId: { in: eligibleIds } },
       select: { userId: true, channel: true, type: true, enabled: true },
     })
     : [];

@@ -17,6 +17,9 @@ vi.mock('./procurementCommandService', () => ({
 }));
 vi.mock('./procurementAuthorizationService', () => ({
   assertCanApproveMaterialRequest: mocks.assertCanApproveMaterialRequest,
+  isMaterialRequestWriterRole: (role: UserRole) => (
+    [UserRole.TECHNICIAN, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN] as UserRole[]
+  ).includes(role),
   resolveMaterialRequestApprovers: vi.fn().mockResolvedValue({ eligibleIds: ['manager'] }),
   resolvePurchaseOrderApprovers: mocks.resolvePurchaseOrderApprovers,
   assertCanApprovePurchaseOrder: vi.fn(),

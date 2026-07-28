@@ -6,6 +6,7 @@ import type { ProcurementActor } from './procurementAuthorizationService';
 import {
   assertCanApproveMaterialRequest,
   assertCanApprovePurchaseOrder,
+  isMaterialRequestWriterRole,
   resolveMaterialRequestApprovers,
   resolvePurchaseOrderApprovers,
 } from './procurementAuthorizationService';
@@ -20,15 +21,8 @@ import { buildNestedPurchaseOrderItems, purchaseOrderService } from './purchaseO
 
 const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
 const isAdmin = (role: UserRole) => ADMIN_ROLES.includes(role as (typeof ADMIN_ROLES)[number]);
-const MATERIAL_REQUEST_WRITE_ROLES = [
-  UserRole.TECHNICIAN,
-  UserRole.MANAGER,
-  UserRole.ADMIN,
-  UserRole.SUPER_ADMIN,
-] as const;
-
 function assertMaterialRequestWriter(actor: ProcurementActor, code: string): void {
-  if (!MATERIAL_REQUEST_WRITE_ROLES.includes(actor.role as (typeof MATERIAL_REQUEST_WRITE_ROLES)[number])) {
+  if (!isMaterialRequestWriterRole(actor.role)) {
     throw new ForbiddenError('Technician or higher permission is required', code);
   }
 }
@@ -44,6 +38,7 @@ function assertMaterialRequestLifecycleActor(
   request: { requestedById: string },
   code: string,
 ): void {
+  assertMaterialRequestWriter(actor, code);
   if (request.requestedById !== actor.id && !isAdmin(actor.role) && actor.role !== UserRole.MANAGER) {
     throw new ForbiddenError('Only the requester or a facility manager may change this request', code);
   }

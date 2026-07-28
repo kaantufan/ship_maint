@@ -20,6 +20,18 @@ export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'REOP
 export type MaterialRequestAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'REOPEN' | 'CONVERT' | 'CANCEL';
 
 const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
+const MATERIAL_REQUEST_WRITE_ROLES = [
+  UserRole.TECHNICIAN,
+  UserRole.MANAGER,
+  UserRole.ADMIN,
+  UserRole.SUPER_ADMIN,
+] as const;
+
+export function isMaterialRequestWriterRole(role: UserRole): boolean {
+  return MATERIAL_REQUEST_WRITE_ROLES.includes(
+    role as (typeof MATERIAL_REQUEST_WRITE_ROLES)[number],
+  );
+}
 
 function stableIds(rows: Array<{ id: string }>): string[] {
   return [...new Set(rows.map((row) => row.id))].sort((a, b) => a.localeCompare(b));
@@ -265,6 +277,7 @@ export async function resolveMaterialRequestAllowedActions(
   },
 ): Promise<MaterialRequestAllowedAction[]> {
   if (actor.companyId !== request.companyId) return [];
+  if (!isMaterialRequestWriterRole(actor.role)) return [];
   const actions: MaterialRequestAllowedAction[] = [];
   const canManage = ([UserRole.MANAGER, ...ADMIN_ROLES] as string[]).includes(actor.role);
 

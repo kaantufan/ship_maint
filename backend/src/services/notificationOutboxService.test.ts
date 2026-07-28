@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
+import { NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
 import { buildEmailDeliveryCorrelation, verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
 import { reconcileExpiredEmailSubmissions } from './emailSubmissionQuarantineService';
 
@@ -56,11 +56,16 @@ function db(overrides: Record<string, any> = {}) {
   return {
     user: { findFirst: vi.fn().mockResolvedValue({
       id: 'user-1', companyId: 'company-1', isActive: true, deletedAt: null,
-      emailDeliveryComplaintAt: null,
+      role: UserRole.TECHNICIAN, emailDeliveryComplaintAt: null,
     }) },
+    facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment-1' }) },
     notificationPreference: { findFirst: vi.fn().mockResolvedValue(null) },
     notification: { upsert: vi.fn().mockResolvedValue({ id: 'notification-1', createdAt: new Date() }) },
-    notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn() },
+    notificationOutbox: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findMany: vi.fn(),
+      findFirst: vi.fn(),
+    },
     ...overrides,
   } as any;
 }
@@ -97,6 +102,105 @@ describe('notification outbox processor', () => {
     expect(tenant.notification.upsert).not.toHaveBeenCalled();
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({ status: NotificationOutboxStatus.DEAD_LETTER });
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toContain('UNKNOWN_NOTIFICATION_EVENT');
+  });
+
+  it.each([
+    NotificationOutboxChannel.IN_APP,
+    NotificationOutboxChannel.EMAIL,
+  ])('dead-letters a %s row when recipient facility access was revoked before dispatch', async (channel) => {
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1',
+        companyId: 'company-1',
+        role: UserRole.TECHNICIAN,
+        isActive: true,
+        deletedAt: null,
+        emailDeliveryComplaintAt: null,
+      }) },
+      facilityAssignment: { findFirst: vi.fn().mockResolvedValue(null) },
+      notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) },
+    });
+
+    await expect(processNotificationOutboxRow(tenant, row({ channel }))).resolves.toBe('dead');
+    expect(tenant.notification.upsert).not.toHaveBeenCalled();
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(sseMock).not.toHaveBeenCalled();
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      lastError: 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED',
+    });
+  });
+
+  it('keeps a revoked recipient terminal when an operator attempts replay', async () => {
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1',
+        companyId: 'company-1',
+        role: UserRole.TECHNICIAN,
+        isActive: true,
+        deletedAt: null,
+        emailDeliveryComplaintAt: null,
+      }) },
+      facilityAssignment: { findFirst: vi.fn().mockResolvedValue(null) },
+      notificationOutbox: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'outbox-1',
+          companyId: 'company-1',
+          facilityId: 'facility-1',
+          recipientId: 'user-1',
+        }),
+        findMany: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+
+    await expect(replayNotificationOutbox(tenant, 'company-1', 'outbox-1')).resolves.toBe(false);
+    expect(tenant.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'outbox-1',
+        companyId: 'company-1',
+        status: NotificationOutboxStatus.DEAD_LETTER,
+      }),
+      data: expect.objectContaining({
+        lastError: 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED',
+      }),
+    }));
+    expect(tenant.notificationOutbox.updateMany.mock.calls.some(
+      (call: any[]) => call[0]?.data?.status === NotificationOutboxStatus.PENDING,
+    )).toBe(false);
+  });
+
+  it('rejects a cross-tenant recipient, exempts tenant admins, and preserves valid assigned recipients', async () => {
+    const foreign = db({
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1',
+        companyId: 'other-company',
+        role: UserRole.TECHNICIAN,
+        isActive: true,
+        deletedAt: null,
+        emailDeliveryComplaintAt: null,
+      }) },
+    });
+    await expect(processNotificationOutboxRow(foreign, row())).resolves.toBe('dead');
+    expect(foreign.notification.upsert).not.toHaveBeenCalled();
+
+    const admin = db({
+      user: { findFirst: vi.fn().mockResolvedValue({
+        id: 'user-1',
+        companyId: 'company-1',
+        role: UserRole.ADMIN,
+        isActive: true,
+        deletedAt: null,
+        emailDeliveryComplaintAt: null,
+      }) },
+      facilityAssignment: { findFirst: vi.fn().mockResolvedValue(null) },
+    });
+    await expect(processNotificationOutboxRow(admin, row())).resolves.toBe('sent');
+    expect(admin.notification.upsert).toHaveBeenCalledTimes(1);
+
+    const assigned = db();
+    await expect(processNotificationOutboxRow(assigned, row())).resolves.toBe('sent');
+    expect(assigned.notification.upsert).toHaveBeenCalledTimes(1);
   });
 
   it('retries provider failure with bounded backoff and dead-letters at the limit', async () => {
@@ -421,6 +525,12 @@ describe('notification outbox processor', () => {
     await expect(renewNotificationOutboxLease(lost, { id: 'outbox-1', companyId: 'company-1', lockToken: 'lock-1' })).resolves.toBe(false);
 
     const empty = db({ notificationOutbox: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+    empty.notificationOutbox.findFirst = vi.fn().mockResolvedValue({
+      id: 'outbox-1',
+      companyId: 'company-1',
+      facilityId: 'facility-1',
+      recipientId: 'user-1',
+    });
     empty.$transaction = vi.fn(async (callback: any) => callback(empty));
     getTenantPrismaMock.mockReturnValue(empty);
     await expect(drainNotificationOutbox('company-1', { batchSize: 1, maxBatches: 1 })).resolves.toEqual({

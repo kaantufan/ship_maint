@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PrismaClient,
   MaterialRequestStatus,
+  NotificationOutboxChannel,
+  NotificationOutboxStatus,
   ProcurementCommandStatus,
   PurchaseOrderStatus,
   UserRole,
@@ -12,6 +14,12 @@ import {
   reopenMaterialRequestDurable,
   reopenPurchaseOrderDurable,
 } from '../../services/procurementWorkflowService';
+import { resolveMaterialRequestAllowedActions } from '../../services/procurementAuthorizationService';
+import { writeProcurementOutbox } from '../../services/procurementCommandService';
+import {
+  processNotificationOutboxRow,
+  replayNotificationOutbox,
+} from '../../services/notificationOutboxService';
 import { receivePurchaseOrder } from '../../services/purchaseReceiptService';
 
 // This gate is opt-in and accepts only an explicitly supplied disposable
@@ -348,6 +356,402 @@ integrationDescribe('purchase-order cancel versus receipt real PostgreSQL race',
       },
     })).toBe(2);
   });
+
+  it('commits cancellation without writing an outbox row for a recipient revoked before production', async () => {
+    const recipientId = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+    await db.user.create({
+      data: {
+        id: recipientId,
+        companyId,
+        email: `revoked-before-${suffix}@example.test`,
+        passwordHash: 'not-used',
+        name: 'Revoked before producer',
+        role: UserRole.TECHNICIAN,
+      },
+    });
+    const assignment = await db.facilityAssignment.create({
+      data: {
+        id: crypto.randomUUID(),
+        companyId,
+        facilityId,
+        userId: recipientId,
+      },
+    });
+    await db.materialRequest.create({
+      data: {
+        id: requestId,
+        companyId,
+        facilityId,
+        requestedById: recipientId,
+        status: MaterialRequestStatus.DRAFT,
+        reason: 'Producer revocation fixture',
+        version: 1,
+      },
+    });
+    await db.facilityAssignment.delete({
+      where: { id: assignment.id },
+    });
+
+    const result = await cancelMaterialRequestDurable(
+      db as any,
+      { id: managerId, companyId, name: 'Task9 manager', role: UserRole.MANAGER },
+      requestId,
+      1,
+      `revoked-before-producer-${suffix}`,
+    );
+
+    expect(await db.materialRequest.findUniqueOrThrow({
+      where: { id_companyId: { id: requestId, companyId } },
+    })).toMatchObject({ status: MaterialRequestStatus.CANCELLED, version: 2 });
+    expect(await db.notificationOutbox.count({
+      where: { companyId, domainEventId: result.commandId, recipientId },
+    })).toBe(0);
+    expect(await db.procurementAudit.count({
+      where: { companyId, materialRequestId: requestId, action: 'CANCEL' },
+    })).toBe(1);
+    expect(await db.procurementCommand.count({
+      where: { companyId, materialRequestId: requestId, status: ProcurementCommandStatus.COMPLETED },
+    })).toBe(1);
+  });
+
+  it('filters cross-tenant/facility recipients, exempts admins, and keeps assigned recipients', async () => {
+    const otherFacilityId = crypto.randomUUID();
+    const otherCompanyId = crypto.randomUUID();
+    const wrongFacilityRecipientId = crypto.randomUUID();
+    const foreignRecipientId = crypto.randomUUID();
+    const adminRecipientId = crypto.randomUUID();
+    const assignedRecipientId = crypto.randomUUID();
+    await db.facility.create({
+      data: { id: otherFacilityId, companyId, name: 'Other Task9 facility' },
+    });
+    await db.company.create({
+      data: {
+        id: otherCompanyId,
+        name: 'Task9 foreign tenant',
+        subdomain: `${suffix}-foreign`,
+      },
+    });
+    await db.user.createMany({
+      data: [
+        {
+          id: wrongFacilityRecipientId,
+          companyId,
+          email: `wrong-facility-${suffix}@example.test`,
+          passwordHash: 'not-used',
+          name: 'Wrong facility',
+          role: UserRole.TECHNICIAN,
+        },
+        {
+          id: foreignRecipientId,
+          companyId: otherCompanyId,
+          email: `foreign-${suffix}@example.test`,
+          passwordHash: 'not-used',
+          name: 'Foreign recipient',
+          role: UserRole.TECHNICIAN,
+        },
+        {
+          id: adminRecipientId,
+          companyId,
+          email: `admin-recipient-${suffix}@example.test`,
+          passwordHash: 'not-used',
+          name: 'Tenant admin recipient',
+          role: UserRole.ADMIN,
+        },
+        {
+          id: assignedRecipientId,
+          companyId,
+          email: `assigned-recipient-${suffix}@example.test`,
+          passwordHash: 'not-used',
+          name: 'Assigned recipient',
+          role: UserRole.TECHNICIAN,
+        },
+      ],
+    });
+    await db.facilityAssignment.createMany({
+      data: [
+        {
+          id: crypto.randomUUID(),
+          companyId,
+          facilityId: otherFacilityId,
+          userId: wrongFacilityRecipientId,
+        },
+        {
+          id: crypto.randomUUID(),
+          companyId,
+          facilityId,
+          userId: assignedRecipientId,
+        },
+      ],
+    });
+    const actor = {
+      id: managerId,
+      companyId,
+      name: 'Task9 manager',
+      role: UserRole.MANAGER,
+    };
+    const notification = (userId: string) => [{
+      userId,
+      actionUrl: '/material-requests/scope-test',
+      title: 'Scope test',
+      message: 'Scope test',
+      eventType: 'MATERIAL_REQUEST_CANCELLED',
+    }];
+    const wrongFacilityEvent = crypto.randomUUID();
+    const foreignEvent = crypto.randomUUID();
+    const adminEvent = crypto.randomUUID();
+    const assignedEvent = crypto.randomUUID();
+
+    await db.$transaction(async (tx) => {
+      await writeProcurementOutbox(
+        tx as any,
+        actor,
+        companyId,
+        facilityId,
+        wrongFacilityEvent,
+        notification(wrongFacilityRecipientId),
+      );
+      await writeProcurementOutbox(
+        tx as any,
+        actor,
+        companyId,
+        facilityId,
+        foreignEvent,
+        notification(foreignRecipientId),
+      );
+      await writeProcurementOutbox(
+        tx as any,
+        actor,
+        companyId,
+        facilityId,
+        adminEvent,
+        notification(adminRecipientId),
+      );
+      await writeProcurementOutbox(
+        tx as any,
+        actor,
+        companyId,
+        facilityId,
+        assignedEvent,
+        notification(assignedRecipientId),
+      );
+    });
+
+    expect(await db.notificationOutbox.count({
+      where: { companyId, domainEventId: { in: [wrongFacilityEvent, foreignEvent] } },
+    })).toBe(0);
+    expect(await db.notificationOutbox.count({
+      where: { companyId, domainEventId: adminEvent, recipientId: adminRecipientId },
+    })).toBe(1);
+    expect(await db.notificationOutbox.count({
+      where: { companyId, domainEventId: assignedEvent, recipientId: assignedRecipientId },
+    })).toBe(1);
+  });
+
+  it('dead-letters both channels when access is revoked after PENDING and blocks replay', async () => {
+    const recipientId = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+    await db.user.create({
+      data: {
+        id: recipientId,
+        companyId,
+        email: `revoked-after-${suffix}@example.test`,
+        passwordHash: 'not-used',
+        name: 'Revoked after producer',
+        role: UserRole.TECHNICIAN,
+      },
+    });
+    const assignment = await db.facilityAssignment.create({
+      data: {
+        id: crypto.randomUUID(),
+        companyId,
+        facilityId,
+        userId: recipientId,
+      },
+    });
+    await db.notificationPreference.create({
+      data: {
+        companyId,
+        userId: recipientId,
+        channel: NotificationOutboxChannel.EMAIL,
+        type: 'MATERIAL_REQUEST_CANCELLED',
+        enabled: true,
+      },
+    });
+    await db.materialRequest.create({
+      data: {
+        id: requestId,
+        companyId,
+        facilityId,
+        requestedById: recipientId,
+        status: MaterialRequestStatus.DRAFT,
+        reason: 'Dispatcher revocation fixture',
+        version: 1,
+      },
+    });
+    const result = await cancelMaterialRequestDurable(
+      db as any,
+      { id: managerId, companyId, name: 'Task9 manager', role: UserRole.MANAGER },
+      requestId,
+      1,
+      `revoked-after-producer-${suffix}`,
+    );
+    const pending = await db.notificationOutbox.findMany({
+      where: { companyId, domainEventId: result.commandId, recipientId },
+      orderBy: { channel: 'asc' },
+    });
+    expect(pending.map((row) => row.channel).sort()).toEqual([
+      NotificationOutboxChannel.EMAIL,
+      NotificationOutboxChannel.IN_APP,
+    ]);
+    expect(pending.every((row) => row.status === NotificationOutboxStatus.PENDING)).toBe(true);
+    await db.facilityAssignment.delete({
+      where: { id: assignment.id },
+    });
+
+    for (const pendingRow of pending) {
+      const lockToken = crypto.randomUUID();
+      const claimed = await db.notificationOutbox.update({
+        where: { id_companyId: { id: pendingRow.id, companyId } },
+        data: {
+          status: NotificationOutboxStatus.PROCESSING,
+          lockToken,
+          lockExpiresAt: new Date(Date.now() + 60_000),
+          attemptCount: { increment: 1 },
+          lastAttemptAt: new Date(),
+        },
+      });
+      await expect(processNotificationOutboxRow(
+        db as any,
+        { ...claimed, lockToken } as any,
+      )).resolves.toBe('dead');
+    }
+
+    const terminal = await db.notificationOutbox.findMany({
+      where: { companyId, domainEventId: result.commandId, recipientId },
+    });
+    expect(terminal).toHaveLength(2);
+    expect(terminal.every((row) => (
+      row.status === NotificationOutboxStatus.DEAD_LETTER
+      && row.lastError === 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED'
+      && row.lockToken === null
+      && row.lockExpiresAt === null
+    ))).toBe(true);
+    expect(await db.notification.count({
+      where: { companyId, outboxId: { in: terminal.map((row) => row.id) } },
+    })).toBe(0);
+    const email = terminal.find((row) => row.channel === NotificationOutboxChannel.EMAIL);
+    expect(email).toMatchObject({
+      deliveryStatus: null,
+      submittedAt: null,
+      providerMessageId: null,
+      transportMessageId: null,
+    });
+    for (const row of terminal) {
+      await expect(replayNotificationOutbox(db as any, companyId, row.id)).resolves.toBe(false);
+    }
+    expect((await db.notificationOutbox.findMany({
+      where: { companyId, domainEventId: result.commandId, recipientId },
+    })).every((row) => (
+      row.status === NotificationOutboxStatus.DEAD_LETTER
+      && row.lastError === 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED'
+    ))).toBe(true);
+  });
+
+  it.each([UserRole.VIEWER, UserRole.REQUESTER])(
+    'keeps a %s owner out of submit/cancel/reopen service and UI contracts',
+    async (role) => {
+      const ownerId = crypto.randomUUID();
+      const draftId = crypto.randomUUID();
+      const rejectedId = crypto.randomUUID();
+      await db.user.create({
+        data: {
+          id: ownerId,
+          companyId,
+          email: `${role.toLowerCase()}-owner-${suffix}@example.test`,
+          passwordHash: 'not-used',
+          name: `${role} owner`,
+          role,
+        },
+      });
+      await db.facilityAssignment.create({
+        data: {
+          id: crypto.randomUUID(),
+          companyId,
+          facilityId,
+          userId: ownerId,
+        },
+      });
+      await db.materialRequest.createMany({
+        data: [
+          {
+            id: draftId,
+            companyId,
+            facilityId,
+            requestedById: ownerId,
+            status: MaterialRequestStatus.DRAFT,
+            reason: `${role} draft`,
+            version: 1,
+          },
+          {
+            id: rejectedId,
+            companyId,
+            facilityId,
+            requestedById: ownerId,
+            status: MaterialRequestStatus.REJECTED,
+            reason: `${role} rejected`,
+            rejectionReason: 'Rejected',
+            version: 1,
+          },
+        ],
+      });
+      const owner = { id: ownerId, companyId, name: `${role} owner`, role };
+
+      await expect(cancelMaterialRequestDurable(
+        db as any,
+        owner,
+        draftId,
+        1,
+        `${role}-owner-cancel-${suffix}`,
+      )).rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_FORBIDDEN' });
+      await expect(reopenMaterialRequestDurable(
+        db as any,
+        owner,
+        rejectedId,
+        1,
+        `${role}-owner-reopen-${suffix}`,
+      )).rejects.toMatchObject({ code: 'PROCUREMENT_REOPEN_FORBIDDEN' });
+      await expect(resolveMaterialRequestAllowedActions(
+        db as any,
+        owner,
+        { companyId, facilityId, status: 'DRAFT', requestedById: ownerId },
+      )).resolves.toEqual([]);
+      await expect(resolveMaterialRequestAllowedActions(
+        db as any,
+        owner,
+        { companyId, facilityId, status: 'PENDING_APPROVAL', requestedById: ownerId },
+      )).resolves.toEqual([]);
+      await expect(resolveMaterialRequestAllowedActions(
+        db as any,
+        owner,
+        { companyId, facilityId, status: 'REJECTED', requestedById: ownerId },
+      )).resolves.toEqual([]);
+      expect(await db.materialRequest.findMany({
+        where: { companyId, id: { in: [draftId, rejectedId] } },
+        select: { id: true, status: true, version: true },
+        orderBy: { id: 'asc' },
+      })).toEqual(expect.arrayContaining([
+        { id: draftId, status: MaterialRequestStatus.DRAFT, version: 1 },
+        { id: rejectedId, status: MaterialRequestStatus.REJECTED, version: 1 },
+      ]));
+      expect(await db.procurementCommand.count({
+        where: { companyId, materialRequestId: { in: [draftId, rejectedId] } },
+      })).toBe(0);
+      expect(await db.procurementAudit.count({
+        where: { companyId, materialRequestId: { in: [draftId, rejectedId] } },
+      })).toBe(0);
+    },
+  );
 
   it('replays PO reopen exactly once, clears only rejection data, and preserves notes', async () => {
     const manager = {

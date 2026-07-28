@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NotificationOutboxChannel } from '@prisma/client';
+import { NotificationOutboxChannel, UserRole } from '@prisma/client';
 import {
   PROCUREMENT_NOTIFICATION_EVENTS,
   defaultProcurementChannelEnabled,
@@ -30,7 +30,15 @@ describe('procurement notification policy', () => {
 
   it('writes in-app by default and only writes email after explicit opt-in', async () => {
     const tx: any = {
-      user: { findMany: vi.fn().mockResolvedValue([{ id: 'u1', name: 'User', email: 'u@example.test' }]) },
+      user: { findMany: vi.fn().mockResolvedValue([{
+        id: 'u1',
+        companyId: 'c1',
+        name: 'User',
+        email: 'u@example.test',
+        role: UserRole.TECHNICIAN,
+        emailDeliveryComplaintAt: null,
+      }]) },
+      facilityAssignment: { findMany: vi.fn().mockResolvedValue([{ userId: 'u1' }]) },
       notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
       notificationPreference: { findMany: vi.fn().mockResolvedValue([{ userId: 'u1', channel: 'EMAIL', type: 'MATERIAL_REQUEST_APPROVED', enabled: true }]) },
     };

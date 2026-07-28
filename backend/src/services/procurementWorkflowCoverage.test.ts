@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
   writeProcurementOutbox: vi.fn(),
   assertCanApproveMaterialRequest: vi.fn(),
   assertCanApprovePurchaseOrder: vi.fn(),
+  isMaterialRequestWriterRole: vi.fn((role: UserRole) => (
+    [UserRole.TECHNICIAN, UserRole.MANAGER, UserRole.ADMIN, UserRole.SUPER_ADMIN] as UserRole[]
+  ).includes(role)),
   resolveMaterialRequestApprovers: vi.fn(),
   resolvePurchaseOrderApprovers: vi.fn(),
   buildNestedPurchaseOrderItems: vi.fn((items: unknown[]) => items),
@@ -21,6 +24,7 @@ vi.mock('./procurementCommandService', () => ({
 vi.mock('./procurementAuthorizationService', () => ({
   assertCanApproveMaterialRequest: mocks.assertCanApproveMaterialRequest,
   assertCanApprovePurchaseOrder: mocks.assertCanApprovePurchaseOrder,
+  isMaterialRequestWriterRole: mocks.isMaterialRequestWriterRole,
   resolveMaterialRequestApprovers: mocks.resolveMaterialRequestApprovers,
   resolvePurchaseOrderApprovers: mocks.resolvePurchaseOrderApprovers,
 }));
@@ -267,6 +271,84 @@ describe('procurement workflow durable command coverage', () => {
       .rejects.toMatchObject({ code: 'PROCUREMENT_REOPEN_FORBIDDEN' });
     await expect(cancelMaterialRequestDurable(pendingDb, viewer, requestId, 2, 'forbidden-cancel'))
       .rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_FORBIDDEN' });
+  });
+
+  it.each([UserRole.VIEWER, UserRole.REQUESTER])(
+    'does not elevate a %s material-request owner into a lifecycle writer',
+    async (role) => {
+      const owner = { id: `${role.toLowerCase()}-owner`, companyId, name: role, role };
+      const rejectedDb = dbWith({
+        request: requestRow({
+          requestedById: owner.id,
+          requestedBy: { id: owner.id, name: owner.name, email: `${owner.id}@example.test` },
+          status: MaterialRequestStatus.REJECTED,
+          version: 3,
+        }),
+      });
+      const draftDb = dbWith({
+        request: requestRow({
+          requestedById: owner.id,
+          requestedBy: { id: owner.id, name: owner.name, email: `${owner.id}@example.test` },
+          status: MaterialRequestStatus.DRAFT,
+          version: 2,
+        }),
+      });
+
+      await expect(reopenMaterialRequestDurable(
+        rejectedDb,
+        owner,
+        requestId,
+        3,
+        `${owner.id}-reopen`,
+      )).rejects.toMatchObject({ code: 'PROCUREMENT_REOPEN_FORBIDDEN' });
+      await expect(cancelMaterialRequestDurable(
+        draftDb,
+        owner,
+        requestId,
+        2,
+        `${owner.id}-cancel`,
+      )).rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_FORBIDDEN' });
+      expect(rejectedDb.materialRequest.updateMany).not.toHaveBeenCalled();
+      expect(draftDb.materialRequest.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rechecks the canonical lifecycle writer role inside the transaction callback', async () => {
+    const mutableOwner: any = {
+      id: technician.id,
+      companyId,
+      name: technician.name,
+      role: UserRole.TECHNICIAN,
+    };
+    const db = dbWith({
+      request: requestRow({
+        requestedById: mutableOwner.id,
+        status: MaterialRequestStatus.DRAFT,
+        version: 2,
+      }),
+    });
+    mocks.executeProcurementCommand.mockImplementationOnce(async (
+      transactionDb: any,
+      _actor: any,
+      _input: any,
+      authorize: any,
+      _handler: any,
+      options: any = {},
+    ) => {
+      await authorize();
+      mutableOwner.role = UserRole.VIEWER;
+      await options.authorizeInTransaction?.(transactionDb);
+      throw new Error('handler must not run');
+    });
+
+    await expect(cancelMaterialRequestDurable(
+      db,
+      mutableOwner,
+      requestId,
+      2,
+      'role-downgraded-in-transaction',
+    )).rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_FORBIDDEN' });
+    expect(db.materialRequest.updateMany).not.toHaveBeenCalled();
   });
 
   it('approves/rejects/sends/cancels purchase orders and blocks forbidden states', async () => {
