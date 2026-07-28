@@ -13,6 +13,7 @@ const purchaseOrder = {
   version: 4,
   currency: 'USD',
   notes: 'Deliver to the workshop',
+  rejectionReason: 'Budget was not approved',
   vendorName: 'Secret Vendor',
   vendorEmail: 'purchasing@secret.example',
   vendorPhone: '+90 555 555 55 55',
@@ -58,6 +59,7 @@ describe('procurement response policy', () => {
       inventoryItem: { id: 'inventory-1', name: 'Mapped filter', unit: 'piece', version: 3 },
     });
     expect(response).toMatchObject({
+      rejectionReason: 'Budget was not approved',
       _count: { items: 1 },
       approvedBy: { id: 'manager-1', name: 'Procurement Manager' },
     });
@@ -72,6 +74,7 @@ describe('procurement response policy', () => {
     const response = serializePurchaseOrderForActor({ role }, purchaseOrder);
 
     expect(response).toMatchObject({
+      rejectionReason: 'Budget was not approved',
       vendorName: 'Secret Vendor',
       vendorEmail: 'purchasing@secret.example',
       vendorPhone: '+90 555 555 55 55',

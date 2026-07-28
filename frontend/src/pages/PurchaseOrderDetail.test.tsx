@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
     navigate: vi.fn(),
     purchaseOrdersAPI: {
         getById: vi.fn(), submit: vi.fn(), approve: vi.fn(), order: vi.fn(),
-        receiveDurable: vi.fn(), cancel: vi.fn(), reject: vi.fn(), getPdf: vi.fn(), mapInventoryItem: vi.fn(),
+        receiveDurable: vi.fn(), cancel: vi.fn(), reject: vi.fn(), reopen: vi.fn(), getPdf: vi.fn(), mapInventoryItem: vi.fn(),
     },
     inventoryAPI: { getAll: vi.fn() },
     toast: { error: vi.fn() },
@@ -84,6 +84,8 @@ function makeOrder(status: string, version = 4) {
         ? ['SUBMIT', 'CANCEL']
         : status === 'PENDING_APPROVAL'
             ? ['APPROVE', 'REJECT', 'CANCEL']
+            : status === 'REJECTED'
+                ? ['REOPEN', 'CANCEL']
             : status === 'APPROVED'
                 ? ['ORDER', 'CANCEL']
                 : status === 'SENT' || status === 'PARTIALLY_RECEIVED'
@@ -150,6 +152,7 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         state.purchaseOrdersAPI.mapInventoryItem.mockResolvedValue({ data: { id: 'po-item-1', inventoryDisposition: 'STOCK', inventoryItemId: 'inventory-1', version: 5 } });
         state.purchaseOrdersAPI.cancel.mockResolvedValue({ data: makeOrder('CANCELLED') });
         state.purchaseOrdersAPI.reject.mockResolvedValue({ data: makeOrder('DRAFT') });
+        state.purchaseOrdersAPI.reopen.mockResolvedValue({ data: makeOrder('DRAFT', 5) });
         state.purchaseOrdersAPI.getPdf.mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
         state.inventoryAPI.getAll.mockResolvedValue({ data: [{ id: 'inventory-1', name: 'Spark Plug stock', currentStock: '8', unit: 'pcs' }] });
         vi.stubGlobal('confirm', vi.fn(() => true));
@@ -240,6 +243,21 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await user.type(within(dialog).getByLabelText('procurement.rejectionReason'), 'Supplier lead time is too long');
         await user.click(confirmButton);
         await waitFor(() => expect(state.purchaseOrdersAPI.reject).toHaveBeenCalledWith('po-1', 'Supplier lead time is too long', { expectedVersion: 4, idempotencyKey: 'purchase-order-reject:test-key' }));
+    });
+
+    it('shows semantic rejection data and reopens only when the server allows it', async () => {
+        state.purchaseOrdersAPI.getById.mockResolvedValue({
+            data: { ...makeOrder('REJECTED'), rejectionReason: 'Budget was not approved' },
+        });
+        const user = userEvent.setup();
+        renderPage();
+        expect(await screen.findByText('Budget was not approved')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'purchaseOrders.actions.reopen' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.reopen).toHaveBeenCalledWith('po-1', {
+            expectedVersion: 4,
+            idempotencyKey: 'purchase-order-reopen:test-key',
+        }));
+        expect(screen.getByText('Deliver to workshop')).toBeInTheDocument();
     });
 
     it('honors server-authoritative actions when the actor is not an eligible approver', async () => {

@@ -27,7 +27,7 @@ export interface MaterialRequest {
     facility?: { id: string; name: string };
     requestedBy?: { id: string; name: string };
     approvedBy?: { id: string; name: string } | null;
-    allowedActions?: Array<'SUBMIT' | 'APPROVE' | 'REJECT' | 'CONVERT' | 'CANCEL'>;
+    allowedActions?: Array<'SUBMIT' | 'APPROVE' | 'REJECT' | 'REOPEN' | 'CONVERT' | 'CANCEL'>;
     submittedAt?: string | null;
     approvedAt?: string | null;
     convertedAt?: string | null;
@@ -47,6 +47,8 @@ export const materialRequestsAPI = {
     submit: async (id: string, expectedVersion: number, idempotencyKey = createProcurementIdempotencyKey('material-request-submit')) => (await api.post(`/material-requests/${id}/submit`, { expectedVersion }, { headers: { 'Idempotency-Key': idempotencyKey } })).data,
     approve: async (id: string, expectedVersion: number, idempotencyKey = createProcurementIdempotencyKey('material-request-approve')) => (await api.post(`/material-requests/${id}/approve`, { expectedVersion }, { headers: { 'Idempotency-Key': idempotencyKey } })).data,
     reject: async (id: string, expectedVersion: number, reason: string, idempotencyKey = createProcurementIdempotencyKey('material-request-reject')) => (await api.post(`/material-requests/${id}/reject`, { expectedVersion, reason }, { headers: { 'Idempotency-Key': idempotencyKey } })).data,
+    reopen: async (id: string, expectedVersion: number, idempotencyKey = createProcurementIdempotencyKey('material-request-reopen')) => (await api.post(`/material-requests/${id}/reopen`, { expectedVersion }, { headers: { 'Idempotency-Key': idempotencyKey } })).data,
+    cancel: async (id: string, expectedVersion: number, idempotencyKey = createProcurementIdempotencyKey('material-request-cancel')) => (await api.post(`/material-requests/${id}/cancel`, { expectedVersion }, { headers: { 'Idempotency-Key': idempotencyKey } })).data,
     convertToPurchaseOrder: async (id: string, input: { expectedVersion: number; vendorName: string; vendorEmail?: string | null; vendorPhone?: string | null; notes?: string | null; idempotencyKey?: string }) => {
         const { idempotencyKey, ...body } = input;
         return (await api.post(`/material-requests/${id}/convert-to-purchase-order`, body, {

@@ -1842,6 +1842,7 @@
     "status": {
       "DRAFT": "Draft",
       "PENDING_APPROVAL": "Pending Approval",
+      "REJECTED": "Rejected",
       "APPROVED": "Approved",
       "SENT": "Sent",
       "ORDERED": "Ordered",
@@ -1854,6 +1855,7 @@
       "edit": "Edit",
       "submit": "Submit for Approval",
       "approve": "Approve",
+      "reopen": "Reopen as Draft",
       "order": "Place Order",
       "receive": "Receive",
       "cancel": "Cancel",
@@ -2959,7 +2961,10 @@
     "supplierEmail": "Supplier email",
     "supplierPhone": "Supplier phone",
     "actionCompleted": "Request updated",
-    "supplierRestricted": "Restricted to procurement approvers"
+    "supplierRestricted": "Restricted to procurement approvers",
+    "reopenRequest": "Reopen as draft",
+    "cancelRequest": "Cancel request",
+    "confirmCancelRequest": "Cancel this material request?"
   },
   "inlineEdit": {
     "saveFailed": "Failed to save",

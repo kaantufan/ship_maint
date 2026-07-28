@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => {
     submitMaterialRequestDurable: vi.fn(),
     approveMaterialRequestDurable: vi.fn(),
     rejectMaterialRequestDurable: vi.fn(),
+    reopenMaterialRequestDurable: vi.fn(),
+    cancelMaterialRequestDurable: vi.fn(),
     convertMaterialRequestDurable: vi.fn(),
     listProcurementInbox: vi.fn(),
     countProcurementApprovals: vi.fn(),
@@ -50,6 +52,7 @@ const mocks = vi.hoisted(() => {
     cancelPurchaseOrderDurable: vi.fn(),
     createPurchaseOrderDurable: vi.fn(),
     rejectPurchaseOrderDurable: vi.fn(),
+    reopenPurchaseOrderDurable: vi.fn(),
     sendPurchaseOrderDurable: vi.fn(),
     submitPurchaseOrderDurable: vi.fn(),
     updatePurchaseOrderDraftDurable: vi.fn(),
@@ -102,12 +105,15 @@ vi.mock('../services/materialRequestService', () => ({
 }));
 vi.mock('../services/procurementWorkflowService', () => ({
   approveMaterialRequestDurable: mocks.approveMaterialRequestDurable,
+  cancelMaterialRequestDurable: mocks.cancelMaterialRequestDurable,
   cancelPurchaseOrderDurable: mocks.cancelPurchaseOrderDurable,
   convertMaterialRequestDurable: mocks.convertMaterialRequestDurable,
   createMaterialRequestDurable: mocks.createMaterialRequestDurable,
   createPurchaseOrderDurable: mocks.createPurchaseOrderDurable,
   rejectMaterialRequestDurable: mocks.rejectMaterialRequestDurable,
+  reopenMaterialRequestDurable: mocks.reopenMaterialRequestDurable,
   rejectPurchaseOrderDurable: mocks.rejectPurchaseOrderDurable,
+  reopenPurchaseOrderDurable: mocks.reopenPurchaseOrderDurable,
   sendPurchaseOrderDurable: mocks.sendPurchaseOrderDurable,
   submitMaterialRequestDurable: mocks.submitMaterialRequestDurable,
   submitPurchaseOrderDurable: mocks.submitPurchaseOrderDurable,
@@ -268,6 +274,8 @@ beforeEach(() => {
   mocks.submitMaterialRequestDurable.mockResolvedValue(command());
   mocks.approveMaterialRequestDurable.mockResolvedValue(command());
   mocks.rejectMaterialRequestDurable.mockResolvedValue(command());
+  mocks.reopenMaterialRequestDurable.mockResolvedValue(command());
+  mocks.cancelMaterialRequestDurable.mockResolvedValue(command());
   mocks.convertMaterialRequestDurable.mockResolvedValue(command());
   mocks.listProcurementInbox.mockResolvedValue([]);
   mocks.countProcurementApprovals.mockResolvedValue(3);
@@ -287,6 +295,7 @@ beforeEach(() => {
   mocks.cancelPurchaseOrderDurable.mockResolvedValue(command());
   mocks.createPurchaseOrderDurable.mockResolvedValue(command());
   mocks.rejectPurchaseOrderDurable.mockResolvedValue(command());
+  mocks.reopenPurchaseOrderDurable.mockResolvedValue(command());
   mocks.sendPurchaseOrderDurable.mockResolvedValue(command());
   mocks.submitPurchaseOrderDurable.mockResolvedValue(command());
   mocks.updatePurchaseOrderDraftDurable.mockResolvedValue(command());
@@ -349,6 +358,20 @@ describe('material request route contract', () => {
     expect(submitResponse.statusCode).toBe(403);
     expect(submitResponse.body.error.code).toBe('INSUFFICIENT_ROLE');
     expect(mocks.submitMaterialRequestDurable).not.toHaveBeenCalled();
+
+    for (const [path, service] of [
+      ['/:id/reopen', mocks.reopenMaterialRequestDurable],
+      ['/:id/cancel', mocks.cancelMaterialRequestDurable],
+    ] as const) {
+      const lifecycleResponse = response();
+      await run(routeStack(materialRequestsRouter, 'post', path), request({
+        user: { ...request().user, role },
+        params: { id: TARGET_ID },
+        body: { expectedVersion: 1 },
+      }), lifecycleResponse);
+      expect(lifecycleResponse.statusCode).toBe(403);
+      expect(service).not.toHaveBeenCalled();
+    }
   });
 
   it('allows a technician to create and submit their material request', async () => {
@@ -381,6 +404,8 @@ describe('material request route contract', () => {
     ['submit', '/:id/submit', mocks.submitMaterialRequestDurable],
     ['approve', '/:id/approve', mocks.approveMaterialRequestDurable],
     ['reject', '/:id/reject', mocks.rejectMaterialRequestDurable],
+    ['reopen', '/:id/reopen', mocks.reopenMaterialRequestDurable],
+    ['cancel', '/:id/cancel', mocks.cancelMaterialRequestDurable],
     ['convert', '/:id/convert-to-purchase-order', mocks.convertMaterialRequestDurable],
   ])('runs %s command and returns the durable envelope', async (_name, path, service) => {
     const res = response();
@@ -659,6 +684,7 @@ describe('purchase-order route workflow', () => {
     for (const [path, body, service] of [
       ['/:id/approve', { expectedVersion: 1 }, mocks.approvePurchaseOrderDurable],
       ['/:id/reject', { expectedVersion: 1, reason: 'too expensive' }, mocks.rejectPurchaseOrderDurable],
+      ['/:id/reopen', { expectedVersion: 1 }, mocks.reopenPurchaseOrderDurable],
       ['/:id/order', { expectedVersion: 1 }, mocks.sendPurchaseOrderDurable],
       ['/:id/cancel', { expectedVersion: 1 }, mocks.cancelPurchaseOrderDurable],
     ] as const) {
@@ -734,6 +760,7 @@ describe('purchase-order route workflow', () => {
     ['submit', 'post', '/:id/submit', UserRole.TECHNICIAN, { expectedVersion: 1 }, mocks.submitPurchaseOrderDurable, false],
     ['approve', 'post', '/:id/approve', UserRole.MANAGER, { expectedVersion: 1 }, mocks.approvePurchaseOrderDurable, true],
     ['reject', 'post', '/:id/reject', UserRole.MANAGER, { expectedVersion: 1, reason: 'too expensive' }, mocks.rejectPurchaseOrderDurable, true],
+    ['reopen', 'post', '/:id/reopen', UserRole.MANAGER, { expectedVersion: 1 }, mocks.reopenPurchaseOrderDurable, true],
     ['send', 'post', '/:id/order', UserRole.MANAGER, { expectedVersion: 1 }, mocks.sendPurchaseOrderDurable, true],
     ['cancel', 'post', '/:id/cancel', UserRole.MANAGER, { expectedVersion: 1 }, mocks.cancelPurchaseOrderDurable, true],
   ])('serializes a %s command by actor commercial scope, including replay envelopes', async (_name, method, path, role, body, service, canSeeCommercial) => {

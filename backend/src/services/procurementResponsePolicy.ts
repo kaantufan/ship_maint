@@ -96,7 +96,7 @@ export function serializePurchaseOrderForActor(actor: ProcurementResponseActor, 
   })) : [];
 
   return {
-    ...allow(purchaseOrder ?? {}, ['id', 'poNumber', 'facilityId', 'status', 'version', 'currency', 'notes', 'expectedDate', 'materialRequestId', 'createdById', 'createdByNameSnapshot', 'submittedById', 'submittedByNameSnapshot', 'approvedById', 'approvedByNameSnapshot', 'approvedAt', 'createdAt', 'updatedAt']),
+    ...allow(purchaseOrder ?? {}, ['id', 'poNumber', 'facilityId', 'status', 'version', 'currency', 'notes', 'rejectionReason', 'expectedDate', 'materialRequestId', 'createdById', 'createdByNameSnapshot', 'submittedById', 'submittedByNameSnapshot', 'approvedById', 'approvedByNameSnapshot', 'approvedAt', 'createdAt', 'updatedAt']),
     ...(purchaseOrder?.facility !== undefined ? { facility: safeFacility(purchaseOrder.facility) } : {}),
     ...(count ? { _count: count } : {}),
     ...(approvedBy !== undefined ? { approvedBy } : {}),

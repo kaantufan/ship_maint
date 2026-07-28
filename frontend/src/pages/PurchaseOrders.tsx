@@ -34,6 +34,7 @@ import { formatCurrency } from '../lib/format';
 const STATUS_COLORS = {
   DRAFT: 'default',
   PENDING_APPROVAL: 'warning',
+  REJECTED: 'danger',
   APPROVED: 'success',
   SENT: 'info',
   PARTIALLY_RECEIVED: 'warning',
@@ -44,6 +45,7 @@ const STATUS_COLORS = {
 const STATUS_ICONS = {
   DRAFT: FileText,
   PENDING_APPROVAL: Clock,
+  REJECTED: XCircle,
   APPROVED: CheckCircle2,
   SENT: Truck,
   PARTIALLY_RECEIVED: Package,
@@ -164,6 +166,7 @@ export default function PurchaseOrders() {
                 <option value="">{t('purchaseOrders.allStatuses')}</option>
                 <option value="DRAFT">{t('purchaseOrders.status.DRAFT')}</option>
                 <option value="PENDING_APPROVAL">{t('purchaseOrders.status.PENDING_APPROVAL')}</option>
+                <option value="REJECTED">{t('purchaseOrders.status.REJECTED')}</option>
                 <option value="APPROVED">{t('purchaseOrders.status.APPROVED')}</option>
                 <option value="SENT">{t('purchaseOrders.status.SENT')}</option>
                 <option value="PARTIALLY_RECEIVED">{t('purchaseOrders.status.PARTIALLY_RECEIVED')}</option>

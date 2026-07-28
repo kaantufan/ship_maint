@@ -1385,6 +1385,7 @@
       "title": "操作",
       "submit": "提交审批",
       "approve": "批准",
+      "reopen": "重新打开为草稿",
       "edit": "编辑",
       "cancel": "取消"
     },
@@ -1398,6 +1399,7 @@
       "DRAFT": "草稿",
       "ORDERED": "已下单",
       "PENDING_APPROVAL": "待审批",
+      "REJECTED": "已拒绝",
       "SENT": "已发送"
     },
     "receive": {
@@ -2769,7 +2771,10 @@
     "supplierEmail": "供应商邮箱",
     "supplierPhone": "供应商电话",
     "actionCompleted": "申请已更新",
-    "supplierRestricted": "仅采购审批人可见"
+    "supplierRestricted": "仅采购审批人可见",
+    "reopenRequest": "重新打开为草稿",
+    "cancelRequest": "取消申请",
+    "confirmCancelRequest": "要取消此物料申请吗？"
   },
   "inlineEdit": {
     "saveFailed": "保存失败",

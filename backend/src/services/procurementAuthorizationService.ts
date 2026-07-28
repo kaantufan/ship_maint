@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { ForbiddenError, ConflictError } from '../utils/errors';
 
@@ -16,8 +16,8 @@ export type ApproverResolution = {
   mode: 'MANAGER' | 'ADMIN_FALLBACK';
 };
 
-export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'ORDER' | 'RECEIVE' | 'CANCEL';
-export type MaterialRequestAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'CONVERT';
+export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'REOPEN' | 'ORDER' | 'RECEIVE' | 'CANCEL';
+export type MaterialRequestAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'REOPEN' | 'CONVERT' | 'CANCEL';
 
 const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
 
@@ -166,9 +166,12 @@ export async function resolvePurchaseOrderAllowedActions(
   db: TenantPrismaClient,
   actor: ProcurementActor,
   order: {
+    id?: string;
     companyId: string;
     facilityId: string;
     status: string;
+    items?: Array<{ receivedQuantityDecimal?: unknown; receivedQty?: number | null }>;
+    _count?: { receipts?: number };
     createdById?: string | null;
     submittedById?: string | null;
     materialRequest?: { requestedById?: string | null } | null;
@@ -215,6 +218,11 @@ export async function resolvePurchaseOrderAllowedActions(
     return actions;
   }
 
+  if (order.status === 'REJECTED') {
+    if (canManage) actions.push('REOPEN', 'CANCEL');
+    return actions;
+  }
+
   if (order.status === 'APPROVED') {
     if (canManage) actions.push('ORDER', 'CANCEL');
     return actions;
@@ -222,6 +230,25 @@ export async function resolvePurchaseOrderAllowedActions(
 
   if (order.status === 'SENT' || order.status === 'PARTIALLY_RECEIVED') {
     if (canWrite) actions.push('RECEIVE');
+    if (order.status === 'SENT' && canManage) {
+      const receiptCount = typeof order._count?.receipts === 'number'
+        ? order._count.receipts
+        : order.id && typeof db.purchaseReceipt?.count === 'function'
+          ? await db.purchaseReceipt.count({
+            where: { companyId: order.companyId, purchaseOrderId: order.id },
+          })
+          : 1;
+      const items = Array.isArray(order.items) ? order.items : [];
+      const hasReceivedQuantity = items.some((item) => (
+        !new Prisma.Decimal(item.receivedQuantityDecimal === null || item.receivedQuantityDecimal === undefined
+          ? 0
+          : String(item.receivedQuantityDecimal)).isZero()
+        || item.receivedQty === null
+        || item.receivedQty === undefined
+        || item.receivedQty !== 0
+      ));
+      if (receiptCount === 0 && !hasReceivedQuantity) actions.push('CANCEL');
+    }
   }
   return actions;
 }
@@ -251,6 +278,12 @@ export async function resolveMaterialRequestAllowedActions(
       });
       if (approvers.eligibleIds.length > 0) actions.push('SUBMIT');
     }
+    if (actor.id === request.requestedById || canManage) actions.push('CANCEL');
+    return actions;
+  }
+
+  if (request.status === 'REJECTED') {
+    if (actor.id === request.requestedById || canManage) actions.push('REOPEN');
     return actions;
   }
 
@@ -264,6 +297,9 @@ export async function resolveMaterialRequestAllowedActions(
         // The UI must fail closed when the actor is not an eligible facility
         // approver; the mutation endpoint remains authoritative.
       }
+    }
+    if (request.status === 'PENDING_APPROVAL' && (actor.id === request.requestedById || canManage)) {
+      actions.push('CANCEL');
     }
   }
   return actions;

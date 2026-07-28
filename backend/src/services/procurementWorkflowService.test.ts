@@ -65,6 +65,7 @@ function cancelDb() {
     poNumber: 'PO-1',
     createdById: actor.id,
     items: [],
+    _count: { receipts: 0 },
     materialRequest: null,
   };
   const commands = new Map<string, any>();
@@ -78,7 +79,9 @@ function cancelDb() {
           where.id !== order.id
           || where.companyId !== order.companyId
           || where.version !== order.version
-          || !where.status.in.includes(order.status)
+          || (typeof where.status === 'string'
+            ? where.status !== order.status
+            : !where.status.in.includes(order.status))
         ) return { count: 0 };
         order = { ...order, status: data.status, version: order.version + 1 };
         return { count: 1 };

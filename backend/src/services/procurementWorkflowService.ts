@@ -33,6 +33,22 @@ function assertMaterialRequestWriter(actor: ProcurementActor, code: string): voi
   }
 }
 
+function assertManager(actor: ProcurementActor, code: string): void {
+  if (!isAdmin(actor.role) && actor.role !== UserRole.MANAGER) {
+    throw new ForbiddenError('Manager or administrator permission is required', code);
+  }
+}
+
+function assertMaterialRequestLifecycleActor(
+  actor: ProcurementActor,
+  request: { requestedById: string },
+  code: string,
+): void {
+  if (request.requestedById !== actor.id && !isAdmin(actor.role) && actor.role !== UserRole.MANAGER) {
+    throw new ForbiddenError('Only the requester or a facility manager may change this request', code);
+  }
+}
+
 function idempotency(input: unknown): string {
   if (typeof input !== 'string' || input.trim().length === 0) {
     throw new BadRequestError('Idempotency-Key is required for procurement mutations', 'PROCUREMENT_IDEMPOTENCY_REQUIRED');
@@ -322,6 +338,34 @@ async function authorizePurchaseOrderInventoryMappingInTransaction(
   await assertFacilityAccess(tx, actor, order.facilityId);
 }
 
+async function authorizeMaterialRequestLifecycleInTransaction(
+  tx: TenantPrismaClient,
+  actor: ProcurementActor,
+  id: string,
+  code: string,
+): Promise<void> {
+  const request = await tx.materialRequest.findFirst({
+    where: { id, companyId: actor.companyId },
+    select: { requestedById: true },
+  });
+  if (!request) throw new NotFoundError('Material request not found', 'MATERIAL_REQUEST_NOT_FOUND');
+  assertMaterialRequestLifecycleActor(actor, request, code);
+}
+
+async function authorizePurchaseOrderManagerInTransaction(
+  tx: TenantPrismaClient,
+  actor: ProcurementActor,
+  id: string,
+  code: string,
+): Promise<void> {
+  assertManager(actor, code);
+  const order = await tx.purchaseOrder.findFirst({
+    where: { id, companyId: actor.companyId },
+    select: { id: true },
+  });
+  if (!order) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
+}
+
 /**
  * Prisma Decimal values must never be allowed to leak into a JSON command
  * result.  Keeping the wire value as a canonical decimal string also makes a
@@ -578,6 +622,146 @@ export async function rejectMaterialRequestDurable(db: TenantPrismaClient, actor
   });
 }
 
+export async function reopenMaterialRequestDurable(
+  db: TenantPrismaClient,
+  actor: ProcurementActor,
+  id: string,
+  expected: unknown,
+  key: string,
+) {
+  const version = expectedVersion(expected);
+  const request = await loadRequest(db, actor, id);
+  assertMaterialRequestLifecycleActor(actor, request, 'PROCUREMENT_REOPEN_FORBIDDEN');
+  const command = commandBase(actor, {
+    idempotencyKey: idempotency(key),
+    commandType: ProcurementCommandType.MATERIAL_REQUEST_REOPEN,
+    facilityId: request.facilityId,
+    materialRequestId: id,
+    expectedVersion: version,
+    payload: { expectedVersion: String(version) },
+  });
+  return executeProcurementCommand(db, actor, command, async () => undefined, async (tx, commandId) => {
+    const current = await tx.materialRequest.findFirst({
+      where: { id, companyId: actor.companyId },
+      select: { status: true, version: true, requestedById: true, facilityId: true },
+    });
+    if (!current || current.status !== MaterialRequestStatus.REJECTED || current.version !== version) {
+      throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    }
+    const updated = await tx.materialRequest.updateMany({
+      where: { id, companyId: actor.companyId, status: MaterialRequestStatus.REJECTED, version },
+      data: {
+        status: MaterialRequestStatus.DRAFT,
+        rejectionReason: null,
+        approvedById: null,
+        approvedAt: null,
+        submittedAt: null,
+        version: { increment: 1 },
+      },
+    });
+    if (updated.count !== 1) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    await writeProcurementAudit(tx, actor, {
+      companyId: actor.companyId,
+      facilityId: current.facilityId,
+      materialRequestId: id,
+      action: ProcurementAuditAction.REOPEN,
+      fromState: MaterialRequestStatus.REJECTED,
+      toState: MaterialRequestStatus.DRAFT,
+      metadata: { commandId },
+    });
+    const recipients = current.requestedById !== actor.id
+      ? [{
+        userId: current.requestedById,
+        actionUrl: `/material-requests/${id}`,
+        title: 'Material request reopened',
+        message: 'Your rejected material request was reopened as a draft',
+        eventType: 'MATERIAL_REQUEST_REOPENED',
+      }]
+      : [];
+    await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
+    return tx.materialRequest.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
+  }, {
+    lockIdempotencyKey: true,
+    authorizeInTransaction: (tx) => authorizeMaterialRequestLifecycleInTransaction(
+      tx as TenantPrismaClient,
+      actor,
+      id,
+      'PROCUREMENT_REOPEN_FORBIDDEN',
+    ),
+  });
+}
+
+export async function cancelMaterialRequestDurable(
+  db: TenantPrismaClient,
+  actor: ProcurementActor,
+  id: string,
+  expected: unknown,
+  key: string,
+) {
+  const version = expectedVersion(expected);
+  const request = await loadRequest(db, actor, id);
+  assertMaterialRequestLifecycleActor(actor, request, 'PROCUREMENT_CANCEL_FORBIDDEN');
+  const command = commandBase(actor, {
+    idempotencyKey: idempotency(key),
+    commandType: ProcurementCommandType.MATERIAL_REQUEST_CANCEL,
+    facilityId: request.facilityId,
+    materialRequestId: id,
+    expectedVersion: version,
+    payload: { expectedVersion: String(version) },
+  });
+  return executeProcurementCommand(db, actor, command, async () => undefined, async (tx, commandId) => {
+    const current = await tx.materialRequest.findFirst({
+      where: { id, companyId: actor.companyId },
+      select: { status: true, version: true, requestedById: true, facilityId: true },
+    });
+    if (
+      !current
+      || ![MaterialRequestStatus.DRAFT, MaterialRequestStatus.PENDING_APPROVAL].includes(current.status)
+      || current.version !== version
+    ) {
+      throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    }
+    const updated = await tx.materialRequest.updateMany({
+      where: {
+        id,
+        companyId: actor.companyId,
+        status: { in: [MaterialRequestStatus.DRAFT, MaterialRequestStatus.PENDING_APPROVAL] },
+        version,
+      },
+      data: { status: MaterialRequestStatus.CANCELLED, version: { increment: 1 } },
+    });
+    if (updated.count !== 1) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    await writeProcurementAudit(tx, actor, {
+      companyId: actor.companyId,
+      facilityId: current.facilityId,
+      materialRequestId: id,
+      action: ProcurementAuditAction.CANCEL,
+      fromState: current.status,
+      toState: MaterialRequestStatus.CANCELLED,
+      metadata: { commandId },
+    });
+    const recipients = current.requestedById !== actor.id
+      ? [{
+        userId: current.requestedById,
+        actionUrl: `/material-requests/${id}`,
+        title: 'Material request cancelled',
+        message: 'Your material request was cancelled',
+        eventType: 'MATERIAL_REQUEST_CANCELLED',
+      }]
+      : [];
+    await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
+    return tx.materialRequest.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
+  }, {
+    lockIdempotencyKey: true,
+    authorizeInTransaction: (tx) => authorizeMaterialRequestLifecycleInTransaction(
+      tx as TenantPrismaClient,
+      actor,
+      id,
+      'PROCUREMENT_CANCEL_FORBIDDEN',
+    ),
+  });
+}
+
 export async function convertMaterialRequestDurable(db: TenantPrismaClient, actor: ProcurementActor, id: string, expected: unknown, input: unknown, key: string) {
   const version = expectedVersion(expected);
   const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -800,7 +984,7 @@ export async function rejectPurchaseOrderDurable(db: TenantPrismaClient, actor: 
   await assertCanApprovePurchaseOrder(db, actor, { companyId: order.companyId, facilityId: order.facilityId, createdById: order.createdById, submittedById: order.submittedById, requesterId: order.materialRequest?.requestedById });
   const command = commandBase(actor, { idempotencyKey: idempotency(key), commandType: ProcurementCommandType.PURCHASE_ORDER_REJECT, facilityId: order.facilityId, purchaseOrderId: id, expectedVersion: version, payload: { expectedVersion: String(version), reason: rejectionReason } });
   return executeProcurementCommand(db, actor, command, async () => undefined, async (tx, commandId) => {
-    const updated = await tx.purchaseOrder.updateMany({ where: { id, companyId: actor.companyId, status: PurchaseOrderStatus.PENDING_APPROVAL, version }, data: { status: PurchaseOrderStatus.REJECTED, notes: rejectionReason, version: { increment: 1 } } });
+    const updated = await tx.purchaseOrder.updateMany({ where: { id, companyId: actor.companyId, status: PurchaseOrderStatus.PENDING_APPROVAL, version }, data: { status: PurchaseOrderStatus.REJECTED, rejectionReason, version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: order.facilityId, purchaseOrderId: id, action: ProcurementAuditAction.REJECT, fromState: PurchaseOrderStatus.PENDING_APPROVAL, toState: PurchaseOrderStatus.REJECTED, reason: rejectionReason, metadata: { commandId } });
     const recipients = order.createdById ? [{ userId: order.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order rejected', message: rejectionReason, eventType: 'PURCHASE_ORDER_REJECTED' }] : [];
@@ -808,6 +992,72 @@ export async function rejectPurchaseOrderDurable(db: TenantPrismaClient, actor: 
     return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   }, {
     authorizeInTransaction: (tx) => authorizePurchaseOrderApprovalInTransaction(tx as TenantPrismaClient, actor, id),
+  });
+}
+
+export async function reopenPurchaseOrderDurable(
+  db: TenantPrismaClient,
+  actor: ProcurementActor,
+  id: string,
+  expected: unknown,
+  key: string,
+) {
+  assertManager(actor, 'PROCUREMENT_REOPEN_FORBIDDEN');
+  const version = expectedVersion(expected);
+  const order = await loadOrder(db, actor, id);
+  const command = commandBase(actor, {
+    idempotencyKey: idempotency(key),
+    commandType: ProcurementCommandType.PURCHASE_ORDER_REOPEN,
+    facilityId: order.facilityId,
+    purchaseOrderId: id,
+    expectedVersion: version,
+    payload: { expectedVersion: String(version) },
+  });
+  return executeProcurementCommand(db, actor, command, async () => undefined, async (tx, commandId) => {
+    const current = await tx.purchaseOrder.findFirst({
+      where: { id, companyId: actor.companyId },
+      select: { status: true, version: true, facilityId: true, createdById: true, poNumber: true },
+    });
+    if (!current || current.status !== PurchaseOrderStatus.REJECTED || current.version !== version) {
+      throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    }
+    const updated = await tx.purchaseOrder.updateMany({
+      where: { id, companyId: actor.companyId, status: PurchaseOrderStatus.REJECTED, version },
+      data: {
+        status: PurchaseOrderStatus.DRAFT,
+        rejectionReason: null,
+        version: { increment: 1 },
+      },
+    });
+    if (updated.count !== 1) throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    await writeProcurementAudit(tx, actor, {
+      companyId: actor.companyId,
+      facilityId: current.facilityId,
+      purchaseOrderId: id,
+      action: ProcurementAuditAction.REOPEN,
+      fromState: PurchaseOrderStatus.REJECTED,
+      toState: PurchaseOrderStatus.DRAFT,
+      metadata: { commandId },
+    });
+    const recipients = current.createdById && current.createdById !== actor.id
+      ? [{
+        userId: current.createdById,
+        actionUrl: `/purchase-orders/${id}`,
+        title: 'Purchase order reopened',
+        message: `${current.poNumber} was reopened as a draft`,
+        eventType: 'PURCHASE_ORDER_REOPENED',
+      }]
+      : [];
+    await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
+    return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
+  }, {
+    lockIdempotencyKey: true,
+    authorizeInTransaction: (tx) => authorizePurchaseOrderManagerInTransaction(
+      tx as TenantPrismaClient,
+      actor,
+      id,
+      'PROCUREMENT_REOPEN_FORBIDDEN',
+    ),
   });
 }
 
@@ -827,9 +1077,7 @@ export async function sendPurchaseOrderDurable(db: TenantPrismaClient, actor: Pr
 export async function cancelPurchaseOrderDurable(db: TenantPrismaClient, actor: ProcurementActor, id: string, expected: unknown, key: string) {
   const version = expectedVersion(expected);
   const order = await loadOrder(db, actor, id);
-  if (!isAdmin(actor.role) && actor.role !== UserRole.MANAGER) {
-    throw new ForbiddenError('Manager or administrator permission is required', 'PROCUREMENT_CANCEL_FORBIDDEN');
-  }
+  assertManager(actor, 'PROCUREMENT_CANCEL_FORBIDDEN');
   const command = commandBase(actor, {
     idempotencyKey: idempotency(key),
     commandType: ProcurementCommandType.PURCHASE_ORDER_CANCEL,
@@ -839,11 +1087,47 @@ export async function cancelPurchaseOrderDurable(db: TenantPrismaClient, actor: 
     payload: { expectedVersion: String(version) },
   });
   return executeProcurementCommand(db, actor, command, async () => undefined, async (tx, commandId) => {
+    const current = await tx.purchaseOrder.findFirst({
+      where: { id, companyId: actor.companyId },
+      include: {
+        items: {
+          select: {
+            receivedQty: true,
+            receivedQuantityDecimal: true,
+          },
+        },
+        _count: { select: { receipts: true } },
+      },
+    });
+    if (
+      !current
+      || ![
+        PurchaseOrderStatus.DRAFT,
+        PurchaseOrderStatus.PENDING_APPROVAL,
+        PurchaseOrderStatus.REJECTED,
+        PurchaseOrderStatus.APPROVED,
+        PurchaseOrderStatus.SENT,
+      ].includes(current.status)
+      || current.version !== version
+    ) {
+      throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
+    }
+    if (current.status === PurchaseOrderStatus.SENT) {
+      const hasReceivedQuantity = current.items.some((item: any) => (
+        !new Prisma.Decimal(item.receivedQuantityDecimal ?? 0).isZero()
+        || item.receivedQty === null
+        || item.receivedQty === undefined
+        || item.receivedQty !== 0
+      ));
+      if (current._count.receipts !== 0 || hasReceivedQuantity) {
+        throw new ConflictError('A purchase order with receipt activity cannot be cancelled', 'PROCUREMENT_CANCEL_RECEIPT_EXISTS');
+      }
+    }
     const updated = await tx.purchaseOrder.updateMany({
       where: {
         id,
         companyId: actor.companyId,
-        status: { in: [PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.PENDING_APPROVAL, PurchaseOrderStatus.REJECTED, PurchaseOrderStatus.APPROVED] },
+        status: current.status,
         version,
       },
       data: { status: PurchaseOrderStatus.CANCELLED, version: { increment: 1 } },
@@ -851,17 +1135,25 @@ export async function cancelPurchaseOrderDurable(db: TenantPrismaClient, actor: 
     if (updated.count !== 1) throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, {
       companyId: actor.companyId,
-      facilityId: order.facilityId,
+      facilityId: current.facilityId,
       purchaseOrderId: id,
       action: ProcurementAuditAction.CANCEL,
-      fromState: order.status,
+      fromState: current.status,
       toState: PurchaseOrderStatus.CANCELLED,
       metadata: { commandId },
     });
-    const recipients = order.createdById && order.createdById !== actor.id
-      ? [{ userId: order.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order cancelled', message: `${order.poNumber} was cancelled`, eventType: 'PURCHASE_ORDER_CANCELLED' }]
+    const recipients = current.createdById && current.createdById !== actor.id
+      ? [{ userId: current.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order cancelled', message: `${current.poNumber} was cancelled`, eventType: 'PURCHASE_ORDER_CANCELLED' }]
       : [];
-    await writeProcurementOutbox(tx, actor, actor.companyId, order.facilityId, commandId, recipients);
+    await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
     return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
+  }, {
+    lockIdempotencyKey: true,
+    authorizeInTransaction: (tx) => authorizePurchaseOrderManagerInTransaction(
+      tx as TenantPrismaClient,
+      actor,
+      id,
+      'PROCUREMENT_CANCEL_FORBIDDEN',
+    ),
   });
 }

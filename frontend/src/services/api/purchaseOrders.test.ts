@@ -51,4 +51,12 @@ describe('purchase-order commercial decimal wire', () => {
             expectedVersion: 7,
         }, { headers: { 'Idempotency-Key': 'po-update-key' } });
     });
+
+    it('sends reopen as a versioned durable lifecycle command', async () => {
+        await purchaseOrdersAPI.reopen('po-1', { expectedVersion: 9, idempotencyKey: 'po-reopen-key' });
+
+        expect(mockApi.post).toHaveBeenCalledWith('/purchase-orders/po-1/reopen', {
+            expectedVersion: 9,
+        }, { headers: { 'Idempotency-Key': 'po-reopen-key' } });
+    });
 });

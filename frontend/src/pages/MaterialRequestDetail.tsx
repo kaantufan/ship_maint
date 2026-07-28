@@ -16,7 +16,7 @@ const statusVariant: Record<string, 'default' | 'warning' | 'success' | 'danger'
     DRAFT: 'default', PENDING_APPROVAL: 'warning', APPROVED: 'success', REJECTED: 'danger', CANCELLED: 'default', CONVERTED: 'info',
 };
 
-type Action = 'submit' | 'approve' | 'reject' | 'convert';
+type Action = 'submit' | 'approve' | 'reject' | 'reopen' | 'cancel' | 'convert';
 
 function errorMessage(error: unknown, translate: (key: string, defaultValue: string) => string): string {
     return offlineMutationMessage(error, translate)
@@ -55,6 +55,8 @@ export default function MaterialRequestDetail() {
             if (action === 'submit') return materialRequestsAPI.submit(target.id, target.version, idempotencyKey);
             if (action === 'approve') return materialRequestsAPI.approve(target.id, target.version, idempotencyKey);
             if (action === 'reject') return materialRequestsAPI.reject(target.id, target.version, rejectionReason!, idempotencyKey);
+            if (action === 'reopen') return materialRequestsAPI.reopen(target.id, target.version, idempotencyKey);
+            if (action === 'cancel') return materialRequestsAPI.cancel(target.id, target.version, idempotencyKey);
             return materialRequestsAPI.convertToPurchaseOrder(target.id, {
                 expectedVersion: target.version,
                 vendorName: vendorName.trim(),
@@ -125,6 +127,8 @@ export default function MaterialRequestDetail() {
     const canSubmit = request.status === 'DRAFT' && (isRequester || canApprove) && allows(request, 'SUBMIT');
     const canApproveRequest = request.status === 'PENDING_APPROVAL' && canApprove && allows(request, 'APPROVE');
     const canRejectRequest = request.status === 'PENDING_APPROVAL' && canApprove && allows(request, 'REJECT');
+    const canReopen = request.status === 'REJECTED' && allows(request, 'REOPEN');
+    const canCancel = (request.status === 'DRAFT' || request.status === 'PENDING_APPROVAL') && allows(request, 'CANCEL');
     const canConvert = request.status === 'APPROVED' && canApprove && allows(request, 'CONVERT');
 
     const run = (action: Action) => {
@@ -136,6 +140,7 @@ export default function MaterialRequestDetail() {
             setDialog(action);
             return;
         }
+        if (action === 'cancel' && !window.confirm(t('procurement.confirmCancelRequest', 'Cancel this material request?'))) return;
         transition.mutate({ action, request, idempotencyKey: createProcurementIdempotencyKey(`material-request-${action}`) });
     };
 
@@ -178,8 +183,10 @@ export default function MaterialRequestDetail() {
                     {canSubmit && <Button variant="premium" fullWidth onClick={() => run('submit')} disabled={transition.isPending || !isOnline} leftIcon={<Clock className="h-4 w-4" aria-hidden="true" />}>{t('procurement.submitForApproval', 'Submit for approval')}</Button>}
                     {canApproveRequest && <Button variant="success" fullWidth onClick={() => run('approve')} disabled={transition.isPending || !isOnline} leftIcon={<CheckCircle className="h-4 w-4" aria-hidden="true" />}>{t('procurement.approveRequest', 'Approve request')}</Button>}
                     {canRejectRequest && <Button variant="destructive" fullWidth onClick={() => run('reject')} disabled={transition.isPending || !isOnline} leftIcon={<XCircle className="h-4 w-4" aria-hidden="true" />}>{t('procurement.rejectRequest', 'Reject request')}</Button>}
+                    {canReopen && <Button variant="premium" fullWidth onClick={() => run('reopen')} disabled={transition.isPending || !isOnline}>{t('procurement.reopenRequest', 'Reopen as draft')}</Button>}
+                    {canCancel && <Button variant="destructive" fullWidth onClick={() => run('cancel')} disabled={transition.isPending || !isOnline} leftIcon={<XCircle className="h-4 w-4" aria-hidden="true" />}>{t('procurement.cancelRequest', 'Cancel request')}</Button>}
                     {canConvert && <Button variant="premium" fullWidth onClick={() => run('convert')} disabled={transition.isPending || !isOnline}>{t('procurement.convertToPurchaseOrder', 'Create purchase order')}</Button>}
-                    {!canSubmit && !canApproveRequest && !canRejectRequest && !canConvert && <p className="text-sm text-n-muted">{t('procurement.noActionsAvailable', 'No actions are available for your account.')}</p>}
+                    {!canSubmit && !canApproveRequest && !canRejectRequest && !canReopen && !canCancel && !canConvert && <p className="text-sm text-n-muted">{t('procurement.noActionsAvailable', 'No actions are available for your account.')}</p>}
                 </CardContent></Card>
             </div>
 

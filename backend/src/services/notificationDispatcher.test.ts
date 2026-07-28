@@ -59,6 +59,32 @@ describe('procurement notification dispatcher integration', () => {
         expect(mocks.sendMail).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['MATERIAL_REQUEST_REOPENED', 'Material request reopened', 'The request is editable again'],
+        ['MATERIAL_REQUEST_CANCELLED', 'Material request cancelled', 'The request was cancelled'],
+        ['PURCHASE_ORDER_REOPENED', 'Purchase order reopened', 'The order is a draft again'],
+    ])('maps %s without losing its semantic recipient payload', async (type, title, message) => {
+        await dispatchNotification({ ...payload, type, title, message });
+
+        const db = mocks.getTenantPrisma.mock.results[0].value;
+        expect(db.notification.create).toHaveBeenCalledTimes(1);
+        expect(db.notification.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                userId: payload.userId,
+                type,
+                title,
+                message,
+                metadata: expect.objectContaining({
+                    originalType: type,
+                    facilityId: payload.facilityId,
+                    actionUrl: payload.actionUrl,
+                }),
+            }),
+        }));
+        expect(mocks.sendSSEToUser).toHaveBeenCalledTimes(1);
+        expect(mocks.sendSSEToUser).toHaveBeenCalledWith(payload.userId, expect.anything());
+    });
+
     it('honours an explicit email opt-in and uses the procurement event template payload', async () => {
         const db = makeDb();
         db.notificationPreference.findMany.mockResolvedValue([

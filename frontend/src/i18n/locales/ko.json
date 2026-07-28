@@ -1385,6 +1385,7 @@
       "title": "작업",
       "submit": "승인 요청",
       "approve": "승인",
+      "reopen": "초안으로 다시 열기",
       "edit": "편집",
       "cancel": "취소"
     },
@@ -1398,6 +1399,7 @@
       "DRAFT": "초안",
       "ORDERED": "주문됨",
       "PENDING_APPROVAL": "승인 대기",
+      "REJECTED": "거부됨",
       "SENT": "전송됨"
     },
     "receive": {
@@ -2769,7 +2771,10 @@
     "supplierEmail": "공급업체 이메일",
     "supplierPhone": "공급업체 전화",
     "actionCompleted": "요청이 업데이트되었습니다",
-    "supplierRestricted": "구매 승인자만 볼 수 있음"
+    "supplierRestricted": "구매 승인자만 볼 수 있음",
+    "reopenRequest": "초안으로 다시 열기",
+    "cancelRequest": "요청 취소",
+    "confirmCancelRequest": "이 자재 요청을 취소하시겠습니까?"
   },
   "inlineEdit": {
     "saveFailed": "저장 실패",

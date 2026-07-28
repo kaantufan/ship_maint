@@ -1436,6 +1436,7 @@
       "title": "Actions",
       "submit": "Soumettre pour approbation",
       "approve": "Approuver",
+      "reopen": "Rouvrir comme brouillon",
       "edit": "Modifier",
       "cancel": "Annuler"
     },
@@ -1449,6 +1450,7 @@
       "DRAFT": "Brouillon",
       "ORDERED": "Commandé",
       "PENDING_APPROVAL": "En attente d'approbation",
+      "REJECTED": "Rejeté",
       "SENT": "Envoyé"
     },
     "receive": {
@@ -2820,7 +2822,10 @@
     "supplierEmail": "E-mail du fournisseur",
     "supplierPhone": "Téléphone du fournisseur",
     "actionCompleted": "Demande mise à jour",
-    "supplierRestricted": "Réservé aux responsables des achats"
+    "supplierRestricted": "Réservé aux responsables des achats",
+    "reopenRequest": "Rouvrir comme brouillon",
+    "cancelRequest": "Annuler la demande",
+    "confirmCancelRequest": "Annuler cette demande de matériel ?"
   },
   "inlineEdit": {
     "saveFailed": "Échec de l'enregistrement",

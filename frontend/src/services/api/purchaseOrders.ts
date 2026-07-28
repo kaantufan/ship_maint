@@ -19,7 +19,7 @@ export interface PurchaseOrderInventoryMappingInput {
   idempotencyKey: string;
 }
 
-export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'ORDER' | 'RECEIVE' | 'CANCEL';
+export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'REOPEN' | 'ORDER' | 'RECEIVE' | 'CANCEL';
 
 export interface PurchaseOrder {
   id: string;
@@ -145,6 +145,13 @@ export const purchaseOrdersAPI = {
       expectedVersion: options.expectedVersion,
       reason,
     }, mutationConfig('purchase-order-reject', options));
+    return data;
+  },
+
+  reopen: async (id: string, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/reopen`, {
+      expectedVersion: options.expectedVersion,
+    }, mutationConfig('purchase-order-reopen', options));
     return data;
   },
 

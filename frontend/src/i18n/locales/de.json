@@ -1649,6 +1649,7 @@
     "materialRequests": "Materialanforderungen",
     "actions": {
       "approve": "Genehmigen",
+      "reopen": "Als Entwurf wieder öffnen",
       "cancel": "Abbrechen",
       "edit": "Bearbeiten",
       "order": "Bestellung aufgeben",
@@ -1719,6 +1720,7 @@
       "ORDERED": "Bestellt",
       "PARTIALLY_RECEIVED": "Teilweise erhalten",
       "PENDING_APPROVAL": "Genehmigung ausstehend",
+      "REJECTED": "Abgelehnt",
       "RECEIVED": "Erhalten",
       "SENT": "Gesendet"
     },
@@ -2820,7 +2822,10 @@
     "supplierEmail": "Lieferanten-E-Mail",
     "supplierPhone": "Lieferantentelefon",
     "actionCompleted": "Anfrage aktualisiert",
-    "supplierRestricted": "Nur für Einkaufsberechtigte sichtbar"
+    "supplierRestricted": "Nur für Einkaufsberechtigte sichtbar",
+    "reopenRequest": "Als Entwurf wieder öffnen",
+    "cancelRequest": "Anforderung stornieren",
+    "confirmCancelRequest": "Diese Materialanforderung stornieren?"
   },
   "inlineEdit": {
     "saveFailed": "Speichern fehlgeschlagen",

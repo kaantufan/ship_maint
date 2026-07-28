@@ -19,6 +19,9 @@ function dbWith(rows: any[], actor?: any) {
       findMany: vi.fn().mockResolvedValue(rows),
       findFirst: vi.fn().mockResolvedValue(actor ?? { id: 'manager' }),
     },
+    purchaseReceipt: {
+      count: vi.fn().mockResolvedValue(0),
+    },
   } as any;
 }
 
@@ -185,12 +188,12 @@ describe('procurement approver resolver', () => {
     const rows = [{ id: 'manager', role: UserRole.MANAGER, facilityAssignments: [{ id: 'assignment' }] }];
     const request = { companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'DRAFT', requestedById: REQUESTER_ID };
 
-    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, requester), requester, request)).resolves.toEqual(['SUBMIT']);
-    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, request)).resolves.toEqual(['SUBMIT']);
-    await expect(resolveMaterialRequestAllowedActions(dbWith([], requester), requester, request)).resolves.toEqual([]);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, requester), requester, request)).resolves.toEqual(['SUBMIT', 'CANCEL']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, request)).resolves.toEqual(['SUBMIT', 'CANCEL']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith([], requester), requester, request)).resolves.toEqual(['CANCEL']);
     await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
       ...request, status: 'PENDING_APPROVAL',
-    })).resolves.toEqual(['APPROVE', 'REJECT']);
+    })).resolves.toEqual(['APPROVE', 'REJECT', 'CANCEL']);
     await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
       ...request, status: 'APPROVED', purchaseOrder: null,
     })).resolves.toEqual(['CONVERT']);
@@ -199,9 +202,45 @@ describe('procurement approver resolver', () => {
     })).resolves.toEqual([]);
     await expect(resolveMaterialRequestAllowedActions(dbWith(rows, requester), requester, {
       ...request, status: 'PENDING_APPROVAL',
-    })).resolves.toEqual([]);
+    })).resolves.toEqual(['CANCEL']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, requester), requester, {
+      ...request, status: 'REJECTED',
+    })).resolves.toEqual(['REOPEN']);
+    await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
+      ...request, status: 'REJECTED',
+    })).resolves.toEqual(['REOPEN']);
     await expect(resolveMaterialRequestAllowedActions(dbWith(rows, manager), manager, {
       ...request, companyId: 'other-company',
     })).resolves.toEqual([]);
+  });
+
+  it('advertises SENT cancellation only when receipts and both received mirrors are zero', async () => {
+    const manager = { id: 'manager', companyId: COMPANY_ID, name: 'Manager', role: UserRole.MANAGER };
+    const base = {
+      id: 'po-1',
+      companyId: COMPANY_ID,
+      facilityId: FACILITY_ID,
+      status: 'SENT',
+      createdById: 'creator',
+      submittedById: 'submitter',
+      items: [{ receivedQty: 0, receivedQuantityDecimal: '0' }],
+    };
+    await expect(resolvePurchaseOrderAllowedActions(dbWith([], manager), manager, base))
+      .resolves.toEqual(['RECEIVE', 'CANCEL']);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith([], manager), manager, {
+      ...base,
+      items: [{ receivedQty: 1, receivedQuantityDecimal: '0' }],
+    })).resolves.toEqual(['RECEIVE']);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith([], manager), manager, {
+      ...base,
+      items: [{ receivedQty: 0, receivedQuantityDecimal: '0.5' }],
+    })).resolves.toEqual(['RECEIVE']);
+    const withReceipt = dbWith([], manager);
+    withReceipt.purchaseReceipt.count.mockResolvedValueOnce(1);
+    await expect(resolvePurchaseOrderAllowedActions(withReceipt, manager, base)).resolves.toEqual(['RECEIVE']);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith([], manager), manager, {
+      ...base,
+      status: 'REJECTED',
+    })).resolves.toEqual(['REOPEN', 'CANCEL']);
   });
 });

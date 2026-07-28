@@ -32,12 +32,15 @@ vi.mock('./purchaseOrderService', () => ({
 import {
   approveMaterialRequestDurable,
   approvePurchaseOrderDurable,
+  cancelMaterialRequestDurable,
   cancelPurchaseOrderDurable,
   convertMaterialRequestDurable,
   createMaterialRequestDurable,
   createPurchaseOrderDurable,
   rejectMaterialRequestDurable,
   rejectPurchaseOrderDurable,
+  reopenMaterialRequestDurable,
+  reopenPurchaseOrderDurable,
   sendPurchaseOrderDurable,
   submitMaterialRequestDurable,
   submitPurchaseOrderDurable,
@@ -84,7 +87,15 @@ function orderRow(overrides: Record<string, unknown> = {}): any {
     submittedById: technician.id,
     materialRequest: { requestedById: technician.id },
     facility: { id: facilityId, name: 'Workshop' },
-    items: [{ id: 'order-line', quantityDecimal: new Prisma.Decimal('2'), unitPriceDecimal: new Prisma.Decimal('1.5'), totalPriceDecimal: new Prisma.Decimal('3') }],
+    items: [{
+      id: 'order-line',
+      quantityDecimal: new Prisma.Decimal('2'),
+      unitPriceDecimal: new Prisma.Decimal('1.5'),
+      totalPriceDecimal: new Prisma.Decimal('3'),
+      receivedQty: 0,
+      receivedQuantityDecimal: new Prisma.Decimal('0'),
+    }],
+    _count: { receipts: 0 },
     ...overrides,
   };
 }
@@ -204,12 +215,70 @@ describe('procurement workflow durable command coverage', () => {
     await expect(convertMaterialRequestDurable(convertible, manager, requestId, 2, { vendorName: 'Vendor' }, 'bad-state')).rejects.toMatchObject({ code: 'PROCUREMENT_VERSION_CONFLICT' });
   });
 
+  it('reopens and cancels material requests with semantic metadata, audit, and outbox writes', async () => {
+    const rejectedDb = dbWith({
+      request: requestRow({
+        status: MaterialRequestStatus.REJECTED,
+        version: 4,
+        rejectionReason: 'Wrong specification',
+        approvedById: manager.id,
+        approvedAt: new Date(),
+        submittedAt: new Date(),
+      }),
+    });
+    expect((await reopenMaterialRequestDurable(rejectedDb, technician, requestId, 4, 'mr-reopen')).result).toBeDefined();
+    expect(rejectedDb.materialRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: MaterialRequestStatus.REJECTED, version: 4 }),
+      data: expect.objectContaining({
+        status: MaterialRequestStatus.DRAFT,
+        rejectionReason: null,
+        approvedById: null,
+        approvedAt: null,
+        submittedAt: null,
+      }),
+    }));
+    expect(mocks.writeProcurementAudit).toHaveBeenCalledWith(expect.anything(), technician, expect.objectContaining({
+      action: 'REOPEN',
+      fromState: MaterialRequestStatus.REJECTED,
+      toState: MaterialRequestStatus.DRAFT,
+    }));
+
+    const pendingDb = dbWith({
+      request: requestRow({ status: MaterialRequestStatus.PENDING_APPROVAL, version: 2 }),
+    });
+    expect((await cancelMaterialRequestDurable(pendingDb, manager, requestId, 2, 'mr-cancel')).result).toBeDefined();
+    expect(pendingDb.materialRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: { in: [MaterialRequestStatus.DRAFT, MaterialRequestStatus.PENDING_APPROVAL] },
+        version: 2,
+      }),
+      data: expect.objectContaining({ status: MaterialRequestStatus.CANCELLED }),
+    }));
+    expect(mocks.writeProcurementOutbox).toHaveBeenCalledWith(
+      expect.anything(),
+      manager,
+      companyId,
+      facilityId,
+      'command-1',
+      [expect.objectContaining({ eventType: 'MATERIAL_REQUEST_CANCELLED', userId: technician.id })],
+    );
+
+    await expect(reopenMaterialRequestDurable(rejectedDb, { ...technician, id: 'other-tech' }, requestId, 4, 'forbidden-reopen'))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_REOPEN_FORBIDDEN' });
+    await expect(cancelMaterialRequestDurable(pendingDb, viewer, requestId, 2, 'forbidden-cancel'))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_FORBIDDEN' });
+  });
+
   it('approves/rejects/sends/cancels purchase orders and blocks forbidden states', async () => {
     const approvalDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.PENDING_APPROVAL, version: 2 }) });
     mocks.assertCanApprovePurchaseOrder.mockClear();
     expect((await approvePurchaseOrderDurable(approvalDb, manager, orderId, 2, 'approve-po')).result).toBeDefined();
     expect(mocks.assertCanApprovePurchaseOrder).toHaveBeenCalledTimes(2);
     expect((await rejectPurchaseOrderDurable(approvalDb, manager, orderId, 2, 'No budget', 'reject-po')).result).toBeDefined();
+    expect(approvalDb.purchaseOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ rejectionReason: 'No budget' }),
+    }));
+    expect(approvalDb.purchaseOrder.updateMany.mock.calls.some((call: any[]) => Object.prototype.hasOwnProperty.call(call[0].data, 'notes'))).toBe(false);
     await expect(rejectPurchaseOrderDurable(approvalDb, manager, orderId, 2, '', 'bad-reason')).rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_INPUT' });
 
     const sendDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.APPROVED, version: 3 }) });
@@ -217,9 +286,37 @@ describe('procurement workflow durable command coverage', () => {
     const cancelDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.APPROVED, version: 3, createdById: 'creator' }) });
     expect((await cancelPurchaseOrderDurable(cancelDb, manager, orderId, 3, 'cancel-po')).result).toBeDefined();
 
+    const reopenDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.REJECTED, version: 3, rejectionReason: 'No budget', notes: 'Keep this' }) });
+    expect((await reopenPurchaseOrderDurable(reopenDb, manager, orderId, 3, 'reopen-po')).result).toBeDefined();
+    expect(reopenDb.purchaseOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: PurchaseOrderStatus.DRAFT, rejectionReason: null }),
+    }));
+    expect(reopenDb.purchaseOrder.updateMany.mock.calls.some((call: any[]) => Object.prototype.hasOwnProperty.call(call[0].data, 'notes'))).toBe(false);
+    await expect(reopenPurchaseOrderDurable(
+      reopenDb,
+      technician,
+      orderId,
+      3,
+      'forbidden-po-reopen',
+    )).rejects.toMatchObject({ code: 'PROCUREMENT_REOPEN_FORBIDDEN' });
+
     await expect(sendPurchaseOrderDurable(sendDb, technician, orderId, 3, 'bad-send')).rejects.toMatchObject({ code: 'PROCUREMENT_SEND_FORBIDDEN' });
-    const terminalDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.SENT }) });
+    const terminalDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.SENT, items: [{ receivedQty: 0, receivedQuantityDecimal: new Prisma.Decimal(0) }], _count: { receipts: 0 } }) });
     terminalDb.purchaseOrder.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(cancelPurchaseOrderDurable(terminalDb, manager, orderId, 1, 'bad-cancel')).rejects.toMatchObject({ code: 'PROCUREMENT_VERSION_CONFLICT' });
+
+    for (const unsafe of [
+      orderRow({ status: PurchaseOrderStatus.SENT, items: [{ receivedQty: 1, receivedQuantityDecimal: new Prisma.Decimal(0) }], _count: { receipts: 0 } }),
+      orderRow({ status: PurchaseOrderStatus.SENT, items: [{ receivedQty: 0, receivedQuantityDecimal: new Prisma.Decimal('0.5') }], _count: { receipts: 0 } }),
+      orderRow({ status: PurchaseOrderStatus.SENT, items: [{ receivedQty: 0, receivedQuantityDecimal: new Prisma.Decimal(0) }], _count: { receipts: 1 } }),
+    ]) {
+      await expect(cancelPurchaseOrderDurable(
+        dbWith({ order: unsafe }),
+        manager,
+        orderId,
+        1,
+        `unsafe-${String(unsafe.items[0].receivedQuantityDecimal)}-${unsafe._count.receipts}`,
+      )).rejects.toMatchObject({ code: 'PROCUREMENT_CANCEL_RECEIPT_EXISTS' });
+    }
   });
 });

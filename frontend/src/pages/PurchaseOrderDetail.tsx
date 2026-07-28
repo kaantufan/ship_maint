@@ -51,6 +51,7 @@ const STATUS_FLOW = [
 const STATUS_COLORS = {
   DRAFT: 'default',
   PENDING_APPROVAL: 'warning',
+  REJECTED: 'danger',
   APPROVED: 'success',
   SENT: 'info',
   PARTIALLY_RECEIVED: 'warning',
@@ -188,6 +189,12 @@ export default function PurchaseOrderDetail() {
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
+  const reopenMutation = useMutation({
+    mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.reopen(purchaseOrderId, { expectedVersion, idempotencyKey }),
+    onSuccess: (response) => reconcilePurchaseOrderTransition(response),
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
+  });
+
   const rejectMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, reason, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; reason: string; idempotencyKey: string }) => purchaseOrdersAPI.reject(purchaseOrderId, reason, { expectedVersion, idempotencyKey }),
     onSuccess: async (response) => {
@@ -292,6 +299,11 @@ export default function PurchaseOrderDetail() {
     await rejectMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, reason: rejectionReason.trim(), idempotencyKey: createProcurementIdempotencyKey('purchase-order-reject') });
   };
 
+  const handleReopen = async () => {
+    if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
+    await reopenMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, idempotencyKey: createProcurementIdempotencyKey('purchase-order-reopen') });
+  };
+
   const handlePrint = async () => {
     const blob = await purchaseOrdersAPI.getPdf(po.id);
     const url = URL.createObjectURL(blob);
@@ -312,11 +324,15 @@ export default function PurchaseOrderDetail() {
       if (allows('APPROVE', canManage)) actions.push({ label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' });
       if (allows('REJECT', canManage)) actions.push({ label: t('procurement.rejectRequest', 'Reject request'), onClick: () => setIsRejectOpen(true), variant: 'destructive' });
       if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'REJECTED') {
+      if (allows('REOPEN', canManage)) actions.push({ label: t('purchaseOrders.actions.reopen'), onClick: handleReopen, variant: 'premium' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
     } else if (po.status === 'APPROVED') {
       if (allows('ORDER', canManage)) actions.push({ label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' });
       if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
     } else if (po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') {
       if (allows('RECEIVE', canWrite)) actions.push({ label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
     }
     
     return actions;
@@ -404,6 +420,12 @@ export default function PurchaseOrderDetail() {
                 <div>
                   <p className="text-sm text-n-muted">{t('purchaseOrders.notes')}</p>
                   <p className="text-sm text-n-text mt-1">{po.notes}</p>
+                </div>
+              )}
+              {po.rejectionReason && (
+                <div>
+                  <p className="text-sm text-n-muted">{t('procurement.rejectionReason', 'Rejection reason')}</p>
+                  <p className="mt-1 text-sm font-medium text-n-crit">{String(po.rejectionReason)}</p>
                 </div>
               )}
             </CardContent>
@@ -497,6 +519,7 @@ export default function PurchaseOrderDetail() {
                     orderMutation.isPending ||
                     receiveMutation.isPending ||
                     cancelMutation.isPending ||
+                    reopenMutation.isPending ||
                     rejectMutation.isPending ||
                     !isOnline
                   }

@@ -11,9 +11,11 @@ import {
 import logger from '../config/logger';
 import {
     approveMaterialRequestDurable,
+    cancelMaterialRequestDurable,
     convertMaterialRequestDurable,
     createMaterialRequestDurable,
     rejectMaterialRequestDurable,
+    reopenMaterialRequestDurable,
     submitMaterialRequestDurable,
 } from '../services/procurementWorkflowService';
 import { resolveMaterialRequestAllowedActions } from '../services/procurementAuthorizationService';
@@ -127,6 +129,42 @@ router.post('/:id/reject', authenticate, async (req: Request, res: Response) => 
         const key = requireIdempotency(req, res);
         if (!key) return;
         const command = await rejectMaterialRequestDurable(getTenantPrisma(currentActor.companyId), currentActor, req.params.id, req.body?.expectedVersion, req.body?.reason, key);
+        res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
+router.post('/:id/reopen', authenticate, requireRole(UserRole.TECHNICIAN), async (req: Request, res: Response) => {
+    try {
+        const currentActor = actor(req);
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        const command = await reopenMaterialRequestDurable(
+            getTenantPrisma(currentActor.companyId),
+            currentActor,
+            req.params.id,
+            req.body?.expectedVersion,
+            key,
+        );
+        res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
+router.post('/:id/cancel', authenticate, requireRole(UserRole.TECHNICIAN), async (req: Request, res: Response) => {
+    try {
+        const currentActor = actor(req);
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        const command = await cancelMaterialRequestDurable(
+            getTenantPrisma(currentActor.companyId),
+            currentActor,
+            req.params.id,
+            req.body?.expectedVersion,
+            key,
+        );
         res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
         sendError(res, error);

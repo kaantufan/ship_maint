@@ -16,6 +16,11 @@ describe('procurement notification policy', () => {
     }
     expect(getProcurementNotificationPolicy('SYSTEM_ALERT')).toBeNull();
     expect(isProcurementNotificationEvent('unknown')).toBe(false);
+    expect(PROCUREMENT_NOTIFICATION_EVENTS).toEqual(expect.arrayContaining([
+      'MATERIAL_REQUEST_REOPENED',
+      'MATERIAL_REQUEST_CANCELLED',
+      'PURCHASE_ORDER_REOPENED',
+    ]));
   });
 
   it('defaults procurement to in-app only', () => {

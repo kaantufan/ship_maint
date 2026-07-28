@@ -14,6 +14,7 @@ import {
   cancelPurchaseOrderDurable,
   createPurchaseOrderDurable,
   rejectPurchaseOrderDurable,
+  reopenPurchaseOrderDurable,
   sendPurchaseOrderDurable,
   submitPurchaseOrderDurable,
   updatePurchaseOrderDraftDurable,
@@ -464,6 +465,33 @@ router.post(
         key,
       );
 
+      const response = serializePurchaseOrderCommand(req, command);
+      res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// POST /api/purchase-orders/:id/reopen - Return a rejected PO to draft
+router.post(
+  '/:id/reopen',
+  authenticate,
+  requireRole(UserRole.MANAGER),
+  [param('id').isUUID(), body('expectedVersion').isInt({ min: 1 })],
+  checkValidation,
+  requirePurchaseOrderAccess,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
+      const command = await reopenPurchaseOrderDurable(
+        getTenantPrisma(req.user!.companyId),
+        procurementActor(req),
+        req.params.id,
+        req.body.expectedVersion,
+        key,
+      );
       const response = serializePurchaseOrderCommand(req, command);
       res.json({ success: true, data: response.result, replayed: response.replayed, commandId: response.commandId });
     } catch (error) {

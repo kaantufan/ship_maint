@@ -1436,6 +1436,7 @@
       "title": "Ações",
       "submit": "Enviar para aprovação",
       "approve": "Aprovar",
+      "reopen": "Reabrir como rascunho",
       "edit": "Editar",
       "cancel": "Cancelar"
     },
@@ -1449,6 +1450,7 @@
       "DRAFT": "Rascunho",
       "ORDERED": "Pedida",
       "PENDING_APPROVAL": "Aguardando aprovação",
+      "REJECTED": "Rejeitada",
       "SENT": "Enviada"
     },
     "receive": {
@@ -2820,7 +2822,10 @@
     "supplierEmail": "E-mail do fornecedor",
     "supplierPhone": "Telefone do fornecedor",
     "actionCompleted": "Solicitação atualizada",
-    "supplierRestricted": "Restrito a aprovadores de compras"
+    "supplierRestricted": "Restrito a aprovadores de compras",
+    "reopenRequest": "Reabrir como rascunho",
+    "cancelRequest": "Cancelar solicitação",
+    "confirmCancelRequest": "Cancelar esta solicitação de material?"
   },
   "inlineEdit": {
     "saveFailed": "Falha ao salvar",

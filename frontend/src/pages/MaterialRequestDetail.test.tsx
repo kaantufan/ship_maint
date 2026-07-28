@@ -14,7 +14,7 @@ function deferred<T>() {
 }
 
 const { materialRequestsAPI, authState, networkState } = vi.hoisted(() => ({
-    materialRequestsAPI: { get: vi.fn(), approve: vi.fn(), submit: vi.fn(), reject: vi.fn(), convertToPurchaseOrder: vi.fn() },
+    materialRequestsAPI: { get: vi.fn(), approve: vi.fn(), submit: vi.fn(), reject: vi.fn(), reopen: vi.fn(), cancel: vi.fn(), convertToPurchaseOrder: vi.fn() },
     authState: { user: { id: 'requester-1', role: 'MANAGER', name: 'Manager', companyId: 'company-1' } },
     networkState: { isOnline: true },
 }));
@@ -122,6 +122,31 @@ describe('MaterialRequestDetail', () => {
         fireEvent.change(reason, { target: { value: 'Duplicate request' } });
         fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
         await waitFor(() => expect(materialRequestsAPI.reject).toHaveBeenCalledWith('request-1', 8, 'Duplicate request', 'key-1'));
+    });
+
+    it('uses server actions to reopen a rejected request and cancel a pending request', async () => {
+        materialRequestsAPI.get.mockResolvedValueOnce({ data: {
+            id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-1', name: 'Manager' },
+            approvedBy: { id: 'approver-1', name: 'Approver' }, allowedActions: ['REOPEN'], status: 'REJECTED',
+            reason: 'Need a filter', rejectionReason: 'Wrong specification', version: 9, items: [],
+        } });
+        materialRequestsAPI.reopen.mockResolvedValue({ data: { status: 'DRAFT', rejectionReason: null, version: 10 } });
+        const { unmount } = renderPage();
+        expect(await screen.findByText('Wrong specification')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Reopen as draft' }));
+        await waitFor(() => expect(materialRequestsAPI.reopen).toHaveBeenCalledWith('request-1', 9, 'key-1'));
+        unmount();
+
+        materialRequestsAPI.get.mockResolvedValueOnce({ data: {
+            id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-1', name: 'Manager' },
+            approvedBy: null, allowedActions: ['CANCEL'], status: 'PENDING_APPROVAL',
+            reason: 'Need a filter', version: 11, items: [],
+        } });
+        materialRequestsAPI.cancel.mockResolvedValue({ data: { status: 'CANCELLED', version: 12 } });
+        vi.stubGlobal('confirm', vi.fn(() => true));
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+        await waitFor(() => expect(materialRequestsAPI.cancel).toHaveBeenCalledWith('request-1', 11, 'key-1'));
     });
 
     it('converts an approved request and follows the created purchase order', async () => {

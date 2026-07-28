@@ -1389,6 +1389,7 @@
       "title": "操作",
       "submit": "承認申請",
       "approve": "承認",
+      "reopen": "下書きとして再開",
       "edit": "編集",
       "cancel": "キャンセル"
     },
@@ -1402,6 +1403,7 @@
       "DRAFT": "下書き",
       "ORDERED": "発注済み",
       "PENDING_APPROVAL": "承認待ち",
+      "REJECTED": "却下済み",
       "SENT": "送信済み"
     },
     "receive": {
@@ -2773,7 +2775,10 @@
     "supplierEmail": "仕入先メール",
     "supplierPhone": "仕入先電話番号",
     "actionCompleted": "リクエストを更新しました",
-    "supplierRestricted": "購買承認者のみ閲覧可能"
+    "supplierRestricted": "購買承認者のみ閲覧可能",
+    "reopenRequest": "下書きとして再開",
+    "cancelRequest": "申請をキャンセル",
+    "confirmCancelRequest": "この資材申請をキャンセルしますか？"
   },
   "inlineEdit": {
     "saveFailed": "保存に失敗しました",

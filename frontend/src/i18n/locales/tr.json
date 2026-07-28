@@ -1949,6 +1949,7 @@
     "status": {
       "DRAFT": "Taslak",
       "PENDING_APPROVAL": "Onay Bekliyor",
+      "REJECTED": "Reddedildi",
       "APPROVED": "Onaylandı",
       "SENT": "Gönderildi",
       "ORDERED": "Sipariş Edildi",
@@ -1961,6 +1962,7 @@
       "edit": "Düzenle",
       "submit": "Onaya Gönder",
       "approve": "Onayla",
+      "reopen": "Taslak Olarak Yeniden Aç",
       "order": "Sipariş Ver",
       "receive": "Teslim Al",
       "cancel": "İptal Et",
@@ -2854,7 +2856,10 @@
     "supplierEmail": "Tedarikçi e-postası",
     "supplierPhone": "Tedarikçi telefonu",
     "actionCompleted": "Talep güncellendi",
-    "supplierRestricted": "Yalnızca satın alma yetkililerine açık"
+    "supplierRestricted": "Yalnızca satın alma yetkililerine açık",
+    "reopenRequest": "Taslak olarak yeniden aç",
+    "cancelRequest": "Talebi iptal et",
+    "confirmCancelRequest": "Bu malzeme talebi iptal edilsin mi?"
   },
   "inlineEdit": {
     "saveFailed": "Kaydedilemedi",
