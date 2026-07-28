@@ -60,9 +60,9 @@ describe('purchase receipt safety boundary', () => {
     await expect(receivePurchaseOrder(client, actor, 'po', { items: [{ purchaseOrderItemId: 'line', quantity: 1 }] }, 'receipt-key')).rejects.toMatchObject({ code: 'INVALID_DECIMAL' });
   });
 
-  it('rejects receipt on a non-receivable order before opening a command', async () => {
-    const client = db({ id: 'po', companyId: 'company', facilityId: 'facility', status: PurchaseOrderStatus.DRAFT, items: [] });
-    await expect(receivePurchaseOrder(client, actor, 'po', { items: [{ purchaseOrderItemId: 'line', quantity: '1' }] }, 'receipt-key')).rejects.toMatchObject({ code: 'PROCUREMENT_RECEIPT_STATE_CONFLICT' });
+  it('rejects a new receipt on a non-receivable order inside the command handler', async () => {
+    const transactional = fullDb({ id: 'po', companyId: 'company', facilityId: 'facility', status: PurchaseOrderStatus.DRAFT, version: 1, materialRequest: null, items: [] });
+    await expect(receivePurchaseOrder(transactional, actor, 'po', { items: [{ purchaseOrderItemId: 'line', quantity: '1' }] }, 'receipt-key')).rejects.toMatchObject({ code: 'PROCUREMENT_RECEIPT_STATE_CONFLICT' });
   });
 
   it('receives audited stock lines atomically and records exact receipt evidence', async () => {

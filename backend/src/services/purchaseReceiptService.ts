@@ -65,7 +65,10 @@ export async function receivePurchaseOrder(
     include: { items: true, materialRequest: { select: { id: true, requestedById: true } } },
   });
   if (!order) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
-  if (order.status !== PurchaseOrderStatus.SENT && order.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED) throw new ConflictError('Only sent purchase orders can be received', 'PROCUREMENT_RECEIPT_STATE_CONFLICT');
+  // Do not reject a completed idempotency replay against the current PO
+  // status here. The first receipt may have advanced SENT -> RECEIVED; the
+  // command service must get a chance to return its immutable prior result.
+  // New commands re-check the mutable receipt state inside the transaction.
   const commandPayload = { purchaseOrderId, items: input.items.slice().sort((a, b) => a.purchaseOrderItemId.localeCompare(b.purchaseOrderItemId)) };
   return executeProcurementCommand(db, actor, {
     idempotencyKey: idempotencyKey(rawIdempotencyKey),
