@@ -101,51 +101,57 @@ export default function PurchaseOrderDetail() {
   });
   const receiptInventory = inventoryData?.data ?? [];
 
-  const reconcilePurchaseOrderTransition = async (response: { data?: PurchaseOrder }) => {
+  const reconcilePurchaseOrderTransition = async (
+    response: { data?: PurchaseOrder },
+    options: { inventoryChanged?: boolean } = {},
+  ) => {
     const detailKey = queryKeys.purchaseOrders.detail(id!);
     if (response.data) {
-      queryClient.setQueryData<{ data?: PurchaseOrder }>(detailKey, (current) => current ? ({
+      queryClient.setQueryData<{ success?: boolean; data?: PurchaseOrder }>(detailKey, (current) => ({
         ...current,
+        success: current?.success ?? true,
         data: {
-          ...current.data,
+          ...current?.data,
           ...response.data,
           // Transition responses do not calculate actor-specific actions.
           // Fail closed until the authoritative detail request completes.
           allowedActions: [],
         } as PurchaseOrder,
-      }) : current);
+      }));
     }
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: detailKey }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.count() }),
-    ]);
+    const invalidations = [
+      queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all }),
+    ];
+    if (options.inventoryChanged) {
+      invalidations.push(queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() }));
+    }
+    await Promise.all(invalidations);
   };
 
   const submitMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.submit(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onSuccess: (response) => reconcilePurchaseOrderTransition(response),
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const approveMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.approve(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: reconcilePurchaseOrderTransition,
+    onSuccess: (response) => reconcilePurchaseOrderTransition(response),
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const orderMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.order(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: reconcilePurchaseOrderTransition,
+    onSuccess: (response) => reconcilePurchaseOrderTransition(response),
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const receiveMutation = useMutation({
     mutationFn: ({ id: purchaseOrderId, items }: { id: string; items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; inventoryItemId?: string }> }) =>
       purchaseOrdersAPI.receiveDurable(purchaseOrderId, items, { expectedVersion: Number(poData?.data?.version ?? 1), idempotencyKey: createProcurementIdempotencyKey('purchase-receipt') }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
+    onSuccess: async (response) => {
+      await reconcilePurchaseOrderTransition(response, { inventoryChanged: true });
       setIsReceiveOpen(false);
       setReceivedItems({});
     },
@@ -178,15 +184,14 @@ export default function PurchaseOrderDetail() {
 
   const cancelMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.cancel(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onSuccess: (response) => reconcilePurchaseOrderTransition(response),
     onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const rejectMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, reason, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; reason: string; idempotencyKey: string }) => purchaseOrdersAPI.reject(purchaseOrderId, reason, { expectedVersion, idempotencyKey }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.detail(id!) });
+    onSuccess: async (response) => {
+      await reconcilePurchaseOrderTransition(response);
       setIsRejectOpen(false);
       setRejectionReason('');
     },

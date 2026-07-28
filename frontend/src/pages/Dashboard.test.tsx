@@ -30,7 +30,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     return {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-            data: queryKey[0] === 'procurement-inbox-count'
+            data: queryKey[0] === 'procurement-inbox' && queryKey[1] === 'count'
                 ? (queryState.procurementKeys.push([...queryKey]), queryState.procurement)
                 : queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
             isLoading: false,
@@ -247,6 +247,12 @@ describe('Dashboard exception-first IA and role gates', () => {
 
         expect(screen.getByRole('link', { name: /3 · procurement\.openRequest/ })).toHaveAttribute('href', '/material-requests?view=pending-approvals');
         expect(screen.getByText('dashboard.procurementApprovalHint')).toBeInTheDocument();
-        expect(queryState.procurementKeys).toContainEqual(['procurement-inbox-count', 'facility-1', 'user-MANAGER', 'epoch-a']);
+        expect(queryState.procurementKeys).toContainEqual([
+            'procurement-inbox',
+            'count',
+            'facility-1',
+            'user-MANAGER',
+            'epoch-a',
+        ]);
     });
 });

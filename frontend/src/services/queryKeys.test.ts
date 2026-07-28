@@ -9,6 +9,7 @@
  *  (3) Parameterized keys include the parameter value
  *  (4) All top-level domains are present
  */
+import { QueryClient } from '@tanstack/react-query';
 import { describe, it, expect } from 'vitest';
 import { queryKeys } from './queryKeys';
 
@@ -79,10 +80,74 @@ describe('queryKeys.workOrders', () => {
         expect(key).toContain('wo-123');
     });
 
-    it('all(params) includes params object', () => {
+    it('list(params) includes params object below the root', () => {
         const params = { status: 'OPEN', facilityId: 'f1' };
-        const key = queryKeys.workOrders.all(params);
+        const key = queryKeys.workOrders.list(params);
         expect(key).toContain(params);
+        expect(key.slice(0, 1)).toEqual(queryKeys.workOrders.all());
+    });
+});
+
+describe('query-key root invalidation', () => {
+    it('invalidates every parameterized workflow and inventory query from its canonical root', async () => {
+        const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+        });
+        const parameterizedKeys = [
+            queryKeys.purchaseOrders.list({ facilityId: 'facility-1', page: 2 }),
+            queryKeys.purchaseOrders.detail('purchase-order-1'),
+            queryKeys.materialRequests.list({ facilityId: 'facility-1' }),
+            queryKeys.materialRequests.detail('material-request-1'),
+            queryKeys.procurementInbox.list({ facilityId: 'facility-1', view: 'pending-approvals' }),
+            queryKeys.procurementInbox.count('facility-1', 'manager-1', 'epoch-1'),
+            queryKeys.inventory.list({ facilityId: 'facility-1', limit: 500 }),
+            queryKeys.inventory.detail('inventory-item-1'),
+            queryKeys.workOrders.list({ facilityId: 'facility-1', status: 'OPEN' }),
+            queryKeys.workOrders.detail('work-order-1'),
+            queryKeys.workOrders.materials('work-order-1'),
+            queryKeys.systems.byFacility('facility-1'),
+            queryKeys.parts.bySystem('system-1', 'facility-1'),
+        ] as const;
+
+        for (const key of parameterizedKeys) {
+            queryClient.setQueryData(key, { cached: true });
+        }
+
+        await Promise.all([
+            queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.materialRequests.all }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.all() }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.systems.all }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.parts.all }),
+        ]);
+
+        for (const key of parameterizedKeys) {
+            expect(queryClient.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
+        }
+    });
+
+    it('uses stable roots and never appends undefined to a root key', () => {
+        expect(queryKeys.purchaseOrders.all).toEqual(['purchase-orders']);
+        expect(queryKeys.purchaseOrders.list({})).toEqual(['purchase-orders', 'list', {}]);
+        expect(queryKeys.materialRequests.all).toEqual(['material-requests']);
+        expect(queryKeys.materialRequests.list({})).toEqual(['material-requests', 'list', {}]);
+        expect(queryKeys.procurementInbox.all).toEqual(['procurement-inbox']);
+        expect(queryKeys.procurementInbox.list({})).toEqual(['procurement-inbox', 'list', {}]);
+        expect(queryKeys.procurementInbox.count()).toEqual([
+            'procurement-inbox',
+            'count',
+            null,
+            null,
+            null,
+        ]);
+
+        expect([
+            queryKeys.purchaseOrders.all,
+            queryKeys.materialRequests.all,
+            queryKeys.procurementInbox.all,
+        ].flat()).not.toContain(undefined);
     });
 });
 

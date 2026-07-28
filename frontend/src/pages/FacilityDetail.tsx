@@ -167,10 +167,16 @@ export default function FacilityDetail() {
     }, [bomNewItemId, inventoryItems]);
 
     // Mutations
+    const reconcileHierarchyWrite = () => Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.systems.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.parts.all }),
+    ]);
+
     const systemMutations = {
         create: useMutation({
             mutationFn: (data: any) => systemsAPI.create({ ...data, facilityId: id }),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemAdded', { system: t.system })); setSystemModal({ isOpen: false }); },
+            onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemAdded', { system: t.system })); setSystemModal({ isOpen: false }); },
             onError: (error: unknown) => toast.error(mutationErrorMessage(
                 error,
                 i18t('facilities.systemAddFailed', { system: t.system }),
@@ -178,12 +184,12 @@ export default function FacilityDetail() {
         }),
         update: useMutation({
             mutationFn: ({ systemId, data }: { systemId: string; data: any }) => systemsAPI.update(systemId, data),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemUpdated', { system: t.system })); setSystemModal({ isOpen: false }); },
+            onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemUpdated', { system: t.system })); setSystemModal({ isOpen: false }); },
             onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemUpdateFailed', { system: t.system }))
         }),
         delete: useMutation({
             mutationFn: (systemId: string) => systemsAPI.delete(systemId),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemDeleted', { system: t.system })); setDeleteDialog(null); },
+            onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemDeleted', { system: t.system })); setDeleteDialog(null); },
             onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemDeleteFailed', { system: t.system }))
         })
     };
@@ -191,12 +197,12 @@ export default function FacilityDetail() {
     const partMutations = {
         create: useMutation({
             mutationFn: (data: any) => partsAPI.create(data),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partAdded', { part: t.part })); setPartModal({ isOpen: false }); },
+            onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partAdded', { part: t.part })); setPartModal({ isOpen: false }); },
             onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partAddFailed', { part: t.part }))
         }),
         update: useMutation({
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partUpdated', { part: t.part })); setPartModal({ isOpen: false }); },
+            onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partUpdated', { part: t.part })); setPartModal({ isOpen: false }); },
             onError: async (error: any, variables) => {
                 const errorEnvelope = error.response?.data?.error;
                 if (
@@ -232,7 +238,7 @@ export default function FacilityDetail() {
         }),
         delete: useMutation({
             mutationFn: (partId: string) => partsAPI.delete(partId),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partDeleted', { part: t.part })); setDeleteDialog(null); },
+            onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partDeleted', { part: t.part })); setDeleteDialog(null); },
             onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partDeleteFailed', { part: t.part }))
         })
     };

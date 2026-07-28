@@ -29,6 +29,7 @@ vi.mock('react-hot-toast', () => ({
 }));
 
 import WorkOrderMaterials from './WorkOrderMaterials';
+import { queryKeys } from '../../services/queryKeys';
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -181,7 +182,11 @@ describe('WorkOrderMaterials inventory state handling', () => {
         } });
         mocks.consume.mockResolvedValue({ data: { replayed: false } });
         mocks.returnMaterial.mockResolvedValue({ data: { replayed: false } });
-        renderMaterials();
+        const { client } = renderMaterials();
+        const otherInventoryList = queryKeys.inventory.list({ facilityId: 'facility-2', limit: 20 });
+        const inventoryDetail = queryKeys.inventory.detail('item-1');
+        client.setQueryData(otherInventoryList, { data: [] });
+        client.setQueryData(inventoryDetail, { data: { id: 'item-1' } });
 
         expect(await screen.findByText('-2 pcs · Filter')).toBeInTheDocument();
         expect(screen.getByText('+1 pcs · Filter')).toBeInTheDocument();
@@ -199,6 +204,10 @@ describe('WorkOrderMaterials inventory state handling', () => {
             idempotencyKey: expect.stringMatching(/^wo-consume-/),
             reason: 'Routine replacement',
         }));
+        await waitFor(() => {
+            expect(client.getQueryState(otherInventoryList)?.isInvalidated).toBe(true);
+            expect(client.getQueryState(inventoryDetail)?.isInvalidated).toBe(true);
+        });
 
         fireEvent.click(await screen.findByRole('button', { name: 'common.update' }));
         const quantities = screen.getAllByRole('spinbutton');

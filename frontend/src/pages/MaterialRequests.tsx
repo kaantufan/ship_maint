@@ -68,8 +68,8 @@ export default function MaterialRequests() {
 
     const requestsQuery = useQuery({
         queryKey: view === 'pending-approvals'
-            ? queryKeys.procurementInbox.all({ view, facilityId: selectedFacilityId })
-            : queryKeys.materialRequests.all({ facilityId: selectedFacilityId }),
+            ? queryKeys.procurementInbox.list({ view, facilityId: selectedFacilityId })
+            : queryKeys.materialRequests.list({ facilityId: selectedFacilityId }),
         queryFn: () => view === 'pending-approvals'
             ? procurementInboxAPI.list({ view, facilityId: selectedFacilityId })
             : materialRequestsAPI.list({ facilityId: selectedFacilityId }),
@@ -87,10 +87,9 @@ export default function MaterialRequests() {
     const selectedItem = useMemo(() => inventory.find((item: any) => item.id === selectedItemId), [inventory, selectedItemId]);
 
     const invalidate = () => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.materialRequests.all() });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all() });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.count() });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.materialRequests.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all() });
     };
     const createMutation = useMutation({

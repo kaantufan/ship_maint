@@ -93,11 +93,10 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
     );
     const selectedItem = useMemo(() => inventoryItems.find((item: any) => item.id === selectedItemId), [inventoryItems, selectedItemId]);
 
-    const invalidate = () => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.materials(workOrderId) });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.detail(workOrderId) });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.list({ facilityId, limit: 500 }) });
-    };
+    const invalidate = () => Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.all() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() }),
+    ]);
 
     const consumeMutation = useMutation({
         mutationFn: () => workOrderMaterialsAPI.consume(workOrderId, {
@@ -105,35 +104,35 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
             idempotencyKey: consumeKey,
             reason: consumeReason.trim() || undefined,
         }),
-        onSuccess: () => {
+        onSuccess: async () => {
             toast.success(t('common.success', 'Saved'));
             setShowConsume(false);
             setSelectedItemId('');
             setConsumeQuantity('1');
             setConsumeReason('');
             setConsumeKey(newIdempotencyKey('wo-consume'));
-            invalidate();
+            await invalidate();
         },
         onError: (error: any) => {
-            if (error.response?.status === 409) invalidate();
+            if (error.response?.status === 409) void invalidate();
             toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('common.operationFailed', 'Operation failed'));
         },
     });
 
     const applyBomMutation = useMutation({
         mutationFn: () => workOrderMaterialsAPI.applyBom(workOrderId, { idempotencyKey: bomKey }),
-        onSuccess: () => {
+        onSuccess: async () => {
             toast.success(t('workOrders.bomApplied', 'BOM materials consumed'));
             setBomAlreadyApplied(true);
             bomRequestLocked.current = false;
-            invalidate();
+            await invalidate();
         },
         onError: (error: any) => {
             bomRequestLocked.current = false;
             if (error.response?.data?.error?.code === 'BOM_ALREADY_APPLIED') {
                 setBomAlreadyApplied(true);
             }
-            if (error.response?.status === 409) invalidate();
+            if (error.response?.status === 409) void invalidate();
             toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('workOrders.applyBomFailed', 'Could not apply BOM materials'));
         },
     });
@@ -151,16 +150,16 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
                 reason: returnReason.trim(),
             });
         },
-        onSuccess: () => {
+        onSuccess: async () => {
             toast.success(t('common.success', 'Saved'));
             setReturnLineId(null);
             setReturnQuantity('1');
             setReturnReason('');
             setReturnKey(newIdempotencyKey('wo-return'));
-            invalidate();
+            await invalidate();
         },
         onError: (error: any) => {
-            if (error.response?.status === 409) invalidate();
+            if (error.response?.status === 409) void invalidate();
             toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('common.operationFailed', 'Operation failed'));
         },
     });

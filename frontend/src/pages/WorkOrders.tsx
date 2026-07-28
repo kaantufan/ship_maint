@@ -130,7 +130,7 @@ export default function WorkOrders() {
     };
 
     const { data: workOrdersData, isLoading: loading } = useQuery({
-        queryKey: queryKeys.workOrders.all(workOrderParams),
+        queryKey: queryKeys.workOrders.list(workOrderParams),
         queryFn: async () => {
             const [woResponse, statsResponse] = await Promise.all([
                 workOrdersAPI.getAll(workOrderParams),

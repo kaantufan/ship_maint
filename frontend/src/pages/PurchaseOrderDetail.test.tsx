@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../services/queryKeys';
 
 const state = vi.hoisted(() => ({
     isOnline: true,
@@ -57,6 +58,14 @@ vi.mock('../components/ui', () => {
 
 import PurchaseOrderDetail from './PurchaseOrderDetail';
 
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((resolvePromise) => {
+        resolve = resolvePromise;
+    });
+    return { promise, resolve };
+}
+
 const baseItem = {
     id: 'po-item-1',
     description: 'Spark plug',
@@ -102,7 +111,7 @@ function makeOrder(status: string, version = 4) {
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(
+    const rendered = render(
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={['/purchase-orders/po-1']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <Routes>
@@ -112,6 +121,7 @@ function renderPage() {
             </MemoryRouter>
         </QueryClientProvider>,
     );
+    return { ...rendered, client };
 }
 
 describe('PurchaseOrderDetail procurement workflow', () => {
@@ -156,6 +166,32 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await waitFor(() => expect(state.purchaseOrdersAPI.submit).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-submit:test-key' }));
         await user.click(screen.getByRole('button', { name: 'purchaseOrders.actions.cancel' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-cancel:test-key' }));
+    });
+
+    it('publishes a fail-closed transition response and keeps the mutation pending until root invalidations finish', async () => {
+        const authoritative = deferred<{ data: ReturnType<typeof makeOrder> }>();
+        state.purchaseOrdersAPI.getById
+            .mockResolvedValueOnce({ data: makeOrder('DRAFT') })
+            .mockReturnValueOnce(authoritative.promise);
+        const user = userEvent.setup();
+        const { client } = renderPage();
+
+        await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.submit' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.submit).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(client.getQueryData<{ data: ReturnType<typeof makeOrder> }>(
+            queryKeys.purchaseOrders.detail('po-1'),
+        )?.data).toEqual(expect.objectContaining({
+            status: 'PENDING_APPROVAL',
+            allowedActions: [],
+        })));
+        expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.submit' })).not.toBeInTheDocument();
+        expect(client.isMutating()).toBe(1);
+
+        authoritative.resolve({ data: makeOrder('PENDING_APPROVAL', 5) });
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+        expect(client.getQueryData<{ data: ReturnType<typeof makeOrder> }>(
+            queryKeys.purchaseOrders.detail('po-1'),
+        )?.data.version).toBe(5);
     });
 
     it('refreshes the detail after approval so a stale approve action cannot be submitted twice', async () => {
@@ -227,7 +263,11 @@ describe('PurchaseOrderDetail procurement workflow', () => {
     it('uses the audited fixed inventory destination for stock receipts and sends decimal quantities', async () => {
         state.purchaseOrdersAPI.getById.mockResolvedValue({ data: makeOrder('SENT') });
         const user = userEvent.setup();
-        renderPage();
+        const { client } = renderPage();
+        const inventoryListKey = queryKeys.inventory.list({ facilityId: 'facility-2', limit: 20 });
+        const inventoryDetailKey = queryKeys.inventory.detail('inventory-1');
+        client.setQueryData(inventoryListKey, { data: [] });
+        client.setQueryData(inventoryDetailKey, { data: { id: 'inventory-1' } });
         await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.receive' }));
         const dialog = await screen.findByRole('dialog');
         const quantity = within(dialog).getByPlaceholderText('0');
@@ -237,6 +277,10 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         expect(confirm).toBeEnabled();
         await user.click(confirm);
         await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1.25', inventoryItemId: 'inventory-1' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
+        await waitFor(() => {
+            expect(client.getQueryState(inventoryListKey)?.isInvalidated).toBe(true);
+            expect(client.getQueryState(inventoryDetailKey)?.isInvalidated).toBe(true);
+        });
     });
 
     it('requires a manager mapping for unresolved legacy lines then refetches the new version', async () => {

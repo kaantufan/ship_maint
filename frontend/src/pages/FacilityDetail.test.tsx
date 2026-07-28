@@ -96,6 +96,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import FacilityDetail from './FacilityDetail';
+import { queryKeys } from '../services/queryKeys';
 
 const facility = {
     id: 'facility-1',
@@ -139,7 +140,7 @@ function renderPage() {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
 
-    return render(
+    const rendered = render(
         <QueryClientProvider client={queryClient}>
             <MemoryRouter
                 initialEntries={['/facilities/facility-1']}
@@ -151,6 +152,7 @@ function renderPage() {
             </MemoryRouter>
         </QueryClientProvider>,
     );
+    return { ...rendered, queryClient };
 }
 
 describe('FacilityDetail responsive hierarchy actions', () => {
@@ -249,7 +251,11 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         mockPartsAPI.update.mockReturnValue(new Promise((resolve) => {
             resolveUpdate = resolve;
         }));
-        renderPage();
+        const { queryClient } = renderPage();
+        const systemsKey = queryKeys.systems.byFacility('facility-2');
+        const partsKey = queryKeys.parts.bySystem('system-2', 'facility-2');
+        queryClient.setQueryData(systemsKey, [{ id: 'system-2' }]);
+        queryClient.setQueryData(partsKey, [{ id: 'part-2' }]);
 
         fireEvent.click(await screen.findByRole('button', { expanded: false }));
         fireEvent.click(screen.getByRole('button', {
@@ -268,6 +274,8 @@ describe('FacilityDetail responsive hierarchy actions', () => {
 
         resolveUpdate({ success: true, data: { ...facility.systems[0].parts[0], version: 2 } });
         await waitFor(() => expect(submit).not.toBeInTheDocument());
+        expect(queryClient.getQueryState(systemsKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(partsKey)?.isInvalidated).toBe(true);
     });
 
     it('disables system submission while creation is pending', async () => {
@@ -275,7 +283,11 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         mockSystemsAPI.create.mockReturnValue(new Promise((resolve) => {
             resolveCreate = resolve;
         }));
-        renderPage();
+        const { queryClient } = renderPage();
+        const systemsKey = queryKeys.systems.byFacility('facility-2');
+        const partsKey = queryKeys.parts.bySystem('system-2', 'facility-2');
+        queryClient.setQueryData(systemsKey, [{ id: 'system-2' }]);
+        queryClient.setQueryData(partsKey, [{ id: 'part-2' }]);
 
         fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
         fireEvent.change(screen.getByPlaceholderText('facilities.systemNamePlaceholder'), {
@@ -289,6 +301,8 @@ describe('FacilityDetail responsive hierarchy actions', () => {
 
         resolveCreate({ success: true, data: {} });
         await waitFor(() => expect(submit).not.toBeInTheDocument());
+        expect(queryClient.getQueryState(systemsKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(partsKey)?.isInvalidated).toBe(true);
     });
 
     it('extracts a safe string from the canonical system-create error envelope', async () => {

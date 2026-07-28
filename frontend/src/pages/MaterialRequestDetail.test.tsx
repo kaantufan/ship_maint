@@ -3,6 +3,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import MaterialRequestDetail from './MaterialRequestDetail';
+import { queryKeys } from '../services/queryKeys';
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((resolvePromise) => {
+        resolve = resolvePromise;
+    });
+    return { promise, resolve };
+}
 
 const { materialRequestsAPI, authState, networkState } = vi.hoisted(() => ({
     materialRequestsAPI: { get: vi.fn(), approve: vi.fn(), submit: vi.fn(), reject: vi.fn(), convertToPurchaseOrder: vi.fn() },
@@ -34,7 +43,8 @@ function LocationProbe() {
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(<QueryClientProvider client={client}><MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={['/material-requests/request-1']}><Routes><Route path="/material-requests/:id" element={<><MaterialRequestDetail /><LocationProbe /></>} /><Route path="/material-requests" element={<LocationProbe />} /><Route path="/purchase-orders/:id" element={<LocationProbe />} /></Routes></MemoryRouter></QueryClientProvider>);
+    const rendered = render(<QueryClientProvider client={client}><MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={['/material-requests/request-1']}><Routes><Route path="/material-requests/:id" element={<><MaterialRequestDetail /><LocationProbe /></>} /><Route path="/material-requests" element={<LocationProbe />} /><Route path="/purchase-orders/:id" element={<LocationProbe />} /></Routes></MemoryRouter></QueryClientProvider>);
+    return { ...rendered, client };
 }
 
 describe('MaterialRequestDetail', () => {
@@ -65,6 +75,36 @@ describe('MaterialRequestDetail', () => {
         await waitFor(() => expect(materialRequestsAPI.submit).toHaveBeenCalledWith('request-1', 7, 'key-1'));
     });
 
+    it('reconciles a transition before another action and awaits authoritative root invalidations', async () => {
+        const draft = {
+            id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },
+            approvedBy: null, allowedActions: ['SUBMIT'], status: 'DRAFT', reason: 'Need a filter', version: 7, items: [],
+        };
+        const authoritative = deferred<{ data: typeof draft }>();
+        materialRequestsAPI.get
+            .mockResolvedValueOnce({ data: draft })
+            .mockReturnValueOnce(authoritative.promise);
+        materialRequestsAPI.submit.mockResolvedValue({
+            data: { ...draft, allowedActions: undefined, status: 'PENDING_APPROVAL', version: 8 },
+        });
+
+        const { client } = renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: 'Submit for approval' }));
+        await waitFor(() => expect(client.getQueryData<{ data: typeof draft }>(
+            queryKeys.materialRequests.detail('request-1'),
+        )?.data).toEqual(expect.objectContaining({
+            status: 'PENDING_APPROVAL',
+            allowedActions: [],
+        })));
+        expect(screen.queryByRole('button', { name: 'Submit for approval' })).not.toBeInTheDocument();
+        expect(client.isMutating()).toBe(1);
+
+        authoritative.resolve({
+            data: { ...draft, status: 'PENDING_APPROVAL', version: 8, allowedActions: ['APPROVE'] },
+        });
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+    });
+
     it('approves directly and rejects only after a non-empty reason is confirmed', async () => {
         materialRequestsAPI.get.mockResolvedValue({ data: {
             id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },
@@ -85,13 +125,17 @@ describe('MaterialRequestDetail', () => {
     });
 
     it('converts an approved request and follows the created purchase order', async () => {
-        materialRequestsAPI.get.mockResolvedValue({ data: {
+        const approvedRequest = {
             id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },
             approvedBy: { id: 'manager-1', name: 'Manager' }, allowedActions: ['CONVERT'], status: 'APPROVED', reason: 'Need a filter', version: 9, items: [],
-        } });
+        };
+        const authoritative = deferred<{ data: typeof approvedRequest & { purchaseOrder: { id: string } } }>();
+        materialRequestsAPI.get
+            .mockResolvedValueOnce({ data: approvedRequest })
+            .mockReturnValueOnce(authoritative.promise);
         materialRequestsAPI.convertToPurchaseOrder.mockResolvedValue({ data: { purchaseOrder: { id: 'po-9' } } });
 
-        renderPage();
+        const { client } = renderPage();
         fireEvent.click(await screen.findByRole('button', { name: /create purchase order/i }));
         fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'Acme Parts' } });
         fireEvent.change(screen.getByLabelText('Supplier email'), { target: { value: 'orders@acme.test' } });
@@ -107,7 +151,23 @@ describe('MaterialRequestDetail', () => {
             notes: 'Deliver to dock',
             idempotencyKey: 'key-1',
         }));
-        expect(await screen.findByTestId('location')).toHaveTextContent('/purchase-orders/po-9');
+        await waitFor(() => expect(client.getQueryData<{ data: { id: string; status: string; purchaseOrder?: { id: string } } }>(
+            queryKeys.materialRequests.detail('request-1'),
+        )?.data).toEqual(expect.objectContaining({
+            id: 'request-1',
+            status: 'CONVERTED',
+            purchaseOrder: { id: 'po-9' },
+        })));
+        authoritative.resolve({
+            data: {
+                ...approvedRequest,
+                status: 'CONVERTED',
+                version: 10,
+                allowedActions: [],
+                purchaseOrder: { id: 'po-9' },
+            },
+        });
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/purchase-orders/po-9'));
     });
 
     it('fails closed when the request cannot be loaded and supports the back action', async () => {

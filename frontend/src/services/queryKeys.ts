@@ -39,15 +39,17 @@ export const queryKeys = {
 
     // Systems
     systems: {
-        byFacility: (facilityId: string | undefined) => ['systems', facilityId] as const,
+        all: ['systems'] as const,
+        byFacility: (facilityId: string | undefined) => ['systems', facilityId ?? null] as const,
     },
 
     // Parts
     parts: {
+        all: ['parts'] as const,
         // A system id is only unique inside its facility scope. Keep the
         // facility in the key so switching facilities cannot reuse a prior
         // actor's parts list for a same-id system.
-        bySystem: (systemId: string | undefined, facilityId?: string) => ['parts', systemId, facilityId] as const,
+        bySystem: (systemId: string | undefined, facilityId?: string) => ['parts', systemId ?? null, facilityId ?? null] as const,
         byFacilityResponsibility: (facilityId: string, responsibility: 'all' | 'mine') =>
             ['parts', 'facility', facilityId, 'responsibility', responsibility] as const,
     },
@@ -67,9 +69,10 @@ export const queryKeys = {
 
     // Work Orders
     workOrders: {
-        all: (params?: Record<string, any>) => ['workOrders', params] as const,
-        detail: (id: string) => ['workOrder', id] as const,
-        materials: (id: string) => ['workOrder', id, 'materials'] as const,
+        all: () => ['workOrders'] as const,
+        list: (params: Record<string, unknown>) => ['workOrders', 'list', params] as const,
+        detail: (id: string) => ['workOrders', 'detail', id] as const,
+        materials: (id: string) => ['workOrders', 'detail', id, 'materials'] as const,
         assignablePersonnel: (facilityId?: string) => ['workOrders', 'assignable-personnel', facilityId] as const,
     },
 
@@ -189,18 +192,27 @@ export const queryKeys = {
 
     // Purchase Orders
     purchaseOrders: {
-        all: (params?: Record<string, any>) => ['purchase-orders', params] as const,
-        detail: (id: string) => ['purchase-order', id] as const,
+        all: ['purchase-orders'] as const,
+        list: (params: Record<string, unknown>) => ['purchase-orders', 'list', params] as const,
+        detail: (id: string) => ['purchase-orders', 'detail', id] as const,
     },
 
     materialRequests: {
-        all: (params?: Record<string, any>) => ['material-requests', params] as const,
-        detail: (id: string) => ['material-request', id] as const,
+        all: ['material-requests'] as const,
+        list: (params: Record<string, unknown>) => ['material-requests', 'list', params] as const,
+        detail: (id: string) => ['material-requests', 'detail', id] as const,
     },
 
     procurementInbox: {
-        all: (params?: Record<string, any>) => ['procurement-inbox', params] as const,
-        count: (facilityId?: string, actorId?: string | null, authzEpoch?: string | null) => ['procurement-inbox-count', facilityId, actorId ?? null, authzEpoch ?? null] as const,
+        all: ['procurement-inbox'] as const,
+        list: (params: Record<string, unknown>) => ['procurement-inbox', 'list', params] as const,
+        count: (facilityId?: string, actorId?: string | null, authzEpoch?: string | null) => [
+            'procurement-inbox',
+            'count',
+            facilityId ?? null,
+            actorId ?? null,
+            authzEpoch ?? null,
+        ] as const,
     },
 
     // Time Entries

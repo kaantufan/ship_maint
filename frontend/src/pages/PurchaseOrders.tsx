@@ -69,7 +69,7 @@ export default function PurchaseOrders() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const { data: poData, isLoading } = useQuery({
-    queryKey: queryKeys.purchaseOrders.all({
+    queryKey: queryKeys.purchaseOrders.list({
       page,
       limit,
       status: statusFilter,
@@ -94,9 +94,7 @@ export default function PurchaseOrders() {
 
   const cancelMutation = useMutation({
     mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.cancel(purchaseOrderId, { expectedVersion, idempotencyKey }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
-    }
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all }),
   });
 
   const pos = poData?.data?.items || [];

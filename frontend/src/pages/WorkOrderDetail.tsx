@@ -136,14 +136,14 @@ export default function WorkOrderDetail() {
         enabled: !!id,
     });
 
-    const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.detail(id!) });
+    const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.all() });
 
     const documentInputRef = useRef<HTMLInputElement>(null);
     const uploadDocumentMutation = useMutation({
         mutationFn: (file: File) => documentsAPI.uploadForWorkOrder(id!, file),
-        onSuccess: () => {
+        onSuccess: async () => {
             toast.success(i18t('workOrders.documents.uploadSuccess', 'Document uploaded'));
-            invalidate();
+            await invalidate();
         },
         onError: (error: any) => {
             toast.error(error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.documents.uploadError', 'Failed to upload document'));
@@ -165,11 +165,11 @@ export default function WorkOrderDetail() {
         try {
             await workOrdersAPI.changeStatus(id!, newStatus, workOrder?.version);
             toast.success(i18t('workOrders.statusUpdated'));
-            invalidate();
+            await invalidate();
         } catch (error: any) {
             if (error.response?.status === 409) {
                 toast.error(i18t('workOrders.recordModifiedRefresh'));
-                invalidate();
+                await invalidate();
                 return;
             }
             toast.error(error.response?.data?.error || i18t('workOrders.statusChangeFailed'));
@@ -187,11 +187,11 @@ export default function WorkOrderDetail() {
             });
             setShowCompleteModal(false);
             toast.success(i18t('workOrders.completedToast'));
-            invalidate();
+            await invalidate();
         } catch (error: any) {
             if (error.response?.status === 409) {
                 toast.error(i18t('workOrders.woModifiedRefresh'));
-                invalidate();
+                await invalidate();
                 setShowCompleteModal(false);
                 return;
             }
@@ -206,7 +206,7 @@ export default function WorkOrderDetail() {
         try {
             await workOrdersAPI.addChecklistItem(id!, newChecklistItem.trim());
             setNewChecklistItem('');
-            invalidate();
+            await invalidate();
         } catch (error) {
             console.error('Failed to add checklist item:', error);
             toast.error(i18t('workOrders.checklistAddFailed'));
@@ -216,7 +216,7 @@ export default function WorkOrderDetail() {
     const handleToggleChecklist = async (checklistId: string) => {
         try {
             await workOrdersAPI.toggleChecklistItem(id!, checklistId);
-            invalidate();
+            await invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
         }
@@ -225,7 +225,7 @@ export default function WorkOrderDetail() {
     const handleDeleteChecklist = async (checklistId: string) => {
         try {
             await workOrdersAPI.deleteChecklistItem(id!, checklistId);
-            invalidate();
+            await invalidate();
         } catch (error) {
             console.error('Failed to delete checklist item:', error);
         }
@@ -240,7 +240,7 @@ export default function WorkOrderDetail() {
             });
             toast.success(waitReasonCode ? i18t('workOrders.waitReasonSet') : i18t('workOrders.waitReasonCleared'));
             setEditingWaitReason(false);
-            invalidate();
+            await invalidate();
         } catch (error: any) {
             toast.error(error.response?.data?.error || i18t('workOrders.waitReasonFailed'));
         } finally {

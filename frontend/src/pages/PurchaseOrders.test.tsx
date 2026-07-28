@@ -39,6 +39,14 @@ vi.mock('react-i18next', () => ({
 
 import PurchaseOrders from './PurchaseOrders';
 
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((resolvePromise) => {
+        resolve = resolvePromise;
+    });
+    return { promise, resolve };
+}
+
 const purchaseOrder = {
     id: 'po-1',
     poNumber: 'PO-2026-001',
@@ -54,13 +62,14 @@ const purchaseOrder = {
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(
+    const rendered = render(
         <QueryClientProvider client={client}>
             <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <PurchaseOrders />
             </MemoryRouter>
         </QueryClientProvider>,
     );
+    return { ...rendered, client };
 }
 
 describe('PurchaseOrders list', () => {
@@ -120,6 +129,26 @@ describe('PurchaseOrders list', () => {
         const cancelButton = within(card as HTMLElement).getAllByRole('button')[0];
         await user.click(cancelButton);
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'idempotency-1' }));
+    });
+
+    it('keeps list cancellation pending until the authoritative root refetch finishes', async () => {
+        const authoritative = deferred<{ data: { items: typeof purchaseOrder[]; total: number } }>();
+        state.purchaseOrdersAPI.getAll
+            .mockResolvedValueOnce({ data: { items: [purchaseOrder], total: 1 } })
+            .mockReturnValueOnce(authoritative.promise);
+        const user = userEvent.setup();
+        const { client } = renderPage();
+        const card = (await screen.findByText('PO-2026-001')).closest('[class*="transition-colors"]')
+            ?? screen.getByText('PO-2026-001').parentElement?.parentElement;
+
+        await user.click(within(card as HTMLElement).getAllByRole('button')[0]);
+        await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledTimes(1));
+        expect(client.isMutating()).toBe(1);
+
+        authoritative.resolve({
+            data: { items: [{ ...purchaseOrder, status: 'CANCELLED' }], total: 1 },
+        });
+        await waitFor(() => expect(client.isMutating()).toBe(0));
     });
 
     it('does not mutate a draft while offline even when the user confirms', async () => {

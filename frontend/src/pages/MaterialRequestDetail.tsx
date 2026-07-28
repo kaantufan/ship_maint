@@ -64,15 +64,51 @@ export default function MaterialRequestDetail() {
                 idempotencyKey,
             });
         },
-        onSuccess: (result: any, variables) => {
+        onSuccess: async (result: any, variables) => {
+            const detailKey = queryKeys.materialRequests.detail(id ?? '');
+            if (result?.data) {
+                queryClient.setQueryData<{ success?: boolean; data?: MaterialRequest }>(
+                    detailKey,
+                    (current) => {
+                        const purchaseOrder = variables.action === 'convert'
+                            ? result.data.purchaseOrder ?? (
+                                result.data.id
+                                    ? {
+                                        id: result.data.id,
+                                        poNumber: result.data.poNumber,
+                                        status: result.data.status,
+                                    }
+                                    : undefined
+                            )
+                            : undefined;
+                        return {
+                            ...current,
+                            success: current?.success ?? true,
+                            data: {
+                                ...current?.data,
+                                ...(variables.action === 'convert'
+                                    ? {
+                                        status: 'CONVERTED',
+                                        version: Number(current?.data?.version ?? variables.request.version) + 1,
+                                        ...(purchaseOrder ? { purchaseOrder } : {}),
+                                    }
+                                    : result.data),
+                                // Transition responses are not actor-action projections.
+                                // Keep the screen fail closed until the detail refetch resolves.
+                                allowedActions: [],
+                            } as MaterialRequest,
+                        };
+                    },
+                );
+            }
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.materialRequests.all }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all }),
+            ]);
             toast.success(t('procurement.actionCompleted', 'Request updated'));
             setDialog(null);
             setReason('');
-            void queryClient.invalidateQueries({ queryKey: queryKeys.materialRequests.all() });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.materialRequests.detail(id ?? '') });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.all() });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.procurementInbox.count() });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
             if (variables.action === 'convert') {
                 const purchaseOrderId = result?.data?.purchaseOrder?.id || result?.data?.id || result?.purchaseOrder?.id;
                 if (purchaseOrderId) navigate(`/purchase-orders/${purchaseOrderId}`);
