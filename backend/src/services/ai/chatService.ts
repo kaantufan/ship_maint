@@ -1041,6 +1041,7 @@ export async function* streamChat(
         // the complete async iteration, including consumer cancellation.
         let fullContent = '';
         let evidenceResponseExceededLimit = false;
+        let providerCompletionChars = 0;
         const providerTokenEstimate = Math.ceil(
             messages.reduce((sum, item) => sum + String(item.content).length / 4, 0)
         );
@@ -1063,6 +1064,7 @@ export async function* streamChat(
                 const content = typeof chunk.content === 'string'
                     ? chunk.content
                     : JSON.stringify(chunk.content);
+                providerCompletionChars += content.length;
 
                 if (
                     evidenceBoundChat
@@ -1146,7 +1148,7 @@ export async function* streamChat(
                 operation: 'chat',
                 chatbotType,
                 inputTokens: providerTokenEstimate,
-                outputTokens: Math.ceil(fullContent.length / 4),
+                outputTokens: Math.ceil(providerCompletionChars / 4),
                 durationMs: elapsedSince(startTime),
                 success: true,
             }, { strict: quotaReservation !== null });

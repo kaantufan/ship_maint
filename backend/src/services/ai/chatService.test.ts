@@ -304,11 +304,13 @@ describe('Chat Service', () => {
         it('returns cited sources in provider-context order and flags any invalid marker', () => {
             expect(parseExplicitSourceCitations(
                 'First claim [Source 3]. Second claim [Source 1: forged.pdf]. '
-                + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope].',
+                + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope] '
+                + '[Source1] [Source:1] [Ｓｏｕｒｃｅ 1].',
                 sources,
             )).toEqual({
                 content: 'First claim [Source 3]. Second claim [Source 1]. '
-                    + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope].',
+                    + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope] '
+                    + '[Source1] [Source:1] [Ｓｏｕｒｃｅ 1].',
                 sources: [sources[0], sources[2]],
                 invalidMarker: true,
             });
@@ -1330,6 +1332,12 @@ describe('Chat Service', () => {
                 }),
             ]);
             expect(JSON.stringify(chunks)).not.toContain('Unsupported retail price');
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    outputTokens: 7,
+                }),
+                expect.any(Object),
+            );
         });
 
         it('does not publish a provider abstention split across streaming chunks', async () => {

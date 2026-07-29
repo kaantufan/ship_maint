@@ -16,8 +16,13 @@ import logger from '../../config/logger';
 // --- Prompt injection defense ---
 
 const FORMAT_CHARACTER_PATTERN = /\p{Cf}/gu;
-const SOURCE_MARKER_CANDIDATE_PATTERN = /\[Source(?:\s+[^\]\r\n]*)?\]/giu;
+const BRACKETED_TEXT_PATTERN = /[\u005B\uFF3B][^\u005D\uFF3D\r\n]*[\u005D\uFF3D]/gu;
+const SOURCE_MARKER_NAMESPACE_PATTERN = /^\[\s*Source/iu;
 const VALID_SOURCE_MARKER_PATTERN = /^\[Source\s+(\d+)(?::[^\]\r\n]*)?\]$/iu;
+
+function normalizeSanitizerInput(value: string): string {
+  return value.normalize('NFKC').replace(FORMAT_CHARACTER_PATTERN, '');
+}
 
 export interface SourceMarkerCandidate {
   raw: string;
@@ -25,32 +30,41 @@ export interface SourceMarkerCandidate {
 }
 
 export function findSourceMarkerCandidates(value: string): SourceMarkerCandidate[] {
-  return [...value.matchAll(SOURCE_MARKER_CANDIDATE_PATTERN)].map(match => {
-    const validMatch = match[0].match(VALID_SOURCE_MARKER_PATTERN);
-    if (!validMatch) return { raw: match[0], index: null };
+  return [...value.matchAll(BRACKETED_TEXT_PATTERN)]
+    .flatMap(match => {
+      const raw = match[0];
+      const normalized = normalizeSanitizerInput(raw);
+      if (!SOURCE_MARKER_NAMESPACE_PATTERN.test(normalized)) return [];
 
-    const index = Number(validMatch[1]);
-    return {
-      raw: match[0],
-      index: Number.isSafeInteger(index) ? index : null,
-    };
-  });
+      // Only the exact ASCII namespace is trusted. Compatibility-equivalent,
+      // missing-space, and other lookalike spellings are detected but invalid.
+      const validMatch = raw === normalized
+        ? raw.match(VALID_SOURCE_MARKER_PATTERN)
+        : null;
+      if (!validMatch) return [{ raw, index: null }];
+
+      const index = Number(validMatch[1]);
+      return [{
+        raw,
+        index: Number.isSafeInteger(index) ? index : null,
+      }];
+    });
 }
 
 export function neutralizeSourceMarkers(value: string): string {
-  return value.replace(SOURCE_MARKER_CANDIDATE_PATTERN, '[source-marker-removed]');
+  return value.replace(BRACKETED_TEXT_PATTERN, marker => (
+    SOURCE_MARKER_NAMESPACE_PATTERN.test(normalizeSanitizerInput(marker))
+      ? '[source-marker-removed]'
+      : marker
+  ));
 }
 
 export function canonicalizeSourceMarkers(value: string): string {
-  return value.replace(SOURCE_MARKER_CANDIDATE_PATTERN, marker => {
+  return value.replace(BRACKETED_TEXT_PATTERN, marker => {
     const validMatch = marker.match(VALID_SOURCE_MARKER_PATTERN);
     if (!validMatch) return marker;
     return `[Source ${validMatch[1]}]`;
   });
-}
-
-function normalizeSanitizerInput(value: string): string {
-  return value.normalize('NFKC').replace(FORMAT_CHARACTER_PATTERN, '');
 }
 
 /**
