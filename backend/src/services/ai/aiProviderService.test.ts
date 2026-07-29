@@ -44,7 +44,8 @@ const { mockConfig, mockLogger, mockChatOpenAI, mockOpenAIEmbeddings, mockChatAn
         debug: vi.fn(),
     };
 
-    const mockChatOpenAI = vi.fn().mockImplementation(({ modelName }: { modelName: string }) => ({
+    const mockChatOpenAI = vi.fn().mockImplementation(function MockChatOpenAI({ modelName }: { modelName: string }) {
+        return {
         modelName,
         invoke: vi.fn().mockResolvedValue({ content: 'Test response' }),
         stream: vi.fn().mockResolvedValue(
@@ -53,23 +54,30 @@ const { mockConfig, mockLogger, mockChatOpenAI, mockOpenAIEmbeddings, mockChatAn
                 yield { content: ' response' };
             })()
         ),
-    }));
+        };
+    });
 
-    const mockOpenAIEmbeddings = vi.fn().mockImplementation(({ modelName }: { modelName: string }) => ({
-        modelName,
-        embedQuery: vi.fn().mockResolvedValue(Array(1536).fill(0.1)),
-        embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1), Array(1536).fill(0.2)]),
-    }));
+    const mockOpenAIEmbeddings = vi.fn().mockImplementation(function MockOpenAIEmbeddings({ modelName }: { modelName: string }) {
+        return {
+            modelName,
+            embedQuery: vi.fn().mockResolvedValue(Array(1536).fill(0.1)),
+            embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1), Array(1536).fill(0.2)]),
+        };
+    });
 
-    const mockChatAnthropic = vi.fn().mockImplementation(({ modelName }: { modelName: string }) => ({
-        modelName,
-        invoke: vi.fn().mockResolvedValue({ content: 'Test response' }),
-    }));
+    const mockChatAnthropic = vi.fn().mockImplementation(function MockChatAnthropic({ modelName }: { modelName: string }) {
+        return {
+            modelName,
+            invoke: vi.fn().mockResolvedValue({ content: 'Test response' }),
+        };
+    });
 
-    const mockOllama = vi.fn().mockImplementation(({ model }: { model: string }) => ({
-        model,
-        invoke: vi.fn().mockResolvedValue({ content: 'Test response' }),
-    }));
+    const mockOllama = vi.fn().mockImplementation(function MockOllama({ model }: { model: string }) {
+        return {
+            model,
+            invoke: vi.fn().mockResolvedValue({ content: 'Test response' }),
+        };
+    });
 
     return {
         mockConfig,
@@ -1202,10 +1210,12 @@ describe('AI Provider Service', () => {
                 resolveProbe = resolve;
             });
             const embedQuery = vi.fn().mockReturnValue(probePromise);
-            mockOpenAIEmbeddings.mockImplementationOnce(() => ({
-                embedQuery,
-                embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
-            }));
+            mockOpenAIEmbeddings.mockImplementationOnce(function MockOpenAIEmbeddings() {
+                return {
+                    embedQuery,
+                    embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
+                };
+            });
 
             const first = checkProviderHealth();
             const second = checkProviderHealth();
@@ -1236,10 +1246,12 @@ describe('AI Provider Service', () => {
         });
 
         it('caches failed probes briefly without exposing provider error content', async () => {
-            mockOpenAIEmbeddings.mockImplementationOnce(() => ({
-                embedQuery: vi.fn().mockRejectedValue(new Error('secret upstream endpoint failed')),
-                embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
-            }));
+            mockOpenAIEmbeddings.mockImplementationOnce(function MockOpenAIEmbeddings() {
+                return {
+                    embedQuery: vi.fn().mockRejectedValue(new Error('secret upstream endpoint failed')),
+                    embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
+                };
+            });
 
             const first = await checkProviderHealth();
             const cached = await checkProviderHealth();

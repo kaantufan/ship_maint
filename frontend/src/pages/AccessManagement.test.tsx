@@ -385,8 +385,10 @@ describe('Access Management', () => {
 
         await waitFor(() => expect(mockTenantAccessAPI.create).toHaveBeenCalledTimes(1));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-        expect(screen.getByTestId('location')).toHaveTextContent('/access-management');
-        expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
+        await waitFor(() => {
+            expect(screen.getByTestId('location')).toHaveTextContent('/access-management');
+            expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
+        });
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
         fireEvent.click(screen.getByRole('button', { name: 'Create user' }));

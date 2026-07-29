@@ -274,15 +274,16 @@ if (shadowed.length) {
 }
 
 const viteConfig = read(path.join(root, 'frontend/vite.config.ts'));
-const apiNetworkOnlyRule = /urlPattern:\s*\/\\\/api\\\/\.\*\/i[\s\S]{0,300}?handler:\s*['"]NetworkOnly['"]/;
-if (!apiNetworkOnlyRule.test(viteConfig) || /cacheName:\s*['"]api-cache['"]/.test(viteConfig)) {
-  console.error('Authenticated /api GET responses must use Workbox NetworkOnly and must not use a shared api-cache.');
+const serviceWorker = read(path.join(root, 'frontend/src/pwa/serviceWorker.ts'));
+const apiNetworkOnlyRule = /matcher:\s*\/\\\/api\\\/\.\*\/i[\s\S]{0,300}?handler:\s*new NetworkOnly\(\)/;
+if (!apiNetworkOnlyRule.test(serviceWorker) || /cacheName:\s*['"]api-cache['"]/.test(serviceWorker)) {
+  console.error('Authenticated /api GET responses must use NetworkOnly and must not use a shared api-cache.');
   process.exit(1);
 }
-const navigationNetworkFirstRule = /request\.mode\s*===\s*['"]navigate['"][\s\S]{0,500}?handler:\s*['"]NetworkFirst['"]/;
+const navigationNetworkFirstRule = /request\.mode\s*===\s*['"]navigate['"][\s\S]{0,500}?handler:\s*new NetworkFirst\(/;
 const htmlExcludedFromPrecache = /globPatterns:\s*\[[^\]]+\]/.test(viteConfig)
   && !/globPatterns:\s*\[[^\]]*html/.test(viteConfig);
-if (!navigationNetworkFirstRule.test(viteConfig) || !htmlExcludedFromPrecache || !/navigateFallback:\s*null/.test(viteConfig)) {
+if (!navigationNetworkFirstRule.test(serviceWorker) || !htmlExcludedFromPrecache) {
   console.error('HTML navigation must prefer the network and must not use the precached SPA shell.');
   process.exit(1);
 }
@@ -290,7 +291,7 @@ if (!navigationNetworkFirstRule.test(viteConfig) || !htmlExcludedFromPrecache ||
 const currentServiceWorker = 'sw-network-only-v4.js';
 const cacheSecurity = read(path.join(root, 'frontend/src/utils/cacheSecurity.ts'));
 const versionedWorkerConfigured = new RegExp(
-  `filename:\\s*['"]${currentServiceWorker.replace('.', '\\.')}['"]`
+  `swDest:\\s*['"]${currentServiceWorker.replace('.', '\\.')}['"]`
 ).test(viteConfig);
 const versionedWorkerAttested = cacheSecurity.includes(`CURRENT_SW_PATH = '/${currentServiceWorker}'`)
   && cacheSecurity.includes('registrations.every(isCurrentRegistration)')

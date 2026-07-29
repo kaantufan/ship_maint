@@ -2,10 +2,10 @@
  * useServiceWorkerUpdate — Reports when the auto-updating service worker has
  * finished preparing the application for offline use.
  *
- * Uses vite-plugin-pwa's registerSW utility for robust update handling.
+ * Uses the browser service-worker API through a small tested registration seam.
  *
- * VitePWA is intentionally configured with registerType: 'autoUpdate', so
- * update-available prompts are not part of the production contract.
+ * The worker claims clients immediately, so update-available prompts are not
+ * part of the production contract.
  */
 import { useState, useEffect, useCallback } from 'react';
 
@@ -17,7 +17,7 @@ export function useServiceWorkerUpdate() {
     const [offlineReady, setOfflineReady] = useState(false);
     useEffect(() => {
         let updateInterval: ReturnType<typeof setInterval> | undefined;
-        registerSW({
+        const disposeRegistration = registerSW({
             immediate: true,
             onRegisteredSW(swUrl: string, registration: ServiceWorkerRegistration | undefined) {
                 console.log('[SW] Registered:', swUrl);
@@ -44,6 +44,7 @@ export function useServiceWorkerUpdate() {
         });
 
         return () => {
+            disposeRegistration();
             if (updateInterval) clearInterval(updateInterval);
         };
     }, []);

@@ -34,7 +34,8 @@ describe('useServiceWorkerUpdate', () => {
         expect(pwa.registerSW.mock.calls[0][0]).not.toHaveProperty('onNeedRefresh');
         const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8');
         const promptSource = readFileSync(resolve(process.cwd(), 'src/components/UpdatePrompt.tsx'), 'utf8');
-        expect(viteConfig).toMatch(/registerType:\s*'autoUpdate'/);
+        expect(viteConfig).toMatch(/serwist\(\{/);
+        expect(viteConfig).toMatch(/swDest:\s*'sw-network-only-v4\.js'/);
         expect(promptSource).not.toMatch(/needRefresh|updateServiceWorker|dismissUpdate/);
     });
 

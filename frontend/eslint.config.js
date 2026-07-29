@@ -1,7 +1,6 @@
 // @ts-check
 const tseslint = require('typescript-eslint');
 const js = require('@eslint/js');
-const reactPlugin = require('eslint-plugin-react');
 const reactHooksPlugin = require('eslint-plugin-react-hooks');
 
 module.exports = [
@@ -19,7 +18,6 @@ module.exports = [
     },
     {
         plugins: {
-            react: reactPlugin,
             'react-hooks': reactHooksPlugin,
         },
         rules: {
@@ -33,11 +31,8 @@ module.exports = [
             'no-undef': 'off',
             // Suppress require() warnings in CJS context
             '@typescript-eslint/no-require-imports': 'off',
-        },
-        settings: {
-            react: {
-                version: 'detect',
-            },
+            // ES2020 target: Error(message, { cause }) is unavailable.
+            'preserve-caught-error': 'off',
         },
     },
 ];

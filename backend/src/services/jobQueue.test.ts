@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => {
     };
     return {
         boss,
-        PgBoss: vi.fn(() => boss),
+        PgBoss: vi.fn(function MockPgBoss() {
+            return boss;
+        }),
         config: { databaseUrl: 'postgres://test' },
         drainNotificationOutbox: vi.fn().mockResolvedValue({ processed: 0 }),
         checkMaintenanceNotifications: vi.fn().mockResolvedValue(undefined),

@@ -187,7 +187,7 @@ function hydrate(principal: string): void {
     hydratedPrincipal = principal;
     if (!storageAvailable()) return;
 
-    let raw: string | null = null;
+    let raw: string | null;
     try { raw = sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY); } catch { return; }
     if (!raw) return;
     try {

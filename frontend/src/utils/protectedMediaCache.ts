@@ -4,8 +4,8 @@ type WorkboxRequestContext = { url: URL };
 export function isProtectedMediaRequest({ url }: WorkboxRequestContext): boolean {
     return url.pathname === '/uploads'
         || url.pathname.startsWith('/uploads/')
-        // Keep the regex literals inside the callback: generateSW serializes the
-        // function body but not module-scoped constants into the built worker.
+        // Keep the regex literals inside the callback so the matcher remains
+        // self-contained when the service-worker bundle is optimized.
         || /^\/api(?:\/v1)?\/maintenance\/[^/]+\/photos\/[^/]+\/download$/i.test(url.pathname)
         || /^\/api(?:\/v1)?\/manuals\/[^/]+\/download$/i.test(url.pathname);
 }

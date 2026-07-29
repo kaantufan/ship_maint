@@ -31,13 +31,15 @@ const { mockAIConfig, mockAIProviderService, mockTextSplitter, mockLogger } = vi
         },
     };
 
-    const mockTextSplitter = vi.fn().mockImplementation(() => ({
-        createDocuments: vi.fn().mockResolvedValue([
-            { pageContent: 'Chunk 1 content', metadata: {} },
-            { pageContent: 'Chunk 2 content', metadata: {} },
-            { pageContent: 'Chunk 3 content', metadata: {} },
-        ]),
-    }));
+    const mockTextSplitter = vi.fn().mockImplementation(function MockTextSplitter() {
+        return {
+            createDocuments: vi.fn().mockResolvedValue([
+                { pageContent: 'Chunk 1 content', metadata: {} },
+                { pageContent: 'Chunk 2 content', metadata: {} },
+                { pageContent: 'Chunk 3 content', metadata: {} },
+            ]),
+        };
+    });
 
     const mockLogger = {
         info: vi.fn(),
@@ -133,11 +135,13 @@ describe('Embedding Service', () => {
         it('should handle single paragraph content', async () => {
             const content = 'Single paragraph.';
 
-            mockTextSplitter.mockImplementationOnce(() => ({
-                createDocuments: vi.fn().mockResolvedValue([
-                    { pageContent: content, metadata: {} },
-                ]),
-            }));
+            mockTextSplitter.mockImplementationOnce(function MockTextSplitter() {
+                return {
+                    createDocuments: vi.fn().mockResolvedValue([
+                        { pageContent: content, metadata: {} },
+                    ]),
+                };
+            });
 
             const chunks = await chunkDocument(content, 'test.pdf');
 
@@ -491,11 +495,13 @@ describe('Embedding Service', () => {
     describe('getChunkingStats', () => {
         it('should return statistics for content', async () => {
             // Mock the text splitter to avoid actual chunking
-            mockTextSplitter.mockImplementationOnce(() => ({
-                createDocuments: vi.fn().mockResolvedValue(
-                    Array(5).fill({ pageContent: 'chunk', metadata: {} })
-                ),
-            }));
+            mockTextSplitter.mockImplementationOnce(function MockTextSplitter() {
+                return {
+                    createDocuments: vi.fn().mockResolvedValue(
+                        Array(5).fill({ pageContent: 'chunk', metadata: {} })
+                    ),
+                };
+            });
 
             const content = 'A'.repeat(5000);
 

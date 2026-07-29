@@ -28,16 +28,22 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
     }
     write(root, 'frontend/vite.config.ts', `
       export default {
-        filename: 'sw-network-only-v4.js',
-        workbox: {
-          globPatterns: ['**/*.{js,css,png}'],
-          navigateFallback: null,
-          runtimeCaching: [
-            { urlPattern: /\\/api\\/.*/i, handler: 'NetworkOnly' },
-            { urlPattern: ({ request }) => request.mode === 'navigate', handler: 'NetworkFirst' },
-          ],
-        },
+        swDest: 'sw-network-only-v4.js',
+        globPatterns: ['**/*.{js,css,png}'],
       };
+    `);
+    write(root, 'frontend/src/pwa/serviceWorker.ts', `
+      import { NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+      const serwist = new Serwist({
+        precacheEntries: self.__SW_MANIFEST,
+        runtimeCaching: [
+          { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },
+          {
+            matcher: ({ request }) => request.mode === 'navigate',
+            handler: new NetworkFirst({ cacheName: 'navigation-shell-v2' }),
+          },
+        ],
+      });
     `);
     write(root, 'frontend/src/utils/cacheSecurity.ts', `
       const CURRENT_SW_PATH = '/sw-network-only-v4.js';
