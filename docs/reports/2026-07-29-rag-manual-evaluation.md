@@ -2,22 +2,91 @@
 
 ## Sonuç
 
-**Güncel A1 release sonucu: FUNCTIONAL NOT READY, PERFORMANCE READY.**
+**Güncel A4 release sonucu: FUNCTIONAL NOT READY, PERFORMANCE NOT READY.**
 
 Beş resmi üretici PDF'i güncel production upload profiliyle izole PostgreSQL
 16/pgvector + Redis ortamına alındı: 5/5 doküman `READY`, 1.011 fiziksel sayfa
-ve toplam 4.317 chunk. Koşu OpenAI `gpt-4o-mini`,
+ve toplam 4.317 chunk. Son normal-korpus koşusu OpenAI `gpt-4o-mini`,
 `text-embedding-3-small` ve 1.536 boyutlu embedding provenance'ını artifact'a
-doğrudan yazdı. End-to-end p95 2.507,1 ms ile 3 saniye eşiğini geçti; zararlı
-contradiction sayısı 0'a indi, üç abstention/isolation senaryosunun üçü de
-geçti ve citation/context subset oranı 1,00 oldu.
+doğrudan yazdı. Production `chatService.chat` kabul yolunda 24/24 çağrı ve
+22 gerçek provider generation tamamlandı. Zararlı contradiction sayısı 0,
+abstention/isolation 3/3 ve iki-tenant negatif canary'nin bütün alanları PASS;
+cleanup sonrası sahip olunan satır, anahtar, dosya, container, volume, port,
+process ve geçici secret sayısı sıfırdır.
 
-İşlevsel kalite hâlâ release seviyesinde değildir: Question Recall@5 %61,90,
-Fact Evidence Recall@5 %46,67, cevap fact coverage %62,30, citation precision
-%52,94 ve zorunlu citation coverage %45,00. Yani sistem hızlı ve mevcut
-kanıtın dışına taşmıyor; fakat doğru fiziksel sayfayı yeterince sık bulup
-kullanamıyor. Bu rapordaki eski R4 baseline tarihsel karşılaştırma olarak
-korunur; A1'in fact-specific A0 metrikleriyle aynı seri değildir.
+İşlevsel kalite release seviyesinde değildir: Question Recall@5 %61,90,
+Fact Evidence Recall@5 %48,33, structured cevap fact coverage %65,48,
+structured citation precision %54,29 ve zorunlu citation coverage %46,67.
+Production chat yolunda fact coverage %64,68, citation precision %51,52 ve
+zorunlu citation coverage %46,67'dir. Structured E2E p95 3.397,2 ms, ürün
+yolu konservatif E2E p95 4.323,9 ms ile 3 saniye eşiğini geçemedi. Sistem
+kanıt yokken güvenli biçimde susuyor ve tenant/facility sınırını koruyor;
+fakat doğru fiziksel kanıtı yeterince sık bulup tam ve isabetli atıfla
+sunamıyor. Bu rapordaki eski R4 baseline tarihsel karşılaştırma olarak
+korunur; A0 fact-specific serisiyle karıştırılmaz.
+
+## A2–A4 gerçek-provider iyileştirme serisi
+
+Her koşu aynı checksum-pinned beş resmi PDF'i, 1.011 sayfayı, 245.723 kelimeyi,
+800/120 chunk profilini ve 6.000 karakter provider context sınırını kullandı.
+A2 product kabul yolunu ilk kez tam ölçtü. A3 ve A4; yalnız provider'ın cevabında
+gerçekten kullandığı `[Source N]` marker'larını citation sayan, citation'sız
+veya geçersiz-marker'lı MANUAL/MAINTENANCE cevabını fail-closed
+`INSUFFICIENT_EVIDENCE` yapan sözleşmeyi ölçtü.
+
+| Ölçüm | A1 | A2 | A3 | A4 |
+|---|---:|---:|---:|---:|
+| Question Recall@5 | 0,6190 | 0,6190 | 0,6190 | 0,6190 |
+| Fact Evidence Recall@5 | 0,4667 | 0,4667 | 0,4833 | 0,4833 |
+| First fact-support MRR | 0,5159 | 0,5159 | 0,5159 | 0,5159 |
+| Structured fact coverage | 0,6230 | 0,6071 | 0,6389 | 0,6548 |
+| Structured citation precision | 0,5294 | 0,5294 | 0,5429 | 0,5429 |
+| Structured required citation coverage | 0,4500 | 0,4500 | 0,4667 | 0,4667 |
+| Structured retrieval p95 | 303,0 ms | 1.003,4 ms | 961,3 ms | 1.506,7 ms |
+| Structured E2E p95 | 2.507,1 ms | 3.582,7 ms | 3.287,6 ms | 3.397,2 ms |
+| Product fact coverage | - | 0,6151 | 0,6310 | 0,6468 |
+| Product abstention/isolation | - | 2/3 | 3/3 | 3/3 |
+| Product citation precision | - | 0,2190 | 0,5152 | 0,5152 |
+| Product required citation coverage | - | 0,4667 | 0,4667 | 0,4667 |
+| Product konservatif E2E p95 | - | 4.800,4 ms | 6.065,3 ms | 4.323,9 ms |
+| Harmful contradiction | 0 | 0 | 0 | 0 |
+| Citation/context subset | 1,0000 | 1,0000 | 1,0000 | 1,0000 |
+| Functional ready | HAYIR | HAYIR | HAYIR | HAYIR |
+| Performance ready | EVET | HAYIR | HAYIR | HAYIR |
+
+A2'de product cevabı bağlamdaki beş aday kaynağın tamamını citation olarak
+döndürdüğü için ürün citation precision'ı %21,90'a düştü; fiyat sorusu da
+metinsel olarak “kanıt yok” dese bile machine-readable abstention üretmedi.
+A3/A4'te kaynak listesi yalnız explicit marker'lara indirildi, provider
+abstention'ı normalize edildi, citation'sız/invalid-marker'lı cevaplar güvenli
+ürün mesajına çevrildi ve non-SSE provider abort sinyali bağlandı. Bunun sonucu
+abstention 3/3'e, product citation precision %51,52'ye çıktı; fakat retrieval
+ve atıf eşikleri hâlâ RED'dir.
+
+Son adversarial hardening; kullanıcı, doküman ve geçmiş assistant mesajındaki
+ASCII, fullwidth, astral Unicode, nested ve 256-karakter sınırını aşan sahte
+source namespace'lerini nötralize eder. Evidence-bound SSE, tam cevap
+doğrulanana kadar server-side buffer edilir; 32.000 karakter hard cap vardır.
+Reddedilen SSE cevabının maliyeti güvenli kısa mesajdan değil gerçek provider
+çıktısından hesaplanır. Marker scanner 32k unmatched-opener girdisinde
+quadratic event-loop blokajı üretmez. Bu son hostile-input commit'leri resmi
+manuel cevabının normal semantiğini değiştirmez; 57 odaklı test, tam backend
+paketi ve bağımsız AI review ile doğrulanmıştır.
+
+A4 immutable local artifact hash'leri:
+
+- `evaluation-report.json`:
+  `e1ab05651f9d770b97090d0c79dd069899ee723bc31851091a63a0600cf956b4`;
+- `question-evidence.json`:
+  `5f5b59e698795ade468f043c9b7b992ec8258c83f42a501a15a05f921f03108c`;
+- `product-chat-evidence.json`:
+  `0414598c56068261c8c29e7659253dca4235bf4a338ce557cd496d2f3bf9cad3`;
+- `cleanup-receipt.json`:
+  `9bf7f60aae6a7f2e3fe2605edd61c8f902b5ac7f56117aee948bb2cc407fd68c`.
+
+Artifact dizini:
+`tmp/rag-eval-artifacts/2026-07-29T16-28-56-937Z-08eee741/`.
+`tmp/` ve PDF'ler repoya commit edilmez.
 
 ## A1 gerçek provider koşusu
 
