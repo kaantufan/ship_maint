@@ -51,7 +51,9 @@ vi.mock('react-i18next', () => ({
         } as Record<string, string>)[key] ?? key,
     }),
 }));
-vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facilities: 'Facilities' }) }));
+vi.mock('../hooks/useTerminology', () => ({
+    useTerminology: () => ({ dashboard: 'Dashboard', facilities: 'Facilities' }),
+}));
 vi.mock('../hooks/useFacilityFeatures', () => ({
     useFacilityFeatures: () => featureSnapshot,
 }));
@@ -165,6 +167,7 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.getByTestId('today-upcoming')).toHaveTextContent('today,month-edge');
         expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-action-queue', 'true');
         expect(screen.getByTestId('setup-counts')).toHaveTextContent('"facilityCount":2');
+        expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument();
         await screen.findByTestId('predictive-widgets');
 
         const createControl = screen.getByRole('button', { name: 'dashboard.newWorkOrder' });

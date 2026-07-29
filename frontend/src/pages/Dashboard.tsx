@@ -29,6 +29,7 @@ import { getDateLocale } from '../lib/dateLocale';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCapabilities } from '../hooks/useCapabilities';
 import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
+import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 
 // Neryth 4.0 UI Components
 import {
@@ -124,6 +125,12 @@ export default function Dashboard() {
     const navigate = useNavigate();
     const { t } = useTranslation();
     const term = useTerminology();
+    const pageHeading = resolveIdentityLabel(
+        'dashboard',
+        'heading',
+        term,
+        t,
+    ) || term.dashboard;
     const user = useAuthStore((state) => state.user);
     const currentFacility = useFacilityStore((s) => s.currentFacility);
     const sector = currentFacility?.sector;
@@ -225,7 +232,7 @@ export default function Dashboard() {
     if (statsLoading) {
         return (
             <div className="dashboard-page space-y-6">
-                <h1 className="sr-only">{t('dashboard.overviewTitle', { entity: term.facilities })}</h1>
+                <h1 className="sr-only">{pageHeading}</h1>
                 <div className="h-8 w-48 skeleton rounded-lg" />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[...Array(4)].map((_, i) => (
@@ -252,7 +259,7 @@ export default function Dashboard() {
                 <div className="space-y-1">
                     <div className="flex items-center gap-3">
                         <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
-                            {t('dashboard.overviewTitle', { entity: term.facilities })}
+                            {pageHeading}
                         </h1>
                     </div>
                     <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">

@@ -203,6 +203,38 @@ function containsPropertyAccess(expression, propertyName) {
     return found;
 }
 
+function containsIdentityLabelCall(expression, expectedIdentityId, sourceFile, seen = new Set()) {
+    const candidate = unwrapExpression(expression);
+    if (
+        ts.isCallExpression(candidate)
+        && ts.isIdentifier(candidate.expression)
+        && candidate.expression.text === 'resolveIdentityLabel'
+        && candidate.arguments[0]
+        && evaluateStaticString(candidate.arguments[0], sourceFile) === expectedIdentityId
+        && candidate.arguments[1]
+        && evaluateStaticString(candidate.arguments[1], sourceFile) === 'heading'
+    ) {
+        return true;
+    }
+
+    if (ts.isIdentifier(candidate)) {
+        if (seen.has(candidate.text)) return false;
+        seen.add(candidate.text);
+        const initializer = initializerForIdentifier(sourceFile, candidate);
+        return initializer
+            ? containsIdentityLabelCall(initializer, expectedIdentityId, sourceFile, seen)
+            : false;
+    }
+
+    let found = false;
+    ts.forEachChild(candidate, (child) => {
+        if (!found && containsIdentityLabelCall(child, expectedIdentityId, sourceFile, new Set(seen))) {
+            found = true;
+        }
+    });
+    return found;
+}
+
 function findFirstJsxElement(sourceFile, tagName) {
     let result;
     visit(sourceFile, (node) => {
@@ -283,6 +315,42 @@ function collectSectorTitleFindings() {
         const heading = findFirstJsxElement(parsed.sourceFile, 'h1');
         if (heading && containsBoundTerminologyProperty(heading, term, parsed.sourceFile)) return [];
         return [finding('SECTOR_TITLE_DRIFT', parsed, heading || 0, message)];
+    });
+}
+
+function collectCanonicalHeadingFindings() {
+    const checks = [
+        {
+            file: 'frontend/src/pages/Dashboard.tsx',
+            identityId: 'dashboard',
+        },
+        {
+            file: 'frontend/src/pages/Personnel.tsx',
+            identityId: 'personnel',
+        },
+        {
+            file: 'frontend/src/pages/MaterialRequests.tsx',
+            identityId: 'material-requests',
+        },
+    ];
+
+    return checks.flatMap(({ file, identityId }) => {
+        const parsed = parseSource(file);
+        const heading = findFirstJsxElement(parsed.sourceFile, 'h1');
+        if (
+            heading
+            && containsIdentityLabelCall(
+                heading,
+                identityId,
+                parsed.sourceFile,
+            )
+        ) return [];
+        return [finding(
+            'CANONICAL_HEADING_DRIFT',
+            parsed,
+            heading || 0,
+            `The ${identityId} page heading must resolve from its canonical page identity.`,
+        )];
     });
 }
 
@@ -681,6 +749,7 @@ function collectPageIdentityFindings() {
     return [
         ...collectAssetLabelFindings(),
         ...collectSectorTitleFindings(),
+        ...collectCanonicalHeadingFindings(),
         ...collectBreadcrumbFindings(),
         ...collectDuplicateActionFindings(),
         ...collectAuthenticatedLiteralFindings(),
