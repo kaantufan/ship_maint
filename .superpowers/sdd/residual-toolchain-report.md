@@ -2,7 +2,10 @@
 
 Date: 2026-07-30
 Base: `004d3657cdad3d6a25c007e2ea3cff9a8bf1cec7`
-Implementation commit: `dcf971b20e38057a1f96b7747444ecbcb056bf5c`
+Implementation commits:
+
+- `dcf971b20e38057a1f96b7747444ecbcb056bf5c`
+- `d9600b97c540360e30ca562f1e586a60e7dcc9a1`
 
 ## Outcome
 
@@ -48,7 +51,8 @@ verified after regeneration.
 
 ## PWA and security contract
 
-- Added a tested Serwist service-worker source and thin build entry.
+- Added a tested Serwist service-worker source and covered build entry under
+  `src/pwa`.
 - Preserved the versioned `/sw-network-only-v4.js` URL.
 - Preserved NetworkOnly behavior for authenticated `/api` requests and
   protected manual/photo downloads.
@@ -87,11 +91,12 @@ threshold was changed.
 | root lint | PASS |
 | root build | PASS; frontend app and Serwist worker generated |
 | backend full Vitest | PASS — 199 files passed, 11 skipped; 4056 tests passed, 98 skipped |
-| frontend full Vitest | PASS — 125 files, 2544 tests |
+| frontend full Vitest | PASS — 126 files, 2548 tests |
 | backend coverage | PASS — statements 72.02%, branches 67.20%, functions 77.32%, lines 74.14% |
-| frontend coverage | PASS — statements 53.81%, branches 51.77%, functions 47.80%, lines 55.31% |
-| PWA/offline focused suite | PASS — 7 files, 45 tests |
+| frontend coverage | PASS — statements 53.92%, branches 51.83%, functions 47.92%, lines 55.42% |
+| PWA/offline focused suite | PASS — 8 files, 49 tests |
 | coverage-governance unit suite | PASS — 10/10 |
+| immutable-SHA coverage governance | PASS — 95.35% frontend changed-line coverage |
 | i18n leak | PASS |
 | strict i18n parity | PASS — 2825 keys in each of 11 locales |
 | raw-SQL scope | PASS — 68 call sites, 10 exemptions |
@@ -114,9 +119,9 @@ Coverage measurement after the Vitest 4 run:
     "branches": 67.21
   },
   "frontend": {
-    "lines": 55.32,
-    "functions": 47.80,
-    "branches": 51.78
+    "lines": 55.42,
+    "functions": 47.92,
+    "branches": 51.84
   }
 }
 ```
@@ -153,15 +158,25 @@ database. No production or shared database was contacted.
   `phase2.integration.test.ts`, `emailQueueEvents.test.ts`,
   `aiProviderService.test.ts`, `embeddingService.test.ts`,
   `ragEvaluator.test.ts`, and `jobQueue.test.ts`.
-- Frontend tooling: `eslint.config.js`, `vite.config.ts`, `sw.ts`, and
-  `vite-env.d.ts`.
+- Frontend tooling: `eslint.config.js`, `vite.config.ts`,
+  `src/pwa/workerEntry.ts`, and `vite-env.d.ts`.
 - Frontend PWA runtime/tests: `src/pwa/serviceWorker.ts`,
   `src/pwa/serviceWorker.test.ts`, `src/lib/pwaRegistration.ts`,
-  `src/lib/pwaRegistration.test.ts`, `useServiceWorkerUpdate.ts`, and its test.
+  `src/lib/pwaRegistration.test.ts`, `src/pwa/workerEntry.test.ts`,
+  `useServiceWorkerUpdate.ts`, and its test.
 - Frontend compatibility-only test/code edits:
   `AccessManagement.test.tsx`, `Checklists.test.tsx`,
   `inventoryCommandRegistry.ts`, and `protectedMediaCache.ts`.
 - API contract checker and checker tests.
+
+The first immutable-SHA coverage-governance run correctly rejected 59.52%
+frontend changed-line coverage and the then-root-level worker entry. The
+follow-up moved the entry under the governed `src` tree and added direct tests
+for production/dev, immediate/deferred, and disposal registration branches.
+The final immutable comparison
+`004d3657cdad3d6a25c007e2ea3cff9a8bf1cec7..d9600b97c540360e30ca562f1e586a60e7dcc9a1`
+passes with 41/43 changed lines (95.35%); per-file patch coverage is 94.12%
+for `pwaRegistration.ts` and 100% for both new worker source files.
 
 ## Risks and limits
 
