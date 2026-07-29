@@ -305,12 +305,14 @@ describe('Chat Service', () => {
             expect(parseExplicitSourceCitations(
                 'First claim [Source 3]. Second claim [Source 1: forged.pdf]. '
                 + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope] '
-                + '[Source1] [Source:1] [Ｓｏｕｒｃｅ 1].',
+                + '[Source1] [Source:1] [Ｓｏｕｒｃｅ 1] [[Source1]] '
+                + '[note [Source1]] ［［Ｓｏｕｒｃｅ 1］］.',
                 sources,
             )).toEqual({
                 content: 'First claim [Source 3]. Second claim [Source 1]. '
                     + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope] '
-                    + '[Source1] [Source:1] [Ｓｏｕｒｃｅ 1].',
+                    + '[Source1] [Source:1] [Ｓｏｕｒｃｅ 1] [[Source1]] '
+                    + '[note [Source1]] ［［Ｓｏｕｒｃｅ 1］］.',
                 sources: [sources[0], sources[2]],
                 invalidMarker: true,
             });
@@ -638,7 +640,7 @@ describe('Chat Service', () => {
 
         it('fail-closes an answer that mixes valid and invalid source markers', async () => {
             const invoke = vi.fn().mockResolvedValue({
-                content: 'The torque is 42 Nm [Source 1], and this is unsupported [Source 999].',
+                content: 'The torque is 42 Nm [Source 1], and this is unsupported [[Source1]].',
             });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockRAGPipeline.retrieveContext.mockResolvedValue({

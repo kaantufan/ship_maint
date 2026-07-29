@@ -16,9 +16,10 @@ import logger from '../../config/logger';
 // --- Prompt injection defense ---
 
 const FORMAT_CHARACTER_PATTERN = /\p{Cf}/gu;
-const BRACKETED_TEXT_PATTERN = /[\u005B\uFF3B][^\u005D\uFF3D\r\n]*[\u005D\uFF3D]/gu;
 const SOURCE_MARKER_NAMESPACE_PATTERN = /^\[\s*Source/iu;
 const VALID_SOURCE_MARKER_PATTERN = /^\[Source\s+(\d+)(?::[^\]\r\n]*)?\]$/iu;
+const SOURCE_MARKER_OPENERS = new Set(['[', '［']);
+const SOURCE_MARKER_CLOSERS = new Set([']', '］']);
 
 function normalizeSanitizerInput(value: string): string {
   return value.normalize('NFKC').replace(FORMAT_CHARACTER_PATTERN, '');
@@ -29,42 +30,87 @@ export interface SourceMarkerCandidate {
   index: number | null;
 }
 
-export function findSourceMarkerCandidates(value: string): SourceMarkerCandidate[] {
-  return [...value.matchAll(BRACKETED_TEXT_PATTERN)]
-    .flatMap(match => {
-      const raw = match[0];
-      const normalized = normalizeSanitizerInput(raw);
-      if (!SOURCE_MARKER_NAMESPACE_PATTERN.test(normalized)) return [];
+interface LocatedSourceMarkerCandidate extends SourceMarkerCandidate {
+  start: number;
+  end: number;
+}
 
-      // Only the exact ASCII namespace is trusted. Compatibility-equivalent,
-      // missing-space, and other lookalike spellings are detected but invalid.
-      const validMatch = raw === normalized
-        ? raw.match(VALID_SOURCE_MARKER_PATTERN)
-        : null;
-      if (!validMatch) return [{ raw, index: null }];
+function locateSourceMarkerCandidates(value: string): LocatedSourceMarkerCandidate[] {
+  const candidates: LocatedSourceMarkerCandidate[] = [];
 
-      const index = Number(validMatch[1]);
-      return [{
-        raw,
-        index: Number.isSafeInteger(index) ? index : null,
-      }];
+  // Inspect every opener independently instead of consuming non-overlapping
+  // bracket pairs. Nested wrappers such as [[Source1]] must not hide the inner
+  // service-owned namespace.
+  for (let start = 0; start < value.length; start += 1) {
+    if (!SOURCE_MARKER_OPENERS.has(value[start])) continue;
+
+    let close = start + 1;
+    while (close < value.length && !SOURCE_MARKER_CLOSERS.has(value[close])) {
+      close += 1;
+    }
+    const end = close < value.length ? close + 1 : value.length;
+    const raw = value.slice(start, end);
+    const normalized = normalizeSanitizerInput(raw);
+    if (!SOURCE_MARKER_NAMESPACE_PATTERN.test(normalized)) continue;
+
+    // Only the exact ASCII namespace is trusted. Compatibility-equivalent,
+    // missing-space, nested, and other lookalike spellings are detected but invalid.
+    const validMatch = raw === normalized
+      ? raw.match(VALID_SOURCE_MARKER_PATTERN)
+      : null;
+    const parsedIndex = validMatch ? Number(validMatch[1]) : null;
+    candidates.push({
+      raw,
+      index: parsedIndex !== null && Number.isSafeInteger(parsedIndex)
+        ? parsedIndex
+        : null,
+      start,
+      end,
     });
+  }
+
+  return candidates;
+}
+
+export function findSourceMarkerCandidates(value: string): SourceMarkerCandidate[] {
+  return locateSourceMarkerCandidates(value).map(({ raw, index }) => ({ raw, index }));
 }
 
 export function neutralizeSourceMarkers(value: string): string {
-  return value.replace(BRACKETED_TEXT_PATTERN, marker => (
-    SOURCE_MARKER_NAMESPACE_PATTERN.test(normalizeSanitizerInput(marker))
-      ? '[source-marker-removed]'
-      : marker
-  ));
+  const ranges = locateSourceMarkerCandidates(value)
+    .map(({ start, end }) => ({ start, end }))
+    .sort((left, right) => left.start - right.start || right.end - left.end);
+  if (ranges.length === 0) return value;
+
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of ranges) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.start <= previous.end) {
+      previous.end = Math.max(previous.end, range.end);
+    } else {
+      merged.push({ ...range });
+    }
+  }
+
+  let result = '';
+  let cursor = 0;
+  for (const range of merged) {
+    result += `${value.slice(cursor, range.start)}[source-marker-removed]`;
+    cursor = range.end;
+  }
+  return result + value.slice(cursor);
 }
 
 export function canonicalizeSourceMarkers(value: string): string {
-  return value.replace(BRACKETED_TEXT_PATTERN, marker => {
-    const validMatch = marker.match(VALID_SOURCE_MARKER_PATTERN);
-    if (!validMatch) return marker;
-    return `[Source ${validMatch[1]}]`;
-  });
+  let result = value;
+  const validCandidates = locateSourceMarkerCandidates(value)
+    .filter(candidate => candidate.index !== null)
+    .sort((left, right) => right.start - left.start);
+
+  for (const candidate of validCandidates) {
+    result = `${result.slice(0, candidate.start)}[Source ${candidate.index}]${result.slice(candidate.end)}`;
+  }
+  return result;
 }
 
 /**

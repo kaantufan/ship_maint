@@ -22,6 +22,9 @@ describe('RAG sanitizer Unicode normalization', () => {
       '[Source2]',
       '[Source:2]',
       '[Ｓｏｕｒｃｅ 2]',
+      '[[Source2]]',
+      '[note [Source2]]',
+      '［［Ｓｏｕｒｃｅ 2］］',
     ];
 
     for (const marker of markers) {
