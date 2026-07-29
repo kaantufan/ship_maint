@@ -34,11 +34,15 @@ const mocks = vi.hoisted(() => ({
     formatCurrency: vi.fn((value: number) => `currency:${value}`),
     formatDateTime: vi.fn((value: string) => `date:${value}`),
     useQuery: vi.fn(),
+    useMutation: vi.fn(),
+    mutationCallIndex: 0,
+    statusMutate: vi.fn(),
+    deleteMutate: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
     useQuery: mocks.useQuery,
-    useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+    useMutation: mocks.useMutation,
     useQueryClient: vi.fn(() => ({ invalidateQueries: vi.fn() })),
 }));
 
@@ -64,7 +68,15 @@ vi.mock('../components/surveys/FindingsList', () => ({
 }));
 
 vi.mock('../components/ConfirmDialog', () => ({
-    default: () => null,
+    default: ({
+        isOpen,
+        onConfirm,
+    }: {
+        isOpen: boolean;
+        onConfirm: () => void;
+    }) => isOpen
+        ? <button aria-label="confirm-survey-delete" onClick={onConfirm}>confirm</button>
+        : null,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -95,6 +107,14 @@ describe('SurveyDetail canonical workflow', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.role = 'MANAGER';
+        mocks.mutationCallIndex = 0;
+        mocks.useMutation.mockImplementation(() => {
+            const mutate = mocks.mutationCallIndex % 2 === 0
+                ? mocks.statusMutate
+                : mocks.deleteMutate;
+            mocks.mutationCallIndex += 1;
+            return { mutate, isPending: false };
+        });
         mocks.useQuery.mockReturnValue({
             data: { data: survey },
             isLoading: false,
@@ -141,6 +161,46 @@ describe('SurveyDetail canonical workflow', () => {
         expect(screen.getByText('surveys.notFound')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'surveys.backToList' }))
             .toHaveAttribute('href', '/surveys');
+    });
+
+    it('renders complete optional evidence and keeps status and deletion commands explicit', () => {
+        const completedSurvey: Survey = {
+            ...survey,
+            status: SurveyStatus.COMPLETED,
+            completedDate: '2030-03-02T00:00:00.000Z',
+            actualCost: 1200,
+            conditions: 'Class condition closed',
+            notes: 'Verified by surveyor',
+            documentUrl: 'https://manuals.example.test/report.pdf',
+            findings: [{
+                id: 'finding-1',
+                description: 'Resolved finding',
+                severity: 'minor',
+                status: 'resolved',
+            }],
+        };
+        mocks.useQuery.mockReturnValue({
+            data: { data: completedSurvey },
+            isLoading: false,
+            isError: false,
+        });
+
+        renderPage();
+
+        expect(screen.getByText('Class condition closed')).toBeInTheDocument();
+        expect(screen.getByText('Verified by surveyor')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'surveys.downloadReport' }))
+            .toHaveAttribute('href', completedSurvey.documentUrl);
+        expect(mocks.formatCurrency).toHaveBeenCalledWith(1200);
+        expect(mocks.formatCurrency).toHaveBeenCalledWith(-50.5);
+        expect(mocks.formatDateTime).toHaveBeenCalledWith(completedSurvey.completedDate);
+
+        fireEvent.click(screen.getByRole('button', { name: 'surveys.statuses.IN_PROGRESS' }));
+        expect(mocks.statusMutate).toHaveBeenCalledWith(SurveyStatus.IN_PROGRESS);
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+        fireEvent.click(screen.getByRole('button', { name: 'confirm-survey-delete' }));
+        expect(mocks.deleteMutate).toHaveBeenCalledOnce();
     });
 
     it('uses the shared locale-aware date and currency formatters', () => {
