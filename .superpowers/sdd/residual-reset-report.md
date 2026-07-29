@@ -28,7 +28,7 @@ The new visibility-control test first failed because the existing icon button ha
 
 ## Isolated runtime boundary
 
-`NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL` was not configured, so the existing disposable-PostgreSQL outbox contract remains intentionally skipped rather than being pointed at a shared or production database. The focused auth suite and new deterministic stateful lifecycle test exercised the route-level reset behavior with no real email, user, token, or database mutation. No production, email-provider, or external runtime action was run.
+`NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL` was not configured, so the existing disposable-PostgreSQL outbox contract remains intentionally skipped rather than being pointed at a shared or production database. The password-reset lifecycle acceptance test is different: it mutates only a controller-created, migrated, disposable PostgreSQL database after strict URL/environment attestation and an in-database ownership comment check. No production database, email provider, or external runtime action was run.
 
 ## Self-review
 
@@ -46,7 +46,7 @@ The new visibility-control test first failed because the existing icon button ha
 
 ### Disposable PostgreSQL ownership guard
 
-The integration suite runs only when `NERYTH_PASSWORD_RESET_TEST_DATABASE_URL` is an explicit `postgresql://` literal-loopback URL on a non-default port and `DATABASE_URL` is byte-for-byte identical. Otherwise Vitest skips the suite before opening a connection. It never falls back to `DATABASE_URL` alone.
+The original literal-loopback guard below was superseded on 2026-07-30 by the fail-closed attestation described in the next section. It remains here only as historical evidence for the earlier review run.
 
 Owned runtime command and migration result:
 
@@ -96,3 +96,24 @@ Post-fix gates:
 - `node scripts/check-i18n-parity.js --strict` — PASS, 2,825 keys × 11 locales.
 - `npm run check:i18n-leak` — PASS.
 - `git diff --check` — PASS.
+
+## Final fail-closed attestation evidence (2026-07-30)
+
+The lifecycle suite now opens only when all three connection variables (`DATABASE_URL`, `DIRECT_URL`, and `NERYTH_PASSWORD_RESET_TEST_DATABASE_URL`) are byte-for-byte identical and the URL has exactly these properties: `postgresql://`, hostname `127.0.0.1`, an explicit port other than `5432` or `5433`, database path `/neryth_reset_test`, username `neryth_reset_test`, and exactly `schema=public` as its query. The test also requires the exact acknowledgement `NERYTH_PASSWORD_RESET_TEST_ACK=NERYTH_DISPOSABLE_PASSWORD_RESET` plus a 64-character lowercase-hex `NERYTH_PASSWORD_RESET_TEST_SENTINEL`.
+
+Before any fixture write, the test performs a Prisma parameterized/raw SQL identity read of `current_database()`, `current_user`, `server_version`, and the current database comment. It rejects the database unless the name and user are exact and the comment is exactly `NERYTH_DISPOSABLE_PASSWORD_RESET:<sentinel>`. The test never creates, repairs, or removes that comment.
+
+The deterministic no-environment guard contract covers localhost, `::1`, ports 5432 and 5433, wrong database, wrong username, unsafe query parameters, missing/wrong acknowledgement, missing/malformed sentinel, `DATABASE_URL`/`DIRECT_URL` mismatches, and absent/wrong/incomplete database-comment identity. Every case fails before a connection or fixture mutation.
+
+The controller created a fresh uniquely named `pgvector/pgvector:pg16` container and volume on an ephemeral `127.0.0.1` port, applied all 43 migrations, then created the comment after migration with a newly generated sentinel (not recorded). It passed the acknowledgement and sentinel only to the focused test process. The comment was removed by the controller after the test, then the exact labelled container and volume were removed and the bound port was checked closed.
+
+```text
+vitest run src/routes/authPasswordReset.integration.test.ts \
+  -t 'password reset lifecycle against an owned disposable PostgreSQL database'
+
+Test Files  1 passed (1)
+Tests  1 passed | 21 skipped (22)
+attested disposable database cleanup: container absent, volume absent, port closed
+```
+
+Fixture cleanup asserts zero owned `loginAttempt`, `notificationOutbox`, `deviceSession`, `refreshToken`, `user`, and `company` rows. A no-environment focused run passed all 21 deterministic guard tests and safely skipped the lifecycle fixture test.
