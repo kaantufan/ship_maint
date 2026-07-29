@@ -19,9 +19,8 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
-import type { ManualCategory } from '../services/api/documents';
 
-export type SupportedManualCategory = Exclude<ManualCategory, 'MAINTENANCE_RECORD'>;
+export type SupportedManualCategory = 'GENERAL' | 'TECHNICAL_MANUAL' | 'USER_GUIDE';
 
 interface SupportedManualCategoryDefinition {
     value: SupportedManualCategory;
@@ -117,7 +116,7 @@ export default function Manuals() {
     );
 
     const facilities = (facilitiesData?.data || []) as Array<{ id: string; name: string }>;
-    const manualCategoryLabel = (category: ManualCategory) => {
+    const manualCategoryLabel = (category: string) => {
         const definition = SUPPORTED_MANUAL_CATEGORIES.find(
             (candidate) => candidate.value === category,
         );
