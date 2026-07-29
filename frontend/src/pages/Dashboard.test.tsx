@@ -43,7 +43,13 @@ vi.mock('../services/api', () => ({
     },
 }));
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string) => key }),
+    useTranslation: () => ({
+        t: (key: string) => ({
+            'sectors.DEFAULT': 'General localized',
+            'sectors.MANUFACTURING': 'Manufacturing localized',
+            'sectors.TELECOMMUNICATIONS': 'Telecom localized',
+        } as Record<string, string>)[key] ?? key,
+    }),
 }));
 vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facilities: 'Facilities' }) }));
 vi.mock('../hooks/useFacilityFeatures', () => ({
@@ -161,7 +167,10 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.getByTestId('setup-counts')).toHaveTextContent('"facilityCount":2');
         await screen.findByTestId('predictive-widgets');
 
-        fireEvent.click(screen.getByRole('button', { name: 'dashboard.newWorkOrder' }));
+        const createControl = screen.getByRole('button', { name: 'dashboard.newWorkOrder' });
+        expect(createControl).toHaveAttribute('data-action-id', 'create-workorder');
+        expect(document.querySelectorAll('[data-action-id="create-workorder"]')).toHaveLength(1);
+        fireEvent.click(createControl);
         expect(screen.getByTestId('location')).toHaveTextContent('/work-orders?create=true');
     });
 
@@ -170,7 +179,15 @@ describe('Dashboard exception-first IA and role gates', () => {
 
         expect(screen.getByTestId('today-actions')).toHaveTextContent(/^rejected$/);
         expect(screen.queryByRole('button', { name: 'dashboard.newWorkOrder' })).not.toBeInTheDocument();
+        expect(document.querySelectorAll('[data-action-id="create-workorder"]')).toHaveLength(0);
         expect(screen.getByTestId('predictive-widgets')).toBeInTheDocument();
+    });
+
+    it('renders the selected facility sector through the localized sector resolver', () => {
+        renderPage(makeUser('VIEWER'), 'MANUFACTURING');
+
+        expect(screen.getByText('Manufacturing localized')).toBeInTheDocument();
+        expect(screen.queryByText('MANUFACTURING')).not.toBeInTheDocument();
     });
 
     it('removes the action queue for viewers and the predictive surface for requesters', () => {

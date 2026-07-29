@@ -167,6 +167,20 @@ describe('FleetDashboard selected-facility asset hierarchy', () => {
         api.getComparison.mockResolvedValue(contaminatedPortfolioFixture);
     });
 
+    it('uses the selected-sector systems identity for the page heading', async () => {
+        useFacilityStore.setState({
+            currentFacilityId: facilityA.id,
+            currentFacility: facilityA,
+        });
+        api.getById.mockResolvedValue({ success: true, data: alphaDetail });
+        renderPage();
+
+        expect(await screen.findByRole('heading', { level: 1, name: 'Production Lines' }))
+            .toBeInTheDocument();
+        expect(screen.queryByRole('heading', { level: 1, name: 'Fleet' }))
+            .not.toBeInTheDocument();
+    });
+
     it('fails closed instead of partially rendering a contaminated selected-facility payload', async () => {
         useFacilityStore.setState({ currentFacilityId: facilityA.id, currentFacility: facilityA });
         api.getById.mockResolvedValue({

@@ -49,7 +49,7 @@ describe('QuickActionsBar RBAC visibility', () => {
         expect(document.querySelector('a')).toBeNull();
     });
 
-    it('shows only permission-backed actions to a technician', () => {
+    it('keeps only the non-duplicate permission-backed action for a technician', () => {
         renderFor(makeUser('TECHNICIAN', {
             id: 'technician-rank',
             name: 'Senior Technician',
@@ -58,7 +58,7 @@ describe('QuickActionsBar RBAC visibility', () => {
             permissions: ['WORK_ORDER_CREATE', 'MAINTENANCE_CREATE'],
         }));
 
-        expect(document.querySelector('[href="/work-orders?create=true"]')).not.toBeNull();
+        expect(document.querySelector('[href="/work-orders?create=true"]')).toBeNull();
         expect(document.querySelector('[href="/maintenance?create=true"]')).not.toBeNull();
         expect(document.querySelector('[href="/facilities?create=true"]')).toBeNull();
         expect(document.querySelector('[href="/personnel?create=true"]')).toBeNull();
@@ -68,7 +68,8 @@ describe('QuickActionsBar RBAC visibility', () => {
     it('shows all tenant setup actions to an admin', () => {
         renderFor(makeUser('ADMIN'));
 
-        expect(document.querySelectorAll('a')).toHaveLength(4);
+        expect(document.querySelectorAll('a')).toHaveLength(3);
+        expect(document.querySelector('[href="/work-orders?create=true"]')).toBeNull();
         expect(screen.getByRole('link', { name: 'accessManagement.create' }))
             .toHaveAttribute('href', '/access-management?create=true');
         expect(document.querySelector('[href="/personnel?create=true"]')).toBeNull();

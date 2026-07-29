@@ -33,7 +33,13 @@ vi.mock('../services/client', () => ({
     default: { get: api.clientGet },
 }));
 vi.mock('../hooks/useTerminology', () => ({
-    useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities', system: 'System', part: 'Part' }),
+    useTerminology: () => ({
+        maintenance: 'Sector Maintenance',
+        facility: 'Facility',
+        facilities: 'Facilities',
+        system: 'System',
+        part: 'Part',
+    }),
 }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
@@ -138,6 +144,13 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
         api.workOrders.getTechnicianSuggestions.mockResolvedValue({ data: [] });
         api.workOrders.getAssignablePersonnel.mockResolvedValue({ data: [] });
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+    });
+
+    it('uses the sector terminology identity for the page heading', async () => {
+        renderPage(makeUser('VIEWER'));
+
+        expect(await screen.findByRole('heading', { level: 1, name: 'Sector Maintenance' }))
+            .toBeInTheDocument();
     });
 
     it('opens an authorized create deep-link and preserves unrelated query state on close', async () => {
