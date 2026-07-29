@@ -38,6 +38,10 @@ import {
     type CapabilityMap,
     type NavigationItemDef,
 } from './capabilityRegistry';
+import {
+    getNavigationLabelSource,
+    type StaticPageLabelSource,
+} from './routeLabelRegistry';
 
 export type SidebarGroup =
     | 'OPERATIONS'      // Ana operasyon: Panel, İş Emirleri, Bakım, SLA, Kontrol Listeleri
@@ -51,9 +55,7 @@ export interface SidebarItemDef {
     href: string;
     icon: any;
     /** "facilities" gibi useTerminology key'i, ya da i18n path "sla.title" */
-    labelSource:
-        | { type: 'term'; key: 'dashboard' | 'workOrders' | 'maintenance' | 'systems' | 'facilities' | 'inventory' | 'suppliers' | 'manuals' | 'certificates' | 'personnel' | 'settings' }
-        | { type: 'i18n'; key: string; fallback: string };
+    labelSource: StaticPageLabelSource;
     /** Bu sektörlerde üste alınır (pinned) — sıralamada öne çekilir */
     pinnedFor?: Sector[];
     group: SidebarGroup;
@@ -79,7 +81,7 @@ export interface SidebarItemDef {
  * fields are projected from capabilityRegistry below so a sidebar item cannot
  * silently drift from the mobile, palette, or direct-route contract.
  */
-type SidebarItemPresentationDef = Omit<SidebarItemDef, 'href' | 'capability' | 'facilityContext' | 'sectorScope'> & {
+type SidebarItemPresentationDef = Omit<SidebarItemDef, 'href' | 'capability' | 'facilityContext' | 'sectorScope' | 'labelSource'> & {
     id: string;
 };
 
@@ -88,25 +90,21 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     {
         id: 'dashboard',
         icon: LayoutDashboard,
-        labelSource: { type: 'term', key: 'dashboard' },
         group: 'OPERATIONS',
     },
     {
         id: 'work-orders',
         icon: ListChecks,
-        labelSource: { type: 'term', key: 'workOrders' },
         group: 'OPERATIONS',
     },
     {
         id: 'maintenance',
         icon: ClipboardList,
-        labelSource: { type: 'term', key: 'maintenance' },
         group: 'OPERATIONS',
     },
     {
         id: 'sla',
         icon: Clock,
-        labelSource: { type: 'i18n', key: 'sla.title', fallback: 'SLA' },
         pinnedFor: ['TELECOMMUNICATIONS'],
         group: 'OPERATIONS',
         requiresSlaModule: true,
@@ -114,7 +112,6 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     {
         id: 'checklists',
         icon: ClipboardCheck,
-        labelSource: { type: 'i18n', key: 'checklists.title', fallback: 'Checklists' },
         group: 'OPERATIONS',
         requiresPersonnelManagement: true,
     },
@@ -123,32 +120,27 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     {
         id: 'fleet',
         icon: TreeStructure,
-        labelSource: { type: 'term', key: 'systems' },
         group: 'ASSETS',
     },
     {
         id: 'inventory',
         icon: Package,
-        labelSource: { type: 'term', key: 'inventory' },
         group: 'ASSETS',
     },
     {
         id: 'suppliers',
         icon: Truck,
-        labelSource: { type: 'term', key: 'suppliers' },
         group: 'ASSETS',
     },
     {
         id: 'purchase-orders',
         icon: ClipboardList,
-        labelSource: { type: 'i18n', key: 'purchaseOrders.title', fallback: 'Purchase Orders' },
         group: 'ASSETS',
         minimumRole: 'VIEWER',
     },
     {
         id: 'material-requests',
         icon: Package,
-        labelSource: { type: 'i18n', key: 'purchaseOrders.materialRequests', fallback: 'Material Requests' },
         group: 'ASSETS',
     },
 
@@ -156,27 +148,23 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     {
         id: 'manuals',
         icon: BookOpen,
-        labelSource: { type: 'term', key: 'manuals' },
         group: 'REFERENCE',
     },
     {
         id: 'certificates',
         icon: FileText,
-        labelSource: { type: 'term', key: 'certificates' },
         pinnedFor: ['MARITIME', 'AVIATION'],
         group: 'REFERENCE',
     },
     {
         id: 'surveys',
         icon: ClipboardCheck,
-        labelSource: { type: 'i18n', key: 'nav.surveys', fallback: 'Surveys' },
         pinnedFor: ['MARITIME'],
         group: 'REFERENCE',
     },
     {
         id: 'compliance',
         icon: FileText,
-        labelSource: { type: 'i18n', key: 'compliance.title', fallback: 'Compliance' },
         pinnedFor: ['ENERGY', 'WATER_WASTEWATER'],
         group: 'REFERENCE',
     },
@@ -185,7 +173,6 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     {
         id: 'reports',
         icon: BarChart3,
-        labelSource: { type: 'i18n', key: 'reports.title', fallback: 'Reports' },
         group: 'INSIGHTS',
         minimumRole: 'VIEWER',
     },
@@ -196,27 +183,23 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     {
         id: 'facilities',
         icon: Building2,
-        labelSource: { type: 'term', key: 'facilities' },
         group: 'MANAGEMENT',
         dataTour: 'facilities-nav',
     },
     {
         id: 'personnel',
         icon: Users,
-        labelSource: { type: 'term', key: 'personnel' },
         group: 'MANAGEMENT',
     },
     {
         id: 'access-management',
         icon: Shield,
-        labelSource: { type: 'i18n', key: 'accessManagement.title', fallback: 'Access Management' },
         group: 'MANAGEMENT',
         requiresTenantAdmin: true,
     },
     {
         id: 'settings',
         icon: Settings,
-        labelSource: { type: 'term', key: 'settings' },
         group: 'MANAGEMENT',
     },
 ];
@@ -228,7 +211,10 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
  * creating a second authorization contract.
  */
 export const SIDEBAR_ITEMS: SidebarItemDef[] = SIDEBAR_ITEM_METADATA.map((item) => (
-    projectNavigationItem(item)
+    projectNavigationItem({
+        ...item,
+        labelSource: getNavigationLabelSource(item.id),
+    })
 ));
 
 /**

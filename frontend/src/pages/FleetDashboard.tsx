@@ -3,6 +3,7 @@ import { Cube, Package, SpinnerGap, TreeStructure, Warning } from '@phosphor-ico
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';
+import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
@@ -105,6 +106,12 @@ function scopeFacilityAssets(
 export default function FleetDashboard() {
     const { t } = useTranslation();
     const terminology = useTerminology();
+    const pageHeading = resolveIdentityLabel(
+        'systems',
+        'heading',
+        terminology,
+        t,
+    ) || terminology.systems;
     const authenticatedCompanyId = useAuthStore((state) => state.user?.companyId ?? null);
     const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
     const capturedFacilityId = currentFacilityId;
@@ -188,7 +195,7 @@ export default function FleetDashboard() {
                     <TreeStructure size={24} aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                    <h1 className="text-2xl font-bold text-n-text">{terminology.systems}</h1>
+                    <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
                     <p className="mt-1 text-sm text-n-muted">
                         {t(
                             'fleet.assets.description',
