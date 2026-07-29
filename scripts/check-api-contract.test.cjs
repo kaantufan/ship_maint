@@ -49,12 +49,32 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
       createNerythServiceWorker(self.__SW_MANIFEST).addEventListeners();
     `);
     write(root, 'frontend/src/pwa/serviceWorker.ts', `
-      import { CacheFirst, NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+      import {
+        CacheFirst,
+        NetworkFirst,
+        NetworkOnly,
+        Serwist,
+        StaleWhileRevalidate,
+      } from 'serwist';
+      import { isProtectedMediaRequest } from '../utils/protectedMediaCache';
       export const nerythRuntimeCaching = [
+          { matcher: isProtectedMediaRequest, handler: new NetworkOnly() },
           { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },
           {
             matcher: ({ request }) => request.mode === 'navigate',
             handler: new NetworkFirst({ cacheName: 'navigation-shell-v2' }),
+          },
+          {
+            matcher: /^https:\\/\\/fonts\\.googleapis\\.com\\/.*/i,
+            handler: new StaleWhileRevalidate({ cacheName: 'google-fonts-stylesheets' }),
+          },
+          {
+            matcher: /^https:\\/\\/fonts\\.gstatic\\.com\\/.*/i,
+            handler: new CacheFirst({ cacheName: 'google-fonts-webfonts' }),
+          },
+          {
+            matcher: /^https:\\/\\/cdn\\.jsdelivr\\.net\\/.*/i,
+            handler: new StaleWhileRevalidate({ cacheName: 'cdn-cache' }),
           },
           {
             matcher: /\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
@@ -79,7 +99,11 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
     `);
     write(root, 'frontend/src/utils/cacheSecurity.ts', `
       const CURRENT_SW_PATH = '/sw-network-only-v4.js';
-      registrations.every(isCurrentRegistration);
+      export async function purgeLegacyApiCache() {
+        const registrations = await workerContainer.getRegistrations();
+        if (registrations.every(isCurrentRegistration)) return false;
+        return unregisterWorkers(registrations);
+      }
     `);
     return root;
   } catch (error) {
@@ -192,7 +216,14 @@ const createValidPwaFixture = (t) => createFixture(t, {
 test('fails when a misleading comment masks navigation before the API rule', (t) => {
   const root = createValidPwaFixture(t);
   write(root, 'frontend/src/pwa/serviceWorker.ts', `
-    import { CacheFirst, NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+    import {
+      CacheFirst,
+      NetworkFirst,
+      NetworkOnly,
+      Serwist,
+      StaleWhileRevalidate,
+    } from 'serwist';
+    import { isProtectedMediaRequest } from '../utils/protectedMediaCache';
     // Misleading text must not satisfy the checker:
     // { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() }
     export const nerythRuntimeCaching = [
@@ -218,13 +249,20 @@ test('fails when a misleading comment masks navigation before the API rule', (t)
   const result = runChecker(root);
 
   assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /must appear before navigation and image cache rules/);
+  assert.match(result.output, /exactly the seven approved ordered object-literal rules/);
 });
 
 test('fails when the image cache precedes the API rule', (t) => {
   const root = createValidPwaFixture(t);
   write(root, 'frontend/src/pwa/serviceWorker.ts', `
-    import { CacheFirst, NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+    import {
+      CacheFirst,
+      NetworkFirst,
+      NetworkOnly,
+      Serwist,
+      StaleWhileRevalidate,
+    } from 'serwist';
+    import { isProtectedMediaRequest } from '../utils/protectedMediaCache';
     export const nerythRuntimeCaching = [
       {
         matcher: /\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
@@ -248,7 +286,7 @@ test('fails when the image cache precedes the API rule', (t) => {
   const result = runChecker(root);
 
   assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /must appear before navigation and image cache rules/);
+  assert.match(result.output, /exactly the seven approved ordered object-literal rules/);
 });
 
 test('fails when swSrc does not link the built entry to the service-worker factory', (t) => {
@@ -386,4 +424,51 @@ test('fails when cache-security attestation drifts from the registered URL', (t)
 
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /CURRENT_SW_PATH must exactly match/);
+});
+
+test('fails closed when a catch-all cache rule is inserted before the API rule', (t) => {
+  const root = createValidPwaFixture(t);
+  const file = path.join(root, 'frontend/src/pwa/serviceWorker.ts');
+  const serviceWorker = fs.readFileSync(file, 'utf8').replace(
+    '{ matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },',
+    [
+      "{ matcher: /.*/, handler: new CacheFirst({ cacheName: 'unsafe-catch-all' }) },",
+      '{ matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },',
+    ].join('\n          '),
+  );
+  write(root, 'frontend/src/pwa/serviceWorker.ts', serviceWorker);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /exactly the seven approved ordered object-literal rules/);
+});
+
+test('fails closed when a second unsafe service-worker registration is present', (t) => {
+  const root = createValidPwaFixture(t);
+  const file = path.join(root, 'frontend/src/lib/pwaRegistration.ts');
+  const registration = `${fs.readFileSync(file, 'utf8')}
+    navigator.serviceWorker.register('/unsafe-worker.js', { scope: '/' });
+  `;
+  write(root, 'frontend/src/lib/pwaRegistration.ts', registration);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /exactly one direct register call/);
+});
+
+test('fails closed when cache attestation is only a dead expression', (t) => {
+  const root = createValidPwaFixture(t);
+  const file = path.join(root, 'frontend/src/utils/cacheSecurity.ts');
+  const cacheSecurity = fs.readFileSync(file, 'utf8').replace(
+    'if (registrations.every(isCurrentRegistration)) return false;',
+    'registrations.every(isCurrentRegistration);',
+  );
+  write(root, 'frontend/src/utils/cacheSecurity.ts', cacheSecurity);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must directly return false from its sole/);
 });

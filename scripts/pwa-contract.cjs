@@ -145,29 +145,53 @@ const isPropertyAccess = (ts, node, owner, property) => (
   && node.name.text === property
 );
 
-const containsNavigationPredicate = (ts, node) => {
-  let found = false;
-  visit(ts, node, (candidate) => {
-    if (!ts.isBinaryExpression(candidate)) return;
-    const operator = candidate.operatorToken.kind;
-    const equality = operator === ts.SyntaxKind.EqualsEqualsEqualsToken
-      || operator === ts.SyntaxKind.EqualsEqualsToken;
-    if (!equality) return;
-    const leftIsMode = isPropertyAccess(ts, candidate.left, 'request', 'mode');
-    const rightIsMode = isPropertyAccess(ts, candidate.right, 'request', 'mode');
-    const leftIsNavigate = ts.isStringLiteral(candidate.left) && candidate.left.text === 'navigate';
-    const rightIsNavigate = ts.isStringLiteral(candidate.right) && candidate.right.text === 'navigate';
-    if ((leftIsMode && rightIsNavigate) || (rightIsMode && leftIsNavigate)) found = true;
-  });
-  return found;
+const memberAccessName = (ts, node) => {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (
+    ts.isElementAccessExpression(node)
+    && (ts.isStringLiteral(node.argumentExpression)
+      || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression))
+  ) {
+    return node.argumentExpression.text;
+  }
+  return undefined;
 };
 
-const hasRequestBinding = (ts, matcher) => matcher.parameters.some((parameter) => (
-  ts.isObjectBindingPattern(parameter.name)
-  && parameter.name.elements.some((element) => (
-    !element.propertyName && identifierName(ts, element.name) === 'request'
-  ))
-));
+const hasModifier = (ts, node, kind) => Boolean(
+  ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((modifier) => modifier.kind === kind),
+);
+
+const isExactNavigationMatcher = (ts, matcher) => {
+  if (
+    !ts.isArrowFunction(matcher)
+    || matcher.modifiers
+    || matcher.typeParameters
+    || matcher.parameters.length !== 1
+    || matcher.equalsGreaterThanToken.kind !== ts.SyntaxKind.EqualsGreaterThanToken
+    || !ts.isBinaryExpression(matcher.body)
+    || matcher.body.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken
+  ) {
+    return false;
+  }
+  const [parameter] = matcher.parameters;
+  if (
+    parameter.dotDotDotToken
+    || parameter.questionToken
+    || parameter.initializer
+    || !ts.isObjectBindingPattern(parameter.name)
+    || parameter.name.elements.length !== 1
+  ) {
+    return false;
+  }
+  const [binding] = parameter.name.elements;
+  return !binding.dotDotDotToken
+    && !binding.propertyName
+    && !binding.initializer
+    && identifierName(ts, binding.name) === 'request'
+    && isPropertyAccess(ts, matcher.body.left, 'request', 'mode')
+    && ts.isStringLiteral(matcher.body.right)
+    && matcher.body.right.text === 'navigate';
+};
 
 const handlerConstructor = (ts, rule, context) => {
   const handler = objectProperty(ts, rule, 'handler', context);
@@ -195,32 +219,64 @@ const verifyWorkerEntry = (ts, workerSource, workerFile) => {
     (element.propertyName?.text ?? element.name.text) === 'createNerythServiceWorker'
   ));
   const localFactoryName = importElement.name.text;
+  const valueImports = workerSource.statements.filter((statement) => (
+    ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly
+  ));
+  assertContract(
+    valueImports.length === 1
+      && valueImports[0] === importDeclaration
+      && importDeclaration.importClause.namedBindings.elements.length === 1
+      && !importElement.propertyName
+      && localFactoryName === 'createNerythServiceWorker',
+    'Worker entry must have exactly one value import: the unaliased createNerythServiceWorker factory.',
+  );
   const serviceWorkerFile = resolveRelativeSource(
     path.dirname(workerFile),
     importDeclaration.moduleSpecifier.text,
     'Worker entry service-worker import',
   );
 
-  let linked = false;
+  const factoryCalls = [];
+  const listenerCalls = [];
   visit(ts, workerSource, (node) => {
-    if (
-      !ts.isCallExpression(node)
-      || node.arguments.length !== 0
-      || !ts.isPropertyAccessExpression(node.expression)
-      || node.expression.name.text !== 'addEventListeners'
-      || !ts.isCallExpression(node.expression.expression)
-    ) {
-      return;
+    if (ts.isCallExpression(node) && identifierName(ts, node.expression) === localFactoryName) {
+      factoryCalls.push(node);
     }
-    const factoryCall = node.expression.expression;
-    linked = identifierName(ts, factoryCall.expression) === localFactoryName
-      && factoryCall.arguments.length === 1
-      && ts.isPropertyAccessExpression(factoryCall.arguments[0])
-      && isPropertyAccess(ts, factoryCall.arguments[0], 'self', '__SW_MANIFEST');
+    if (
+      ts.isCallExpression(node)
+      && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === 'addEventListeners'
+    ) {
+      listenerCalls.push(node);
+    }
   });
+  assertContract(
+    factoryCalls.length === 1 && listenerCalls.length === 1,
+    'Worker entry must contain exactly one factory call and one addEventListeners install call.',
+  );
+  const [factoryCall] = factoryCalls;
+  const [listenerCall] = listenerCalls;
+  const linked = listenerCall.arguments.length === 0
+    && ts.isPropertyAccessExpression(listenerCall.expression)
+    && listenerCall.expression.expression === factoryCall
+    && factoryCall.arguments.length === 1
+    && ts.isPropertyAccessExpression(factoryCall.arguments[0])
+    && isPropertyAccess(ts, factoryCall.arguments[0], 'self', '__SW_MANIFEST');
   assertContract(
     linked,
     'Worker entry must install createNerythServiceWorker(self.__SW_MANIFEST).addEventListeners().',
+  );
+  const runtimeStatements = workerSource.statements.filter((statement) => {
+    if (ts.isImportDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
+      return false;
+    }
+    return !hasModifier(ts, statement, ts.SyntaxKind.DeclareKeyword);
+  });
+  assertContract(
+    runtimeStatements.length === 1
+      && ts.isExpressionStatement(runtimeStatements[0])
+      && runtimeStatements[0].expression === listenerCall,
+    'Worker entry must contain no alternate runtime setup path.',
   );
   return serviceWorkerFile;
 };
@@ -238,57 +294,77 @@ const verifyRuntimeRules = (ts, source) => {
   );
   const rules = runtimeInitializer.elements;
   assertContract(
-    rules.every((rule) => ts.isObjectLiteralExpression(rule)),
-    'Every runtime caching rule must be an object literal.',
+    rules.length === 7 && rules.every((rule) => ts.isObjectLiteralExpression(rule)),
+    'Runtime caching must contain exactly the seven approved ordered object-literal rules.',
   );
-
-  let apiIndex = -1;
-  let navigationIndex = -1;
-  let imageIndex = -1;
+  const expectedRules = [
+    { matcherKind: 'identifier', matcher: 'isProtectedMediaRequest', handler: 'NetworkOnly' },
+    { matcherKind: 'regex', matcher: '/\\/api\\/.*/i', handler: 'NetworkOnly' },
+    { matcherKind: 'navigation', handler: 'NetworkFirst' },
+    {
+      matcherKind: 'regex',
+      matcher: '/^https:\\/\\/fonts\\.googleapis\\.com\\/.*/i',
+      handler: 'StaleWhileRevalidate',
+    },
+    {
+      matcherKind: 'regex',
+      matcher: '/^https:\\/\\/fonts\\.gstatic\\.com\\/.*/i',
+      handler: 'CacheFirst',
+    },
+    {
+      matcherKind: 'regex',
+      matcher: '/^https:\\/\\/cdn\\.jsdelivr\\.net\\/.*/i',
+      handler: 'StaleWhileRevalidate',
+    },
+    {
+      matcherKind: 'regex',
+      matcher: '/\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i',
+      handler: 'CacheFirst',
+    },
+  ];
   rules.forEach((rule, index) => {
+    const expected = expectedRules[index];
+    assertContract(
+      rule.properties.length === 2,
+      `Runtime rule ${index} must contain only matcher and handler properties.`,
+    );
     const matcher = objectProperty(ts, rule, 'matcher', `Runtime rule ${index}`);
     const handler = handlerConstructor(ts, rule, `Runtime rule ${index}`);
-    if (ts.isRegularExpressionLiteral(matcher) && matcher.getText(source) === '/\\/api\\/.*/i') {
-      assertContract(handler === 'NetworkOnly', 'The authenticated API rule must use NetworkOnly.');
-      assertContract(apiIndex === -1, 'The authenticated API rule must be unique.');
-      apiIndex = index;
-    }
-    if (
-      (ts.isArrowFunction(matcher) || ts.isFunctionExpression(matcher))
-      && hasRequestBinding(ts, matcher)
-      && containsNavigationPredicate(ts, matcher)
-    ) {
-      assertContract(handler === 'NetworkFirst', 'The navigation rule must use NetworkFirst.');
-      assertContract(navigationIndex === -1, 'The navigation rule must be unique.');
-      navigationIndex = index;
-    }
-    if (
-      ts.isRegularExpressionLiteral(matcher)
-      && matcher.getText(source) === '/\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i'
-    ) {
-      assertContract(handler === 'CacheFirst', 'The public image rule must use CacheFirst.');
-      assertContract(imageIndex === -1, 'The public image rule must be unique.');
-      imageIndex = index;
-    }
+    const matcherMatches = (
+      expected.matcherKind === 'identifier'
+      && identifierName(ts, matcher) === expected.matcher
+    ) || (
+      expected.matcherKind === 'regex'
+      && ts.isRegularExpressionLiteral(matcher)
+      && matcher.getText(source) === expected.matcher
+    ) || (
+      expected.matcherKind === 'navigation'
+      && isExactNavigationMatcher(ts, matcher)
+    );
+    assertContract(
+      matcherMatches && handler === expected.handler,
+      `Runtime rule ${index} must be the approved ${expected.matcherKind} matcher with ${expected.handler}.`,
+    );
   });
-
-  assertContract(apiIndex >= 0, 'A literal authenticated /api NetworkOnly rule is required.');
-  assertContract(navigationIndex >= 0, 'A literal navigation NetworkFirst rule is required.');
-  assertContract(imageIndex >= 0, 'A literal public-image CacheFirst rule is required.');
-  assertContract(
-    apiIndex < navigationIndex && apiIndex < imageIndex,
-    'The /api NetworkOnly rule must appear before navigation and image cache rules.',
-  );
 };
 
 const verifyServiceWorker = (ts, serviceWorkerFile) => {
   const source = parseSource(ts, serviceWorkerFile);
-  for (const importedName of ['CacheFirst', 'NetworkFirst', 'NetworkOnly', 'Serwist']) {
+  for (const importedName of ['CacheFirst', 'NetworkFirst', 'NetworkOnly', 'Serwist', 'StaleWhileRevalidate']) {
     assertContract(
       hasExactNamedImport(ts, source, 'serwist', importedName),
       `Service worker must import ${importedName} directly from serwist.`,
     );
   }
+  assertContract(
+    hasExactNamedImport(
+      ts,
+      source,
+      '../utils/protectedMediaCache',
+      'isProtectedMediaRequest',
+    ),
+    'Service worker must import isProtectedMediaRequest from the protected-media policy.',
+  );
   verifyRuntimeRules(ts, source);
   const serwistOptions = findNewObject(ts, source, 'Serwist', 'Service worker');
   assertContract(
@@ -324,30 +400,34 @@ const verifyRegistration = (ts, frontendRoot, expectedWorkerUrl) => {
     workerUrl === expectedWorkerUrl,
     'SERVICE_WORKER_URL must exactly match the Serwist swUrl.',
   );
-  let registrationCallFound = false;
+  const registerAccesses = [];
   visit(ts, source, (node) => {
-    if (
-      !ts.isCallExpression(node)
-      || !ts.isPropertyAccessExpression(node.expression)
-      || !isPropertyAccess(ts, node.expression, 'serviceWorker', 'register')
-      || node.arguments.length !== 2
-      || identifierName(ts, node.arguments[0]) !== 'SERVICE_WORKER_URL'
-      || !ts.isObjectLiteralExpression(node.arguments[1])
-    ) {
-      return;
-    }
-    const options = node.arguments[1];
-    const scope = stringLiteral(ts, objectProperty(ts, options, 'scope', 'Service-worker registration'), 'registration scope');
-    const updateViaCache = stringLiteral(
-      ts,
-      objectProperty(ts, options, 'updateViaCache', 'Service-worker registration'),
-      'registration updateViaCache',
-    );
-    if (scope === '/' && updateViaCache === 'none') registrationCallFound = true;
+    if (memberAccessName(ts, node) === 'register') registerAccesses.push(node);
   });
   assertContract(
-    registrationCallFound,
-    'Registration must pass SERVICE_WORKER_URL with scope "/" and updateViaCache "none".',
+    registerAccesses.length === 1
+      && ts.isCallExpression(registerAccesses[0].parent)
+      && registerAccesses[0].parent.expression === registerAccesses[0],
+    'Registration source must contain exactly one direct register call and no alternate register access.',
+  );
+  const registrationCall = registerAccesses[0].parent;
+  assertContract(
+    isPropertyAccess(ts, registrationCall.expression, 'serviceWorker', 'register')
+      && registrationCall.arguments.length === 2
+      && identifierName(ts, registrationCall.arguments[0]) === 'SERVICE_WORKER_URL'
+      && ts.isObjectLiteralExpression(registrationCall.arguments[1]),
+    'Registration must pass SERVICE_WORKER_URL with literal options.',
+  );
+  const options = registrationCall.arguments[1];
+  const scope = stringLiteral(ts, objectProperty(ts, options, 'scope', 'Service-worker registration'), 'registration scope');
+  const updateViaCache = stringLiteral(
+    ts,
+    objectProperty(ts, options, 'updateViaCache', 'Service-worker registration'),
+    'registration updateViaCache',
+  );
+  assertContract(
+    scope === '/' && updateViaCache === 'none',
+    'Registration must use scope "/" and updateViaCache "none".',
   );
 };
 
@@ -363,18 +443,23 @@ const verifyCacheAttestation = (ts, frontendRoot, expectedWorkerUrl) => {
     currentPath === expectedWorkerUrl,
     'CURRENT_SW_PATH must exactly match the registered service-worker URL.',
   );
-  let positiveAttestation = false;
+  const purgeFunctions = [];
+  const attestationCalls = [];
   let legacyMigrationMarker = false;
   visit(ts, source, (node) => {
     if (
+      ts.isFunctionDeclaration(node)
+      && identifierName(ts, node.name) === 'purgeLegacyApiCache'
+    ) {
+      purgeFunctions.push(node);
+    }
+    if (
       ts.isCallExpression(node)
-      && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === 'every'
-      && identifierName(ts, node.expression.expression) === 'registrations'
+      && isPropertyAccess(ts, node.expression, 'registrations', 'every')
       && node.arguments.length === 1
       && identifierName(ts, node.arguments[0]) === 'isCurrentRegistration'
     ) {
-      positiveAttestation = true;
+      attestationCalls.push(node);
     }
     if (
       (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -384,8 +469,30 @@ const verifyCacheAttestation = (ts, frontendRoot, expectedWorkerUrl) => {
     }
   });
   assertContract(
-    positiveAttestation && !legacyMigrationMarker,
-    'Cache security must positively attest every current registration without the legacy migration bypass.',
+    purgeFunctions.length === 1 && purgeFunctions[0].body,
+    'Cache security must define purgeLegacyApiCache exactly once with a body.',
+  );
+  const [purgeFunction] = purgeFunctions;
+  const attestationBranches = purgeFunction.body.statements.filter((statement) => {
+    if (
+      !ts.isIfStatement(statement)
+      || statement.elseStatement
+      || !attestationCalls.includes(statement.expression)
+    ) {
+      return false;
+    }
+    const branch = statement.thenStatement;
+    const returned = ts.isBlock(branch)
+      && branch.statements.length === 1
+      && ts.isReturnStatement(branch.statements[0])
+      ? branch.statements[0]
+      : branch;
+    return ts.isReturnStatement(returned)
+      && returned.expression?.kind === ts.SyntaxKind.FalseKeyword;
+  });
+  assertContract(
+    attestationCalls.length === 1 && attestationBranches.length === 1 && !legacyMigrationMarker,
+    'purgeLegacyApiCache must directly return false from its sole registrations.every(isCurrentRegistration) attestation branch.',
   );
 };
 
