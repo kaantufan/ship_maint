@@ -60,6 +60,28 @@ describe('NotificationBell', () => {
         await waitFor(() => expect(navigate).toHaveBeenCalledWith('/material-requests/r-1'));
     });
 
+    it('marks a notification without navigating to a hostile server action URL', async () => {
+        notificationsAPI.getAll.mockResolvedValue({
+            data: [{
+                id: 'n-hostile',
+                type: 'SYSTEM_ALERT',
+                title: 'System alert',
+                message: 'Unsafe destination',
+                isRead: false,
+                createdAt: new Date().toISOString(),
+                actionUrl: '/%252f%252fevil.example/work-orders',
+            }],
+            unreadCount: 1,
+        });
+
+        renderBell();
+        fireEvent.click(await screen.findByRole('button', { name: /notifications/i }));
+        fireEvent.click(await screen.findByRole('button', { name: /system alert/i }));
+
+        await waitFor(() => expect(notificationsAPI.markAsRead).toHaveBeenCalledWith('n-hostile'));
+        expect(navigate).not.toHaveBeenCalled();
+    });
+
     it('renders the approval inbox CTA after the principal-scoped count resolves', async () => {
         renderBell();
         fireEvent.click(await screen.findByRole('button', { name: /notifications/i }));

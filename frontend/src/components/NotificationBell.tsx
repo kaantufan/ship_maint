@@ -10,6 +10,9 @@ import { useAuthStore } from '../store/authStore';
 import { Bell, Check, Checks as CheckCheck, Trash, Warning as AlertTriangle, Clock, CheckCircle, XCircle, Info } from '@phosphor-icons/react';
 import { formatDistanceToNow } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
+import { safeNavigationPath } from '../lib/safeNavigation';
+
+export { safeNavigationPath as safeNotificationPath } from '../lib/safeNavigation';
 
 type NotificationFilter = 'ALL' | 'UNREAD' | 'CRITICAL';
 
@@ -27,22 +30,6 @@ function useSafeNavigate(): (path: string) => void {
             window.dispatchEvent(new PopStateEvent('popstate'));
         };
     }
-}
-
-/** Only same-origin relative routes may be opened from a server notification. */
-export function safeNotificationPath(value: unknown): string | null {
-    if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null;
-    if ([...value].some((character) => {
-        const code = character.charCodeAt(0);
-        return code <= 0x1f || code === 0x7f;
-    })) return null;
-    try {
-        const parsed = new URL(value, window.location.origin);
-        if (parsed.origin !== window.location.origin) return null;
-    } catch {
-        return null;
-    }
-    return value;
 }
 
 const CRITICAL_TYPES = new Set([
@@ -213,7 +200,7 @@ export default function NotificationBell() {
         const metadataActionUrl = notification?.metadata && typeof notification.metadata === 'object'
             ? notification.metadata.actionUrl
             : undefined;
-        const path = safeNotificationPath(notification?.actionUrl ?? metadataActionUrl);
+        const path = safeNavigationPath(notification?.actionUrl ?? metadataActionUrl);
         const finish = () => {
             setIsOpen(false);
             if (path) navigate(path);
