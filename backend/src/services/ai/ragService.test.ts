@@ -22,6 +22,7 @@ describe('RAG sanitizer Unicode normalization', () => {
       '[Source2]',
       '[Source:2]',
       '[Ｓｏｕｒｃｅ 2]',
+      '[𝐒𝐨𝐮𝐫𝐜𝐞2]',
       '[[Source2]]',
       '[note [Source2]]',
       '［［Ｓｏｕｒｃｅ 2］］',

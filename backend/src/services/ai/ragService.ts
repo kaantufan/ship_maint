@@ -62,9 +62,12 @@ function locateSourceMarkerCandidates(value: string): LocatedSourceMarkerCandida
       start + MAX_SOURCE_MARKER_CANDIDATE_CHARS,
     );
     while (probe < probeLimit) {
-      const normalizedCharacter = normalizeSanitizerInput(value[probe]);
+      const codePoint = value.codePointAt(probe);
+      if (codePoint === undefined) break;
+      const sourceCharacter = String.fromCodePoint(codePoint);
+      const normalizedCharacter = normalizeSanitizerInput(sourceCharacter);
       if (normalizedCharacter === '' || /^\s+$/u.test(normalizedCharacter)) {
-        probe += 1;
+        probe += sourceCharacter.length;
         continue;
       }
       namespaceMayFollow = /^s/iu.test(normalizedCharacter);
