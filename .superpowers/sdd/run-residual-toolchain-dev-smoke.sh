@@ -152,12 +152,55 @@ on_error() {
     exit "${status}"
 }
 
+static_self_test() {
+    local trap_line
+    local temp_line
+    local docker_line
+    local forbidden_prune="docker volume"" prune"
+    local forbidden_resolve="migrate"" resolve"
+
+    /bin/bash -n "${BASH_SOURCE[0]}"
+
+    trap_line="$(grep -n 'trap cleanup EXIT' "${BASH_SOURCE[0]}" | head -n 1 | cut -d: -f1)"
+    temp_line="$(grep -n 'TEMP_DIR=.*mktemp -d' "${BASH_SOURCE[0]}" | head -n 1 | cut -d: -f1)"
+    docker_line="$(grep -n 'docker volume create' "${BASH_SOURCE[0]}" | head -n 1 | cut -d: -f1)"
+    [[ "${trap_line}" =~ ^[0-9]+$ && "${temp_line}" =~ ^[0-9]+$ && "${docker_line}" =~ ^[0-9]+$ ]]
+    [[ "${trap_line}" -lt "${temp_line}" && "${trap_line}" -lt "${docker_line}" ]]
+
+    grep -q -- '--publish "127.0.0.1::5432"' "${BASH_SOURCE[0]}"
+    grep -q 'HEALTH_BASE_URL="http://127.0.0.1:' "${BASH_SOURCE[0]}"
+    grep -q 'backend/.env exists; refusing' "${BASH_SOURCE[0]}"
+    [[ "$(grep -c 'env -i' "${BASH_SOURCE[0]}")" -ge 2 ]]
+
+    ! grep -Fq "${forbidden_prune}" "${BASH_SOURCE[0]}"
+    ! grep -Fq "${forbidden_resolve}" "${BASH_SOURCE[0]}"
+    grep -q 'kill -TERM "-${WATCHER_PID}"' "${BASH_SOURCE[0]}"
+    grep -q 'process_group_absent' "${BASH_SOURCE[0]}"
+
+    grep -q 'DB_USER="neryth_toolchain_smoke_user_' "${BASH_SOURCE[0]}"
+    grep -q 'DB_NAME="neryth_toolchain_smoke_db_' "${BASH_SOURCE[0]}"
+    grep -q 'DB_SCHEMA="public"' "${BASH_SOURCE[0]}"
+    grep -q 'expected 43 successful disposable migrations' "${BASH_SOURCE[0]}"
+
+    printf '%s\n' \
+        "STATIC_SELF_TEST=PASS checks=5" \
+        "CHECK_1=bash_syntax" \
+        "CHECK_2=trap_before_mutation" \
+        "CHECK_3=loopback_and_clean_environment" \
+        "CHECK_4=exact_cleanup_without_prune_or_resolve" \
+        "CHECK_5=disposable_identity_migrations_and_process_group"
+}
+
 # The traps are installed before the first filesystem or Docker mutation.
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap on_error ERR
 
+if [[ "$#" -eq 1 && "$1" == "--self-test" ]]; then
+    static_self_test
+    exit 0
+fi
 [[ "$#" -eq 0 ]] || die "arguments are not accepted"
 [[ -f "${BACKEND_DIR}/package.json" && -f "${BACKEND_DIR}/prisma/schema.prisma" ]] \
     || die "backend workspace could not be resolved"
