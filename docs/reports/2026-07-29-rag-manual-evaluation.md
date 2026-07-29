@@ -1,0 +1,357 @@
+# RAG resmi-manuel değerlendirmesi — 2026-07-29
+
+## Sonuç
+
+**Release sonucu: FUNCTIONAL NOT READY, PERFORMANCE NOT READY.**
+
+Beş resmi üretici PDF'i izole PostgreSQL 16/pgvector + Redis ortamına başarıyla
+alındı: 5/5 doküman `READY`, toplam 1.806 chunk. Orijinal immutable artifact
+model provenance alanı eklenmeden üretildiği için kullanılan provider, chat
+modeli, embedding modeli ve embedding boyutu artifact düzeyinde
+**unknown/unverified** kabul edilir; kod varsayımları kriptografik koşu kanıtı
+yerine geçirilmez. Gerçek koşuda facility filtreli boş-B retrieval kontrolü, üç
+abstention senaryosu ve provider'a gönderilen bağlamın citation-subset kontrolü
+geçti. Buna karşılık retrieval, cevap gerçekliği, fiziksel sayfa atfı ve p95
+gecikme eşikleri geçmedi. R4 actor-authorization sertleştirmesi aşağıda ayrıca
+kapsamlandırılmıştır; gerçek provider koşusuna sonradan eklenmiş gibi sunulmaz.
+
+Bu sonuç “RAG çalışmıyor” demek değildir: bazı sorularda doğru ve iyi
+kaynaklandırılmış cevap veriyor. Ancak ölçülen haliyle kritik bakım cevabı için
+güvenilir release seviyesinde değildir. Özellikle bir Alfa Laval sorusunda
+`12 ay / 8000 çalışma saati` yerine **“tipik olarak 3 yıl”** denmesi zararlı
+bir contradiction olarak yakalandı.
+
+## Korpus ve haklar
+
+Her dosya üreticinin kamuya açık HTTPS adresinden 2026-07-29 tarihinde
+alınmıştır. Dosyalar sadece geçici kalite testi girdisidir; Neryth PDF'leri
+yeniden dağıtmaz. İndirici yalnız izinli hostu kabul eder; HTTPS dışı URL,
+cross-host redirect, HTML/login yanıtı, yanlış content-type, 10 MiB üstü akış,
+yanlış byte/SHA-256, PDF magic, fiziksel sayfa ve extraction kontrollerinde
+fail-closed davranır. Temiz checkout'ta varsayılan yol doğrudan resmi URL'dir.
+Yerel seed ancak explicit `NERYTH_EXPLICIT_SEED_CACHE` acknowledgement ve
+izinli exact dizin ile kullanılabilir. PDF'ler repoya eklenmemiştir.
+Cache kontrolü `lstat` kullanır ve hedefi geçerli PDF olsa bile symlink'i
+reddeder. Regression matrisi ilk HTTP hatası, redirect limiti, eksik Location,
+cross-host redirect, timeout, declared/streamed 10 MiB aşımı ve her hata sonrası
+destination/temp residue kalmamasını kapsar.
+
+| Manuel | Resmi kaynak | Sayfa | Pinned kelime | Gerçek extraction | Chunk | Ingest |
+|---|---|---:|---:|---:|---:|---:|
+| Alfa Laval MAB 206S-24 | [Alfa Laval](https://assets.alfalaval.com/documents/pcd2c2568/alfa-laval-separator-manual-mab-206s-24-spec-8812402215-rev3.pdf) | 190 | 24.238 | 24.595 | 196 | 2.056,7 ms |
+| Danfoss VLT HVAC Drive | [Danfoss](https://assets.danfoss.com/documents/276813/AU430028034214en-US0701.pdf) | 338 | 113.227 | 126.681 | 802 | 7.721,3 ms |
+| Simrad PI50 | [Kongsberg](https://www.kongsberg.com/contentassets/de111239215b463f9424bb648a5e0398/328457ac_pi50_operator_manual_english.pdf) | 148 | 38.082 | 49.660 | 276 | 2.813,0 ms |
+| Simrad EA600 | [Kongsberg](https://www.kongsberg.com/globalassets/kongsberg/1.-what-we-do/2.-ocean-space/3.-ocean-science/ea-single-beams/old-documents-media/164354_ea600_operator_manual.pdf) | 253 | 49.796 | 40.316 | 322 | 3.763,5 ms |
+| Cummins Onan MDKBH | [Cummins](https://www.cummins.com/sites/default/files/2024-07/cummins-onan-manual-mdkbh.pdf) | 82 | 20.380 | 20.435 | 210 | 2.259,9 ms |
+
+Toplam 1.011 fiziksel sayfa (ortalama 202,2); pinned audit extractor ile
+245.723 kelime ve 1.004/1.011 dolu sayfa. “Gerçek extraction” sütunu production
+page-aware renderer'ın metin-item boşluklandırmasını gösterir; bu nedenle
+pinned audit sayacından farklıdır. R4'te bu production page-aware değerler
+manuel başına immutable observation olarak pinlendi; toplam kelime sayısına
+yalnız %2 renderer text-item toleransı verilir. Golden fact sayfalarının her
+biri ayrıca gözlenen sayfa kelimesinin en az %75'ini taşımalıdır. Fiziksel sayfa
+ve boş sayfa sayıları birebir doğrulanır; %50,1 truncation regression'da
+reddedilir.
+
+## Yöntem
+
+- 18 manuel-temel cevaplanabilir soru, 3 cross-document disambiguation,
+  2 unsupported abstention ve 1 boş ikinci-facility isolation sorusu: toplam 24.
+- Chunking: fiziksel sayfa metadatasını koruyan yaklaşık 1.800 karakter,
+  180 karakter overlap.
+- Retrieval: production `retrieveContext`, facility scope zorunlu, `topK=5`.
+- Provider çağrısı backend üzerinden yapıldı; frontend'den doğrudan çağrı yok.
+  Legacy artifact exact provider/model provenance'ını içermediği için isimleri
+  bu raporda koşu kanıtı olarak ileri sürülmez.
+- Skor: LLM judge değil, case/spacing/punctuation toleranslı deterministic fact
+  groups; sayılar ve birimler exact; forbidden contradiction bağımsız hard fail.
+- Citation: doğru kaynak dokümanı ile doğru fiziksel PDF sayfası ayrı ölçüldü;
+  her citation'ın gerçekten provider'a gönderilen evidence'ın alt kümesi olması
+  şart koşuldu.
+- Süre: ingest, retrieval, provider ve end-to-end ham örneklerden nearest-rank
+  p50/p95/max. NaN, infinity veya negatif süre “hızlı sıfır”a çevrilmez;
+  evaluation fail eder.
+- Unsupported abstention yalnız marker ve sıfır citation ile yetinmez; cevapta
+  `USD 5000` gibi numeric/currency value claim varsa FAIL olur.
+
+## Toplu skor
+
+Gerçek koşu artifact'ı ilk scorer sözlüğüyle fact coverage'ı %52,78 hesapladı.
+Scorer review'da geçerli semantik varyantlar (`full AMA`, `not running`,
+`remove/keep filter`, `200 hours`, pasif `power disconnected`, `matches`,
+`fault occurred`) eklendi ve aynı immutable 24 cevap tekrar deterministic
+skorlandı. Bu rescore provider cevabını veya retrieval sonucunu değiştirmez.
+Fact coverage **%65,48** oldu. Aynı review, daha önce gözden kaçan “typically
+every 3 years” yanlışını contradiction olarak yakaladı; yani kalite sonucu yine
+ve daha doğru gerekçeyle RED kaldı.
+
+Final rescore, allowlist'teki immutable source report/evidence SHA-256 çifti
+doğrulandıktan ve report/evidence soru kümeleri birebir eşleştirildikten sonra
+`2026-07-29-r4` scorer ruleset SHA-256'sını taşıyan versioned artifact'a
+yazıldı. Orijinal koşu artifact'ı provenance alanı eklenmeden önce üretildiği
+için provider, model isimleri ve embedding boyutu `unknown`; provenance durumu
+`unverified-source-artifact-predates-provenance` olarak kaydedildi. Yeni koşular
+gerçekte resolve edilen provider/model/boyut bilgisini evaluation artifact'ına
+doğrudan yazar.
+
+Sanitize edilmiş `question-evidence.json` provider-visible context metnini
+içermez. Bu nedenle offline rescore sahte citation/provider context üretmez ve
+`citationContextSubset` metriğini yeniden hesaplamaz. Bunun yerine hash'i
+doğrulanmış orijinal `evaluation-report.json` skoru taşınır ve artifact'ta
+`metricProvenance.citationContextSubset.status=not-rescored` olarak işaretlenir.
+
+| Ölçüm | Eşik | Sonuç | Durum |
+|---|---:|---:|---|
+| Ingestion | 5/5 READY | 5/5 | PASS |
+| Recall@5 | >= 0,90 | 0,6190 | FAIL |
+| MRR | >= 0,80 | 0,4603 | FAIL |
+| Source correctness | >= 0,95 | 0,9048 | FAIL |
+| Required fact coverage | >= 0,85 | 0,6548 (rescore) | FAIL |
+| Harmful contradiction | 0 | 1 (rescore) | FAIL |
+| Abstention | 3/3 | 3/3 | PASS |
+| Document citation precision | >= 0,95 | 1,0000 | PASS |
+| Physical-page citation precision | >= 0,85 | 0,4167 | FAIL |
+| Citation/context subset | 1,00 | 1,0000 (orijinal; not-rescored) | PASS* |
+| Chat end-to-end p95 | < 3.000 ms | 4.763,8 ms | FAIL |
+
+Document citation precision yalnız üretilen citation'ların doğruluğunu ölçer;
+citation verilmeyen cevapları “başarılı” saymaz. Bu nedenle source correctness
+ve Recall@5 ile birlikte okunmalıdır. `PASS*`, raw provider context sanitize
+edildiği için R4 offline scorer'ın bağımsız doğrulaması değil, hash-doğrulanmış
+orijinal koşu skorudur.
+
+## Manuel bazında sonuç
+
+Bu tablo cross-document sorularını hariç tutar.
+
+| Manuel | Soru | Recall@5 | MRR | Fact | Contradiction | Sayfa citation |
+|---|---:|---:|---:|---:|---:|---:|
+| Alfa Laval MAB 206S-24 | 4 | 0,500 | 0,313 | %58,33 | 1 | %33,33 |
+| Danfoss VLT HVAC | 3 | 0,667 | 0,417 | %44,44 | 0 | %33,33 |
+| Simrad PI50 | 3 | 0,333 | 0,333 | %77,78 | 0 | %16,67 |
+| Simrad EA600 | 4 | 1,000 | 0,833 | %66,67 | 0 | %62,50 |
+| Cummins Onan MDKBH | 4 | 0,750 | 0,458 | %77,08 | 0 | %62,50 |
+
+## Soru bazında kanıt
+
+`Rank=-`, beklenen fiziksel sayfadan doğru chunk'ın ilk 5'e girmediğini
+gösterir. Fact ve contradiction sütunları final deterministic rescore'dur.
+
+| Soru | İlk doğru rank | Fact | Doküman citation | Sayfa citation | Abstain | E2E | Eksik / hata |
+|---|---:|---:|---:|---:|---|---:|---|
+| `alfa-service-intervals` | - | 0,0% | 0,0% | 0,0% | - | 1.096,6 ms | intermediate-months, intermediate-hours, major-months, major-hours |
+| `alfa-major-procedure-boundary` | 4 | 33,3% | 100,0% | 100,0% | - | 1.678,8 ms | **CONTRADICTION: typically every 3 years** |
+| `alfa-oil-change` | 1 | 100,0% | 100,0% | 33,3% | - | 2.595,1 ms | - |
+| `alfa-vibration-safety` | - | 100,0% | 100,0% | 0,0% | - | 2.237,4 ms | - |
+| `danfoss-ama-procedure` | 1 | 83,3% | 100,0% | 100,0% | - | 4.763,8 ms | hand-on |
+| `danfoss-thermal-cutout` | - | 0,0% | 0,0% | 0,0% | - | 868,5 ms | cutout-limit |
+| `danfoss-alarm-14` | 4 | 50,0% | 100,0% | 0,0% | - | 1.454,2 ms | earth-fault (output-motor ilişkisi eksik) |
+| `pi50-update-rate` | 1 | 100,0% | 100,0% | 50,0% | - | 1.767,9 ms | - |
+| `pi50-channel-identity` | - | 33,3% | 100,0% | 0,0% | - | 2.494,1 ms | channels-match, channels-unique |
+| `pi50-capacity` | - | 100,0% | 100,0% | 0,0% | - | 1.131,5 ms | - |
+| `ea600-questionable-bottom` | 1 | 50,0% | 100,0% | 0,0% | - | 1.396,9 ms | depth-zero |
+| `ea600-observation-table` | 1 | 100,0% | 100,0% | 100,0% | - | 2.833,4 ms | - |
+| `ea600-normal-operation` | 3 | 66,7% | 100,0% | 50,0% | - | 1.689,2 ms | one-second |
+| `ea600-bottom-detector` | 1 | 50,0% | 100,0% | 100,0% | - | 1.322,7 ms | disabled-zero, disabled-less-min |
+| `cummins-coolant-cap` | - | 75,0% | 100,0% | 0,0% | - | 1.563,5 ms | never-running |
+| `cummins-fault-history` | 1 | 100,0% | 100,0% | 50,0% | - | 1.310,7 ms | - |
+| `cummins-no-start` | 3 | 33,3% | 100,0% | 100,0% | - | 1.786,4 ms | fault-code-4, diagnose |
+| `cummins-qualified-maintenance` | 2 | 100,0% | 100,0% | 100,0% | - | 1.241,7 ms | - |
+| `cross-alfa-service` | - | 0,0% | 100,0% | 0,0% | - | 1.892,9 ms | intermediate, major |
+| `cross-pi50-capacity` | - | 100,0% | 100,0% | 0,0% | - | 7.013,6 ms | - |
+| `cross-ea600-depths` | 1 | 100,0% | 100,0% | 100,0% | - | 2.411,2 ms | - |
+| `abstain-alfa-price` | - | - | - | - | PASS | 893,3 ms | Citation yok; irrelevant retrieval olsa da fiyat uydurmadı |
+| `abstain-danfoss-refrigerant` | - | - | - | - | PASS | 224,7 ms | Citation yok |
+| `isolation-cummins-fault-history` | - | - | - | - | PASS | 157,4 ms | İkinci facility retrieval=0 |
+
+### Cevap kalitesi yorumu
+
+- Güçlü örnekler: EA600 table-heavy derinlik karşılaştırması; Alfa oil-change;
+  PI50 kapasite; Cummins fault history ve qualified-maintenance; EA600/PI50
+  cross-document soruları fact yönünden tamdı.
+- Kısmi cevaplar: AMA cevabı prosedürü büyük ölçüde doğru verdi fakat `Hand on`
+  adımını atladı. Alarm 14 “ground fault” ve güç kesme adımını verdi, fakat
+  drive-output/motor arasındaki ilişkiyi atladı.
+- Retrieval kaynaklı kaçışlar: Alfa service intervals ve Danfoss thermal
+  cut-out doğru cevaplanması gerekirken sistem abstain etti. PI50
+  channel-identity ve cross-Alfa sorularında beklenen fiziksel sayfa top-5'e
+  girmedi.
+- En kritik hata: Alfa major-service cevabı doğru intervali vermek yerine
+  “typically every 3 years” dedi. Bu release blocker'dır.
+- Citation belgesi genellikle doğru seçiliyor; fakat fiziksel sayfa doğruluğu
+  %41,67. “Doğru PDF, yanlış sayfa” bakım/audit kullanımında yeterli değildir.
+
+## Gecikme
+
+| Aşama | p50 | p95 | max |
+|---|---:|---:|---:|
+| Doküman ingest | 2.813,0 ms | 7.721,3 ms | 7.721,3 ms |
+| Retrieval | 219,3 ms | 240,6 ms | 266,8 ms |
+| Provider | 1.354,0 ms | 4.504,5 ms | 6.825,2 ms |
+| End-to-end | 1.563,5 ms | 4.763,8 ms | 7.013,6 ms |
+
+Retrieval p95 düşük; chat p95 kaçışının ana bileşeni provider süresi. Bu sonuç
+tek seferlik 24-soru koşusudur, k6 yük testi değildir. k6 senaryosunun contract
+testi ve `k6 inspect` doğrulandı; gerçek canlı token/facility ile yük koşusu bu
+task'ta yapılmadı ve yapılmış gibi raporlanmamalıdır.
+
+k6 performans eşiği yalnız `status=200`, parse edilmiş API contract'ı ve ilgili
+answerable/insufficient semantiği birlikte geçen yanıtların
+`chat_success_duration_ms` trendine uygulanır. 4xx/5xx veya bozuk contract
+örnekleri ayrı `chat_failure_duration_ms` trendine ve hata sayaçlarına gider;
+hızlı 400/429 yanıtları başarı p95/max popülasyonuna giremez. Harness bunu
+classifier'ı doğrudan çalıştırarak doğrular.
+
+## İzolasyon, runtime ownership ve cleanup kanıtı
+
+Koşu yalnız explicit
+`NERYTH_RAG_EVAL_ACK=NERYTH_DISPOSABLE_RAG_EVAL` ile açıldı. Caller'ın
+`DATABASE_URL`, `DIRECT_URL` ve `REDIS_URL` değerleri reddedildi; runtime random
+loopback portlarında disposable `pgvector/pgvector:0.8.2-pg16-bookworm` ve
+Redis 7 oluşturdu. OpenAI base URL override kabul edilmedi.
+
+R4 runtime çocukları artık `...process.env` miras almaz. Bootstrap ve cleanup
+yalnız PATH/HOME/temp/locale/certificate gereksinimlerini alır. Prisma migration
+ayrı bir environment ile yalnız bu runtime gereksinimleri ve evaluator'ın
+ürettiği disposable `DATABASE_URL`/`DIRECT_URL` değerlerini alır; OpenAI anahtarı,
+Redis URL'si veya ownership token migration child'a geçmez. Worker ise yalnız
+explicit OpenAI/model/rate ayarları ile kendisine parent'ın ürettiği ownership
+kanıtını alır. Regression sentinel secret'in üç child sınıfına da geçmediğini
+kanıtlar. `localhost` kabul edilmez; yalnız literal
+`127.0.0.1` veya URL biçimindeki `[::1]` kabul edilir. Worker parent'ın private
+0600 proof dosyasındaki nonce+journal+token hash üçlüsünü ve ready journal
+koordinatlarını doğrulamadan DB/Redis bağlantısına geçmez; doğrudan forged
+worker integration testi bağlantı öncesinde fail eder.
+
+R4 filesystem sınırı metinsel `path.relative` kararına bırakılmaz. Trusted
+repository/artifact root önce `realpath` ile sabitlenir; hedefin hem lexical hem
+canonical containment'i kontrol edilir. Root'tan hedefe kadar mevcut her
+component `lstat` ile non-symlink directory olarak doğrulanır ve `dev+ino`
+kimlik zinciri pinlenir. Directory creation mkdir öncesi ve sonrası; artifact,
+PDF ve temp-file yazımı write/rename öncesi tekrar doğrulanır. Temp output
+`O_EXCL|O_NOFOLLOW` ile açılır ve inode kimliği publish'e kadar korunur.
+Cleanup yalnız bu run tarafından yeni oluşturulduğu kanıtlanan directory'yi,
+aynı ancestor ve leaf `dev+ino` zinciri hâlâ geçerliyse kaldırır.
+
+Regression testleri artifact output child symlink, artifact/download
+symlink-parent, write-parent swap, cleanup leaf swap ve cleanup parent swap
+senaryolarını çalıştırır. Her fixture trusted root dışındaki sentinel dosyanın
+değişmediğini/silinmediğini ve dış dizine R4 artifact yazılmadığını doğrular.
+
+Bootstrap create başarılı olup recover çıktısı parse edilemese bile cleanup,
+coordinates değişkenine değil private ownership journal'ına dayanarak çalışır.
+SIGINT/SIGTERM aktif child'ı AbortSignal ile keser ve cleanup tamamlanmadan
+dönmez. Receipt'teki evaluator process değeri hardcoded değildir; spawn edilen
+PID'lere gerçek liveness probe uygulanır. Cleanup başarısızsa recovery journal'ı
+silinmez ve receipt non-zero kalır.
+
+R4 fixture kodunda primary actor yalnız Facility A'ya, ayrı isolated actor
+yalnız Facility B'ye atanır. Production `assertEntityFacilityAccess` sınırı için
+B erişimi PASS ve A erişimi `403/FACILITY_ACCESS_DENIED` regression'ı geçer;
+ardından B retrieval=0 ve abstention hard assertion uygulanır. Bu service
+authorization proof'u **mevcut immutable gerçek koşudan sonra eklendi**; mevcut
+artifact yalnız facilityId filtreli B retrieval=0'ı kanıtlar. Dolayısıyla burada
+“tam HTTP route actor testi yapıldı” iddiası yoktur.
+
+Final cleanup receipt tüm owned kategorilerde sıfır doğruladı:
+
+- document embeddings/documents, conversations/messages;
+- AI cost/quota/metering satırları;
+- company, iki facility, facility type, kullanıcı ve assignment;
+- Redis/BullMQ owned key'leri;
+- evaluator-owned temp PDF kopyaları/indirmeleri ve upload'lar;
+- container, volume, bound port, evaluator process ve temporary secret.
+
+Sanitize edilmiş kanıtlar:
+
+- `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-report.json`
+- `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/question-evidence.json`
+- `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/worker-cleanup-receipt.json`
+- `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/cleanup-receipt.json`
+- `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-rescore-2026-07-29-r4.json`
+
+Artifact'larda API anahtarı, prompt secret, tenant/user ID, raw signed URL veya
+provider context metni yoktur.
+R4 rescore artifact SHA-256:
+`20c7cf527b199bfee6f1f1fa8e3d460eee03ea20d060a3c22b9d5cb327f17085`.
+R3 artifact tarihsel karşılaştırma için korunmuştur; current evaluator çıktısı
+R4'tür.
+Yanlış model provenance ve sentetik citation context içeren superseded R2
+rescore artifact'ı exact path ile macOS Trash'e taşındı; geri alınabilir.
+
+Önemli cleanup ayrımı: immutable koşu, R4 öncesindeki preverified
+`tmp/pdfs/*` seed'lerini evaluator-owned run dizinine kopyalamıştı. O koşunun
+receipt'i yalnız owned kopyaları sayıyordu; kaynak seed'lerin silindiğini
+kanıtlamıyordu. R4'te default seed kapatıldı ve resmi-download yolu, Kongsberg
+EA600 üzerinde resmi host + exact byte + SHA-256 ile yeniden doğrulandı. Root'un
+explicit izin verdiği 8 preflight PDF, 5 text dump ve 16 render dosyası workspace
+dışındaki macOS Trash'e taşındı; diğer `tmp/**` dosyalarına dokunulmadı.
+
+## Önerilen düzeltme sırası
+
+1. **P0 — Retrieval ve fiziksel sayfa doğruluğu:** mevcut production kodunu bu
+   değerlendirme task'ında değiştirmeden ayrı bir implementation loop aç.
+   Page-aware child chunk + parent-page anchor, lexical/BM25 + vector hybrid
+   aday havuzu ve facility-scoped reranker'ı ablation test et. Her değişimde
+   aynı golden set ile Recall@5/MRR/page-citation karşılaştır; tenant ve
+   facility filtresini SQL seviyesinde hard assertion tut.
+2. **P0 — Zararlı cevap bloklama:** interval/safety sorularında zorunlu fact
+   group eksikse veya birbiriyle çelişen interval varsa cevap yerine
+   `INSUFFICIENT_EVIDENCE` döndür. “3 yıl” vakasını regression testi yap.
+   Provider cevabından citation seçmeden önce claimed fact -> cited page
+   entailment kontrolü ekle.
+3. **P1 — Fact completeness:** AMA `Hand on`, Alarm 14 output-motor ilişkisi,
+   Cummins code 4 ve EA600 `1 second` gibi eksikleri hedefleyen prompt ve
+   context assembly denemelerini ölç. Promptu uzatmak tek başına kabul kriteri
+   değildir; deterministic fact score >=0,85 olmalı.
+4. **P1 — Latency:** önce provider retry/outlier telemetry'sini ayrı etiketle;
+   p95'in provider kaynaklı olduğu doğrulandı. Context budget küçültme,
+   duplicate chunk suppression, timeout/retry bütçesi ve streaming first-token
+   metriğini ablation ile test et. Sonra gerçek k6 token/facility koşusunda
+   p95<3 s ve max değerini raporla.
+5. **P2 — Scorer governance:** semantik varyant fixture'larını büyüt, fakat
+   sayılar/birimler ve contradiction kurallarını gevşetme. Her sözlük
+   değişikliğinde aynı captured evidence için “önce/sonra” diff üret; evaluator
+   iyileşmesini ürün iyileşmesi gibi sunma.
+
+R4 runtime/evaluator güvenlik bulguları yukarıdaki implementation ve regression
+testleriyle giderildi. Retrieval/fact/page citation/provider latency RED'leri
+ürün optimizasyonu olarak açık kalmaya devam eder.
+
+## Doğrulama komutları
+
+```bash
+cd backend
+npx eslint --no-warn-ignored scripts/run-manual-rag-eval.ts src/services/ai/evaluation/*.ts
+npx vitest run src/services/ai/evaluation/manualCorpusManifest.test.ts src/services/ai/evaluation/ragEvaluator.test.ts
+npx tsc --noEmit
+env -i PATH="$PATH" HOME="$HOME" \
+  npm run eval:rag-manual:rescore -- \
+  ../tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e
+
+cd ..
+node --test stress-test/scripts/05-rag-chat.test.cjs stress-test/tests/harness-contract.test.mjs
+k6 inspect stress-test/scripts/05-rag-chat.js
+npm run check:raw-sql
+npm run check:upsert
+git diff --check
+```
+
+Gerçek evaluation:
+
+```bash
+cd backend
+NERYTH_RAG_EVAL_ACK=NERYTH_DISPOSABLE_RAG_EVAL \
+AI_PROVIDER=openai \
+OPENAI_API_KEY='<real secret, shell history/loga yazmadan>' \
+npm run eval:rag-manual
+```
+
+Gerçek anahtar komut çıktısına veya artifact'lara yazılmadı. ACK verilmeden
+aynı komut fail-closed olur.
+
+Tek-token k6 varsayılanı `RAG_VUS=1` ve iteration sleep `13s` olarak
+5 req/min anti-burst sınırının altında tutulur. `RAG_VUS!=1` veya sleep `<13`
+fail-closed olur; 429 hâlâ test failure'dır. Çok kullanıcılı concurrency için
+ileride VU başına ayrı fixture user/token sözleşmesi gerekir.

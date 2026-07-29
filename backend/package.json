@@ -27,7 +27,9 @@
         "reconcile:procurement": "ts-node --transpile-only scripts/reconcile-procurement.ts",
         "test:fixture:cp4": "ts-node --transpile-only scripts/seed-cp4-hostile-fixture.ts",
         "test:rehearse:cp4-worker": "ts-node --transpile-only scripts/rehearse-cp4-procurement-worker.ts",
-        "test:rehearse:cp4-work-order-material": "ts-node --transpile-only scripts/rehearse-cp4-work-order-material.ts"
+        "test:rehearse:cp4-work-order-material": "ts-node --transpile-only scripts/rehearse-cp4-work-order-material.ts",
+        "eval:rag-manual": "ts-node --transpile-only scripts/run-manual-rag-eval.ts",
+        "eval:rag-manual:rescore": "ts-node --transpile-only scripts/run-manual-rag-eval.ts --rescore"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.990.0",
