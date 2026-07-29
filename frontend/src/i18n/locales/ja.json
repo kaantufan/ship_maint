@@ -2878,6 +2878,10 @@
   "auth_resetPassword_linkExpired": "このパスワードリセットリンクは無効、期限切れ、またはすでに使用されています。",
   "auth_resetPassword_rateLimited": "パスワードリセットの試行回数が多すぎます。後でもう一度お試しください。",
   "auth_resetPassword_resetting": "リセット中...",
+  "auth_resetPassword_showNewPassword": "新しいパスワードを表示",
+  "auth_resetPassword_hideNewPassword": "新しいパスワードを非表示",
+  "auth_resetPassword_showConfirmPassword": "確認用パスワードを表示",
+  "auth_resetPassword_hideConfirmPassword": "確認用パスワードを非表示",
   "offline": {
     "reconnected": "接続が復旧しました",
     "online": "オンライン",

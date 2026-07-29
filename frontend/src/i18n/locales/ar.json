@@ -2874,6 +2874,10 @@
   "auth_resetPassword_linkExpired": "رابط إعادة تعيين كلمة المرور هذا غير صالح أو منتهي الصلاحية أو تم استخدامه بالفعل.",
   "auth_resetPassword_rateLimited": "هناك محاولات كثيرة جدًا لإعادة تعيين كلمة المرور. يرجى المحاولة لاحقًا.",
   "auth_resetPassword_resetting": "جارٍ إعادة التعيين...",
+  "auth_resetPassword_showNewPassword": "إظهار كلمة المرور الجديدة",
+  "auth_resetPassword_hideNewPassword": "إخفاء كلمة المرور الجديدة",
+  "auth_resetPassword_showConfirmPassword": "إظهار كلمة مرور التأكيد",
+  "auth_resetPassword_hideConfirmPassword": "إخفاء كلمة مرور التأكيد",
   "offline": {
     "reconnected": "تمت إعادة الاتصال",
     "online": "متصل",

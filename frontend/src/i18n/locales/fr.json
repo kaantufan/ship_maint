@@ -2925,6 +2925,10 @@
   "auth_resetPassword_linkExpired": "Ce lien de réinitialisation du mot de passe est invalide, expiré ou a déjà été utilisé.",
   "auth_resetPassword_rateLimited": "Trop de tentatives de réinitialisation du mot de passe. Veuillez réessayer plus tard.",
   "auth_resetPassword_resetting": "Réinitialisation...",
+  "auth_resetPassword_showNewPassword": "Afficher le nouveau mot de passe",
+  "auth_resetPassword_hideNewPassword": "Masquer le nouveau mot de passe",
+  "auth_resetPassword_showConfirmPassword": "Afficher le mot de passe de confirmation",
+  "auth_resetPassword_hideConfirmPassword": "Masquer le mot de passe de confirmation",
   "offline": {
     "reconnected": "Connexion rétablie",
     "online": "En ligne",

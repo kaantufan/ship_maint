@@ -3064,6 +3064,10 @@
   "auth_resetPassword_linkExpired": "This password reset link is invalid, expired, or has already been used.",
   "auth_resetPassword_rateLimited": "Too many password reset attempts. Please try again later.",
   "auth_resetPassword_resetting": "Resetting...",
+  "auth_resetPassword_showNewPassword": "Show new password",
+  "auth_resetPassword_hideNewPassword": "Hide new password",
+  "auth_resetPassword_showConfirmPassword": "Show confirmation password",
+  "auth_resetPassword_hideConfirmPassword": "Hide confirmation password",
   "offline": {
     "reconnected": "Connection re-established",
     "online": "Online",

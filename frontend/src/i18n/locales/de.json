@@ -2925,6 +2925,10 @@
   "auth_resetPassword_linkExpired": "Dieser Link zum Zurücksetzen des Passworts ist ungültig, abgelaufen oder wurde bereits verwendet.",
   "auth_resetPassword_rateLimited": "Zu viele Versuche zum Zurücksetzen des Passworts. Bitte versuchen Sie es später erneut.",
   "auth_resetPassword_resetting": "Wird zurückgesetzt...",
+  "auth_resetPassword_showNewPassword": "Neues Passwort anzeigen",
+  "auth_resetPassword_hideNewPassword": "Neues Passwort ausblenden",
+  "auth_resetPassword_showConfirmPassword": "Bestätigungspasswort anzeigen",
+  "auth_resetPassword_hideConfirmPassword": "Bestätigungspasswort ausblenden",
   "offline": {
     "reconnected": "Verbindung wiederhergestellt",
     "online": "Online",

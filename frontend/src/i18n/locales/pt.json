@@ -2925,6 +2925,10 @@
   "auth_resetPassword_linkExpired": "Este link de redefinição de senha é inválido, expirou ou já foi usado.",
   "auth_resetPassword_rateLimited": "Muitas tentativas de redefinição de senha. Tente novamente mais tarde.",
   "auth_resetPassword_resetting": "Redefinindo...",
+  "auth_resetPassword_showNewPassword": "Mostrar nova senha",
+  "auth_resetPassword_hideNewPassword": "Ocultar nova senha",
+  "auth_resetPassword_showConfirmPassword": "Mostrar senha de confirmação",
+  "auth_resetPassword_hideConfirmPassword": "Ocultar senha de confirmação",
   "offline": {
     "reconnected": "Conexão restabelecida",
     "online": "Online",

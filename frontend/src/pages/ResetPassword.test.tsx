@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const { mockAuthAPI } = vi.hoisted(() => ({
@@ -39,6 +40,10 @@ const translations: Record<string, string> = {
     'auth_resetPassword_failed': 'Password reset failed.',
     'auth_resetPassword_linkExpired': 'This password reset link is invalid, expired, or has already been used.',
     'auth_resetPassword_rateLimited': 'Too many attempts. Please try again later.',
+    'auth_resetPassword_showNewPassword': 'Show new password',
+    'auth_resetPassword_hideNewPassword': 'Hide new password',
+    'auth_resetPassword_showConfirmPassword': 'Show confirmation password',
+    'auth_resetPassword_hideConfirmPassword': 'Hide confirmation password',
 };
 
 vi.mock('react-i18next', () => ({
@@ -85,6 +90,33 @@ describe('ResetPassword', () => {
         expect(await screen.findByText(
             'Password must be at least 8 characters with uppercase, lowercase, and a number',
         )).toBeInTheDocument();
+    });
+
+    it('exposes distinct keyboard-operable visibility controls for both password fields', async () => {
+        const user = userEvent.setup();
+        renderPage();
+
+        const newPassword = screen.getByLabelText('New password');
+        const confirmPassword = screen.getByLabelText('Confirm password');
+        const showNewPassword = screen.getByRole('button', { name: 'Show new password' });
+        const showConfirmPassword = screen.getByRole('button', { name: 'Show confirmation password' });
+
+        expect(showNewPassword).toHaveAttribute('aria-pressed', 'false');
+        expect(showConfirmPassword).toHaveAttribute('aria-pressed', 'false');
+
+        newPassword.focus();
+        await user.tab();
+        expect(showNewPassword).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(newPassword).toHaveAttribute('type', 'text');
+        expect(screen.getByRole('button', { name: 'Hide new password' })).toHaveAttribute('aria-pressed', 'true');
+
+        confirmPassword.focus();
+        await user.tab();
+        expect(showConfirmPassword).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(confirmPassword).toHaveAttribute('type', 'text');
+        expect(screen.getByRole('button', { name: 'Hide confirmation password' })).toHaveAttribute('aria-pressed', 'true');
     });
 
     it('submits a valid password with the captured reset token after URL cleanup', async () => {

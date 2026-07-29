@@ -2874,6 +2874,10 @@
   "auth_resetPassword_linkExpired": "이 비밀번호 재설정 링크는 유효하지 않거나 만료되었거나 이미 사용되었습니다.",
   "auth_resetPassword_rateLimited": "비밀번호 재설정 시도가 너무 많습니다. 나중에 다시 시도하세요.",
   "auth_resetPassword_resetting": "재설정 중...",
+  "auth_resetPassword_showNewPassword": "새 비밀번호 표시",
+  "auth_resetPassword_hideNewPassword": "새 비밀번호 숨기기",
+  "auth_resetPassword_showConfirmPassword": "확인 비밀번호 표시",
+  "auth_resetPassword_hideConfirmPassword": "확인 비밀번호 숨기기",
   "offline": {
     "reconnected": "연결이 재설정되었습니다",
     "online": "온라인",

@@ -2925,6 +2925,10 @@
   "auth_resetPassword_linkExpired": "Este enlace de restablecimiento de contraseña no es válido, ha caducado o ya se ha utilizado.",
   "auth_resetPassword_rateLimited": "Demasiados intentos de restablecimiento de contraseña. Inténtelo de nuevo más tarde.",
   "auth_resetPassword_resetting": "Restableciendo...",
+  "auth_resetPassword_showNewPassword": "Mostrar nueva contraseña",
+  "auth_resetPassword_hideNewPassword": "Ocultar nueva contraseña",
+  "auth_resetPassword_showConfirmPassword": "Mostrar contraseña de confirmación",
+  "auth_resetPassword_hideConfirmPassword": "Ocultar contraseña de confirmación",
   "offline": {
     "reconnected": "Conexión restablecida",
     "online": "En línea",

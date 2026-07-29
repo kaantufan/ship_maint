@@ -22,7 +22,8 @@ export default function ResetPassword() {
     const token = tokenRef.current;
     const navigate = useNavigate();
     const [isLoading, setIsLoading] = useState(false);
-    const [showPassword, setShowPassword] = useState(false);
+    const [showNewPassword, setShowNewPassword] = useState(false);
+    const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [done, setDone] = useState(false);
     const [formError, setFormError] = useState('');
     const [terminalError, setTerminalError] = useState<string | null>(null);
@@ -119,7 +120,7 @@ export default function ResetPassword() {
                                     <div className="relative">
                                         <input
                                             id="reset-new-password"
-                                            type={showPassword ? 'text' : 'password'}
+                                            type={showNewPassword ? 'text' : 'password'}
                                             {...register('newPassword', {
                                                 required: t('auth.passwordRequired'),
                                                 validate: (value) =>
@@ -131,10 +132,13 @@ export default function ResetPassword() {
                                         />
                                         <button
                                             type="button"
-                                            onClick={() => setShowPassword(!showPassword)}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200"
+                                            aria-controls="reset-new-password"
+                                            aria-label={t(showNewPassword ? 'auth_resetPassword_hideNewPassword' : 'auth_resetPassword_showNewPassword')}
+                                            aria-pressed={showNewPassword}
+                                            onClick={() => setShowNewPassword((visible) => !visible)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent focus-visible:ring-offset-2"
                                         >
-                                            {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                                            {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                                         </button>
                                     </div>
                                     {errors.newPassword && (
@@ -147,17 +151,29 @@ export default function ResetPassword() {
 
                                 <div>
                                     <label htmlFor="reset-confirm-password" className="label">{t('account.confirmPassword')}</label>
-                                    <input
-                                        id="reset-confirm-password"
-                                        type={showPassword ? 'text' : 'password'}
-                                        {...register('confirmPassword', {
-                                            required: t('register.confirmRequired'),
-                                            validate: (val) => val === watch('newPassword') || t('register.passwordsDoNotMatch')
-                                        })}
-                                        className="input"
-                                        placeholder="••••••••"
-                                        autoComplete="new-password"
-                                    />
+                                    <div className="relative">
+                                        <input
+                                            id="reset-confirm-password"
+                                            type={showConfirmPassword ? 'text' : 'password'}
+                                            {...register('confirmPassword', {
+                                                required: t('register.confirmRequired'),
+                                                validate: (val) => val === watch('newPassword') || t('register.passwordsDoNotMatch')
+                                            })}
+                                            className="input pr-10"
+                                            placeholder="••••••••"
+                                            autoComplete="new-password"
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-controls="reset-confirm-password"
+                                            aria-label={t(showConfirmPassword ? 'auth_resetPassword_hideConfirmPassword' : 'auth_resetPassword_showConfirmPassword')}
+                                            aria-pressed={showConfirmPassword}
+                                            onClick={() => setShowConfirmPassword((visible) => !visible)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent focus-visible:ring-offset-2"
+                                        >
+                                            {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                                        </button>
+                                    </div>
                                     {errors.confirmPassword && (
                                         <p className="text-xs text-n-crit mt-1.5 font-medium">{errors.confirmPassword.message}</p>
                                     )}

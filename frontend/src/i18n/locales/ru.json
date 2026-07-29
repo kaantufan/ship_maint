@@ -2915,6 +2915,10 @@
   "auth_resetPassword_linkExpired": "Эта ссылка для сброса пароля недействительна, просрочена или уже использована.",
   "auth_resetPassword_rateLimited": "Слишком много попыток сброса пароля. Повторите попытку позже.",
   "auth_resetPassword_resetting": "Сброс...",
+  "auth_resetPassword_showNewPassword": "Показать новый пароль",
+  "auth_resetPassword_hideNewPassword": "Скрыть новый пароль",
+  "auth_resetPassword_showConfirmPassword": "Показать пароль подтверждения",
+  "auth_resetPassword_hideConfirmPassword": "Скрыть пароль подтверждения",
   "offline": {
     "reconnected": "Соединение восстановлено",
     "online": "В сети",
