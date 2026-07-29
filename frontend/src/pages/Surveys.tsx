@@ -145,8 +145,11 @@ export default function Surveys() {
                 <div className="card p-4 space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div>
-                            <label className="label">{i18t('surveys.status')}</label>
+                            <label className="label" htmlFor="survey-status-filter">
+                                {i18t('surveys.status')}
+                            </label>
                             <select
+                                id="survey-status-filter"
                                 className="input"
                                 value={filters.status || ''}
                                 onChange={(e) => setFilters({ ...filters, status: e.target.value as SurveyStatus || undefined })}
@@ -160,8 +163,11 @@ export default function Surveys() {
                             </select>
                         </div>
                         <div>
-                            <label className="label">{i18t('surveys.surveyType')}</label>
+                            <label className="label" htmlFor="survey-type-filter">
+                                {i18t('surveys.surveyType')}
+                            </label>
                             <select
+                                id="survey-type-filter"
                                 className="input"
                                 value={filters.surveyType || ''}
                                 onChange={(e) => setFilters({ ...filters, surveyType: e.target.value || undefined })}
@@ -175,8 +181,11 @@ export default function Surveys() {
                             </select>
                         </div>
                         <div>
-                            <label className="label">{i18t('surveys.classSociety')}</label>
+                            <label className="label" htmlFor="survey-class-filter">
+                                {i18t('surveys.classSociety')}
+                            </label>
                             <select
+                                id="survey-class-filter"
                                 className="input"
                                 value={filters.classSociety || ''}
                                 onChange={(e) => setFilters({ ...filters, classSociety: e.target.value || undefined })}
@@ -190,10 +199,13 @@ export default function Surveys() {
                             </select>
                         </div>
                         <div>
-                            <label className="label">{i18t('surveys.search')}</label>
+                            <label className="label" htmlFor="survey-search-filter">
+                                {i18t('surveys.search')}
+                            </label>
                             <div className="relative">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-n-muted" />
                                 <input
+                                    id="survey-search-filter"
                                     type="text"
                                     className="input pl-9"
                                     placeholder={i18t('surveys.searchPlaceholder')}

@@ -8,6 +8,10 @@ const {
   mockCheckChatHealth,
   mockAssertAiQuotaAvailable,
   mockAssertFacilityAccess,
+  mockGetTenantPrisma,
+  mockConversationFindMany,
+  mockConversationFindFirst,
+  mockConversationDelete,
   mockLogger,
 } = vi.hoisted(() => ({
   mockRateLimit: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
@@ -16,6 +20,10 @@ const {
   mockCheckChatHealth: vi.fn(),
   mockAssertAiQuotaAvailable: vi.fn(),
   mockAssertFacilityAccess: vi.fn(),
+  mockGetTenantPrisma: vi.fn(),
+  mockConversationFindMany: vi.fn(),
+  mockConversationFindFirst: vi.fn(),
+  mockConversationDelete: vi.fn(),
   mockLogger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
@@ -40,7 +48,7 @@ vi.mock('../services/ai/costTracker', () => ({
 vi.mock('../config/aiConfig', () => ({
   getModelInfo: vi.fn(() => ({ provider: 'openai', chatModel: 'gpt-4o-mini' })),
 }));
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../queues', () => ({ scheduleDocumentProcessing: vi.fn() }));
 vi.mock('../services/facilityScopeService', () => ({
   DOCUMENT_FACILITY_INCLUDE: {},
@@ -52,7 +60,7 @@ vi.mock('express-rate-limit', () => ({ default: mockRateLimit }));
 
 import aiRouter from './ai';
 
-function routeHandler(method: 'get' | 'post', path: string) {
+function routeHandler(method: 'delete' | 'get' | 'post', path: string) {
   const layer = (aiRouter as any).stack.find(
     (entry: any) => entry.route?.path === path && entry.route.methods[method],
   );
@@ -120,6 +128,10 @@ describe('AI status and streaming route hardening', () => {
     mockCheckChatHealth.mockReset();
     mockAssertAiQuotaAvailable.mockReset();
     mockAssertFacilityAccess.mockReset();
+    mockGetTenantPrisma.mockReset();
+    mockConversationFindMany.mockReset();
+    mockConversationFindFirst.mockReset();
+    mockConversationDelete.mockReset();
     mockLogger.error.mockClear();
     mockCheckChatHealth.mockResolvedValue({
       healthy: true,
@@ -129,6 +141,16 @@ describe('AI status and streaming route hardening', () => {
     });
     mockAssertAiQuotaAvailable.mockResolvedValue(null);
     mockAssertFacilityAccess.mockResolvedValue(true);
+    mockGetTenantPrisma.mockReturnValue({
+      ragConversation: {
+        findMany: mockConversationFindMany,
+        findFirst: mockConversationFindFirst,
+        delete: mockConversationDelete,
+      },
+    });
+    mockConversationFindMany.mockResolvedValue([]);
+    mockConversationFindFirst.mockResolvedValue(null);
+    mockConversationDelete.mockResolvedValue({ id: 'conversation-1' });
   });
 
   it('uses an authenticated per-user limiter for status polling', () => {
@@ -184,6 +206,81 @@ describe('AI status and streaming route hardening', () => {
     });
     expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('private upstream failure');
   });
+
+  it('lists only the authenticated user conversations in recency order', async () => {
+    const conversations = [{ id: 'conversation-1' }];
+    mockConversationFindMany.mockResolvedValue(conversations);
+    const res = jsonResponse();
+
+    await routeHandler('get', '/conversations')(request(), res);
+
+    expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
+    expect(mockConversationFindMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      orderBy: { updatedAt: 'desc' },
+      take: 20,
+    });
+    expect(res.body).toEqual({ success: true, data: conversations });
+  });
+
+  it('keeps conversation detail reads user-scoped and returns not found safely', async () => {
+    const req = request();
+    req.params = { id: 'conversation-1' };
+    const res = jsonResponse();
+
+    await routeHandler('get', '/conversations/:id')(req, res);
+    expect(mockConversationFindFirst).toHaveBeenCalledWith({
+      where: { id: 'conversation-1', userId: 'user-1' },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'NOT_FOUND', message: 'Conversation not found' },
+    });
+
+    mockConversationFindFirst.mockResolvedValue({ id: 'conversation-1' });
+    const found = jsonResponse();
+    await routeHandler('get', '/conversations/:id')(req, found);
+    expect(found.body).toEqual({
+      success: true,
+      data: { id: 'conversation-1' },
+    });
+  });
+
+  it('deletes only a conversation owned by the authenticated user', async () => {
+    const req = request();
+    req.params = { id: 'conversation-1' };
+    mockConversationFindFirst.mockResolvedValue({ id: 'conversation-1' });
+    const res = jsonResponse();
+
+    await routeHandler('delete', '/conversations/:id')(req, res);
+
+    expect(mockConversationFindFirst).toHaveBeenCalledWith({
+      where: { id: 'conversation-1', userId: 'user-1' },
+    });
+    expect(mockConversationDelete).toHaveBeenCalledWith({
+      where: { id: 'conversation-1' },
+    });
+    expect(res.body).toEqual({ success: true });
+  });
+
+  it.each([
+    ['get', '/conversations', mockConversationFindMany, 'LIST_ERROR', 'Failed to list conversations'],
+    ['get', '/conversations/:id', mockConversationFindFirst, 'FETCH_ERROR', 'Failed to fetch conversation'],
+    ['delete', '/conversations/:id', mockConversationFindFirst, 'DELETE_ERROR', 'Failed to delete conversation'],
+  ] as const)(
+    'preserves the error contract when %s %s fails',
+    async (method, path, failingCall, code, message) => {
+      failingCall.mockRejectedValueOnce(new Error('private database failure'));
+      const req = request();
+      req.params = { id: 'conversation-1' };
+      const res = jsonResponse();
+
+      await routeHandler(method, path)(req, res);
+
+      expect(res.statusCode).toBe(500);
+      expect(res.body).toEqual({ error: { code, message } });
+    },
+  );
 
   it('propagates machine-readable insufficient evidence in non-streaming responses', async () => {
     mockChat.mockResolvedValue({

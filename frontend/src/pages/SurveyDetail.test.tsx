@@ -33,10 +33,11 @@ const mocks = vi.hoisted(() => ({
     role: 'MANAGER',
     formatCurrency: vi.fn((value: number) => `currency:${value}`),
     formatDateTime: vi.fn((value: string) => `date:${value}`),
+    useQuery: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-    useQuery: vi.fn(() => ({ data: { data: survey }, isLoading: false, isError: false })),
+    useQuery: mocks.useQuery,
     useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
     useQueryClient: vi.fn(() => ({ invalidateQueries: vi.fn() })),
 }));
@@ -94,6 +95,11 @@ describe('SurveyDetail canonical workflow', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.role = 'MANAGER';
+        mocks.useQuery.mockReturnValue({
+            data: { data: survey },
+            isLoading: false,
+            isError: false,
+        });
     });
 
     it('navigates edit exactly to the dedicated route form', () => {
@@ -111,6 +117,30 @@ describe('SurveyDetail canonical workflow', () => {
         renderPage();
 
         expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
+    });
+
+    it('renders loading and not-found states without stale survey controls', () => {
+        mocks.useQuery.mockReturnValueOnce({
+            data: undefined,
+            isLoading: true,
+            isError: false,
+        });
+        const { rerender } = renderPage();
+        expect(screen.queryByText('surveys.notFound')).not.toBeInTheDocument();
+
+        mocks.useQuery.mockReturnValueOnce({
+            data: undefined,
+            isLoading: false,
+            isError: true,
+        });
+        rerender(
+            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                <SurveyDetail />
+            </MemoryRouter>,
+        );
+        expect(screen.getByText('surveys.notFound')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'surveys.backToList' }))
+            .toHaveAttribute('href', '/surveys');
     });
 
     it('uses the shared locale-aware date and currency formatters', () => {

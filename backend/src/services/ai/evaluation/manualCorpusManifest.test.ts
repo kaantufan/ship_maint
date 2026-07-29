@@ -436,5 +436,44 @@ describe('manualCorpusManifest', () => {
             ],
             content: Array(1000).fill('word').join(' '),
         })).toThrow('critical page 1');
+        expect(() => verifyExtractedManual(entry, {
+            pageCount: 2,
+            pages: [
+                { content: Array(1000).fill('word').join(' ') },
+                { content: 'unexpected content' },
+            ],
+            content: Array(1000).fill('word').join(' '),
+        })).toThrow('empty-page count mismatch');
+        expect(() => verifyExtractedManual(entry, {
+            pageCount: 2,
+            pages: [
+                { content: Array(1000).fill('word').join(' ') },
+                { content: '' },
+            ],
+            content: Array(1000).fill('word').join(' '),
+        })).not.toThrow();
+    });
+
+    it('rejects unsafe download option ranges before making a request', async () => {
+        const directory = await mkdtemp(path.join(os.tmpdir(), 'neryth-manual-'));
+        temporaryDirectories.push(directory);
+        const entry = MANUAL_CORPUS[0];
+        const fetchImpl = async () => {
+            throw new Error('must not fetch');
+        };
+
+        await expect(downloadManual(entry, directory, {
+            trustedRoot: directory,
+            timeoutMs: 0,
+            fetchImpl: fetchImpl as typeof fetch,
+        })).rejects.toThrow('positive integer');
+        await expect(downloadManual(entry, directory, {
+            trustedRoot: directory,
+            maxRedirects: 6,
+            fetchImpl: fetchImpl as typeof fetch,
+        })).rejects.toThrow('between zero and five');
+        await expect(downloadManual(entry, directory, {
+            fetchImpl: fetchImpl as typeof fetch,
+        })).rejects.toThrow('explicit trusted root');
     });
 });
