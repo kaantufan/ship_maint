@@ -25,6 +25,191 @@ export const MANUAL_EVALUATION_CHUNK_PROFILE = Object.freeze({
     overlap: 120,
 });
 
+export const MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE = Object.freeze({
+    maxBatchSize: 25,
+    maxRequestsPerMinute: 30,
+    maxAttempts: 3,
+    baseBackoffMs: 5_000,
+    maxBackoffMs: 15_000,
+    attemptTimeoutMs: 30_000,
+    retryTimeoutMs: 90_000,
+});
+
+export const MANUAL_EVALUATION_MAX_DAILY_TOKENS = 100_000_000;
+export const MANUAL_EVALUATION_MAX_CONCURRENCY = 100;
+const MANUAL_EVALUATION_MAX_CHUNK_SIZE = 100_000;
+
+export interface ManualEvaluationAiConfigInput {
+    embeddings: {
+        dimensions: number;
+        batchSize: number;
+        chunkSize: number;
+        chunkOverlap: number;
+    };
+    rateLimit: {
+        maxConcurrent: number;
+        maxRequestsPerMinute: number;
+        tokenBudgetPerDay: number;
+    };
+}
+
+export interface ManualEvaluationAiLimits {
+    embeddingDimensions: 1536;
+    batchSize: number;
+    maxConcurrent: number;
+    maxRequestsPerMinute: number;
+    tokenBudgetPerDay: number;
+    chunkProfile: {
+        targetSize: number;
+        overlap: number;
+    };
+}
+
+function assertEvaluationSafeInteger(
+    name: string,
+    value: number,
+    minimum: number,
+    maximum: number,
+): void {
+    if (
+        !Number.isSafeInteger(value)
+        || value < minimum
+        || value > maximum
+    ) {
+        throw new Error(`${name} violates the manual evaluator integer boundary`);
+    }
+}
+
+function assertUncoercedEvaluationEnvironmentInteger(
+    environment: NodeJS.ProcessEnv,
+    name: string,
+    parsedValue: number,
+): void {
+    const rawValue = environment[name];
+    if (rawValue === undefined) return;
+    if (!/^[0-9]+$/u.test(rawValue)) {
+        throw new Error(`${name} violates the manual evaluator environment boundary`);
+    }
+    const strictValue = Number(rawValue);
+    if (!Number.isSafeInteger(strictValue) || strictValue !== parsedValue) {
+        throw new Error(`${name} violates the manual evaluator environment boundary`);
+    }
+}
+
+export function validateManualEvaluationAiConfig(
+    config: ManualEvaluationAiConfigInput,
+    environment: NodeJS.ProcessEnv = process.env,
+    chunkProfile: Readonly<{
+        targetSize: number;
+        overlap: number;
+    }> = MANUAL_EVALUATION_CHUNK_PROFILE,
+): ManualEvaluationAiLimits {
+    const environmentValues: ReadonlyArray<readonly [string, number]> = [
+        ['EMBEDDING_DIMENSIONS', config.embeddings.dimensions],
+        ['EMBEDDING_BATCH_SIZE', config.embeddings.batchSize],
+        ['CHUNK_SIZE', config.embeddings.chunkSize],
+        ['CHUNK_OVERLAP', config.embeddings.chunkOverlap],
+        [
+            'AI_MAX_REQUESTS_PER_MINUTE',
+            config.rateLimit.maxRequestsPerMinute,
+        ],
+        ['AI_MAX_CONCURRENT', config.rateLimit.maxConcurrent],
+        ['AI_TOKEN_BUDGET_PER_DAY', config.rateLimit.tokenBudgetPerDay],
+    ];
+    for (const [name, parsedValue] of environmentValues) {
+        assertUncoercedEvaluationEnvironmentInteger(
+            environment,
+            name,
+            parsedValue,
+        );
+    }
+
+    if (config.embeddings.dimensions !== 1536) {
+        throw new Error('Manual evaluator embedding dimensions must equal 1536');
+    }
+    assertEvaluationSafeInteger(
+        'Manual evaluator embedding batch size',
+        config.embeddings.batchSize,
+        1,
+        Number.MAX_SAFE_INTEGER,
+    );
+    assertEvaluationSafeInteger(
+        'Manual evaluator provider concurrency',
+        config.rateLimit.maxConcurrent,
+        1,
+        MANUAL_EVALUATION_MAX_CONCURRENCY,
+    );
+    assertEvaluationSafeInteger(
+        'Manual evaluator request rate',
+        config.rateLimit.maxRequestsPerMinute,
+        1,
+        Number.MAX_SAFE_INTEGER,
+    );
+    assertEvaluationSafeInteger(
+        'Manual evaluator daily token budget',
+        config.rateLimit.tokenBudgetPerDay,
+        1,
+        MANUAL_EVALUATION_MAX_DAILY_TOKENS,
+    );
+    assertEvaluationSafeInteger(
+        'Configured embedding chunk size',
+        config.embeddings.chunkSize,
+        1,
+        MANUAL_EVALUATION_MAX_CHUNK_SIZE,
+    );
+    assertEvaluationSafeInteger(
+        'Configured embedding chunk overlap',
+        config.embeddings.chunkOverlap,
+        0,
+        config.embeddings.chunkSize - 1,
+    );
+    assertEvaluationSafeInteger(
+        'Manual evaluator chunk size',
+        chunkProfile.targetSize,
+        1,
+        MANUAL_EVALUATION_MAX_CHUNK_SIZE,
+    );
+    assertEvaluationSafeInteger(
+        'Manual evaluator chunk overlap',
+        chunkProfile.overlap,
+        0,
+        chunkProfile.targetSize - 1,
+    );
+
+    const batchSize = Math.min(
+        config.embeddings.batchSize,
+        MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.maxBatchSize,
+    );
+    const maxRequestsPerMinute = Math.min(
+        config.rateLimit.maxRequestsPerMinute,
+        MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.maxRequestsPerMinute,
+    );
+    assertEvaluationSafeInteger(
+        'Effective manual evaluator embedding batch size',
+        batchSize,
+        1,
+        MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.maxBatchSize,
+    );
+    assertEvaluationSafeInteger(
+        'Effective manual evaluator request rate',
+        maxRequestsPerMinute,
+        1,
+        MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.maxRequestsPerMinute,
+    );
+
+    return {
+        embeddingDimensions: 1536,
+        batchSize,
+        maxConcurrent: config.rateLimit.maxConcurrent,
+        maxRequestsPerMinute,
+        tokenBudgetPerDay: config.rateLimit.tokenBudgetPerDay,
+        chunkProfile: {
+            targetSize: chunkProfile.targetSize,
+            overlap: chunkProfile.overlap,
+        },
+    };
+}
+
 export const RAG_EVALUATION_MODE = Object.freeze({
     kind: 'structured-manual-evaluator',
     productionChatEquivalent: false,
@@ -32,12 +217,13 @@ export const RAG_EVALUATION_MODE = Object.freeze({
     purpose: 'retrieval, evidence, citation, answer-fact, and latency measurement',
 });
 
-export const RAG_EVALUATOR_VERSION = '2026-07-29-a0';
+export const RAG_EVALUATOR_VERSION = '2026-07-29-a1';
 export const RAG_EVALUATOR_RULESET_HASH = createHash('sha256')
     .update(JSON.stringify({
         version: RAG_EVALUATOR_VERSION,
         thresholds: RAG_EVALUATION_THRESHOLDS,
         chunkProfile: MANUAL_EVALUATION_CHUNK_PROFILE,
+        embeddingAdmissionProfile: MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
         evaluationMode: RAG_EVALUATION_MODE,
         questions: MANUAL_EVALUATION_QUESTIONS,
         abstentionPolicy: 'marker-without-value-claim-or-citation;isolation-retrieval-zero',
@@ -222,6 +408,616 @@ export async function runWithRagSignalCleanup<T>(
     return result as T;
 }
 
+export type ProviderRetryReason =
+    | 'rate-limited'
+    | 'timeout'
+    | 'transient-5xx'
+    | 'non-retryable';
+
+export type ProviderBillingDisposition =
+    | 'confirmed'
+    | 'not-billed'
+    | 'ambiguous';
+
+interface ProviderTokenTelemetry {
+    estimatedProviderTokens: number;
+}
+
+export type ProviderRetryTelemetryEvent =
+    | (ProviderTokenTelemetry & {
+        phase: 'attempt-started';
+        attempt: number;
+        elapsedMs: number;
+    })
+    | (ProviderTokenTelemetry & {
+        phase: 'admission-granted';
+        attempt: number;
+        elapsedMs: number;
+        admissionWaitMs: number;
+    })
+    | (ProviderTokenTelemetry & {
+        phase: 'attempt-succeeded';
+        attempt: number;
+        elapsedMs: number;
+        actualProviderTokens?: number;
+        accountedProviderTokens: number;
+        billingDisposition: 'confirmed';
+        tokenSource: 'actual-response-usage' | 'conservative-estimate';
+    })
+    | (ProviderTokenTelemetry & {
+        phase: 'attempt-failed';
+        attempt: number;
+        elapsedMs: number;
+        retryable: boolean;
+        reason: ProviderRetryReason;
+        statusCode?: number;
+        errorCode?: string;
+        accountedProviderTokens: number;
+        billingDisposition: 'not-billed' | 'ambiguous';
+    })
+    | (ProviderTokenTelemetry & {
+        phase: 'backoff-scheduled';
+        attempt: number;
+        elapsedMs: number;
+        delayMs: number;
+        reason: Exclude<ProviderRetryReason, 'non-retryable'>;
+    })
+    | (ProviderTokenTelemetry & {
+        phase: 'retry-exhausted';
+        attempt: number;
+        elapsedMs: number;
+        reason: Exclude<ProviderRetryReason, 'non-retryable'>;
+    });
+
+interface ProviderFailureClassification {
+    retryable: boolean;
+    reason: ProviderRetryReason;
+    statusCode?: number;
+    errorCode?: string;
+}
+
+function providerFailureRecord(error: unknown): Record<string, unknown> {
+    return error && typeof error === 'object'
+        ? error as Record<string, unknown>
+        : {};
+}
+
+function providerStatusCode(error: unknown): number | undefined {
+    const record = providerFailureRecord(error);
+    const direct = record.status ?? record.statusCode;
+    if (typeof direct === 'number' && Number.isInteger(direct)) return direct;
+    const response = providerFailureRecord(record.response);
+    return typeof response.status === 'number' && Number.isInteger(response.status)
+        ? response.status
+        : undefined;
+}
+
+function providerErrorCode(error: unknown): string | undefined {
+    const record = providerFailureRecord(error);
+    const directCode = record.code;
+    const causeCode = providerFailureRecord(record.cause).code;
+    const code = typeof directCode === 'string' ? directCode : causeCode;
+    return typeof code === 'string' && /^[A-Z0-9_-]{1,80}$/i.test(code)
+        ? code.toUpperCase()
+        : undefined;
+}
+
+export function classifyProviderFailure(
+    error: unknown,
+): ProviderFailureClassification {
+    const record = providerFailureRecord(error);
+    const statusCode = providerStatusCode(error);
+    const errorCode = providerErrorCode(error);
+    const errorName = typeof record.name === 'string'
+        ? record.name.toLowerCase()
+        : '';
+
+    if (statusCode === 429 || errorCode === 'RATE_LIMITED') {
+        return {
+            retryable: true,
+            reason: 'rate-limited',
+            statusCode,
+            errorCode,
+        };
+    }
+    if (
+        (statusCode !== undefined && statusCode >= 400 && statusCode <= 499)
+        || [
+            'AUTHENTICATION_ERROR',
+            'AUTHORIZATION_ERROR',
+            'INVALID_API_KEY',
+            'VALIDATION_ERROR',
+        ].includes(errorCode ?? '')
+    ) {
+        return {
+            retryable: false,
+            reason: 'non-retryable',
+            statusCode,
+            errorCode,
+        };
+    }
+    if (
+        errorName.endsWith('timeouterror')
+        || [
+            'ETIMEDOUT',
+            'UND_ERR_CONNECT_TIMEOUT',
+            'UND_ERR_HEADERS_TIMEOUT',
+            'UND_ERR_BODY_TIMEOUT',
+        ].includes(errorCode ?? '')
+    ) {
+        return {
+            retryable: true,
+            reason: 'timeout',
+            statusCode,
+            errorCode,
+        };
+    }
+    if (statusCode !== undefined && statusCode >= 500 && statusCode <= 599) {
+        return {
+            retryable: true,
+            reason: 'transient-5xx',
+            statusCode,
+            errorCode,
+        };
+    }
+    return {
+        retryable: false,
+        reason: 'non-retryable',
+        statusCode,
+        errorCode,
+    };
+}
+
+function createProviderAttemptTimeoutError(): Error & { code: string } {
+    return Object.assign(
+        new Error('Provider attempt deadline exceeded'),
+        {
+            name: 'TimeoutError',
+            code: 'ETIMEDOUT',
+        },
+    );
+}
+
+function failureBillingDisposition(
+    classification: ProviderFailureClassification,
+    admitted: boolean,
+): Exclude<ProviderBillingDisposition, 'confirmed'> {
+    if (!admitted) return 'not-billed';
+    if (
+        classification.reason === 'rate-limited'
+        || (
+            classification.statusCode !== undefined
+            && classification.statusCode >= 400
+            && classification.statusCode <= 499
+        )
+    ) {
+        return 'not-billed';
+    }
+    return 'ambiguous';
+}
+
+export function estimateEmbeddingPayloadTokens(texts: readonly string[]): number {
+    return texts.reduce((sum, text) => {
+        const codePoints = Array.from(text).length;
+        // Three Unicode code points/token plus fixed per-input framing is a
+        // deliberately conservative fallback until the provider reports usage.
+        return sum + 8 + Math.max(1, Math.ceil(codePoints / 3));
+    }, 0);
+}
+
+export interface EvaluationOpenAIEmbeddingResponse {
+    embeddings: number[][];
+    actualProviderTokens?: number;
+}
+
+export function resolveEvaluationOpenAIEmbeddingUrl(
+    configuredBaseUrl?: string,
+): URL {
+    const base = new URL(configuredBaseUrl ?? 'https://api.openai.com/v1');
+    if (
+        base.protocol !== 'https:'
+        || base.hostname.toLowerCase() !== 'api.openai.com'
+        || (base.port !== '' && base.port !== '443')
+        || base.username !== ''
+        || base.password !== ''
+        || base.search !== ''
+        || base.hash !== ''
+        || !['', '/', '/v1', '/v1/'].includes(base.pathname)
+    ) {
+        throw new Error('Evaluator OpenAI base URL violates the official HTTPS contract');
+    }
+    base.pathname = '/v1/embeddings';
+    return base;
+}
+
+function evaluatorOpenAIHttpError(statusCode: number): Error & {
+    status: number;
+    code: string;
+} {
+    let code = 'OPENAI_HTTP_ERROR';
+    if (statusCode === 429) code = 'RATE_LIMITED';
+    else if (statusCode === 400 || statusCode === 422) code = 'VALIDATION_ERROR';
+    else if (statusCode === 401) code = 'AUTHENTICATION_ERROR';
+    else if (statusCode === 403) code = 'AUTHORIZATION_ERROR';
+    else if (statusCode >= 500) code = 'OPENAI_HTTP_5XX';
+    return Object.assign(new Error('OpenAI embedding request failed'), {
+        name: 'EvaluationOpenAIError',
+        status: statusCode,
+        code,
+    });
+}
+
+export async function requestEvaluationOpenAIEmbeddings(input: {
+    endpoint: URL;
+    apiKey: string;
+    model: string;
+    dimensions: number;
+    texts: readonly string[];
+    signal: AbortSignal;
+    fetchImpl?: typeof fetch;
+}): Promise<EvaluationOpenAIEmbeddingResponse> {
+    if (
+        input.endpoint.protocol !== 'https:'
+        || input.endpoint.hostname.toLowerCase() !== 'api.openai.com'
+        || (
+            input.endpoint.port !== ''
+            && input.endpoint.port !== '443'
+        )
+        || input.endpoint.pathname !== '/v1/embeddings'
+        || input.endpoint.username !== ''
+        || input.endpoint.password !== ''
+        || input.endpoint.search !== ''
+        || input.endpoint.hash !== ''
+        || !input.apiKey
+        || !input.model
+        || !Number.isSafeInteger(input.dimensions)
+        || input.dimensions <= 0
+        || input.texts.length === 0
+        || input.texts.some(text => !text)
+    ) {
+        throw Object.assign(new Error('Invalid evaluator OpenAI embedding request'), {
+            code: 'VALIDATION_ERROR',
+        });
+    }
+    const response = await (input.fetchImpl ?? fetch)(input.endpoint, {
+        method: 'POST',
+        headers: {
+            accept: 'application/json',
+            authorization: `Bearer ${input.apiKey}`,
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+            model: input.model,
+            input: input.texts,
+            dimensions: input.dimensions,
+            encoding_format: 'float',
+        }),
+        signal: input.signal,
+        redirect: 'error',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+    });
+    if (!response.ok) throw evaluatorOpenAIHttpError(response.status);
+    const responseText = await response.text();
+    if (Buffer.byteLength(responseText, 'utf8') > 10 * 1024 * 1024) {
+        throw Object.assign(new Error('OpenAI embedding response exceeded limit'), {
+            code: 'VALIDATION_ERROR',
+        });
+    }
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(responseText);
+    } catch {
+        throw Object.assign(new Error('OpenAI embedding response was not JSON'), {
+            code: 'VALIDATION_ERROR',
+        });
+    }
+    const record = providerFailureRecord(parsed);
+    if (!Array.isArray(record.data) || record.data.length !== input.texts.length) {
+        throw Object.assign(new Error('OpenAI embedding response shape mismatch'), {
+            code: 'VALIDATION_ERROR',
+        });
+    }
+    const indexed = new Map<number, number[]>();
+    for (const item of record.data) {
+        const itemRecord = providerFailureRecord(item);
+        if (
+            !Number.isSafeInteger(itemRecord.index)
+            || typeof itemRecord.index !== 'number'
+            || itemRecord.index < 0
+            || itemRecord.index >= input.texts.length
+            || !Array.isArray(itemRecord.embedding)
+            || itemRecord.embedding.length !== input.dimensions
+            || itemRecord.embedding.some(value =>
+                typeof value !== 'number' || !Number.isFinite(value)
+            )
+            || indexed.has(itemRecord.index)
+        ) {
+            throw Object.assign(new Error('OpenAI embedding vector validation failed'), {
+                code: 'VALIDATION_ERROR',
+            });
+        }
+        indexed.set(itemRecord.index, itemRecord.embedding as number[]);
+    }
+    const embeddings = input.texts.map((_, index) => {
+        const embedding = indexed.get(index);
+        if (!embedding) {
+            throw Object.assign(new Error('OpenAI embedding index missing'), {
+                code: 'VALIDATION_ERROR',
+            });
+        }
+        return embedding;
+    });
+    const usage = providerFailureRecord(record.usage);
+    const actualProviderTokens = typeof usage.total_tokens === 'number'
+        && Number.isSafeInteger(usage.total_tokens)
+        && usage.total_tokens >= 0
+        ? usage.total_tokens
+        : typeof usage.prompt_tokens === 'number'
+            && Number.isSafeInteger(usage.prompt_tokens)
+            && usage.prompt_tokens >= 0
+            ? usage.prompt_tokens
+            : undefined;
+    return {
+        embeddings,
+        ...(actualProviderTokens === undefined ? {} : { actualProviderTokens }),
+    };
+}
+
+function defaultRetrySleep(
+    delayMs: number,
+    signal?: AbortSignal,
+): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, delayMs);
+        const onAbort = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            reject(signal?.reason ?? new Error('Provider retry backoff aborted'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+export async function runProviderOperationWithRetry<T>(
+    operation: (context: {
+        attempt: number;
+        signal: AbortSignal;
+        markAdmission: () => void;
+        recordActualUsage: (tokens: number) => void;
+    }) => Promise<T>,
+    options: {
+        maxAttempts?: number;
+        baseBackoffMs?: number;
+        maxBackoffMs?: number;
+        attemptTimeoutMs?: number;
+        totalTimeoutMs?: number;
+        estimatedProviderTokens?: number;
+        signal?: AbortSignal;
+        now?: () => number;
+        sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
+        onTelemetry?: (event: ProviderRetryTelemetryEvent) => void;
+    } = {},
+): Promise<T> {
+    const maxAttempts = options.maxAttempts ?? 3;
+    const baseBackoffMs = options.baseBackoffMs ?? 5_000;
+    const maxBackoffMs = options.maxBackoffMs ?? 15_000;
+    const attemptTimeoutMs = options.attemptTimeoutMs ?? 30_000;
+    const totalTimeoutMs = options.totalTimeoutMs ?? 90_000;
+    const estimatedProviderTokens = options.estimatedProviderTokens ?? 0;
+    if (
+        !Number.isInteger(maxAttempts)
+        || maxAttempts < 1
+        || maxAttempts > 5
+        || !Number.isFinite(baseBackoffMs)
+        || baseBackoffMs < 0
+        || !Number.isFinite(maxBackoffMs)
+        || maxBackoffMs < baseBackoffMs
+        || !Number.isFinite(attemptTimeoutMs)
+        || attemptTimeoutMs <= 0
+        || !Number.isFinite(totalTimeoutMs)
+        || totalTimeoutMs <= 0
+        || !Number.isSafeInteger(estimatedProviderTokens)
+        || estimatedProviderTokens < 0
+    ) {
+        throw new Error('Invalid provider retry policy');
+    }
+
+    const now = options.now ?? Date.now;
+    const sleep = options.sleep ?? defaultRetrySleep;
+    const startedAt = now();
+    const elapsed = (): number => Math.max(0, now() - startedAt);
+    const emit = (event: ProviderRetryTelemetryEvent): void => {
+        options.onTelemetry?.(event);
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        if (options.signal?.aborted) throw options.signal.reason;
+        const attemptStartedAt = now();
+        const remainingTimeoutMs = totalTimeoutMs - elapsed();
+        if (remainingTimeoutMs <= 0) throw createProviderAttemptTimeoutError();
+        const attemptController = new AbortController();
+        const abortFromParent = () => {
+            attemptController.abort(
+                options.signal?.reason ?? new Error('Provider request aborted'),
+            );
+        };
+        options.signal?.addEventListener('abort', abortFromParent, { once: true });
+        if (options.signal?.aborted) abortFromParent();
+        const attemptTimer = setTimeout(() => {
+            attemptController.abort(createProviderAttemptTimeoutError());
+        }, Math.min(attemptTimeoutMs, remainingTimeoutMs));
+        let attemptResourcesReleased = false;
+        const releaseAttemptResources = (): void => {
+            if (attemptResourcesReleased) return;
+            attemptResourcesReleased = true;
+            clearTimeout(attemptTimer);
+            options.signal?.removeEventListener('abort', abortFromParent);
+        };
+        let admissionRecorded = false;
+        let actualProviderTokens: number | undefined;
+        emit({
+            phase: 'attempt-started',
+            attempt,
+            elapsedMs: elapsed(),
+            estimatedProviderTokens,
+        });
+        try {
+            const result = await operation({
+                attempt,
+                signal: attemptController.signal,
+                markAdmission: () => {
+                    if (admissionRecorded) return;
+                    admissionRecorded = true;
+                    emit({
+                        phase: 'admission-granted',
+                        attempt,
+                        elapsedMs: elapsed(),
+                        admissionWaitMs: Math.max(0, now() - attemptStartedAt),
+                        estimatedProviderTokens,
+                    });
+                },
+                recordActualUsage: tokens => {
+                    if (!Number.isSafeInteger(tokens) || tokens < 0) {
+                        throw new Error('Invalid provider usage telemetry');
+                    }
+                    actualProviderTokens = tokens;
+                },
+            });
+            const accountedProviderTokens =
+                actualProviderTokens ?? estimatedProviderTokens;
+            emit({
+                phase: 'attempt-succeeded',
+                attempt,
+                elapsedMs: elapsed(),
+                estimatedProviderTokens,
+                ...(actualProviderTokens === undefined
+                    ? {}
+                    : { actualProviderTokens }),
+                accountedProviderTokens,
+                billingDisposition: 'confirmed',
+                tokenSource: actualProviderTokens === undefined
+                    ? 'conservative-estimate'
+                    : 'actual-response-usage',
+            });
+            return result;
+        } catch (error) {
+            releaseAttemptResources();
+            if (options.signal?.aborted) throw options.signal.reason;
+            const classification = classifyProviderFailure(error);
+            const billingDisposition = failureBillingDisposition(
+                classification,
+                admissionRecorded,
+            );
+            const accountedProviderTokens = billingDisposition === 'ambiguous'
+                ? estimatedProviderTokens
+                : 0;
+            emit({
+                phase: 'attempt-failed',
+                attempt,
+                elapsedMs: elapsed(),
+                estimatedProviderTokens,
+                retryable: classification.retryable,
+                reason: classification.reason,
+                accountedProviderTokens,
+                billingDisposition,
+                ...(classification.statusCode === undefined
+                    ? {}
+                    : { statusCode: classification.statusCode }),
+                ...(classification.errorCode === undefined
+                    ? {}
+                    : { errorCode: classification.errorCode }),
+            });
+            if (
+                !classification.retryable
+                || classification.reason === 'non-retryable'
+            ) {
+                throw error;
+            }
+            const retryReason = classification.reason;
+
+            const delayMs = Math.min(
+                maxBackoffMs,
+                baseBackoffMs * (2 ** (attempt - 1)),
+            );
+            if (
+                attempt >= maxAttempts
+                || elapsed() + delayMs > totalTimeoutMs
+            ) {
+                emit({
+                    phase: 'retry-exhausted',
+                    attempt,
+                    elapsedMs: elapsed(),
+                    reason: retryReason,
+                    estimatedProviderTokens,
+                });
+                throw error;
+            }
+            emit({
+                phase: 'backoff-scheduled',
+                attempt,
+                elapsedMs: elapsed(),
+                delayMs,
+                reason: retryReason,
+                estimatedProviderTokens,
+            });
+            await sleep(delayMs, options.signal);
+        } finally {
+            releaseAttemptResources();
+        }
+    }
+    throw new Error('Provider retry loop exited unexpectedly');
+}
+
+export interface ProviderTokenAccountingSummary {
+    attemptedEstimatedTokens: number;
+    actualReportedTokens: number;
+    confirmedBilledTokens: number;
+    ambiguousBilledTokens: number;
+    conservativeBilledTokens: number;
+    successfulAttempts: number;
+    ambiguousAttempts: number;
+    notBilledAttempts: number;
+}
+
+export function summarizeProviderTokenAccounting(
+    events: readonly ProviderRetryTelemetryEvent[],
+): ProviderTokenAccountingSummary {
+    const summary: ProviderTokenAccountingSummary = {
+        attemptedEstimatedTokens: 0,
+        actualReportedTokens: 0,
+        confirmedBilledTokens: 0,
+        ambiguousBilledTokens: 0,
+        conservativeBilledTokens: 0,
+        successfulAttempts: 0,
+        ambiguousAttempts: 0,
+        notBilledAttempts: 0,
+    };
+    for (const event of events) {
+        if (event.phase === 'attempt-started') {
+            summary.attemptedEstimatedTokens += event.estimatedProviderTokens;
+        } else if (event.phase === 'attempt-succeeded') {
+            summary.successfulAttempts += 1;
+            summary.actualReportedTokens += event.actualProviderTokens ?? 0;
+            summary.confirmedBilledTokens += event.accountedProviderTokens;
+        } else if (event.phase === 'attempt-failed') {
+            if (event.billingDisposition === 'ambiguous') {
+                summary.ambiguousAttempts += 1;
+                summary.ambiguousBilledTokens += event.accountedProviderTokens;
+            } else {
+                summary.notBilledAttempts += 1;
+            }
+        }
+    }
+    summary.conservativeBilledTokens = summary.confirmedBilledTokens
+        + summary.ambiguousBilledTokens;
+    return summary;
+}
+
 export interface EvaluationIngestionResult {
     manualId: ManualCorpusId;
     status: 'READY' | 'FAILED';
@@ -230,6 +1026,28 @@ export interface EvaluationIngestionResult {
     pageCount?: number;
     extractedWords?: number;
     errorCode?: string;
+    embeddingTelemetry?: EvaluationEmbeddingTelemetry;
+}
+
+export interface EvaluationEmbeddingBatchTelemetry {
+    batchIndex: number;
+    totalBatches: number;
+    chunkStart: number;
+    chunkEnd: number;
+    events: ProviderRetryTelemetryEvent[];
+}
+
+export interface EvaluationEmbeddingTelemetry {
+    batchSize: number;
+    maxRequestsPerMinute: number;
+    minimumAdmissionCadenceMs: number;
+    totalBatches: number;
+    totalAttempts: number;
+    totalAdmissions: number;
+    retryCount: number;
+    totalBackoffMs: number;
+    tokenAccounting: ProviderTokenAccountingSummary;
+    batches: EvaluationEmbeddingBatchTelemetry[];
 }
 
 export interface EvaluationRetrievedChunk {

@@ -20,12 +20,22 @@ import {
     buildRagBootstrapEnvironment,
     buildRagMigrationEnvironment,
     buildRagWorkerEnvironment,
+    classifyProviderFailure,
+    estimateEmbeddingPayloadTokens,
     MANUAL_EVALUATION_CHUNK_PROFILE,
+    MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
+    MANUAL_EVALUATION_MAX_CONCURRENCY,
+    MANUAL_EVALUATION_MAX_DAILY_TOKENS,
+    requestEvaluationOpenAIEmbeddings,
+    resolveEvaluationOpenAIEmbeddingUrl,
+    runProviderOperationWithRetry,
     runWithRagSignalCleanup,
     sanitizeObservationEvidence,
     scoreQuestion,
     scoreRagEvaluation,
     summarizeDurations,
+    summarizeProviderTokenAccounting,
+    validateManualEvaluationAiConfig,
     type EvaluationObservation,
 } from './ragEvaluator';
 import type {
@@ -92,6 +102,357 @@ const goodObservation: EvaluationObservation = {
 };
 
 describe('ragEvaluator', () => {
+    it('retries a retryable provider failure with fake-clock admission and backoff telemetry', async () => {
+        let nowMs = 1_000;
+        const sleeps: number[] = [];
+        const telemetry: Array<{ phase: string; attempt: number; delayMs?: number }> = [];
+        const operation = vi.fn(async ({
+            attempt,
+            markAdmission,
+        }: {
+            attempt: number;
+            markAdmission: () => void;
+        }) => {
+            nowMs += 7;
+            markAdmission();
+            if (attempt === 1) {
+                throw Object.assign(new Error('rate limited'), {
+                    status: 429,
+                    code: 'RATE_LIMITED',
+                });
+            }
+            return 'embedded';
+        });
+
+        const result = await runProviderOperationWithRetry(operation, {
+            maxAttempts: 3,
+            baseBackoffMs: 100,
+            maxBackoffMs: 500,
+            totalTimeoutMs: 2_000,
+            now: () => nowMs,
+            sleep: async delayMs => {
+                sleeps.push(delayMs);
+                nowMs += delayMs;
+            },
+            onTelemetry: event => telemetry.push(event),
+        });
+
+        expect(result).toBe('embedded');
+        expect(operation).toHaveBeenCalledTimes(2);
+        expect(sleeps).toEqual([100]);
+        expect(telemetry.map(event => event.phase)).toEqual([
+            'attempt-started',
+            'admission-granted',
+            'attempt-failed',
+            'backoff-scheduled',
+            'attempt-started',
+            'admission-granted',
+            'attempt-succeeded',
+        ]);
+        expect(telemetry.find(event => event.phase === 'backoff-scheduled'))
+            .toMatchObject({ attempt: 1, delayMs: 100 });
+        expect(JSON.stringify(telemetry)).not.toContain('rate limited');
+    });
+
+    it('fails after bounded retry exhaustion without exceeding the fake-clock budget', async () => {
+        let nowMs = 0;
+        const sleeps: number[] = [];
+        const telemetry: Array<{ phase: string; attempt: number }> = [];
+        const error = Object.assign(new Error('temporary provider failure'), {
+            statusCode: 503,
+        });
+        const operation = vi.fn(async ({
+            markAdmission,
+        }: {
+            markAdmission: () => void;
+        }) => {
+            markAdmission();
+            throw error;
+        });
+
+        await expect(runProviderOperationWithRetry(operation, {
+            maxAttempts: 3,
+            baseBackoffMs: 100,
+            maxBackoffMs: 200,
+            totalTimeoutMs: 1_000,
+            now: () => nowMs,
+            sleep: async delayMs => {
+                sleeps.push(delayMs);
+                nowMs += delayMs;
+            },
+            onTelemetry: event => telemetry.push(event),
+        })).rejects.toBe(error);
+
+        expect(operation).toHaveBeenCalledTimes(3);
+        expect(sleeps).toEqual([100, 200]);
+        expect(telemetry.at(-1)).toMatchObject({
+            phase: 'retry-exhausted',
+            attempt: 3,
+        });
+    });
+
+    it('refuses a backoff that would exceed the total fake-clock retry timeout', async () => {
+        const sleep = vi.fn(async () => undefined);
+        const operation = vi.fn(async () => {
+            throw Object.assign(new Error('limited'), { status: 429 });
+        });
+        const telemetry: Array<{ phase: string }> = [];
+
+        await expect(runProviderOperationWithRetry(operation, {
+            maxAttempts: 3,
+            baseBackoffMs: 1_000,
+            maxBackoffMs: 1_000,
+            totalTimeoutMs: 500,
+            now: () => 0,
+            sleep,
+            onTelemetry: event => telemetry.push(event),
+        })).rejects.toThrow('limited');
+
+        expect(operation).toHaveBeenCalledTimes(1);
+        expect(sleep).not.toHaveBeenCalled();
+        expect(telemetry.at(-1)).toMatchObject({ phase: 'retry-exhausted' });
+    });
+
+    it('aborts a never-settling in-flight attempt at its remaining deadline and cleans timers/listeners', async () => {
+        vi.useFakeTimers();
+        try {
+            const parent = new AbortController();
+            const addListener = vi.spyOn(parent.signal, 'addEventListener');
+            const removeListener = vi.spyOn(parent.signal, 'removeEventListener');
+            let providerSignal: AbortSignal | undefined;
+            const operation = runProviderOperationWithRetry(({
+                signal,
+                markAdmission,
+            }) => {
+                providerSignal = signal;
+                markAdmission();
+                return new Promise((_, reject) => {
+                    signal.addEventListener('abort', () => {
+                        reject(signal.reason);
+                    }, { once: true });
+                });
+            }, {
+                maxAttempts: 1,
+                attemptTimeoutMs: 100,
+                totalTimeoutMs: 100,
+                estimatedProviderTokens: 20,
+                signal: parent.signal,
+            });
+
+            const rejection = expect(operation).rejects.toMatchObject({
+                name: 'TimeoutError',
+                code: 'ETIMEDOUT',
+            });
+            await vi.advanceTimersByTimeAsync(100);
+            await rejection;
+            expect(providerSignal?.aborted).toBe(true);
+            expect(addListener).toHaveBeenCalledTimes(1);
+            expect(removeListener).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('uses actual successful usage and conservatively accounts retry billing dispositions', async () => {
+        const events: Parameters<typeof summarizeProviderTokenAccounting>[0][number][] = [];
+        await runProviderOperationWithRetry(async ({
+            markAdmission,
+            recordActualUsage,
+        }) => {
+            markAdmission();
+            recordActualUsage(40);
+            return 'batch-1';
+        }, {
+            estimatedProviderTokens: 50,
+            onTelemetry: event => events.push(event),
+        });
+        let batchTwoAttempts = 0;
+        await runProviderOperationWithRetry(async ({
+            markAdmission,
+            recordActualUsage,
+        }) => {
+            batchTwoAttempts += 1;
+            markAdmission();
+            if (batchTwoAttempts === 1) {
+                throw Object.assign(new Error('limited'), { status: 429 });
+            }
+            recordActualUsage(55);
+            return 'batch-2';
+        }, {
+            estimatedProviderTokens: 60,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            sleep: async () => undefined,
+            onTelemetry: event => events.push(event),
+        });
+
+        expect(summarizeProviderTokenAccounting(events)).toEqual({
+            attemptedEstimatedTokens: 170,
+            actualReportedTokens: 95,
+            confirmedBilledTokens: 95,
+            ambiguousBilledTokens: 0,
+            conservativeBilledTokens: 95,
+            successfulAttempts: 2,
+            ambiguousAttempts: 0,
+            notBilledAttempts: 1,
+        });
+    });
+
+    it.each([
+        [Object.assign(new Error('timeout'), { name: 'TimeoutError' })],
+        [Object.assign(new Error('server'), { status: 503 })],
+    ])('counts admitted timeout/5xx attempts as ambiguous estimated usage', async (
+        error,
+    ) => {
+        const events: Parameters<typeof summarizeProviderTokenAccounting>[0][number][] = [];
+        await expect(runProviderOperationWithRetry(async ({ markAdmission }) => {
+            markAdmission();
+            throw error;
+        }, {
+            maxAttempts: 1,
+            estimatedProviderTokens: 75,
+            onTelemetry: event => events.push(event),
+        })).rejects.toBe(error);
+
+        expect(summarizeProviderTokenAccounting(events)).toMatchObject({
+            confirmedBilledTokens: 0,
+            ambiguousBilledTokens: 75,
+            conservativeBilledTokens: 75,
+            ambiguousAttempts: 1,
+            notBilledAttempts: 0,
+        });
+    });
+
+    it('counts overlap-adjusted chunk payload instead of raw-document characters', () => {
+        const rawDocument = 'abcdefghijklmno';
+        const overlappingChunks = ['abcdefghij', 'fghijklmno'];
+
+        expect(estimateEmbeddingPayloadTokens(overlappingChunks))
+            .toBeGreaterThan(estimateEmbeddingPayloadTokens([rawDocument]));
+    });
+
+    it('uses strict official OpenAI HTTPS and validates embedding usage/dimensions', async () => {
+        expect(() => resolveEvaluationOpenAIEmbeddingUrl(
+            'http://api.openai.com/v1',
+        )).toThrow('official HTTPS contract');
+        expect(() => resolveEvaluationOpenAIEmbeddingUrl(
+            'https://attacker.example/v1',
+        )).toThrow('official HTTPS contract');
+        expect(() => resolveEvaluationOpenAIEmbeddingUrl(
+            'https://api.openai.com:444/v1',
+        )).toThrow('official HTTPS contract');
+        const endpoint = resolveEvaluationOpenAIEmbeddingUrl();
+        let capturedRequestInit: RequestInit | undefined;
+        const fetchImpl = vi.fn(async (
+            _input: Parameters<typeof fetch>[0],
+            init?: Parameters<typeof fetch>[1],
+        ) => {
+            capturedRequestInit = init;
+            return new Response(JSON.stringify({
+                data: [
+                    { index: 1, embedding: [0.3, 0.4] },
+                    { index: 0, embedding: [0.1, 0.2] },
+                ],
+                usage: { prompt_tokens: 21, total_tokens: 21 },
+            }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+            });
+        });
+        await expect(requestEvaluationOpenAIEmbeddings({
+            endpoint: new URL('https://api.openai.com:444/v1/embeddings'),
+            apiKey: 'test-key-not-real',
+            model: 'text-embedding-3-small',
+            dimensions: 2,
+            texts: ['first'],
+            signal: new AbortController().signal,
+            fetchImpl: fetchImpl as typeof fetch,
+        })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        expect(fetchImpl).not.toHaveBeenCalled();
+        const result = await requestEvaluationOpenAIEmbeddings({
+            endpoint,
+            apiKey: 'test-key-not-real',
+            model: 'text-embedding-3-small',
+            dimensions: 2,
+            texts: ['first', 'second'],
+            signal: new AbortController().signal,
+            fetchImpl: fetchImpl as typeof fetch,
+        });
+
+        expect(result).toEqual({
+            embeddings: [[0.1, 0.2], [0.3, 0.4]],
+            actualProviderTokens: 21,
+        });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(capturedRequestInit?.redirect).toBe('error');
+        expect(capturedRequestInit?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it.each([
+        [{ status: 401 }, 'authentication'],
+        [{ status: 400, code: 'VALIDATION_ERROR' }, 'validation'],
+        [{ code: 'SERVICE_UNAVAILABLE' }, 'ambiguous wrapped failure'],
+    ])('does not retry non-retryable %s provider failures', async (
+        shape,
+        _label,
+    ) => {
+        const sleep = vi.fn(async () => undefined);
+        const operation = vi.fn(async () => {
+            throw Object.assign(new Error('provider rejected request'), shape);
+        });
+
+        await expect(runProviderOperationWithRetry(operation, {
+            sleep,
+        })).rejects.toThrow('provider rejected request');
+        expect(operation).toHaveBeenCalledTimes(1);
+        expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [
+            Object.assign(new Error('timeout'), {
+                name: 'APIConnectionTimeoutError',
+            }),
+            'timeout',
+        ],
+        [Object.assign(new Error('server'), { status: 503 }), 'transient-5xx'],
+        [Object.assign(new Error('limit'), { code: 'RATE_LIMITED' }), 'rate-limited'],
+    ])('classifies only bounded transient provider failures as retryable', (
+        error,
+        reason,
+    ) => {
+        expect(classifyProviderFailure(error)).toMatchObject({
+            retryable: true,
+            reason,
+        });
+    });
+
+    it('aborts a retry backoff on SIGTERM and still completes owned cleanup', async () => {
+        const signals = new EventEmitter();
+        let cleanupFinished = false;
+        const operation = runWithRagSignalCleanup(signal =>
+            runProviderOperationWithRetry(async ({ markAdmission }) => {
+                markAdmission();
+                throw Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+            }, {
+                signal,
+                sleep: async (_delayMs, retrySignal) => new Promise((_, reject) => {
+                    retrySignal?.addEventListener('abort', () => {
+                        reject(retrySignal.reason);
+                    }, { once: true });
+                    queueMicrotask(() => signals.emit('SIGTERM'));
+                }),
+            }),
+        async () => {
+            cleanupFinished = true;
+        }, signals);
+
+        await expect(operation).rejects.toThrow('interrupted by SIGTERM');
+        expect(cleanupFinished).toBe(true);
+        expect(signals.listenerCount('SIGTERM')).toBe(0);
+    });
+
     it('uses separate strict environments for runtime control, migration, and worker children', () => {
         const source = {
             PATH: '/usr/bin',
@@ -210,6 +571,103 @@ describe('ragEvaluator', () => {
         expect(result.status).toBe(1);
         expect(result.stderr).toContain('NERYTH_RAG_EVAL_OWNERSHIP_PROOF is required');
         expect(result.stderr).not.toContain('must-not-be-printed');
+    });
+
+    it('rejects hostile worker numeric env before ownership/file/DB/provider work', () => {
+        const script = path.resolve(
+            __dirname,
+            '../../../../scripts/run-manual-rag-eval.ts',
+        );
+        const result = spawnSync(process.execPath, [
+            '-r',
+            'ts-node/register/transpile-only',
+            script,
+            '--worker',
+        ], {
+            cwd: path.resolve(__dirname, '../../../..'),
+            env: {
+                PATH: process.env.PATH,
+                HOME: process.env.HOME,
+                NODE_ENV: 'development',
+                AI_PROVIDER: 'openai',
+                OPENAI_API_KEY: 'fixture-not-a-secret',
+                EMBEDDING_BATCH_SIZE: '1.5',
+                UNRELATED_SENTINEL_SECRET: 'must-not-be-printed',
+            },
+            encoding: 'utf8',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(
+            'EMBEDDING_BATCH_SIZE violates the manual evaluator environment boundary',
+        );
+        expect(result.stderr).not.toContain('NERYTH_RAG_EVAL_OWNERSHIP_PROOF');
+        expect(result.stderr).not.toContain('must-not-be-printed');
+    });
+
+    it('rejects hostile parent numeric env before directories, ports, or Docker bootstrap', async () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../../');
+        const artifactRoot = path.join(
+            repositoryRoot,
+            'tmp',
+            'rag-eval-artifacts',
+        );
+        const runtimePrefix = 'neryth-rag-eval-runtime-';
+        const listRuntimeDirectories = async () => (await readdir(os.tmpdir()))
+            .filter(name => name.startsWith(runtimePrefix))
+            .sort();
+        const listArtifactDirectories = async () => readdir(artifactRoot)
+            .then(names => names.sort())
+            .catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') return [];
+                throw error;
+            });
+        const beforeRuntime = await listRuntimeDirectories();
+        const beforeArtifacts = await listArtifactDirectories();
+        const fakeBin = await mkdtemp(path.join(os.tmpdir(), 'neryth-fake-bin-'));
+        const bootstrapSentinel = path.join(fakeBin, 'docker-invoked');
+        const fakeDocker = path.join(fakeBin, 'docker');
+        await writeFile(fakeDocker, [
+            '#!/usr/bin/env node',
+            "const fs = require('node:fs');",
+            `fs.writeFileSync(${JSON.stringify(bootstrapSentinel)}, 'invoked');`,
+            'process.exit(77);',
+            '',
+        ].join('\n'), { mode: 0o700 });
+        const script = path.join(
+            repositoryRoot,
+            'backend/scripts/run-manual-rag-eval.ts',
+        );
+        try {
+            const result = spawnSync(process.execPath, [
+                '-r',
+                'ts-node/register/transpile-only',
+                script,
+            ], {
+                cwd: path.join(repositoryRoot, 'backend'),
+                env: {
+                    PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+                    HOME: process.env.HOME,
+                    NODE_ENV: 'development',
+                    NERYTH_RAG_EVAL_ACK: 'NERYTH_DISPOSABLE_RAG_EVAL',
+                    AI_PROVIDER: 'openai',
+                    OPENAI_API_KEY: 'fixture-not-a-secret',
+                    AI_MAX_CONCURRENT: '1.5',
+                    UNRELATED_SENTINEL_SECRET: 'must-not-be-printed',
+                },
+                encoding: 'utf8',
+            });
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain(
+                'AI_MAX_CONCURRENT violates the manual evaluator environment boundary',
+            );
+            expect(result.stderr).not.toContain('must-not-be-printed');
+            await expect(readFile(bootstrapSentinel, 'utf8'))
+                .rejects.toMatchObject({ code: 'ENOENT' });
+            expect(await listRuntimeDirectories()).toEqual(beforeRuntime);
+            expect(await listArtifactDirectories()).toEqual(beforeArtifacts);
+        } finally {
+            await rm(fakeBin, { recursive: true, force: true });
+        }
     });
 
     it('offline rescore rejects artifact child and parent symlinks without external writes', async () => {
@@ -548,6 +1006,228 @@ describe('ragEvaluator', () => {
             targetSize: Number(productionCall?.[1]),
             overlap: Number(productionCall?.[2]),
         }).toEqual(MANUAL_EVALUATION_CHUNK_PROFILE);
+    });
+
+    it('constrains evaluator embedding batch, cadence and retry admission', () => {
+        expect(MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE).toEqual({
+            maxBatchSize: 25,
+            maxRequestsPerMinute: 30,
+            maxAttempts: 3,
+            baseBackoffMs: 5_000,
+            maxBackoffMs: 15_000,
+            attemptTimeoutMs: 30_000,
+            retryTimeoutMs: 90_000,
+        });
+    });
+
+    it('strictly validates evaluator AI controls and applies only explicit caps', () => {
+        const config = {
+            embeddings: {
+                dimensions: 1536,
+                batchSize: 100,
+                chunkSize: 1_000,
+                chunkOverlap: 200,
+            },
+            rateLimit: {
+                maxConcurrent: 5,
+                maxRequestsPerMinute: 60,
+                tokenBudgetPerDay: 1_000_000,
+            },
+        };
+
+        expect(validateManualEvaluationAiConfig(config, {
+            EMBEDDING_DIMENSIONS: '1536',
+            EMBEDDING_BATCH_SIZE: '100',
+            CHUNK_SIZE: '1000',
+            CHUNK_OVERLAP: '200',
+            AI_MAX_CONCURRENT: '5',
+            AI_MAX_REQUESTS_PER_MINUTE: '60',
+            AI_TOKEN_BUDGET_PER_DAY: '1000000',
+        })).toEqual({
+            embeddingDimensions: 1536,
+            batchSize: 25,
+            maxConcurrent: 5,
+            maxRequestsPerMinute: 30,
+            tokenBudgetPerDay: 1_000_000,
+            chunkProfile: MANUAL_EVALUATION_CHUNK_PROFILE,
+        });
+    });
+
+    it.each([
+        '0',
+        '-1',
+        'NaN',
+        '1.5',
+        '9007199254740992',
+    ])('rejects hostile numeric env without parseInt coercion: %s', rawValue => {
+        const controls = [
+            'EMBEDDING_BATCH_SIZE',
+            'AI_MAX_CONCURRENT',
+            'AI_MAX_REQUESTS_PER_MINUTE',
+            'AI_TOKEN_BUDGET_PER_DAY',
+            'EMBEDDING_DIMENSIONS',
+        ] as const;
+        for (const control of controls) {
+            const config = {
+                embeddings: {
+                    dimensions: 1536,
+                    batchSize: 100,
+                    chunkSize: 1_000,
+                    chunkOverlap: 200,
+                },
+                rateLimit: {
+                    maxConcurrent: 5,
+                    maxRequestsPerMinute: 60,
+                    tokenBudgetPerDay: 1_000_000,
+                },
+            };
+            const parsed = Number.parseInt(rawValue, 10);
+            if (control === 'EMBEDDING_BATCH_SIZE') {
+                config.embeddings.batchSize = parsed;
+            } else if (control === 'AI_MAX_CONCURRENT') {
+                config.rateLimit.maxConcurrent = parsed;
+            } else if (control === 'AI_MAX_REQUESTS_PER_MINUTE') {
+                config.rateLimit.maxRequestsPerMinute = parsed;
+            } else if (control === 'AI_TOKEN_BUDGET_PER_DAY') {
+                config.rateLimit.tokenBudgetPerDay = parsed;
+            } else {
+                config.embeddings.dimensions = parsed;
+            }
+
+            expect(() => validateManualEvaluationAiConfig(
+                config,
+                { [control]: rawValue },
+            )).toThrow(/manual evaluator/i);
+        }
+    });
+
+    it('bounds the evaluator daily token budget to a reasonable safe integer', () => {
+        expect(() => validateManualEvaluationAiConfig({
+            embeddings: {
+                dimensions: 1536,
+                batchSize: 25,
+                chunkSize: 1_000,
+                chunkOverlap: 200,
+            },
+            rateLimit: {
+                maxConcurrent: 5,
+                maxRequestsPerMinute: 30,
+                tokenBudgetPerDay:
+                    MANUAL_EVALUATION_MAX_DAILY_TOKENS + 1,
+            },
+        }, {
+            AI_TOKEN_BUDGET_PER_DAY: String(
+                MANUAL_EVALUATION_MAX_DAILY_TOKENS + 1,
+            ),
+        })).toThrow('daily token budget');
+    });
+
+    it('bounds evaluator provider concurrency before production rate limiting', () => {
+        expect(() => validateManualEvaluationAiConfig({
+            embeddings: {
+                dimensions: 1536,
+                batchSize: 25,
+                chunkSize: 1_000,
+                chunkOverlap: 200,
+            },
+            rateLimit: {
+                maxConcurrent: MANUAL_EVALUATION_MAX_CONCURRENCY + 1,
+                maxRequestsPerMinute: 30,
+                tokenBudgetPerDay: 1_000_000,
+            },
+        }, {
+            AI_MAX_CONCURRENT: String(
+                MANUAL_EVALUATION_MAX_CONCURRENCY + 1,
+            ),
+        })).toThrow('provider concurrency');
+    });
+
+    it.each([
+        {
+            configured: { targetSize: 0, overlap: 0 },
+            evaluator: MANUAL_EVALUATION_CHUNK_PROFILE,
+        },
+        {
+            configured: { targetSize: 800, overlap: 800 },
+            evaluator: MANUAL_EVALUATION_CHUNK_PROFILE,
+        },
+        {
+            configured: { targetSize: 800.5, overlap: 120 },
+            evaluator: MANUAL_EVALUATION_CHUNK_PROFILE,
+        },
+        {
+            configured: { targetSize: 1_000, overlap: 200 },
+            evaluator: { targetSize: 0, overlap: 0 },
+        },
+        {
+            configured: { targetSize: 1_000, overlap: 200 },
+            evaluator: { targetSize: 800, overlap: 800 },
+        },
+    ])('rejects unsafe configured/evaluator chunk profile %#', ({
+        configured,
+        evaluator,
+    }) => {
+        expect(() => validateManualEvaluationAiConfig({
+            embeddings: {
+                dimensions: 1536,
+                batchSize: 25,
+                chunkSize: configured.targetSize,
+                chunkOverlap: configured.overlap,
+            },
+            rateLimit: {
+                maxConcurrent: 5,
+                maxRequestsPerMinute: 30,
+                tokenBudgetPerDay: 1_000_000,
+            },
+        }, {}, evaluator)).toThrow('chunk');
+    });
+
+    it('validates hostile parent/worker numeric config before side-effect boundaries', async () => {
+        const workerSource = await readFile(
+            path.resolve(
+                __dirname,
+                '../../../../scripts/run-manual-rag-eval.ts',
+            ),
+            'utf8',
+        );
+        const runWorkerSource = workerSource.slice(
+            workerSource.indexOf('async function runWorker()'),
+        );
+        const validationIndex = runWorkerSource.indexOf(
+            'validateManualEvaluationAiConfig(',
+        );
+        expect(validationIndex).toBeGreaterThan(0);
+        for (const laterBoundary of [
+            'assertWorkerRuntime()',
+            'secureProveDirectory(',
+            'new RuntimePrismaClient()',
+            'secureCreateOwnedDirectory(',
+            'ingestCorpus(',
+        ]) {
+            expect(validationIndex).toBeLessThan(
+                runWorkerSource.indexOf(laterBoundary),
+            );
+        }
+        const runParentSource = workerSource.slice(
+            workerSource.indexOf('async function runParent()'),
+            workerSource.indexOf('interface SanitizedEvidenceRecord'),
+        );
+        const parentValidationIndex = runParentSource.indexOf(
+            'validateManualEvaluationAiConfig(',
+        );
+        expect(parentValidationIndex).toBeGreaterThan(
+            runParentSource.indexOf('assertParentRuntime()'),
+        );
+        for (const laterBoundary of [
+            'secureCreateOwnedDirectory(',
+            'randomBytes(',
+            'runWithSignalCleanup(',
+            'executeFile(',
+        ]) {
+            expect(parentValidationIndex).toBeLessThan(
+                runParentSource.indexOf(laterBoundary),
+            );
+        }
     });
 
     it('marks legacy assembled-only evidence unverifiable instead of inventing raw metrics', () => {

@@ -11,6 +11,8 @@ import path from 'node:path';
 import type { PrismaClient, UserRole } from '@prisma/client';
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
 import Redis from 'ioredis';
+import type { AIConfig } from '../src/config/aiConfig';
+import type { ProcessedChunk } from '../src/services/ai/documentProcessor';
 import {
     downloadManual,
     MANUAL_CORPUS,
@@ -35,18 +37,28 @@ import {
     buildRagBootstrapEnvironment,
     buildRagMigrationEnvironment,
     buildRagWorkerEnvironment,
+    estimateEmbeddingPayloadTokens,
     MANUAL_EVALUATION_CHUNK_PROFILE,
+    MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
     RAG_EVALUATOR_RULESET_HASH,
     RAG_EVALUATOR_VERSION,
+    requestEvaluationOpenAIEmbeddings,
+    resolveEvaluationOpenAIEmbeddingUrl,
+    runProviderOperationWithRetry,
     runWithRagSignalCleanup,
     sanitizeObservationEvidence,
+    summarizeProviderTokenAccounting,
+    validateManualEvaluationAiConfig,
     workerOwnershipMatches,
     type EvaluationCitation,
+    type EvaluationEmbeddingTelemetry,
     type EvaluationIngestionResult,
     type EvaluationObservation,
     type EvaluationQuestionScore,
     type EvaluationRawCandidate,
     type EvaluationRetrievedChunk,
+    type ManualEvaluationAiLimits,
+    type ProviderRetryTelemetryEvent,
 } from '../src/services/ai/evaluation/ragEvaluator';
 
 const DISPOSABLE_ACK = 'NERYTH_DISPOSABLE_RAG_EVAL';
@@ -610,22 +622,187 @@ async function assertDatabaseRuntime(prisma: PrismaClient): Promise<void> {
     }
 }
 
+interface EmbeddingAdmissionState {
+    lastAdmissionAtMs?: number;
+    conservativeBilledTokens: number;
+}
+
+function waitForEvaluatorCadence(
+    delayMs: number,
+    signal: AbortSignal,
+): Promise<void> {
+    if (delayMs <= 0) return Promise.resolve();
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, delayMs);
+        const onAbort = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            reject(signal.reason);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+async function embedChunksForEvaluation(
+    chunks: ProcessedChunk[],
+    admissionState: EmbeddingAdmissionState,
+    telemetry: EvaluationEmbeddingTelemetry,
+    signal: AbortSignal,
+    config: AIConfig,
+    evaluationLimits: ManualEvaluationAiLimits,
+): Promise<Array<ProcessedChunk & { embedding: number[] }>> {
+    const {
+        prepareProviderData,
+        resolveProviderDataBoundaryPolicy,
+    } = await import('../src/services/ai/providerDataBoundary');
+    const boundaryPolicy = resolveProviderDataBoundaryPolicy(
+        config.provider,
+        'embedding',
+        {
+            anthropicEmbeddingBackend: config.openai.apiKey ? 'openai' : 'ollama',
+            ollamaBaseUrl: config.ollama.baseUrl,
+        },
+    );
+    if (config.provider !== 'openai') {
+        throw new Error('Manual evaluator embedding provider must be OpenAI');
+    }
+    const endpoint = resolveEvaluationOpenAIEmbeddingUrl(config.openai.baseUrl);
+    const embedded: Array<ProcessedChunk & { embedding: number[] }> = [];
+
+    for (let batchIndex = 0; batchIndex < telemetry.totalBatches; batchIndex += 1) {
+        const start = batchIndex * telemetry.batchSize;
+        const end = Math.min(start + telemetry.batchSize, chunks.length);
+        const batch = chunks.slice(start, end);
+        const providerTexts = batch.map(chunk =>
+            prepareProviderData(chunk.content, boundaryPolicy)
+        );
+        const estimatedTokens = estimateEmbeddingPayloadTokens(providerTexts);
+        const events: ProviderRetryTelemetryEvent[] = [];
+        telemetry.batches.push({
+            batchIndex: batchIndex + 1,
+            totalBatches: telemetry.totalBatches,
+            chunkStart: start + 1,
+            chunkEnd: end,
+            events,
+        });
+        const recordTelemetry = (event: ProviderRetryTelemetryEvent): void => {
+            events.push(event);
+            if (event.phase === 'attempt-started') telemetry.totalAttempts += 1;
+            if (event.phase === 'admission-granted') telemetry.totalAdmissions += 1;
+            if (
+                event.phase === 'attempt-succeeded'
+                || event.phase === 'attempt-failed'
+            ) {
+                admissionState.conservativeBilledTokens +=
+                    event.accountedProviderTokens;
+            }
+            if (event.phase === 'backoff-scheduled') {
+                telemetry.retryCount += 1;
+                telemetry.totalBackoffMs += event.delayMs;
+            }
+            telemetry.tokenAccounting = summarizeProviderTokenAccounting(
+                telemetry.batches.flatMap(batchTelemetry =>
+                    batchTelemetry.events
+                ),
+            );
+        };
+        const embeddings = await runProviderOperationWithRetry(
+            async ({
+                signal: attemptSignal,
+                markAdmission,
+                recordActualUsage,
+            }) => {
+                if (
+                    admissionState.conservativeBilledTokens + estimatedTokens
+                    > evaluationLimits.tokenBudgetPerDay
+                ) {
+                    throw Object.assign(
+                        new Error('Evaluator embedding token budget exceeded'),
+                        { code: 'TOKEN_BUDGET_EXCEEDED' },
+                    );
+                }
+                const cadenceRemaining = admissionState.lastAdmissionAtMs === undefined
+                    ? 0
+                    : Math.max(
+                        0,
+                        telemetry.minimumAdmissionCadenceMs
+                            - (Date.now() - admissionState.lastAdmissionAtMs),
+                    );
+                await waitForEvaluatorCadence(cadenceRemaining, attemptSignal);
+                markAdmission();
+                admissionState.lastAdmissionAtMs = Date.now();
+                const response = await requestEvaluationOpenAIEmbeddings({
+                    endpoint,
+                    apiKey: config.openai.apiKey,
+                    model: config.openai.embeddingModel,
+                    dimensions: config.embeddings.dimensions,
+                    texts: providerTexts,
+                    signal: attemptSignal,
+                });
+                if (response.actualProviderTokens !== undefined) {
+                    recordActualUsage(response.actualProviderTokens);
+                }
+                return response.embeddings;
+            },
+            {
+                maxAttempts: MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.maxAttempts,
+                baseBackoffMs:
+                    MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.baseBackoffMs,
+                maxBackoffMs:
+                    MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.maxBackoffMs,
+                attemptTimeoutMs:
+                    MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.attemptTimeoutMs,
+                totalTimeoutMs:
+                    MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE.retryTimeoutMs,
+                estimatedProviderTokens: estimatedTokens,
+                signal,
+                onTelemetry: recordTelemetry,
+            },
+        );
+        if (embeddings.length !== batch.length) {
+            throw new Error('Embedding provider returned an unexpected batch length');
+        }
+        for (let index = 0; index < batch.length; index += 1) {
+            embedded.push({
+                ...batch[index],
+                embedding: embeddings[index],
+            });
+        }
+    }
+    return embedded;
+}
+
 async function ingestCorpus(
     prisma: PrismaClient,
     fixture: Awaited<ReturnType<typeof createDisposableFixture>>,
+    config: AIConfig,
+    evaluationLimits: ManualEvaluationAiLimits,
     pdfDirectoryProof: SecureDirectoryProof,
     seedPdfDirectory?: string,
     onStage?: (stage: string) => void,
+    onEmbeddingTelemetry?: (
+        manualId: ManualCorpusId,
+        telemetry: EvaluationEmbeddingTelemetry,
+    ) => void,
+    signal?: AbortSignal,
 ): Promise<EvaluationIngestionResult[]> {
     const { processDocument } = await import('../src/services/ai/documentProcessor');
-    const { embedChunks } = await import('../src/services/ai/embeddingService');
     const { getModelInfo } = await import('../src/config/aiConfig');
     const { logAiCost } = await import('../src/services/ai/costTracker');
-    const modelInfo = getModelInfo();
+    const modelInfo = getModelInfo(config);
     const results: EvaluationIngestionResult[] = [];
+    const admissionState: EmbeddingAdmissionState = {
+        conservativeBilledTokens: 0,
+    };
 
     for (const manual of MANUAL_CORPUS) {
         const startedAt = performance.now();
+        let activeEmbeddingTelemetry: EvaluationEmbeddingTelemetry | undefined;
+        let costFinalizationStarted = false;
         try {
             onStage?.(`corpus-ingestion:${manual.id}:materialize`);
             const filePath = await materializeManual(
@@ -665,24 +842,49 @@ async function ingestCorpus(
                     documentId: document.id,
                 },
                 {
-                    targetSize: EMBEDDING_CHUNK_SIZE,
-                    overlap: EMBEDDING_CHUNK_OVERLAP,
+                    targetSize: evaluationLimits.chunkProfile.targetSize,
+                    overlap: evaluationLimits.chunkProfile.overlap,
                 },
             );
             verifyExtractedManual(manual, processed);
             onStage?.(`corpus-ingestion:${manual.id}:embed`);
-            const embedded = await embedChunks(processed.chunks.map(chunk => ({
-                content: chunk.content,
-                metadata: {
-                    ...chunk.metadata,
-                    chunkIndex: chunk.chunkIndex,
-                    sourceDocument: manual.id,
-                },
-            })));
+            const { batchSize, maxRequestsPerMinute } = evaluationLimits;
+            const embeddingTelemetry: EvaluationEmbeddingTelemetry = {
+                batchSize,
+                maxRequestsPerMinute,
+                minimumAdmissionCadenceMs: Math.ceil(
+                    60_000 / maxRequestsPerMinute,
+                ),
+                totalBatches: Math.ceil(processed.chunks.length / batchSize),
+                totalAttempts: 0,
+                totalAdmissions: 0,
+                retryCount: 0,
+                totalBackoffMs: 0,
+                tokenAccounting: summarizeProviderTokenAccounting([]),
+                batches: [],
+            };
+            activeEmbeddingTelemetry = embeddingTelemetry;
+            onEmbeddingTelemetry?.(manual.id, embeddingTelemetry);
+            const embedded = await embedChunksForEvaluation(
+                processed.chunks.map(chunk => ({
+                    ...chunk,
+                    metadata: {
+                        ...chunk.metadata,
+                        chunkIndex: chunk.chunkIndex,
+                        sourceDocument: manual.id,
+                    },
+                })),
+                admissionState,
+                embeddingTelemetry,
+                signal ?? new AbortController().signal,
+                config,
+                evaluationLimits,
+            );
             if (
                 embedded.length === 0
                 || embedded.some(chunk =>
-                    chunk.embedding.length !== 1536
+                    chunk.embedding.length
+                        !== evaluationLimits.embeddingDimensions
                     || chunk.embedding.some(value => !Number.isFinite(value))
                 )
             ) {
@@ -711,6 +913,7 @@ async function ingestCorpus(
                 },
             });
             const durationMs = performance.now() - startedAt;
+            costFinalizationStarted = true;
             await logAiCost({
                 companyId: fixture.companyId,
                 facilityId: fixture.primaryFacilityId,
@@ -718,7 +921,8 @@ async function ingestCorpus(
                 provider: modelInfo.provider,
                 model: modelInfo.embeddingModel,
                 operation: 'embedding',
-                inputTokens: Math.ceil(processed.content.length / 4),
+                inputTokens:
+                    embeddingTelemetry.tokenAccounting.conservativeBilledTokens,
                 durationMs: Math.round(durationMs),
             }, { strict: true });
             results.push({
@@ -728,14 +932,37 @@ async function ingestCorpus(
                 durationMs,
                 pageCount: processed.pageCount,
                 extractedWords: processed.content.trim().split(/\s+/u).filter(Boolean).length,
+                embeddingTelemetry,
             });
         } catch (error) {
+            if (
+                !costFinalizationStarted
+                && activeEmbeddingTelemetry
+                && activeEmbeddingTelemetry.tokenAccounting
+                    .conservativeBilledTokens > 0
+            ) {
+                await logAiCost({
+                    companyId: fixture.companyId,
+                    facilityId: fixture.primaryFacilityId,
+                    userId: fixture.userId,
+                    provider: modelInfo.provider,
+                    model: modelInfo.embeddingModel,
+                    operation: 'embedding',
+                    inputTokens: activeEmbeddingTelemetry.tokenAccounting
+                        .conservativeBilledTokens,
+                    durationMs: Math.round(performance.now() - startedAt),
+                    success: false,
+                }, { strict: true });
+            }
             results.push({
                 manualId: manual.id,
                 status: 'FAILED',
                 chunks: 0,
                 durationMs: performance.now() - startedAt,
                 errorCode: error instanceof Error ? error.name : 'UNKNOWN',
+                ...(activeEmbeddingTelemetry
+                    ? { embeddingTelemetry: activeEmbeddingTelemetry }
+                    : {}),
             });
             throw error;
         }
@@ -1047,6 +1274,12 @@ async function cleanupWorker(
 }
 
 async function runWorker(): Promise<void> {
+    const { getAIConfig, getModelInfo } = await import('../src/config/aiConfig');
+    const aiConfig = getAIConfig();
+    const evaluationLimits = validateManualEvaluationAiConfig(
+        aiConfig,
+        process.env,
+    );
     const runtime = await assertWorkerRuntime();
     const repositoryRoot = path.resolve(__dirname, '../..');
     const artifactDirectoryProof = await secureProveDirectory(
@@ -1064,6 +1297,19 @@ async function runWorker(): Promise<void> {
     let companyId: string | undefined;
     let workerCleanup: WorkerCleanupReceipt | undefined;
     let pdfDirectoryProof: SecureDirectoryProof | undefined;
+    let activeEmbeddingTelemetry: {
+        manualId: ManualCorpusId;
+        telemetry: EvaluationEmbeddingTelemetry;
+    } | undefined;
+    const workerAbortController = new AbortController();
+    const abortWorkerFromSigint = () => workerAbortController.abort(
+        new Error('RAG evaluator interrupted by SIGINT'),
+    );
+    const abortWorkerFromSigterm = () => workerAbortController.abort(
+        new Error('RAG evaluator interrupted by SIGTERM'),
+    );
+    process.on('SIGINT', abortWorkerFromSigint);
+    process.on('SIGTERM', abortWorkerFromSigterm);
     let stage = 'runtime-attestation';
     try {
         pdfDirectoryProof = await secureCreateOwnedDirectory(
@@ -1085,11 +1331,17 @@ async function runWorker(): Promise<void> {
         const ingestions = await ingestCorpus(
             prisma,
             fixture,
+            aiConfig,
+            evaluationLimits,
             pdfDirectoryProof,
             runtime.seedPdfDirectory,
             currentStage => {
                 stage = currentStage;
             },
+            (manualId, telemetry) => {
+                activeEmbeddingTelemetry = { manualId, telemetry };
+            },
+            workerAbortController.signal,
         );
         const observations: EvaluationObservation[] = [];
         for (const question of MANUAL_EVALUATION_QUESTIONS) {
@@ -1112,8 +1364,7 @@ async function runWorker(): Promise<void> {
         ) {
             throw new Error('Facility-isolation retrieval/abstention assertion failed');
         }
-        const { getModelInfo } = await import('../src/config/aiConfig');
-        const modelInfo = getModelInfo();
+        const modelInfo = getModelInfo(aiConfig);
         const provenance: EvaluationProvenance = {
             schemaVersion: 2,
             evaluatorVersion: RAG_EVALUATOR_VERSION,
@@ -1201,7 +1452,13 @@ async function runWorker(): Promise<void> {
             ...(candidateCode ? { errorCode: candidateCode } : {}),
             ...(databaseCode ? { databaseCode } : {}),
             ...(databaseColumnMatch ? { databaseColumn: databaseColumnMatch[1] } : {}),
+            ...(activeEmbeddingTelemetry
+                ? { embeddingTelemetry: activeEmbeddingTelemetry }
+                : {}),
         });
+        if (workerAbortController.signal.aborted) {
+            throw workerAbortController.signal.reason;
+        }
         throw new Error(`Official-manual evaluator worker failed at ${stage}`);
     } finally {
         try {
@@ -1219,6 +1476,8 @@ async function runWorker(): Promise<void> {
                 workerCleanup,
             );
         } finally {
+            process.removeListener('SIGINT', abortWorkerFromSigint);
+            process.removeListener('SIGTERM', abortWorkerFromSigterm);
             redis.disconnect();
             await prisma.$disconnect();
             const databaseModule = await import('../src/config/database');
@@ -1390,6 +1649,8 @@ export function disposableEnvironment(
 
 async function runParent(): Promise<void> {
     assertParentRuntime();
+    const { getAIConfig } = await import('../src/config/aiConfig');
+    validateManualEvaluationAiConfig(getAIConfig(), process.env);
     const repositoryRoot = path.resolve(__dirname, '../..');
     const backendRoot = path.join(repositoryRoot, 'backend');
     const bootstrapScript = path.join(repositoryRoot, 'scripts/guarded-runtime-bootstrap.cjs');
