@@ -116,4 +116,4 @@ Tests  1 passed | 21 skipped (22)
 attested disposable database cleanup: container absent, volume absent, port closed
 ```
 
-Fixture cleanup asserts zero owned `loginAttempt`, `notificationOutbox`, `deviceSession`, `refreshToken`, `user`, and `company` rows. A no-environment focused run passed all 21 deterministic guard tests and safely skipped the lifecycle fixture test.
+Fixture cleanup becomes eligible immediately after database attestation and before the first fixture insert, so it also removes owned rows if setup stops after company creation but before user creation. It asserts zero owned `loginAttempt`, `notificationOutbox`, `deviceSession`, `refreshToken`, `user`, and `company` rows. A no-environment focused run passed 20 negative-rejection cases plus 1 positive guard-acceptance case, then safely skipped the lifecycle fixture test.

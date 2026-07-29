@@ -211,7 +211,7 @@ integrationDescribe('password reset lifecycle against an owned disposable Postgr
     const oldPassword = 'OldPassword123';
     const newPassword = 'NewPassword123';
     let db: PrismaClient;
-    let fixtureProvisioned = false;
+    let cleanupEligible = false;
 
     beforeAll(async () => {
         if (!disposableDatabaseGuard) {
@@ -223,6 +223,9 @@ integrationDescribe('password reset lifecycle against an owned disposable Postgr
             await db.$disconnect();
             throw new Error('Password reset integration refused an unattested database before fixture creation.');
         }
+        // Mark cleanup eligible before the first write so a partial fixture is
+        // still removed when company creation succeeds but a later setup step fails.
+        cleanupEligible = true;
 
         await db.company.create({
             data: {
@@ -243,13 +246,12 @@ integrationDescribe('password reset lifecycle against an owned disposable Postgr
                 passwordHash: await bcrypt.hash(oldPassword, 12),
             },
         });
-        fixtureProvisioned = true;
     });
 
     afterAll(async () => {
         if (!db) return;
         try {
-            if (!fixtureProvisioned) return;
+            if (!cleanupEligible) return;
             await db.loginAttempt.deleteMany({ where: { companyId } });
             await db.notificationOutbox.deleteMany({ where: { companyId } });
             await db.deviceSession.deleteMany({ where: { companyId } });
