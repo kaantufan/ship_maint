@@ -36,7 +36,11 @@ vi.mock('../services/api', () => ({
 }));
 
 vi.mock('../hooks/useTerminology', () => ({
-    useTerminology: () => ({ facilities: 'Facilities', parts: 'Parts' }),
+    useTerminology: () => ({
+        workOrders: 'Sector Work Orders',
+        facilities: 'Facilities',
+        parts: 'Parts',
+    }),
 }));
 
 vi.mock('../components/WorkOrderCreateModal', () => ({
@@ -88,6 +92,13 @@ beforeEach(() => {
 });
 
 describe('WorkOrders premium task surface', () => {
+    it('uses the sector terminology identity for the page heading', () => {
+        renderFor(makeUser('VIEWER'), '/work-orders');
+
+        expect(screen.getByRole('heading', { level: 1, name: 'Sector Work Orders' }))
+            .toBeInTheDocument();
+    });
+
     it('renders list and kanban work-order cards as real links', () => {
         queryState.workOrders = {
             workOrders: [{

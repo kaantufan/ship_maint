@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockManualsAPI, mockFacilitiesAPI, mockToast } = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', system: 'System' }),
 }));
 
-import Manuals from './Manuals';
+import Manuals, { SUPPORTED_MANUAL_CATEGORIES } from './Manuals';
 
 function renderManuals() {
     const client = new QueryClient({
@@ -79,5 +79,30 @@ describe('Manuals downloads', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Download failed'));
+    });
+
+    it('renders filter and upload category controls from the same typed registry', async () => {
+        renderManuals();
+
+        const filter = await screen.findByRole('combobox', {
+            name: 'manuals.filterByCategory',
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'manuals.upload' }));
+        const upload = await screen.findByRole('combobox', {
+            name: 'manuals.category',
+        });
+        const supportedValues = SUPPORTED_MANUAL_CATEGORIES.map(
+            (category) => category.value,
+        );
+        const filterValues = within(filter).getAllByRole('option')
+            .map((option) => (option as HTMLOptionElement).value)
+            .filter(Boolean);
+        const uploadValues = within(upload).getAllByRole('option')
+            .map((option) => (option as HTMLOptionElement).value);
+
+        expect(filterValues).toEqual(supportedValues);
+        expect(uploadValues).toEqual(supportedValues);
+        expect(filterValues.filter((value) => value === 'TECHNICAL_MANUAL')).toHaveLength(1);
+        expect(uploadValues.filter((value) => value === 'TECHNICAL_MANUAL')).toHaveLength(1);
     });
 });
