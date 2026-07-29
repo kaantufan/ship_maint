@@ -25,6 +25,12 @@ for (const entry of [
 const deploy = read('scripts/deploy.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
+const productionCompose = read('docker-compose.prod.yml');
+requireMatch(
+  productionCompose.includes('--maxmemory-policy noeviction') &&
+    !productionCompose.includes('--maxmemory-policy allkeys-lru'),
+  'Production Redis must use noeviction so BullMQ job keys cannot be silently evicted',
+);
 for (const range of [
   '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
   '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
