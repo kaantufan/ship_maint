@@ -23,6 +23,7 @@ vi.mock('react-i18next', () => ({
         t: (key: string, fallbackOrOptions?: unknown) => {
             if (typeof fallbackOrOptions === 'string') return fallbackOrOptions;
             const labels: Record<string, string> = {
+                'purchaseOrders.materialRequests': 'Material Requests',
                 'procurement.openRequest': 'Open request',
                 'procurement.noActionsAvailable': 'No actions are available',
             };
@@ -34,6 +35,9 @@ vi.mock('../store/authStore', () => ({ useAuthStore: (selector: (state: typeof a
 vi.mock('../store/facilityStore', () => ({ useFacilityStore: (selector: (state: typeof facilityState) => unknown) => selector(facilityState) }));
 vi.mock('../store/networkStore', () => ({ useNetworkStore: (selector: (state: typeof networkState) => unknown) => selector(networkState) }));
 vi.mock('../hooks/useCapabilities', () => ({ useCapabilities: () => ({ can: (key: string) => key === 'material-requests.create' ? capabilityState.canCreate : capabilityState.canApprove }) }));
+vi.mock('../hooks/useTerminology', () => ({
+    useTerminology: () => ({ materialRequests: 'Material Requests' }),
+}));
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -56,6 +60,7 @@ describe('MaterialRequests', () => {
     it('shows a request link and does not expose supplier or cost fields', async () => {
         renderPage();
         expect(await screen.findByText('Need filters')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 1, name: 'Material Requests' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: /open request/i })).toHaveAttribute('href', '/material-requests/request-1');
         expect(screen.queryByText(/supplier|unit price|total/i)).not.toBeInTheDocument();
     });

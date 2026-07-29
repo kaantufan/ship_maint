@@ -14,6 +14,8 @@ import toast from 'react-hot-toast';
 import Decimal from 'decimal.js';
 import { normalizeDecimalString, parseQuantityDecimalString, type DecimalString } from '../lib/decimalString';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { useTerminology } from '../hooks/useTerminology';
+import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 
 const statusVariant: Record<string, 'default' | 'warning' | 'success' | 'danger' | 'info'> = {
     DRAFT: 'default', PENDING_APPROVAL: 'warning', APPROVED: 'success', REJECTED: 'danger', CANCELLED: 'default', CONVERTED: 'info',
@@ -38,6 +40,13 @@ function errorMessage(error: unknown, translate: (key: string, defaultValue: str
 
 export default function MaterialRequests() {
     const { t } = useTranslation();
+    const terminology = useTerminology();
+    const pageHeading = resolveIdentityLabel(
+        'material-requests',
+        'heading',
+        terminology,
+        t,
+    ) || t('purchaseOrders.materialRequests');
     const currentFacility = useFacilityStore((state) => state.currentFacility);
     const user = useAuthStore((state) => state.user);
     const isOnline = useNetworkStore((state) => state.isOnline);
@@ -141,7 +150,7 @@ export default function MaterialRequests() {
         <div className="space-y-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                 <div>
-                    <h1 className="text-2xl font-bold text-n-text">{t('procurement.materialRequestsTitle', 'Material requests')}</h1>
+                    <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
                     <p className="text-sm text-n-muted">{t('procurement.materialRequestsSubtitle', 'Technicians request parts here; eligible managers approve them.')}</p>
                 </div>
                 {canCreate && (

@@ -22,6 +22,7 @@ import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
 import { Link } from 'react-router-dom';
+import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 
 interface PersonnelForm {
     name: string;
@@ -38,6 +39,12 @@ interface ResponsibilityPart {
 export default function Personnel() {
     const t = useTerminology();
     const { t: i18t } = useTranslation();
+    const pageHeading = resolveIdentityLabel(
+        'personnel',
+        'heading',
+        t,
+        i18t,
+    ) || t.personnel;
     const user = useAuthStore((state) => state.user);
     const canManageOperationalPersonnel = canManagePersonnel(user);
     const canManageTenantAccounts = isTenantAdmin(user);
@@ -243,7 +250,7 @@ export default function Personnel() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">{i18t('personnel.title')}</h1>
+                        <h1 className="page-title">{pageHeading}</h1>
                         <HintButton hint={i18t("personnel.hint", { facility: t.facility.toLowerCase(), role: i18t("roles.SUPER_ADMIN") })} />
                     </div>
                     <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
