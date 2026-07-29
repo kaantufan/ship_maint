@@ -42,12 +42,22 @@ function resolveTypeScript() {
 
 const ts = resolveTypeScript();
 
+const AUTHENTICATED_LITERAL_SURFACES = [
+    'frontend/src/pages/Surveys.tsx',
+    'frontend/src/pages/SurveyDetail.tsx',
+    'frontend/src/pages/SurveyCreate.tsx',
+    'frontend/src/components/surveys/FindingsList.tsx',
+    'frontend/src/components/dashboard/widgets/ComplianceStatus.tsx',
+];
+
+const USER_VISIBLE_JSX_ATTRIBUTES = new Set(['placeholder', 'title', 'aria-label']);
+const USER_VISIBLE_LITERAL_EXEMPTIONS = new Set(['DNV', 'ABS', 'IMO', 'PDF', 'Neryth']);
+
 function readSource(relativePath) {
     return fs.readFileSync(path.join(REPOSITORY_ROOT, relativePath), 'utf8');
 }
 
-function parseSource(relativePath) {
-    const source = readSource(relativePath);
+function parseSourceText(relativePath, source) {
     return {
         relativePath,
         source,
@@ -59,6 +69,10 @@ function parseSource(relativePath) {
             relativePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
         ),
     };
+}
+
+function parseSource(relativePath) {
+    return parseSourceText(relativePath, readSource(relativePath));
 }
 
 function sourceLocation(relativePath, source, index) {
@@ -541,12 +555,135 @@ function collectDuplicateActionFindings() {
     )];
 }
 
+function normalizedVisibleLiteral(value) {
+    return value.replace(/\s+/g, ' ').trim();
+}
+
+function shouldReportVisibleLiteral(value) {
+    const normalized = normalizedVisibleLiteral(value);
+    if (!normalized || !/[\p{L}\p{N}]/u.test(normalized)) return false;
+    if (USER_VISIBLE_LITERAL_EXEMPTIONS.has(normalized)) return false;
+    return !/^[A-Z][A-Z0-9&.+/-]{1,9}$/.test(normalized);
+}
+
+function isTranslationCall(node) {
+    if (!ts.isCallExpression(node)) return false;
+    const expression = unwrapExpression(node.expression);
+    return ts.isIdentifier(expression) && ['i18t', 't'].includes(expression.text);
+}
+
+function collectUntranslatedStringNodes(node, sourceFile, seenIdentifiers = new Set()) {
+    const strings = [];
+
+    function collect(current) {
+        if (isTranslationCall(current)) return;
+        if (ts.isIdentifier(current) && !seenIdentifiers.has(current.text)) {
+            const initializer = initializerForIdentifier(sourceFile, current);
+            if (initializer) {
+                seenIdentifiers.add(current.text);
+                collect(initializer);
+                return;
+            }
+        }
+        if (ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current)) {
+            if (shouldReportVisibleLiteral(current.text)) strings.push(current);
+            return;
+        }
+        ts.forEachChild(current, collect);
+    }
+
+    collect(node);
+    return strings;
+}
+
+function isToastOrConfirmCall(node) {
+    if (!ts.isCallExpression(node)) return false;
+    const expression = unwrapExpression(node.expression);
+    if (ts.isIdentifier(expression)) return expression.text === 'confirm';
+    if (!ts.isPropertyAccessExpression(expression)) return false;
+    if (
+        ts.isIdentifier(expression.expression)
+        && expression.expression.text === 'toast'
+        && ['success', 'error'].includes(expression.name.text)
+    ) return true;
+    return ts.isIdentifier(expression.expression)
+        && expression.expression.text === 'window'
+        && expression.name.text === 'confirm';
+}
+
+function collectVisibleLiteralFindingsForParsedSource(parsed) {
+    const findings = [];
+
+    visit(parsed.sourceFile, (node) => {
+        if (ts.isJsxText(node) && shouldReportVisibleLiteral(node.text)) {
+            findings.push(finding(
+                'AUTHENTICATED_VISIBLE_LITERAL',
+                parsed,
+                node,
+                `Visible JSX text must use i18n: "${normalizedVisibleLiteral(node.text)}".`,
+            ));
+            return;
+        }
+
+        if (ts.isJsxExpression(node) && node.expression) {
+            const value = evaluateStaticString(node.expression, parsed.sourceFile);
+            if (typeof value !== 'string' || !shouldReportVisibleLiteral(value)) return;
+            findings.push(finding(
+                'AUTHENTICATED_VISIBLE_LITERAL',
+                parsed,
+                node.expression,
+                `Visible JSX expression must use i18n: "${normalizedVisibleLiteral(value)}".`,
+            ));
+            return;
+        }
+
+        if (ts.isJsxAttribute(node) && USER_VISIBLE_JSX_ATTRIBUTES.has(propertyNameText(node.name))) {
+            const value = jsxAttributeStaticValue(node, parsed.sourceFile);
+            if (typeof value === 'string' && shouldReportVisibleLiteral(value)) {
+                findings.push(finding(
+                    'AUTHENTICATED_VISIBLE_LITERAL',
+                    parsed,
+                    node,
+                    `${propertyNameText(node.name)} must use i18n: "${normalizedVisibleLiteral(value)}".`,
+                ));
+            }
+            return;
+        }
+
+        if (isToastOrConfirmCall(node)) {
+            for (const argument of node.arguments) {
+                for (const literal of collectUntranslatedStringNodes(argument, parsed.sourceFile)) {
+                    findings.push(finding(
+                        'AUTHENTICATED_VISIBLE_LITERAL',
+                        parsed,
+                        literal,
+                        `Toast/confirmation copy must use i18n: "${normalizedVisibleLiteral(literal.text)}".`,
+                    ));
+                }
+            }
+        }
+    });
+
+    return findings;
+}
+
+function collectVisibleLiteralFindingsForSource(relativePath, source) {
+    return collectVisibleLiteralFindingsForParsedSource(parseSourceText(relativePath, source));
+}
+
+function collectAuthenticatedLiteralFindings() {
+    return AUTHENTICATED_LITERAL_SURFACES.flatMap((relativePath) => (
+        collectVisibleLiteralFindingsForParsedSource(parseSource(relativePath))
+    ));
+}
+
 function collectPageIdentityFindings() {
     return [
         ...collectAssetLabelFindings(),
         ...collectSectorTitleFindings(),
         ...collectBreadcrumbFindings(),
         ...collectDuplicateActionFindings(),
+        ...collectAuthenticatedLiteralFindings(),
     ];
 }
 
@@ -573,7 +710,9 @@ if (require.main === module) {
 
 module.exports = {
     authenticatedRouteTags,
+    collectAuthenticatedLiteralFindings,
     collectPageIdentityFindings,
+    collectVisibleLiteralFindingsForSource,
     formatFindings,
     installedTypeScriptCandidates,
 };

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { surveysAPI, Survey, SurveyFinding, SurveyStatus } from '../services/api/surveys';
+import { useTranslation } from 'react-i18next';
+import { surveysAPI, Survey, SurveyStatus } from '../services/api/surveys';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isManager } from '../store/authStore';
-import { SurveyStatusBadge } from '../components/surveys/SurveyStatusBadge';
 import { FindingsList } from '../components/surveys/FindingsList';
 import toast from 'react-hot-toast';
 import {
@@ -18,85 +18,31 @@ import {
     Clock,
     PencilSimple as Edit,
     Trash as Trash2,
-    CircleNotch as Loader2,
     DownloadSimple as Download,
     User,
     EnvelopeSimple as Mail,
 } from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
-import { useForm } from 'react-hook-form';
-import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { formatCurrency, formatDateTime } from '../lib/format';
 import { cn } from '../lib/utils';
-
-interface UpdateFormData {
-    description: string;
-    surveyorName: string;
-    surveyorEmail: string;
-    dueDate: string;
-    windowStart: string;
-    windowEnd: string;
-    completedDate: string;
-    estimatedCost: string;
-    actualCost: string;
-    notes: string;
-    conditions: string;
-}
-
-const surveyTypeLabels: Record<string, string> = {
-    ANNUAL: 'Annual Survey',
-    INTERMEDIATE: 'Intermediate Survey',
-    SPECIAL: 'Special Survey',
-    TAIL_SHAFT: 'Tail Shaft Survey',
-    BOILER: 'Boiler Survey',
-    SAFETY_EQUIPMENT: 'Safety Equipment Survey',
-    SAFETY_RADIO: 'Safety Radio Survey',
-    SAFETY_CONSTRUCTION: 'Safety Construction Survey',
-    LOAD_LINE: 'Load Line Survey',
-    IOPP: 'IOPP Survey',
-    ISPP: 'ISPP Survey',
-    IAPP: 'IAPP Survey',
-    CAS: 'CAS Survey',
-    CONTINUOUS: 'Continuous Survey',
-    BOTTOM: 'Bottom Survey',
-    OTHER: 'Other Survey',
-};
-
-const classSocietyLabels: Record<string, string> = {
-    DNV: 'DNV',
-    LLOYDS_REGISTER: "Lloyd's Register",
-    BUREAU_VERITAS: 'Bureau Veritas',
-    ABS: 'ABS',
-    NIPPON_KAIJI: 'Nippon Kaiji',
-    CCS: 'CCS',
-    RINA: 'RINA',
-    KOREAN_REGISTER: 'Korean Register',
-    INDIAN_REGISTER: 'Indian Register',
-    TURKISH_LLOYD: 'Turkish Lloyd',
-    OTHER: 'Other',
-};
-
-const statusOptions = [
-    { value: 'SCHEDULED', label: 'Scheduled', color: 'bg-n-accent' },
-    { value: 'DUE_SOON', label: 'Due Soon', color: 'bg-n-warn' },
-    { value: 'OVERDUE', label: 'Overdue', color: 'bg-n-crit' },
-    { value: 'IN_PROGRESS', label: 'In Progress', color: 'bg-n-accent' },
-    { value: 'COMPLETED', label: 'Completed', color: 'bg-n-ok' },
-    { value: 'POSTPONED', label: 'Postponed', color: 'bg-n-muted' },
-];
+import {
+    SURVEY_STATUS_DEFINITIONS,
+    resolveClassSocietyLabel,
+    resolveSurveyStatusLabel,
+    resolveSurveyTypeLabel,
+    surveyStatusColorClass,
+} from '../lib/surveyLabels';
 
 export default function SurveyDetail() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const { t: i18t } = useTranslation();
     const user = useAuthStore((state) => state.user);
     const queryClient = useQueryClient();
     const canManage = isManager(user);
 
-    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-    const [findings, setFindings] = useState<SurveyFinding[]>([]);
-
-    const { register, handleSubmit, reset } = useForm<UpdateFormData>();
 
     // Fetch survey
     const { data: surveyData, isLoading, isError } = useQuery({
@@ -107,30 +53,16 @@ export default function SurveyDetail() {
 
     const survey: Survey | undefined = surveyData?.data;
 
-    // Update mutation
-    const updateMutation = useMutation({
-        mutationFn: (data: any) => surveysAPI.update(id!, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.surveys.detail(id!) });
-            queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
-            toast.success('Survey updated successfully');
-            setIsEditModalOpen(false);
-        },
-        onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || 'Failed to update survey');
-        },
-    });
-
     // Status mutation
     const statusMutation = useMutation({
         mutationFn: (status: SurveyStatus) => surveysAPI.updateStatus(id!, status),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.detail(id!) });
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
-            toast.success('Status updated');
+            toast.success(i18t('surveys.statusUpdated'));
         },
-        onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || 'Failed to update status');
+        onError: () => {
+            toast.error(i18t('surveys.statusUpdateFailed'));
         },
     });
 
@@ -139,53 +71,13 @@ export default function SurveyDetail() {
         mutationFn: () => surveysAPI.delete(id!),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
-            toast.success('Survey deleted successfully');
+            toast.success(i18t('surveys.deleted'));
             navigate('/surveys');
         },
-        onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || 'Failed to delete survey');
+        onError: () => {
+            toast.error(i18t('surveys.deleteFailed'));
         },
     });
-
-    // Open edit modal with current data
-    const openEditModal = () => {
-        if (!survey) return;
-
-        reset({
-            description: survey.description || '',
-            surveyorName: survey.surveyorName || '',
-            surveyorEmail: survey.surveyorEmail || '',
-            dueDate: survey.dueDate ? new Date(survey.dueDate).toISOString().split('T')[0] : '',
-            windowStart: survey.windowStart ? new Date(survey.windowStart).toISOString().split('T')[0] : '',
-            windowEnd: survey.windowEnd ? new Date(survey.windowEnd).toISOString().split('T')[0] : '',
-            completedDate: survey.completedDate ? new Date(survey.completedDate).toISOString().split('T')[0] : '',
-            estimatedCost: survey.estimatedCost?.toString() || '',
-            actualCost: survey.actualCost?.toString() || '',
-            notes: survey.notes || '',
-            conditions: survey.conditions || '',
-        });
-        setFindings(survey.findings || []);
-        setIsEditModalOpen(true);
-    };
-
-    const onSubmit = (formData: UpdateFormData) => {
-        const data = {
-            description: formData.description || undefined,
-            surveyorName: formData.surveyorName || undefined,
-            surveyorEmail: formData.surveyorEmail || undefined,
-            dueDate: formData.dueDate || undefined,
-            windowStart: formData.windowStart || undefined,
-            windowEnd: formData.windowEnd || undefined,
-            completedDate: formData.completedDate || undefined,
-            estimatedCost: formData.estimatedCost ? parseFloat(formData.estimatedCost) : undefined,
-            actualCost: formData.actualCost ? parseFloat(formData.actualCost) : undefined,
-            notes: formData.notes || undefined,
-            conditions: formData.conditions || undefined,
-            findings: findings.length > 0 ? findings : undefined,
-        };
-
-        updateMutation.mutate(data);
-    };
 
     const getDaysUntilDue = (dueDate: string) => {
         const days = Math.ceil((new Date(dueDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
@@ -194,18 +86,34 @@ export default function SurveyDetail() {
 
     const getDueDateBadge = (days: number, status: SurveyStatus) => {
         if (status === 'COMPLETED') {
-            return { text: 'Completed', color: 'bg-n-ok/10 text-n-ok', icon: CheckCircle };
+            return {
+                text: resolveSurveyStatusLabel(SurveyStatus.COMPLETED, i18t),
+                color: 'bg-n-ok/10 text-n-ok',
+                icon: CheckCircle,
+            };
         }
         if (days < 0) {
-            return { text: `${Math.abs(days)} days overdue`, color: 'bg-n-crit/10 text-n-crit', icon: AlertTriangle };
+            return {
+                text: i18t('surveys.daysOverdueCount', { count: Math.abs(days) }),
+                color: 'bg-n-crit/10 text-n-crit',
+                icon: AlertTriangle,
+            };
         }
         if (days === 0) {
-            return { text: 'Due today', color: 'bg-n-warn/10 text-n-warn', icon: Clock };
+            return { text: i18t('surveys.dueToday'), color: 'bg-n-warn/10 text-n-warn', icon: Clock };
         }
         if (days <= 7) {
-            return { text: `${days} days remaining`, color: 'bg-n-warn/10 text-n-warn', icon: Clock };
+            return {
+                text: i18t('surveys.daysRemainingCount', { count: days }),
+                color: 'bg-n-warn/10 text-n-warn',
+                icon: Clock,
+            };
         }
-        return { text: `${days} days remaining`, color: 'bg-n-accent/10 text-n-accent', icon: Calendar };
+        return {
+            text: i18t('surveys.daysRemainingCount', { count: days }),
+            color: 'bg-n-accent/10 text-n-accent',
+            icon: Calendar,
+        };
     };
 
     if (isLoading) {
@@ -223,11 +131,11 @@ export default function SurveyDetail() {
                 <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
                     <AlertTriangle className="w-8 h-8 text-n-crit" />
                 </div>
-                <p className="text-lg font-semibold text-n-text">Survey not found</p>
-                <p className="text-n-muted mt-1 text-sm">The survey may have been deleted or you don't have access.</p>
+                <p className="text-lg font-semibold text-n-text">{i18t('surveys.notFound')}</p>
+                <p className="text-n-muted mt-1 text-sm">{i18t('surveys.notFoundDescription')}</p>
                 <Link to="/surveys" className="btn-secondary mt-4">
                     <ArrowLeft className="w-4 h-4 mr-2" />
-                    Back to Surveys
+                    {i18t('surveys.backToList')}
                 </Link>
             </div>
         );
@@ -246,7 +154,7 @@ export default function SurveyDetail() {
                     className="flex items-center gap-1 text-sm text-n-muted hover:text-n-text transition-colors"
                 >
                     <ArrowLeft className="w-4 h-4" />
-                    Back to Surveys
+                    {i18t('surveys.backToList')}
                 </Link>
             </div>
 
@@ -255,9 +163,16 @@ export default function SurveyDetail() {
                 <div>
                     <div className="flex items-center gap-2 flex-wrap">
                         <h1 className="page-title">
-                            {surveyTypeLabels[survey.surveyType] || survey.surveyType}
+                            {resolveSurveyTypeLabel(survey.surveyType, i18t)}
                         </h1>
-                        <SurveyStatusBadge status={survey.status} />
+                        <span
+                            className={cn(
+                                'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                                surveyStatusColorClass(survey.status),
+                            )}
+                        >
+                            {resolveSurveyStatusLabel(survey.status, i18t)}
+                        </span>
                     </div>
                     <div className="flex items-center gap-2 mt-2 text-sm text-n-muted">
                         <Building2 className="w-4 h-4" />
@@ -277,18 +192,18 @@ export default function SurveyDetail() {
                     {canManage && (
                         <>
                             <button
-                                onClick={openEditModal}
+                                onClick={() => navigate(`/surveys/${survey.id}/edit`)}
                                 className="btn-secondary"
                             >
                                 <Edit className="w-4 h-4 mr-2" />
-                                Edit
+                                {i18t('common.edit')}
                             </button>
                             <button
                                 onClick={() => setShowDeleteConfirm(true)}
                                 className="btn-secondary text-n-crit hover:bg-n-crit/10"
                             >
                                 <Trash2 className="w-4 h-4 mr-2" />
-                                Delete
+                                {i18t('common.delete')}
                             </button>
                         </>
                     )}
@@ -298,9 +213,11 @@ export default function SurveyDetail() {
             {/* Status Bar */}
             {canManage && (
                 <div className="card p-4">
-                    <label className="label text-xs uppercase tracking-wide">Update Status</label>
+                    <label className="label text-xs uppercase tracking-wide">
+                        {i18t('surveys.updateStatus')}
+                    </label>
                     <div className="flex flex-wrap gap-2 mt-2">
-                        {statusOptions.map((option) => (
+                        {SURVEY_STATUS_DEFINITIONS.map((option) => (
                             <button
                                 key={option.value}
                                 onClick={() => statusMutation.mutate(option.value as SurveyStatus)}
@@ -308,13 +225,13 @@ export default function SurveyDetail() {
                                 className={cn(
                                     'flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all',
                                     survey.status === option.value
-                                        ? `${option.color} text-white`
+                                        ? option.colorClass
                                         : 'bg-n-panel-alt hover:bg-n-border/40 text-n-muted',
                                     statusMutation.isPending && 'opacity-50 cursor-not-allowed'
                                 )}
                             >
-                                <span className={cn('w-2 h-2 rounded-full', option.color)} />
-                                {option.label}
+                                <span className={cn('w-2 h-2 rounded-full', option.colorClass)} />
+                                {resolveSurveyStatusLabel(option.value, i18t)}
                             </button>
                         ))}
                     </div>
@@ -333,13 +250,15 @@ export default function SurveyDetail() {
                         <div className="p-4 border-b">
                             <h2 className="font-semibold flex items-center gap-2">
                                 <FileText className="w-5 h-5 text-n-accent" />
-                                Overview
+                                {i18t('surveys.overview')}
                             </h2>
                         </div>
                         <div className="p-4 space-y-4">
                             {survey.description && (
                                 <div>
-                                    <label className="label text-xs uppercase">Description</label>
+                                    <label className="label text-xs uppercase">
+                                        {i18t('surveys.description')}
+                                    </label>
                                     <p className="text-sm mt-1">{survey.description}</p>
                                 </div>
                             )}
@@ -348,9 +267,9 @@ export default function SurveyDetail() {
                                 <div className="flex items-center gap-3 p-3 rounded-lg bg-n-panel-alt">
                                     <Calendar className="w-5 h-5 text-n-muted" />
                                     <div>
-                                        <p className="text-xs text-n-muted">Due Date</p>
+                                        <p className="text-xs text-n-muted">{i18t('surveys.dueDate')}</p>
                                         <p className="font-medium">
-                                            {new Date(survey.dueDate).toLocaleDateString()}
+                                            {formatDateTime(survey.dueDate)}
                                         </p>
                                     </div>
                                 </div>
@@ -361,7 +280,7 @@ export default function SurveyDetail() {
                                 )}>
                                     <DueIcon className="w-5 h-5" />
                                     <div>
-                                        <p className="text-xs opacity-80">Time Status</p>
+                                        <p className="text-xs opacity-80">{i18t('surveys.timeStatus')}</p>
                                         <p className="font-medium">{dueBadge.text}</p>
                                     </div>
                                 </div>
@@ -371,11 +290,11 @@ export default function SurveyDetail() {
                                 <div className="flex items-center gap-3 p-3 rounded-lg bg-n-panel-alt">
                                     <Clock className="w-5 h-5 text-n-muted" />
                                     <div>
-                                        <p className="text-xs text-n-muted">Survey Window</p>
+                                        <p className="text-xs text-n-muted">{i18t('surveys.surveyWindow')}</p>
                                         <p className="font-medium">
-                                            {survey.windowStart && new Date(survey.windowStart).toLocaleDateString()}
+                                            {survey.windowStart && formatDateTime(survey.windowStart)}
                                             {survey.windowStart && survey.windowEnd && ' — '}
-                                            {survey.windowEnd && new Date(survey.windowEnd).toLocaleDateString()}
+                                            {survey.windowEnd && formatDateTime(survey.windowEnd)}
                                         </p>
                                     </div>
                                 </div>
@@ -385,9 +304,11 @@ export default function SurveyDetail() {
                                 <div className="flex items-center gap-3 p-3 rounded-lg bg-green-500/10 text-green-600">
                                     <CheckCircle className="w-5 h-5" />
                                     <div>
-                                        <p className="text-xs opacity-80">Completed</p>
+                                        <p className="text-xs opacity-80">
+                                            {resolveSurveyStatusLabel(SurveyStatus.COMPLETED, i18t)}
+                                        </p>
                                         <p className="font-medium">
-                                            {new Date(survey.completedDate).toLocaleDateString()}
+                                            {formatDateTime(survey.completedDate)}
                                         </p>
                                     </div>
                                 </div>
@@ -406,7 +327,7 @@ export default function SurveyDetail() {
                             <div className="p-4 border-b">
                                 <h2 className="font-semibold flex items-center gap-2">
                                     <User className="w-5 h-5 text-n-accent" />
-                                    Surveyor Information
+                                    {i18t('surveys.surveyorInfo')}
                                 </h2>
                             </div>
                             <div className="p-4 space-y-3">
@@ -441,7 +362,7 @@ export default function SurveyDetail() {
                         <div className="p-4 border-b flex items-center justify-between">
                             <h2 className="font-semibold flex items-center gap-2">
                                 <AlertTriangle className="w-5 h-5 text-n-accent" />
-                                Findings
+                                {i18t('surveys.findings')}
                                 {survey.findings && survey.findings.length > 0 && (
                                     <span className="text-xs bg-n-panel-alt text-n-muted px-2 py-0.5 rounded-full">
                                         {survey.findings.length}
@@ -469,7 +390,7 @@ export default function SurveyDetail() {
                             <div className="p-4 border-b">
                                 <h2 className="font-semibold flex items-center gap-2">
                                     <FileText className="w-5 h-5 text-n-accent" />
-                                    Conditions
+                                    {i18t('surveys.conditions')}
                                 </h2>
                             </div>
                             <div className="p-4">
@@ -487,7 +408,7 @@ export default function SurveyDetail() {
                             className="card"
                         >
                             <div className="p-4 border-b">
-                                <h2 className="font-semibold">Notes</h2>
+                                <h2 className="font-semibold">{i18t('surveys.notes')}</h2>
                             </div>
                             <div className="p-4">
                                 <p className="text-sm whitespace-pre-wrap">{survey.notes}</p>
@@ -505,16 +426,20 @@ export default function SurveyDetail() {
                         className="card"
                     >
                         <div className="p-4 border-b">
-                            <h3 className="font-semibold text-sm">Classification</h3>
+                            <h3 className="font-semibold text-sm">{i18t('surveys.classification')}</h3>
                         </div>
                         <div className="p-4 space-y-4">
                             <div>
-                                <p className="text-xs text-n-muted uppercase">Class Society</p>
-                                <p className="font-medium text-n-text">{classSocietyLabels[survey.classSociety] || survey.classSociety}</p>
+                                <p className="text-xs text-n-muted uppercase">{i18t('surveys.classSociety')}</p>
+                                <p className="font-medium text-n-text">
+                                    {resolveClassSocietyLabel(survey.classSociety, i18t)}
+                                </p>
                             </div>
                             <div>
-                                <p className="text-xs text-n-muted uppercase">Survey Type</p>
-                                <p className="font-medium text-n-text">{surveyTypeLabels[survey.surveyType] || survey.surveyType}</p>
+                                <p className="text-xs text-n-muted uppercase">{i18t('surveys.surveyType')}</p>
+                                <p className="font-medium text-n-text">
+                                    {resolveSurveyTypeLabel(survey.surveyType, i18t)}
+                                </p>
                             </div>
                         </div>
                     </motion.div>
@@ -529,36 +454,36 @@ export default function SurveyDetail() {
                         <div className="p-4 border-b">
                             <h3 className="font-semibold text-sm flex items-center gap-2">
                                 <DollarSign className="w-4 h-4" />
-                                Cost Summary
+                                {i18t('surveys.costSummary')}
                             </h3>
                         </div>
                         <div className="p-4 space-y-4">
                             <div>
-                                <p className="text-xs text-n-muted uppercase">Estimated Cost</p>
+                                <p className="text-xs text-n-muted uppercase">{i18t('surveys.estimatedCost')}</p>
                                 <p className="font-medium text-lg text-n-text">
-                                    {survey.estimatedCost
-                                        ? `$${parseFloat(survey.estimatedCost.toString()).toLocaleString()}`
+                                    {survey.estimatedCost !== null
+                                        ? formatCurrency(survey.estimatedCost)
                                         : '—'}
                                 </p>
                             </div>
-                            {survey.actualCost && (
+                            {survey.actualCost !== null && (
                                 <div>
-                                    <p className="text-xs text-n-muted uppercase">Actual Cost</p>
+                                    <p className="text-xs text-n-muted uppercase">{i18t('surveys.actualCost')}</p>
                                     <p className="font-medium text-lg text-n-text">
-                                        ${parseFloat(survey.actualCost.toString()).toLocaleString()}
+                                        {formatCurrency(survey.actualCost)}
                                     </p>
                                 </div>
                             )}
-                            {survey.estimatedCost && survey.actualCost && (
+                            {survey.estimatedCost !== null && survey.actualCost !== null && (
                                 <div className="pt-2 border-t border-n-border">
-                                    <p className="text-xs text-n-muted uppercase">Variance</p>
+                                    <p className="text-xs text-n-muted uppercase">{i18t('surveys.variance')}</p>
                                     <p className={cn(
                                         'font-medium',
-                                        parseFloat(survey.actualCost.toString()) > parseFloat(survey.estimatedCost.toString())
+                                        survey.actualCost > survey.estimatedCost
                                             ? 'text-n-crit'
                                             : 'text-n-ok'
                                     )}>
-                                        ${(parseFloat(survey.actualCost.toString()) - parseFloat(survey.estimatedCost.toString())).toLocaleString()}
+                                        {formatCurrency(survey.actualCost - survey.estimatedCost)}
                                     </p>
                                 </div>
                             )}
@@ -574,7 +499,7 @@ export default function SurveyDetail() {
                             className="card"
                         >
                             <div className="p-4 border-b">
-                                <h3 className="font-semibold text-sm">Document</h3>
+                                <h3 className="font-semibold text-sm">{i18t('surveys.document')}</h3>
                             </div>
                             <div className="p-4">
                                 <a
@@ -584,7 +509,7 @@ export default function SurveyDetail() {
                                     className="flex items-center gap-2 text-sm text-n-accent hover:underline"
                                 >
                                     <Download className="w-4 h-4" />
-                                    Download Report
+                                    {i18t('surveys.downloadReport')}
                                 </a>
                             </div>
                         </motion.div>
@@ -598,176 +523,30 @@ export default function SurveyDetail() {
                         className="card"
                     >
                         <div className="p-4 border-b">
-                            <h3 className="font-semibold text-sm">Metadata</h3>
+                            <h3 className="font-semibold text-sm">{i18t('surveys.metadata')}</h3>
                         </div>
                         <div className="p-4 space-y-2 text-sm">
                             <div className="flex justify-between">
-                                <span className="text-n-muted">Created</span>
-                                <span className="text-n-text-sub">{new Date(survey.createdAt).toLocaleDateString()}</span>
+                                <span className="text-n-muted">{i18t('surveys.created')}</span>
+                                <span className="text-n-text-sub">{formatDateTime(survey.createdAt)}</span>
                             </div>
                             <div className="flex justify-between">
-                                <span className="text-n-muted">Updated</span>
-                                <span className="text-n-text-sub">{new Date(survey.updatedAt).toLocaleDateString()}</span>
+                                <span className="text-n-muted">{i18t('surveys.updated')}</span>
+                                <span className="text-n-text-sub">{formatDateTime(survey.updatedAt)}</span>
                             </div>
                         </div>
                     </motion.div>
                 </div>
             </div>
 
-            {/* Edit Modal */}
-            <Modal
-                isOpen={isEditModalOpen}
-                onClose={() => setIsEditModalOpen(false)}
-                title="Edit Survey"
-                size="lg"
-            >
-                <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-                    <div>
-                        <label className="label">Description</label>
-                        <textarea
-                            {...register('description')}
-                            className="input"
-                            rows={2}
-                            placeholder="Survey description or scope..."
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label className="label">Surveyor Name</label>
-                            <input
-                                {...register('surveyorName')}
-                                className="input"
-                                placeholder="Name of surveyor"
-                            />
-                        </div>
-                        <div>
-                            <label className="label">Surveyor Email</label>
-                            <input
-                                {...register('surveyorEmail')}
-                                type="email"
-                                className="input"
-                                placeholder="surveyor@example.com"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div>
-                            <label className="label">Due Date</label>
-                            <input
-                                {...register('dueDate')}
-                                type="date"
-                                className="input"
-                            />
-                        </div>
-                        <div>
-                            <label className="label">Window Start</label>
-                            <input
-                                {...register('windowStart')}
-                                type="date"
-                                className="input"
-                            />
-                        </div>
-                        <div>
-                            <label className="label">Window End</label>
-                            <input
-                                {...register('windowEnd')}
-                                type="date"
-                                className="input"
-                            />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="label">Completed Date</label>
-                        <input
-                            {...register('completedDate')}
-                            type="date"
-                            className="input"
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label className="label">Estimated Cost</label>
-                            <input
-                                {...register('estimatedCost')}
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                className="input"
-                                placeholder="0.00"
-                            />
-                        </div>
-                        <div>
-                            <label className="label">Actual Cost</label>
-                            <input
-                                {...register('actualCost')}
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                className="input"
-                                placeholder="0.00"
-                            />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="label">Conditions</label>
-                        <textarea
-                            {...register('conditions')}
-                            className="input"
-                            rows={3}
-                            placeholder="Survey conditions, restrictions, or special requirements..."
-                        />
-                    </div>
-
-                    <div>
-                        <label className="label">Notes</label>
-                        <textarea
-                            {...register('notes')}
-                            className="input"
-                            rows={2}
-                            placeholder="Additional notes..."
-                        />
-                    </div>
-
-                    <div>
-                        <label className="label">Findings</label>
-                        <FindingsList findings={findings} onChange={setFindings} />
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4 border-t">
-                        <button
-                            type="button"
-                            onClick={() => setIsEditModalOpen(false)}
-                            className="btn-secondary"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            className="btn-primary"
-                            disabled={updateMutation.isPending}
-                        >
-                            {updateMutation.isPending && (
-                                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            )}
-                            Update Survey
-                        </button>
-                    </div>
-                </form>
-            </Modal>
-
             {/* Delete Confirmation */}
             <ConfirmDialog
                 isOpen={showDeleteConfirm}
                 onClose={() => setShowDeleteConfirm(false)}
                 onConfirm={() => deleteMutation.mutate()}
-                title="Delete Survey"
-                message="Are you sure you want to delete this survey? This action cannot be undone."
-                confirmText="Delete"
+                title={i18t('surveys.deleteTitle')}
+                message={i18t('surveys.deleteConfirm')}
+                confirmText={i18t('common.delete')}
                 isDestructive
             />
         </div>

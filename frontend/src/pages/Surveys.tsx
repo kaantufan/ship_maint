@@ -1,14 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { surveysAPI, SurveyFilters, Survey, SurveyFinding, SurveyStatus, SurveyType } from '../services/api/surveys';
-import { facilitiesAPI } from '../services/api/facilities';
+import { surveysAPI, SurveyFilters, Survey, SurveyStatus } from '../services/api/surveys';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isManager } from '../store/authStore';
-import { useTerminology } from '../hooks/useTerminology';
-import { SurveyStatusBadge } from '../components/surveys/SurveyStatusBadge';
-import { FindingsList } from '../components/surveys/FindingsList';
 import toast from 'react-hot-toast';
 import {
     ClipboardText as ClipboardList,
@@ -19,100 +15,37 @@ import {
     Buildings as Building2,
     PencilSimple as Edit,
     Trash as Trash2,
-    CircleNotch as Loader2,
     CheckCircle,
 } from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
-import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
-
-interface SurveyFormData {
-    surveyType: string;
-    description: string;
-    classSociety: string;
-    surveyorName: string;
-    surveyorEmail: string;
-    dueDate: string;
-    windowStart: string;
-    windowEnd: string;
-    estimatedCost: string;
-    notes: string;
-    facilityId: string;
-}
-
-// Survey type values — labels resolved via i18n (surveys.types.*)
-const SURVEY_TYPES = Object.values(SurveyType);
-
-// Class society labels
-const classSocietyLabels: Record<string, string> = {
-    DNV: 'DNV',
-    LLOYDS_REGISTER: "Lloyd's Register",
-    BUREAU_VERITAS: 'Bureau Veritas',
-    ABS: 'ABS',
-    NIPPON_KAIJI: 'Nippon Kaiji',
-    CCS: 'CCS',
-    RINA: 'RINA',
-    KOREAN_REGISTER: 'Korean Register',
-    INDIAN_REGISTER: 'Indian Register',
-    TURKISH_LLOYD: 'Turkish Lloyd',
-    OTHER: 'Other',
-};
+import { formatDateTime } from '../lib/format';
+import {
+    CLASS_SOCIETY_DEFINITIONS,
+    SURVEY_STATUS_DEFINITIONS,
+    SURVEY_TYPE_DEFINITIONS,
+    resolveClassSocietyLabel,
+    resolveSurveyStatusLabel,
+    resolveSurveyTypeLabel,
+    surveyStatusColorClass,
+} from '../lib/surveyLabels';
 
 export default function Surveys() {
     const user = useAuthStore((state) => state.user);
-    const t = useTerminology();
     const { t: i18t } = useTranslation();
+    const navigate = useNavigate();
     const queryClient = useQueryClient();
     const canManage = isManager(user);
 
     const [filters, setFilters] = useState<SurveyFilters>({});
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingSurvey, setEditingSurvey] = useState<Survey | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [findings, setFindings] = useState<SurveyFinding[]>([]);
     const [showFilters, setShowFilters] = useState(false);
-
-    const { register, handleSubmit, reset, formState: { errors } } = useForm<SurveyFormData>();
 
     // Fetch surveys
     const { data: surveysData, isLoading, isError } = useQuery({
         queryKey: queryKeys.surveys.all(filters),
         queryFn: () => surveysAPI.getAll(filters),
-    });
-
-    // Fetch facilities for dropdown
-    const { data: facilitiesData } = useQuery({
-        queryKey: queryKeys.facilities.all(),
-        queryFn: () => facilitiesAPI.getAll(),
-        enabled: isModalOpen,
-    });
-
-    // Create mutation
-    const createMutation = useMutation({
-        mutationFn: (data: any) => surveysAPI.create(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
-            toast.success(i18t('surveys.created'));
-            closeModal();
-        },
-        onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || i18t('surveys.createFailed'));
-        },
-    });
-
-    // Update mutation
-    const updateMutation = useMutation({
-        mutationFn: ({ id, data }: { id: string; data: any }) => surveysAPI.update(id, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
-            toast.success(i18t('surveys.updated'));
-            closeModal();
-        },
-        onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || i18t('surveys.updateFailed'));
-        },
     });
 
     // Delete mutation
@@ -140,73 +73,6 @@ export default function Surveys() {
         },
     });
 
-    const openModal = (survey?: Survey) => {
-        if (survey) {
-            setEditingSurvey(survey);
-            reset({
-                surveyType: survey.surveyType,
-                description: survey.description || '',
-                classSociety: survey.classSociety,
-                surveyorName: survey.surveyorName || '',
-                surveyorEmail: survey.surveyorEmail || '',
-                dueDate: survey.dueDate ? new Date(survey.dueDate).toISOString().split('T')[0] : '',
-                windowStart: survey.windowStart ? new Date(survey.windowStart).toISOString().split('T')[0] : '',
-                windowEnd: survey.windowEnd ? new Date(survey.windowEnd).toISOString().split('T')[0] : '',
-                estimatedCost: survey.estimatedCost?.toString() || '',
-                notes: survey.notes || '',
-                facilityId: survey.facilityId,
-            });
-            setFindings(survey.findings || []);
-        } else {
-            setEditingSurvey(null);
-            reset({
-                surveyType: 'ANNUAL',
-                description: '',
-                classSociety: 'DNV',
-                surveyorName: '',
-                surveyorEmail: '',
-                dueDate: '',
-                windowStart: '',
-                windowEnd: '',
-                estimatedCost: '',
-                notes: '',
-                facilityId: '',
-            });
-            setFindings([]);
-        }
-        setIsModalOpen(true);
-    };
-
-    const closeModal = () => {
-        setIsModalOpen(false);
-        setEditingSurvey(null);
-        reset();
-        setFindings([]);
-    };
-
-    const onSubmit = (formData: SurveyFormData) => {
-        const data = {
-            surveyType: formData.surveyType,
-            description: formData.description || undefined,
-            classSociety: formData.classSociety,
-            surveyorName: formData.surveyorName || undefined,
-            surveyorEmail: formData.surveyorEmail || undefined,
-            dueDate: formData.dueDate,
-            windowStart: formData.windowStart || undefined,
-            windowEnd: formData.windowEnd || undefined,
-            estimatedCost: formData.estimatedCost ? parseFloat(formData.estimatedCost) : undefined,
-            notes: formData.notes || undefined,
-            facilityId: formData.facilityId,
-            findings: findings.length > 0 ? findings : undefined,
-        };
-
-        if (editingSurvey) {
-            updateMutation.mutate({ id: editingSurvey.id, data });
-        } else {
-            createMutation.mutate(data);
-        }
-    };
-
     const getDaysUntilDue = (dueDate: string) => {
         const days = Math.ceil((new Date(dueDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
         return days;
@@ -221,8 +87,6 @@ export default function Surveys() {
     };
 
     const surveys: Survey[] = surveysData?.data || [];
-    const facilities = facilitiesData?.data || [];
-
     if (isLoading) {
         return (
             <div className="space-y-6">
@@ -254,7 +118,7 @@ export default function Surveys() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 className="page-title">{i18t('surveys.title')}</h1>
-                    <p className="page-subtitle">{surveys.length} {i18t('surveys.subtitle')}</p>
+                    <p className="page-subtitle">{i18t('surveys.recordCount', { count: surveys.length })}</p>
                 </div>
                 <div className="flex gap-2">
                     <button
@@ -267,7 +131,7 @@ export default function Surveys() {
                     {canManage && (
                         <button
                             className="btn-primary"
-                            onClick={() => openModal()}
+                            onClick={() => navigate('/surveys/new')}
                         >
                             <Plus size={16} className="mr-2" />
                             {i18t('surveys.create')}
@@ -288,12 +152,11 @@ export default function Surveys() {
                                 onChange={(e) => setFilters({ ...filters, status: e.target.value as SurveyStatus || undefined })}
                             >
                                 <option value="">{i18t('surveys.allStatuses')}</option>
-                                <option value="SCHEDULED">{i18t('surveys.statuses.SCHEDULED')}</option>
-                                <option value="DUE_SOON">{i18t('surveys.statuses.DUE_SOON')}</option>
-                                <option value="OVERDUE">{i18t('surveys.statuses.OVERDUE')}</option>
-                                <option value="IN_PROGRESS">{i18t('surveys.statuses.IN_PROGRESS')}</option>
-                                <option value="COMPLETED">{i18t('surveys.statuses.COMPLETED')}</option>
-                                <option value="POSTPONED">{i18t('surveys.statuses.POSTPONED')}</option>
+                                {SURVEY_STATUS_DEFINITIONS.map(({ value }) => (
+                                    <option key={value} value={value}>
+                                        {resolveSurveyStatusLabel(value, i18t)}
+                                    </option>
+                                ))}
                             </select>
                         </div>
                         <div>
@@ -304,8 +167,10 @@ export default function Surveys() {
                                 onChange={(e) => setFilters({ ...filters, surveyType: e.target.value || undefined })}
                             >
                                 <option value="">{i18t('surveys.allTypes')}</option>
-                                {SURVEY_TYPES.map((value) => (
-                                    <option key={value} value={value}>{i18t(`surveys.types.${value}`)}</option>
+                                {SURVEY_TYPE_DEFINITIONS.map(({ value }) => (
+                                    <option key={value} value={value}>
+                                        {resolveSurveyTypeLabel(value, i18t)}
+                                    </option>
                                 ))}
                             </select>
                         </div>
@@ -317,8 +182,10 @@ export default function Surveys() {
                                 onChange={(e) => setFilters({ ...filters, classSociety: e.target.value || undefined })}
                             >
                                 <option value="">{i18t('surveys.allSocieties')}</option>
-                                {Object.entries(classSocietyLabels).map(([value, label]) => (
-                                    <option key={value} value={value}>{label}</option>
+                                {CLASS_SOCIETY_DEFINITIONS.map(({ value }) => (
+                                    <option key={value} value={value}>
+                                        {resolveClassSocietyLabel(value, i18t)}
+                                    </option>
                                 ))}
                             </select>
                         </div>
@@ -360,7 +227,7 @@ export default function Surveys() {
                             : i18t('surveys.noSurveysHint')}
                     </p>
                     {canManage && (
-                        <button className="btn-primary" onClick={() => openModal()}>
+                        <button className="btn-primary" onClick={() => navigate('/surveys/new')}>
                             <Plus size={16} className="mr-2" />
                             {i18t('surveys.addFirst')}
                         </button>
@@ -387,9 +254,16 @@ export default function Surveys() {
                                                 to={`/surveys/${survey.id}`}
                                                 className="font-semibold text-n-text hover:text-n-accent transition-colors"
                                             >
-                                                {i18t(`surveys.types.${survey.surveyType}`, survey.surveyType)}
+                                                {resolveSurveyTypeLabel(survey.surveyType, i18t)}
                                             </Link>
-                                            <SurveyStatusBadge status={survey.status} />
+                                            <span
+                                                className={cn(
+                                                    'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                                                    surveyStatusColorClass(survey.status),
+                                                )}
+                                            >
+                                                {resolveSurveyStatusLabel(survey.status, i18t)}
+                                            </span>
                                             {survey.findings && survey.findings.length > 0 && (
                                                 <span className="text-xs bg-red-500/10 text-red-500 px-2 py-0.5 rounded-full">
                                                     {survey.findings.length} {i18t('surveys.finding')}
@@ -405,7 +279,9 @@ export default function Surveys() {
                                                 {survey.facility.name}
                                             </span>
                                             <span className="flex items-center gap-1.5 text-n-muted">
-                                                <span className="font-medium">{survey.classSociety}</span>
+                                                <span className="font-medium">
+                                                    {resolveClassSocietyLabel(survey.classSociety, i18t)}
+                                                </span>
                                             </span>
                                             {survey.surveyorName && (
                                                 <span className="text-n-muted">
@@ -419,13 +295,13 @@ export default function Surveys() {
                                         <div className={cn('flex items-center gap-1.5 text-sm font-medium', dueDateColor)}>
                                             <Calendar size={14} />
                                             {daysUntilDue < 0
-                                                ? `${Math.abs(daysUntilDue)} ${i18t('surveys.daysOverdue')}`
+                                                ? i18t('surveys.daysOverdueCount', { count: Math.abs(daysUntilDue) })
                                                 : daysUntilDue === 0
                                                     ? i18t('surveys.dueToday')
-                                                    : `${daysUntilDue} ${i18t('surveys.daysRemaining')}`}
+                                                    : i18t('surveys.daysRemainingCount', { count: daysUntilDue })}
                                         </div>
                                         <span className="text-xs text-n-muted">
-                                            {i18t('surveys.dueLabel')} {new Date(survey.dueDate).toLocaleDateString()}
+                                            {i18t('surveys.dueLabel')} {formatDateTime(survey.dueDate)}
                                         </span>
                                     </div>
 
@@ -436,14 +312,16 @@ export default function Surveys() {
                                                     onClick={() => statusMutation.mutate({ id: survey.id, status: SurveyStatus.COMPLETED })}
                                                     className="p-1.5 text-n-muted hover:text-n-ok rounded transition-colors"
                                                     title={i18t('surveys.markCompleted')}
+                                                    aria-label={i18t('surveys.markCompleted')}
                                                 >
                                                     <CheckCircle className="w-4 h-4" />
                                                 </button>
                                             )}
                                             <button
-                                                onClick={() => openModal(survey)}
+                                                onClick={() => navigate(`/surveys/${survey.id}/edit`)}
                                                 className="p-1.5 text-n-muted hover:text-n-text rounded transition-colors"
                                                 title={i18t('common.edit')}
+                                                aria-label={i18t('common.edit')}
                                             >
                                                 <Edit className="w-4 h-4" />
                                             </button>
@@ -451,6 +329,7 @@ export default function Surveys() {
                                                 onClick={() => setDeleteId(survey.id)}
                                                 className="p-1.5 text-n-muted hover:text-n-crit rounded transition-colors"
                                                 title={i18t('common.delete')}
+                                                aria-label={i18t('common.delete')}
                                             >
                                                 <Trash2 className="w-4 h-4" />
                                             </button>
@@ -462,160 +341,6 @@ export default function Surveys() {
                     })}
                 </div>
             )}
-
-            {/* Add/Edit Modal */}
-            <Modal
-                isOpen={isModalOpen}
-                onClose={closeModal}
-                title={editingSurvey ? i18t('surveys.edit') : i18t('surveys.create')}
-                size="lg"
-            >
-                <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label className="label">{i18t('surveys.surveyType')} *</label>
-                            <select
-                                {...register('surveyType', { required: i18t('surveys.typeRequired') })}
-                                className="input"
-                            >
-                                {SURVEY_TYPES.map((value) => (
-                                    <option key={value} value={value}>{i18t(`surveys.types.${value}`)}</option>
-                                ))}
-                            </select>
-                            {errors.surveyType && (
-                                <p className="text-sm text-n-crit mt-1">{errors.surveyType.message}</p>
-                            )}
-                        </div>
-                        <div>
-                            <label className="label">{i18t('surveys.classSociety')} *</label>
-                            <select
-                                {...register('classSociety', { required: i18t('surveys.classSocietyRequired') })}
-                                className="input"
-                            >
-                                {Object.entries(classSocietyLabels).map(([value, label]) => (
-                                    <option key={value} value={value}>{label}</option>
-                                ))}
-                            </select>
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="label">{t.facility} *</label>
-                        <select
-                            {...register('facilityId', { required: i18t('surveys.dueDateRequired') })}
-                            className="input"
-                        >
-                            <option value="">{i18t('common.select')}...</option>
-                            {facilities.map((f: any) => (
-                                <option key={f.id} value={f.id}>{f.name}</option>
-                            ))}
-                        </select>
-                        {errors.facilityId && (
-                            <p className="text-sm text-n-crit mt-1">{errors.facilityId.message}</p>
-                        )}
-                    </div>
-
-                    <div>
-                        <label className="label">{i18t('surveys.description')}</label>
-                        <textarea
-                            {...register('description')}
-                            className="input"
-                            rows={2}
-                            placeholder={i18t('surveys.descriptionPlaceholder')}
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label className="label">{i18t('surveys.surveyorName')}</label>
-                            <input
-                                {...register('surveyorName')}
-                                className="input"
-                                placeholder={i18t('surveys.surveyorNamePlaceholder')}
-                            />
-                        </div>
-                        <div>
-                            <label className="label">{i18t('surveys.surveyorEmail')}</label>
-                            <input
-                                {...register('surveyorEmail')}
-                                type="email"
-                                className="input"
-                                placeholder={i18t('surveys.surveyorEmailPlaceholder')}
-                            />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div>
-                            <label className="label">{i18t('surveys.dueDate')} *</label>
-                            <input
-                                {...register('dueDate', { required: i18t('surveys.dueDateRequired') })}
-                                type="date"
-                                className="input"
-                            />
-                        </div>
-                        <div>
-                            <label className="label">{i18t('surveys.windowStart')}</label>
-                            <input
-                                {...register('windowStart')}
-                                type="date"
-                                className="input"
-                            />
-                        </div>
-                        <div>
-                            <label className="label">{i18t('surveys.windowEnd')}</label>
-                            <input
-                                {...register('windowEnd')}
-                                type="date"
-                                className="input"
-                            />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="label">{i18t('surveys.estimatedCost')}</label>
-                        <input
-                            {...register('estimatedCost')}
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            className="input"
-                            placeholder="0.00"
-                        />
-                    </div>
-
-                    <div>
-                        <label className="label">{i18t('surveys.notes')}</label>
-                        <textarea
-                            {...register('notes')}
-                            className="input"
-                            rows={2}
-                            placeholder={i18t('surveys.notesPlaceholder')}
-                        />
-                    </div>
-
-                    <div>
-                        <label className="label">{i18t('surveys.findings')}</label>
-                        <FindingsList findings={findings} onChange={setFindings} />
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4 border-t">
-                        <button type="button" onClick={closeModal} className="btn-secondary">
-                            {i18t('surveys.cancel')}
-                        </button>
-                        <button
-                            type="submit"
-                            className="btn-primary"
-                            disabled={createMutation.isPending || updateMutation.isPending}
-                        >
-                            {(createMutation.isPending || updateMutation.isPending) && (
-                                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            )}
-                            {editingSurvey ? i18t('surveys.update') : i18t('common.create')}
-                        </button>
-                    </div>
-                </form>
-            </Modal>
 
             {/* Delete Confirmation */}
             <ConfirmDialog

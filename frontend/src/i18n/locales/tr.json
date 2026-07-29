@@ -211,7 +211,7 @@
     "facilities": "Tesisler",
     "inventory": "Envanter",
     "suppliers": "Tedarikçiler",
-    "manuals": "El Kitapları",
+    "manuals": "Kılavuzlar",
     "personnel": "Personel",
     "settings": "Ayarlar",
     "account": "Hesabım",
@@ -1623,7 +1623,7 @@
     "deleteNotification": "Bildirimi sil"
   },
   "manuals": {
-    "title": "El Kitapları",
+    "title": "Kılavuzlar",
     "subtitle": "Teknik dokümanlar ve kullanım kılavuzları",
     "searchPlaceholder": "Kılavuzlarda ara...",
     "all": "Tümü",
@@ -1826,7 +1826,7 @@
     "facilityRequired": "Tesis gereklidir"
   },
   "surveys": {
-    "title": "Anketler",
+    "title": "Sörveyler",
     "subtitle": "anket kayıtlı",
     "create": "Yeni Anket",
     "edit": "Anketi Düzenle",
@@ -1930,7 +1930,60 @@
     "conditionsPlaceholder": "Koşulları veya gözlemleri girin...",
     "certificateAssociation": "Sertifika İlişkisi",
     "relatedCertificate": "İlgili Sertifika",
-    "noCertificate": "Sertifika yok"
+    "noCertificate": "Sertifika yok",
+    "recordCount": "{{count}} sörvey kaydı",
+    "daysOverdueCount": "{{count}} gün gecikmiş",
+    "daysRemainingCount": "{{count}} gün kaldı",
+    "unknownType": "Bilinmeyen sörvey türü",
+    "unknownClassSociety": "Bilinmeyen klas kuruluşu",
+    "unknownStatus": "Bilinmeyen sörvey durumu",
+    "unknownFindingSeverity": "Bilinmeyen önem derecesi",
+    "unknownFindingStatus": "Bilinmeyen bulgu durumu",
+    "classSocieties": {
+      "DNV": "DNV",
+      "LLOYDS_REGISTER": "Lloyd's Register",
+      "BUREAU_VERITAS": "Bureau Veritas",
+      "ABS": "ABS",
+      "NIPPON_KAIJI": "Nippon Kaiji",
+      "CCS": "CCS",
+      "RINA": "RINA",
+      "KOREAN_REGISTER": "Korean Register",
+      "INDIAN_REGISTER": "Indian Register",
+      "TURKISH_LLOYD": "Türk Loydu",
+      "OTHER": "Diğer"
+    },
+    "noFindings": "Kaydedilmiş bulgu yok",
+    "findingSeverities": {
+      "minor": "Hafif",
+      "major": "Önemli",
+      "critical": "Kritik"
+    },
+    "findingStatuses": {
+      "open": "Açık",
+      "in_progress": "Devam Ediyor",
+      "resolved": "Çözüldü"
+    },
+    "findingResolvedOn": "{{date}} tarihinde çözüldü",
+    "markFindingResolved": "Bulguyu çözüldü olarak işaretle",
+    "findingDescription": "Bulgu açıklaması",
+    "findingDescriptionPlaceholder": "Bulguyu açıklayın...",
+    "findingSeverity": "Bulgunun önem derecesi",
+    "findingStatus": "Bulgu durumu",
+    "findingNotes": "Bulgu notları",
+    "findingNotesPlaceholder": "Ek bulgu notları (isteğe bağlı)...",
+    "addFinding": "Bulgu Ekle",
+    "costPlaceholder": "0,00",
+    "notFound": "Sörvey bulunamadı",
+    "notFoundDescription": "Sörvey silinmiş olabilir veya erişim yetkiniz olmayabilir.",
+    "overview": "Genel Bakış",
+    "timeStatus": "Zaman Durumu",
+    "surveyWindow": "Sörvey Aralığı",
+    "classification": "Klaslama",
+    "costSummary": "Maliyet Özeti",
+    "variance": "Fark",
+    "document": "Belge",
+    "downloadReport": "Raporu İndir",
+    "metadata": "Meta Veriler"
   },
   "modules": {
     "certificates": "Sertifikalar",
@@ -1945,7 +1998,7 @@
     "work_orders": "İş Emirleri",
     "inventory": "Envanter",
     "documents": "Dokümanlar",
-    "manuals": "El Kitapları",
+    "manuals": "Kılavuzlar",
     "notifications": "Bildirimler",
     "analytics": "Analitik"
   },

@@ -18,9 +18,8 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useParams: () => ({}),
 }));
 
-vi.mock('../services/api/surveys', () => ({
-  SurveyType: { ANNUAL: 'ANNUAL', INITIAL: 'INITIAL' },
-  ClassSociety: { DNV: 'DNV' },
+vi.mock('../services/api/surveys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/api/surveys')>()),
   surveysAPI: mocks.surveysAPI,
 }));
 
