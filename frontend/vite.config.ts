@@ -29,7 +29,7 @@ export default defineConfig(({ mode }) => ({
         ...serwist({
             // Bump the worker URL when its cache contract changes. This also
             // escapes any stale CDN object left behind by the previous v1 URL.
-            swSrc: 'sw.ts',
+            swSrc: 'src/pwa/workerEntry.ts',
             swDest: 'sw-network-only-v4.js',
             swUrl: '/sw-network-only-v4.js',
             globDirectory: 'dist',

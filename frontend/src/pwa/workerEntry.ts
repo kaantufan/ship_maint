@@ -2,7 +2,7 @@
 
 import type { PrecacheEntry, SerwistGlobalConfig } from 'serwist';
 
-import { createNerythServiceWorker } from './src/pwa/serviceWorker';
+import { createNerythServiceWorker } from './serviceWorker';
 
 declare global {
     interface WorkerGlobalScope extends SerwistGlobalConfig {
