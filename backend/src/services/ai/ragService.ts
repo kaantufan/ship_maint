@@ -15,13 +15,19 @@ import logger from '../../config/logger';
 
 // --- Prompt injection defense ---
 
+const FORMAT_CHARACTER_PATTERN = /\p{Cf}/gu;
+
+function normalizeSanitizerInput(value: string): string {
+  return value.normalize('NFKC').replace(FORMAT_CHARACTER_PATTERN, '');
+}
+
 /**
  * Sanitize user input to mitigate prompt injection attacks.
  * Strips common injection patterns while preserving legitimate questions.
  */
 /** Exported for A-06 */
 export function sanitizeUserInput(input: string): string {
-  let clean = input;
+  let clean = normalizeSanitizerInput(input);
 
   // Strip attempts to override system prompt
   clean = clean.replace(/ignore\s+(all\s+)?(previous|above|prior)\s+(instructions|prompts|rules)/gi, '');
@@ -56,7 +62,10 @@ export function sanitizeUserInput(input: string): string {
  */
 /** Exported for A-06 */
 export function sanitizeContext(context: string): string {
-  let clean = context;
+  // Compatibility-normalize and remove format characters before matching.
+  // Provider normalization must never be able to create a dangerous phrase
+  // only after this injection-defense boundary.
+  let clean = normalizeSanitizerInput(context);
 
   // Strip instruction-like patterns from document content
   clean = clean.replace(/ignore\s+(all\s+)?(previous|above|prior)\s+(instructions|prompts|rules)/gi, '[removed]');

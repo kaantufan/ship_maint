@@ -10,13 +10,8 @@ const { mockLogger, mockPdfParse } = vi.hoisted(() => ({
     mockPdfParse: vi.fn(),
 }));
 
-vi.mock('../../config/logger', () => ({
-    default: mockLogger,
-}));
-
-vi.mock('pdf-parse', () => ({
-    default: mockPdfParse,
-}));
+vi.mock('../../config/logger', () => ({ default: mockLogger }));
+vi.mock('pdf-parse', () => ({ default: mockPdfParse }));
 
 import { extractText, processDocument } from './documentProcessor';
 
@@ -33,15 +28,35 @@ interface MockPdfOptions {
     pagerender?(page: MockPdfPage): Promise<string>;
 }
 
-function mockPage(pageToken: string, content: string): MockPdfPage {
+const metadata = {
+    companyId: 'company-1',
+    documentId: 'document-1',
+    facilityId: 'facility-1',
+};
+
+function mockPage(content: string): MockPdfPage {
     return {
         getTextContent: async () => ({
-            items: [{
-                str: `${pageToken} ${content}`,
-                transform: [1, 0, 0, 1, 0, 100],
-            }],
+            items: content
+                ? [{
+                    str: content,
+                    transform: [1, 0, 0, 1, 0, 100],
+                }]
+                : [],
         }),
     };
+}
+
+function installPdfPages(contents: string[]): void {
+    const pages = contents.map(mockPage);
+    mockPdfParse.mockImplementation(async (_content: Buffer, options?: MockPdfOptions) => {
+        if (!options?.pagerender) throw new Error('pagerender missing');
+        const rendered = await Promise.all(pages.map(page => options.pagerender!(page)));
+        return {
+            numpages: pages.length,
+            text: rendered.join('\n\n'),
+        };
+    });
 }
 
 describe('documentProcessor fail-closed PDF contract', () => {
@@ -54,86 +69,138 @@ describe('documentProcessor fail-closed PDF contract', () => {
 
         await expect(
             extractText(Buffer.from('%PDF-broken'), 'application/pdf'),
-        ).rejects.toMatchObject({
-            code: 'PDF_EXTRACTION_FAILED',
-        });
+        ).rejects.toMatchObject({ code: 'PDF_EXTRACTION_FAILED' });
+        expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(
+            'PDF content extraction unavailable',
+        );
     });
 
-    it('rejects a PDF with no extracted text instead of producing an empty successful index', async () => {
+    it('rejects a PDF with no extracted text', async () => {
+        installPdfPages(['', '   ']);
+
+        await expect(
+            processDocument(Buffer.from('%PDF-empty'), 'application/pdf', metadata),
+        ).rejects.toMatchObject({ code: 'EMPTY_DOCUMENT' });
+    });
+
+    it('preserves physical page numbers across an intermediate blank page', async () => {
+        installPdfPages([
+            'FIRST-PAGE isolation instructions',
+            '',
+            'THIRD-PAGE controlled restart instructions',
+        ]);
+
+        const result = await processDocument(
+            Buffer.from('%PDF-page-aware'),
+            'application/pdf',
+            metadata,
+            { targetSize: 200, overlap: 0 },
+        );
+
+        expect(result.pageCount).toBe(3);
+        expect(result.pages).toEqual([
+            { pageNumber: 1, content: 'FIRST-PAGE isolation instructions' },
+            { pageNumber: 2, content: '' },
+            { pageNumber: 3, content: 'THIRD-PAGE controlled restart instructions' },
+        ]);
+        expect(result.chunks.find(chunk => chunk.content.includes('THIRD-PAGE'))?.metadata)
+            .toMatchObject({ pageNumber: 3, pageStart: 3, pageEnd: 3 });
+    });
+
+    it('marks cross-page overlap with both truthful endpoints', async () => {
+        installPdfPages([
+            `PAGE-ONE ${'isolation '.repeat(8)}`,
+            `PAGE-TWO ${'restart '.repeat(8)}`,
+        ]);
+
+        const result = await processDocument(
+            Buffer.from('%PDF-overlap'),
+            'application/pdf',
+            metadata,
+            { targetSize: 500, overlap: 24 },
+        );
+
+        expect(result.chunks).toHaveLength(2);
+        expect(result.chunks[0].metadata).toMatchObject({
+            pageNumber: 1,
+            pageStart: 1,
+            pageEnd: 1,
+        });
+        expect(result.chunks[1].metadata).toMatchObject({
+            pageStart: 1,
+            pageEnd: 2,
+        });
+        expect(result.chunks[1].metadata).not.toHaveProperty('pageNumber');
+        expect(result.chunks[1].content).toContain('PAGE-TWO');
+    });
+
+    it('keeps every long single-page chunk attributed to that page', async () => {
+        installPdfPages([`LONG-PAGE ${'calibration procedure. '.repeat(30)}`]);
+
+        const result = await processDocument(
+            Buffer.from('%PDF-long-page'),
+            'application/pdf',
+            metadata,
+            { targetSize: 90, overlap: 12 },
+        );
+
+        expect(result.chunks.length).toBeGreaterThan(2);
+        expect(result.chunks.every(chunk => (
+            chunk.metadata.pageNumber === 1
+            && chunk.metadata.pageStart === 1
+            && chunk.metadata.pageEnd === 1
+        ))).toBe(true);
+    });
+
+    it('fails when the parser ignores the required pagerender callback', async () => {
         mockPdfParse.mockResolvedValue({
             numpages: 2,
-            text: '   \n\t  ',
+            text: 'parser fallback text without physical provenance',
         });
 
         await expect(
-            processDocument(
-                Buffer.from('%PDF-empty'),
-                'application/pdf',
-                {
-                    companyId: 'company-1',
-                    documentId: 'document-1',
-                    facilityId: 'facility-1',
-                },
-            ),
-        ).rejects.toMatchObject({
-            code: 'EMPTY_DOCUMENT',
-        });
+            processDocument(Buffer.from('%PDF-no-pagerender'), 'application/pdf', metadata),
+        ).rejects.toMatchObject({ code: 'PDF_EXTRACTION_FAILED' });
     });
 
-    it('attaches traceable PDF page metadata to every produced chunk', async () => {
-        let pagerenderProvided = false;
-        let pagerenderCallCount = 0;
-        const pages = [
-            mockPage(
-                'ISOLATION-PAGE-ONE',
-                'Before service, isolate the incoming supply and verify zero energy. '.repeat(8),
-            ),
-            mockPage(
-                'RESTART-PAGE-TWO',
-                'After inspection, close the guard and follow the controlled restart sequence. '.repeat(8),
-            ),
-        ];
+    it('fails the complete extraction when any pagerender call fails', async () => {
+        const goodPage = mockPage('GOOD');
+        const badPage: MockPdfPage = {
+            getTextContent: async () => {
+                throw new Error('page decode failed');
+            },
+        };
         mockPdfParse.mockImplementation(async (_content: Buffer, options?: MockPdfOptions) => {
-            pagerenderProvided = typeof options?.pagerender === 'function';
-            const renderedPages = options?.pagerender
-                ? await Promise.all(pages.map((page) => {
-                    pagerenderCallCount += 1;
-                    return options.pagerender!(page);
-                }))
-                : pages.map((page, index) => (
-                    index === 0
-                        ? `ISOLATION-PAGE-ONE ${'isolation procedure '.repeat(20)}`
-                        : `RESTART-PAGE-TWO ${'restart sequence '.repeat(20)}`
-                ));
-            return {
-                numpages: pages.length,
-                text: renderedPages.join('\n\n'),
-            };
+            await options?.pagerender?.(goodPage);
+            await options?.pagerender?.(badPage);
+            return { numpages: 2, text: 'partial text' };
         });
 
-        const chunks = await processDocument(
-            Buffer.from('%PDF-page-aware'),
-            'application/pdf',
-            {
-                companyId: 'company-1',
-                documentId: 'document-1',
-                facilityId: 'facility-1',
-            },
+        await expect(
+            processDocument(Buffer.from('%PDF-partial'), 'application/pdf', metadata),
+        ).rejects.toMatchObject({ code: 'PDF_EXTRACTION_FAILED' });
+    });
+});
+
+describe('documentProcessor source-level text contract', () => {
+    it.each([
+        ['text/plain', 'plain source text'],
+        ['text/markdown', '# Markdown source'],
+    ])('keeps %s chunks free of invented page metadata', async (mimeType, content) => {
+        const result = await processDocument(
+            Buffer.from(content),
+            mimeType,
+            metadata,
+            { targetSize: 50, overlap: 10 },
         );
 
-        expect(pagerenderProvided).toBe(true);
-        expect(pagerenderCallCount).toBe(pages.length);
-        expect(chunks.length).toBeGreaterThan(0);
-        const pageOneChunks = chunks.filter((chunk) => chunk.content.includes('ISOLATION-PAGE-ONE'));
-        const pageTwoChunks = chunks.filter((chunk) => chunk.content.includes('RESTART-PAGE-TWO'));
-
-        expect(pageOneChunks.length).toBeGreaterThan(0);
-        expect(pageTwoChunks.length).toBeGreaterThan(0);
-        expect(pageOneChunks.every((chunk) => (
-            chunk.metadata.pageStart === 1 && chunk.metadata.pageEnd === 1
-        ))).toBe(true);
-        expect(pageTwoChunks.every((chunk) => (
-            chunk.metadata.pageStart === 2 && chunk.metadata.pageEnd === 2
-        ))).toBe(true);
+        expect(result.pageCount).toBeUndefined();
+        expect(result.pages).toBeUndefined();
+        expect(result.chunks.length).toBeGreaterThan(0);
+        for (const chunk of result.chunks) {
+            expect(chunk.metadata).not.toHaveProperty('pageNumber');
+            expect(chunk.metadata).not.toHaveProperty('pageStart');
+            expect(chunk.metadata).not.toHaveProperty('pageEnd');
+        }
     });
 });

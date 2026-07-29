@@ -184,6 +184,72 @@ describe('useAIChat — sendMessage() success', () => {
         });
     });
 
+    it('preserves document and page-range citations from the non-stream response', async () => {
+        mockAiChat.mockResolvedValueOnce({
+            data: {
+                answer: 'Range answer',
+                sources: [{
+                    content: 'Exact cited substring',
+                    similarity: 0.91,
+                    sourceDocument: 'separator-manual.pdf',
+                    pageStart: 53,
+                    pageEnd: 54,
+                }],
+                confidence: 0.91,
+                conversationId: 'conv-range',
+            },
+        });
+        const { result } = renderHook(() => useAIChat('MANUAL', { streaming: false }), {
+            wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+            await result.current.sendMessage('What is the interval?');
+        });
+
+        const assistant = result.current.messages.find(message => message.role === 'assistant');
+        expect(assistant?.sources).toEqual([{
+            content: 'Exact cited substring',
+            similarity: 0.91,
+            sourceDocument: 'separator-manual.pdf',
+            pageStart: 53,
+            pageEnd: 54,
+        }]);
+    });
+
+    it('bounds untrusted citation count, source names and content without inventing pages', async () => {
+        mockAiChat.mockResolvedValueOnce({
+            data: {
+                answer: 'Bounded answer',
+                sources: Array.from({ length: 25 }, (_unused, index) => ({
+                    content: `${index}:${'C'.repeat(7000)}`,
+                    similarity: 0.8,
+                    sourceDocument: `manual-${index}-${'S'.repeat(200)}`,
+                    pageStart: 9,
+                })),
+                confidence: 0.8,
+                conversationId: 'conv-bounded',
+            },
+        });
+        const { result } = renderHook(() => useAIChat('MANUAL', { streaming: false }), {
+            wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+            await result.current.sendMessage('Bound citations');
+        });
+
+        const sources = result.current.messages
+            .find(message => message.role === 'assistant')
+            ?.sources;
+        expect(sources).toHaveLength(20);
+        expect(sources?.[0].content).toHaveLength(6000);
+        expect(sources?.[0].sourceDocument).toHaveLength(120);
+        expect(sources?.[0]).not.toHaveProperty('pageNumber');
+        expect(sources?.[0]).not.toHaveProperty('pageStart');
+        expect(sources?.[0]).not.toHaveProperty('pageEnd');
+    });
+
     it('calls aiAPI.chat with correct chatbotType and message', async () => {
         const { result } = renderHook(() => useAIChat('MAINTENANCE', { streaming: false }), {
             wrapper: createWrapper(),
@@ -362,6 +428,48 @@ describe('useAIChat — session boundary', () => {
         expect(fetchMock).not.toHaveBeenCalled();
         expect(result.current.error).toMatchObject({ code: 'ONLINE_REQUIRED' });
         expect(result.current.isLoading).toBe(false);
+    });
+
+    it('preserves typed legacy single-page citations from the terminal SSE chunk', async () => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        const payload = [
+            'data: {"content":"Stream answer","done":false}',
+            'data: {"content":"","done":true,"sources":[{"content":"Page evidence","similarity":0.88,"sourceDocument":"generator.pdf","pageNumber":32}],"confidence":0.88,"conversationId":"conv-stream"}',
+        ].join('\n\n') + '\n\n';
+        const encoded = new TextEncoder().encode(payload);
+        let delivered = false;
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            body: {
+                getReader: () => ({
+                    read: vi.fn(async () => {
+                        if (delivered) return { done: true, value: undefined };
+                        delivered = true;
+                        return { done: false, value: encoded };
+                    }),
+                }),
+            },
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const { result } = renderHook(() => useAIChat('MANUAL'), {
+            wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+            await result.current.sendMessage('Read the fault page');
+        });
+
+        const assistant = result.current.messages.find(message => message.role === 'assistant');
+        expect(assistant?.sources).toEqual([{
+            content: 'Page evidence',
+            similarity: 0.88,
+            sourceDocument: 'generator.pdf',
+            pageNumber: 32,
+            pageStart: 32,
+            pageEnd: 32,
+        }]);
+        expect(result.current.conversationId).toBe('conv-stream');
     });
 
     it('aborts an active stream when the owning UI unmounts', async () => {

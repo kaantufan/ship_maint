@@ -29,6 +29,8 @@ import {
     DOCUMENT_FACILITY_INCLUDE,
     resolveDocumentFacilityScope,
 } from '../facilityScopeService';
+import { sanitizeContext } from './ragService';
+import { markProviderContextPrepared } from './providerContextBoundary';
 
 /** Document processing result */
 export interface ProcessedDocument {
@@ -48,21 +50,30 @@ export interface VectorSearchResult {
     similarity: number;
     metadata: {
         sourceDocument?: string;
+        fileName?: string;
         chunkIndex?: number;
         pageNumber?: number;
+        pageStart?: number;
+        pageEnd?: number;
         [key: string]: unknown;
     };
 }
 
+export interface RAGSourceCitation {
+    content: string;
+    similarity: number;
+    sourceDocument?: string;
+    pageNumber?: number;
+    pageStart?: number;
+    pageEnd?: number;
+}
+
+export type ProviderContextProjection = (value: string) => string;
+
 /** RAG context assembled for LLM */
 export interface RAGContext {
     content: string;
-    sources: Array<{
-        content: string;
-        similarity: number;
-        sourceDocument?: string;
-        pageNumber?: number;
-    }>;
+    sources: RAGSourceCitation[];
     totalTokens: number;
 }
 
@@ -92,6 +103,91 @@ const MAX_CONTEXT_LENGTH = 4000;
 
 /** Fixed pgvector dimension contract for the configured production embedding column. */
 const EMBEDDING_DIMENSIONS = 1536;
+const MAX_PROMPT_SOURCE_NAME_LENGTH = 120;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function firstNonEmptyString(...values: unknown[]): string | undefined {
+    for (const value of values) {
+        if (typeof value !== 'string') continue;
+        const normalized = value.trim();
+        if (normalized) return normalized;
+    }
+    return undefined;
+}
+
+function positiveInteger(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0
+        ? value
+        : undefined;
+}
+
+function normalizePageMetadata(metadata: Record<string, unknown>): {
+    pageNumber?: number;
+    pageStart?: number;
+    pageEnd?: number;
+} {
+    const pageStart = positiveInteger(metadata.pageStart);
+    const pageEnd = positiveInteger(metadata.pageEnd);
+    if (pageStart !== undefined && pageEnd !== undefined && pageStart <= pageEnd) {
+        return {
+            pageStart,
+            pageEnd,
+            ...(pageStart === pageEnd ? { pageNumber: pageStart } : {}),
+        };
+    }
+
+    const legacyPageNumber = positiveInteger(metadata.pageNumber);
+    if (legacyPageNumber !== undefined) {
+        return {
+            pageNumber: legacyPageNumber,
+            pageStart: legacyPageNumber,
+            pageEnd: legacyPageNumber,
+        };
+    }
+    return {};
+}
+
+function sanitizePromptSourceName(
+    value: unknown,
+    projectProviderText: ProviderContextProjection,
+): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const normalized = sanitizeContext(value.normalize('NFKC'));
+    const withoutUntrustedMarkers = Array.from(normalized)
+        .map((character) => {
+            const codePoint = character.codePointAt(0) ?? 0;
+            return codePoint <= 31
+                || codePoint === 127
+                || '[]{}<>'.includes(character)
+                ? ' '
+                : character;
+        })
+        .join('');
+    const providerSafe = projectProviderText(
+        withoutUntrustedMarkers.replace(/\s+/g, ' ').trim(),
+    );
+    const sanitized = providerSafe
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, MAX_PROMPT_SOURCE_NAME_LENGTH);
+    return sanitized || undefined;
+}
+
+function formatPromptPageMarker(pages: {
+    pageNumber?: number;
+    pageStart?: number;
+    pageEnd?: number;
+}): string {
+    if (pages.pageStart !== undefined && pages.pageEnd !== undefined) {
+        return pages.pageStart === pages.pageEnd
+            ? ` (Page ${pages.pageStart})`
+            : ` (Pages ${pages.pageStart}-${pages.pageEnd})`;
+    }
+    return '';
+}
 
 /**
  * Enforce the active facility boundary at the service layer. HTTP routes and
@@ -174,11 +270,11 @@ async function storeEmbeddings(
 
                 await tx.$executeRaw`
                     INSERT INTO document_embeddings (
-                        id, content, embedding, metadata, "documentId", "sourceKey", "companyId", "facilityId", "createdAt"
+                        id, content, embedding, metadata, "documentId", "sourceKey", "chunkIndex", "companyId", "facilityId", "createdAt"
                     ) VALUES (
                         gen_random_uuid(),
                         ${chunk.content},
-                        ${vectorString}::vector,
+                        ${vectorString}::vector(1536),
                         ${JSON.stringify({
                             ...chunk.metadata,
                             sourceDocument: chunk.metadata.sourceDocument,
@@ -186,6 +282,7 @@ async function storeEmbeddings(
                         })},
                         ${documentId},
                         ${sourceKey},
+                        ${chunk.metadata.chunkIndex},
                         ${companyId},
                         ${facilityId},
                         NOW()
@@ -516,12 +613,12 @@ export async function searchVectors(
         // Facility isolation is mandatory for every vector query. NULL legacy
         // rows are quarantined by reconciliation and never enter a result set.
         params.push(facilityId);
-        filterClause += ` AND "facilityId" = $${params.length}`;
+        filterClause += ` AND de."facilityId" = $${params.length}`;
 
         // Document filter (push first, then reference post-push index)
         if (documentIds && documentIds.length > 0) {
             params.push(documentIds);
-            filterClause += ` AND "documentId" = ANY($${params.length}::uuid[])`;
+            filterClause += ` AND de."documentId" = ANY($${params.length}::uuid[])`;
         }
 
         const results = await db.$queryRawUnsafe<
@@ -531,19 +628,26 @@ export async function searchVectors(
                 content: string;
                 metadata: string;
                 similarity: number;
+                documentTitle?: string | null;
+                documentFileName?: string | null;
             }>
         >(
             `SELECT
-                id,
-                "sourceKey",
-                content,
-                metadata::text as metadata,
-                1 - (embedding <=> $1::vector) as similarity
-            FROM document_embeddings
-            WHERE "companyId" = $2
-                AND embedding IS NOT NULL
+                de.id,
+                de."sourceKey",
+                de.content,
+                de.metadata::text as metadata,
+                d.title AS "documentTitle",
+                d."fileName" AS "documentFileName",
+                1 - (de.embedding <=> $1::vector) as similarity
+            FROM document_embeddings de
+            LEFT JOIN documents d
+                ON d.id = de."documentId"
+                AND d."companyId" = de."companyId"
+            WHERE de."companyId" = $2
+                AND de.embedding IS NOT NULL
                 ${filterClause}
-            ORDER BY embedding <=> $1::vector
+            ORDER BY de.embedding <=> $1::vector
             LIMIT $3`,
             ...params
         );
@@ -551,13 +655,29 @@ export async function searchVectors(
         // Parse and filter results
         const filteredResults = results
             .filter(r => r.similarity >= similarityThreshold)
-            .map(r => ({
-                id: r.id,
-                sourceKey: r.sourceKey,
-                content: r.content,
-                similarity: r.similarity,
-                metadata: JSON.parse(r.metadata || '{}'),
-            }));
+            .map(r => {
+                const parsed = JSON.parse(r.metadata || '{}') as unknown;
+                const metadata = isRecord(parsed) ? { ...parsed } : {};
+                const sourceDocument = firstNonEmptyString(
+                    metadata.sourceDocument,
+                    metadata.fileName,
+                    r.documentTitle,
+                    r.documentFileName,
+                    r.sourceKey,
+                );
+                const pages = normalizePageMetadata(metadata);
+                return {
+                    id: r.id,
+                    sourceKey: r.sourceKey,
+                    content: r.content,
+                    similarity: r.similarity,
+                    metadata: {
+                        ...metadata,
+                        ...(sourceDocument ? { sourceDocument } : {}),
+                        ...pages,
+                    },
+                };
+            });
 
         logger.info('Vector search completed', {
             companyId,
@@ -592,42 +712,56 @@ export async function searchVectors(
  */
 export function assembleContext(
     results: VectorSearchResult[],
-    maxLength: number = MAX_CONTEXT_LENGTH
+    maxLength: number = MAX_CONTEXT_LENGTH,
+    projectProviderText?: ProviderContextProjection,
 ): RAGContext {
+    const providerBoundaryApplied = projectProviderText !== undefined;
+    const providerProjection = projectProviderText ?? (value => value);
     if (results.length === 0) {
-        return {
+        const emptyContext: RAGContext = {
             content: '',
             sources: [],
             totalTokens: 0,
         };
+        return providerBoundaryApplied
+            ? markProviderContextPrepared(emptyContext)
+            : emptyContext;
     }
 
-    const sources: RAGContext['sources'] = results.map(r => ({
-        content: r.content,
-        similarity: r.similarity,
-        sourceDocument: r.metadata.sourceDocument,
-        pageNumber: r.metadata.pageNumber,
-    }));
-
-    // Build context string with source markers
+    const sources: RAGContext['sources'] = [];
     const contextParts: string[] = [];
     let currentLength = 0;
+    const boundedMaxLength = Number.isFinite(maxLength)
+        ? Math.max(0, Math.floor(maxLength))
+        : MAX_CONTEXT_LENGTH;
 
     for (let i = 0; i < results.length; i++) {
         const result = results[i];
-        const part = `[Source ${i + 1}${result.metadata.pageNumber ? ` (Page ${result.metadata.pageNumber})` : ''}]\n${result.content}`;
+        const normalizedPages = normalizePageMetadata(result.metadata);
+        const safeSource = sanitizePromptSourceName(
+            result.metadata.sourceDocument,
+            providerProjection,
+        );
+        const safeContent = providerProjection(sanitizeContext(result.content));
+        const pageMarker = formatPromptPageMarker(normalizedPages);
+        const sourceMarker = `[Source ${i + 1}${safeSource ? `: ${safeSource}` : ''}${pageMarker}]\n`;
+        const separator = contextParts.length > 0 ? '\n\n' : '';
+        const available = boundedMaxLength - currentLength - separator.length;
+        if (available <= sourceMarker.length) break;
 
-        if (currentLength + part.length > maxLength) {
-            // Truncate last chunk if needed
-            const remainingSpace = maxLength - currentLength - 4; // Account for "\n\n"
-            if (remainingSpace > 100) {
-                contextParts.push(part.substring(0, remainingSpace) + '...');
-            }
-            break;
-        }
+        const includedContent = safeContent.slice(0, available - sourceMarker.length);
+        if (!includedContent) break;
 
+        const part = `${sourceMarker}${includedContent}`;
         contextParts.push(part);
-        currentLength += part.length + 2; // Account for "\n\n"
+        currentLength += separator.length + part.length;
+        sources.push({
+            content: includedContent,
+            similarity: result.similarity,
+            ...(safeSource ? { sourceDocument: safeSource } : {}),
+            ...normalizedPages,
+        });
+        if (includedContent.length < safeContent.length) break;
     }
 
     const content = contextParts.join('\n\n');
@@ -635,11 +769,14 @@ export function assembleContext(
     // Rough token estimate (4 chars per token is a common heuristic)
     const totalTokens = Math.ceil(content.length / 4);
 
-    return {
+    const assembledContext: RAGContext = {
         content,
         sources,
         totalTokens,
     };
+    return providerBoundaryApplied
+        ? markProviderContextPrepared(assembledContext)
+        : assembledContext;
 }
 
 /**
@@ -658,12 +795,23 @@ export async function retrieveContext(
         topK?: number;
         similarityThreshold?: number;
         maxContextLength?: number;
+        /** Internal provider-bound projection issued by the chat service. */
+        providerContextProjection?: ProviderContextProjection;
         /** Internal deterministic release-test seam; never populated from an HTTP request. */
         queryEmbedding?: readonly number[];
     }
 ): Promise<RAGContext> {
-    const results = await searchVectors(query, companyId, options);
-    return assembleContext(results, options.maxContextLength);
+    const {
+        providerContextProjection,
+        maxContextLength,
+        ...searchOptions
+    } = options;
+    const results = await searchVectors(query, companyId, searchOptions);
+    return assembleContext(
+        results,
+        maxContextLength,
+        providerContextProjection,
+    );
 }
 
 /**

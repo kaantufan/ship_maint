@@ -11,7 +11,7 @@ import {
   CaretDown as ChevronDown,
   CaretUp as ChevronUp,
 } from '@phosphor-icons/react';
-import { useAIChat } from '../../hooks/useAIChat';
+import { useAIChat, type ChatSourceCitation } from '../../hooks/useAIChat';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -45,11 +45,15 @@ function ConfidenceBadge({ confidence }: { confidence?: number }) {
 function SourcesSection({
   sources,
 }: {
-  sources?: Array<{ content: string; similarity: number }>;
+  sources?: ChatSourceCitation[];
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!sources || sources.length === 0) return null;
+
+  const boundedSnippet = (content: string) => (
+    content.length <= 240 ? content : `${content.slice(0, 239).trimEnd()}…`
+  );
 
   return (
     <div className="mt-1">
@@ -65,13 +69,32 @@ function SourcesSection({
         <div className="mt-1 space-y-1">
           {sources.map((s, i) => (
             <div
-              key={i}
+              key={`${s.sourceDocument ?? 'document'}:${s.pageStart ?? s.pageNumber ?? 'source'}:${i}`}
               className="text-xs bg-n-panel border border-n-border rounded p-2 text-n-text-sub"
             >
-              <span className="text-n-muted mr-1">
-                [{Math.round(s.similarity * 100)}%]
-              </span>
-              {s.content}
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mb-1">
+                <span className="font-medium text-n-text">
+                  {s.sourceDocument || t('chat.citationDocument')}
+                </span>
+                {s.pageStart != null && s.pageEnd != null ? (
+                  <span className="text-n-muted">
+                    {s.pageStart === s.pageEnd
+                      ? t('chat.citationPage', { page: s.pageStart })
+                      : t('chat.citationPageRange', {
+                          start: s.pageStart,
+                          end: s.pageEnd,
+                        })}
+                  </span>
+                ) : s.pageNumber != null ? (
+                  <span className="text-n-muted">
+                    {t('chat.citationPage', { page: s.pageNumber })}
+                  </span>
+                ) : null}
+                <span className="text-n-muted">
+                  [{Math.round(Math.max(0, Math.min(1, s.similarity)) * 100)}%]
+                </span>
+              </div>
+              <p className="break-words">{boundedSnippet(s.content)}</p>
             </div>
           ))}
         </div>

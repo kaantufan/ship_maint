@@ -2,17 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
     mockGetTenantPrisma,
-    mockExtractText,
-    mockChunkText,
-    mockGenerateEmbedding,
+    mockProcessDocument,
+    mockEmbedChunks,
     mockGetSignedUrl,
     mockAssertAiQuotaAvailable,
     mockLogAiCost,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
-    mockExtractText: vi.fn().mockResolvedValue('canonical document text'),
-    mockChunkText: vi.fn().mockReturnValue(['canonical chunk']),
-    mockGenerateEmbedding: vi.fn().mockResolvedValue([0.1, 0.2]),
+    mockProcessDocument: vi.fn(),
+    mockEmbedChunks: vi.fn(),
     mockGetSignedUrl: vi.fn().mockResolvedValue('https://storage.example/signed'),
     mockAssertAiQuotaAvailable: vi.fn().mockResolvedValue(null),
     mockLogAiCost: vi.fn().mockResolvedValue(undefined),
@@ -34,11 +32,19 @@ vi.mock('../queues', () => ({
 }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../services/ai/documentProcessor', () => ({
-    extractText: mockExtractText,
-    chunkText: mockChunkText,
+    DocumentExtractionError: class DocumentExtractionError extends Error {
+        constructor(public readonly code: string, message: string) {
+            super(message);
+        }
+    },
+    DOCUMENT_EXTRACTION_ERROR_CODES: {
+        EMPTY_DOCUMENT: 'EMPTY_DOCUMENT',
+        PDF_EXTRACTION_FAILED: 'PDF_EXTRACTION_FAILED',
+    },
+    processDocument: mockProcessDocument,
 }));
 vi.mock('../services/ai/embeddingService', () => ({
-    generateEmbedding: mockGenerateEmbedding,
+    embedChunks: mockEmbedChunks,
 }));
 vi.mock('../services/ai/quotaService', () => ({
     assertAiQuotaAvailable: mockAssertAiQuotaAvailable,
@@ -67,6 +73,17 @@ vi.mock('fs', () => ({
 }));
 
 import { processDocumentJob } from './documentWorker';
+import { DocumentExtractionError } from '../services/ai/documentProcessor';
+
+function metadataForChunk(chunkIndex: number, totalChunks: number) {
+    return {
+        companyId: 'company-1',
+        documentId: 'document-1',
+        facilityId: 'facility-a',
+        chunkIndex,
+        totalChunks,
+    };
+}
 
 function database() {
     const db = {
@@ -140,6 +157,26 @@ describe('document worker facility containment', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockProcessDocument.mockResolvedValue({
+            content: 'canonical document text',
+            chunks: [{
+                chunkIndex: 0,
+                content: 'canonical chunk',
+                metadata: {
+                    companyId: 'company-1',
+                    documentId: 'document-1',
+                    facilityId: 'facility-a',
+                    totalChunks: 1,
+                },
+            }],
+        });
+        mockEmbedChunks.mockImplementation(async (chunks: Array<{
+            content: string;
+            metadata: Record<string, unknown>;
+        }>) => chunks.map((chunk, index) => ({
+            ...chunk,
+            embedding: [0.1 + index, 0.2 + index],
+        })));
         mockAssertAiQuotaAvailable.mockResolvedValue(null);
         mockLogAiCost.mockResolvedValue(undefined);
         db = database();
@@ -161,10 +198,112 @@ describe('document worker facility containment', () => {
             'company-1/documents/canonical.txt',
             300,
         );
-        expect(mockExtractText).toHaveBeenCalledWith(expect.any(Buffer), 'text/plain');
+        expect(mockProcessDocument).toHaveBeenCalledWith(
+            expect.any(Buffer),
+            'text/plain',
+            expect.objectContaining({
+                companyId: 'company-1',
+                documentId: 'document-1',
+                facilityId: 'facility-a',
+            }),
+            { targetSize: 800, overlap: 120 },
+        );
         const insertArgs = db.$executeRaw.mock.calls[1];
         expect(insertArgs).toContain('facility-a');
         expect(insertArgs).not.toContain('facility-forged');
+    });
+
+    it('stores canonical source, file and physical-page metadata and READY page count', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            title: 'Canonical equipment manual',
+            fileName: 'equipment-manual.pdf',
+            fileType: 'application/pdf',
+            filePath: 'company-1/documents/equipment-manual.pdf',
+        }));
+        mockProcessDocument.mockResolvedValueOnce({
+            content: 'page content',
+            pageCount: 190,
+            pages: [{ pageNumber: 53, content: 'page content' }],
+            chunks: [{
+                chunkIndex: 0,
+                content: 'page content',
+                metadata: {
+                    ...metadataForChunk(0, 1),
+                    pageNumber: 53,
+                    pageStart: 53,
+                    pageEnd: 53,
+                },
+            }],
+        });
+
+        await processDocumentJob(job());
+
+        const insertArgs = db.$executeRaw.mock.calls[1];
+        const storedMetadata = insertArgs.find((value: unknown) => (
+            typeof value === 'string' && value.startsWith('{')
+        ));
+        expect(JSON.parse(String(storedMetadata))).toMatchObject({
+            sourceDocument: 'Canonical equipment manual',
+            fileName: 'equipment-manual.pdf',
+            fileType: 'application/pdf',
+            pageNumber: 53,
+            pageStart: 53,
+            pageEnd: 53,
+            chunkIndex: 0,
+            totalChunks: 1,
+            pageCount: 190,
+            processedAt: expect.any(String),
+        });
+        expect(db.document.update).toHaveBeenCalledWith({
+            where: { id: 'document-1' },
+            data: expect.objectContaining({ ragPageCount: 190 }),
+        });
+    });
+
+    it('embeds all chunks through one ordered batch before opening the replacement transaction', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockProcessDocument.mockResolvedValueOnce({
+            content: 'first second',
+            chunks: [
+                {
+                    chunkIndex: 0,
+                    content: 'first',
+                    metadata: metadataForChunk(0, 2),
+                },
+                {
+                    chunkIndex: 1,
+                    content: 'second',
+                    metadata: metadataForChunk(1, 2),
+                },
+            ],
+        });
+
+        await processDocumentJob(job());
+
+        expect(mockEmbedChunks).toHaveBeenCalledTimes(1);
+        expect(mockEmbedChunks.mock.calls[0][0].map((chunk: { content: string }) => chunk.content))
+            .toEqual(['first', 'second']);
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.$executeRaw.mock.calls[1]).toContain('first');
+        expect(db.$executeRaw.mock.calls[2]).toContain('second');
+    });
+
+    it('awaits progress persistence after the batch and leaves the old index intact if it fails', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        const queuedJob = job();
+        queuedJob.updateProgress
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error('redis progress unavailable'));
+
+        await expect(processDocumentJob(queuedJob)).rejects.toThrow(
+            'redis progress unavailable',
+        );
+
+        expect(mockEmbedChunks).toHaveBeenCalledTimes(1);
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.$executeRaw).not.toHaveBeenCalled();
     });
 
     it('reserves and records embedding usage for the queued job actor', async () => {
@@ -193,15 +332,19 @@ describe('document worker facility containment', () => {
     });
 
     it('re-resolves the facility after slow embedding work before the atomic write', async () => {
-        let releaseEmbedding!: (embedding: number[]) => void;
+        let releaseEmbedding!: () => void;
         let embeddingStarted!: () => void;
         const started = new Promise<void>((resolve) => { embeddingStarted = resolve; });
-        const deferredEmbedding = new Promise<number[]>((resolve) => {
+        const deferredEmbedding = new Promise<void>((resolve) => {
             releaseEmbedding = resolve;
         });
-        mockGenerateEmbedding.mockImplementationOnce(async () => {
+        mockEmbedChunks.mockImplementationOnce(async (chunks: Array<{
+            content: string;
+            metadata: Record<string, unknown>;
+        }>) => {
             embeddingStarted();
-            return deferredEmbedding;
+            await deferredEmbedding;
+            return chunks.map(chunk => ({ ...chunk, embedding: [0.4, 0.5] }));
         });
 
         let currentDocument = canonicalDocument();
@@ -212,21 +355,40 @@ describe('document worker facility containment', () => {
         currentDocument = canonicalDocument({
             system: { id: 'system-a', name: 'System A', facilityId: 'facility-b' },
         });
-        releaseEmbedding([0.4, 0.5]);
+        releaseEmbedding();
 
         await processing;
 
         const insertArgs = db.$executeRaw.mock.calls[1];
         expect(insertArgs).toContain('facility-b');
         expect(insertArgs).not.toContain('facility-a');
+        const storedMetadata = insertArgs.find((value: unknown) => (
+            typeof value === 'string' && value.startsWith('{')
+        ));
+        expect(JSON.parse(String(storedMetadata))).toMatchObject({
+            companyId: 'company-1',
+            facilityId: 'facility-b',
+        });
     });
 
     it('keeps the previous index intact when any external chunk embedding fails', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument());
-        mockChunkText.mockReturnValueOnce(['chunk one', 'chunk two']);
-        mockGenerateEmbedding
-            .mockResolvedValueOnce([0.1, 0.2])
-            .mockRejectedValueOnce(new Error('provider unavailable'));
+        mockProcessDocument.mockResolvedValueOnce({
+            content: 'chunk one chunk two',
+            chunks: [
+                {
+                    chunkIndex: 0,
+                    content: 'chunk one',
+                    metadata: { ...metadataForChunk(0, 2) },
+                },
+                {
+                    chunkIndex: 1,
+                    content: 'chunk two',
+                    metadata: { ...metadataForChunk(1, 2) },
+                },
+            ],
+        });
+        mockEmbedChunks.mockRejectedValueOnce(new Error('provider unavailable'));
 
         await expect(processDocumentJob(job())).rejects.toThrow('provider unavailable');
 
@@ -253,7 +415,12 @@ describe('document worker facility containment', () => {
 
     it('ends an empty first extraction as FAILED without replacing embeddings', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument());
-        mockExtractText.mockResolvedValueOnce('');
+        mockProcessDocument.mockRejectedValueOnce(
+            new DocumentExtractionError(
+                'EMPTY_DOCUMENT',
+                'No text could be extracted',
+            ),
+        );
 
         await expect(processDocumentJob(job())).rejects.toThrow(
             'No text could be extracted',
@@ -282,7 +449,7 @@ describe('document worker facility containment', () => {
             ragChunkCount: 9,
             ragIndexedAt: indexedAt,
         }));
-        mockGenerateEmbedding.mockRejectedValueOnce(new Error('provider unavailable'));
+        mockEmbedChunks.mockRejectedValueOnce(new Error('provider unavailable'));
 
         await expect(processDocumentJob(job())).rejects.toThrow('provider unavailable');
 
@@ -305,7 +472,7 @@ describe('document worker facility containment', () => {
 
     it('keeps PROCESSING and does not expose failure during an intermediate BullMQ retry', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument());
-        mockGenerateEmbedding.mockRejectedValueOnce(new Error('transient provider error'));
+        mockEmbedChunks.mockRejectedValueOnce(new Error('transient provider error'));
 
         await expect(processDocumentJob(job({}, {
             attemptsMade: 0,
@@ -333,7 +500,7 @@ describe('document worker facility containment', () => {
             }
             return canonical;
         });
-        mockGenerateEmbedding.mockRejectedValueOnce(new Error('provider unavailable'));
+        mockEmbedChunks.mockRejectedValueOnce(new Error('provider unavailable'));
 
         await expect(processDocumentJob(job())).rejects.toThrow('provider unavailable');
 
@@ -353,16 +520,27 @@ describe('document worker facility containment', () => {
 
         expect(result.embeddingsCreated).toBe(0);
         expect(mockGetSignedUrl).not.toHaveBeenCalled();
-        expect(mockGenerateEmbedding).not.toHaveBeenCalled();
+        expect(mockEmbedChunks).not.toHaveBeenCalled();
         expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
     });
 
     it('commits replacement embeddings and READY counters in one transaction', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument());
-        mockChunkText.mockReturnValueOnce(['one', 'two']);
-        mockGenerateEmbedding
-            .mockResolvedValueOnce([0.1, 0.2])
-            .mockResolvedValueOnce([0.3, 0.4]);
+        mockProcessDocument.mockResolvedValueOnce({
+            content: 'one two',
+            chunks: [
+                {
+                    chunkIndex: 0,
+                    content: 'one',
+                    metadata: { ...metadataForChunk(0, 2) },
+                },
+                {
+                    chunkIndex: 1,
+                    content: 'two',
+                    metadata: { ...metadataForChunk(1, 2) },
+                },
+            ],
+        });
 
         await processDocumentJob(job());
 

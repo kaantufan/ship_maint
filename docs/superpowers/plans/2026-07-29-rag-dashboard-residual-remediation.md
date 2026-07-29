@@ -190,23 +190,33 @@ Run Prisma validation/generation, focused tests, a fresh PostgreSQL migration de
 **Files:**
 
 - Modify: `backend/src/services/ai/documentProcessor.ts`
-- Modify: `backend/src/services/ai/documentLoader.ts`
 - Modify: `backend/src/workers/documentWorker.ts`
 - Modify: `backend/src/services/ai/ragPipeline.ts`
+- Modify: `backend/src/services/ai/chatService.ts`
 - Modify: `backend/src/services/ai/documentProcessor.test.ts`
 - Modify: `backend/src/workers/documentWorker.test.ts`
 - Modify: `backend/src/services/ai/ragPipeline.test.ts`
+- Modify: `backend/src/services/ai/chatService.test.ts`
+- Modify: `frontend/src/hooks/useAIChat.ts`
+- Modify: `frontend/src/components/chat/ChatPanel.tsx`
+- Modify: relevant frontend chat tests
+- Modify: `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json`
 
 **Step 1: Replace placeholder extraction with typed failure**
 
-`extractDocument` must throw a stable typed extraction error. It must never return or embed `[PDF content extraction unavailable]`. Normalize whitespace but reject an empty or implausibly tiny extraction.
+`extractDocument` must throw a stable typed extraction error. It must never
+return or embed `[PDF content extraction unavailable]`. Preserve physical PDF
+page order (including blank pages), fail closed when pagerender calls are
+missing, and reject a document whose complete extraction is empty.
 
 **Step 2: Produce page-aware chunks**
 
 - PDF extraction returns ordered `{ pageNumber, content }` records plus page count.
 - Chunk inside page boundaries; when overlap crosses pages, preserve `pageStart/pageEnd`.
-- TXT/Markdown/DOCX use page `null` and retain a source-level citation.
-- Remove the duplicate TXT extraction call in `documentLoader`.
+- TXT/Markdown use page `null` and retain a source-level citation.
+- Keep DOC/DOCX/XLS/XLSX/PPT/PPTX/image uploads storage-only and truthfully
+  `NOT_INDEXED/UNSUPPORTED_FORMAT`. DOCX pagination is layout-dependent and is
+  not part of this PDF evaluation slice.
 
 **Step 3: Align producer and consumer metadata**
 
@@ -221,10 +231,16 @@ chunkIndex, totalChunks, processedAt
 `assembleContext` must return only the citations whose chunks actually fit in
 the assembled context; truncated-away retrieval results must not appear as
 answer evidence.
+Sanitize and include the source name in the model-facing marker. Preserve the
+same typed document/page-range citation through non-stream and SSE chat responses
+and render it with localized page/page-range labels.
 
 **Step 4: Verify atomicity and hostile inputs**
 
 Provider failure, malformed PDF, encrypted-but-readable PDF, empty scan, and facility move races must preserve the previous good index or leave zero index on first attempt. No partial replacement is allowed.
+Use the existing batch embedding primitive instead of one provider request plus
+an artificial 100 ms delay per chunk. All provider batches must still finish
+outside the atomic replacement transaction.
 
 ---
 
@@ -284,6 +300,9 @@ Use a disposable PostgreSQL/pgvector + Redis runtime, an isolated test company/f
 - Modify: `frontend/src/pages/Manuals.tsx`
 - Modify: `frontend/src/pages/Dashboard.tsx`
 - Modify: `frontend/src/components/QuickActionsBar.tsx`
+- Modify: `frontend/src/pages/Surveys.tsx`
+- Modify: `frontend/src/pages/SurveyDetail.tsx`
+- Modify: `frontend/src/pages/SurveyCreate.tsx`
 
 **Step 1: Define one typed label source**
 
@@ -306,9 +325,16 @@ Every `NAVIGATION_ITEMS` id must have exactly one registry entry. Every static a
 **Step 3: Remove harmful duplicates**
 
 - Keep one primary Dashboard create-work-order control; do not render two visible controls with the same semantic action id.
-- Remove the duplicated `TECHNICAL_MANUAL` upload option.
-- Remove duplicate unreachable returns discovered in the capability registry.
+- Make the dedicated `/surveys/new` and `/surveys/:id/edit` pages canonical;
+  route list/detail actions there and remove the parallel create/edit modal forms.
+- Render manual filter and upload category choices from one typed category
+  registry. `TECHNICAL_MANUAL` intentionally appears once in each separate
+  control; it is not a duplicate option within one select.
 - Add `data-action-id` only where it helps automated uniqueness checks; it must not leak authorization.
+
+Do not change `capabilityRegistry` authorization behavior: the two similarly
+shaped returns belong to distinct navigation/action decisions and are both
+reachable. Existing lint and registry tests remain the protection.
 
 **Step 4: Fix breadcrumb identity**
 
@@ -329,10 +355,15 @@ Cover `/access-management`, `/support`, `/material-requests`, `/slas`, `/scan/*`
 **Step 1: Move authenticated literals to i18n**
 
 Replace visible titles, field labels, placeholders, action `title`/`aria-label`, confirm copy, statuses, and severities with real keys. Preserve technical acronyms and placeholders.
+Centralize survey type/status/severity/finding label resolvers, and replace
+hardcoded date/currency formatting with the existing locale-aware helpers.
 
 **Step 2: Add all 11 translations**
 
 English is the semantic source; Turkish quality is manually reviewed. Other locales receive actual translations, not key echoes.
+Correct the existing `surveys.title = "Title"` semantic defect in the affected
+locales, converge Turkish manuals on `Kılavuzlar`, and fix German
+`Handbucher -> Handbücher`.
 
 **Step 3: Run semantic and parity gates**
 

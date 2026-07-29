@@ -15,7 +15,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 // ---------------------------------------------------------------------------
 // Mock dependencies
@@ -23,7 +23,15 @@ import { render, screen } from '@testing-library/react';
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string) => key,
+        t: (key: string, values?: Record<string, unknown>) => {
+            if (key === 'chat.sources') return 'Sources';
+            if (key === 'chat.citationDocument') return 'Document';
+            if (key === 'chat.citationPage') return `Page ${values?.page}`;
+            if (key === 'chat.citationPageRange') {
+                return `Pages ${values?.start}–${values?.end}`;
+            }
+            return key;
+        },
     }),
 }));
 
@@ -43,10 +51,24 @@ vi.mock('framer-motion', () => ({
 // Simulated sendMessage: sets isLoading=true, waits loadingMs, then resolves.
 let mockIsLoading = false;
 let mockSendMessage: (text: string) => Promise<void> = (_text) => Promise.resolve();
+let mockMessages: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    timestamp: Date;
+    sources?: Array<{
+        content: string;
+        similarity: number;
+        sourceDocument?: string;
+        pageNumber?: number;
+        pageStart?: number;
+        pageEnd?: number;
+    }>;
+}> = [];
 
 vi.mock('../../hooks/useAIChat', () => ({
     useAIChat: () => ({
-        messages: [],
+        messages: mockMessages,
         sendMessage: (text: string) => mockSendMessage(text),
         clearChat: vi.fn(),
         isLoading: mockIsLoading,
@@ -77,6 +99,7 @@ function renderPanel() {
 describe('ChatPanel — input focus (B7)', () => {
     beforeEach(() => {
         mockIsLoading = false;
+        mockMessages = [];
     });
 
     it('input is focused when the panel opens', () => {
@@ -139,5 +162,81 @@ describe('ChatPanel — input focus (B7)', () => {
         // Visual loading cue via className
         expect(input.className).toMatch(/opacity-50/);
         expect(input.className).toMatch(/cursor-not-allowed/);
+    });
+});
+
+describe('ChatPanel — traceable citations', () => {
+    beforeEach(() => {
+        mockIsLoading = false;
+        mockMessages = [{
+            id: 'assistant-1',
+            role: 'assistant',
+            content: 'Grounded answer',
+            timestamp: new Date('2026-07-29T12:00:00.000Z'),
+            sources: [],
+        }];
+    });
+
+    function openSources() {
+        renderPanel();
+        fireEvent.click(screen.getByRole('button', { name: /Sources/ }));
+    }
+
+    it('renders a document-only legacy citation without inventing a page', () => {
+        mockMessages[0].sources = [{
+            content: 'Document-level evidence',
+            similarity: 0.8,
+            sourceDocument: 'legacy-notes.md',
+        }];
+
+        openSources();
+
+        expect(screen.getByText('legacy-notes.md')).toBeInTheDocument();
+        expect(screen.queryByText(/^Page/)).not.toBeInTheDocument();
+        expect(screen.getByText('[80%]')).toBeInTheDocument();
+    });
+
+    it('renders a localized single physical page', () => {
+        mockMessages[0].sources = [{
+            content: 'Single-page evidence',
+            similarity: 0.91,
+            sourceDocument: 'generator.pdf',
+            pageNumber: 32,
+        }];
+
+        openSources();
+
+        expect(screen.getByText('generator.pdf')).toBeInTheDocument();
+        expect(screen.getByText('Page 32')).toBeInTheDocument();
+    });
+
+    it('renders a localized cross-page range', () => {
+        mockMessages[0].sources = [{
+            content: 'Cross-page evidence',
+            similarity: 0.93,
+            sourceDocument: 'separator.pdf',
+            pageStart: 53,
+            pageEnd: 54,
+        }];
+
+        openSources();
+
+        expect(screen.getByText('separator.pdf')).toBeInTheDocument();
+        expect(screen.getByText('Pages 53–54')).toBeInTheDocument();
+    });
+
+    it('uses the localized document fallback and bounds the displayed snippet', () => {
+        const longSnippet = 'X'.repeat(400);
+        mockMessages[0].sources = [{
+            content: longSnippet,
+            similarity: 0.75,
+        }];
+
+        openSources();
+
+        expect(screen.getByText('Document')).toBeInTheDocument();
+        expect(screen.queryByText(longSnippet)).not.toBeInTheDocument();
+        const snippet = screen.getByText(content => content.endsWith('…'));
+        expect(snippet.textContent?.length).toBeLessThanOrEqual(240);
     });
 });

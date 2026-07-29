@@ -10,12 +10,21 @@ import { assertOnlineForMutation } from '../db/offlinePolicy';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
-interface ChatMessage {
+export interface ChatSourceCitation {
+  content: string;
+  similarity: number;
+  sourceDocument?: string;
+  pageNumber?: number;
+  pageStart?: number;
+  pageEnd?: number;
+}
+
+export interface AIChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: Date;
-  sources?: Array<{ content: string; similarity: number }>;
+  sources?: ChatSourceCitation[];
   confidence?: number;
   isStreaming?: boolean;
 }
@@ -24,9 +33,76 @@ interface UseAIChatOptions {
   streaming?: boolean; // default true
 }
 
+const MAX_CITATION_COUNT = 20;
+const MAX_CITATION_CONTENT_LENGTH = 6000;
+const MAX_CITATION_SOURCE_LENGTH = 120;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function parseCitation(value: unknown): ChatSourceCitation | null {
+  if (!isRecord(value) || typeof value.content !== 'string') return null;
+  const similarity = finiteNumber(value.similarity);
+  if (similarity === undefined) return null;
+
+  const pageStart = positiveInteger(value.pageStart);
+  const pageEnd = positiveInteger(value.pageEnd);
+  const legacyPage = positiveInteger(value.pageNumber);
+  const pages = pageStart !== undefined && pageEnd !== undefined && pageStart <= pageEnd
+    ? {
+        pageStart,
+        pageEnd,
+        ...(pageStart === pageEnd ? { pageNumber: pageStart } : {}),
+      }
+    : legacyPage !== undefined
+      ? {
+          pageNumber: legacyPage,
+          pageStart: legacyPage,
+          pageEnd: legacyPage,
+        }
+      : {};
+
+  return {
+    content: value.content.slice(0, MAX_CITATION_CONTENT_LENGTH),
+    similarity,
+    ...(typeof value.sourceDocument === 'string' && value.sourceDocument.trim()
+      ? {
+          sourceDocument: value.sourceDocument
+            .trim()
+            .slice(0, MAX_CITATION_SOURCE_LENGTH),
+        }
+      : {}),
+    ...pages,
+  };
+}
+
+function parseCitations(value: unknown): ChatSourceCitation[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const citations = value
+    .slice(0, MAX_CITATION_COUNT)
+    .map(parseCitation)
+    .filter((citation): citation is ChatSourceCitation => citation !== null);
+  return citations.length > 0 ? citations : [];
+}
+
+function toError(value: unknown): Error {
+  return value instanceof Error ? value : new Error('AI chat request failed');
+}
+
 export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = {}) {
   const streaming = options.streaming !== false;
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -62,14 +138,14 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
       abortRef.current?.abort();
       abortRef.current = null;
       setError(null);
-      const userMsg: ChatMessage = {
+      const userMsg: AIChatMessage = {
         id: crypto.randomUUID(),
         role: 'user',
         content: text,
         timestamp: new Date(),
       };
       const assistantId = crypto.randomUUID();
-      const placeholder: ChatMessage = {
+      const placeholder: AIChatMessage = {
         id: assistantId,
         role: 'assistant',
         content: '',
@@ -88,25 +164,27 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
             facilityId: currentFacilityId || undefined,
             conversationId: conversationId || undefined,
           });
-          const r = res.data;
+          const response = isRecord(res) && isRecord(res.data) ? res.data : {};
           if (requestGenerationRef.current !== requestGeneration) return;
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantId
                 ? {
                     ...m,
-                    content: r.answer,
-                    sources: r.sources,
-                    confidence: r.confidence,
+                    content: typeof response.answer === 'string' ? response.answer : '',
+                    sources: parseCitations(response.sources),
+                    confidence: finiteNumber(response.confidence),
                     isStreaming: false,
                   }
                 : m
             )
           );
-          if (r.conversationId) setConversationId(r.conversationId);
-        } catch (err: any) {
+          if (typeof response.conversationId === 'string') {
+            setConversationId(response.conversationId);
+          }
+        } catch (caught: unknown) {
           if (requestGenerationRef.current !== requestGeneration) return;
-          setError(err);
+          setError(toError(caught));
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantId
@@ -161,7 +239,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
         const decoder = new TextDecoder();
         let buffer = '';
         let accumulated = '';
-        let finalSources: any[] | undefined;
+        let finalSources: ChatSourceCitation[] | undefined;
         let finalConfidence: number | undefined;
 
         while (true) {
@@ -186,19 +264,23 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
             if (isEnd) continue;
 
             try {
-              const chunk = JSON.parse(dataLine.slice(6));
+              const parsed = JSON.parse(dataLine.slice(6)) as unknown;
+              if (!isRecord(parsed)) continue;
               if (requestGenerationRef.current !== requestGeneration) return;
-              if (chunk.content) {
-                accumulated += chunk.content;
+              if (typeof parsed.content === 'string' && parsed.content) {
+                accumulated += parsed.content;
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantId ? { ...m, content: accumulated } : m
                   )
                 );
               }
-              if (chunk.sources) finalSources = chunk.sources;
-              if (chunk.confidence !== undefined) finalConfidence = chunk.confidence;
-              if (chunk.conversationId) setConversationId(chunk.conversationId);
+              if (Array.isArray(parsed.sources)) finalSources = parseCitations(parsed.sources);
+              const confidence = finiteNumber(parsed.confidence);
+              if (confidence !== undefined) finalConfidence = confidence;
+              if (typeof parsed.conversationId === 'string') {
+                setConversationId(parsed.conversationId);
+              }
             } catch {
               // Ignore malformed lines (heartbeats etc.)
             }
@@ -220,7 +302,8 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
               : m
           )
         );
-      } catch (err: any) {
+      } catch (caught: unknown) {
+        const err = toError(caught);
         if (
           err.name !== 'AbortError'
           && requestGenerationRef.current === requestGeneration

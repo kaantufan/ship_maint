@@ -7,8 +7,12 @@ import {
     QUEUE_NAMES,
 } from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { extractText, chunkText } from '../services/ai/documentProcessor';
-import { generateEmbedding } from '../services/ai/embeddingService';
+import {
+    DocumentExtractionError,
+    DOCUMENT_EXTRACTION_ERROR_CODES,
+    processDocument,
+} from '../services/ai/documentProcessor';
+import { embedChunks } from '../services/ai/embeddingService';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
 import { estimateCost, logAiCost } from '../services/ai/costTracker';
 import { getModelInfo } from '../config/aiConfig';
@@ -224,7 +228,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         // override the current canonical document path/type/facility in DB.
         const filePath = document.filePath;
         const fileType = document.fileType;
-        const fileName = document.title || document.fileName || 'untitled';
+        const sourceDocument = document.title || document.fileName;
 
         // Check the canonical database file type only after resolving the row.
         if (!isDocumentRagEligible(document.fileName, fileType)) {
@@ -322,28 +326,31 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         await job.updateProgress(10);
         const fileContent = await downloadFile(filePath);
 
-        // Extract text based on file type
+        // Extract and chunk with physical-page provenance. Provider work is
+        // deliberately kept outside the replacement transaction below.
         await job.updateProgress(20);
-        const extractedText = await extractText(fileContent, fileType);
-
-        if (!extractedText || extractedText.trim().length === 0) {
-            throw new DocumentProcessingError(
-                DOCUMENT_RAG_ERROR_CODES.EXTRACTION_EMPTY,
-                'No text could be extracted from the document',
-            );
-        }
+        const processedDocument = await processDocument(
+            fileContent,
+            fileType,
+            {
+                companyId,
+                documentId,
+                facilityId: scope.facilityId,
+            },
+            {
+                targetSize: 800,
+                overlap: 120,
+            },
+        );
 
         logger.info('Text extracted from document', {
             documentId,
-            textLength: extractedText.length,
+            textLength: processedDocument.content.length,
+            pageCount: processedDocument.pageCount,
         });
 
-        // Chunk the document
         await job.updateProgress(30);
-        const chunks = chunkText(extractedText, {
-            targetSize: 800,
-            overlap: 120,
-        });
+        const chunks = processedDocument.chunks;
 
         logger.info('Document chunked', {
             documentId,
@@ -360,7 +367,10 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         // quota immediately before the first provider call so queued jobs,
         // retries, and jobs created outside the HTTP route cannot bypass the
         // same hard-stop policy as chat and streaming requests.
-        const embeddingTokens = chunks.reduce((total, chunk) => total + Math.max(1, Math.ceil(chunk.length / 4)), 0);
+        const embeddingTokens = chunks.reduce(
+            (total, chunk) => total + Math.max(1, Math.ceil(chunk.content.length / 4)),
+            0,
+        );
         const modelInfo = getModelInfo();
         quotaReservation = await assertAiQuotaAvailable(
             companyId,
@@ -371,30 +381,39 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
 
         // Generate every external embedding before opening the final DB
         // transaction. A partial provider failure leaves the prior index intact.
-        const metadata = {
-            fileName,
-            fileType,
-            totalChunks: chunks.length,
-            processedAt: new Date().toISOString(),
-        };
-
-        const preparedEmbeddings: PreparedEmbedding[] = [];
-        for (let i = 0; i < chunks.length; i++) {
-            const progress = 30 + Math.floor(((i + 1) / chunks.length) * 60); // 30% to 90%
-            await job.updateProgress(progress);
-            const embedding = await generateEmbedding(chunks[i]);
-            preparedEmbeddings.push({
-                content: chunks[i],
-                chunkIndex: i,
-                vectorString: `[${embedding.join(',')}]`,
-                metadata: { ...metadata, chunkIndex: i },
-            });
-
-            // Add small delay to prevent overwhelming the embedding service
-            if (i < chunks.length - 1) {
-                await new Promise(resolve => setTimeout(resolve, 100));
-            }
+        const processedAt = new Date().toISOString();
+        const canonicalChunks = chunks.map((chunk) => ({
+            content: chunk.content,
+            metadata: {
+                ...chunk.metadata,
+                sourceDocument,
+                fileName: document.fileName,
+                fileType: document.fileType,
+                chunkIndex: chunk.chunkIndex,
+                totalChunks: chunks.length,
+                processedAt,
+                ...(processedDocument.pageCount !== undefined
+                    ? { pageCount: processedDocument.pageCount }
+                    : {}),
+            },
+        }));
+        const embeddedChunks = await embedChunks(canonicalChunks);
+        await job.updateProgress(90);
+        if (embeddedChunks.length !== canonicalChunks.length) {
+            throw new Error('Embedding batch result did not preserve chunk cardinality');
         }
+        const preparedEmbeddings: PreparedEmbedding[] = embeddedChunks.map((chunk, index) => {
+            const chunkIndex = chunk.metadata.chunkIndex;
+            if (chunkIndex !== index || !Array.isArray(chunk.embedding) || chunk.embedding.length === 0) {
+                throw new Error('Embedding batch result did not preserve canonical chunk order');
+            }
+            return {
+                content: chunk.content,
+                chunkIndex,
+                vectorString: `[${chunk.embedding.join(',')}]`,
+                metadata: chunk.metadata,
+            };
+        });
 
         // Re-resolve under row locks only after slow extraction/embedding work.
         // Manual moves update the document row; work-order moves lock their
@@ -488,7 +507,11 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                         ${prepared.chunkIndex},
                         ${prepared.content},
                         ${prepared.vectorString}::vector(1536),
-                        ${JSON.stringify(prepared.metadata)}::jsonb,
+                        ${JSON.stringify({
+                            ...prepared.metadata,
+                            companyId,
+                            facilityId: currentScope.facilityId,
+                        })}::jsonb,
                         ${companyId},
                         ${currentScope.facilityId},
                         NOW()
@@ -503,9 +526,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                     ragStatus: DOCUMENT_RAG_STATUS.READY,
                     ragLastAttemptErrorCode: null,
                     ragChunkCount: preparedEmbeddings.length,
-                    // Page-aware extraction is introduced in the next task.
-                    // Clear any stale value until that extractor supplies it.
-                    ragPageCount: null,
+                    ragPageCount: processedDocument.pageCount ?? null,
                     ragQueuedAt: null,
                     ragStartedAt: null,
                     ragIndexedAt: indexedAt,
@@ -555,7 +576,11 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         const publicCode = error instanceof DocumentProcessingError
             ? error.publicCode
-            : DOCUMENT_RAG_ERROR_CODES.PROCESSING_FAILED;
+            : error instanceof DocumentExtractionError
+                ? error.code === DOCUMENT_EXTRACTION_ERROR_CODES.EMPTY_DOCUMENT
+                    ? DOCUMENT_RAG_ERROR_CODES.EXTRACTION_EMPTY
+                    : DOCUMENT_RAG_ERROR_CODES.PROCESSING_FAILED
+                : DOCUMENT_RAG_ERROR_CODES.PROCESSING_FAILED;
 
         logger.error('Document processing failed', {
             jobId: job.id,
