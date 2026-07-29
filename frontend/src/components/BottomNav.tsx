@@ -12,7 +12,7 @@ import {
     Buildings,
     ClipboardText,
     DotsThree as MoreHorizontal,
-    Boat as Ship,
+    TreeStructure,
     Package,
     Truck,
     BookOpenText,
@@ -31,6 +31,7 @@ import {
     type CapabilityMap,
     type NavigationItemDef,
 } from '../config/capabilityRegistry';
+import { resolveNavigationIdentityLabel } from '../config/routeLabelRegistry';
 
 interface NavItem {
     id: string;
@@ -56,6 +57,14 @@ export function getBottomNavigationDefinitions(
     return { bottom, more };
 }
 
+export function getBottomNavigationLabel(
+    navigationItemId: string,
+    terminology: ReturnType<typeof useTerminology>,
+    translate: (key: string) => string,
+): string {
+    return resolveNavigationIdentityLabel(navigationItemId, terminology, translate);
+}
+
 export default function BottomNav({ capabilities }: { capabilities?: CapabilityMap }) {
     const { t: translate } = useTranslation();
     const scrollDirection = useScrollDirection({ threshold: 15 });
@@ -70,14 +79,38 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
         currentFacility?.sector,
     );
     const presentation: Record<string, { name: string; icon: React.ElementType }> = {
-        dashboard: { name: t.dashboard, icon: LayoutDashboard },
-        'work-orders': { name: t.workOrders, icon: ListChecks },
-        facilities: { name: t.facilities, icon: Buildings },
-        maintenance: { name: t.maintenance, icon: ClipboardText },
-        fleet: { name: t.fleet, icon: Ship },
-        inventory: { name: t.inventory, icon: Package },
-        suppliers: { name: t.suppliers, icon: Truck },
-        manuals: { name: t.manuals, icon: BookOpenText },
+        dashboard: {
+            name: getBottomNavigationLabel('dashboard', t, translate) || t.dashboard,
+            icon: LayoutDashboard,
+        },
+        'work-orders': {
+            name: getBottomNavigationLabel('work-orders', t, translate) || t.workOrders,
+            icon: ListChecks,
+        },
+        facilities: {
+            name: getBottomNavigationLabel('facilities', t, translate) || t.facilities,
+            icon: Buildings,
+        },
+        maintenance: {
+            name: getBottomNavigationLabel('maintenance', t, translate) || t.maintenance,
+            icon: ClipboardText,
+        },
+        fleet: {
+            name: getBottomNavigationLabel('fleet', t, translate) || t.systems,
+            icon: TreeStructure,
+        },
+        inventory: {
+            name: getBottomNavigationLabel('inventory', t, translate) || t.inventory,
+            icon: Package,
+        },
+        suppliers: {
+            name: getBottomNavigationLabel('suppliers', t, translate) || t.suppliers,
+            icon: Truck,
+        },
+        manuals: {
+            name: getBottomNavigationLabel('manuals', t, translate) || t.manuals,
+            icon: BookOpenText,
+        },
     };
     const renderItems = (definitions: Array<{ id: string; href: string }>): NavItem[] => (
         definitions.flatMap((definition) => {

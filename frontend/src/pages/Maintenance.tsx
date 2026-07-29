@@ -5,6 +5,7 @@ import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAP
 import { queryKeys } from '../services/queryKeys';
 import { canApprove, canWriteWithPermission, isAdmin, useAuthStore } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import {
     Wrench,
     Plus,
@@ -60,6 +61,12 @@ export default function Maintenance() {
     const { user } = useAuthStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
+    const pageHeading = resolveIdentityLabel(
+        'maintenance',
+        'heading',
+        t,
+        i18t,
+    ) || t.maintenance;
     const canCreateMaintenance = canWriteWithPermission(user, 'MAINTENANCE_CREATE');
     const [isEditOpen, setIsEditOpen] = useState(false);
     const [editingRecord, setEditingRecord] = useState<any>(null);
@@ -353,7 +360,7 @@ export default function Maintenance() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">{i18t('maintenance.title')}</h1>
+                        <h1 className="page-title">{pageHeading}</h1>
                         <HintButton hint={i18t('maintenance.hint')} />
                     </div>
                     <p className="page-subtitle">{i18t('maintenance.subtitle')}</p>

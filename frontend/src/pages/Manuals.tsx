@@ -23,12 +23,25 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
-import type { ManualDocument } from '../services/api/documents';
+import type { ManualCategory, ManualDocument } from '../services/api/documents';
+
+export type SupportedManualCategory = Exclude<ManualCategory, 'MAINTENANCE_RECORD'>;
+
+interface SupportedManualCategoryDefinition {
+    value: SupportedManualCategory;
+    labelKey: string;
+}
+
+export const SUPPORTED_MANUAL_CATEGORIES = [
+    { value: 'GENERAL', labelKey: 'manuals.general' },
+    { value: 'TECHNICAL_MANUAL', labelKey: 'manuals.categories.TECHNICAL_MANUAL' },
+    { value: 'USER_GUIDE', labelKey: 'manuals.categories.USER_GUIDE' },
+] as const satisfies readonly SupportedManualCategoryDefinition[];
 
 interface ManualForm {
     title: string;
     description: string;
-    category: string;
+    category: SupportedManualCategory;
     facilityId: string;
     systemId: string;
 }
@@ -51,7 +64,7 @@ export default function Manuals() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
-    const [categoryFilter, setCategoryFilter] = useState('');
+    const [categoryFilter, setCategoryFilter] = useState<'' | SupportedManualCategory>('');
     const [facilityFilter, setFacilityFilter] = useState('');
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
@@ -135,6 +148,12 @@ export default function Manuals() {
     );
 
     const facilities = (facilitiesData?.data || []) as Array<{ id: string; name: string }>;
+    const manualCategoryLabel = (category: ManualCategory) => {
+        const definition = SUPPORTED_MANUAL_CATEGORIES.find(
+            (candidate) => candidate.value === category,
+        );
+        return definition ? t(definition.labelKey) : t('common.other');
+    };
 
     const retryableRagErrorCodes = new Set([
         'EXTRACTION_EMPTY',
@@ -201,11 +220,18 @@ export default function Manuals() {
             {/* Filters */}
             <div className="flex flex-wrap gap-3">
                 <SearchInput value={search} onChange={setSearch} placeholder={t('manuals.searchPlaceholder')} className="flex-1 min-w-[200px]" />
-                <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="select min-h-11 min-w-[160px]" aria-label={t('manuals.filterByCategory')}>
+                <select
+                    value={categoryFilter}
+                    onChange={(event) => setCategoryFilter(event.target.value as '' | SupportedManualCategory)}
+                    className="select min-h-11 min-w-[160px]"
+                    aria-label={t('manuals.filterByCategory')}
+                >
                     <option value="">{t('manuals.all')}</option>
-                    <option value="TECHNICAL_MANUAL">{t('manuals.categories.TECHNICAL_MANUAL')}</option>
-                    <option value="USER_GUIDE">{t('manuals.categories.USER_GUIDE')}</option>
-                    <option value="GENERAL">{t('manuals.general')}</option>
+                    {SUPPORTED_MANUAL_CATEGORIES.map((category) => (
+                        <option key={category.value} value={category.value}>
+                            {t(category.labelKey)}
+                        </option>
+                    ))}
                 </select>
                 <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-h-11 min-w-[160px]" aria-label={t('manuals.allFacilities')}>
                     <option value="">{t('manuals.allFacilities')}</option>
@@ -245,10 +271,7 @@ export default function Manuals() {
                             </div>
                             <div className="mt-3 flex flex-wrap gap-1.5">
                                 <span className="badge badge-info text-xs">
-                                    {manual.category === 'TECHNICAL_MANUAL' && t('manuals.categories.TECHNICAL_MANUAL')}
-                                    {manual.category === 'USER_GUIDE' && t('manuals.categories.USER_GUIDE')}
-                                    {manual.category === 'GENERAL' && t('manuals.general')}
-                                    {!['TECHNICAL_MANUAL', 'USER_GUIDE', 'GENERAL'].includes(manual.category) && manual.category}
+                                    {manualCategoryLabel(manual.category)}
                                 </span>
                                 {manual.facility && (
                                     <span className="badge badge-warning text-xs">{manual.facility.name}</span>
@@ -330,10 +353,16 @@ export default function Manuals() {
                     </div>
                     <div>
                         <label className="label">{t('manuals.category')}</label>
-                        <select {...register('category')} className="select">
-                            <option value="GENERAL">{t('manuals.general')}</option>
-                            <option value="TECHNICAL_MANUAL">{t('manuals.categories.TECHNICAL_MANUAL')}</option>
-                            <option value="USER_GUIDE">{t('manuals.categories.USER_GUIDE')}</option>
+                        <select
+                            {...register('category')}
+                            className="select"
+                            aria-label={t('manuals.category')}
+                        >
+                            {SUPPORTED_MANUAL_CATEGORIES.map((category) => (
+                                <option key={category.value} value={category.value}>
+                                    {t(category.labelKey)}
+                                </option>
+                            ))}
                         </select>
                     </div>
                     <div className="grid grid-cols-2 gap-3">

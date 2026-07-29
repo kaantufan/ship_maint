@@ -10,7 +10,7 @@ import {
     BookOpenText as BookOpen,
     GearSix as Settings,
     Wrench,
-    Boat as Ship,
+    TreeStructure,
     Shield,
     Clock,
     ChartBar,
@@ -25,6 +25,7 @@ import {
     isNavigationItemVisibleForSector,
     type CapabilityMap,
 } from '../config/capabilityRegistry';
+import { resolveNavigationIdentityLabel } from '../config/routeLabelRegistry';
 import type { Sector } from '../store/facilityStore';
 
 export interface CommandItem {
@@ -54,25 +55,25 @@ interface PalettePresentation {
  * has one authorization source and one explicit presentation contract.
  */
 const NAVIGATION_PRESENTATION: Record<string, PalettePresentation> = {
-    dashboard: { id: 'home', label: (term) => term.dashboard, icon: Home, shortcut: 'G D', keywords: ['dashboard', 'home', 'main', 'ana sayfa', 'kontrol paneli'] },
-    'work-orders': { id: 'workorders', label: (term) => term.workOrders, icon: ListChecks, shortcut: 'G W', keywords: ['work orders', 'iş emirleri', 'orders', 'emirler', 'tasks'] },
-    maintenance: { id: 'maintenance', label: (term) => term.maintenance, icon: ClipboardList, shortcut: 'G M', keywords: ['maintenance', 'bakım', 'records', 'kayıtlar'] },
-    fleet: { id: 'fleet', label: (term) => term.fleet, icon: Ship, shortcut: 'G F', keywords: ['fleet', 'filo', 'vessels', 'ships', 'gemiler'] },
-    facilities: { id: 'facilities', label: (term) => term.facilities, icon: Building2, shortcut: 'G T', keywords: ['facilities', 'tesisler', 'locations', 'places'] },
-    inventory: { id: 'inventory', label: (term) => term.inventory, icon: Package, shortcut: 'G I', keywords: ['inventory', 'envanter', 'stock', 'parts', 'parçalar'] },
-    suppliers: { id: 'suppliers', label: (term) => term.suppliers, icon: Truck, shortcut: 'G S', keywords: ['suppliers', 'tedarikçiler', 'vendors', 'providers'] },
-    manuals: { id: 'manuals', label: (term) => term.manuals, icon: BookOpen, shortcut: 'G B', keywords: ['manuals', 'el kitapları', 'books', 'guides', 'documents'] },
-    personnel: { id: 'personnel', label: (term) => term.personnel, icon: Users, shortcut: 'G P', keywords: ['personnel', 'personel', 'staff', 'users', 'employees'] },
-    'access-management': { id: 'access-management', label: (_term, t) => t('accessManagement.title', 'Access Management'), icon: Shield, shortcut: 'G A', keywords: ['access management', 'tenant access', 'roles', 'permissions', 'kullanıcı erişimi'] },
-    settings: { id: 'settings', label: (term) => term.settings, icon: Settings, shortcut: 'G E', keywords: ['settings', 'ayarlar', 'configuration', 'preferences'] },
-    'purchase-orders': { id: 'purchase-orders', label: (_term, t) => t('purchaseOrders.title', 'Purchase Orders'), icon: ClipboardList, keywords: ['purchase orders', 'satın alma', 'procurement', 'orders'] },
-    'material-requests': { id: 'material-requests', label: (_term, t) => t('purchaseOrders.materialRequests', 'Material Requests'), icon: Package, keywords: ['material requests', 'malzeme talepleri', 'parts requests'] },
-    reports: { id: 'reports', label: (_term, t) => t('reports.title', 'Reports'), icon: ChartBar, keywords: ['reports', 'raporlar', 'analytics'] },
-    checklists: { id: 'checklists', label: (_term, t) => t('checklists.title', 'Checklists'), icon: ClipboardList, keywords: ['checklists', 'kontrol listeleri'] },
-    sla: { id: 'sla', label: (_term, t) => t('sla.title', 'SLA'), icon: Clock, keywords: ['sla', 'service level', 'hedefler'] },
-    certificates: { id: 'certificates', label: (term) => term.certificates, icon: FileText, keywords: ['certificates', 'sertifikalar', 'compliance'] },
-    surveys: { id: 'surveys', label: (_term, t) => t('nav.surveys', 'Surveys'), icon: ClipboardList, keywords: ['surveys', 'anketler'] },
-    compliance: { id: 'compliance', label: (_term, t) => t('compliance.title', 'Compliance'), icon: Shield, keywords: ['compliance', 'uyumluluk', 'regulatory'] },
+    dashboard: { id: 'home', label: (term, t) => resolveNavigationIdentityLabel('dashboard', term, t) || term.dashboard, icon: Home, shortcut: 'G D', keywords: ['dashboard', 'home', 'main', 'ana sayfa', 'kontrol paneli'] },
+    'work-orders': { id: 'workorders', label: (term, t) => resolveNavigationIdentityLabel('work-orders', term, t) || term.workOrders, icon: ListChecks, shortcut: 'G W', keywords: ['work orders', 'iş emirleri', 'orders', 'emirler', 'tasks'] },
+    maintenance: { id: 'maintenance', label: (term, t) => resolveNavigationIdentityLabel('maintenance', term, t) || term.maintenance, icon: ClipboardList, shortcut: 'G M', keywords: ['maintenance', 'bakım', 'records', 'kayıtlar'] },
+    fleet: { id: 'fleet', label: (term, t) => resolveNavigationIdentityLabel('fleet', term, t) || term.systems, icon: TreeStructure, shortcut: 'G F', keywords: ['systems', 'sistemler', 'assets', 'hierarchy'] },
+    facilities: { id: 'facilities', label: (term, t) => resolveNavigationIdentityLabel('facilities', term, t) || term.facilities, icon: Building2, shortcut: 'G T', keywords: ['facilities', 'tesisler', 'locations', 'places'] },
+    inventory: { id: 'inventory', label: (term, t) => resolveNavigationIdentityLabel('inventory', term, t) || term.inventory, icon: Package, shortcut: 'G I', keywords: ['inventory', 'envanter', 'stock', 'parts', 'parçalar'] },
+    suppliers: { id: 'suppliers', label: (term, t) => resolveNavigationIdentityLabel('suppliers', term, t) || term.suppliers, icon: Truck, shortcut: 'G S', keywords: ['suppliers', 'tedarikçiler', 'vendors', 'providers'] },
+    manuals: { id: 'manuals', label: (term, t) => resolveNavigationIdentityLabel('manuals', term, t) || term.manuals, icon: BookOpen, shortcut: 'G B', keywords: ['manuals', 'el kitapları', 'books', 'guides', 'documents'] },
+    personnel: { id: 'personnel', label: (term, t) => resolveNavigationIdentityLabel('personnel', term, t) || term.personnel, icon: Users, shortcut: 'G P', keywords: ['personnel', 'personel', 'staff', 'users', 'employees'] },
+    'access-management': { id: 'access-management', label: (term, t) => resolveNavigationIdentityLabel('access-management', term, t), icon: Shield, shortcut: 'G A', keywords: ['access management', 'tenant access', 'roles', 'permissions', 'kullanıcı erişimi'] },
+    settings: { id: 'settings', label: (term, t) => resolveNavigationIdentityLabel('settings', term, t) || term.settings, icon: Settings, shortcut: 'G E', keywords: ['settings', 'ayarlar', 'configuration', 'preferences'] },
+    'purchase-orders': { id: 'purchase-orders', label: (term, t) => resolveNavigationIdentityLabel('purchase-orders', term, t), icon: ClipboardList, keywords: ['purchase orders', 'satın alma', 'procurement', 'orders'] },
+    'material-requests': { id: 'material-requests', label: (term, t) => resolveNavigationIdentityLabel('material-requests', term, t), icon: Package, keywords: ['material requests', 'malzeme talepleri', 'parts requests'] },
+    reports: { id: 'reports', label: (term, t) => resolveNavigationIdentityLabel('reports', term, t), icon: ChartBar, keywords: ['reports', 'raporlar', 'analytics'] },
+    checklists: { id: 'checklists', label: (term, t) => resolveNavigationIdentityLabel('checklists', term, t), icon: ClipboardList, keywords: ['checklists', 'kontrol listeleri'] },
+    sla: { id: 'sla', label: (term, t) => resolveNavigationIdentityLabel('sla', term, t), icon: Clock, keywords: ['sla', 'service level', 'hedefler'] },
+    certificates: { id: 'certificates', label: (term, t) => resolveNavigationIdentityLabel('certificates', term, t) || term.certificates, icon: FileText, keywords: ['certificates', 'sertifikalar', 'compliance'] },
+    surveys: { id: 'surveys', label: (term, t) => resolveNavigationIdentityLabel('surveys', term, t), icon: ClipboardList, keywords: ['surveys', 'anketler'] },
+    compliance: { id: 'compliance', label: (term, t) => resolveNavigationIdentityLabel('compliance', term, t), icon: Shield, keywords: ['compliance', 'uyumluluk', 'regulatory'] },
 };
 
 const ACTION_PRESENTATION: Record<string, PalettePresentation> = {

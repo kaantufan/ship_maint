@@ -186,6 +186,9 @@ export default function Dashboard() {
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
     const sectorWidgets = getWidgetsForSector(sector);
     const canCreateWorkOrder = canWriteWithPermission(user, 'WORK_ORDER_CREATE');
+    const sectorLabel = sector
+        ? t(`sectors.${sector}`, { defaultValue: t('sectors.DEFAULT') })
+        : t('sectors.DEFAULT');
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
         id: item.id, title: item.title || item.name, date: item.date,
@@ -258,7 +261,7 @@ export default function Dashboard() {
                                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
                                     {currentFacility.name}
                                     <span className="text-[10px] text-[rgb(var(--n-text-1))]">
-                                        {currentFacility.sector.replace(/_/g, ' ')}
+                                        {sectorLabel}
                                     </span>
                                 </span>
                                 <span className="text-[rgb(var(--n-border))]">|</span>
@@ -274,6 +277,7 @@ export default function Dashboard() {
                 {canCreateWorkOrder && (
                     <div className="flex items-center gap-3">
                         <Button
+                            data-action-id="create-workorder"
                             data-tour="new-workorder"
                             variant="default"
                             size="lg"

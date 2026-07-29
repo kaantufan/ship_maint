@@ -290,8 +290,7 @@ function routeTagsFromSlice(slice, surface) {
             source: match[0],
             index: slice.start + (match.index ?? 0),
             surface,
-        }))
-        .filter((route) => !/<Navigate\b/.test(route.source));
+        }));
 }
 
 function authenticatedRouteTags(appSource) {
@@ -303,81 +302,58 @@ function authenticatedRouteTags(appSource) {
     ];
 }
 
-function translationBindingNames(sourceFile) {
-    const bindings = new Set();
-    visit(sourceFile, (node) => {
-        if (
-            !ts.isVariableDeclaration(node)
-            || !ts.isObjectBindingPattern(node.name)
-            || !node.initializer
-            || !isCallNamed(node.initializer, 'useTranslation')
-        ) return;
+function routeLabelRegistryEntries(parsed) {
+    const declaration = findVariableDeclaration(
+        parsed.sourceFile,
+        'AUTHENTICATED_PAGE_IDENTITIES',
+    );
+    const initializer = declaration?.initializer
+        ? unwrapExpression(declaration.initializer)
+        : undefined;
+    if (!initializer || !ts.isArrayLiteralExpression(initializer)) {
+        throw new Error('Could not locate the canonical AUTHENTICATED_PAGE_IDENTITIES array.');
+    }
 
-        for (const element of node.name.elements) {
-            const importedName = element.propertyName && ts.isIdentifier(element.propertyName)
-                ? element.propertyName.text
-                : ts.isIdentifier(element.name)
-                    ? element.name.text
-                    : undefined;
-            if (importedName === 't' && ts.isIdentifier(element.name)) bindings.add(element.name.text);
-        }
+    return initializer.elements.flatMap((identityElement) => {
+        const identity = unwrapExpression(identityElement);
+        if (!ts.isObjectLiteralExpression(identity)) return [];
+        const id = evaluateStaticString(
+            propertyInitializer(findObjectProperty(identity, 'id')),
+            parsed.sourceFile,
+        );
+        const routesInitializer = propertyInitializer(findObjectProperty(identity, 'routes'));
+        const routes = routesInitializer ? unwrapExpression(routesInitializer) : undefined;
+        if (!id || !routes || !ts.isArrayLiteralExpression(routes)) return [];
+
+        return routes.elements.flatMap((routeElement) => {
+            const route = unwrapExpression(routeElement);
+            if (!ts.isObjectLiteralExpression(route)) return [];
+            const patternProperty = findObjectProperty(route, 'pattern');
+            const patternInitializer = propertyInitializer(patternProperty);
+            const pattern = patternInitializer
+                ? evaluateStaticString(patternInitializer, parsed.sourceFile)
+                : undefined;
+            return pattern ? [{
+                id,
+                pattern,
+                node: patternProperty || route,
+            }] : [];
+        });
     });
-    return bindings;
-}
-
-function containsLocalizedLabelSource(expression, sourceFile, translationBindings, seen = new Set()) {
-    const candidate = unwrapExpression(expression);
-    if (
-        ts.isPropertyAccessExpression(candidate)
-        && isTerminologyObject(candidate.expression, sourceFile)
-    ) return true;
-    if (
-        ts.isCallExpression(candidate)
-        && ts.isIdentifier(candidate.expression)
-        && translationBindings.has(candidate.expression.text)
-    ) return true;
-
-    if (ts.isIdentifier(candidate)) {
-        if (seen.has(candidate.text)) return false;
-        seen.add(candidate.text);
-        const initializer = initializerForIdentifier(sourceFile, candidate);
-        return initializer
-            ? containsLocalizedLabelSource(initializer, sourceFile, translationBindings, seen)
-            : false;
-    }
-
-    let found = false;
-    ts.forEachChild(candidate, (child) => {
-        if (!found && containsLocalizedLabelSource(child, sourceFile, translationBindings, new Set(seen))) {
-            found = true;
-        }
-    });
-    return found;
-}
-
-function breadcrumbLabelProperties(parsed) {
-    const declaration = findVariableDeclaration(parsed.sourceFile, 'routeLabels');
-    if (!declaration?.initializer) {
-        throw new Error('Could not locate routeLabels in frontend/src/components/Breadcrumbs.tsx.');
-    }
-    const objectExpression = unwrapExpression(declaration.initializer);
-    if (!ts.isObjectLiteralExpression(objectExpression)) {
-        throw new Error('Breadcrumb routeLabels must be an inspectable object literal until routeLabelRegistry owns the contract.');
-    }
-    return new Map(objectExpression.properties.flatMap((property) => {
-        if (!ts.isPropertyAssignment(property)) return [];
-        const key = propertyNameText(property.name);
-        return key ? [[key, property]] : [];
-    }));
 }
 
 function collectBreadcrumbFindings() {
     const app = parseSource('frontend/src/App.tsx');
-    const breadcrumbs = parseSource('frontend/src/components/Breadcrumbs.tsx');
+    const registry = parseSource('frontend/src/config/routeLabelRegistry.ts');
     const routeTags = authenticatedRouteTags(app.source);
     const routeSets = new Map(['TenantRoutes', 'FullRoutes'].map((surface) => [
         surface,
-        new Set(routeTags.filter((route) => route.surface === surface).map((route) => route.path)),
+        new Set([
+            '/',
+            ...routeTags
+                .filter((route) => route.surface === surface)
+                .map((route) => `/${route.path}`),
+        ]),
     ]));
     const findings = [];
 
@@ -392,32 +368,43 @@ function collectBreadcrumbFindings() {
         ));
     }
 
-    const labelProperties = breadcrumbLabelProperties(breadcrumbs);
-    const translationBindings = translationBindingNames(breadcrumbs.sourceFile);
-    const missing = new Map();
-    for (const route of routeTags) {
-        for (const segment of route.path.split('/').filter(Boolean)) {
-            if (segment.startsWith(':')) continue;
-            const property = labelProperties.get(segment);
-            if (
-                !property
-                || !containsLocalizedLabelSource(
-                    property.initializer,
-                    breadcrumbs.sourceFile,
-                    translationBindings,
-                )
-            ) {
-                if (!missing.has(segment)) missing.set(segment, route);
-            }
+    const registryEntries = routeLabelRegistryEntries(registry);
+    const registryByPattern = new Map();
+    for (const entry of registryEntries) {
+        const existing = registryByPattern.get(entry.pattern);
+        if (existing) {
+            findings.push(finding(
+                'AUTHENTICATED_ROUTE_IDENTITY_DUPLICATE',
+                registry,
+                entry.node,
+                `Authenticated route pattern "${entry.pattern}" is owned by both "${existing.id}" and "${entry.id}".`,
+            ));
+        } else {
+            registryByPattern.set(entry.pattern, entry);
         }
     }
 
-    for (const [segment, route] of missing) {
+    const tenantRoutes = routeSets.get('TenantRoutes');
+    for (const pattern of tenantRoutes) {
+        if (registryByPattern.has(pattern)) continue;
+        const route = routeTags.find((candidate) => (
+            candidate.surface === 'TenantRoutes' && `/${candidate.path}` === pattern
+        ));
         findings.push(finding(
             'BREADCRUMB_IDENTITY_MISSING',
             app,
-            route.index,
-            `Authenticated route segment "${segment}" has no terminology/i18n-backed breadcrumb identity.`,
+            route?.index ?? app.source.indexOf('<Route index element={<DashboardRoute'),
+            `Authenticated route pattern "${pattern}" has no canonical page identity.`,
+        ));
+    }
+
+    for (const entry of registryEntries) {
+        if (tenantRoutes.has(entry.pattern)) continue;
+        findings.push(finding(
+            'AUTHENTICATED_ROUTE_IDENTITY_ORPHAN',
+            registry,
+            entry.node,
+            `Canonical page identity "${entry.id}" declares route "${entry.pattern}", but App.tsx does not.`,
         ));
     }
     return findings;

@@ -15,6 +15,7 @@ import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import EmptyState from '../components/EmptyState';
 import HintButton from '../components/HintButton';
@@ -77,6 +78,12 @@ export default function WorkOrders() {
     const { currentFacility } = useFacilityStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
+    const pageHeading = resolveIdentityLabel(
+        'work-orders',
+        'heading',
+        t,
+        i18t,
+    ) || t.workOrders;
     const [searchParams, setSearchParams] = useSearchParams();
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
     const [filtersOpen, setFiltersOpen] = useState(false);
@@ -193,7 +200,7 @@ export default function WorkOrders() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="text-2xl font-bold text-n-text">{i18t('workOrders.title')}</h1>
+                        <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
                         <HintButton hint={i18t('workOrders.listHint', { parts: t.parts })} />
                     </div>
                     <p className="text-sm text-n-muted mt-1">{i18t('workOrders.subtitle')}</p>
