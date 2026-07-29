@@ -12,6 +12,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { verifyPwaContract } = require('./pwa-contract.cjs');
 
 const root = path.resolve(__dirname, '..');
 const routesDir = path.join(root, 'backend/src/routes');
@@ -273,31 +274,10 @@ if (shadowed.length) {
   process.exit(1);
 }
 
-const viteConfig = read(path.join(root, 'frontend/vite.config.ts'));
-const serviceWorker = read(path.join(root, 'frontend/src/pwa/serviceWorker.ts'));
-const apiNetworkOnlyRule = /matcher:\s*\/\\\/api\\\/\.\*\/i[\s\S]{0,300}?handler:\s*new NetworkOnly\(\)/;
-if (!apiNetworkOnlyRule.test(serviceWorker) || /cacheName:\s*['"]api-cache['"]/.test(serviceWorker)) {
-  console.error('Authenticated /api GET responses must use NetworkOnly and must not use a shared api-cache.');
-  process.exit(1);
-}
-const navigationNetworkFirstRule = /request\.mode\s*===\s*['"]navigate['"][\s\S]{0,500}?handler:\s*new NetworkFirst\(/;
-const htmlExcludedFromPrecache = /globPatterns:\s*\[[^\]]+\]/.test(viteConfig)
-  && !/globPatterns:\s*\[[^\]]*html/.test(viteConfig);
-if (!navigationNetworkFirstRule.test(serviceWorker) || !htmlExcludedFromPrecache) {
-  console.error('HTML navigation must prefer the network and must not use the precached SPA shell.');
-  process.exit(1);
-}
-
-const currentServiceWorker = 'sw-network-only-v4.js';
-const cacheSecurity = read(path.join(root, 'frontend/src/utils/cacheSecurity.ts'));
-const versionedWorkerConfigured = new RegExp(
-  `swDest:\\s*['"]${currentServiceWorker.replace('.', '\\.')}['"]`
-).test(viteConfig);
-const versionedWorkerAttested = cacheSecurity.includes(`CURRENT_SW_PATH = '/${currentServiceWorker}'`)
-  && cacheSecurity.includes('registrations.every(isCurrentRegistration)')
-  && !cacheSecurity.includes('neryth:security:api-cache-migration');
-if (!versionedWorkerConfigured || !versionedWorkerAttested) {
-  console.error('The PWA must positively attest the versioned NetworkOnly worker across rollback/redeploy cycles.');
+try {
+  verifyPwaContract(root);
+} catch (error) {
+  console.error(`PWA contract check failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
 

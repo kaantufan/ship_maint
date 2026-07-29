@@ -29,19 +29,21 @@ export const nerythRuntimeCaching: RuntimeCaching[] = [
         handler: new NetworkOnly(),
     },
     {
+        // Authentication and facility scope live in cookies and headers, not
+        // the URL, so API responses may never enter shared Cache Storage.
+        matcher: /\/api\/.*/i,
+        handler: new NetworkOnly(),
+    },
+    {
         // Prefer the current SPA shell while online and use the last visited
-        // shell only when the navigation network request fails.
+        // shell only when the navigation network request fails. This rule must
+        // remain after the API rule because navigation requests can target API
+        // URLs in browsers and tests.
         matcher: ({ request }) => request.mode === 'navigate',
         handler: new NetworkFirst({
             cacheName: 'navigation-shell-v2',
             plugins: boundedCachePlugins(20, 60 * 60 * 24, [200]),
         }),
-    },
-    {
-        // Authentication and facility scope live in cookies and headers, not
-        // the URL, so API responses may never enter shared Cache Storage.
-        matcher: /\/api\/.*/i,
-        handler: new NetworkOnly(),
     },
     {
         matcher: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -78,6 +80,9 @@ export const createNerythServiceWorker = (
 ) => new Serwist({
     precacheEntries,
     runtimeCaching: nerythRuntimeCaching,
+    precacheOptions: {
+        cleanupOutdatedCaches: true,
+    },
     skipWaiting: true,
     clientsClaim: true,
 });

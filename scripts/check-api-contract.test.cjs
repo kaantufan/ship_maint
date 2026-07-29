@@ -6,6 +6,10 @@ const path = require('node:path');
 const test = require('node:test');
 
 const checkerSource = path.join(__dirname, 'check-api-contract.cjs');
+const pwaCheckerSource = path.join(__dirname, 'pwa-contract.cjs');
+const typescriptPackage = path.dirname(require.resolve('typescript/package.json', {
+  paths: [path.join(__dirname, '../frontend')],
+}));
 
 const write = (root, relativePath, contents) => {
   const file = path.join(root, relativePath);
@@ -18,6 +22,10 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   try {
     write(root, 'scripts/check-api-contract.cjs', fs.readFileSync(checkerSource));
+    write(root, 'scripts/pwa-contract.cjs', fs.readFileSync(pwaCheckerSource));
+    const fixtureNodeModules = path.join(root, 'frontend/node_modules');
+    fs.mkdirSync(fixtureNodeModules, { recursive: true });
+    fs.symlinkSync(typescriptPackage, path.join(fixtureNodeModules, 'typescript'), 'dir');
     write(root, 'backend/src/routes/index.ts', indexSource);
     for (const [name, source] of Object.entries(routeFiles)) {
       write(root, `backend/src/routes/${name}.ts`, source);
@@ -27,23 +35,47 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
       write(root, `frontend/src/${directory}/.keep.ts`, 'export {};\n');
     }
     write(root, 'frontend/vite.config.ts', `
-      export default {
+      import { serwist } from '@serwist/vite';
+      serwist({
+        swSrc: 'src/pwa/workerEntry.ts',
         swDest: 'sw-network-only-v4.js',
+        swUrl: '/sw-network-only-v4.js',
         globPatterns: ['**/*.{js,css,png}'],
-      };
+        injectionPoint: 'self.__SW_MANIFEST',
+      });
+    `.replace('**/*.{js,css,png}', '**/*.{js,css,svg,png,woff,woff2}'));
+    write(root, 'frontend/src/pwa/workerEntry.ts', `
+      import { createNerythServiceWorker } from './serviceWorker';
+      createNerythServiceWorker(self.__SW_MANIFEST).addEventListeners();
     `);
     write(root, 'frontend/src/pwa/serviceWorker.ts', `
-      import { NetworkFirst, NetworkOnly, Serwist } from 'serwist';
-      const serwist = new Serwist({
-        precacheEntries: self.__SW_MANIFEST,
-        runtimeCaching: [
+      import { CacheFirst, NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+      export const nerythRuntimeCaching = [
           { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },
           {
             matcher: ({ request }) => request.mode === 'navigate',
             handler: new NetworkFirst({ cacheName: 'navigation-shell-v2' }),
           },
-        ],
+          {
+            matcher: /\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
+            handler: new CacheFirst({ cacheName: 'public-image-cache-v2' }),
+          },
+      ];
+      export const createNerythServiceWorker = (precacheEntries) => new Serwist({
+        precacheEntries,
+        runtimeCaching: nerythRuntimeCaching,
+        precacheOptions: {
+          cleanupOutdatedCaches: true,
+        },
       });
+    `);
+    write(root, 'frontend/src/lib/pwaRegistration.ts', `
+      const SERVICE_WORKER_URL = '/sw-network-only-v4.js';
+      export const registerProductionServiceWorker = (serviceWorker) =>
+        serviceWorker.register(SERVICE_WORKER_URL, {
+          scope: '/',
+          updateViaCache: 'none',
+        });
     `);
     write(root, 'frontend/src/utils/cacheSecurity.ts', `
       const CURRENT_SW_PATH = '/sw-network-only-v4.js';
@@ -149,4 +181,209 @@ test('reports an exact route shadowed by an earlier Express parameter route', (t
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /shadowed by an earlier Express route/);
   assert.match(result.output, /consumed by \/items\/:id before \/items\/stats/);
+});
+
+const createValidPwaFixture = (t) => createFixture(t, {
+  indexSource: "import itemRoutes from './items';\nv1.use('/items', itemRoutes);\n",
+  routeFiles: { items: "router.get('/stats', handler);\n" },
+  frontendSource: "api.get('/items/stats');\n",
+});
+
+test('fails when a misleading comment masks navigation before the API rule', (t) => {
+  const root = createValidPwaFixture(t);
+  write(root, 'frontend/src/pwa/serviceWorker.ts', `
+    import { CacheFirst, NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+    // Misleading text must not satisfy the checker:
+    // { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() }
+    export const nerythRuntimeCaching = [
+      {
+        matcher: ({ request }) => request.mode === 'navigate',
+        handler: new NetworkFirst({ cacheName: 'navigation-shell-v2' }),
+      },
+      { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },
+      {
+        matcher: /\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
+        handler: new CacheFirst({ cacheName: 'public-image-cache-v2' }),
+      },
+    ];
+    export const createNerythServiceWorker = (precacheEntries) => new Serwist({
+      precacheEntries,
+      runtimeCaching: nerythRuntimeCaching,
+      precacheOptions: {
+        cleanupOutdatedCaches: true,
+      },
+    });
+  `);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must appear before navigation and image cache rules/);
+});
+
+test('fails when the image cache precedes the API rule', (t) => {
+  const root = createValidPwaFixture(t);
+  write(root, 'frontend/src/pwa/serviceWorker.ts', `
+    import { CacheFirst, NetworkFirst, NetworkOnly, Serwist } from 'serwist';
+    export const nerythRuntimeCaching = [
+      {
+        matcher: /\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
+        handler: new CacheFirst({ cacheName: 'public-image-cache-v2' }),
+      },
+      { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },
+      {
+        matcher: ({ request }) => request.mode === 'navigate',
+        handler: new NetworkFirst({ cacheName: 'navigation-shell-v2' }),
+      },
+    ];
+    export const createNerythServiceWorker = (precacheEntries) => new Serwist({
+      precacheEntries,
+      runtimeCaching: nerythRuntimeCaching,
+      precacheOptions: {
+        cleanupOutdatedCaches: true,
+      },
+    });
+  `);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must appear before navigation and image cache rules/);
+});
+
+test('fails when swSrc does not link the built entry to the service-worker factory', (t) => {
+  const root = createValidPwaFixture(t);
+  write(root, 'frontend/src/pwa/unlinkedEntry.ts', 'export {};\n');
+  const viteConfig = fs.readFileSync(path.join(root, 'frontend/vite.config.ts'), 'utf8')
+    .replace("swSrc: 'src/pwa/workerEntry.ts'", "swSrc: 'src/pwa/unlinkedEntry.ts'");
+  write(root, 'frontend/vite.config.ts', viteConfig);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must import createNerythServiceWorker exactly once/);
+});
+
+test('fails when swDest and swUrl do not name the same worker', (t) => {
+  const root = createValidPwaFixture(t);
+  const viteConfig = fs.readFileSync(path.join(root, 'frontend/vite.config.ts'), 'utf8')
+    .replace("swUrl: '/sw-network-only-v4.js'", "swUrl: '/different-worker.js'");
+  write(root, 'frontend/vite.config.ts', viteConfig);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must describe the same root-scoped JavaScript worker/);
+});
+
+test('fails when native registration targets a different worker URL', (t) => {
+  const root = createValidPwaFixture(t);
+  const registration = fs.readFileSync(
+    path.join(root, 'frontend/src/lib/pwaRegistration.ts'),
+    'utf8',
+  ).replace(
+    "SERVICE_WORKER_URL = '/sw-network-only-v4.js'",
+    "SERVICE_WORKER_URL = '/stale-worker.js'",
+  );
+  write(root, 'frontend/src/lib/pwaRegistration.ts', registration);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must exactly match the Serwist swUrl/);
+});
+
+test('fails when the native register call bypasses SERVICE_WORKER_URL', (t) => {
+  const root = createValidPwaFixture(t);
+  const registration = fs.readFileSync(
+    path.join(root, 'frontend/src/lib/pwaRegistration.ts'),
+    'utf8',
+  ).replace(
+    'serviceWorker.register(SERVICE_WORKER_URL',
+    "serviceWorker.register('/stale-worker.js'",
+  );
+  write(root, 'frontend/src/lib/pwaRegistration.ts', registration);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Registration must pass SERVICE_WORKER_URL/);
+});
+
+test('fails when a navigate fallback is configured', (t) => {
+  const root = createValidPwaFixture(t);
+  const serviceWorker = fs.readFileSync(
+    path.join(root, 'frontend/src/pwa/serviceWorker.ts'),
+    'utf8',
+  ).replace(
+    'cleanupOutdatedCaches: true,',
+    "cleanupOutdatedCaches: true,\n          navigateFallback: '/index.html',",
+  );
+  write(root, 'frontend/src/pwa/serviceWorker.ts', serviceWorker);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /navigateFallback must remain disabled/);
+});
+
+test('fails when Vite config supplies a navigate fallback', (t) => {
+  const root = createValidPwaFixture(t);
+  const viteConfig = fs.readFileSync(path.join(root, 'frontend/vite.config.ts'), 'utf8')
+    .replace(
+      "injectionPoint: 'self.__SW_MANIFEST',",
+      "injectionPoint: 'self.__SW_MANIFEST',\n        navigateFallback: '/index.html',",
+    );
+  write(root, 'frontend/vite.config.ts', viteConfig);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Vite Serwist navigateFallback must remain disabled/);
+});
+
+test('fails when HTML is added to the precache glob', (t) => {
+  const root = createValidPwaFixture(t);
+  const viteConfig = fs.readFileSync(path.join(root, 'frontend/vite.config.ts'), 'utf8')
+    .replace(
+      '**/*.{js,css,svg,png,woff,woff2}',
+      '**/*.{html,js,css,svg,png,woff,woff2}',
+    );
+  write(root, 'frontend/vite.config.ts', viteConfig);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /exact HTML-free asset allow-list/);
+});
+
+test('fails when outdated precache cleanup is disabled', (t) => {
+  const root = createValidPwaFixture(t);
+  const serviceWorker = fs.readFileSync(
+    path.join(root, 'frontend/src/pwa/serviceWorker.ts'),
+    'utf8',
+  ).replace('cleanupOutdatedCaches: true', 'cleanupOutdatedCaches: false');
+  write(root, 'frontend/src/pwa/serviceWorker.ts', serviceWorker);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must enable cleanupOutdatedCaches/);
+});
+
+test('fails when cache-security attestation drifts from the registered URL', (t) => {
+  const root = createValidPwaFixture(t);
+  const cacheSecurity = fs.readFileSync(
+    path.join(root, 'frontend/src/utils/cacheSecurity.ts'),
+    'utf8',
+  ).replace(
+    "CURRENT_SW_PATH = '/sw-network-only-v4.js'",
+    "CURRENT_SW_PATH = '/stale-worker.js'",
+  );
+  write(root, 'frontend/src/utils/cacheSecurity.ts', cacheSecurity);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /CURRENT_SW_PATH must exactly match/);
 });
