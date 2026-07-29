@@ -387,6 +387,105 @@ describe('RAG Pipeline Service', () => {
             expect(results).toHaveLength(5);
         });
 
+        it('recovers bounded adjacent manual evidence that dense retrieval leaves outside topK', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce([
+                    ...Array.from({ length: 5 }, (_, index) => ({
+                        id: `dense-${index}`,
+                        sourceKey: 'doc:unrelated-manual',
+                        content: `General separator maintenance topic ${index}.`,
+                        metadata: JSON.stringify({
+                            sourceDocument: 'General Separator Manual.pdf',
+                            chunkIndex: 400 + index,
+                            pageNumber: 100 + index,
+                        }),
+                        similarity: 0.88 - index / 100,
+                    })),
+                    {
+                        id: 'schedule-anchor',
+                        sourceKey: 'doc:manual-1',
+                        content: 'MAB 206S-24 service schedule continues on the following page.',
+                        metadata: JSON.stringify({
+                            sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
+                            chunkIndex: 224,
+                            pageStart: 52,
+                            pageEnd: 52,
+                        }),
+                        similarity: 0.82,
+                    },
+                ])
+                .mockResolvedValueOnce([
+                    {
+                        id: 'same-page-sibling',
+                        sourceKey: 'doc:manual-1',
+                        content: 'Service schedule heading and explanatory text.',
+                        metadata: JSON.stringify({
+                            sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
+                            chunkIndex: 225,
+                            pageStart: 52,
+                            pageEnd: 52,
+                        }),
+                        similarity: 0.76,
+                        anchorId: 'schedule-anchor',
+                        anchorDistance: 1,
+                    },
+                    {
+                        id: 'golden-page-53',
+                        sourceKey: 'doc:manual-1',
+                        content: [
+                            'MAB 206S-24 intermediate service: 3 months or 2000 operating hours.',
+                            'Major service: 12 months or 8000 operating hours.',
+                        ].join(' '),
+                        metadata: JSON.stringify({
+                            sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
+                            chunkIndex: 230,
+                            pageStart: 53,
+                            pageEnd: 53,
+                        }),
+                        similarity: 0.79,
+                        anchorId: 'schedule-anchor',
+                        anchorDistance: 6,
+                    },
+                    {
+                        id: 'next-page-procedure',
+                        sourceKey: 'doc:manual-1',
+                        content: 'Major service procedure detail starts here.',
+                        metadata: JSON.stringify({
+                            sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
+                            chunkIndex: 234,
+                            pageStart: 54,
+                            pageEnd: 54,
+                        }),
+                        similarity: 0.74,
+                        anchorId: 'schedule-anchor',
+                        anchorDistance: 10,
+                    },
+                ]);
+
+            const results = await searchVectors(
+                'For MAB 206S-24, compare intermediate and major service intervals.',
+                'company-1',
+                { facilityId: 'facility-1', topK: 5 },
+            );
+
+            expect(results.map(result => result.id)).toContain('golden-page-53');
+            expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+            const adjacencySql = String(mockPrisma.$queryRawUnsafe.mock.calls[1][0]);
+            expect(adjacencySql).toContain('a."companyId" = $2');
+            expect(adjacencySql).toContain('a."facilityId" = $4');
+            expect(adjacencySql).toContain('de."companyId" = $2');
+            expect(adjacencySql).toContain('de."facilityId" = $4');
+            expect(adjacencySql).toContain('de."sourceKey" = a."sourceKey"');
+            expect(adjacencySql).toContain(
+                'de."documentId" IS NOT DISTINCT FROM a."documentId"',
+            );
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][5]).toHaveLength(6);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][6]).toBe(12);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(40);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][8]).toBe(2);
+        });
+
         it('hard-caps both the candidate pool and result count', async () => {
             mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
             mockPrisma.$queryRawUnsafe.mockResolvedValue(
@@ -427,6 +526,66 @@ describe('RAG Pipeline Service', () => {
             expect(second.map(result => result.id)).toEqual(['chunk-a', 'chunk-b']);
             expect(String(mockPrisma.$queryRawUnsafe.mock.calls[0][0]))
                 .toContain('de.id ASC');
+        });
+
+        it('orders equal-score adjacent candidates deterministically by stable ID', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            const denseRows = [{
+                id: 'anchor',
+                sourceKey: 'doc:manual-1',
+                content: 'Dense anchor.',
+                metadata: JSON.stringify({
+                    sourceDocument: 'manual.pdf',
+                    chunkIndex: 40,
+                    pageNumber: 10,
+                }),
+                similarity: 0.7,
+            }];
+            const adjacentRows = [
+                {
+                    id: 'adjacent-b',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Adjacent beta.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'manual.pdf',
+                        chunkIndex: 42,
+                        pageNumber: 11,
+                    }),
+                    similarity: 0.8,
+                    anchorId: 'anchor',
+                    anchorDistance: 2,
+                },
+                {
+                    id: 'adjacent-a',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Adjacent alpha.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'manual.pdf',
+                        chunkIndex: 38,
+                        pageNumber: 9,
+                    }),
+                    similarity: 0.8,
+                    anchorId: 'anchor',
+                    anchorDistance: 2,
+                },
+            ];
+            mockPrisma.$queryRawUnsafe.mockImplementation(async (sql: unknown) => (
+                String(sql).includes('WITH scoped_anchors')
+                    ? adjacentRows
+                    : denseRows
+            ));
+
+            const first = await searchVectors('unmatched query', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 2,
+            });
+            const second = await searchVectors('unmatched query', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 2,
+            });
+
+            expect(first.map(result => result.id)).toEqual(['adjacent-a', 'adjacent-b']);
+            expect(second.map(result => result.id)).toEqual(['adjacent-a', 'adjacent-b']);
         });
 
         it('lifts exact equipment, model, technical, number, unit, and source-title matches', async () => {
@@ -529,21 +688,308 @@ describe('RAG Pipeline Service', () => {
             expect(results.map(result => result.id)).toEqual(['duplicate-1', 'distinct']);
         });
 
+        it('preserves adjacent numeric, model, unit, and negation deltas while removing exact duplicates', async () => {
+            const commonEvidence = Array.from(
+                { length: 72 },
+                (_, index) => `procedure-step-${index}`,
+            ).join(' ');
+            const row = (id: string, delta: string, chunkIndex: number) => ({
+                id,
+                sourceKey: 'doc:manual-1',
+                content: `${commonEvidence} ${delta}`,
+                metadata: JSON.stringify({
+                    sourceDocument: 'technical-manual.pdf',
+                    chunkIndex,
+                    pageNumber: 20,
+                }),
+                similarity: 0.8,
+                anchorId: 'anchor',
+                anchorDistance: Math.abs(chunkIndex - 100),
+            });
+            const baseDelta = 'Model MAB 206S-24 requires 1.5 bar; the valve must open.';
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce([{
+                    id: 'anchor',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Technical settings anchor.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'technical-manual.pdf',
+                        chunkIndex: 100,
+                        pageNumber: 20,
+                    }),
+                    similarity: 0.7,
+                }])
+                .mockResolvedValueOnce([
+                    row('base-setting', baseDelta, 101),
+                    row('duplicate-setting', baseDelta, 102),
+                    row(
+                        'numeric-setting',
+                        'Model MAB 206S-24 requires 2.5 bar; the valve must open.',
+                        103,
+                    ),
+                    row(
+                        'model-setting',
+                        'Model MAB 207S-24 requires 1.5 bar; the valve must open.',
+                        104,
+                    ),
+                    row(
+                        'unit-setting',
+                        'Model MAB 206S-24 requires 1.5 psi; the valve must open.',
+                        105,
+                    ),
+                    row(
+                        'negated-setting',
+                        'Model MAB 206S-24 requires 1.5 bar; the valve must not open.',
+                        106,
+                    ),
+                ]);
+
+            const results = await searchVectors(
+                'For model MAB 206S-24, state whether the valve must open at 1.5 bar.',
+                'company-1',
+                { facilityId: 'facility-1', topK: 5 },
+            );
+            const resultIds = results.map(result => result.id);
+
+            expect(resultIds).toEqual(expect.arrayContaining([
+                'base-setting',
+                'numeric-setting',
+                'model-setting',
+                'unit-setting',
+                'negated-setting',
+            ]));
+            expect(resultIds).not.toContain('duplicate-setting');
+        });
+
+        it('preserves punctuation and symbol semantics in adjacent same-page chunks', async () => {
+            const commonEvidence = Array.from(
+                { length: 72 },
+                (_, index) => `electrical-step-${index}`,
+            ).join(' ');
+            const adjacentRow = (id: string, delta: string) => ({
+                id,
+                sourceKey: 'doc:electrical-manual',
+                content: `${commonEvidence} ${delta}`,
+                metadata: JSON.stringify({
+                    sourceDocument: 'electrical-manual.pdf',
+                    pageNumber: 20,
+                }),
+                similarity: 0.8,
+                anchorId: 'symbol-anchor',
+                anchorDistance: 1,
+            });
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce([{
+                    id: 'symbol-anchor',
+                    sourceKey: 'doc:electrical-manual',
+                    content: 'Threshold and polarity table anchor.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'electrical-manual.pdf',
+                        chunkIndex: 100,
+                        pageNumber: 20,
+                    }),
+                    similarity: 0.7,
+                }])
+                .mockResolvedValueOnce([
+                    adjacentRow('less-ascii', 'Alarm when current is <10 A.'),
+                    adjacentRow('less-exact-duplicate', 'Alarm when current is < 10 A.'),
+                    adjacentRow('greater-ascii', 'Alarm when current is >10 A.'),
+                    adjacentRow('less-equal-ascii', 'Alarm when current is <=10 A.'),
+                    adjacentRow('less-equal-unicode-duplicate', 'Alarm when current is ≤10 A.'),
+                    adjacentRow('greater-equal-ascii', 'Alarm when current is >=10 A.'),
+                    adjacentRow('plus-polarity', 'Connect the control input to +24 VDC.'),
+                    adjacentRow('minus-polarity', 'Connect the control input to −24 VDC.'),
+                    adjacentRow('plain-24', 'Control range is 24 VDC.'),
+                    adjacentRow('plus-minus-24', 'Control range is ±24 VDC.'),
+                    adjacentRow('equal-status', 'Status = ready.'),
+                    adjacentRow('not-equal-status', 'Status ≠ ready.'),
+                    adjacentRow('up-direction', 'Move ↑ during calibration.'),
+                    adjacentRow('down-direction', 'Move ↓ during calibration.'),
+                    adjacentRow('up-five', 'Adjustment is ↑5 steps.'),
+                    adjacentRow('plain-five', 'Adjustment is 5 steps.'),
+                    adjacentRow('slash-model', 'Transducer 50/200D is selected.'),
+                    adjacentRow('joined-model', 'Transducer 50200D is selected.'),
+                ]);
+
+            const results = await searchVectors(
+                'Compare thresholds, polarity, status, direction, adjustment, and transducer.',
+                'company-1',
+                { facilityId: 'facility-1', topK: 16 },
+            );
+            const resultIds = results.map(result => result.id);
+
+            expect(resultIds).toEqual(expect.arrayContaining([
+                'less-ascii',
+                'greater-ascii',
+                'less-equal-ascii',
+                'greater-equal-ascii',
+                'plus-polarity',
+                'minus-polarity',
+                'plain-24',
+                'plus-minus-24',
+                'equal-status',
+                'not-equal-status',
+                'up-direction',
+                'down-direction',
+                'up-five',
+                'plain-five',
+                'slash-model',
+                'joined-model',
+            ]));
+            expect(resultIds).not.toContain('less-exact-duplicate');
+            expect(resultIds).not.toContain('less-equal-unicode-duplicate');
+        });
+
+        it('bounds total adjacency expansion even if the database adapter over-returns rows', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            const denseRows = Array.from({ length: 20 }, (_, index) => ({
+                id: `anchor-${String(index).padStart(2, '0')}`,
+                sourceKey: `doc:manual-${index}`,
+                content: `Dense anchor ${index}.`,
+                metadata: JSON.stringify({
+                    sourceDocument: `manual-${index}.pdf`,
+                    chunkIndex: 100,
+                    pageNumber: 20,
+                }),
+                similarity: 0.9 - index / 1000,
+            }));
+            const adjacentRows = Array.from({ length: 41 }, (_, index) => ({
+                id: index === 40 ? 'beyond-expansion-cap' : `adjacent-${index}`,
+                sourceKey: `doc:manual-${index % 20}`,
+                content: index === 40
+                    ? 'Exact golden evidence beyond the hard cap.'
+                    : `Adjacent evidence ${index}.`,
+                metadata: JSON.stringify({
+                    sourceDocument: `manual-${index % 20}.pdf`,
+                    chunkIndex: 101,
+                    pageNumber: 21,
+                }),
+                similarity: index === 40 ? 0.99 : 0.6,
+                anchorId: `anchor-${String(index % 20).padStart(2, '0')}`,
+                anchorDistance: 1,
+            }));
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce(denseRows)
+                .mockResolvedValueOnce(adjacentRows);
+
+            const results = await searchVectors('maintenance evidence', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 5,
+            });
+
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][5]).toHaveLength(20);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(40);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][8]).toBe(2);
+            expect(results).toHaveLength(5);
+            expect(results.map(result => result.id)).not.toContain('beyond-expansion-cap');
+            expect(mockLogger.info).toHaveBeenCalledWith(
+                'Vector search completed',
+                expect.objectContaining({
+                    denseCandidateCount: 20,
+                    adjacentCandidateCount: 40,
+                    candidateCount: 60,
+                    resultCount: 5,
+                }),
+            );
+        });
+
+        it('does not let 20 anchors of distance-one noise crowd out farther query-relevant evidence', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            const denseRows = Array.from({ length: 20 }, (_, index) => ({
+                id: `anchor-${String(index).padStart(2, '0')}`,
+                sourceKey: `doc:manual-${index}`,
+                content: `Generic dense anchor ${index}.`,
+                metadata: JSON.stringify({
+                    sourceDocument: `manual-${index}.pdf`,
+                    chunkIndex: 200,
+                    pageNumber: 50,
+                }),
+                similarity: 0.86 - index / 1000,
+            }));
+            const closeNoise = Array.from({ length: 40 }, (_, index) => ({
+                id: `close-noise-${index}`,
+                sourceKey: `doc:manual-${index % 20}`,
+                content: `Unrelated boilerplate neighbour ${index}.`,
+                metadata: JSON.stringify({
+                    sourceDocument: `manual-${index % 20}.pdf`,
+                    chunkIndex: index % 2 === 0 ? 199 : 201,
+                    pageNumber: 50,
+                }),
+                similarity: 0.52,
+                anchorId: `anchor-${String(index % 20).padStart(2, '0')}`,
+                anchorDistance: 1,
+            }));
+            const fartherGoldenEvidence = {
+                id: 'farther-golden-evidence',
+                sourceKey: 'doc:manual-0',
+                content: [
+                    'MAB 206S-24 intermediate service is 3 months or 2000 operating hours.',
+                    'Major service is 12 months or 8000 operating hours.',
+                ].join(' '),
+                metadata: JSON.stringify({
+                    sourceDocument: 'manual-0.pdf',
+                    chunkIndex: 210,
+                    pageNumber: 53,
+                }),
+                similarity: 0.8,
+                anchorId: 'anchor-00',
+                anchorDistance: 10,
+            };
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce(denseRows)
+                // Production SQL orders by query-vector similarity before the
+                // global cap; one over-returned row keeps the JS cap hostile too.
+                .mockResolvedValueOnce([
+                    fartherGoldenEvidence,
+                    ...closeNoise,
+                ]);
+
+            const results = await searchVectors(
+                'MAB 206S-24 intermediate and major service intervals',
+                'company-1',
+                { facilityId: 'facility-1', topK: 5 },
+            );
+
+            const adjacencySql = String(mockPrisma.$queryRawUnsafe.mock.calls[1][0]);
+            expect(adjacencySql).toContain('PARTITION BY a.id');
+            expect(adjacencySql).toContain(
+                'ranked_per_anchor."anchorCandidateRank" <= $8',
+            );
+            expect(adjacencySql).toContain('PARTITION BY ranked_per_anchor.id');
+            expect(adjacencySql).toMatch(
+                /ORDER BY\s+ra\.similarity DESC,\s+ra\."anchorDistance" ASC,/,
+            );
+            expect(results.map(result => result.id)).toContain('farther-golden-evidence');
+        });
+
         it('bounds hostile Unicode queries and never injects query text or new candidates into SQL results', async () => {
             const hostileQuery = `${'Ａ'.repeat(6000)}'); DROP TABLE document_embeddings; --`;
             mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
-            mockPrisma.$queryRawUnsafe.mockResolvedValue([
-                { id: 'candidate-1', content: 'safe', metadata: '{}', similarity: 0.9 },
-            ]);
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce([{
+                    id: 'candidate-1',
+                    sourceKey: 'doc:manual-1',
+                    content: 'safe',
+                    metadata: JSON.stringify({
+                        chunkIndex: 100,
+                        pageNumber: 20,
+                    }),
+                    similarity: 0.9,
+                }])
+                .mockResolvedValueOnce([]);
 
             const results = await searchVectors(hostileQuery, 'company-1', {
                 facilityId: 'facility-1',
             });
 
             const providerQuery = mockEmbeddingService.generateEmbedding.mock.calls[0][0] as string;
-            const sql = String(mockPrisma.$queryRawUnsafe.mock.calls[0][0]);
             expect(providerQuery.length).toBeLessThanOrEqual(2048);
-            expect(sql).not.toContain('DROP TABLE');
+            expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+            for (const call of mockPrisma.$queryRawUnsafe.mock.calls) {
+                expect(String(call[0])).not.toContain('DROP TABLE');
+            }
             expect(results.map(result => result.id)).toEqual(['candidate-1']);
         });
 
@@ -686,13 +1132,41 @@ describe('RAG Pipeline Service', () => {
             });
 
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
-                expect.stringContaining('\"documentId\"'),
+                expect.stringContaining('\"documentId\" = ANY($5::text[])'),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
                 expect.anything()
             );
+        });
+
+        it('keeps document filters on both sides of adjacency expansion', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce([{
+                    id: 'anchor',
+                    sourceKey: 'doc:11111111-1111-4111-8111-111111111111',
+                    content: 'Scoped anchor.',
+                    metadata: JSON.stringify({
+                        chunkIndex: 100,
+                        pageNumber: 20,
+                    }),
+                    similarity: 0.9,
+                }])
+                .mockResolvedValueOnce([]);
+            const documentIds = ['11111111-1111-4111-8111-111111111111'];
+
+            await searchVectors('scoped query', 'company-1', {
+                facilityId: 'facility-1',
+                documentIds,
+            });
+
+            const adjacencyCall = mockPrisma.$queryRawUnsafe.mock.calls[1];
+            const adjacencySql = String(adjacencyCall[0]);
+            expect(adjacencySql).toContain('a."documentId" = ANY($9::text[])');
+            expect(adjacencySql).toContain('de."documentId" = ANY($9::text[])');
+            expect(adjacencyCall[9]).toEqual(documentIds);
         });
 
         it('should throw RAGPipelineError on search failure', async () => {
@@ -944,6 +1418,85 @@ describe('RAG Pipeline Service', () => {
             expect(context.content).toContain('every 6 months');
             expect(context.content).toContain('every 6 years');
         });
+
+        it.each([
+            ['Alarm threshold is <10 A.', 'Alarm threshold is >10 A.'],
+            ['Alarm threshold is <=10 A.', 'Alarm threshold is <10 A.'],
+            ['Alarm threshold is >=10 A.', 'Alarm threshold is >10 A.'],
+            ['Control input is +24 VDC.', 'Control input is -24 VDC.'],
+            ['Alarm threshold is ≤10 A.', 'Alarm threshold is ≥10 A.'],
+            ['Control input is +24 VDC.', 'Control input is −24 VDC.'],
+            ['Control range is 24 VDC.', 'Control range is ±24 VDC.'],
+            ['Status = ready.', 'Status ≠ ready.'],
+            ['Move ↑ during calibration.', 'Move ↓ during calibration.'],
+            ['Adjustment is ↑5 steps.', 'Adjustment is 5 steps.'],
+            ['Transducer 50/200D is selected.', 'Transducer 50200D is selected.'],
+        ])(
+            'preserves same-page symbolic semantic delta "%s" versus "%s"',
+            (leftDelta, rightDelta) => {
+                const commonEvidence = Array.from(
+                    { length: 80 },
+                    (_, index) => `electrical-step-${index}`,
+                ).join(' ');
+                const context = assembleContext([
+                    {
+                        id: 'left-symbol',
+                        sourceKey: 'doc:electrical-manual',
+                        content: `${commonEvidence} ${leftDelta}`,
+                        similarity: 0.94,
+                        metadata: { sourceDocument: 'electrical.pdf', pageNumber: 20 },
+                    },
+                    {
+                        id: 'right-symbol',
+                        sourceKey: 'doc:electrical-manual',
+                        content: `${commonEvidence} ${rightDelta}`,
+                        similarity: 0.93,
+                        metadata: { sourceDocument: 'electrical.pdf', pageNumber: 20 },
+                    },
+                ], 4000);
+
+                expect(context.sources).toHaveLength(2);
+                expect(context.content).toContain(leftDelta);
+                expect(context.content).toContain(rightDelta);
+            },
+        );
+
+        it.each([
+            ['Alarm threshold is <10 A.', 'Alarm threshold is < 10 A.'],
+            ['Alarm threshold is <=10 A.', 'Alarm threshold is ≤10 A.'],
+            ['Alarm threshold is >=10 A.', 'Alarm threshold is ≥10 A.'],
+            ['Control input is -24 VDC.', 'Control input is −24 VDC.'],
+            ['Control range is ±24 VDC.', 'Control range is ± 24 VDC.'],
+            ['Adjustment is ↑5 steps.', 'Adjustment is ↑ 5 steps.'],
+            ['Transducer 50/200D is selected.', 'Transducer 50 / 200D is selected.'],
+        ])(
+            'suppresses canonical symbolic duplicate "%s" versus "%s"',
+            (leftDelta, rightDelta) => {
+                const commonEvidence = Array.from(
+                    { length: 80 },
+                    (_, index) => `duplicate-step-${index}`,
+                ).join(' ');
+                const context = assembleContext([
+                    {
+                        id: 'canonical-symbol',
+                        sourceKey: 'doc:electrical-manual',
+                        content: `${commonEvidence} ${leftDelta}`,
+                        similarity: 0.94,
+                        metadata: { sourceDocument: 'electrical.pdf', pageNumber: 20 },
+                    },
+                    {
+                        id: 'symbol-variant',
+                        sourceKey: 'doc:electrical-manual',
+                        content: `${commonEvidence} ${rightDelta}`,
+                        similarity: 0.93,
+                        metadata: { sourceDocument: 'electrical.pdf', pageNumber: 20 },
+                    },
+                ], 4000);
+
+                expect(context.sources).toHaveLength(1);
+                expect(context.content).toContain(leftDelta);
+            },
+        );
 
         it.each([
             ['before', 'after'],

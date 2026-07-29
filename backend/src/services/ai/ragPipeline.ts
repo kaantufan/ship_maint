@@ -59,6 +59,21 @@ export interface VectorSearchResult {
     };
 }
 
+interface RawVectorSearchRow {
+    id: string;
+    sourceKey?: string | null;
+    content: string;
+    metadata: string;
+    similarity: number;
+    documentTitle?: string | null;
+    documentFileName?: string | null;
+}
+
+interface RawAdjacentVectorSearchRow extends RawVectorSearchRow {
+    anchorId: string;
+    anchorDistance: number;
+}
+
 export interface RAGSourceCitation {
     content: string;
     similarity: number;
@@ -107,6 +122,12 @@ const MAX_PROMPT_SOURCE_NAME_LENGTH = 120;
 const DEFAULT_VECTOR_TOP_K = 5;
 const DEFAULT_VECTOR_CANDIDATE_POOL_SIZE = 20;
 const MAX_VECTOR_CANDIDATE_POOL_SIZE = 50;
+const MAX_ADJACENCY_ANCHORS = 20;
+const MAX_ADJACENT_CHUNK_DISTANCE = 12;
+const MAX_ADJACENT_CANDIDATES = 40;
+const MAX_ADJACENT_CANDIDATES_PER_ANCHOR = 2;
+const MAX_ADJACENCY_RERANK_BOOST = 0.06;
+const MIN_ADJACENCY_RERANK_BOOST = 0.03;
 const MAX_RETRIEVAL_QUERY_LENGTH = 2048;
 const MAX_RERANK_TEXT_LENGTH = 6000;
 const MAX_RERANK_TOKENS = 64;
@@ -269,22 +290,31 @@ function rerankCandidates(
     query: string,
     candidates: VectorSearchResult[],
     topK: number,
+    adjacencyDistances: ReadonlyMap<string, number> = new Map(),
 ): VectorSearchResult[] {
     const queryFeatures = buildRerankFeatures(query);
     return candidates
         .map((result, originalIndex) => {
             const lexicalBoost = calculateLexicalBoost(queryFeatures, result);
+            const adjacencyDistance = adjacencyDistances.get(result.id);
+            const adjacencyBoost = adjacencyDistance === undefined
+                ? 0
+                : MAX_ADJACENCY_RERANK_BOOST
+                    - ((adjacencyDistance - 1) / (MAX_ADJACENT_CHUNK_DISTANCE - 1))
+                    * (MAX_ADJACENCY_RERANK_BOOST - MIN_ADJACENCY_RERANK_BOOST);
             return {
                 result,
                 originalIndex,
                 lexicalBoost,
-                score: result.similarity + lexicalBoost,
+                adjacencyBoost,
+                score: result.similarity + lexicalBoost + adjacencyBoost,
             };
         })
         .sort((left, right) => (
             right.score - left.score
             || right.result.similarity - left.result.similarity
             || right.lexicalBoost - left.lexicalBoost
+            || right.adjacencyBoost - left.adjacencyBoost
             || compareStableIds(left.result.id, right.result.id)
             || left.originalIndex - right.originalIndex
         ))
@@ -303,9 +333,21 @@ function normalizeRequestedTopK(value: number | undefined): number {
 function normalizeDedupeText(value: string): string {
     return boundedNormalizedText(value, MAX_RERANK_TEXT_LENGTH)
         .toLocaleLowerCase('en-US')
-        .replace(/[^\p{L}\p{N}%°]+/gu, ' ')
+        // NFKC does not fold these mathematical symbols to their ASCII
+        // equivalents. Canonicalize them explicitly before token boundaries
+        // are introduced so semantically identical glyph variants dedupe.
+        .replace(/\u2264/gu, '<=')
+        .replace(/\u2265/gu, '>=')
+        .replace(/\u2212/gu, '-')
+        // Punctuation and symbols are evidence in technical manuals: polarity,
+        // direction, inequality, model separators, and unknown future glyphs
+        // must fail open instead of being erased by a whitelist. Isolating each
+        // code point also makes attached and spaced forms (`<10` / `< 10`) equal
+        // while retaining the complete ordered punctuation/symbol stream.
+        .replace(/([\p{P}\p{S}])/gu, ' $1 ')
         .replace(/\s+/g, ' ')
-        .trim();
+        .trim()
+        .slice(0, MAX_RERANK_TEXT_LENGTH);
 }
 
 function buildDedupeFingerprint(value: string): PreparedContextCandidate['dedupeFingerprint'] {
@@ -432,6 +474,30 @@ function normalizePageMetadata(metadata: Record<string, unknown>): {
         };
     }
     return {};
+}
+
+function parseVectorSearchRow(row: RawVectorSearchRow): VectorSearchResult {
+    const parsed = JSON.parse(row.metadata || '{}') as unknown;
+    const metadata = isRecord(parsed) ? { ...parsed } : {};
+    const sourceDocument = firstNonEmptyString(
+        metadata.sourceDocument,
+        metadata.fileName,
+        row.documentTitle,
+        row.documentFileName,
+        row.sourceKey,
+    );
+    const pages = normalizePageMetadata(metadata);
+    return {
+        id: row.id,
+        sourceKey: row.sourceKey,
+        content: row.content,
+        similarity: row.similarity,
+        metadata: {
+            ...metadata,
+            ...(sourceDocument ? { sourceDocument } : {}),
+            ...pages,
+        },
+    };
 }
 
 function sanitizePromptSourceName(
@@ -915,20 +981,10 @@ export async function searchVectors(
         // Document filter (push first, then reference post-push index)
         if (documentIds && documentIds.length > 0) {
             params.push(documentIds);
-            filterClause += ` AND de."documentId" = ANY($${params.length}::uuid[])`;
+            filterClause += ` AND de."documentId" = ANY($${params.length}::text[])`;
         }
 
-        const results = await db.$queryRawUnsafe<
-            Array<{
-                id: string;
-                sourceKey?: string | null;
-                content: string;
-                metadata: string;
-                similarity: number;
-                documentTitle?: string | null;
-                documentFileName?: string | null;
-            }>
-        >(
+        const results = await db.$queryRawUnsafe<RawVectorSearchRow[]>(
             `SELECT
                 de.id,
                 de."sourceKey",
@@ -954,33 +1010,165 @@ export async function searchVectors(
         const filteredResults = results
             .slice(0, candidatePoolSize)
             .filter(r => r.similarity >= similarityThreshold)
-            .map(r => {
-                const parsed = JSON.parse(r.metadata || '{}') as unknown;
-                const metadata = isRecord(parsed) ? { ...parsed } : {};
-                const sourceDocument = firstNonEmptyString(
-                    metadata.sourceDocument,
-                    metadata.fileName,
-                    r.documentTitle,
-                    r.documentFileName,
-                    r.sourceKey,
-                );
-                const pages = normalizePageMetadata(metadata);
-                return {
-                    id: r.id,
-                    sourceKey: r.sourceKey,
-                    content: r.content,
-                    similarity: r.similarity,
-                    metadata: {
-                        ...metadata,
-                        ...(sourceDocument ? { sourceDocument } : {}),
-                        ...pages,
-                    },
-                };
-            });
-        const rankedCandidatePool = rerankCandidates(
+            .map(parseVectorSearchRow);
+        const rankedDenseCandidatePool = rerankCandidates(
             boundedQuery,
             filteredResults,
             candidatePoolSize,
+        );
+        const anchorIds = suppressDuplicateContextCandidates(
+            rankedDenseCandidatePool.map((result): PreparedContextCandidate => {
+                const pages = normalizePageMetadata(result.metadata);
+                const safeContent = sanitizeContext(result.content);
+                return {
+                    result,
+                    safeContent,
+                    pages,
+                    dedupeScope: contextDedupeScope(result, pages),
+                    dedupeFingerprint: buildDedupeFingerprint(safeContent),
+                };
+            }),
+        )
+            .slice(0, MAX_ADJACENCY_ANCHORS)
+            .map(candidate => candidate.result.id);
+
+        const adjacentResults: VectorSearchResult[] = [];
+        const adjacencyDistances = new Map<string, number>();
+        if (anchorIds.length > 0) {
+            const adjacencyParams: (string | number | string[])[] = [
+                vectorString, // $1
+                companyId, // $2
+                candidatePoolSize, // $3, retained for stable shared positions
+                facilityId, // $4
+                anchorIds, // $5
+                MAX_ADJACENT_CHUNK_DISTANCE, // $6
+                MAX_ADJACENT_CANDIDATES, // $7
+                MAX_ADJACENT_CANDIDATES_PER_ANCHOR, // $8
+            ];
+            let anchorDocumentFilter = '';
+            let candidateDocumentFilter = '';
+            if (documentIds && documentIds.length > 0) {
+                adjacencyParams.push(documentIds);
+                const documentFilterPosition = adjacencyParams.length;
+                anchorDocumentFilter =
+                    ` AND a."documentId" = ANY($${documentFilterPosition}::text[])`;
+                candidateDocumentFilter =
+                    ` AND de."documentId" = ANY($${documentFilterPosition}::text[])`;
+            }
+
+            // The second pass expands only real chunk-index neighbours of the
+            // bounded dense anchors. Stable source + document identity prevents
+            // same-named or independently ingested manuals from being mixed.
+            // Company/facility predicates are repeated for both anchor and
+            // candidate rows so neither side can widen the tenant boundary.
+            const adjacentRows = await db.$queryRawUnsafe<RawAdjacentVectorSearchRow[]>(
+                `WITH scoped_anchors AS (
+                    SELECT
+                        a.id,
+                        a."sourceKey",
+                        a."documentId",
+                        a."chunkIndex"
+                    FROM document_embeddings a
+                    WHERE a.id = ANY($5::text[])
+                        AND a."companyId" = $2
+                        AND a."facilityId" = $4
+                        ${anchorDocumentFilter}
+                ),
+                ranked_per_anchor AS (
+                    SELECT
+                        de.id,
+                        de."sourceKey",
+                        de.content,
+                        de.metadata::text AS metadata,
+                        de."documentId",
+                        a.id AS "anchorId",
+                        ABS(de."chunkIndex" - a."chunkIndex")::int AS "anchorDistance",
+                        1 - (de.embedding <=> $1::vector) AS similarity,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY a.id
+                            ORDER BY
+                                de.embedding <=> $1::vector,
+                                ABS(de."chunkIndex" - a."chunkIndex"),
+                                de.id ASC
+                        ) AS "anchorCandidateRank"
+                    FROM document_embeddings de
+                    INNER JOIN scoped_anchors a
+                        ON de."sourceKey" = a."sourceKey"
+                        AND de."documentId" IS NOT DISTINCT FROM a."documentId"
+                        AND ABS(de."chunkIndex" - a."chunkIndex") BETWEEN 1 AND $6
+                    WHERE de."companyId" = $2
+                        AND de."facilityId" = $4
+                        AND de.embedding IS NOT NULL
+                        AND NOT (de.id = ANY($5::text[]))
+                        ${candidateDocumentFilter}
+                ),
+                deduped_adjacency AS (
+                    SELECT
+                        ranked_per_anchor.*,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY ranked_per_anchor.id
+                            ORDER BY
+                                ranked_per_anchor.similarity DESC,
+                                ranked_per_anchor."anchorDistance",
+                                ranked_per_anchor."anchorId" ASC
+                        ) AS "candidateRank"
+                    FROM ranked_per_anchor
+                    WHERE ranked_per_anchor."anchorCandidateRank" <= $8
+                )
+                SELECT
+                    ra.id,
+                    ra."sourceKey",
+                    ra.content,
+                    ra.metadata,
+                    ra.similarity,
+                    ra."anchorId",
+                    ra."anchorDistance",
+                    d.title AS "documentTitle",
+                    d."fileName" AS "documentFileName"
+                FROM deduped_adjacency ra
+                LEFT JOIN documents d
+                    ON d.id = ra."documentId"
+                    AND d."companyId" = $2
+                WHERE ra."candidateRank" = 1
+                ORDER BY
+                    ra.similarity DESC,
+                    ra."anchorDistance" ASC,
+                    ra.id ASC
+                LIMIT $7`,
+                ...adjacencyParams,
+            );
+
+            for (const row of adjacentRows.slice(0, MAX_ADJACENT_CANDIDATES)) {
+                const anchorDistance = positiveInteger(row.anchorDistance);
+                if (
+                    anchorDistance === undefined
+                    || anchorDistance > MAX_ADJACENT_CHUNK_DISTANCE
+                    || row.similarity < similarityThreshold
+                ) {
+                    continue;
+                }
+                const parsed = parseVectorSearchRow(row);
+                adjacentResults.push(parsed);
+                adjacencyDistances.set(parsed.id, anchorDistance);
+            }
+        }
+
+        const candidatesById = new Map(
+            filteredResults.map(result => [result.id, result] as const),
+        );
+        for (const adjacentResult of adjacentResults) {
+            if (!candidatesById.has(adjacentResult.id)) {
+                candidatesById.set(adjacentResult.id, adjacentResult);
+            } else {
+                adjacencyDistances.delete(adjacentResult.id);
+            }
+        }
+        const combinedCandidates = [...candidatesById.values()];
+        const rankedCandidatePool = rerankCandidates(
+            boundedQuery,
+            combinedCandidates,
+            combinedCandidates.length,
+            adjacencyDistances,
         );
         // Remove duplicates before final topK selection so a repeated chunk
         // cannot crowd a distinct lower-ranked candidate out of the context.
@@ -1007,7 +1195,9 @@ export async function searchVectors(
             facilityId,
             provider,
             queryLength: boundedQuery.length,
-            candidateCount: filteredResults.length,
+            denseCandidateCount: filteredResults.length,
+            adjacentCandidateCount: adjacentResults.length,
+            candidateCount: combinedCandidates.length,
             resultCount: rerankedResults.length,
         });
         return rerankedResults;
