@@ -51,12 +51,17 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
     write(root, 'frontend/src/pwa/serviceWorker.ts', `
       import {
         CacheFirst,
+        CacheableResponsePlugin,
+        ExpirationPlugin,
         NetworkFirst,
         NetworkOnly,
+        type PrecacheEntry,
+        type RuntimeCaching,
         Serwist,
         StaleWhileRevalidate,
       } from 'serwist';
       import { isProtectedMediaRequest } from '../utils/protectedMediaCache';
+      const boundedCachePlugins = () => [];
       export const nerythRuntimeCaching = [
           { matcher: isProtectedMediaRequest, handler: new NetworkOnly() },
           { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() },
@@ -99,7 +104,10 @@ const createFixture = (t, { indexSource, routeFiles, frontendSource }) => {
     `);
     write(root, 'frontend/src/utils/cacheSecurity.ts', `
       const CURRENT_SW_PATH = '/sw-network-only-v4.js';
-      export async function purgeLegacyApiCache() {
+      export async function purgeLegacyApiCache(
+        cacheStore = browserCacheStore(),
+        workerContainer = browserWorkerContainer(),
+      ) {
         const registrations = await workerContainer.getRegistrations();
         if (registrations.every(isCurrentRegistration)) return false;
         return unregisterWorkers(registrations);
@@ -218,12 +226,17 @@ test('fails when a misleading comment masks navigation before the API rule', (t)
   write(root, 'frontend/src/pwa/serviceWorker.ts', `
     import {
       CacheFirst,
+      CacheableResponsePlugin,
+      ExpirationPlugin,
       NetworkFirst,
       NetworkOnly,
+      type PrecacheEntry,
+      type RuntimeCaching,
       Serwist,
       StaleWhileRevalidate,
     } from 'serwist';
     import { isProtectedMediaRequest } from '../utils/protectedMediaCache';
+    const boundedCachePlugins = () => [];
     // Misleading text must not satisfy the checker:
     // { matcher: /\\/api\\/.*/i, handler: new NetworkOnly() }
     export const nerythRuntimeCaching = [
@@ -257,12 +270,17 @@ test('fails when the image cache precedes the API rule', (t) => {
   write(root, 'frontend/src/pwa/serviceWorker.ts', `
     import {
       CacheFirst,
+      CacheableResponsePlugin,
+      ExpirationPlugin,
       NetworkFirst,
       NetworkOnly,
+      type PrecacheEntry,
+      type RuntimeCaching,
       Serwist,
       StaleWhileRevalidate,
     } from 'serwist';
     import { isProtectedMediaRequest } from '../utils/protectedMediaCache';
+    const boundedCachePlugins = () => [];
     export const nerythRuntimeCaching = [
       {
         matcher: /\\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
@@ -471,4 +489,33 @@ test('fails closed when cache attestation is only a dead expression', (t) => {
 
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /must directly return false from its sole/);
+});
+
+test('fails closed when registrations are sourced from an empty spoofed collection', (t) => {
+  const root = createValidPwaFixture(t);
+  const file = path.join(root, 'frontend/src/utils/cacheSecurity.ts');
+  const cacheSecurity = fs.readFileSync(file, 'utf8').replace(
+    'const registrations = await workerContainer.getRegistrations();',
+    'const registrations = [];',
+  );
+  write(root, 'frontend/src/utils/cacheSecurity.ts', cacheSecurity);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /must source registrations exactly once/);
+});
+
+test('fails closed when the service worker adds an alternate fetch listener', (t) => {
+  const root = createValidPwaFixture(t);
+  const file = path.join(root, 'frontend/src/pwa/serviceWorker.ts');
+  const serviceWorker = `${fs.readFileSync(file, 'utf8')}
+    self.addEventListener('fetch', () => undefined);
+  `;
+  write(root, 'frontend/src/pwa/serviceWorker.ts', serviceWorker);
+
+  const result = runChecker(root);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /alternate runtime or fetch-listener/);
 });

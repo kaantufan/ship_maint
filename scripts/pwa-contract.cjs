@@ -90,14 +90,17 @@ const findNewObject = (ts, source, constructorName, context) => {
     if (
       ts.isNewExpression(node)
       && identifierName(ts, node.expression) === constructorName
-      && node.arguments?.length === 1
-      && ts.isObjectLiteralExpression(node.arguments[0])
     ) {
-      matches.push(node.arguments[0]);
+      matches.push(node);
     }
   });
-  assertContract(matches.length === 1, `${context} must construct exactly one ${constructorName} with an object literal.`);
-  return matches[0];
+  assertContract(
+    matches.length === 1
+      && matches[0].arguments?.length === 1
+      && ts.isObjectLiteralExpression(matches[0].arguments[0]),
+    `${context} must construct exactly one ${constructorName} with an object literal.`,
+  );
+  return matches[0].arguments[0];
 };
 
 const findVariableInitializer = (ts, source, variableName, context) => {
@@ -125,6 +128,28 @@ const hasExactNamedImport = (ts, source, moduleName, importedName) => source.sta
     !element.propertyName && element.name.text === importedName
   ))
 ));
+
+const exactImportInventory = (ts, statement, moduleName, expectedImports) => {
+  if (
+    !ts.isImportDeclaration(statement)
+    || !ts.isStringLiteral(statement.moduleSpecifier)
+    || statement.moduleSpecifier.text !== moduleName
+    || !statement.importClause
+    || statement.importClause.isTypeOnly
+    || statement.importClause.name
+    || !statement.importClause.namedBindings
+    || !ts.isNamedImports(statement.importClause.namedBindings)
+  ) {
+    return false;
+  }
+  const elements = statement.importClause.namedBindings.elements;
+  return elements.length === expectedImports.length
+    && elements.every((element, index) => (
+      !element.propertyName
+      && element.name.text === expectedImports[index].name
+      && element.isTypeOnly === Boolean(expectedImports[index].typeOnly)
+    ));
+};
 
 const resolveRelativeSource = (baseDirectory, specifier, context) => {
   assertContract(specifier.startsWith('./') || specifier.startsWith('../'), `${context} must use a relative import.`);
@@ -199,6 +224,19 @@ const handlerConstructor = (ts, rule, context) => {
   const name = identifierName(ts, handler.expression);
   assertContract(Boolean(name), `${context} handler must use a named strategy constructor.`);
   return name;
+};
+
+const exactConstDeclaration = (ts, statement, name, exported) => {
+  if (
+    !ts.isVariableStatement(statement)
+    || statement.declarationList.declarations.length !== 1
+    || !(statement.declarationList.flags & ts.NodeFlags.Const)
+    || hasModifier(ts, statement, ts.SyntaxKind.ExportKeyword) !== exported
+  ) {
+    return undefined;
+  }
+  const [declaration] = statement.declarationList.declarations;
+  return identifierName(ts, declaration.name) === name ? declaration : undefined;
 };
 
 const verifyWorkerEntry = (ts, workerSource, workerFile) => {
@@ -350,6 +388,73 @@ const verifyRuntimeRules = (ts, source) => {
 
 const verifyServiceWorker = (ts, serviceWorkerFile) => {
   const source = parseSource(ts, serviceWorkerFile);
+  let alternateListenerPath = false;
+  visit(ts, source, (node) => {
+    if (
+      (ts.isIdentifier(node) && node.text === 'self')
+      || ['addEventListener', 'addEventListeners', 'onfetch'].includes(memberAccessName(ts, node))
+      || (
+        ts.isCallExpression(node)
+        && ts.isIdentifier(node.expression)
+        && ['addEventListener', 'addEventListeners'].includes(node.expression.text)
+      )
+    ) {
+      alternateListenerPath = true;
+    }
+  });
+  assertContract(
+    !alternateListenerPath,
+    'Service worker source must not contain an alternate runtime or fetch-listener installation path.',
+  );
+  const expectedSerwistImports = [
+    { name: 'CacheFirst' },
+    { name: 'CacheableResponsePlugin' },
+    { name: 'ExpirationPlugin' },
+    { name: 'NetworkFirst' },
+    { name: 'NetworkOnly' },
+    { name: 'PrecacheEntry', typeOnly: true },
+    { name: 'RuntimeCaching', typeOnly: true },
+    { name: 'Serwist' },
+    { name: 'StaleWhileRevalidate' },
+  ];
+  assertContract(
+    source.statements.length === 5
+      && exactImportInventory(ts, source.statements[0], 'serwist', expectedSerwistImports)
+      && exactImportInventory(
+        ts,
+        source.statements[1],
+        '../utils/protectedMediaCache',
+        [{ name: 'isProtectedMediaRequest' }],
+      ),
+    'Service worker must begin with only the exact approved pure import inventory.',
+  );
+  const helperDeclaration = exactConstDeclaration(
+    ts,
+    source.statements[2],
+    'boundedCachePlugins',
+    false,
+  );
+  const runtimeDeclaration = exactConstDeclaration(
+    ts,
+    source.statements[3],
+    'nerythRuntimeCaching',
+    true,
+  );
+  const factoryDeclaration = exactConstDeclaration(
+    ts,
+    source.statements[4],
+    'createNerythServiceWorker',
+    true,
+  );
+  assertContract(
+    helperDeclaration
+      && ts.isArrowFunction(helperDeclaration.initializer)
+      && runtimeDeclaration
+      && ts.isArrayLiteralExpression(runtimeDeclaration.initializer)
+      && factoryDeclaration
+      && ts.isArrowFunction(factoryDeclaration.initializer),
+    'Service worker top level must contain only the approved helper, runtime array, and factory declarations.',
+  );
   for (const importedName of ['CacheFirst', 'NetworkFirst', 'NetworkOnly', 'Serwist', 'StaleWhileRevalidate']) {
     assertContract(
       hasExactNamedImport(ts, source, 'serwist', importedName),
@@ -473,6 +578,85 @@ const verifyCacheAttestation = (ts, frontendRoot, expectedWorkerUrl) => {
     'Cache security must define purgeLegacyApiCache exactly once with a body.',
   );
   const [purgeFunction] = purgeFunctions;
+  const workerContainerParameter = purgeFunction.parameters[1];
+  assertContract(
+    purgeFunction.parameters.length === 2
+      && identifierName(ts, workerContainerParameter?.name) === 'workerContainer'
+      && Boolean(workerContainerParameter.initializer)
+      && ts.isCallExpression(workerContainerParameter.initializer)
+      && identifierName(ts, workerContainerParameter.initializer.expression) === 'browserWorkerContainer'
+      && workerContainerParameter.initializer.arguments.length === 0,
+    'purgeLegacyApiCache must receive workerContainer from the browserWorkerContainer default.',
+  );
+  const registrationDeclarations = [];
+  const registrationSourceCalls = [];
+  const registrationCollectionCalls = [];
+  const registrationIdentifiers = [];
+  let registrationSourceReassigned = false;
+  visit(ts, purgeFunction.body, (node) => {
+    if (
+      ts.isVariableDeclaration(node)
+      && identifierName(ts, node.name) === 'registrations'
+    ) {
+      registrationDeclarations.push(node);
+    }
+    if (ts.isIdentifier(node) && node.text === 'registrations') {
+      registrationIdentifiers.push(node);
+    }
+    if (
+      ts.isCallExpression(node)
+      && isPropertyAccess(ts, node.expression, 'workerContainer', 'getRegistrations')
+    ) {
+      registrationSourceCalls.push(node);
+    }
+    if (
+      ts.isCallExpression(node)
+      && ts.isPropertyAccessExpression(node.expression)
+      && identifierName(ts, node.expression.expression) === 'registrations'
+    ) {
+      registrationCollectionCalls.push(node);
+    }
+    if (
+      ts.isBinaryExpression(node)
+      && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+      && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      && (
+        identifierName(ts, node.left) === 'registrations'
+        || identifierName(ts, node.left) === 'workerContainer'
+        || (
+          (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))
+          && ['registrations', 'workerContainer'].includes(identifierName(ts, node.left.expression))
+        )
+      )
+    ) {
+      registrationSourceReassigned = true;
+    }
+  });
+  const registrationDeclaration = registrationDeclarations[0];
+  const registrationInitializer = registrationDeclaration?.initializer;
+  const registrationCall = ts.isAwaitExpression(registrationInitializer)
+    ? registrationInitializer.expression
+    : undefined;
+  const registrationIdentifiersValid = registrationIdentifiers.every((identifier) => {
+    if (identifier === registrationDeclaration?.name) return true;
+    const parent = identifier.parent;
+    if (
+      ts.isPropertyAccessExpression(parent)
+      && parent.expression === identifier
+      && parent.name.text === 'every'
+      && ts.isCallExpression(parent.parent)
+      && parent.parent === attestationCalls[0]
+    ) {
+      return true;
+    }
+    return ts.isCallExpression(parent)
+      && parent.arguments.includes(identifier)
+      && identifierName(ts, parent.expression) === 'unregisterWorkers';
+  });
+  const registrationStatementIndex = purgeFunction.body.statements.findIndex((statement) => (
+    ts.isVariableStatement(statement)
+    && statement.declarationList.declarations.includes(registrationDeclaration)
+  ));
   const attestationBranches = purgeFunction.body.statements.filter((statement) => {
     if (
       !ts.isIfStatement(statement)
@@ -490,8 +674,37 @@ const verifyCacheAttestation = (ts, frontendRoot, expectedWorkerUrl) => {
     return ts.isReturnStatement(returned)
       && returned.expression?.kind === ts.SyntaxKind.FalseKeyword;
   });
+  const attestationStatementIndex = purgeFunction.body.statements.findIndex((statement) => {
+    let containsAttestation = false;
+    visit(ts, statement, (node) => {
+      if (node === attestationCalls[0]) containsAttestation = true;
+    });
+    return containsAttestation;
+  });
   assertContract(
-    attestationCalls.length === 1 && attestationBranches.length === 1 && !legacyMigrationMarker,
+    registrationDeclarations.length === 1
+      && registrationSourceCalls.length === 1
+      && !registrationSourceReassigned
+      && registrationIdentifiersValid
+      && registrationStatementIndex >= 0
+      && registrationStatementIndex < attestationStatementIndex
+      && ts.isVariableStatement(purgeFunction.body.statements[registrationStatementIndex])
+      && purgeFunction.body.statements[registrationStatementIndex].declarationList.declarations.length === 1
+      && Boolean(purgeFunction.body.statements[registrationStatementIndex].declarationList.flags & ts.NodeFlags.Const)
+      && !registrationDeclaration.type
+      && !registrationDeclaration.exclamationToken
+      && registrationCall === registrationSourceCalls[0]
+      && registrationCall.arguments.length === 0
+      && !registrationCall.questionDotToken
+      && !registrationCall.expression.questionDotToken
+      && registrationCollectionCalls.length === 1
+      && registrationCollectionCalls[0] === attestationCalls[0],
+    'purgeLegacyApiCache must source registrations exactly once from const registrations = await workerContainer.getRegistrations() before attestation.',
+  );
+  assertContract(
+    attestationCalls.length === 1
+      && attestationBranches.length === 1
+      && !legacyMigrationMarker,
     'purgeLegacyApiCache must directly return false from its sole registrations.every(isCurrentRegistration) attestation branch.',
   );
 };
