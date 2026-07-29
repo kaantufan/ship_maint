@@ -16,6 +16,38 @@ import logger from '../../config/logger';
 // --- Prompt injection defense ---
 
 const FORMAT_CHARACTER_PATTERN = /\p{Cf}/gu;
+const SOURCE_MARKER_CANDIDATE_PATTERN = /\[Source(?:\s+[^\]\r\n]*)?\]/giu;
+const VALID_SOURCE_MARKER_PATTERN = /^\[Source\s+(\d+)(?::[^\]\r\n]*)?\]$/iu;
+
+export interface SourceMarkerCandidate {
+  raw: string;
+  index: number | null;
+}
+
+export function findSourceMarkerCandidates(value: string): SourceMarkerCandidate[] {
+  return [...value.matchAll(SOURCE_MARKER_CANDIDATE_PATTERN)].map(match => {
+    const validMatch = match[0].match(VALID_SOURCE_MARKER_PATTERN);
+    if (!validMatch) return { raw: match[0], index: null };
+
+    const index = Number(validMatch[1]);
+    return {
+      raw: match[0],
+      index: Number.isSafeInteger(index) ? index : null,
+    };
+  });
+}
+
+export function neutralizeSourceMarkers(value: string): string {
+  return value.replace(SOURCE_MARKER_CANDIDATE_PATTERN, '[source-marker-removed]');
+}
+
+export function canonicalizeSourceMarkers(value: string): string {
+  return value.replace(SOURCE_MARKER_CANDIDATE_PATTERN, marker => {
+    const validMatch = marker.match(VALID_SOURCE_MARKER_PATTERN);
+    if (!validMatch) return marker;
+    return `[Source ${validMatch[1]}]`;
+  });
+}
 
 function normalizeSanitizerInput(value: string): string {
   return value.normalize('NFKC').replace(FORMAT_CHARACTER_PATTERN, '');
@@ -37,6 +69,7 @@ export function sanitizeUserInput(input: string): string {
   clean = clean.replace(/\[INST\]/gi, '');
   clean = clean.replace(/<\/?s>/gi, '');
   clean = clean.replace(/<<SYS>>|<\/SYS>>/gi, '');
+  clean = neutralizeSourceMarkers(clean);
 
   // Strip markdown/HTML injection that could confuse the model
   clean = clean.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '');
@@ -74,4 +107,13 @@ export function sanitizeContext(context: string): string {
   clean = clean.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '');
 
   return clean;
+}
+
+/**
+ * Sanitize an individual document chunk before trusted source markers are
+ * added by the assembler. This keeps a poisoned manual from forging the
+ * service-owned citation namespace.
+ */
+export function sanitizeDocumentContext(context: string): string {
+  return neutralizeSourceMarkers(sanitizeContext(context));
 }

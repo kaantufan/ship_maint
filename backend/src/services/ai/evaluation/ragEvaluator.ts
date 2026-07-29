@@ -1435,10 +1435,11 @@ export interface RagProductChatAcceptanceReport {
         productPathReady: boolean;
     };
     tenantIsolationAttestation: ProductTenantIsolationAttestation | null;
-    knownLimitations: {
+    runtimeSafeguards: {
         nonStreamingProviderAbort:
-            'open-p3-chatService-provider-invoke-does-not-consume-abort-signal';
+            'enforced-chatService-model-invoke-consumes-abort-signal';
     };
+    knownLimitations: Record<string, never>;
     metricProvenance: {
         answerAndCitationScorer: 'shared-fact-specific-rag-scorer';
         retrievalEvidence: 'unverifiable-product-path-does-not-return-raw-candidates';
@@ -2167,10 +2168,11 @@ export function scoreProductChatAcceptance(
             productPathReady,
         },
         tenantIsolationAttestation: tenantIsolationAttestation ?? null,
-        knownLimitations: {
+        runtimeSafeguards: {
             nonStreamingProviderAbort:
-                'open-p3-chatService-provider-invoke-does-not-consume-abort-signal',
+                'enforced-chatService-model-invoke-consumes-abort-signal',
         },
+        knownLimitations: {},
         metricProvenance: {
             answerAndCitationScorer: 'shared-fact-specific-rag-scorer',
             retrievalEvidence: 'unverifiable-product-path-does-not-return-raw-candidates',

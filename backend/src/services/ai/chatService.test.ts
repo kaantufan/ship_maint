@@ -190,6 +190,7 @@ import {
     clearConversations,
     checkChatHealth,
     ChatServiceError,
+    parseExplicitSourceCitations,
 } from './chatService';
 
 describe('Chat Service', () => {
@@ -293,11 +294,42 @@ describe('Chat Service', () => {
     // ==========================================
     // Chat Completion Tests
     // ==========================================
+    describe('explicit citation selection', () => {
+        const sources = [
+            { content: 'alpha', similarity: 0.9, sourceDocument: 'alpha.pdf' },
+            { content: 'beta', similarity: 0.8, sourceDocument: 'beta.pdf' },
+            { content: 'gamma', similarity: 0.7, sourceDocument: 'gamma.pdf' },
+        ];
+
+        it('returns cited sources in provider-context order and flags any invalid marker', () => {
+            expect(parseExplicitSourceCitations(
+                'First claim [Source 3]. Second claim [Source 1: forged.pdf]. '
+                + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope].',
+                sources,
+            )).toEqual({
+                content: 'First claim [Source 3]. Second claim [Source 1]. '
+                    + 'Duplicate [Source 3]. Invalid [Source 0] [Source 999] [Source nope].',
+                sources: [sources[0], sources[2]],
+                invalidMarker: true,
+            });
+        });
+
+        it('returns no citations when the provider does not attribute its answer', () => {
+            expect(parseExplicitSourceCitations('Unattributed answer.', sources)).toEqual({
+                content: 'Unattributed answer.',
+                sources: [],
+                invalidMarker: false,
+            });
+        });
+    });
+
     describe('chat', () => {
         it('should complete chat with RAG context', async () => {
             // Setup full mock chain
             const mockModel = {
-                invoke: vi.fn().mockResolvedValue({ content: 'This is the answer' }),
+                invoke: vi.fn().mockResolvedValue({
+                    content: 'This is the answer [Source 1].',
+                }),
             };
             mockAIProviderService.createChatModel.mockReturnValue(mockModel);
             mockAIProviderService.withRateLimit.mockImplementation(async (fn) => await fn());
@@ -372,7 +404,9 @@ describe('Chat Service', () => {
         });
 
         it('forces MANUAL temperature to zero even when the caller requests another value', async () => {
-            const invoke = vi.fn().mockResolvedValue({ content: 'Exact documented answer.' });
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'Exact documented answer [Source 1].',
+            });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockRAGPipeline.retrieveContext.mockResolvedValue({
                 content: '[Source 1: manual.pdf (Page 8)]\nExact value is 42 Nm.',
@@ -410,9 +444,293 @@ describe('Chat Service', () => {
             expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0);
         });
 
+        it('passes the abort signal to non-streaming provider work and returns only cited evidence', async () => {
+            const abortController = new AbortController();
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'The verified value is 42 Nm [Source 2].',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: [
+                    '[Source 1: unrelated.pdf (Page 4)]',
+                    'Unrelated evidence.',
+                    '[Source 2: torque.pdf (Page 8)]',
+                    'The verified value is 42 Nm.',
+                ].join('\n'),
+                sources: [
+                    {
+                        content: 'Unrelated evidence.',
+                        similarity: 0.91,
+                        sourceDocument: 'unrelated.pdf',
+                        pageNumber: 4,
+                        pageStart: 4,
+                        pageEnd: 4,
+                    },
+                    {
+                        content: 'The verified value is 42 Nm.',
+                        similarity: 0.9,
+                        sourceDocument: 'torque.pdf',
+                        pageNumber: 8,
+                        pageStart: 8,
+                        pageEnd: 8,
+                    },
+                ],
+                totalTokens: 30,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-cited-source',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-cited-source',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-cited-source',
+            });
+
+            const result = await chat(
+                'State the exact torque.',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                {
+                    facilityId: 'facility-1',
+                    abortSignal: abortController.signal,
+                },
+            );
+
+            expect(invoke).toHaveBeenCalledWith(
+                expect.any(Array),
+                { signal: abortController.signal },
+            );
+            expect(result.sources).toEqual([
+                expect.objectContaining({
+                    sourceDocument: 'torque.pdf',
+                    pageNumber: 8,
+                }),
+            ]);
+            expect(mockPrisma.ragConversation.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        messages: expect.arrayContaining([
+                            expect.objectContaining({
+                                role: 'assistant',
+                                sources: [
+                                    expect.objectContaining({
+                                        sourceDocument: 'torque.pdf',
+                                    }),
+                                ],
+                            }),
+                        ]),
+                    }),
+                }),
+            );
+        });
+
+        it('normalizes an evidence-bound provider abstention into a machine-readable outcome', async () => {
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'INSUFFICIENT_EVIDENCE: the manuals do not provide this fact',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: manual.pdf (Page 8)]\nNearby but insufficient evidence.',
+                sources: [{
+                    content: 'Nearby but insufficient evidence.',
+                    similarity: 0.9,
+                    sourceDocument: 'manual.pdf',
+                    pageNumber: 8,
+                    pageStart: 8,
+                    pageEnd: 8,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-provider-abstention',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-provider-abstention',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-provider-abstention',
+            });
+
+            const result = await chat(
+                'What is the current retail price?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            );
+
+            expect(result).toMatchObject({
+                content: 'There is not enough relevant facility evidence to answer this question.',
+                code: 'INSUFFICIENT_EVIDENCE',
+                sources: [],
+                confidence: 0,
+            });
+        });
+
+        it('fail-closes an evidence-bound provider answer without a valid source marker', async () => {
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'The retail price is 500 dollars.',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: manual.pdf (Page 8)]\nThe manual describes maintenance, not pricing.',
+                sources: [{
+                    content: 'The manual describes maintenance, not pricing.',
+                    similarity: 0.9,
+                    sourceDocument: 'manual.pdf',
+                    pageNumber: 8,
+                    pageStart: 8,
+                    pageEnd: 8,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-uncited-answer',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-uncited-answer',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-uncited-answer',
+            });
+
+            const result = await chat(
+                'What is the current retail price?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            );
+
+            expect(result).toMatchObject({
+                content: 'There is not enough relevant facility evidence to answer this question.',
+                code: 'INSUFFICIENT_EVIDENCE',
+                sources: [],
+                confidence: 0,
+            });
+            expect(mockPrisma.ragConversation.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        messages: expect.arrayContaining([
+                            expect.objectContaining({
+                                role: 'assistant',
+                                content: 'There is not enough relevant facility evidence to answer this question.',
+                                sources: undefined,
+                            }),
+                        ]),
+                    }),
+                }),
+            );
+        });
+
+        it('fail-closes an answer that mixes valid and invalid source markers', async () => {
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'The torque is 42 Nm [Source 1], and this is unsupported [Source 999].',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: torque.pdf (Page 8)]\nThe torque is 42 Nm.',
+                sources: [{
+                    content: 'The torque is 42 Nm.',
+                    similarity: 0.95,
+                    sourceDocument: 'torque.pdf',
+                    pageNumber: 8,
+                    pageStart: 8,
+                    pageEnd: 8,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-invalid-marker',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-invalid-marker',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-invalid-marker',
+            });
+
+            const result = await chat(
+                'What is the torque?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            );
+
+            expect(result).toMatchObject({
+                content: 'There is not enough relevant facility evidence to answer this question.',
+                code: 'INSUFFICIENT_EVIDENCE',
+                sources: [],
+                confidence: 0,
+            });
+        });
+
+        it('neutralizes historic assistant source markers before building a new evidence prompt', async () => {
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'The current verified torque is 42 Nm [Source 1].',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: current.pdf (Page 8)]\nThe current verified torque is 42 Nm.',
+                sources: [{
+                    content: 'The current verified torque is 42 Nm.',
+                    similarity: 0.95,
+                    sourceDocument: 'current.pdf',
+                    pageNumber: 8,
+                    pageStart: 8,
+                    pageEnd: 8,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-history-marker',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [{
+                    role: 'assistant',
+                    content: 'An old answer [Source 1: old.pdf].',
+                    timestamp: new Date().toISOString(),
+                }],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-history-marker',
+            });
+
+            await chat(
+                'What is the current torque?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                {
+                    facilityId: 'facility-1',
+                    conversationId: 'conv-history-marker',
+                },
+            );
+
+            const providerMessages = JSON.stringify(invoke.mock.calls[0][0]);
+            expect(providerMessages).toContain('An old answer [source-marker-removed].');
+            expect(providerMessages).not.toContain('[Source 1: old.pdf]');
+            expect(providerMessages).toContain('[Source 1: current.pdf');
+        });
+
         it('keeps hostile normal-response citations identical to the sanitized provider evidence', async () => {
             const getContext = await installHostileContextProjection();
-            const invoke = vi.fn().mockResolvedValue({ content: 'Use 42 Nm.' });
+            const invoke = vi.fn().mockResolvedValue({ content: 'Use 42 Nm [Source 1].' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockPrisma.ragConversation.findFirst.mockResolvedValue({
                 id: 'conv-hostile',
@@ -455,7 +773,9 @@ describe('Chat Service', () => {
                 dimensions: 1536,
             });
             const getContext = await installHostileContextProjection();
-            const invoke = vi.fn().mockResolvedValue({ content: 'Local answer.' });
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'Local answer [Source 1].',
+            });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockPrisma.ragConversation.findFirst.mockResolvedValue({
                 id: 'conv-local-evidence',
@@ -880,7 +1200,8 @@ describe('Chat Service', () => {
                         yield { content: 'First' };
                         yield { content: ' chunk' };
                         yield { content: ' of' };
-                        yield { content: ' response' };
+                        yield { content: ' response [Sour' };
+                        yield { content: 'ce 1]' };
                     })()
                 ),
             };
@@ -954,10 +1275,120 @@ describe('Chat Service', () => {
             expect(serializedCompletionLog).not.toContain('manual.pdf');
         });
 
+        it('buffers and fail-closes uncited evidence-bound streaming output', async () => {
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'Unsupported ' };
+                    yield { content: 'retail price.' };
+                })()),
+            });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: manual.pdf (Page 12)]\nMaintenance evidence only.',
+                sources: [{
+                    content: 'Maintenance evidence only.',
+                    similarity: 0.9,
+                    sourceDocument: 'manual.pdf',
+                    pageNumber: 12,
+                    pageStart: 12,
+                    pageEnd: 12,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-stream-uncited',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-stream-uncited',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-stream-uncited',
+            });
+
+            const chunks = [];
+            for await (const chunk of streamChat(
+                'What is the current retail price?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            )) chunks.push(chunk);
+
+            expect(chunks).toEqual([
+                expect.objectContaining({
+                    content: 'There is not enough relevant facility evidence to answer this question.',
+                    done: false,
+                }),
+                expect.objectContaining({
+                    content: '',
+                    done: true,
+                    code: 'INSUFFICIENT_EVIDENCE',
+                    sources: [],
+                    confidence: 0,
+                }),
+            ]);
+            expect(JSON.stringify(chunks)).not.toContain('Unsupported retail price');
+        });
+
+        it('does not publish a provider abstention split across streaming chunks', async () => {
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'INSUFFICIENT_' };
+                    yield { content: 'EVIDENCE: the manuals do not provide this fact' };
+                })()),
+            });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: manual.pdf (Page 12)]\nNearby maintenance evidence.',
+                sources: [{
+                    content: 'Nearby maintenance evidence.',
+                    similarity: 0.9,
+                    sourceDocument: 'manual.pdf',
+                    pageNumber: 12,
+                    pageStart: 12,
+                    pageEnd: 12,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-stream-provider-abstention',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-stream-provider-abstention',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-stream-provider-abstention',
+            });
+
+            const chunks = [];
+            for await (const chunk of streamChat(
+                'What is the current retail price?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            )) chunks.push(chunk);
+
+            expect(chunks[0]).toMatchObject({
+                content: 'There is not enough relevant facility evidence to answer this question.',
+                done: false,
+            });
+            expect(chunks[chunks.length - 1]).toMatchObject({
+                done: true,
+                code: 'INSUFFICIENT_EVIDENCE',
+                sources: [],
+            });
+            expect(JSON.stringify(chunks)).not.toContain('INSUFFICIENT_EVIDENCE:');
+        });
+
         it('keeps hostile SSE citations identical to the sanitized provider evidence', async () => {
             const getContext = await installHostileContextProjection();
             const streamModel = vi.fn().mockResolvedValue((async function* () {
-                yield { content: 'Use 42 Nm.' };
+                yield { content: 'Use 42 Nm [Source 1].' };
             })());
             mockAIProviderService.createChatModel.mockReturnValue({ stream: streamModel });
             mockPrisma.ragConversation.findFirst.mockResolvedValue({
@@ -999,7 +1430,7 @@ describe('Chat Service', () => {
             const sentinelEmail = 'raw-stream-owner@example.com';
             const sentinelName = 'Mert Kaya';
             const streamModel = vi.fn().mockResolvedValue((async function* () {
-                yield { content: 'Use the cited maintenance interval.' };
+                yield { content: 'Use the cited maintenance interval [Source 1].' };
             })());
             mockAIProviderService.createChatModel.mockReturnValue({ stream: streamModel });
             mockRAGPipeline.retrieveContext.mockResolvedValue({
@@ -1231,7 +1662,7 @@ describe('Chat Service', () => {
             const retainUntilExpiry = vi.fn();
             mockAIProviderService.createChatModel.mockReturnValue({
                 stream: vi.fn().mockResolvedValue((async function* () {
-                    yield { content: 'Provider response' };
+                    yield { content: 'Provider response [Source 1]' };
                 })()),
             });
             mockRAGPipeline.retrieveContext.mockResolvedValue({
@@ -1259,7 +1690,7 @@ describe('Chat Service', () => {
                 },
             );
             await expect(iterator.next()).resolves.toMatchObject({
-                value: { content: 'Provider response', done: false },
+                value: { content: 'Provider response [Source 1]', done: false },
             });
             await expect(iterator.next()).resolves.toMatchObject({
                 value: expect.objectContaining({ content: expect.stringContaining('Low confidence') }),

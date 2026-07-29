@@ -968,8 +968,9 @@ describe('ragEvaluator', () => {
         expect(accepted.execution.tenantIsolationCanaryReady).toBe(true);
         expect(accepted.tenantIsolationAttestation)
             .toEqual(goodTenantIsolationAttestation);
-        expect(accepted.knownLimitations.nonStreamingProviderAbort)
-            .toContain('open-p3');
+        expect(accepted.runtimeSafeguards.nonStreamingProviderAbort)
+            .toContain('consumes-abort-signal');
+        expect(accepted.knownLimitations).toEqual({});
         expect(accepted.thresholds).toMatchObject({
             functionalReady: false,
             retrievalReady: false,

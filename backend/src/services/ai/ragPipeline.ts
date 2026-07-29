@@ -29,7 +29,7 @@ import {
     DOCUMENT_FACILITY_INCLUDE,
     resolveDocumentFacilityScope,
 } from '../facilityScopeService';
-import { sanitizeContext } from './ragService';
+import { sanitizeContext, sanitizeDocumentContext } from './ragService';
 import { markProviderContextPrepared } from './providerContextBoundary';
 
 /** Document processing result */
@@ -120,14 +120,13 @@ const MAX_CONTEXT_LENGTH = 4000;
 const EMBEDDING_DIMENSIONS = 1536;
 const MAX_PROMPT_SOURCE_NAME_LENGTH = 120;
 const DEFAULT_VECTOR_TOP_K = 5;
-const DEFAULT_VECTOR_CANDIDATE_POOL_SIZE = 20;
+const DEFAULT_VECTOR_CANDIDATE_POOL_SIZE = 50;
 const MAX_VECTOR_CANDIDATE_POOL_SIZE = 50;
-const MAX_ADJACENCY_ANCHORS = 20;
-const MAX_ADJACENT_CHUNK_DISTANCE = 12;
-const MAX_ADJACENT_CANDIDATES = 40;
+const MAX_ADJACENCY_ANCHORS = 10;
+const MAX_ADJACENT_CHUNK_DISTANCE = 1;
+const MAX_ADJACENT_CANDIDATES = 20;
 const MAX_ADJACENT_CANDIDATES_PER_ANCHOR = 2;
 const MAX_ADJACENCY_RERANK_BOOST = 0.06;
-const MIN_ADJACENCY_RERANK_BOOST = 0.03;
 const MAX_RETRIEVAL_QUERY_LENGTH = 2048;
 const MAX_RERANK_TEXT_LENGTH = 6000;
 const MAX_RERANK_TOKENS = 64;
@@ -299,9 +298,7 @@ function rerankCandidates(
             const adjacencyDistance = adjacencyDistances.get(result.id);
             const adjacencyBoost = adjacencyDistance === undefined
                 ? 0
-                : MAX_ADJACENCY_RERANK_BOOST
-                    - ((adjacencyDistance - 1) / (MAX_ADJACENT_CHUNK_DISTANCE - 1))
-                    * (MAX_ADJACENCY_RERANK_BOOST - MIN_ADJACENCY_RERANK_BOOST);
+                : MAX_ADJACENCY_RERANK_BOOST;
             return {
                 result,
                 originalIndex,
@@ -1019,7 +1016,7 @@ export async function searchVectors(
         const anchorIds = suppressDuplicateContextCandidates(
             rankedDenseCandidatePool.map((result): PreparedContextCandidate => {
                 const pages = normalizePageMetadata(result.metadata);
-                const safeContent = sanitizeContext(result.content);
+                const safeContent = sanitizeDocumentContext(result.content);
                 return {
                     result,
                     safeContent,
@@ -1087,8 +1084,8 @@ export async function searchVectors(
                         ROW_NUMBER() OVER (
                             PARTITION BY a.id
                             ORDER BY
-                                de.embedding <=> $1::vector,
                                 ABS(de."chunkIndex" - a."chunkIndex"),
+                                de.embedding <=> $1::vector,
                                 de.id ASC
                         ) AS "anchorCandidateRank"
                     FROM document_embeddings de
@@ -1177,7 +1174,7 @@ export async function searchVectors(
         const rerankedResults = suppressDuplicateContextCandidates(
             rankedCandidatePool.map((result): PreparedContextCandidate => {
                 const pages = normalizePageMetadata(result.metadata);
-                const safeContent = sanitizeContext(result.content);
+                const safeContent = sanitizeDocumentContext(result.content);
                 return {
                     result,
                     safeContent,
@@ -1257,7 +1254,7 @@ export function assembleContext(
                 result.metadata.sourceDocument,
                 providerProjection,
             );
-            const safeContent = providerProjection(sanitizeContext(result.content));
+            const safeContent = providerProjection(sanitizeDocumentContext(result.content));
             return {
                 result,
                 safeContent,

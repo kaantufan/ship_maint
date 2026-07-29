@@ -370,7 +370,7 @@ describe('RAG Pipeline Service', () => {
         it('retrieves a bounded default candidate pool before returning topK results', async () => {
             mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
             mockPrisma.$queryRawUnsafe.mockResolvedValue(
-                Array.from({ length: 20 }, (_, index) => ({
+                Array.from({ length: 50 }, (_, index) => ({
                     id: `chunk-${String(index).padStart(2, '0')}`,
                     content: `candidate ${index}`,
                     metadata: '{}',
@@ -383,8 +383,44 @@ describe('RAG Pipeline Service', () => {
                 topK: 5,
             });
 
-            expect(mockPrisma.$queryRawUnsafe.mock.calls[0][3]).toBe(20);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[0][3]).toBe(50);
             expect(results).toHaveLength(5);
+        });
+
+        it('can rerank exact technical evidence that falls outside the first 20 dense hits', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            const denseRows = Array.from({ length: 50 }, (_, index) => ({
+                id: `generic-${String(index).padStart(2, '0')}`,
+                sourceKey: 'doc:manual-1',
+                content: `Generic drive documentation section ${index}.`,
+                metadata: JSON.stringify({
+                    sourceDocument: 'drive-manual.pdf',
+                    chunkIndex: index,
+                }),
+                similarity: 0.82 - index / 1000,
+            }));
+            denseRows[30] = {
+                id: 'alarm-14-ground-fault',
+                sourceKey: 'doc:manual-1',
+                content: 'Alarm 14 is an earth ground fault. Remove power before checks.',
+                metadata: JSON.stringify({
+                    sourceDocument: 'drive-manual.pdf',
+                    chunkIndex: 30,
+                }),
+                similarity: 0.79,
+            };
+            mockPrisma.$queryRawUnsafe
+                .mockResolvedValueOnce(denseRows)
+                .mockResolvedValueOnce([]);
+
+            const results = await searchVectors(
+                'What is Alarm 14 and which safety step removes power before checks?',
+                'company-1',
+                { facilityId: 'facility-1', topK: 5 },
+            );
+
+            expect(results.map(result => result.id)).toContain('alarm-14-ground-fault');
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[0][3]).toBe(50);
         });
 
         it('recovers bounded adjacent manual evidence that dense retrieval leaves outside topK', async () => {
@@ -408,7 +444,7 @@ describe('RAG Pipeline Service', () => {
                         content: 'MAB 206S-24 service schedule continues on the following page.',
                         metadata: JSON.stringify({
                             sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
-                            chunkIndex: 224,
+                            chunkIndex: 229,
                             pageStart: 52,
                             pageEnd: 52,
                         }),
@@ -422,7 +458,7 @@ describe('RAG Pipeline Service', () => {
                         content: 'Service schedule heading and explanatory text.',
                         metadata: JSON.stringify({
                             sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
-                            chunkIndex: 225,
+                            chunkIndex: 228,
                             pageStart: 52,
                             pageEnd: 52,
                         }),
@@ -445,7 +481,7 @@ describe('RAG Pipeline Service', () => {
                         }),
                         similarity: 0.79,
                         anchorId: 'schedule-anchor',
-                        anchorDistance: 6,
+                        anchorDistance: 1,
                     },
                     {
                         id: 'next-page-procedure',
@@ -481,8 +517,8 @@ describe('RAG Pipeline Service', () => {
                 'de."documentId" IS NOT DISTINCT FROM a."documentId"',
             );
             expect(mockPrisma.$queryRawUnsafe.mock.calls[1][5]).toHaveLength(6);
-            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][6]).toBe(12);
-            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(40);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][6]).toBe(1);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(20);
             expect(mockPrisma.$queryRawUnsafe.mock.calls[1][8]).toBe(2);
         });
 
@@ -548,12 +584,12 @@ describe('RAG Pipeline Service', () => {
                     content: 'Adjacent beta.',
                     metadata: JSON.stringify({
                         sourceDocument: 'manual.pdf',
-                        chunkIndex: 42,
+                        chunkIndex: 41,
                         pageNumber: 11,
                     }),
                     similarity: 0.8,
                     anchorId: 'anchor',
-                    anchorDistance: 2,
+                    anchorDistance: 1,
                 },
                 {
                     id: 'adjacent-a',
@@ -561,12 +597,12 @@ describe('RAG Pipeline Service', () => {
                     content: 'Adjacent alpha.',
                     metadata: JSON.stringify({
                         sourceDocument: 'manual.pdf',
-                        chunkIndex: 38,
+                        chunkIndex: 39,
                         pageNumber: 9,
                     }),
                     similarity: 0.8,
                     anchorId: 'anchor',
-                    anchorDistance: 2,
+                    anchorDistance: 1,
                 },
             ];
             mockPrisma.$queryRawUnsafe.mockImplementation(async (sql: unknown) => (
@@ -704,7 +740,7 @@ describe('RAG Pipeline Service', () => {
                 }),
                 similarity: 0.8,
                 anchorId: 'anchor',
-                anchorDistance: Math.abs(chunkIndex - 100),
+                anchorDistance: 1,
             });
             const baseDelta = 'Model MAB 206S-24 requires 1.5 bar; the valve must open.';
             mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
@@ -879,8 +915,9 @@ describe('RAG Pipeline Service', () => {
                 topK: 5,
             });
 
-            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][5]).toHaveLength(20);
-            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(40);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][5]).toHaveLength(10);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][6]).toBe(1);
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(20);
             expect(mockPrisma.$queryRawUnsafe.mock.calls[1][8]).toBe(2);
             expect(results).toHaveLength(5);
             expect(results.map(result => result.id)).not.toContain('beyond-expansion-cap');
@@ -888,80 +925,11 @@ describe('RAG Pipeline Service', () => {
                 'Vector search completed',
                 expect.objectContaining({
                     denseCandidateCount: 20,
-                    adjacentCandidateCount: 40,
-                    candidateCount: 60,
+                    adjacentCandidateCount: 20,
+                    candidateCount: 40,
                     resultCount: 5,
                 }),
             );
-        });
-
-        it('does not let 20 anchors of distance-one noise crowd out farther query-relevant evidence', async () => {
-            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
-            const denseRows = Array.from({ length: 20 }, (_, index) => ({
-                id: `anchor-${String(index).padStart(2, '0')}`,
-                sourceKey: `doc:manual-${index}`,
-                content: `Generic dense anchor ${index}.`,
-                metadata: JSON.stringify({
-                    sourceDocument: `manual-${index}.pdf`,
-                    chunkIndex: 200,
-                    pageNumber: 50,
-                }),
-                similarity: 0.86 - index / 1000,
-            }));
-            const closeNoise = Array.from({ length: 40 }, (_, index) => ({
-                id: `close-noise-${index}`,
-                sourceKey: `doc:manual-${index % 20}`,
-                content: `Unrelated boilerplate neighbour ${index}.`,
-                metadata: JSON.stringify({
-                    sourceDocument: `manual-${index % 20}.pdf`,
-                    chunkIndex: index % 2 === 0 ? 199 : 201,
-                    pageNumber: 50,
-                }),
-                similarity: 0.52,
-                anchorId: `anchor-${String(index % 20).padStart(2, '0')}`,
-                anchorDistance: 1,
-            }));
-            const fartherGoldenEvidence = {
-                id: 'farther-golden-evidence',
-                sourceKey: 'doc:manual-0',
-                content: [
-                    'MAB 206S-24 intermediate service is 3 months or 2000 operating hours.',
-                    'Major service is 12 months or 8000 operating hours.',
-                ].join(' '),
-                metadata: JSON.stringify({
-                    sourceDocument: 'manual-0.pdf',
-                    chunkIndex: 210,
-                    pageNumber: 53,
-                }),
-                similarity: 0.8,
-                anchorId: 'anchor-00',
-                anchorDistance: 10,
-            };
-            mockPrisma.$queryRawUnsafe
-                .mockResolvedValueOnce(denseRows)
-                // Production SQL orders by query-vector similarity before the
-                // global cap; one over-returned row keeps the JS cap hostile too.
-                .mockResolvedValueOnce([
-                    fartherGoldenEvidence,
-                    ...closeNoise,
-                ]);
-
-            const results = await searchVectors(
-                'MAB 206S-24 intermediate and major service intervals',
-                'company-1',
-                { facilityId: 'facility-1', topK: 5 },
-            );
-
-            const adjacencySql = String(mockPrisma.$queryRawUnsafe.mock.calls[1][0]);
-            expect(adjacencySql).toContain('PARTITION BY a.id');
-            expect(adjacencySql).toContain(
-                'ranked_per_anchor."anchorCandidateRank" <= $8',
-            );
-            expect(adjacencySql).toContain('PARTITION BY ranked_per_anchor.id');
-            expect(adjacencySql).toMatch(
-                /ORDER BY\s+ra\.similarity DESC,\s+ra\."anchorDistance" ASC,/,
-            );
-            expect(results.map(result => result.id)).toContain('farther-golden-evidence');
         });
 
         it('bounds hostile Unicode queries and never injects query text or new candidates into SQL results', async () => {
@@ -1008,7 +976,7 @@ describe('RAG Pipeline Service', () => {
                 expect.stringContaining('WHERE de."companyId" = $2'),
                 `[${queryEmbedding.join(',')}]`,
                 'company-1',
-                20,
+                50,
                 'facility-1',
             );
         });
