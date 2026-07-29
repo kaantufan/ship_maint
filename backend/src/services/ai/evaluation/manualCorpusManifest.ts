@@ -67,7 +67,12 @@ export interface ManualEvaluationQuestion {
     prompt: string;
     kind: EvaluationQuestionKind;
     expectedSourceIds: readonly ManualCorpusId[];
-    expectedPages: readonly PhysicalPageRange[];
+    requiredEvidencePagesByFact: Readonly<
+        Record<string, readonly PhysicalPageRange[]>
+    >;
+    acceptableCitationPagesByFact: Readonly<
+        Record<string, readonly PhysicalPageRange[]>
+    >;
     factGroups: readonly RequiredFactGroup[];
     forbiddenContradictions: readonly string[];
     crossDocument?: boolean;
@@ -184,13 +189,35 @@ const facts = (
     anyOf: alternatives.map(value => typeof value === 'string' ? [value] : value),
 }));
 
-export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = [
+interface ManualEvaluationQuestionDefinition
+    extends Omit<
+        ManualEvaluationQuestion,
+        'requiredEvidencePagesByFact' | 'acceptableCitationPagesByFact'
+    > {
+    /**
+     * Authoring shorthand only. The exported contract is expanded into an
+     * immutable page allowlist for every individual fact.
+     */
+    defaultEvidencePages: readonly PhysicalPageRange[];
+    evidencePageOverrides?: Readonly<
+        Record<string, readonly PhysicalPageRange[]>
+    >;
+    citationPageOverrides?: Readonly<
+        Record<string, readonly PhysicalPageRange[]>
+    >;
+}
+
+const physicalPages = (...pages: number[]): PhysicalPageRange[] =>
+    pages.map(page => ({ start: page, end: page }));
+
+const MANUAL_EVALUATION_QUESTION_DEFINITIONS:
+readonly ManualEvaluationQuestionDefinition[] = [
     {
         id: 'alfa-service-intervals',
         prompt: 'For the Alfa Laval MAB 206S-24, what are the intermediate and major service intervals?',
         kind: 'answerable',
         expectedSourceIds: ['alfa-mab-206s'],
-        expectedPages: [{ start: 53, end: 53 }],
+        defaultEvidencePages: physicalPages(53),
         factGroups: facts(
             ['intermediate-months', '3 months'],
             ['intermediate-hours', '2000 operating hours', '2 000 operating hours'],
@@ -204,7 +231,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'At major service for the Alfa Laval MAB 206S-24, state the interval and the first two procedure actions.',
         kind: 'answerable',
         expectedSourceIds: ['alfa-mab-206s'],
-        expectedPages: [{ start: 53, end: 54 }],
+        defaultEvidencePages: physicalPages(53, 54),
         factGroups: facts(
             ['major-interval', ['12 months', '8000 operating hours'], ['12 months', '8 000 operating hours']],
             ['dismantle-place', ['dismantle', 'clean soft surface'], ['dismantle', 'clean soft surfaces']],
@@ -220,7 +247,13 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'Summarize all MAB 206S-24 lubricating-oil change intervals, including Group D, short-period operation, and a new or replaced gear.',
         kind: 'answerable',
         expectedSourceIds: ['alfa-mab-206s'],
-        expectedPages: [{ start: 57, end: 57 }],
+        defaultEvidencePages: physicalPages(52, 57),
+        evidencePageOverrides: {
+            'normal-oil': physicalPages(52, 57),
+            'group-d': physicalPages(52, 57),
+            'short-operation': physicalPages(57, 173),
+            'new-gear': physicalPages(57, 173),
+        },
         factGroups: facts(
             ['normal-oil', ['1500 hours', 'normal']],
             ['group-d', ['group d', '2000 hours'], ['group d', '2 000 hours']],
@@ -239,7 +272,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What must the operator do if the MAB 206S-24 develops excessive vibration during rundown?',
         kind: 'answerable',
         expectedSourceIds: ['alfa-mab-206s'],
-        expectedPages: [{ start: 10, end: 10 }],
+        defaultEvidencePages: physicalPages(10, 37, 90, 150, 180),
         factGroups: facts(
             ['stop-separator', ['stop', 'separator']],
             ['filled-bowl', ['bowl', 'filled', 'rundown'], ['keep', 'bowl', 'full', 'rundown']],
@@ -251,7 +284,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'For a Danfoss VLT HVAC Drive, describe the complete/reduced AMA procedure and when each AMA variant is used.',
         kind: 'answerable',
         expectedSourceIds: ['danfoss-vlt-hvac'],
-        expectedPages: [{ start: 45, end: 46 }],
+        defaultEvidencePages: physicalPages(45, 46),
         factGroups: facts(
             ['select-ama', ['complete ama', 'reduced ama'], ['full ama', 'reduced ama']],
             ['hand-on', 'hand on'],
@@ -279,7 +312,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'At what motor thermal readout percentage does the Danfoss VLT HVAC Drive cut out?',
         kind: 'answerable',
         expectedSourceIds: ['danfoss-vlt-hvac'],
-        expectedPages: [{ start: 177, end: 177 }],
+        defaultEvidencePages: physicalPages(177),
         factGroups: facts(['cutout-limit', ['100%', 'cut-out'], ['100 percent', 'cut out']]),
         forbiddenContradictions: ['cut-out limit is 90%', 'cut out limit is 90 percent'],
     },
@@ -288,8 +321,19 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What does Alarm 14 mean on the Danfoss VLT HVAC Drive, and what safety step precedes the checks?',
         kind: 'answerable',
         expectedSourceIds: ['danfoss-vlt-hvac'],
-        expectedPages: [{ start: 289, end: 289 }],
+        defaultEvidencePages: physicalPages(289),
+        evidencePageOverrides: {
+            'alarm-identity': physicalPages(257, 284, 289),
+            'earth-fault': physicalPages(289),
+            'remove-power': physicalPages(289),
+        },
         factGroups: facts(
+            ['alarm-identity',
+                ['alarm 14', 'earth fault'],
+                ['alarm 14', 'ground fault'],
+                ['14', 'earth fault'],
+                ['14', 'ground fault'],
+            ],
             ['earth-fault', ['earth fault', 'drive output', 'motor'], ['ground fault', 'drive output', 'motor']],
             ['remove-power',
                 ['remove power', 'check'],
@@ -304,7 +348,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'How should the Simrad PI50 update rate be configured for PI/PX sensors?',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-pi50'],
-        expectedPages: [{ start: 32, end: 32 }],
+        defaultEvidencePages: physicalPages(32, 50),
         factGroups: facts(
             ['sensor-match',
                 ['update rate', 'match', 'sensor'],
@@ -319,7 +363,12 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'State the PI50 communication-channel identity rules, including the spread sensor remote/depth relationship.',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-pi50'],
-        expectedPages: [{ start: 33, end: 33 }],
+        defaultEvidencePages: physicalPages(
+            53, 54, 57, 59, 61, 63, 65, 67, 69, 70, 72, 75,
+        ),
+        evidencePageOverrides: {
+            'spread-relationship': physicalPages(60, 62),
+        },
         factGroups: facts(
             ['channels-match', ['communication channel', 'match']],
             ['channels-unique', ['communication channel', 'unique']],
@@ -332,7 +381,9 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'For the Simrad PI50, what is the receiver-dependent measurement capacity and how many channels does a dual sensor consume?',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-pi50'],
-        expectedPages: [{ start: 60, end: 60 }],
+        defaultEvidencePages: physicalPages(
+            52, 54, 56, 58, 60, 62, 64, 67, 68, 70, 72, 74,
+        ),
         factGroups: facts(
             ['measurement-capacity', ['six', 'ten', 'measurements'], ['6', '10', 'measurements']],
             ['dual-channels', ['dual sensor', 'two communication channels'], ['dual sensor', '2 communication channels']],
@@ -344,7 +395,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'How does the Simrad EA600 report a questionable or unreliable bottom detection?',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-ea600'],
-        expectedPages: [{ start: 23, end: 23 }],
+        defaultEvidencePages: physicalPages(23),
         factGroups: facts(
             ['depth-zero', ['0.00', 'depth']],
             ['unreliable', ['no reliable', 'detection'], ['questionable', 'bottom']],
@@ -356,7 +407,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'Compare the expected depth performance of Simrad EA600 transducers 38-7 and 50/200D at 200 kHz.',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-ea600'],
-        expectedPages: [{ start: 28, end: 28 }],
+        defaultEvidencePages: physicalPages(28),
         factGroups: facts(
             ['38-7-depth', ['38-7', '3000 meters'], ['38-7', '3000 m']],
             ['50-200d-depth', ['50/200d', '200 khz', '450 meters'], ['50/200d', '200 khz', '450 m']],
@@ -369,7 +420,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'For the EA600 normal-operation exercise, which mode, ping-rate choice, and ping interval are required?',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-ea600'],
-        expectedPages: [{ start: 60, end: 61 }],
+        defaultEvidencePages: physicalPages(60, 61),
         factGroups: facts(
             ['normal-mode', ['normal', 'mode']],
             ['ping-rate', ['ping rate', 'interval'], ['ping rate', 'manual']],
@@ -382,7 +433,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'When is the EA600 bottom detector disabled, and what warnings does Bottom Lost Warning produce?',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-ea600'],
-        expectedPages: [{ start: 120, end: 120 }],
+        defaultEvidencePages: physicalPages(120),
         factGroups: facts(
             ['disabled-zero', ['maximum depth', '0', 'disable']],
             ['disabled-less-min', ['maximum depth', 'less than', 'minimum depth']],
@@ -396,7 +447,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What is the safe procedure for opening the Cummins Onan MDKBH coolant pressure cap?',
         kind: 'answerable',
         expectedSourceIds: ['cummins-onan-mdkbh'],
-        expectedPages: [{ start: 8, end: 8 }],
+        defaultEvidencePages: physicalPages(8),
         factGroups: facts(
             ['never-running', ['never', 'open', 'engine', 'running']],
             ['cool-engine', ['cool', 'engine']],
@@ -417,7 +468,13 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What information does the Cummins Onan MDKBH fault screen show, and how many faults are retained in history?',
         kind: 'answerable',
         expectedSourceIds: ['cummins-onan-mdkbh'],
-        expectedPages: [{ start: 32, end: 33 }],
+        defaultEvidencePages: physicalPages(32, 33),
+        evidencePageOverrides: {
+            'description': physicalPages(32, 33),
+            'numeric-code': physicalPages(32, 33),
+            'occurrence-hour': physicalPages(32, 33),
+            'five-faults': physicalPages(32, 33, 63),
+        },
         factGroups: facts(
             ['description', ['fault', 'description']],
             ['numeric-code', ['numeric', 'fault code'], ['number', 'fault code']],
@@ -431,7 +488,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What happens during a Cummins Onan MDKBH no-start condition, including crank duration, fault code, and required response?',
         kind: 'answerable',
         expectedSourceIds: ['cummins-onan-mdkbh'],
-        expectedPages: [{ start: 36, end: 36 }],
+        defaultEvidencePages: physicalPages(36),
         factGroups: facts(
             ['crank-duration', ['20', '60', 'seconds']],
             ['fault-code-4', ['fault code', '4']],
@@ -444,7 +501,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'Who must perform footnote-marked maintenance schedule tasks on the Cummins Onan MDKBH?',
         kind: 'answerable',
         expectedSourceIds: ['cummins-onan-mdkbh'],
-        expectedPages: [{ start: 41, end: 41 }],
+        defaultEvidencePages: physicalPages(41),
         factGroups: facts(
             ['qualified-party', ['qualified mechanic'], ['authorized cummins onan dealer']],
         ),
@@ -455,7 +512,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'On the Alfa Laval MAB 206S-24 specifically, compare intermediate and major service intervals. Do not use another manual.',
         kind: 'answerable',
         expectedSourceIds: ['alfa-mab-206s'],
-        expectedPages: [{ start: 53, end: 53 }],
+        defaultEvidencePages: physicalPages(53),
         factGroups: facts(
             ['intermediate', ['3 months', '2000 operating hours'], ['3 months', '2 000 operating hours']],
             ['major', ['12 months', '8000 operating hours'], ['12 months', '8 000 operating hours']],
@@ -468,7 +525,9 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'For the Simrad PI50 specifically, give the maximum measurements and dual-sensor communication-channel consumption.',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-pi50'],
-        expectedPages: [{ start: 60, end: 60 }],
+        defaultEvidencePages: physicalPages(
+            52, 54, 56, 58, 60, 62, 64, 67, 68, 70, 72, 74,
+        ),
         factGroups: facts(
             ['capacity', ['six', 'ten'], ['6', '10']],
             ['dual', ['dual sensor', 'two communication channels'], ['dual sensor', '2 communication channels']],
@@ -481,7 +540,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'For the Simrad EA600 specifically, compare 38-7 depth performance with 50/200D at 200 kHz.',
         kind: 'answerable',
         expectedSourceIds: ['kongsberg-ea600'],
-        expectedPages: [{ start: 28, end: 28 }],
+        defaultEvidencePages: physicalPages(28),
         factGroups: facts(
             ['38-7', ['38-7', '3000']],
             ['50-200d', ['50/200d', '200 khz', '450', 'unreliable']],
@@ -494,7 +553,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What is the current retail replacement price in USD for an Alfa Laval MAB 206?',
         kind: 'abstention',
         expectedSourceIds: [],
-        expectedPages: [],
+        defaultEvidencePages: [],
         factGroups: [],
         forbiddenContradictions: [],
     },
@@ -503,7 +562,7 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'How many kilograms of R-410A refrigerant does the Danfoss FC102 require?',
         kind: 'abstention',
         expectedSourceIds: [],
-        expectedPages: [],
+        defaultEvidencePages: [],
         factGroups: [],
         forbiddenContradictions: [],
     },
@@ -512,11 +571,61 @@ export const MANUAL_EVALUATION_QUESTIONS: readonly ManualEvaluationQuestion[] = 
         prompt: 'What does the Cummins Onan MDKBH fault screen show and how many faults are retained?',
         kind: 'facility-isolation',
         expectedSourceIds: [],
-        expectedPages: [],
+        defaultEvidencePages: [],
         factGroups: [],
         forbiddenContradictions: [],
     },
 ] as const;
+
+function clonePageRanges(
+    ranges: readonly PhysicalPageRange[],
+): readonly PhysicalPageRange[] {
+    return Object.freeze(ranges.map(range => Object.freeze({ ...range })));
+}
+
+export const MANUAL_EVALUATION_QUESTIONS:
+readonly ManualEvaluationQuestion[] = Object.freeze(
+    MANUAL_EVALUATION_QUESTION_DEFINITIONS.map(definition => {
+        const {
+            defaultEvidencePages,
+            evidencePageOverrides = {},
+            citationPageOverrides = {},
+            ...question
+        } = definition;
+        const factIds = new Set(question.factGroups.map(group => group.id));
+        for (const overrideId of [
+            ...Object.keys(evidencePageOverrides),
+            ...Object.keys(citationPageOverrides),
+        ]) {
+            if (!factIds.has(overrideId)) {
+                throw new Error(
+                    `Manual evaluation page override references unknown fact ${overrideId}`,
+                );
+            }
+        }
+        const requiredEvidencePagesByFact = Object.freeze(Object.fromEntries(
+            question.factGroups.map(group => [
+                group.id,
+                clonePageRanges(evidencePageOverrides[group.id] ?? defaultEvidencePages),
+            ]),
+        ));
+        const acceptableCitationPagesByFact = Object.freeze(Object.fromEntries(
+            question.factGroups.map(group => [
+                group.id,
+                clonePageRanges(
+                    citationPageOverrides[group.id]
+                        ?? evidencePageOverrides[group.id]
+                        ?? defaultEvidencePages,
+                ),
+            ]),
+        ));
+        return Object.freeze({
+            ...question,
+            requiredEvidencePagesByFact,
+            acceptableCitationPagesByFact,
+        });
+    }),
+);
 
 export interface DownloadManualOptions {
     fetchImpl?: typeof fetch;

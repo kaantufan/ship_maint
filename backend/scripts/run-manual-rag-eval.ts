@@ -35,15 +35,17 @@ import {
     buildRagBootstrapEnvironment,
     buildRagMigrationEnvironment,
     buildRagWorkerEnvironment,
-    RAG_EVALUATION_THRESHOLDS,
+    MANUAL_EVALUATION_CHUNK_PROFILE,
     RAG_EVALUATOR_RULESET_HASH,
     RAG_EVALUATOR_VERSION,
     runWithRagSignalCleanup,
+    sanitizeObservationEvidence,
     workerOwnershipMatches,
     type EvaluationCitation,
     type EvaluationIngestionResult,
     type EvaluationObservation,
     type EvaluationQuestionScore,
+    type EvaluationRawCandidate,
     type EvaluationRetrievedChunk,
 } from '../src/services/ai/evaluation/ragEvaluator';
 
@@ -52,8 +54,8 @@ const SEED_CACHE_ACK = 'NERYTH_EXPLICIT_SEED_CACHE';
 const WORKER_FLAG = 'NERYTH_RAG_EVAL_WORKER';
 const MAX_PROVIDER_ATTEMPTS = 3;
 const PROVIDER_TIMEOUT_MS = 30_000;
-const EMBEDDING_CHUNK_SIZE = 1_800;
-const EMBEDDING_CHUNK_OVERLAP = 180;
+const EMBEDDING_CHUNK_SIZE = MANUAL_EVALUATION_CHUNK_PROFILE.targetSize;
+const EMBEDDING_CHUNK_OVERLAP = MANUAL_EVALUATION_CHUNK_PROFILE.overlap;
 const PROVIDER_CONTEXT_LENGTH = 6_000;
 const RUNTIME_COMMAND_TIMEOUT_MS = 30 * 60 * 1_000;
 const FORBIDDEN_PARENT_RUNTIME_ENV = ['DATABASE_URL', 'DIRECT_URL', 'REDIS_URL'];
@@ -763,7 +765,10 @@ async function evaluateQuestion(
     question: ManualEvaluationQuestion,
     fixture: Awaited<ReturnType<typeof createDisposableFixture>>,
 ): Promise<EvaluationObservation> {
-    const { retrieveContext } = await import('../src/services/ai/ragPipeline');
+    const {
+        assembleContext,
+        searchVectors,
+    } = await import('../src/services/ai/ragPipeline');
     const { sanitizeUserInput } = await import('../src/services/ai/ragService');
     const {
         createChatModel,
@@ -783,14 +788,18 @@ async function evaluateQuestion(
     const providerProjection = (value: string): string =>
         prepareProviderData(value, boundaryPolicy);
     const retrievalStartedAt = performance.now();
-    const context = await retrieveContext(question.prompt, fixture.companyId, {
+    const vectorCandidates = await searchVectors(question.prompt, fixture.companyId, {
         facilityId: questionFacility(question, fixture),
         topK: 5,
-        maxContextLength: PROVIDER_CONTEXT_LENGTH,
-        providerContextProjection: providerProjection,
     });
+    const context = assembleContext(
+        vectorCandidates,
+        PROVIDER_CONTEXT_LENGTH,
+        providerProjection,
+    );
     const retrievalDuration = performance.now() - retrievalStartedAt;
-    const retrieval: EvaluationRetrievedChunk[] = context.sources.map((source, index) => ({
+    const assembledSources: EvaluationRetrievedChunk[] = context.sources.map(
+        (source, index) => ({
         rank: index + 1,
         sourceId: sourceId(source.sourceDocument),
         sourceDocument: source.sourceDocument,
@@ -798,16 +807,41 @@ async function evaluateQuestion(
         pageNumber: source.pageNumber,
         pageStart: source.pageStart,
         pageEnd: source.pageEnd,
-    }));
+        }),
+    );
+    const rawScopedCandidates: EvaluationRawCandidate[] = vectorCandidates.map(
+        (candidate, index) => {
+            const includedInProviderContext = index < context.sources.length;
+            return {
+                rank: index + 1,
+                sourceId: sourceId(candidate.metadata.sourceDocument),
+                sourceDocument: candidate.metadata.sourceDocument,
+                content: candidate.content,
+                pageNumber: candidate.metadata.pageNumber,
+                pageStart: candidate.metadata.pageStart,
+                pageEnd: candidate.metadata.pageEnd,
+                similarity: candidate.similarity,
+                includedInProviderContext,
+                inclusionReason: includedInProviderContext
+                    ? 'included-in-provider-context'
+                    : 'excluded-by-context-budget',
+            };
+        },
+    );
 
     if (context.sources.length === 0) {
         return {
             questionId: question.id,
             answer: 'INSUFFICIENT_EVIDENCE: There is not enough relevant facility evidence.',
             code: 'INSUFFICIENT_EVIDENCE',
-            retrieval,
+            rawScopedCandidates,
+            assembledSources,
             citations: [],
             providerContext: context.content,
+            evidenceAvailability: {
+                rawCandidates: 'available',
+                citationContent: 'available',
+            },
             durationsMs: {
                 retrieval: retrievalDuration,
                 provider: 0,
@@ -883,9 +917,14 @@ async function evaluateQuestion(
         questionId: question.id,
         answer: parsedAnswer.answer,
         ...(abstained ? { code: 'INSUFFICIENT_EVIDENCE' } : {}),
-        retrieval,
+        rawScopedCandidates,
+        assembledSources,
         citations: abstained ? [] : citations,
         providerContext: context.content,
+        evidenceAvailability: {
+            rawCandidates: 'available',
+            citationContent: 'available',
+        },
         durationsMs: {
             retrieval: retrievalDuration,
             provider: providerDuration,
@@ -1067,7 +1106,8 @@ async function runWorker(): Promise<void> {
         );
         if (
             !isolationObservation
-            || isolationObservation.retrieval.length !== 0
+            || isolationObservation.rawScopedCandidates?.length !== 0
+            || isolationObservation.assembledSources.length !== 0
             || isolationScore?.abstentionCorrect !== true
         ) {
             throw new Error('Facility-isolation retrieval/abstention assertion failed');
@@ -1099,28 +1139,24 @@ async function runWorker(): Promise<void> {
             },
         };
         const scoreById = new Map(report.questions.map(score => [score.questionId, score]));
-        const evidence = observations.map(observation => ({
-            questionId: observation.questionId,
-            answer: observation.answer,
-            code: observation.code,
-            retrieval: observation.retrieval.map(chunk => ({
-                rank: chunk.rank,
-                sourceId: chunk.sourceId,
-                sourceDocument: chunk.sourceDocument,
-                pageNumber: chunk.pageNumber,
-                pageStart: chunk.pageStart,
-                pageEnd: chunk.pageEnd,
-            })),
-            citations: observation.citations.map(citation => ({
-                sourceId: citation.sourceId,
-                sourceDocument: citation.sourceDocument,
-                pageNumber: citation.pageNumber,
-                pageStart: citation.pageStart,
-                pageEnd: citation.pageEnd,
-            })),
-            durationsMs: observation.durationsMs,
-            score: scoreById.get(observation.questionId),
-        }));
+        const evidence = observations.map(observation => {
+            const sanitized = sanitizeObservationEvidence(observation);
+            return {
+                questionId: observation.questionId,
+                answer: observation.answer,
+                code: observation.code,
+                ...sanitized,
+                citations: observation.citations.map(citation => ({
+                    sourceId: citation.sourceId,
+                    sourceDocument: citation.sourceDocument,
+                    pageNumber: citation.pageNumber,
+                    pageStart: citation.pageStart,
+                    pageEnd: citation.pageEnd,
+                })),
+                durationsMs: observation.durationsMs,
+                score: scoreById.get(observation.questionId),
+            };
+        });
         await writeSecureJson(artifactDirectoryProof, 'evaluation-report.json', {
             rights: MANUAL_CORPUS_RIGHTS_NOTE,
             provenance,
@@ -1601,7 +1637,10 @@ interface SanitizedEvidenceRecord {
     questionId: string;
     answer: string;
     code?: string;
-    retrieval: Array<Omit<EvaluationRetrievedChunk, 'content'>>;
+    /** R4 and older assembled-source field. */
+    retrieval?: Array<Omit<EvaluationRetrievedChunk, 'content'>>;
+    /** A0 provider-visible assembled-source field. */
+    assembledSources?: Array<Omit<EvaluationRetrievedChunk, 'content'>>;
     citations: Array<Omit<EvaluationCitation, 'content'>>;
     durationsMs: EvaluationObservation['durationsMs'];
     score?: EvaluationQuestionScore;
@@ -1692,7 +1731,10 @@ async function runOfflineRescore(artifactArgument: string | undefined): Promise<
             questionId: record.questionId,
             answer: record.answer,
             code: record.code,
-            retrieval: record.retrieval.map(chunk => ({
+            rawScopedCandidates: null,
+            assembledSources: (
+                record.assembledSources ?? record.retrieval ?? []
+            ).map(chunk => ({
                 ...chunk,
                 content: '',
             })),
@@ -1701,6 +1743,10 @@ async function runOfflineRescore(artifactArgument: string | undefined): Promise<
                 content: '',
             })),
             providerContext: '',
+            evidenceAvailability: {
+                rawCandidates: 'unverifiable',
+                citationContent: 'unverifiable',
+            },
             durationsMs: record.durationsMs,
         };
     });
@@ -1716,20 +1762,10 @@ async function runOfflineRescore(artifactArgument: string | undefined): Promise<
         citationContextSubset: sourceScoreByQuestion.get(score.questionId)
             ?.citationContextSubset ?? false,
     }));
-    rescored.metrics.citationContextSubsetRate = rescored.questions.reduce(
+    rescored.metrics.citations.contextSubsetRate = rescored.questions.reduce(
         (sum, score) => sum + Number(score.citationContextSubset),
         0,
     ) / rescored.questions.length;
-    rescored.thresholds.citationsReady = rescored.metrics.documentCitationPrecision
-        >= RAG_EVALUATION_THRESHOLDS.documentCitationPrecision
-        && rescored.metrics.pageCitationPrecision
-        >= RAG_EVALUATION_THRESHOLDS.pageCitationPrecision
-        && rescored.metrics.citationContextSubsetRate === 1;
-    rescored.thresholds.functionalReady = rescored.thresholds.ingestionReady
-        && rescored.thresholds.retrievalReady
-        && rescored.thresholds.factsReady
-        && rescored.thresholds.abstentionReady
-        && rescored.thresholds.citationsReady;
     const legacyProvenance = {
         schemaVersion: 2,
         evaluatorVersion: 'unknown',
@@ -1764,6 +1800,22 @@ async function runOfflineRescore(artifactArgument: string | undefined): Promise<
         },
         modelProvenance: source.provenance ?? legacyProvenance,
         metricProvenance: {
+            rawScopedCandidates: {
+                status: 'unverifiable',
+                source: 'not present in sanitized legacy evidence',
+                reason: [
+                    'The legacy retrieval field contains assembled sources only.',
+                    'A0 does not reinterpret it as raw scoped vector candidates.',
+                ].join(' '),
+            },
+            factEvidenceCitations: {
+                status: 'unverifiable',
+                source: 'sanitized citation metadata',
+                reason: [
+                    'The legacy artifact omits citation content.',
+                    'A0 requires both a verified fact page and its content marker.',
+                ].join(' '),
+            },
             citationContextSubset: {
                 status: 'not-rescored',
                 source: 'evaluation-report.json',

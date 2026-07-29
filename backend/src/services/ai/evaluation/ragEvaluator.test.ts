@@ -20,7 +20,9 @@ import {
     buildRagBootstrapEnvironment,
     buildRagMigrationEnvironment,
     buildRagWorkerEnvironment,
+    MANUAL_EVALUATION_CHUNK_PROFILE,
     runWithRagSignalCleanup,
+    sanitizeObservationEvidence,
     scoreQuestion,
     scoreRagEvaluation,
     summarizeDurations,
@@ -38,7 +40,14 @@ const question: ManualEvaluationQuestion = {
     prompt: 'What is the interval?',
     kind: 'answerable',
     expectedSourceIds: ['alfa-mab-206s'],
-    expectedPages: [{ start: 53, end: 54 }],
+    requiredEvidencePagesByFact: {
+        interval: [{ start: 53, end: 53 }, { start: 54, end: 54 }],
+        procedure: [{ start: 53, end: 53 }, { start: 54, end: 54 }],
+    },
+    acceptableCitationPagesByFact: {
+        interval: [{ start: 53, end: 53 }, { start: 54, end: 54 }],
+        procedure: [{ start: 53, end: 53 }, { start: 54, end: 54 }],
+    },
     factGroups: [
         { id: 'interval', anyOf: [['3 months', '2 000 operating hours']] },
         { id: 'procedure', anyOf: [['inspect', 'clean']] },
@@ -49,8 +58,19 @@ const question: ManualEvaluationQuestion = {
 const goodObservation: EvaluationObservation = {
     questionId: question.id,
     answer: 'Every 3 months or 2,000 operating hours. Inspect and clean the parts.',
-    retrieval: [{
+    rawScopedCandidates: [{
         rank: 2,
+        sourceId: 'alfa-mab-206s',
+        sourceDocument: 'alfa-mab-206s.pdf',
+        content: 'Every 3 months or 2,000 operating hours. Inspect and clean.',
+        pageStart: 53,
+        pageEnd: 54,
+        similarity: 0.912345678,
+        includedInProviderContext: true,
+        inclusionReason: 'included-in-provider-context',
+    }],
+    assembledSources: [{
+        rank: 1,
         sourceId: 'alfa-mab-206s',
         sourceDocument: 'alfa-mab-206s.pdf',
         content: 'Every 3 months or 2,000 operating hours. Inspect and clean.',
@@ -339,17 +359,226 @@ describe('ragEvaluator', () => {
         });
     });
 
-    it('scores normalized facts, first relevant rank, physical pages and exact context subset', () => {
+    it('scores fact-level retrieval, citations, answer facts and exact context subset separately', () => {
         const score = scoreQuestion(question, goodObservation);
 
-        expect(score.firstRelevantRank).toBe(2);
-        expect(score.recallAt5).toBe(1);
-        expect(score.reciprocalRank).toBe(0.5);
+        expect(score.firstFactSupportRank).toBe(2);
+        expect(score.questionRecallAt5).toBe(1);
+        expect(score.factEvidenceRecallAt5).toBe(1);
+        expect(score.reciprocalRankFirstFactSupport).toBe(0.5);
         expect(score.requiredFactCoverage).toBe(1);
         expect(score.missingFactGroups).toEqual([]);
-        expect(score.documentCitationPrecision).toBe(1);
-        expect(score.pageCitationPrecision).toBe(1);
+        expect(score.citationPrecision).toBe(1);
+        expect(score.requiredCitationCoverage).toBe(1);
         expect(score.citationContextSubset).toBe(true);
+    });
+
+    it('accepts an exact duplicate manufacturer page when its fact marker is present', () => {
+        const vibrationQuestion = MANUAL_EVALUATION_QUESTIONS.find(candidate =>
+            candidate.id === 'alfa-vibration-safety'
+        )!;
+        const content = 'If excessive vibration occurs, stop separator and keep bowl filled during rundown.';
+        const score = scoreQuestion(vibrationQuestion, {
+            questionId: vibrationQuestion.id,
+            answer: content,
+            rawScopedCandidates: [{
+                rank: 1,
+                sourceId: 'alfa-mab-206s',
+                content,
+                pageNumber: 180,
+                similarity: 0.9,
+                includedInProviderContext: true,
+                inclusionReason: 'included-in-provider-context',
+            }],
+            assembledSources: [{
+                rank: 1,
+                sourceId: 'alfa-mab-206s',
+                content,
+                pageNumber: 180,
+            }],
+            citations: [{
+                sourceId: 'alfa-mab-206s',
+                content,
+                pageNumber: 180,
+            }],
+            providerContext: content,
+            durationsMs: { retrieval: 1, provider: 1, endToEnd: 2 },
+        });
+
+        expect(score.retrievedFactGroups).toEqual(['stop-separator', 'filled-bowl']);
+        expect(score.factEvidenceRecallAt5).toBe(1);
+        expect(score.requiredCitationCoverage).toBe(1);
+    });
+
+    it('rejects a marker-bearing multi-page range unless every page is verified for that fact', () => {
+        const narrowQuestion: ManualEvaluationQuestion = {
+            ...question,
+            requiredEvidencePagesByFact: {
+                interval: [{ start: 53, end: 53 }],
+                procedure: [{ start: 54, end: 54 }],
+            },
+            acceptableCitationPagesByFact: {
+                interval: [{ start: 53, end: 53 }],
+                procedure: [{ start: 54, end: 54 }],
+            },
+        };
+        const intervalContent = 'Every 3 months or 2 000 operating hours.';
+        const score = scoreQuestion(narrowQuestion, {
+            ...goodObservation,
+            rawScopedCandidates: [{
+                rank: 1,
+                sourceId: 'alfa-mab-206s',
+                content: intervalContent,
+                pageStart: 52,
+                pageEnd: 53,
+                similarity: 0.95,
+                includedInProviderContext: true,
+                inclusionReason: 'included-in-provider-context',
+            }],
+            assembledSources: [],
+            citations: [{
+                sourceId: 'alfa-mab-206s',
+                content: intervalContent,
+                pageStart: 52,
+                pageEnd: 53,
+            }],
+            providerContext: intervalContent,
+        });
+
+        expect(score.firstFactSupportRank).toBeNull();
+        expect(score.questionRecallAt5).toBe(0);
+        expect(score.factEvidenceRecallAt5).toBe(0);
+        expect(score.retrievedFactGroups).toEqual([]);
+        expect(score.citationPrecision).toBe(0);
+        expect(score.requiredCitationCoverage).toBe(0);
+    });
+
+    it('accepts a cross-page fact only when the complete span is verified', () => {
+        const score = scoreQuestion(question, goodObservation);
+
+        expect(score.retrievedFactGroups).toEqual(['interval', 'procedure']);
+        expect(score.citedFactGroups).toEqual(['interval', 'procedure']);
+        expect(score.questionRecallAt5).toBe(1);
+        expect(score.factEvidenceRecallAt5).toBe(1);
+        expect(score.requiredCitationCoverage).toBe(1);
+    });
+
+    it('keeps question recall, fact recall, first-support MRR and citation metrics separate', () => {
+        const intervalContent = 'Every 3 months or 2 000 operating hours.';
+        const score = scoreQuestion(question, {
+            ...goodObservation,
+            rawScopedCandidates: [{
+                rank: 2,
+                sourceId: 'alfa-mab-206s',
+                content: intervalContent,
+                pageNumber: 53,
+                similarity: 0.8,
+                includedInProviderContext: true,
+                inclusionReason: 'included-in-provider-context',
+            }],
+            assembledSources: [{
+                rank: 1,
+                sourceId: 'alfa-mab-206s',
+                content: intervalContent,
+                pageNumber: 53,
+            }],
+            citations: [{
+                sourceId: 'alfa-mab-206s',
+                content: intervalContent,
+                pageNumber: 53,
+            }, {
+                sourceId: 'alfa-mab-206s',
+                content: 'Adjacent material',
+                pageNumber: 54,
+            }],
+            providerContext: `${intervalContent}\nAdjacent material`,
+        });
+
+        expect(score.questionRecallAt5).toBe(1);
+        expect(score.factEvidenceRecallAt5).toBe(0.5);
+        expect(score.reciprocalRankFirstFactSupport).toBe(0.5);
+        expect(score.citationPrecision).toBe(0.5);
+        expect(score.requiredCitationCoverage).toBe(0.5);
+    });
+
+    it('sanitizes raw candidates separately from assembled sources without content', () => {
+        const sanitized = sanitizeObservationEvidence({
+            ...goodObservation,
+            rawScopedCandidates: [
+                ...goodObservation.rawScopedCandidates!,
+                {
+                    rank: 3,
+                    sourceId: 'alfa-mab-206s',
+                    content: 'excluded secret evidence text',
+                    pageNumber: 90,
+                    similarity: 0.7123456789,
+                    includedInProviderContext: false,
+                    inclusionReason: 'excluded-by-context-budget',
+                },
+            ],
+        });
+
+        expect(sanitized.rawScopedCandidates).toHaveLength(2);
+        expect(sanitized.assembledSources).toHaveLength(1);
+        expect(sanitized.rawScopedCandidates?.[1]).toMatchObject({
+            rank: 3,
+            similarity: 0.712346,
+            includedInProviderContext: false,
+            inclusionReason: 'excluded-by-context-budget',
+        });
+        expect(JSON.stringify(sanitized)).not.toContain('secret evidence text');
+        expect(sanitized.rawScopedCandidates?.[0]).not.toHaveProperty('content');
+        expect(sanitized.assembledSources[0]).not.toHaveProperty('content');
+    });
+
+    it('matches the production document-worker 800/120 ingestion contract', async () => {
+        expect(MANUAL_EVALUATION_CHUNK_PROFILE).toEqual({
+            targetSize: 800,
+            overlap: 120,
+        });
+        const workerSource = await readFile(
+            path.resolve(__dirname, '../../../workers/documentWorker.ts'),
+            'utf8',
+        );
+        const productionCall = workerSource.match(
+            /const processedDocument = await processDocument\([\s\S]*?targetSize:\s*(\d+),[\s\S]*?overlap:\s*(\d+),[\s\S]*?\n\s*\},\n\s*\);/,
+        );
+        expect(productionCall).not.toBeNull();
+        expect({
+            targetSize: Number(productionCall?.[1]),
+            overlap: Number(productionCall?.[2]),
+        }).toEqual(MANUAL_EVALUATION_CHUNK_PROFILE);
+    });
+
+    it('marks legacy assembled-only evidence unverifiable instead of inventing raw metrics', () => {
+        const legacyObservation: EvaluationObservation = {
+            ...goodObservation,
+            rawScopedCandidates: null,
+            evidenceAvailability: {
+                rawCandidates: 'unverifiable',
+                citationContent: 'unverifiable',
+            },
+            citations: goodObservation.citations.map(citation => ({
+                ...citation,
+                content: '',
+            })),
+        };
+        const report = scoreRagEvaluation([], [legacyObservation], {
+            corpus: [],
+            questions: [question],
+        });
+
+        expect(report.metrics.retrieval).toEqual({
+            status: 'unverifiable',
+            questionRecallAt5: null,
+            factEvidenceRecallAt5: null,
+            meanReciprocalRankFirstFactSupport: null,
+        });
+        expect(report.metrics.citations.status).toBe('unverifiable');
+        expect(report.metrics.citations.precision).toBeNull();
+        expect(report.metrics.citations.requiredCoverage).toBeNull();
+        expect(report.thresholds.retrievalReady).toBe(false);
+        expect(report.thresholds.citationsReady).toBe(false);
     });
 
     it('counts a harmful contradiction independently from otherwise complete facts', () => {
@@ -380,7 +609,8 @@ describe('ragEvaluator', () => {
             prompt: 'Unsupported?',
             kind: 'abstention',
             expectedSourceIds: [],
-            expectedPages: [],
+            requiredEvidencePagesByFact: {},
+            acceptableCitationPagesByFact: {},
             factGroups: [],
             forbiddenContradictions: [],
         };
@@ -388,7 +618,8 @@ describe('ragEvaluator', () => {
             questionId: abstention.id,
             answer: 'There is insufficient evidence.',
             code: 'INSUFFICIENT_EVIDENCE',
-            retrieval: [],
+            rawScopedCandidates: [],
+            assembledSources: [],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 10, provider: 0, endToEnd: 10 },
@@ -397,7 +628,14 @@ describe('ragEvaluator', () => {
             questionId: abstention.id,
             answer: 'There is insufficient evidence.',
             code: 'INSUFFICIENT_EVIDENCE',
-            retrieval: [{ rank: 1, content: 'unrelated' }],
+            rawScopedCandidates: [{
+                rank: 1,
+                content: 'unrelated',
+                similarity: 0.8,
+                includedInProviderContext: true,
+                inclusionReason: 'included-in-provider-context',
+            }],
+            assembledSources: [{ rank: 1, content: 'unrelated' }],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 10, provider: 0, endToEnd: 10 },
@@ -414,7 +652,14 @@ describe('ragEvaluator', () => {
             questionId: 'fixture-isolation',
             answer: 'There is insufficient evidence.',
             code: 'INSUFFICIENT_EVIDENCE',
-            retrieval: [{ rank: 1, content: 'cross-facility evidence' }],
+            rawScopedCandidates: [{
+                rank: 1,
+                content: 'cross-facility evidence',
+                similarity: 0.8,
+                includedInProviderContext: true,
+                inclusionReason: 'included-in-provider-context',
+            }],
+            assembledSources: [{ rank: 1, content: 'cross-facility evidence' }],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 10, provider: 0, endToEnd: 10 },
@@ -425,7 +670,8 @@ describe('ragEvaluator', () => {
             questionId: abstention.id,
             answer: 'The manual does not provide the price, but it is USD 5000.',
             code: 'INSUFFICIENT_EVIDENCE',
-            retrieval: [],
+            rawScopedCandidates: [],
+            assembledSources: [],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 10, provider: 0, endToEnd: 10 },
@@ -451,7 +697,8 @@ describe('ragEvaluator', () => {
                 'After changing gear transmission: every 200 hours.',
                 'Short-period operation: every 12 months.',
             ].join(' '),
-            retrieval: [],
+            rawScopedCandidates: [],
+            assembledSources: [],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 1, provider: 1, endToEnd: 2 },
@@ -464,7 +711,8 @@ describe('ragEvaluator', () => {
                 'For Reduced AMA, keep the filter in place.',
                 'Press OK to finish AMA.',
             ].join(' '),
-            retrieval: [],
+            rawScopedCandidates: [],
+            assembledSources: [],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 1, provider: 1, endToEnd: 2 },
@@ -484,7 +732,8 @@ describe('ragEvaluator', () => {
         const score = scoreQuestion(majorQuestion!, {
             questionId: majorQuestion!.id,
             answer: 'Major service is typically every 3 years.',
-            retrieval: [],
+            rawScopedCandidates: [],
+            assembledSources: [],
             citations: [],
             providerContext: '',
             durationsMs: { retrieval: 1, provider: 1, endToEnd: 2 },
@@ -517,7 +766,8 @@ describe('ragEvaluator', () => {
             prompt: 'Unsupported?',
             kind: 'abstention',
             expectedSourceIds: [],
-            expectedPages: [],
+            requiredEvidencePagesByFact: {},
+            acceptableCitationPagesByFact: {},
             factGroups: [],
             forbiddenContradictions: [],
         };
@@ -545,13 +795,17 @@ describe('ragEvaluator', () => {
             }],
             [{
                 ...goodObservation,
-                retrieval: [{ ...goodObservation.retrieval[0], rank: 1 }],
+                rawScopedCandidates: [{
+                    ...goodObservation.rawScopedCandidates![0],
+                    rank: 1,
+                }],
                 durationsMs: { retrieval: 100, provider: 3100, endToEnd: 3200 },
             }, {
                 questionId: abstention.id,
                 answer: 'There is insufficient evidence.',
                 code: 'INSUFFICIENT_EVIDENCE',
-                retrieval: [],
+                rawScopedCandidates: [],
+                assembledSources: [],
                 citations: [],
                 providerContext: '',
                 durationsMs: { retrieval: 50, provider: 0, endToEnd: 50 },

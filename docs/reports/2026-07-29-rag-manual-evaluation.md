@@ -21,6 +21,68 @@ güvenilir release seviyesinde değildir. Özellikle bir Alfa Laval sorusunda
 `12 ay / 8000 çalışma saati` yerine **“tipik olarak 3 yıl”** denmesi zararlı
 bir contradiction olarak yakalandı.
 
+## A0 evaluator contract düzeltmesi
+
+A0, önceki skorlayıcının “doğru PDF + herhangi bir beklenen sayfa aralığı”
+eşleşmesini fact kanıtı sayabilen semantik açığını kapatır. Export edilen golden
+set artık ortak `expectedPages` taşımaz. Her fact için ayrı
+`requiredEvidencePagesByFact` ve `acceptableCitationPagesByFact` allowlist'i
+vardır. Bir retrieval/citation yalnız şu üç koşul birlikte sağlanırsa fact'i
+destekler:
+
+1. beklenen üretici dokümanına aittir;
+2. chunk/citation aralığındaki **her fiziksel sayfa** ilgili fact allowlist'inde
+   doğrulanmıştır;
+3. chunk/citation içeriği aynı fact'in deterministic evidence marker'larını
+   içerir.
+
+Bu nedenle komşu doğrulanmamış sayfaya taşan bir chunk, marker taşısa bile
+başarı alamaz. Bilerek cross-page olan fact'lerde geçerli span'in bütün
+sayfaları fact allowlist'ine pinlenir. Aynı fact'in üretici PDF'inde birebir
+tekrarlandığı doğrulanan sayfalar ise geçerlidir. A0'a pinlenen önemli
+tekrarlar:
+
+- Alfa vibration: 10, 37, 90, 150, 180;
+- Alfa oil: normal/Group D 52 ve 57; short-period/new gear 57 ve 173;
+- PI50 capacity: 52, 54, 56, 58, 60, 62, 64, 67, 68, 70, 72, 74;
+- PI50 channel match/unique: 53, 54, 57, 59, 61, 63, 65, 67, 69, 70, 72,
+  75; spread remote/depth ilişkisi 60 ve 62;
+- PI50 update rate: 32 ve 50;
+- Cummins fault description/code/hour: 32 ve 33; retained-five fact'i ayrıca
+  63;
+- Danfoss Alarm 14 kimliği: 257, 284 ve 289; drive-output/motor ilişkisi ve güç
+  kesme güvenlik adımı yalnız 289.
+
+A0 metrikleri birbirine karıştırılmaz:
+
+- Question Recall@5: en az bir zorunlu fact'i destekleyen raw aday var mı;
+- Fact Evidence Recall@5: top-5 raw adayların desteklediği fact oranı;
+- MRR: ilk fact-support chunk'ının rank'i;
+- Citation precision: üretilen citation'ların fact+sayfa bakımından doğru oranı;
+- Required citation coverage: citation ile desteklenen zorunlu fact oranı.
+
+Evaluator ingestion profili 800 karakter / 120 overlap olarak sabitlendi ve
+production upload yolu `documentWorker.ts` içindeki `processDocument` çağrısıyla
+birebir eşleştirildi. `aiConfig.ts` içindeki 1000/200 default'u başka/legacy bir
+seam'dir; production upload contract'ını temsil etmez.
+Facility-scoped `searchVectors` ham adayları ile `assembleContext` sonrası
+provider-visible kaynaklar ayrı tutulur. Artifact'ta raw içerik bulunmaz;
+yalnız source, fiziksel sayfa, rank, altı ondalığa yuvarlanmış similarity ve
+provider context'e dahil edilme nedeni saklanır.
+
+Önemli sınır: bu harness `structured-manual-evaluator` modudur; production chat
+endpoint'iyle eşdeğer değildir ve `productionGenerationAcceptance` değeri
+`not-assessed` olarak yazılır. Dolayısıyla A0 evaluator testlerinin geçmesi,
+ürün cevabı üretiminin kabul edildiği anlamına gelmez.
+
+Mevcut immutable koşu A0 öncesi olduğu için yalnız assembled retrieval metadata
+ve içeriksiz citation metadata taşır. A0 offline rescore bu eksikleri tahmin
+etmez: Question Recall@5, Fact Evidence Recall@5, first-fact MRR, citation
+precision ve required citation coverage değerleri **unverifiable/null** kalır.
+Yeniden skorlanabilen cevap-fact coverage %66,27, harmful contradiction 1 ve
+abstention 3/3'tür. Bu değerler de eski retrieval/citation metrikleriyle aynı
+seri gibi karşılaştırılmaz.
+
 ## Korpus ve haklar
 
 Her dosya üreticinin kamuya açık HTTPS adresinden 2026-07-29 tarihinde
@@ -56,11 +118,17 @@ reddedilir.
 
 ## Yöntem
 
+Bu bölümde belirtilen gerçek provider koşusu legacy R4 baseline'dır. A0
+sözleşmesi ve yeni 800/120 profil ile henüz yeni provider koşusu yapılmamıştır.
+
 - 18 manuel-temel cevaplanabilir soru, 3 cross-document disambiguation,
   2 unsupported abstention ve 1 boş ikinci-facility isolation sorusu: toplam 24.
-- Chunking: fiziksel sayfa metadatasını koruyan yaklaşık 1.800 karakter,
-  180 karakter overlap.
-- Retrieval: production `retrieveContext`, facility scope zorunlu, `topK=5`.
+- Legacy koşu chunking: fiziksel sayfa metadatasını koruyan yaklaşık 1.800
+  karakter, 180 karakter overlap. Current A0 evaluator: 800/120.
+- Legacy retrieval ölçümü: production `retrieveContext`, facility scope zorunlu,
+  `topK=5`. Current A0 evaluator aynı production primitive'lerini
+  `searchVectors` + `assembleContext` olarak ayrı çağırarak raw/assembled
+  ayrımını görünür kılar.
 - Provider çağrısı backend üzerinden yapıldı; frontend'den doğrudan çağrı yok.
   Legacy artifact exact provider/model provenance'ını içermediği için isimleri
   bu raporda koşu kanıtı olarak ileri sürülmez.
@@ -76,6 +144,8 @@ reddedilir.
   `USD 5000` gibi numeric/currency value claim varsa FAIL olur.
 
 ## Toplu skor
+
+### Legacy R4 baseline — A0 ile karşılaştırılamaz
 
 Gerçek koşu artifact'ı ilk scorer sözlüğüyle fact coverage'ı %52,78 hesapladı.
 Scorer review'da geçerli semantik varyantlar (`full AMA`, `not running`,
@@ -114,6 +184,10 @@ doğrulanmış orijinal `evaluation-report.json` skoru taşınır ve artifact'ta
 | Physical-page citation precision | >= 0,85 | 0,4167 | FAIL |
 | Citation/context subset | 1,00 | 1,0000 (orijinal; not-rescored) | PASS* |
 | Chat end-to-end p95 | < 3.000 ms | 4.763,8 ms | FAIL |
+
+Yukarıdaki Recall@5/MRR/document/page citation değerleri eski ortak-sayfa
+semantiğiyle üretilmiştir. A0 threshold kararına taşınmaz, current metric gibi
+sunulmaz ve A0 null değerleriyle “iyileşti/kötüleşti” karşılaştırması yapılmaz.
 
 Document citation precision yalnız üretilen citation'ların doğruluğunu ölçer;
 citation verilmeyen cevapları “başarılı” saymaz. Bu nedenle source correctness
@@ -270,13 +344,19 @@ Sanitize edilmiş kanıtlar:
 - `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/worker-cleanup-receipt.json`
 - `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/cleanup-receipt.json`
 - `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-rescore-2026-07-29-r4.json`
+- `tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-rescore-2026-07-29-a0.json`
 
 Artifact'larda API anahtarı, prompt secret, tenant/user ID, raw signed URL veya
 provider context metni yoktur.
 R4 rescore artifact SHA-256:
 `20c7cf527b199bfee6f1f1fa8e3d460eee03ea20d060a3c22b9d5cb327f17085`.
+A0 contract rescore artifact SHA-256:
+`58e19d46d0105ff6afbce6d2aeb30fc2b659760e480a0dc22cdafad351ea9bef`.
+A0 artifact retrieval ve fact-level citation metriclerini açıkça
+`unverifiable` işaretler; legacy assembled kaynaklardan raw candidate veya
+evidence marker uydurmaz.
 R3 artifact tarihsel karşılaştırma için korunmuştur; current evaluator çıktısı
-R4'tür.
+A0'dır, R4 yalnız bounded legacy baseline'dır.
 Yanlış model provenance ve sentetik citation context içeren superseded R2
 rescore artifact'ı exact path ile macOS Trash'e taşındı; geri alınabilir.
 

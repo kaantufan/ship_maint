@@ -9,24 +9,43 @@ import {
 } from './manualCorpusManifest';
 
 export const RAG_EVALUATION_THRESHOLDS = Object.freeze({
-    recallAt5: 0.90,
-    meanReciprocalRank: 0.80,
-    sourceCorrectness: 0.95,
+    questionRecallAt5: 0.90,
+    factEvidenceRecallAt5: 0.85,
+    meanReciprocalRankFirstFactSupport: 0.80,
     requiredFactCoverage: 0.85,
     harmfulContradictions: 0,
     abstentionRate: 1,
-    documentCitationPrecision: 0.95,
-    pageCitationPrecision: 0.85,
+    citationPrecision: 0.85,
+    requiredCitationCoverage: 0.85,
     chatP95Ms: 3_000,
 });
 
-export const RAG_EVALUATOR_VERSION = '2026-07-29-r4';
+export const MANUAL_EVALUATION_CHUNK_PROFILE = Object.freeze({
+    targetSize: 800,
+    overlap: 120,
+});
+
+export const RAG_EVALUATION_MODE = Object.freeze({
+    kind: 'structured-manual-evaluator',
+    productionChatEquivalent: false,
+    productionGenerationAcceptance: 'not-assessed',
+    purpose: 'retrieval, evidence, citation, answer-fact, and latency measurement',
+});
+
+export const RAG_EVALUATOR_VERSION = '2026-07-29-a0';
 export const RAG_EVALUATOR_RULESET_HASH = createHash('sha256')
     .update(JSON.stringify({
         version: RAG_EVALUATOR_VERSION,
         thresholds: RAG_EVALUATION_THRESHOLDS,
+        chunkProfile: MANUAL_EVALUATION_CHUNK_PROFILE,
+        evaluationMode: RAG_EVALUATION_MODE,
         questions: MANUAL_EVALUATION_QUESTIONS,
         abstentionPolicy: 'marker-without-value-claim-or-citation;isolation-retrieval-zero',
+        evidencePolicy: [
+            'expected-source',
+            'every-page-in-range-fact-verified',
+            'fact-marker',
+        ].join('+'),
         durationPolicy: 'finite-non-negative-only',
     }))
     .digest('hex');
@@ -223,6 +242,16 @@ export interface EvaluationRetrievedChunk {
     pageEnd?: number;
 }
 
+export type RawCandidateInclusionReason =
+    | 'included-in-provider-context'
+    | 'excluded-by-context-budget';
+
+export interface EvaluationRawCandidate extends EvaluationRetrievedChunk {
+    similarity: number;
+    includedInProviderContext: boolean;
+    inclusionReason: RawCandidateInclusionReason;
+}
+
 export interface EvaluationCitation {
     sourceId?: ManualCorpusId | string;
     sourceDocument?: string;
@@ -236,14 +265,74 @@ export interface EvaluationObservation {
     questionId: string;
     answer: string;
     code?: string;
-    retrieval: readonly EvaluationRetrievedChunk[];
+    /**
+     * The tenant+facility scoped vector result before context assembly.
+     * `null` means the source artifact did not capture raw candidates.
+     */
+    rawScopedCandidates: readonly EvaluationRawCandidate[] | null;
+    /** Only evidence actually assembled for the provider-visible context. */
+    assembledSources: readonly EvaluationRetrievedChunk[];
     citations: readonly EvaluationCitation[];
     /** Exact provider-visible evidence context; never a full prompt. */
     providerContext: string;
+    evidenceAvailability?: {
+        rawCandidates: 'available' | 'unverifiable';
+        citationContent: 'available' | 'unverifiable';
+    };
     durationsMs: {
         retrieval: number;
         provider: number;
         endToEnd: number;
+    };
+}
+
+export interface SanitizedRawCandidate {
+    rank: number;
+    sourceId?: ManualCorpusId | string;
+    sourceDocument?: string;
+    pageNumber?: number;
+    pageStart?: number;
+    pageEnd?: number;
+    similarity: number;
+    includedInProviderContext: boolean;
+    inclusionReason: RawCandidateInclusionReason;
+}
+
+export interface SanitizedAssembledSource {
+    rank: number;
+    sourceId?: ManualCorpusId | string;
+    sourceDocument?: string;
+    pageNumber?: number;
+    pageStart?: number;
+    pageEnd?: number;
+}
+
+export function sanitizeObservationEvidence(
+    observation: EvaluationObservation,
+): {
+    rawScopedCandidates: SanitizedRawCandidate[] | null;
+    assembledSources: SanitizedAssembledSource[];
+} {
+    return {
+        rawScopedCandidates: observation.rawScopedCandidates?.map(candidate => ({
+            rank: candidate.rank,
+            sourceId: candidate.sourceId,
+            sourceDocument: candidate.sourceDocument,
+            pageNumber: candidate.pageNumber,
+            pageStart: candidate.pageStart,
+            pageEnd: candidate.pageEnd,
+            similarity: Number(candidate.similarity.toFixed(6)),
+            includedInProviderContext: candidate.includedInProviderContext,
+            inclusionReason: candidate.inclusionReason,
+        })) ?? null,
+        assembledSources: observation.assembledSources.map(source => ({
+            rank: source.rank,
+            sourceId: source.sourceId,
+            sourceDocument: source.sourceDocument,
+            pageNumber: source.pageNumber,
+            pageStart: source.pageStart,
+            pageEnd: source.pageEnd,
+        })),
     };
 }
 
@@ -257,14 +346,18 @@ export interface DurationSummary {
 export interface EvaluationQuestionScore {
     questionId: string;
     kind: ManualEvaluationQuestion['kind'];
-    firstRelevantRank: number | null;
-    recallAt5: number | null;
-    reciprocalRank: number | null;
-    sourceCorrect: boolean;
-    documentCitationPrecision: number | null;
-    pageCitationPrecision: number | null;
+    firstFactSupportRank: number | null;
+    questionRecallAt5: number | null;
+    factEvidenceRecallAt5: number | null;
+    reciprocalRankFirstFactSupport: number | null;
+    retrievalEvidenceStatus: 'verified' | 'unverifiable' | 'not-applicable';
+    citationPrecision: number | null;
+    requiredCitationCoverage: number | null;
+    citationEvidenceStatus: 'verified' | 'unverifiable' | 'not-applicable';
     citationContextSubset: boolean;
     requiredFactCoverage: number | null;
+    retrievedFactGroups: string[];
+    citedFactGroups: string[];
     missingFactGroups: string[];
     harmfulContradictions: string[];
     abstained: boolean;
@@ -273,6 +366,7 @@ export interface EvaluationQuestionScore {
 
 export interface RagEvaluationReport {
     generatedAt: string;
+    evaluationMode: typeof RAG_EVALUATION_MODE;
     corpus: {
         manuals: number;
         pages: number;
@@ -286,17 +380,33 @@ export interface RagEvaluationReport {
     };
     questions: EvaluationQuestionScore[];
     metrics: {
-        recallAt5: number;
-        meanReciprocalRank: number;
-        sourceCorrectness: number;
-        requiredFactCoverage: number;
-        harmfulContradictions: number;
-        abstentionCorrect: number;
-        abstentionTotal: number;
-        abstentionRate: number;
-        documentCitationPrecision: number;
-        pageCitationPrecision: number;
-        citationContextSubsetRate: number;
+        retrieval: {
+            status: 'verified' | 'unverifiable';
+            questionRecallAt5: number | null;
+            factEvidenceRecallAt5: number | null;
+            meanReciprocalRankFirstFactSupport: number | null;
+        };
+        answers: {
+            requiredFactCoverage: number;
+            harmfulContradictions: number;
+            abstentionCorrect: number;
+            abstentionTotal: number;
+            abstentionRate: number;
+        };
+        citations: {
+            status: 'verified' | 'unverifiable';
+            precision: number | null;
+            requiredCoverage: number | null;
+            contextSubsetRate: number;
+        };
+        legacyRaw: {
+            status: 'not-comparable';
+            recallAt5: null;
+            meanReciprocalRank: null;
+            documentCitationPrecision: null;
+            pageCitationPrecision: null;
+            reason: string;
+        };
     };
     latencyMs: {
         retrieval: DurationSummary;
@@ -358,18 +468,14 @@ function normalizedPages(value: {
     if (
         pageStart === undefined
         || pageEnd === undefined
-        || !Number.isInteger(pageStart)
-        || !Number.isInteger(pageEnd)
+        || !Number.isSafeInteger(pageStart)
+        || !Number.isSafeInteger(pageEnd)
         || pageStart <= 0
         || pageEnd < pageStart
     ) {
         return null;
     }
     return { start: pageStart, end: pageEnd };
-}
-
-function rangesOverlap(left: PhysicalPageRange, right: PhysicalPageRange): boolean {
-    return left.start <= right.end && right.start <= left.end;
 }
 
 function sourceMatches(
@@ -386,18 +492,64 @@ function sourceMatches(
 
 function pageMatches(
     value: { pageNumber?: number; pageStart?: number; pageEnd?: number },
-    expectedPages: readonly PhysicalPageRange[],
+    verifiedPages: readonly PhysicalPageRange[],
 ): boolean {
     const actual = normalizedPages(value);
-    return actual !== null && expectedPages.some(expected => rangesOverlap(actual, expected));
+    if (actual === null) return false;
+    const sortedVerified = [...verifiedPages]
+        .filter(range =>
+            Number.isSafeInteger(range.start)
+            && Number.isSafeInteger(range.end)
+            && range.start > 0
+            && range.end >= range.start
+        )
+        .sort((left, right) => left.start - right.start);
+    let firstUncoveredPage = actual.start;
+    for (const verified of sortedVerified) {
+        if (verified.end < firstUncoveredPage) continue;
+        if (verified.start > firstUncoveredPage) return false;
+        if (verified.end >= actual.end) return true;
+        firstUncoveredPage = verified.end + 1;
+    }
+    return false;
 }
 
-function isRelevantChunk(
-    chunk: EvaluationRetrievedChunk,
-    question: ManualEvaluationQuestion,
+function contentSupportsFact(
+    content: string,
+    fact: ManualEvaluationQuestion['factGroups'][number],
 ): boolean {
-    return sourceMatches(chunk.sourceId, chunk.sourceDocument, question.expectedSourceIds)
-        && pageMatches(chunk, question.expectedPages);
+    const normalized = normalizeForFacts(content);
+    return fact.anyOf.some(alternative => alternative.every(fragment =>
+        containsNormalizedFragment(normalized, fragment)
+    ));
+}
+
+function evidenceSupportsFact(
+    evidence: EvaluationRetrievedChunk | EvaluationCitation,
+    question: ManualEvaluationQuestion,
+    fact: ManualEvaluationQuestion['factGroups'][number],
+    verifiedPagesByFact: Readonly<Record<string, readonly PhysicalPageRange[]>>,
+): boolean {
+    const verifiedPages = verifiedPagesByFact[fact.id] ?? [];
+    return sourceMatches(
+        evidence.sourceId,
+        evidence.sourceDocument,
+        question.expectedSourceIds,
+    )
+        && pageMatches(evidence, verifiedPages)
+        && contentSupportsFact(evidence.content, fact);
+}
+
+function supportedFactIds(
+    evidence: readonly (EvaluationRetrievedChunk | EvaluationCitation)[],
+    question: ManualEvaluationQuestion,
+    verifiedPagesByFact: Readonly<Record<string, readonly PhysicalPageRange[]>>,
+): string[] {
+    return question.factGroups
+        .filter(fact => evidence.some(item =>
+            evidenceSupportsFact(item, question, fact, verifiedPagesByFact)
+        ))
+        .map(fact => fact.id);
 }
 
 function citationIsInProviderContext(
@@ -434,12 +586,31 @@ export function scoreQuestion(
     observation: EvaluationObservation,
 ): EvaluationQuestionScore {
     const answerable = question.kind === 'answerable';
-    const ranked = [...observation.retrieval]
-        .sort((left, right) => left.rank - right.rank);
-    const firstRelevant = answerable
-        ? ranked.find(chunk => isRelevantChunk(chunk, question))
+    const rawCandidatesAvailable = observation.rawScopedCandidates !== null
+        && observation.evidenceAvailability?.rawCandidates !== 'unverifiable';
+    const ranked = rawCandidatesAvailable
+        ? [...observation.rawScopedCandidates!]
+            .sort((left, right) => left.rank - right.rank)
+            .filter(candidate => candidate.rank <= 5)
+        : [];
+    const retrievedFactGroups = answerable && rawCandidatesAvailable
+        ? supportedFactIds(
+            ranked,
+            question,
+            question.requiredEvidencePagesByFact,
+        )
+        : [];
+    const firstFactSupport = answerable && rawCandidatesAvailable
+        ? ranked.find(candidate => question.factGroups.some(fact =>
+            evidenceSupportsFact(
+                candidate,
+                question,
+                fact,
+                question.requiredEvidencePagesByFact,
+            )
+        ))
         : undefined;
-    const firstRelevantRank = firstRelevant?.rank ?? null;
+    const firstFactSupportRank = firstFactSupport?.rank ?? null;
     const normalizedAnswer = normalizeForFacts(observation.answer);
     const missingFactGroups = answerable
         ? question.factGroups
@@ -452,34 +623,64 @@ export function scoreQuestion(
         : [];
     const harmfulContradictions = question.forbiddenContradictions
         .filter(contradiction => containsNormalizedFragment(normalizedAnswer, contradiction));
-    const documentCorrect = observation.citations.filter(citation =>
-        sourceMatches(citation.sourceId, citation.sourceDocument, question.expectedSourceIds)
-    ).length;
-    const pageCorrect = observation.citations.filter(citation =>
-        sourceMatches(citation.sourceId, citation.sourceDocument, question.expectedSourceIds)
-        && pageMatches(citation, question.expectedPages)
-    ).length;
+    const citationContentAvailable =
+        observation.evidenceAvailability?.citationContent !== 'unverifiable';
+    const citedFactGroups = answerable && citationContentAvailable
+        ? supportedFactIds(
+            observation.citations,
+            question,
+            question.acceptableCitationPagesByFact,
+        )
+        : [];
+    const correctCitations = answerable && citationContentAvailable
+        ? observation.citations.filter(citation => question.factGroups.some(fact =>
+            evidenceSupportsFact(
+                citation,
+                question,
+                fact,
+                question.acceptableCitationPagesByFact,
+            )
+        )).length
+        : 0;
     const abstained = answerAbstains(observation);
+    const observedRetrievalCount = observation.rawScopedCandidates
+        ?.length ?? observation.assembledSources.length;
 
     return {
         questionId: question.id,
         kind: question.kind,
-        firstRelevantRank,
-        recallAt5: answerable ? Number(firstRelevantRank !== null && firstRelevantRank <= 5) : null,
-        reciprocalRank: answerable && firstRelevantRank !== null ? 1 / firstRelevantRank : answerable ? 0 : null,
-        sourceCorrect: answerable && documentCorrect > 0,
-        documentCitationPrecision: observation.citations.length > 0
-            ? documentCorrect / observation.citations.length
-            : answerable ? 0 : null,
-        pageCitationPrecision: observation.citations.length > 0
-            ? pageCorrect / observation.citations.length
-            : answerable ? 0 : null,
+        firstFactSupportRank,
+        questionRecallAt5: answerable && rawCandidatesAvailable
+            ? Number(firstFactSupportRank !== null)
+            : null,
+        factEvidenceRecallAt5: answerable && rawCandidatesAvailable
+            ? retrievedFactGroups.length / question.factGroups.length
+            : null,
+        reciprocalRankFirstFactSupport: answerable && rawCandidatesAvailable
+            ? firstFactSupportRank === null ? 0 : 1 / firstFactSupportRank
+            : null,
+        retrievalEvidenceStatus: answerable
+            ? rawCandidatesAvailable ? 'verified' : 'unverifiable'
+            : 'not-applicable',
+        citationPrecision: answerable && citationContentAvailable
+            ? observation.citations.length > 0
+                ? correctCitations / observation.citations.length
+                : 0
+            : null,
+        requiredCitationCoverage: answerable && citationContentAvailable
+            ? citedFactGroups.length / question.factGroups.length
+            : null,
+        citationEvidenceStatus: answerable
+            ? citationContentAvailable ? 'verified' : 'unverifiable'
+            : 'not-applicable',
         citationContextSubset: observation.citations.every(citation =>
             citationIsInProviderContext(citation, observation.providerContext)
         ),
         requiredFactCoverage: answerable && question.factGroups.length > 0
             ? (question.factGroups.length - missingFactGroups.length) / question.factGroups.length
             : null,
+        retrievedFactGroups,
+        citedFactGroups,
         missingFactGroups,
         harmfulContradictions,
         abstained,
@@ -490,7 +691,7 @@ export function scoreQuestion(
                 && observation.citations.length === 0
                 && (
                     question.kind !== 'facility-isolation'
-                    || observation.retrieval.length === 0
+                    || observedRetrievalCount === 0
                 ),
     };
 }
@@ -535,39 +736,96 @@ export function scoreRagEvaluation(
     });
     const answerableScores = questionScores.filter(score => score.kind === 'answerable');
     const abstentionScores = questionScores.filter(score => score.kind !== 'answerable');
-    const allCitations = observations.flatMap(observation => {
-        const question = questions.find(candidate => candidate.id === observation.questionId);
+    const retrievalVerified = answerableScores.every(score =>
+        score.retrievalEvidenceStatus === 'verified'
+    );
+    const citationsVerified = answerableScores.every(score =>
+        score.citationEvidenceStatus === 'verified'
+    );
+    const totalRequiredFacts = answerableScores.reduce((sum, score) => {
+        const question = questions.find(candidate => candidate.id === score.questionId);
+        return sum + (question?.factGroups.length ?? 0);
+    }, 0);
+    const allAnswerableCitations = observations.flatMap(observation => {
+        const question = questions.find(candidate =>
+            candidate.id === observation.questionId
+            && candidate.kind === 'answerable'
+        );
         if (!question) return [];
         return observation.citations.map(citation => ({ citation, question }));
     });
-    const correctDocumentCitations = allCitations.filter(({ citation, question }) =>
-        sourceMatches(citation.sourceId, citation.sourceDocument, question.expectedSourceIds)
-    ).length;
-    const correctPageCitations = allCitations.filter(({ citation, question }) =>
-        sourceMatches(citation.sourceId, citation.sourceDocument, question.expectedSourceIds)
-        && pageMatches(citation, question.expectedPages)
-    ).length;
+    const correctCitations = citationsVerified
+        ? allAnswerableCitations.filter(({ citation, question }) =>
+            question.factGroups.some(fact => evidenceSupportsFact(
+                citation,
+                question,
+                fact,
+                question.acceptableCitationPagesByFact,
+            ))
+        ).length
+        : 0;
     const metrics = {
-        recallAt5: mean(answerableScores.map(score => score.recallAt5 ?? 0)),
-        meanReciprocalRank: mean(answerableScores.map(score => score.reciprocalRank ?? 0)),
-        sourceCorrectness: mean(answerableScores.map(score => Number(score.sourceCorrect))),
-        requiredFactCoverage: mean(answerableScores.map(score => score.requiredFactCoverage ?? 0)),
-        harmfulContradictions: questionScores.reduce(
-            (sum, score) => sum + score.harmfulContradictions.length,
-            0,
-        ),
-        abstentionCorrect: abstentionScores.filter(score => score.abstentionCorrect).length,
-        abstentionTotal: abstentionScores.length,
-        abstentionRate: mean(abstentionScores.map(score => Number(score.abstentionCorrect))),
-        documentCitationPrecision: allCitations.length > 0
-            ? correctDocumentCitations / allCitations.length
-            : 0,
-        pageCitationPrecision: allCitations.length > 0
-            ? correctPageCitations / allCitations.length
-            : 0,
-        citationContextSubsetRate: mean(questionScores.map(score =>
-            Number(score.citationContextSubset)
-        )),
+        retrieval: {
+            status: retrievalVerified ? 'verified' as const : 'unverifiable' as const,
+            questionRecallAt5: retrievalVerified
+                ? mean(answerableScores.map(score => score.questionRecallAt5 ?? 0))
+                : null,
+            factEvidenceRecallAt5: retrievalVerified && totalRequiredFacts > 0
+                ? answerableScores.reduce(
+                    (sum, score) => sum + score.retrievedFactGroups.length,
+                    0,
+                ) / totalRequiredFacts
+                : null,
+            meanReciprocalRankFirstFactSupport: retrievalVerified
+                ? mean(answerableScores.map(score =>
+                    score.reciprocalRankFirstFactSupport ?? 0
+                ))
+                : null,
+        },
+        answers: {
+            requiredFactCoverage: mean(answerableScores.map(score =>
+                score.requiredFactCoverage ?? 0
+            )),
+            harmfulContradictions: questionScores.reduce(
+                (sum, score) => sum + score.harmfulContradictions.length,
+                0,
+            ),
+            abstentionCorrect: abstentionScores.filter(score =>
+                score.abstentionCorrect
+            ).length,
+            abstentionTotal: abstentionScores.length,
+            abstentionRate: mean(abstentionScores.map(score =>
+                Number(score.abstentionCorrect)
+            )),
+        },
+        citations: {
+            status: citationsVerified ? 'verified' as const : 'unverifiable' as const,
+            precision: citationsVerified
+                ? allAnswerableCitations.length > 0
+                    ? correctCitations / allAnswerableCitations.length
+                    : 0
+                : null,
+            requiredCoverage: citationsVerified && totalRequiredFacts > 0
+                ? answerableScores.reduce(
+                    (sum, score) => sum + score.citedFactGroups.length,
+                    0,
+                ) / totalRequiredFacts
+                : null,
+            contextSubsetRate: mean(questionScores.map(score =>
+                Number(score.citationContextSubset)
+            )),
+        },
+        legacyRaw: {
+            status: 'not-comparable' as const,
+            recallAt5: null,
+            meanReciprocalRank: null,
+            documentCitationPrecision: null,
+            pageCitationPrecision: null,
+            reason: [
+                'A0 requires fact marker plus fact-specific verified physical pages.',
+                'Earlier page-overlap metrics use a different denominator and semantics.',
+            ].join(' '),
+        },
     };
     const ingestionReady = ingestions.length === corpus.length
         && corpus.every(manual => ingestions.some(result =>
@@ -575,16 +833,25 @@ export function scoreRagEvaluation(
             && result.status === 'READY'
             && result.chunks > 0
         ));
-    const retrievalReady = metrics.recallAt5 >= RAG_EVALUATION_THRESHOLDS.recallAt5
-        && metrics.meanReciprocalRank >= RAG_EVALUATION_THRESHOLDS.meanReciprocalRank
-        && metrics.sourceCorrectness >= RAG_EVALUATION_THRESHOLDS.sourceCorrectness;
-    const factsReady = metrics.requiredFactCoverage >= RAG_EVALUATION_THRESHOLDS.requiredFactCoverage
-        && metrics.harmfulContradictions === RAG_EVALUATION_THRESHOLDS.harmfulContradictions;
-    const abstentionReady = metrics.abstentionRate >= RAG_EVALUATION_THRESHOLDS.abstentionRate;
-    const citationsReady = metrics.documentCitationPrecision
-        >= RAG_EVALUATION_THRESHOLDS.documentCitationPrecision
-        && metrics.pageCitationPrecision >= RAG_EVALUATION_THRESHOLDS.pageCitationPrecision
-        && metrics.citationContextSubsetRate === 1;
+    const retrievalReady = metrics.retrieval.status === 'verified'
+        && (metrics.retrieval.questionRecallAt5 ?? 0)
+            >= RAG_EVALUATION_THRESHOLDS.questionRecallAt5
+        && (metrics.retrieval.factEvidenceRecallAt5 ?? 0)
+            >= RAG_EVALUATION_THRESHOLDS.factEvidenceRecallAt5
+        && (metrics.retrieval.meanReciprocalRankFirstFactSupport ?? 0)
+            >= RAG_EVALUATION_THRESHOLDS.meanReciprocalRankFirstFactSupport;
+    const factsReady = metrics.answers.requiredFactCoverage
+        >= RAG_EVALUATION_THRESHOLDS.requiredFactCoverage
+        && metrics.answers.harmfulContradictions
+            === RAG_EVALUATION_THRESHOLDS.harmfulContradictions;
+    const abstentionReady = metrics.answers.abstentionRate
+        >= RAG_EVALUATION_THRESHOLDS.abstentionRate;
+    const citationsReady = metrics.citations.status === 'verified'
+        && (metrics.citations.precision ?? 0)
+            >= RAG_EVALUATION_THRESHOLDS.citationPrecision
+        && (metrics.citations.requiredCoverage ?? 0)
+            >= RAG_EVALUATION_THRESHOLDS.requiredCitationCoverage
+        && metrics.citations.contextSubsetRate === 1;
     const latencyMs = {
         retrieval: summarizeDurations(observations.map(value => value.durationsMs.retrieval)),
         provider: summarizeDurations(observations.map(value => value.durationsMs.provider)),
@@ -599,6 +866,7 @@ export function scoreRagEvaluation(
 
     return {
         generatedAt: options.generatedAt ?? new Date().toISOString(),
+        evaluationMode: RAG_EVALUATION_MODE,
         corpus: {
             manuals: corpus.length,
             pages: corpus.reduce((sum, manual) => sum + manual.pages, 0),

@@ -78,8 +78,68 @@ describe('manualCorpusManifest', () => {
         )).toHaveLength(3);
         for (const question of answerable) {
             expect(question.factGroups.length).toBeGreaterThan(0);
-            expect(question.expectedPages.length).toBeGreaterThan(0);
+            expect(
+                (question as unknown as { expectedPages?: unknown }).expectedPages,
+            ).toBeUndefined();
+            const factIds = question.factGroups.map(group => group.id).sort();
+            expect(Object.keys(question.requiredEvidencePagesByFact).sort())
+                .toEqual(factIds);
+            expect(Object.keys(question.acceptableCitationPagesByFact).sort())
+                .toEqual(factIds);
+            for (const factId of factIds) {
+                expect(question.requiredEvidencePagesByFact[factId].length)
+                    .toBeGreaterThan(0);
+                expect(question.acceptableCitationPagesByFact[factId].length)
+                    .toBeGreaterThan(0);
+            }
         }
+    });
+
+    it('pins exact manufacturer-verified repeat pages per fact without broadening', () => {
+        const question = (id: string) => {
+            const match = MANUAL_EVALUATION_QUESTIONS.find(candidate =>
+                candidate.id === id
+            );
+            expect(match).toBeDefined();
+            return match!;
+        };
+        const pages = (
+            id: string,
+            factId: string,
+        ) => question(id).requiredEvidencePagesByFact[factId]
+            .map(range => range.start);
+
+        expect(pages('alfa-vibration-safety', 'stop-separator'))
+            .toEqual([10, 37, 90, 150, 180]);
+        expect(pages('alfa-vibration-safety', 'filled-bowl'))
+            .toEqual([10, 37, 90, 150, 180]);
+        expect(pages('alfa-oil-change', 'normal-oil')).toEqual([52, 57]);
+        expect(pages('alfa-oil-change', 'group-d')).toEqual([52, 57]);
+        expect(pages('alfa-oil-change', 'short-operation')).toEqual([57, 173]);
+        expect(pages('alfa-oil-change', 'new-gear')).toEqual([57, 173]);
+
+        const capacityPages = [52, 54, 56, 58, 60, 62, 64, 67, 68, 70, 72, 74];
+        expect(pages('pi50-capacity', 'measurement-capacity'))
+            .toEqual(capacityPages);
+        expect(pages('pi50-capacity', 'dual-channels'))
+            .toEqual(capacityPages);
+        expect(pages('pi50-update-rate', 'sensor-match')).toEqual([32, 50]);
+        expect(pages('pi50-update-rate', 'normal-setting')).toEqual([32, 50]);
+        expect(pages('pi50-channel-identity', 'channels-match'))
+            .toEqual([53, 54, 57, 59, 61, 63, 65, 67, 69, 70, 72, 75]);
+        expect(pages('pi50-channel-identity', 'channels-unique'))
+            .toEqual([53, 54, 57, 59, 61, 63, 65, 67, 69, 70, 72, 75]);
+        expect(pages('pi50-channel-identity', 'spread-relationship'))
+            .toEqual([60, 62]);
+
+        expect(pages('cummins-fault-history', 'description')).toEqual([32, 33]);
+        expect(pages('cummins-fault-history', 'numeric-code')).toEqual([32, 33]);
+        expect(pages('cummins-fault-history', 'occurrence-hour')).toEqual([32, 33]);
+        expect(pages('cummins-fault-history', 'five-faults')).toEqual([32, 33, 63]);
+        expect(pages('danfoss-alarm-14', 'alarm-identity'))
+            .toEqual([257, 284, 289]);
+        expect(pages('danfoss-alarm-14', 'earth-fault')).toEqual([289]);
+        expect(pages('danfoss-alarm-14', 'remove-power')).toEqual([289]);
     });
 
     it('rejects a cross-host redirect before reading its body', async () => {
