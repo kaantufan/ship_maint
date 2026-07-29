@@ -143,6 +143,42 @@ export const INSUFFICIENT_EVIDENCE_CODE = 'INSUFFICIENT_EVIDENCE' as const;
 const INSUFFICIENT_EVIDENCE_MESSAGE = 'There is not enough relevant facility evidence to answer this question.';
 const ZERO_TOKENS = Object.freeze({ prompt: 0, completion: 0, total: 0 });
 
+interface ChatStageTimings {
+    retrieval: number;
+    provider: number;
+    persistence: number;
+}
+
+function createStageTimings(): ChatStageTimings {
+    return { retrieval: 0, provider: 0, persistence: 0 };
+}
+
+function elapsedSince(startedAt: number): number {
+    return Math.max(0, Date.now() - startedAt);
+}
+
+function buildStageTimingLog(
+    startTime: number,
+    timings: ChatStageTimings,
+): {
+    retrieval: number;
+    provider: number;
+    persistence: number;
+    total: number;
+} {
+    return {
+        ...timings,
+        total: elapsedSince(startTime),
+    };
+}
+
+function resolveChatTemperature(
+    chatbotType: ChatbotType,
+    requestedTemperature: number | undefined,
+): number {
+    return chatbotType === 'MANUAL' ? 0 : (requestedTemperature ?? 0.3);
+}
+
 function hasSufficientEvidence(context: RAGContext): boolean {
     return context.sources.some(source => source.similarity >= MIN_CONFIDENCE_THRESHOLD);
 }
@@ -501,6 +537,7 @@ export async function chat(
     options: ChatOptions = {}
 ): Promise<ChatCompletionResult> {
     const startTime = Date.now();
+    const stageTimings = createStageTimings();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
     let providerCompleted = false;
     let costPersisted = false;
@@ -567,37 +604,48 @@ export async function chat(
                     ErrorCode.VALIDATION_ERROR
                 );
             }
-            context = await retrieveContext(message, companyId, {
-                facilityId: options.facilityId,
-                topK: options.topK || 5,
-                maxContextLength: providerContextBudget,
-                providerContextProjection,
-                ...(options.retrievalQueryEmbedding
-                    ? { queryEmbedding: options.retrievalQueryEmbedding }
-                    : {}),
-            });
-            context = enforceProviderContextBoundary(
-                context,
-                providerContextBudget,
-                providerContextProjection,
-            );
+            const retrievalStartedAt = Date.now();
+            try {
+                context = await retrieveContext(message, companyId, {
+                    facilityId: options.facilityId,
+                    topK: options.topK || 5,
+                    maxContextLength: providerContextBudget,
+                    providerContextProjection,
+                    ...(options.retrievalQueryEmbedding
+                        ? { queryEmbedding: options.retrievalQueryEmbedding }
+                        : {}),
+                });
+                context = enforceProviderContextBoundary(
+                    context,
+                    providerContextBudget,
+                    providerContextProjection,
+                );
+            } finally {
+                stageTimings.retrieval = elapsedSince(retrievalStartedAt);
+            }
         }
 
         if (enableRAG && !hasSufficientEvidence(context)) {
-            await saveConversationMessages(
-                conversationId,
-                companyId,
-                userId,
-                message,
-                INSUFFICIENT_EVIDENCE_MESSAGE,
-                [],
-            );
+            const persistenceStartedAt = Date.now();
+            try {
+                await saveConversationMessages(
+                    conversationId,
+                    companyId,
+                    userId,
+                    message,
+                    INSUFFICIENT_EVIDENCE_MESSAGE,
+                    [],
+                );
+            } finally {
+                stageTimings.persistence = elapsedSince(persistenceStartedAt);
+            }
             logger.info('RAG chat abstained for insufficient evidence', {
                 companyId,
                 facilityId: options.facilityId,
                 chatbotType,
                 conversationId,
                 event: 'AI_CHAT_INSUFFICIENT_EVIDENCE',
+                stageTimingsMs: buildStageTimingLog(startTime, stageTimings),
             });
             return {
                 content: INSUFFICIENT_EVIDENCE_MESSAGE,
@@ -628,14 +676,21 @@ export async function chat(
             prepareProviderData(sanitizeUserInput(message), boundaryPolicy),
         ));
 
-        // Get chat model
-        const model = createChatModel(true, options.temperature ?? 0.3);
-
-        // Execute chat completion with rate limiting
-        const response = await withRateLimit(
-            () => model.invoke(messages),
-            message.length / 4 + (context.content?.length || 0) / 4
-        ) as { content: string | unknown };
+        const providerStartedAt = Date.now();
+        let response: { content: string | unknown };
+        try {
+            // MANUAL answers must be reproducible; caller overrides are ignored.
+            const model = createChatModel(
+                true,
+                resolveChatTemperature(chatbotType, options.temperature),
+            );
+            response = await withRateLimit(
+                () => model.invoke(messages),
+                message.length / 4 + (context.content?.length || 0) / 4
+            ) as { content: string | unknown };
+        } finally {
+            stageTimings.provider = elapsedSince(providerStartedAt);
+        }
         providerCompleted = true;
 
         const content = typeof response.content === 'string'
@@ -652,43 +707,51 @@ export async function chat(
             finalContent = `⚠️ Low confidence match: ${content}`;
         }
 
-        // Save to conversation history
-        await saveConversationMessages(
-            conversationId,
-            companyId,
-            userId,
-            message,
-            finalContent,
-            context.sources
-        );
+        const persistenceStartedAt = Date.now();
+        try {
+            // Persist the conversation and durable usage accounting as one
+            // observable stage without logging message or source content.
+            await saveConversationMessages(
+                conversationId,
+                companyId,
+                userId,
+                message,
+                finalContent,
+                context.sources
+            );
 
-        const duration = Date.now() - startTime;
+            // A-02: Hard-stop quota paths require durable cost accounting before
+            // their conservative Redis reservation may be released.
+            const completedModelInfo = getModelInfo();
+            await logAiCost({
+                companyId,
+                facilityId: options.facilityId,
+                userId,
+                provider: completedModelInfo.provider,
+                model: completedModelInfo.chatModel,
+                operation: 'chat',
+                chatbotType,
+                inputTokens: Math.ceil(promptTokens),
+                outputTokens: Math.ceil(completionTokens),
+                durationMs: elapsedSince(startTime),
+                success: true,
+            }, { strict: quotaReservation !== null });
+            costPersisted = true;
+        } finally {
+            stageTimings.persistence = elapsedSince(persistenceStartedAt);
+        }
+
+        const completedStageTimings = buildStageTimingLog(startTime, stageTimings);
         logger.info('Chat completion completed', {
             companyId,
             chatbotType,
             conversationId,
-            durationMs: duration,
+            durationMs: completedStageTimings.total,
             confidence,
             hasContext: !!context.content,
+            event: 'AI_CHAT_COMPLETED',
+            stageTimingsMs: completedStageTimings,
         });
-
-        // A-02: Hard-stop quota paths require durable cost accounting before
-        // their conservative Redis reservation may be released.
-        const completedModelInfo = getModelInfo();
-        await logAiCost({
-            companyId,
-            facilityId: options.facilityId,
-            userId,
-            provider: completedModelInfo.provider,
-            model: completedModelInfo.chatModel,
-            operation: 'chat',
-            chatbotType,
-            inputTokens: Math.ceil(promptTokens),
-            outputTokens: Math.ceil(completionTokens),
-            durationMs: duration,
-            success: true,
-        }, { strict: quotaReservation !== null });
-        costPersisted = true;
 
         return {
             content: finalContent,
@@ -704,20 +767,25 @@ export async function chat(
     } catch (error) {
         // A-02: Log failed chat attempt for cost visibility
         const completedModelInfo = getModelInfo();
-        await logAiCost({
-            companyId,
-            facilityId: options.facilityId,
-            userId,
-            provider: completedModelInfo.provider,
-            model: completedModelInfo.chatModel,
-            operation: 'chat',
-            chatbotType,
-            inputTokens: 0,
-            outputTokens: 0,
-            durationMs: Date.now() - startTime,
-            success: false,
-            errorMessage: 'AI provider request failed',
-        });
+        const persistenceStartedAt = Date.now();
+        try {
+            await logAiCost({
+                companyId,
+                facilityId: options.facilityId,
+                userId,
+                provider: completedModelInfo.provider,
+                model: completedModelInfo.chatModel,
+                operation: 'chat',
+                chatbotType,
+                inputTokens: 0,
+                outputTokens: 0,
+                durationMs: elapsedSince(startTime),
+                success: false,
+                errorMessage: 'AI provider request failed',
+            });
+        } finally {
+            stageTimings.persistence += elapsedSince(persistenceStartedAt);
+        }
         if (error instanceof ChatServiceError || error instanceof HttpError) {
             throw error;
         }
@@ -729,6 +797,7 @@ export async function chat(
             companyId,
             chatbotType,
             event: 'AI_CHAT_PROVIDER_REQUEST_FAILED',
+            stageTimingsMs: buildStageTimingLog(startTime, stageTimings),
         });
         throw new ChatServiceError('Chat completion failed');
     } finally {
@@ -758,6 +827,7 @@ export async function* streamChat(
     options: ChatOptions = {}
 ): AsyncGenerator<StreamingChunk> {
     const startTime = Date.now();
+    const stageTimings = createStageTimings();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
     let providerCompleted = false;
     let costPersisted = false;
@@ -815,37 +885,48 @@ export async function* streamChat(
                     ErrorCode.VALIDATION_ERROR
                 );
             }
-            context = await retrieveContext(message, companyId, {
-                facilityId: options.facilityId,
-                topK: options.topK || 5,
-                maxContextLength: providerContextBudget,
-                providerContextProjection,
-                ...(options.retrievalQueryEmbedding
-                    ? { queryEmbedding: options.retrievalQueryEmbedding }
-                    : {}),
-            });
-            context = enforceProviderContextBoundary(
-                context,
-                providerContextBudget,
-                providerContextProjection,
-            );
+            const retrievalStartedAt = Date.now();
+            try {
+                context = await retrieveContext(message, companyId, {
+                    facilityId: options.facilityId,
+                    topK: options.topK || 5,
+                    maxContextLength: providerContextBudget,
+                    providerContextProjection,
+                    ...(options.retrievalQueryEmbedding
+                        ? { queryEmbedding: options.retrievalQueryEmbedding }
+                        : {}),
+                });
+                context = enforceProviderContextBoundary(
+                    context,
+                    providerContextBudget,
+                    providerContextProjection,
+                );
+            } finally {
+                stageTimings.retrieval = elapsedSince(retrievalStartedAt);
+            }
         }
 
         if (enableRAG && !hasSufficientEvidence(context)) {
-            await saveConversationMessages(
-                conversationId,
-                companyId,
-                userId,
-                message,
-                INSUFFICIENT_EVIDENCE_MESSAGE,
-                [],
-            );
+            const persistenceStartedAt = Date.now();
+            try {
+                await saveConversationMessages(
+                    conversationId,
+                    companyId,
+                    userId,
+                    message,
+                    INSUFFICIENT_EVIDENCE_MESSAGE,
+                    [],
+                );
+            } finally {
+                stageTimings.persistence = elapsedSince(persistenceStartedAt);
+            }
             logger.info('Streaming RAG chat abstained for insufficient evidence', {
                 companyId,
                 facilityId: options.facilityId,
                 chatbotType,
                 conversationId,
                 event: 'AI_CHAT_STREAM_INSUFFICIENT_EVIDENCE',
+                stageTimingsMs: buildStageTimingLog(startTime, stageTimings),
             });
             yield {
                 content: INSUFFICIENT_EVIDENCE_MESSAGE,
@@ -872,35 +953,41 @@ export async function* streamChat(
             prepareProviderData(sanitizeUserInput(message), boundaryPolicy),
         ));
 
-        // Get streaming chat model
-        const model = createChatModel(true, options.temperature ?? 0.3);
-
         // Stream response while holding the shared provider admission slot for
         // the complete async iteration, including consumer cancellation.
         let fullContent = '';
         const providerTokenEstimate = Math.ceil(
             messages.reduce((sum, item) => sum + String(item.content).length / 4, 0)
         );
-        const stream = withRateLimitAsyncIterable(
-            () => model.stream(
-                messages,
-                options.abortSignal ? { signal: options.abortSignal } : undefined
-            ),
-            providerTokenEstimate,
-            { signal: options.abortSignal }
-        );
+        const providerStartedAt = Date.now();
+        try {
+            const model = createChatModel(
+                true,
+                resolveChatTemperature(chatbotType, options.temperature),
+            );
+            const stream = withRateLimitAsyncIterable(
+                () => model.stream(
+                    messages,
+                    options.abortSignal ? { signal: options.abortSignal } : undefined
+                ),
+                providerTokenEstimate,
+                { signal: options.abortSignal }
+            );
 
-        for await (const chunk of stream) {
-            const content = typeof chunk.content === 'string'
-                ? chunk.content
-                : JSON.stringify(chunk.content);
+            for await (const chunk of stream) {
+                const content = typeof chunk.content === 'string'
+                    ? chunk.content
+                    : JSON.stringify(chunk.content);
 
-            fullContent += content;
+                fullContent += content;
 
-            yield {
-                content,
-                done: false,
-            };
+                yield {
+                    content,
+                    done: false,
+                };
+            }
+        } finally {
+            stageTimings.provider = elapsedSince(providerStartedAt);
         }
         providerCompleted = true;
 
@@ -917,39 +1004,46 @@ export async function* streamChat(
             };
         }
 
-        // Persist all required side effects before publishing the terminal
-        // chunk. SSE consumers are allowed to stop as soon as done is true.
-        await saveConversationMessages(
-            conversationId,
-            companyId,
-            userId,
-            message,
-            fullContent,
-            context.sources
-        );
+        const persistenceStartedAt = Date.now();
+        try {
+            // Persist all required side effects before publishing the terminal
+            // chunk. SSE consumers are allowed to stop as soon as done is true.
+            await saveConversationMessages(
+                conversationId,
+                companyId,
+                userId,
+                message,
+                fullContent,
+                context.sources
+            );
 
-        const completedModelInfo = getModelInfo();
-        await logAiCost({
-            companyId,
-            facilityId: options.facilityId,
-            userId,
-            provider: completedModelInfo.provider,
-            model: completedModelInfo.chatModel,
-            operation: 'chat',
-            chatbotType,
-            inputTokens: providerTokenEstimate,
-            outputTokens: Math.ceil(fullContent.length / 4),
-            durationMs: Date.now() - startTime,
-            success: true,
-        }, { strict: quotaReservation !== null });
-        costPersisted = true;
+            const completedModelInfo = getModelInfo();
+            await logAiCost({
+                companyId,
+                facilityId: options.facilityId,
+                userId,
+                provider: completedModelInfo.provider,
+                model: completedModelInfo.chatModel,
+                operation: 'chat',
+                chatbotType,
+                inputTokens: providerTokenEstimate,
+                outputTokens: Math.ceil(fullContent.length / 4),
+                durationMs: elapsedSince(startTime),
+                success: true,
+            }, { strict: quotaReservation !== null });
+            costPersisted = true;
+        } finally {
+            stageTimings.persistence = elapsedSince(persistenceStartedAt);
+        }
 
-        const duration = Date.now() - startTime;
+        const completedStageTimings = buildStageTimingLog(startTime, stageTimings);
         logger.info('Streaming chat completed', {
             companyId,
             chatbotType,
             conversationId,
-            durationMs: duration,
+            durationMs: completedStageTimings.total,
+            event: 'AI_CHAT_STREAM_COMPLETED',
+            stageTimingsMs: completedStageTimings,
         });
 
         yield {
@@ -964,6 +1058,7 @@ export async function* streamChat(
             companyId,
             chatbotType,
             event: 'AI_CHAT_STREAM_PROVIDER_REQUEST_FAILED',
+            stageTimingsMs: buildStageTimingLog(startTime, stageTimings),
         });
         if (error instanceof HttpError) throw error;
         if (error instanceof ChatServiceError) throw error;

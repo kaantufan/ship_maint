@@ -367,6 +367,186 @@ describe('RAG Pipeline Service', () => {
             expect(results.every((r) => r.similarity >= 0.7)).toBe(true);
         });
 
+        it('retrieves a bounded default candidate pool before returning topK results', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue(
+                Array.from({ length: 20 }, (_, index) => ({
+                    id: `chunk-${String(index).padStart(2, '0')}`,
+                    content: `candidate ${index}`,
+                    metadata: '{}',
+                    similarity: 0.9 - index / 1000,
+                })),
+            );
+
+            const results = await searchVectors('pump maintenance procedure', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 5,
+            });
+
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[0][3]).toBe(20);
+            expect(results).toHaveLength(5);
+        });
+
+        it('hard-caps both the candidate pool and result count', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue(
+                Array.from({ length: 75 }, (_, index) => ({
+                    id: `chunk-${String(index).padStart(2, '0')}`,
+                    content: `candidate ${index}`,
+                    metadata: '{}',
+                    similarity: 0.99 - index / 1000,
+                })),
+            );
+
+            const results = await searchVectors('pump maintenance', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 999,
+            });
+
+            expect(mockPrisma.$queryRawUnsafe.mock.calls[0][3]).toBe(50);
+            expect(results).toHaveLength(50);
+        });
+
+        it('reranks deterministically with a stable ID tie-break', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([
+                { id: 'chunk-b', content: 'same candidate', metadata: '{}', similarity: 0.8 },
+                { id: 'chunk-a', content: 'same candidate', metadata: '{}', similarity: 0.8 },
+            ]);
+
+            const first = await searchVectors('unmatched query', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 2,
+            });
+            const second = await searchVectors('unmatched query', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 2,
+            });
+
+            expect(first.map(result => result.id)).toEqual(['chunk-a', 'chunk-b']);
+            expect(second.map(result => result.id)).toEqual(['chunk-a', 'chunk-b']);
+            expect(String(mockPrisma.$queryRawUnsafe.mock.calls[0][0]))
+                .toContain('de.id ASC');
+        });
+
+        it('lifts exact equipment, model, technical, number, unit, and source-title matches', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([
+                {
+                    id: 'dense-only',
+                    content: 'General maintenance overview.',
+                    metadata: JSON.stringify({ sourceDocument: 'generic.pdf' }),
+                    similarity: 0.8,
+                },
+                {
+                    id: 'exact-manual',
+                    content: 'MAB 206S-24 intermediate service interval: 1500 operating hours.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'Alfa Laval Separator MAB 206S-24 Manual.pdf',
+                    }),
+                    similarity: 0.77,
+                },
+            ]);
+
+            const results = await searchVectors(
+                'For Alfa Laval MAB 206S-24, what is the intermediate service interval in hours?',
+                'company-1',
+                { facilityId: 'facility-1', topK: 2 },
+            );
+
+            expect(results.map(result => result.id)).toEqual(['exact-manual', 'dense-only']);
+        });
+
+        it('keeps dense similarity primary when bounded lexical signals disagree', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([
+                {
+                    id: 'dense-primary',
+                    content: 'Semantically relevant service evidence.',
+                    metadata: JSON.stringify({ sourceDocument: 'service.pdf' }),
+                    similarity: 0.9,
+                },
+                {
+                    id: 'lexical-only',
+                    content: 'Alfa Laval MAB 206S-24 intermediate service interval 1500 hours.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'Alfa Laval MAB 206S-24 Manual.pdf',
+                    }),
+                    similarity: 0.7,
+                },
+            ]);
+
+            const results = await searchVectors(
+                'Alfa Laval MAB 206S-24 intermediate service interval 1500 hours',
+                'company-1',
+                { facilityId: 'facility-1', topK: 2 },
+            );
+
+            expect(results.map(result => result.id)).toEqual(['dense-primary', 'lexical-only']);
+        });
+
+        it('removes duplicate ranked candidates before topK so distinct evidence is backfilled', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([
+                {
+                    id: 'duplicate-1',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Verified coolant pressure is 1.5 bar.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'engine.pdf',
+                        pageNumber: 8,
+                    }),
+                    similarity: 0.92,
+                },
+                {
+                    id: 'duplicate-2',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Verified coolant pressure is 1.5 bar.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'engine.pdf',
+                        pageNumber: 8,
+                    }),
+                    similarity: 0.91,
+                },
+                {
+                    id: 'distinct',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Open the coolant pressure cap only after the engine has cooled.',
+                    metadata: JSON.stringify({
+                        sourceDocument: 'engine.pdf',
+                        pageNumber: 9,
+                    }),
+                    similarity: 0.9,
+                },
+            ]);
+
+            const results = await searchVectors(
+                'coolant pressure and safe cap procedure',
+                'company-1',
+                { facilityId: 'facility-1', topK: 2 },
+            );
+
+            expect(results.map(result => result.id)).toEqual(['duplicate-1', 'distinct']);
+        });
+
+        it('bounds hostile Unicode queries and never injects query text or new candidates into SQL results', async () => {
+            const hostileQuery = `${'Ａ'.repeat(6000)}'); DROP TABLE document_embeddings; --`;
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([
+                { id: 'candidate-1', content: 'safe', metadata: '{}', similarity: 0.9 },
+            ]);
+
+            const results = await searchVectors(hostileQuery, 'company-1', {
+                facilityId: 'facility-1',
+            });
+
+            const providerQuery = mockEmbeddingService.generateEmbedding.mock.calls[0][0] as string;
+            const sql = String(mockPrisma.$queryRawUnsafe.mock.calls[0][0]);
+            expect(providerQuery.length).toBeLessThanOrEqual(2048);
+            expect(sql).not.toContain('DROP TABLE');
+            expect(results.map(result => result.id)).toEqual(['candidate-1']);
+        });
+
         it('uses the deterministic 1536d release seam without invoking an embedding provider', async () => {
             const queryEmbedding = Array(1536).fill(0);
             queryEmbedding[7] = 1;
@@ -382,7 +562,7 @@ describe('RAG Pipeline Service', () => {
                 expect.stringContaining('WHERE de."companyId" = $2'),
                 `[${queryEmbedding.join(',')}]`,
                 'company-1',
-                5,
+                20,
                 'facility-1',
             );
         });
@@ -634,6 +814,174 @@ describe('RAG Pipeline Service', () => {
             expect(context.sources).toHaveLength(1);
             expect(context.sources[0].sourceDocument).toBe('first.pdf');
         });
+
+        it('suppresses exact and near-duplicate chunks before they consume context budget', () => {
+            const repeatedBody = [
+                'Intermediate service is performed every 1500 operating hours.',
+                'Stop the separator and isolate electrical power before opening the frame hood.',
+                'Inspect the bowl assembly and replace damaged seals.',
+            ].join(' ');
+            const context = assembleContext([
+                {
+                    id: 'chunk-1',
+                    sourceKey: 'doc:manual-1',
+                    content: repeatedBody,
+                    similarity: 0.92,
+                    metadata: { sourceDocument: 'separator.pdf', pageNumber: 53 },
+                },
+                {
+                    id: 'chunk-duplicate',
+                    sourceKey: 'doc:manual-1',
+                    content: repeatedBody,
+                    similarity: 0.91,
+                    metadata: { sourceDocument: 'separator.pdf', pageNumber: 53 },
+                },
+                {
+                    id: 'chunk-near-duplicate',
+                    sourceKey: 'doc:manual-1',
+                    content: `${repeatedBody} `,
+                    similarity: 0.9,
+                    metadata: { sourceDocument: 'separator.pdf', pageNumber: 53 },
+                },
+                {
+                    id: 'chunk-next-page',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Major service is performed every 12000 operating hours.',
+                    similarity: 0.89,
+                    metadata: { sourceDocument: 'separator.pdf', pageNumber: 54 },
+                },
+            ], 1000);
+
+            expect(context.sources).toHaveLength(2);
+            expect(context.content.match(/1500 operating hours/g)).toHaveLength(1);
+            expect(context.content).toContain('12000 operating hours');
+            expect(context.sources.map(source => source.pageNumber)).toEqual([53, 54]);
+        });
+
+        it('never deduplicates matching text across source or true page boundaries', () => {
+            const repeated = 'Verified torque is 42 Nm and the safety lock must remain engaged.';
+            const context = assembleContext([
+                {
+                    id: 'source-a-page-4',
+                    sourceKey: 'doc:source-a',
+                    content: repeated,
+                    similarity: 0.95,
+                    metadata: { sourceDocument: 'manual-a.pdf', pageNumber: 4 },
+                },
+                {
+                    id: 'source-a-page-5',
+                    sourceKey: 'doc:source-a',
+                    content: repeated,
+                    similarity: 0.94,
+                    metadata: { sourceDocument: 'manual-a.pdf', pageNumber: 5 },
+                },
+                {
+                    id: 'source-b-page-4',
+                    sourceKey: 'doc:source-b',
+                    content: repeated,
+                    similarity: 0.93,
+                    metadata: { sourceDocument: 'manual-b.pdf', pageNumber: 4 },
+                },
+            ], 1000);
+
+            expect(context.sources).toHaveLength(3);
+            expect(context.sources.map(source => [
+                source.sourceDocument,
+                source.pageNumber,
+            ])).toEqual([
+                ['manual-a.pdf', 4],
+                ['manual-a.pdf', 5],
+                ['manual-b.pdf', 4],
+            ]);
+        });
+
+        it('preserves similar intervals with different numeric evidence on the same page', () => {
+            const context = assembleContext([
+                {
+                    id: 'intermediate',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Intermediate service interval is 1500 operating hours.',
+                    similarity: 0.92,
+                    metadata: { sourceDocument: 'separator.pdf', pageNumber: 53 },
+                },
+                {
+                    id: 'major',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Major service interval is 12000 operating hours.',
+                    similarity: 0.91,
+                    metadata: { sourceDocument: 'separator.pdf', pageNumber: 53 },
+                },
+            ]);
+
+            expect(context.sources).toHaveLength(2);
+            expect(context.content).toContain('1500 operating hours');
+            expect(context.content).toContain('12000 operating hours');
+        });
+
+        it('preserves long near-identical chunks that differ only by month versus year units', () => {
+            const commonEvidence = Array.from(
+                { length: 80 },
+                (_, index) => `common-step-${index}`,
+            ).join(' ');
+            const context = assembleContext([
+                {
+                    id: 'six-months',
+                    sourceKey: 'doc:manual-1',
+                    content: `${commonEvidence} Repeat the overhaul every 6 months.`,
+                    similarity: 0.94,
+                    metadata: { sourceDocument: 'overhaul.pdf', pageNumber: 22 },
+                },
+                {
+                    id: 'six-years',
+                    sourceKey: 'doc:manual-1',
+                    content: `${commonEvidence} Repeat the overhaul every 6 years.`,
+                    similarity: 0.93,
+                    metadata: { sourceDocument: 'overhaul.pdf', pageNumber: 22 },
+                },
+            ], 4000);
+
+            expect(context.sources).toHaveLength(2);
+            expect(context.content).toContain('every 6 months');
+            expect(context.content).toContain('every 6 years');
+        });
+
+        it.each([
+            ['before', 'after'],
+            ['must', 'may'],
+            ['increase', 'decrease'],
+            ['stop', 'start'],
+            ['open', 'close'],
+            ['minimum', 'maximum'],
+            ['must', 'must not'],
+        ])(
+            'preserves long near-identical chunks with the semantic delta "%s" versus "%s"',
+            (leftDelta, rightDelta) => {
+                const commonEvidence = Array.from(
+                    { length: 80 },
+                    (_, index) => `procedure-step-${index}`,
+                ).join(' ');
+                const context = assembleContext([
+                    {
+                        id: `left-${leftDelta}`,
+                        sourceKey: 'doc:manual-1',
+                        content: `${commonEvidence} ${leftDelta} the isolation procedure.`,
+                        similarity: 0.94,
+                        metadata: { sourceDocument: 'procedure.pdf', pageNumber: 9 },
+                    },
+                    {
+                        id: `right-${rightDelta}`,
+                        sourceKey: 'doc:manual-1',
+                        content: `${commonEvidence} ${rightDelta} the isolation procedure.`,
+                        similarity: 0.93,
+                        metadata: { sourceDocument: 'procedure.pdf', pageNumber: 9 },
+                    },
+                ], 4000);
+
+                expect(context.sources).toHaveLength(2);
+                expect(context.content).toContain(`${leftDelta} the isolation procedure`);
+                expect(context.content).toContain(`${rightDelta} the isolation procedure`);
+            },
+        );
 
         it('renders a sanitized bounded source and a truthful page range marker', () => {
             const result = {

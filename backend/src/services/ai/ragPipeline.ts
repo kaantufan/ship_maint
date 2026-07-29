@@ -104,6 +104,290 @@ const MAX_CONTEXT_LENGTH = 4000;
 /** Fixed pgvector dimension contract for the configured production embedding column. */
 const EMBEDDING_DIMENSIONS = 1536;
 const MAX_PROMPT_SOURCE_NAME_LENGTH = 120;
+const DEFAULT_VECTOR_TOP_K = 5;
+const DEFAULT_VECTOR_CANDIDATE_POOL_SIZE = 20;
+const MAX_VECTOR_CANDIDATE_POOL_SIZE = 50;
+const MAX_RETRIEVAL_QUERY_LENGTH = 2048;
+const MAX_RERANK_TEXT_LENGTH = 6000;
+const MAX_RERANK_TOKENS = 64;
+const MAX_CONTEXT_CANDIDATES = 50;
+const MAX_LEXICAL_RERANK_BOOST = 0.064;
+const TOKEN_PATTERN = /[\p{L}\p{N}]+(?:[-/.,][\p{L}\p{N}]+)*|[%°][\p{L}]*/gu;
+
+const TECHNICAL_KEYWORDS = new Set([
+    'alarm', 'bearing', 'calibration', 'complete', 'compressor', 'coolant',
+    'current', 'drive', 'fault', 'filter', 'frequency', 'inspection',
+    'intermediate', 'interval', 'isolate', 'lubrication', 'maintenance',
+    'major', 'motor', 'oil', 'pressure', 'procedure', 'reduced', 'replace',
+    'safety', 'separator', 'service', 'shutdown', 'temperature', 'thermal',
+    'torque', 'valve', 'voltage',
+]);
+
+const UNIT_TOKENS = new Set([
+    '%', 'a', 'amp', 'amps', 'bar', 'c', 'cm', 'f', 'ft', 'g', 'gal',
+    'day', 'days', 'h', 'hour', 'hours', 'hz', 'in', 'kg', 'kpa', 'kw',
+    'l', 'lb', 'm', 'min', 'minute', 'minutes', 'mm', 'month', 'months',
+    'nm', 'psi', 'rpm', 's', 'sec', 'seconds', 'v', 'vac', 'vdc', 'w',
+    'year', 'years', '°c', '°f',
+]);
+
+const QUERY_STOP_TOKENS = new Set([
+    'a', 'about', 'an', 'and', 'are', 'at', 'be', 'by', 'describe', 'do',
+    'does', 'for', 'from', 'how', 'in', 'is', 'it', 'of', 'on', 'or',
+    'state', 'the', 'to', 'what', 'when', 'where', 'which', 'who', 'why',
+    'with',
+]);
+
+// Dedupe is intentionally stricter than query reranking: connectors and
+// prepositions can change technical meaning, so only articles are ignored.
+const DEDUPE_STOP_TOKENS = new Set(['a', 'an', 'the']);
+
+interface RerankFeatures {
+    all: Set<string>;
+    identifiers: Set<string>;
+    technical: Set<string>;
+    numericUnits: Set<string>;
+}
+
+interface PreparedContextCandidate {
+    result: VectorSearchResult;
+    safeContent: string;
+    safeSource?: string;
+    pages: {
+        pageNumber?: number;
+        pageStart?: number;
+        pageEnd?: number;
+    };
+    dedupeScope: string;
+    dedupeFingerprint: {
+        normalized: string;
+        evidenceSignature: string;
+        shingles: Set<string>;
+    };
+}
+
+function boundedNormalizedText(value: string, maxLength: number): string {
+    // Slice before normalization as well as after it so hostile combining or
+    // compatibility-heavy Unicode cannot turn normalization into unbounded work.
+    return value
+        .slice(0, maxLength * 2)
+        .normalize('NFKC')
+        .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, maxLength);
+}
+
+function boundedRetrievalQuery(query: string): string {
+    return boundedNormalizedText(query, MAX_RETRIEVAL_QUERY_LENGTH);
+}
+
+function tokenizeForRerank(value: string, maxLength: number): string[] {
+    const normalized = boundedNormalizedText(value, maxLength).toLocaleLowerCase('en-US');
+    const tokens = normalized.match(TOKEN_PATTERN) ?? [];
+    return tokens
+        .slice(0, MAX_RERANK_TOKENS)
+        .map(token => token.replace(',', '.').slice(0, 64));
+}
+
+function isNumericToken(token: string): boolean {
+    return /^\d+(?:\.\d+)?$/.test(token);
+}
+
+function buildRerankFeatures(query: string): RerankFeatures {
+    const tokens = tokenizeForRerank(query, MAX_RETRIEVAL_QUERY_LENGTH);
+    const all = new Set(tokens);
+    const technical = new Set(tokens.filter(token => TECHNICAL_KEYWORDS.has(token)));
+    const numericUnits = new Set(tokens.filter(token => (
+        isNumericToken(token) || UNIT_TOKENS.has(token)
+    )));
+    const identifiers = new Set(tokens.filter(token => (
+        !QUERY_STOP_TOKENS.has(token)
+        && !TECHNICAL_KEYWORDS.has(token)
+        && !UNIT_TOKENS.has(token)
+        && !isNumericToken(token)
+        && token.length >= 2
+    )));
+    return { all, identifiers, technical, numericUnits };
+}
+
+function countMatches(queryTokens: Set<string>, candidateTokens: Set<string>): number {
+    let count = 0;
+    for (const token of queryTokens) {
+        if (candidateTokens.has(token)) count++;
+    }
+    return count;
+}
+
+function boundedCoverage(queryTokens: Set<string>, candidateTokens: Set<string>): number {
+    if (queryTokens.size === 0) return 0;
+    return countMatches(queryTokens, candidateTokens) / queryTokens.size;
+}
+
+function calculateLexicalBoost(
+    queryFeatures: RerankFeatures,
+    result: VectorSearchResult,
+): number {
+    const contentTokens = new Set(tokenizeForRerank(
+        result.content,
+        MAX_RERANK_TEXT_LENGTH,
+    ));
+    const sourceTokens = new Set(tokenizeForRerank(
+        firstNonEmptyString(result.metadata.sourceDocument) ?? '',
+        MAX_PROMPT_SOURCE_NAME_LENGTH * 2,
+    ));
+
+    const identifierBoost = boundedCoverage(
+        queryFeatures.identifiers,
+        contentTokens,
+    ) * 0.03;
+    const technicalBoost = boundedCoverage(
+        queryFeatures.technical,
+        contentTokens,
+    ) * 0.012;
+    const numericUnitBoost = boundedCoverage(
+        queryFeatures.numericUnits,
+        contentTokens,
+    ) * 0.012;
+    const sourceTitleBoost = boundedCoverage(
+        queryFeatures.all,
+        sourceTokens,
+    ) * 0.01;
+
+    return Math.min(
+        MAX_LEXICAL_RERANK_BOOST,
+        identifierBoost + technicalBoost + numericUnitBoost + sourceTitleBoost,
+    );
+}
+
+function compareStableIds(left: string, right: string): number {
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
+}
+
+function rerankCandidates(
+    query: string,
+    candidates: VectorSearchResult[],
+    topK: number,
+): VectorSearchResult[] {
+    const queryFeatures = buildRerankFeatures(query);
+    return candidates
+        .map((result, originalIndex) => {
+            const lexicalBoost = calculateLexicalBoost(queryFeatures, result);
+            return {
+                result,
+                originalIndex,
+                lexicalBoost,
+                score: result.similarity + lexicalBoost,
+            };
+        })
+        .sort((left, right) => (
+            right.score - left.score
+            || right.result.similarity - left.result.similarity
+            || right.lexicalBoost - left.lexicalBoost
+            || compareStableIds(left.result.id, right.result.id)
+            || left.originalIndex - right.originalIndex
+        ))
+        .slice(0, topK)
+        .map(({ result }) => result);
+}
+
+function normalizeRequestedTopK(value: number | undefined): number {
+    if (value === undefined || !Number.isFinite(value)) return DEFAULT_VECTOR_TOP_K;
+    return Math.min(
+        MAX_VECTOR_CANDIDATE_POOL_SIZE,
+        Math.max(1, Math.floor(value)),
+    );
+}
+
+function normalizeDedupeText(value: string): string {
+    return boundedNormalizedText(value, MAX_RERANK_TEXT_LENGTH)
+        .toLocaleLowerCase('en-US')
+        .replace(/[^\p{L}\p{N}%°]+/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function buildDedupeFingerprint(value: string): PreparedContextCandidate['dedupeFingerprint'] {
+    const normalized = normalizeDedupeText(value);
+    const tokens = normalized.split(' ').filter(Boolean);
+    // Preserve the complete ordered/count-sensitive semantic token stream.
+    // Any non-stopword delta must fail closed for near-deduplication: a single
+    // unit, modality, direction, timing or negation word can invert a manual
+    // instruction even when every surrounding token is identical.
+    const evidenceSignature = tokens
+        .filter(token => !DEDUPE_STOP_TOKENS.has(token))
+        .join('|');
+    const shingles = new Set<string>();
+    for (let index = 0; index <= tokens.length - 3; index++) {
+        shingles.add(tokens.slice(index, index + 3).join(' '));
+    }
+    return { normalized, evidenceSignature, shingles };
+}
+
+function shingleJaccard(left: Set<string>, right: Set<string>): number {
+    if (left.size === 0 || right.size === 0) return 0;
+    let intersection = 0;
+    for (const shingle of left) {
+        if (right.has(shingle)) intersection++;
+    }
+    return intersection / (left.size + right.size - intersection);
+}
+
+function isDuplicateFingerprint(
+    left: PreparedContextCandidate['dedupeFingerprint'],
+    right: PreparedContextCandidate['dedupeFingerprint'],
+): boolean {
+    if (left.normalized === right.normalized) return true;
+    if (left.evidenceSignature !== right.evidenceSignature) return false;
+    const shorterLength = Math.min(left.normalized.length, right.normalized.length);
+    const longerLength = Math.max(left.normalized.length, right.normalized.length);
+    if (shorterLength === 0 || shorterLength / longerLength < 0.8) return false;
+    return shingleJaccard(left.shingles, right.shingles) >= 0.88;
+}
+
+function contextDedupeScope(
+    result: VectorSearchResult,
+    pages: PreparedContextCandidate['pages'],
+): string {
+    const rawSourceIdentity = firstNonEmptyString(
+        result.sourceKey,
+        result.metadata.sourceKey,
+    );
+    // A display title is not a source identity: separate uploads may share the
+    // same filename. Missing stable provenance therefore fails open for
+    // inclusion by using the result ID rather than collapsing unknown sources.
+    const sourceIdentity = rawSourceIdentity
+        ? boundedNormalizedText(rawSourceIdentity, 256)
+        : `result:${result.id}`;
+    const pageIdentity = pages.pageStart !== undefined && pages.pageEnd !== undefined
+        ? `${pages.pageStart}-${pages.pageEnd}`
+        : 'source-level';
+    return `${sourceIdentity}\u0000${pageIdentity}`;
+}
+
+function suppressDuplicateContextCandidates(
+    candidates: PreparedContextCandidate[],
+): PreparedContextCandidate[] {
+    const fingerprintsByScope = new Map<
+        string,
+        PreparedContextCandidate['dedupeFingerprint'][]
+    >();
+    const unique: PreparedContextCandidate[] = [];
+
+    for (const candidate of candidates) {
+        const retained = fingerprintsByScope.get(candidate.dedupeScope) ?? [];
+        if (retained.some(fingerprint => (
+            isDuplicateFingerprint(fingerprint, candidate.dedupeFingerprint)
+        ))) {
+            continue;
+        }
+        retained.push(candidate.dedupeFingerprint);
+        fingerprintsByScope.set(candidate.dedupeScope, retained);
+        unique.push(candidate);
+    }
+    return unique;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -574,12 +858,23 @@ export async function searchVectors(
     }
 ): Promise<VectorSearchResult[]> {
     const {
-        topK = 5,
         similarityThreshold = 0.5,
         facilityId,
         documentIds,
         queryEmbedding,
     } = options;
+    const topK = normalizeRequestedTopK(options.topK);
+    const candidatePoolSize = Math.min(
+        MAX_VECTOR_CANDIDATE_POOL_SIZE,
+        Math.max(DEFAULT_VECTOR_CANDIDATE_POOL_SIZE, topK),
+    );
+    const boundedQuery = boundedRetrievalQuery(query);
+    if (!boundedQuery) {
+        throw new RAGPipelineError(
+            'query must contain searchable text',
+            ErrorCode.VALIDATION_ERROR,
+        );
+    }
 
     const db = getTenantPrisma(companyId);
     await assertActiveFacility(db, companyId, facilityId);
@@ -598,16 +893,18 @@ export async function searchVectors(
     try {
         provider = queryEmbedding ? 'deterministic-release-test' : getModelInfo().provider;
         // Generate query embedding
-        const embedding = queryEmbedding ? Array.from(queryEmbedding) : await generateEmbedding(query);
+        const embedding = queryEmbedding
+            ? Array.from(queryEmbedding)
+            : await generateEmbedding(boundedQuery);
         const vectorString = `[${embedding.join(',')}]`;
 
         // Build query with optional filters
-        // Param positions: $1=vector, $2=companyId, $3=topK, then filters extend
+        // Param positions: $1=vector, $2=companyId, $3=candidate cap, then filters extend
         let filterClause = '';
         const params: (string | number | string[] | null)[] = [
             vectorString,  // $1
             companyId,     // $2
-            topK,          // $3 -- LIMIT references this
+            candidatePoolSize, // $3 -- bounded LIMIT references this
         ];
 
         // Facility isolation is mandatory for every vector query. NULL legacy
@@ -647,13 +944,15 @@ export async function searchVectors(
             WHERE de."companyId" = $2
                 AND de.embedding IS NOT NULL
                 ${filterClause}
-            ORDER BY de.embedding <=> $1::vector
+            ORDER BY de.embedding <=> $1::vector, de.id ASC
             LIMIT $3`,
             ...params
         );
 
-        // Parse and filter results
+        // Parse only the bounded dense candidate set. The query contributes
+        // ranking signals but can never synthesize or inject a new candidate.
         const filteredResults = results
+            .slice(0, candidatePoolSize)
             .filter(r => r.similarity >= similarityThreshold)
             .map(r => {
                 const parsed = JSON.parse(r.metadata || '{}') as unknown;
@@ -678,21 +977,46 @@ export async function searchVectors(
                     },
                 };
             });
+        const rankedCandidatePool = rerankCandidates(
+            boundedQuery,
+            filteredResults,
+            candidatePoolSize,
+        );
+        // Remove duplicates before final topK selection so a repeated chunk
+        // cannot crowd a distinct lower-ranked candidate out of the context.
+        // assembleContext repeats this check after provider projection because
+        // masking/sanitization can make previously distinct text identical.
+        const rerankedResults = suppressDuplicateContextCandidates(
+            rankedCandidatePool.map((result): PreparedContextCandidate => {
+                const pages = normalizePageMetadata(result.metadata);
+                const safeContent = sanitizeContext(result.content);
+                return {
+                    result,
+                    safeContent,
+                    pages,
+                    dedupeScope: contextDedupeScope(result, pages),
+                    dedupeFingerprint: buildDedupeFingerprint(safeContent),
+                };
+            }),
+        )
+            .slice(0, topK)
+            .map(candidate => candidate.result);
 
         logger.info('Vector search completed', {
             companyId,
             facilityId,
             provider,
-            queryLength: query.length,
-            resultCount: filteredResults.length,
+            queryLength: boundedQuery.length,
+            candidateCount: filteredResults.length,
+            resultCount: rerankedResults.length,
         });
-        return filteredResults;
+        return rerankedResults;
     } catch {
         logger.error('Vector search failed', {
             companyId,
             facilityId,
             provider,
-            queryLength: query.length,
+            queryLength: boundedQuery.length,
             event: 'AI_VECTOR_SEARCH_FAILED',
         });
         throw new RAGPipelineError('Vector search failed', ErrorCode.DATABASE_ERROR);
@@ -735,14 +1059,33 @@ export function assembleContext(
         ? Math.max(0, Math.floor(maxLength))
         : MAX_CONTEXT_LENGTH;
 
-    for (let i = 0; i < results.length; i++) {
-        const result = results[i];
-        const normalizedPages = normalizePageMetadata(result.metadata);
-        const safeSource = sanitizePromptSourceName(
-            result.metadata.sourceDocument,
-            providerProjection,
-        );
-        const safeContent = providerProjection(sanitizeContext(result.content));
+    const preparedCandidates = results
+        .slice(0, MAX_CONTEXT_CANDIDATES)
+        .map((result): PreparedContextCandidate => {
+            const pages = normalizePageMetadata(result.metadata);
+            const safeSource = sanitizePromptSourceName(
+                result.metadata.sourceDocument,
+                providerProjection,
+            );
+            const safeContent = providerProjection(sanitizeContext(result.content));
+            return {
+                result,
+                safeContent,
+                safeSource,
+                pages,
+                dedupeScope: contextDedupeScope(result, pages),
+                dedupeFingerprint: buildDedupeFingerprint(safeContent),
+            };
+        });
+    const uniqueCandidates = suppressDuplicateContextCandidates(preparedCandidates);
+
+    for (let i = 0; i < uniqueCandidates.length; i++) {
+        const {
+            result,
+            safeContent,
+            safeSource,
+            pages: normalizedPages,
+        } = uniqueCandidates[i];
         const pageMarker = formatPromptPageMarker(normalizedPages);
         const sourceMarker = `[Source ${i + 1}${safeSource ? `: ${safeSource}` : ''}${pageMarker}]\n`;
         const separator = contextParts.length > 0 ? '\n\n' : '';

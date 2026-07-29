@@ -330,7 +330,7 @@ describe('Chat Service', () => {
                 'MAINTENANCE',
                 'company-1',
                 'user-1',
-                { enableRAG: true, facilityId: 'facility-1' }
+                { enableRAG: true, facilityId: 'facility-1', temperature: 0.65 }
             );
 
             expect(result.content).toBeDefined();
@@ -346,6 +346,68 @@ describe('Chat Service', () => {
             expect(result.tokensUsed).toHaveProperty('prompt');
             expect(result.tokensUsed).toHaveProperty('completion');
             expect(result.tokensUsed).toHaveProperty('total');
+            expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0.65);
+
+            const completionLog = mockLogger.info.mock.calls.find(
+                ([message]) => message === 'Chat completion completed',
+            )?.[1];
+            expect(completionLog).toMatchObject({
+                companyId: 'company-1',
+                chatbotType: 'MAINTENANCE',
+                conversationId: 'conv-1',
+                stageTimingsMs: {
+                    retrieval: expect.any(Number),
+                    provider: expect.any(Number),
+                    persistence: expect.any(Number),
+                    total: expect.any(Number),
+                },
+            });
+            expect(completionLog).not.toHaveProperty('facilityId');
+            expect(completionLog).not.toHaveProperty('userId');
+            const serializedCompletionLog = JSON.stringify(completionLog);
+            expect(serializedCompletionLog).not.toContain('What is the maintenance procedure?');
+            expect(serializedCompletionLog).not.toContain('Relevant context');
+            expect(serializedCompletionLog).not.toContain('Document content');
+            expect(serializedCompletionLog).not.toContain('manual.pdf');
+        });
+
+        it('forces MANUAL temperature to zero even when the caller requests another value', async () => {
+            const invoke = vi.fn().mockResolvedValue({ content: 'Exact documented answer.' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: manual.pdf (Page 8)]\nExact value is 42 Nm.',
+                sources: [{
+                    content: 'Exact value is 42 Nm.',
+                    similarity: 0.95,
+                    sourceDocument: 'manual.pdf',
+                    pageNumber: 8,
+                    pageStart: 8,
+                    pageEnd: 8,
+                }],
+                totalTokens: 20,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-manual-temperature',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({
+                id: 'conv-manual-temperature',
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({
+                id: 'conv-manual-temperature',
+            });
+
+            await chat(
+                'State the exact torque.',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1', temperature: 0.95 },
+            );
+
+            expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0);
         });
 
         it('keeps hostile normal-response citations identical to the sanitized provider evidence', async () => {
@@ -470,6 +532,23 @@ describe('Chat Service', () => {
             expect(mockLogAiCost).not.toHaveBeenCalled();
             expect(release).toHaveBeenCalledOnce();
             expect(retainUntilExpiry).not.toHaveBeenCalled();
+
+            const abstentionLog = mockLogger.info.mock.calls.find(
+                ([message]) => message === 'RAG chat abstained for insufficient evidence',
+            )?.[1];
+            expect(abstentionLog).toMatchObject({
+                companyId: 'company-1',
+                facilityId: 'facility-1',
+                chatbotType: 'MANUAL',
+                conversationId: 'conv-1',
+                stageTimingsMs: {
+                    retrieval: expect.any(Number),
+                    provider: 0,
+                    persistence: expect.any(Number),
+                    total: expect.any(Number),
+                },
+            });
+            expect(JSON.stringify(abstentionLog)).not.toContain('Question?');
         });
 
         it('should use existing conversation when provided', async () => {
@@ -527,11 +606,12 @@ describe('Chat Service', () => {
                 'HELP',
                 'company-1',
                 'user-1',
-                { enableRAG: false }
+                { enableRAG: false, temperature: 0.8 }
             );
 
             expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
             expect(result.sources).toEqual([]);
+            expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0.8);
         });
 
         it('should throw ChatServiceError on failure', async () => {
@@ -615,6 +695,21 @@ describe('Chat Service', () => {
             expect(error).toBeInstanceOf(ChatServiceError);
             expect(error.message).not.toContain(sentinel);
             expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(sentinel);
+            const failureLog = mockLogger.error.mock.calls.find(
+                ([message]) => message === 'Chat completion failed',
+            )?.[1];
+            expect(failureLog).toMatchObject({
+                companyId: 'company-1',
+                chatbotType: 'HELP',
+                event: 'AI_CHAT_PROVIDER_REQUEST_FAILED',
+                stageTimingsMs: {
+                    retrieval: 0,
+                    provider: expect.any(Number),
+                    persistence: expect.any(Number),
+                    total: expect.any(Number),
+                },
+            });
+            expect(JSON.stringify(failureLog)).not.toContain(`Question from ${sentinel}`);
         });
 
         it('uses explicit local Ollama policy without transmission masking', async () => {
@@ -759,6 +854,23 @@ describe('Chat Service', () => {
             expect(mockLogAiCost).not.toHaveBeenCalled();
             expect(release).toHaveBeenCalledOnce();
             expect(retainUntilExpiry).not.toHaveBeenCalled();
+
+            const abstentionLog = mockLogger.info.mock.calls.find(
+                ([message]) => message === 'Streaming RAG chat abstained for insufficient evidence',
+            )?.[1];
+            expect(abstentionLog).toMatchObject({
+                companyId: 'company-1',
+                facilityId: 'facility-1',
+                chatbotType: 'MANUAL',
+                conversationId: 'conv-1',
+                stageTimingsMs: {
+                    retrieval: expect.any(Number),
+                    provider: 0,
+                    persistence: expect.any(Number),
+                    total: expect.any(Number),
+                },
+            });
+            expect(JSON.stringify(abstentionLog)).not.toContain('Question?');
         });
 
         it('should stream chat responses', async () => {
@@ -818,6 +930,28 @@ describe('Chat Service', () => {
                 pageStart: 12,
                 pageEnd: 12,
             })]);
+            expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0);
+
+            const completionLog = mockLogger.info.mock.calls.find(
+                ([message]) => message === 'Streaming chat completed',
+            )?.[1];
+            expect(completionLog).toMatchObject({
+                companyId: 'company-1',
+                chatbotType: 'MANUAL',
+                conversationId: 'conv-1',
+                stageTimingsMs: {
+                    retrieval: expect.any(Number),
+                    provider: expect.any(Number),
+                    persistence: expect.any(Number),
+                    total: expect.any(Number),
+                },
+            });
+            expect(completionLog).not.toHaveProperty('facilityId');
+            const serializedCompletionLog = JSON.stringify(completionLog);
+            expect(serializedCompletionLog).not.toContain('Question?');
+            expect(serializedCompletionLog).not.toContain('First chunk of response');
+            expect(serializedCompletionLog).not.toContain('Context');
+            expect(serializedCompletionLog).not.toContain('manual.pdf');
         });
 
         it('keeps hostile SSE citations identical to the sanitized provider evidence', async () => {
@@ -1170,6 +1304,21 @@ describe('Chat Service', () => {
             expect(release).toHaveBeenCalledOnce();
             expect(retainUntilExpiry).not.toHaveBeenCalled();
             expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('secret provider response body');
+            const failureLog = mockLogger.error.mock.calls.find(
+                ([message]) => message === 'Streaming chat failed',
+            )?.[1];
+            expect(failureLog).toMatchObject({
+                companyId: 'company-1',
+                chatbotType: 'HELP',
+                event: 'AI_CHAT_STREAM_PROVIDER_REQUEST_FAILED',
+                stageTimingsMs: {
+                    retrieval: 0,
+                    provider: expect.any(Number),
+                    persistence: 0,
+                    total: expect.any(Number),
+                },
+            });
+            expect(JSON.stringify(failureLog)).not.toContain('Question?');
         });
 
         it('withholds done and retains quota when persistence fails after provider completion', async () => {
