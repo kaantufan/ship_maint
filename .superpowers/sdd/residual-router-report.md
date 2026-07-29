@@ -88,7 +88,9 @@
 | Frontend `tsc --noEmit` | PASS |
 | Frontend production build | PASS — 6,666 modules transformed |
 | Frontend ESLint | PASS |
-| Frontend `npm ls --all` | PASS — no invalid/extraneous/peer conflict |
+| Frontend lockfile `npm ls --all --package-lock-only --json` | PASS — `problems: []`; no lockfile peer/invalid/extraneous problem |
+| Clean Docker `npm ci` | PASS — peer-enforced install completed without force or legacy-peer bypass |
+| Current shared-install `npm ls --all --json` | NON-BLOCKING LOCAL STATE — reports only `@emnapi/runtime@1.11.3` and `@img/sharp-wasm32@0.35.3` as extraneous platform-optional sharp/WASM artifacts; local `node_modules` was intentionally not mutated to beautify evidence |
 | Resolved React tree | PASS — React/DOM 19.2.7, Router 8.3.0, lucide 1.27.0 |
 | `npm audit --omit=dev --json` | PASS — 0 vulnerabilities at every severity |
 | Forbidden Router advisory scan | PASS — all three requested GHSA IDs absent |
