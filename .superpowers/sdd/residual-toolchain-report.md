@@ -6,6 +6,7 @@ Implementation commits:
 
 - `dcf971b20e38057a1f96b7747444ecbcb056bf5c`
 - `d9600b97c540360e30ca562f1e586a60e7dcc9a1`
+- `c75b9cb312dda65d00c3377b27c738ff00f2d839`
 
 ## Outcome
 
@@ -56,16 +57,26 @@ verified after regeneration.
 - Preserved the versioned `/sw-network-only-v4.js` URL.
 - Preserved NetworkOnly behavior for authenticated `/api` requests and
   protected manual/photo downloads.
+- Placed the authenticated `/api` NetworkOnly rule before navigation and image
+  caching. A regression exercises a `mode: "navigate"` API URL ending in
+  `.png` and proves that first-match dispatch still selects NetworkOnly.
 - Preserved network-first navigation with a bounded shell cache.
 - Kept HTML outside the precache manifest. The production worker build contains
   168 precache entries (3933.50 KiB); no `url:"index.html"` entry is injected.
+- Enabled Serwist `precacheOptions.cleanupOutdatedCaches`. The activation
+  regression proves that only an old Workbox precache for the active
+  registration scope is deleted; runtime, user, and other-scope caches remain.
 - Preserved bounded public font, CDN, and image caches.
 - Replaced the Vite virtual registration module with a small native,
   production-only registration seam using scope `/` and `updateViaCache:
   "none"`. The existing hourly `registration.update()` lifecycle remains.
-- Updated the API contract checker and its fixtures to attest the Serwist
-  source. TDD evidence: the migrated fixture failed 2 of 4 checker tests before
-  the checker implementation was updated; the final checker suite passes 4/4.
+- Replaced the PWA checker's regex/source-text heuristics with a TypeScript AST
+  contract checker. It follows `swSrc` to the installed worker factory and
+  fails closed on rule ordering, strategy type, `swDest`/`swUrl` drift, native
+  registration drift, cache-security attestation drift, HTML precaching,
+  navigation fallback, and disabled obsolete-precache cleanup. The final
+  checker suite passes 15/15, including one negative fixture for every
+  reviewer-requested invariant and a misleading-comment bypass attempt.
 
 ## Vitest 4 compatibility
 
@@ -91,10 +102,10 @@ threshold was changed.
 | root lint | PASS |
 | root build | PASS; frontend app and Serwist worker generated |
 | backend full Vitest | PASS — 199 files passed, 11 skipped; 4056 tests passed, 98 skipped |
-| frontend full Vitest | PASS — 126 files, 2548 tests |
+| frontend full Vitest | PASS — 126 files, 2550 tests |
 | backend coverage | PASS — statements 72.02%, branches 67.20%, functions 77.32%, lines 74.14% |
-| frontend coverage | PASS — statements 53.92%, branches 51.83%, functions 47.92%, lines 55.42% |
-| PWA/offline focused suite | PASS — 8 files, 49 tests |
+| frontend coverage | PASS — 7,200/13,344 statements (53.95%), 5,887/11,343 branches (51.89%), 1,997/4,165 functions (47.94%), 6,544/11,802 lines (55.44%) |
+| PWA/offline focused suite | PASS — 8 files, 51 tests |
 | coverage-governance unit suite | PASS — 10/10 |
 | immutable-SHA coverage governance | PASS — 95.35% frontend changed-line coverage |
 | i18n leak | PASS |
@@ -102,7 +113,7 @@ threshold was changed.
 | raw-SQL scope | PASS — 68 call sites, 10 exemptions |
 | upsert scope | PASS — 6 call sites, 0 exemptions |
 | API contract | PASS — 315 client calls matched 393 backend routes |
-| API contract checker unit suite | PASS — 4/4 |
+| API contract checker unit suite | PASS — 15/15, including 11 PWA fail-closed fixtures |
 | authenticated page identity | PASS |
 | no-new-explicit-any | PASS against immutable base |
 | ops security | PASS — 130/130 |
@@ -119,9 +130,9 @@ Coverage measurement after the Vitest 4 run:
     "branches": 67.21
   },
   "frontend": {
-    "lines": 55.42,
-    "functions": 47.92,
-    "branches": 51.84
+    "lines": 55.44,
+    "functions": 47.94,
+    "branches": 51.89
   }
 }
 ```
@@ -140,15 +151,31 @@ false-positive mappings. The final post-review run is 15,865 / 21,398 =
 
 ## Development-server smoke
 
-After generating Prisma Client, `npm run dev` invoked
-`tsx watch --clear-screen=false src/index.ts`, compiled the application, loaded
-configuration, and initialized the route/queue startup path. It then failed
-closed with Prisma `P1001` against an intentionally unreachable local smoke
-database. The watcher was terminated and no child/orphan process remained.
+A disposable, explicitly named pgvector environment exercised the real
+`npm run dev` command through `tsx watch --clear-screen=false src/index.ts`.
+No repository or shared environment file was sourced:
 
-This isolated worktree has no database tunnel or backend `.env`, so HTTP
-listen/health could not be verified without connecting to an external
-database. No production or shared database was contacted.
+- Container: `neryth-toolchain-http-smoke-1785366411-24567`
+- Volume: `neryth-toolchain-http-smoke-1785366411-24567-data`
+- Image: `pgvector/pgvector:pg16`
+- Disposable PostgreSQL port: `127.0.0.1:32798`
+- Disposable API port: `127.0.0.1:60997`
+- Deliberately closed Redis port: `127.0.0.1:60998`
+
+Both `DATABASE_URL` and `DIRECT_URL` pointed only to that disposable database.
+All 43 migrations applied, the watcher compiled and listened, pg-boss started,
+and Redis followed its expected fail-soft path. Real HTTP requests returned:
+
+- `/api/health/live` -> `{"status":"alive"}`
+- `/api/health` -> `{"status":"ok"}`
+
+The first isolated attempt exposed that Prisma also requires `DIRECT_URL`; it
+failed closed with `P1012` and its exact container and volume were removed
+before the corrected run. The successful run terminated the
+watcher's POSIX process group and asserted the API port closed, database port
+closed, watcher absent, container absent, and volume absent. Cleanup used exact
+names only; there was no broad Docker prune, production/shared database
+contact, or surviving container, volume, process, or listener.
 
 ## Files changed
 
@@ -167,16 +194,26 @@ database. No production or shared database was contacted.
 - Frontend compatibility-only test/code edits:
   `AccessManagement.test.tsx`, `Checklists.test.tsx`,
   `inventoryCommandRegistry.ts`, and `protectedMediaCache.ts`.
-- API contract checker and checker tests.
+- API contract checker, its AST-backed `pwa-contract.cjs` module, and negative
+  checker fixtures.
 
 The first immutable-SHA coverage-governance run correctly rejected 59.52%
 frontend changed-line coverage and the then-root-level worker entry. The
 follow-up moved the entry under the governed `src` tree and added direct tests
 for production/dev, immediate/deferred, and disposal registration branches.
 The final immutable comparison
-`004d3657cdad3d6a25c007e2ea3cff9a8bf1cec7..d9600b97c540360e30ca562f1e586a60e7dcc9a1`
+`004d3657cdad3d6a25c007e2ea3cff9a8bf1cec7..c75b9cb312dda65d00c3377b27c738ff00f2d839`
 passes with 41/43 changed lines (95.35%); per-file patch coverage is 94.12%
 for `pwaRegistration.ts` and 100% for both new worker source files.
+
+## Reviewer finding closure
+
+| Finding | Closure evidence |
+| --- | --- |
+| I-1: API can be shadowed by navigation/image caching | API NetworkOnly is ordered before both; first-match regression covers an overlapping navigation/image API request; source and generated-worker checks both confirm the order. |
+| I-2: checker can pass unsafe wiring | AST traversal resolves the configured worker entry and linked factory, strategy constructors, exact rule order, HTML-free precache, disabled fallbacks, cleanup, worker URL registration, and cache attestation. Eleven independent negative fixtures fail closed. |
+| I-3: dev watcher not proven over HTTP | Disposable pgvector + migrations + real `npm run dev` returned both health endpoints and was explicitly torn down with closed-port and absent-resource assertions. |
+| M-1: obsolete precaches accumulate | `cleanupOutdatedCaches: true` is enabled under `precacheOptions`; activation regression deletes the old active-scope Workbox precache only. |
 
 ## Risks and limits
 
