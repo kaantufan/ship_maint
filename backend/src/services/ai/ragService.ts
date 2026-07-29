@@ -20,6 +20,7 @@ const SOURCE_MARKER_NAMESPACE_PATTERN = /^\[\s*Source/iu;
 const VALID_SOURCE_MARKER_PATTERN = /^\[Source\s+(\d+)(?::[^\]\r\n]*)?\]$/iu;
 const SOURCE_MARKER_OPENERS = new Set(['[', '［']);
 const SOURCE_MARKER_CLOSERS = new Set([']', '］']);
+const MAX_SOURCE_MARKER_CANDIDATE_CHARS = 256;
 
 function normalizeSanitizerInput(value: string): string {
   return value.normalize('NFKC').replace(FORMAT_CHARACTER_PATTERN, '');
@@ -37,6 +38,13 @@ interface LocatedSourceMarkerCandidate extends SourceMarkerCandidate {
 
 function locateSourceMarkerCandidates(value: string): LocatedSourceMarkerCandidate[] {
   const candidates: LocatedSourceMarkerCandidate[] = [];
+  const nextCloserAt = new Int32Array(value.length + 1);
+  nextCloserAt.fill(-1);
+  let nextCloser = -1;
+  for (let position = value.length - 1; position >= 0; position -= 1) {
+    if (SOURCE_MARKER_CLOSERS.has(value[position])) nextCloser = position;
+    nextCloserAt[position] = nextCloser;
+  }
 
   // Inspect every opener independently instead of consuming non-overlapping
   // bracket pairs. Nested wrappers such as [[Source1]] must not hide the inner
@@ -44,11 +52,34 @@ function locateSourceMarkerCandidates(value: string): LocatedSourceMarkerCandida
   for (let start = 0; start < value.length; start += 1) {
     if (!SOURCE_MARKER_OPENERS.has(value[start])) continue;
 
-    let close = start + 1;
-    while (close < value.length && !SOURCE_MARKER_CLOSERS.has(value[close])) {
-      close += 1;
+    // Reject obvious non-namespace brackets before bounded normalization. The
+    // compatibility probe handles fullwidth/styled "S" and format characters
+    // while keeping an opener-only 32k payload linear.
+    let probe = start + 1;
+    let namespaceMayFollow = false;
+    const probeLimit = Math.min(
+      value.length,
+      start + MAX_SOURCE_MARKER_CANDIDATE_CHARS,
+    );
+    while (probe < probeLimit) {
+      const normalizedCharacter = normalizeSanitizerInput(value[probe]);
+      if (normalizedCharacter === '' || /^\s+$/u.test(normalizedCharacter)) {
+        probe += 1;
+        continue;
+      }
+      namespaceMayFollow = /^s/iu.test(normalizedCharacter);
+      break;
     }
-    const end = close < value.length ? close + 1 : value.length;
+    if (!namespaceMayFollow) continue;
+
+    const close = nextCloserAt[start + 1];
+    const boundedEnd = Math.min(
+      value.length,
+      start + MAX_SOURCE_MARKER_CANDIDATE_CHARS,
+    );
+    const end = close >= 0 && close + 1 <= boundedEnd
+      ? close + 1
+      : boundedEnd;
     const raw = value.slice(start, end);
     const normalized = normalizeSanitizerInput(raw);
     if (!SOURCE_MARKER_NAMESPACE_PATTERN.test(normalized)) continue;

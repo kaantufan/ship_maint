@@ -325,6 +325,17 @@ describe('Chat Service', () => {
                 invalidMarker: false,
             });
         });
+
+        it('keeps a 32k unmatched-opener payload within the synchronous safety budget', () => {
+            expect(parseExplicitSourceCitations(
+                '['.repeat(32_000),
+                sources,
+            )).toEqual({
+                content: '['.repeat(32_000),
+                sources: [],
+                invalidMarker: false,
+            });
+        }, 1_000);
     });
 
     describe('chat', () => {
