@@ -32,6 +32,11 @@ vi.mock('../config/logger', () => ({
 }));
 vi.mock('../queues', () => ({
     scheduleDocumentProcessing: mockScheduleDocumentProcessing,
+    isDocumentRagFileTypeSupported: (fileType: string) => [
+        'application/pdf',
+        'text/plain',
+        'text/markdown',
+    ].includes(fileType),
 }));
 vi.mock('../middleware', () => ({
     authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -111,6 +116,7 @@ function database() {
             findFirst: vi.fn(),
             create: vi.fn(),
             update: vi.fn(),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         system: { findFirst: vi.fn().mockResolvedValue(null) },
         part: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -244,7 +250,10 @@ describe('manual authenticated media containment', () => {
         );
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.error).toBe('No access to this document');
+        expect(res.body.error).toEqual({
+            code: 'MANUAL_ACCESS_DENIED',
+            message: 'No access to this document',
+        });
     });
 
     it.each([
@@ -540,7 +549,7 @@ describe('manual authenticated media containment', () => {
                 size: 1024,
                 path: '/uploads/manuals/system.pdf',
             },
-        } as any, res);
+        }, res);
 
         expect(res.statusCode).toBe(201);
         expect(mockScheduleDocumentProcessing).toHaveBeenCalledWith(
@@ -548,6 +557,7 @@ describe('manual authenticated media containment', () => {
                 documentId: 'manual-a',
                 facilityId: 'facility-a',
             }),
+            { jobId: expect.stringMatching(/^doc-attempt-[0-9a-f-]{36}$/) },
         );
     });
 
@@ -573,10 +583,119 @@ describe('manual authenticated media containment', () => {
                 size: 1024,
                 path: '/uploads/manuals/policy.pdf',
             },
-        } as any, res);
+        }, res);
 
         expect(res.statusCode).toBe(201);
         expect(mockScheduleDocumentProcessing).not.toHaveBeenCalled();
+    });
+
+    it('returns the stored document when post-create queue persistence throws', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+        const created = {
+            id: 'manual-queue-failure',
+            title: 'Stored manual',
+            category: 'TECHNICAL_MANUAL',
+            facilityId: 'facility-a',
+            systemId: null,
+            filePath: 'uploads/manuals/stored.pdf',
+            fileType: 'application/pdf',
+            fileName: 'stored.pdf',
+            ragStatus: 'NOT_INDEXED',
+            ragLastAttemptErrorCode: null,
+            ragChunkCount: 0,
+            ragPageCount: null,
+            ragQueuedAt: null,
+            ragStartedAt: null,
+            ragIndexedAt: null,
+            ragLastAttemptAt: null,
+            ragAttemptCount: 0,
+        };
+        db.document.create.mockResolvedValue(created);
+        db.document.updateMany
+            .mockResolvedValueOnce({ count: 1 })
+            .mockRejectedValueOnce(new Error('state persistence unavailable'));
+        db.document.findFirst.mockResolvedValue(created);
+        mockScheduleDocumentProcessing.mockRejectedValueOnce(new Error('queue unavailable'));
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(UserRole.ADMIN),
+            body: {
+                title: 'Stored manual',
+                category: 'TECHNICAL_MANUAL',
+                facilityId: 'facility-a',
+            },
+            file: {
+                originalname: 'stored.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/stored.pdf',
+            },
+        }, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body).toEqual({
+            success: true,
+            data: expect.objectContaining({
+                id: 'manual-queue-failure',
+                ragStatus: 'NOT_INDEXED',
+            }),
+        });
+        expect(db.document.create).toHaveBeenCalledTimes(1);
+        expect(res.body.data).not.toHaveProperty('filePath');
+    });
+
+    it('returns a QUEUED fallback when the post-create status refresh fails', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+        const created = {
+            id: 'manual-refetch-failure',
+            title: 'Queued manual',
+            category: 'TECHNICAL_MANUAL',
+            facilityId: 'facility-a',
+            systemId: null,
+            filePath: 'uploads/manuals/queued.pdf',
+            fileType: 'application/pdf',
+            fileName: 'queued.pdf',
+            ragStatus: 'NOT_INDEXED',
+            ragLastAttemptErrorCode: null,
+            ragChunkCount: 0,
+            ragPageCount: null,
+            ragQueuedAt: null,
+            ragStartedAt: null,
+            ragIndexedAt: null,
+            ragLastAttemptAt: null,
+            ragAttemptCount: 0,
+        };
+        db.document.create.mockResolvedValue(created);
+        db.document.findFirst.mockRejectedValue(new Error('read replica unavailable'));
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(UserRole.ADMIN),
+            body: {
+                title: 'Queued manual',
+                category: 'TECHNICAL_MANUAL',
+                facilityId: 'facility-a',
+            },
+            file: {
+                originalname: 'queued.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                path: '/uploads/manuals/queued.pdf',
+            },
+        }, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body.data).toEqual(expect.objectContaining({
+            id: 'manual-refetch-failure',
+            ragStatus: 'QUEUED',
+            ragLastAttemptErrorCode: null,
+            ragQueuedAt: expect.any(Date),
+            ragAttemptCount: 1,
+            ragIsStale: false,
+        }));
+        expect(db.document.create).toHaveBeenCalledTimes(1);
+        expect(res.body.data).not.toHaveProperty('filePath');
     });
 
     it('updates existing embedding scope in the same transaction as a facility move', async () => {

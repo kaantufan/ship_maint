@@ -1,3 +1,4 @@
+import { UserRole } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
@@ -187,6 +188,7 @@ function buildTenantPrisma() {
             findUnique: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({}),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             delete: vi.fn().mockResolvedValue({}),
             count: vi.fn().mockResolvedValue(0)},
         documentEmbedding: {
@@ -297,7 +299,9 @@ describe('Documents Routes', () => {
                 fileSize: 1024,
                 category: 'MAINTENANCE_RECORD',
                 uploadedById: 'user-1',
-                companyId: 'company-1'};
+                companyId: 'company-1',
+                ragAttemptToken: 'internal-attempt-token',
+            };
             mockDb.document.create.mockResolvedValue(createdDoc);
 
             const req = createMockReq({
@@ -316,6 +320,7 @@ describe('Documents Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.id).toBe('doc-1');
             expect(res.body.data).not.toHaveProperty('filePath');
+            expect(res.body.data).not.toHaveProperty('ragAttemptToken');
             expect(mockDb.document.create).toHaveBeenCalled();
         });
 
@@ -486,7 +491,9 @@ describe('Documents Routes', () => {
                 fileSize: 2048,
                 category: 'GENERAL',
                 uploadedById: 'user-1',
-                companyId: 'company-1'};
+                companyId: 'company-1',
+                ragAttemptToken: 'internal-attempt-token',
+            };
             mockDb.document.create.mockResolvedValue(createdDoc);
 
             const req = createMockReq({
@@ -506,6 +513,7 @@ describe('Documents Routes', () => {
             expect(res.body.data.id).toBe('doc-1');
             expect(res.body.data.workOrderId).toBe('wo-1');
             expect(res.body.data).not.toHaveProperty('filePath');
+            expect(res.body.data).not.toHaveProperty('ragAttemptToken');
             expect(mockDb.document.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -830,7 +838,17 @@ describe('Documents Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.message).toBe('Document deleted');
+            expect(mockDb.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+                where: {
+                    documentId: 'doc-1',
+                    companyId: 'company-1',
+                },
+            });
             expect(mockDb.document.delete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
+            expect(mockDb.documentEmbedding.deleteMany.mock.invocationCallOrder[0])
+                .toBeLessThan(mockDb.document.delete.mock.invocationCallOrder[0]);
+            expect(mockDb.document.delete.mock.invocationCallOrder[0])
+                .toBeLessThan(storageMocks.delete.mock.invocationCallOrder[0]);
         });
 
         it('deletes a document when user is admin (not uploader)', async () => {
@@ -913,6 +931,60 @@ describe('Documents Routes', () => {
             expect(mockDb.document.delete).not.toHaveBeenCalled();
         });
 
+        it('locks and revalidates maintenance state before deleting the row', async () => {
+            mockDb.$queryRaw
+                .mockResolvedValueOnce([{
+                    id: 'doc-maintenance',
+                    maintenanceRecordId: 'maintenance-1',
+                    workOrderId: null,
+                }])
+                .mockResolvedValueOnce([{ id: 'maintenance-1' }]);
+            mockDb.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'facility-1' },
+            ]);
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-maintenance',
+                uploadedById: 'user-1',
+                filePath: 'tenant/documents/approved.pdf',
+                maintenanceRecordId: 'maintenance-1',
+                workOrderId: null,
+                maintenanceRecord: {
+                    id: 'maintenance-1',
+                    status: 'APPROVED',
+                    performedById: 'user-1',
+                    part: { system: { facilityId: 'facility-1' } },
+                },
+                workOrder: null,
+            });
+            const req = createMockReq({
+                user: createMockUser({
+                    id: 'user-1',
+                    role: UserRole.TECHNICIAN,
+                }),
+                params: { id: 'doc-maintenance' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toBe('Approved maintenance records cannot be modified');
+            expect(mockDb.$queryRaw).toHaveBeenCalledTimes(2);
+            expect(mockDb.$queryRaw.mock.calls[0][0].values).toEqual([
+                'doc-maintenance',
+                'company-1',
+            ]);
+            expect(mockDb.$queryRaw.mock.calls[1][0].values).toEqual([
+                'maintenance-1',
+                'company-1',
+            ]);
+            expect(mockDb.$queryRaw.mock.invocationCallOrder[1])
+                .toBeLessThan(mockDb.document.findFirst.mock.invocationCallOrder[0]);
+            expect(mockDb.documentEmbedding.deleteMany).not.toHaveBeenCalled();
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
+        });
+
         it('returns 403 when non-uploader non-admin tries to delete', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
@@ -960,9 +1032,17 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to delete document');
+            expect(mockDb.$transaction).toHaveBeenCalledTimes(1);
+            expect(mockDb.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+                where: {
+                    documentId: 'doc-1',
+                    companyId: 'company-1',
+                },
+            });
+            expect(storageMocks.delete).not.toHaveBeenCalled();
         });
 
-        it('retains the database row when storage deletion fails', async () => {
+        it('keeps the database deletion committed when best-effort storage cleanup fails', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 uploadedById: 'admin-1',
@@ -977,9 +1057,23 @@ describe('Documents Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete document');
-            expect(mockDb.document.delete).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                message: 'Document deleted',
+            });
+            expect(mockDb.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+                where: {
+                    documentId: 'doc-1',
+                    companyId: 'company-1',
+                },
+            });
+            expect(mockDb.document.delete).toHaveBeenCalledWith({
+                where: { id: 'doc-1' },
+            });
+            expect(storageMocks.delete).toHaveBeenCalledWith(
+                'tenant/documents/abc.pdf',
+            );
         });
     });
 
@@ -1102,7 +1196,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch documents');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_LIST_FAILED',
+                message: 'Failed to fetch documents',
+            });
         });
     });
 
@@ -1138,7 +1235,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Document not found');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_NOT_FOUND',
+                message: 'Document not found',
+            });
         });
     });
 
@@ -1185,7 +1285,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('File is required');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_FILE_REQUIRED',
+                message: 'File is required',
+            });
         });
 
         it('returns 400 when title or category is missing', async () => {
@@ -1204,7 +1307,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Title and category are required');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_FIELDS_REQUIRED',
+                message: 'Title and category are required',
+            });
         });
 
         it('returns 400 when category is invalid', async () => {
@@ -1223,7 +1329,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid document category');
+            expect(res.body.error).toEqual({
+                code: 'INVALID_DOCUMENT_CATEGORY',
+                message: 'Invalid document category',
+            });
         });
 
         it('returns 500 on creation error', async () => {
@@ -1244,7 +1353,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to upload document');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_UPLOAD_FAILED',
+                message: 'Failed to upload document',
+            });
         });
     });
 
@@ -1253,7 +1365,9 @@ describe('Manuals Routes', () => {
         const handler = getRouteHandler(manualsRouter, 'put', '/:id');
 
         it('updates document metadata successfully', async () => {
-            mockDb.document.findFirst.mockResolvedValue({ id: 'doc-1', title: 'Old Title' });
+            mockDb.document.findFirst
+                .mockResolvedValueOnce({ id: 'doc-1', title: 'Old Title' })
+                .mockResolvedValueOnce({ id: 'doc-1', title: 'Updated Title' });
             mockDb.document.update.mockResolvedValue({ id: 'doc-1', title: 'Updated Title' });
 
             const req = createMockReq({
@@ -1282,7 +1396,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Document not found');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_NOT_FOUND',
+                message: 'Document not found',
+            });
         });
     });
 
@@ -1310,6 +1427,7 @@ describe('Manuals Routes', () => {
 
         it('returns 404 when document to delete not found', async () => {
             mockDb.document.findFirst.mockResolvedValue(null);
+            mockDb.$queryRaw.mockResolvedValue([]);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1320,7 +1438,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Document not found');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_NOT_FOUND',
+                message: 'Document not found',
+            });
         });
 
         it('returns 500 on delete error', async () => {
@@ -1338,7 +1459,10 @@ describe('Manuals Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete document');
+            expect(res.body.error).toEqual({
+                code: 'MANUAL_DELETE_FAILED',
+                message: 'Failed to delete document',
+            });
         });
     });
 });

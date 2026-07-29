@@ -1,7 +1,11 @@
 import { Worker, Job } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import fs from 'fs';
-import { queueConnection, DocumentJobData, QUEUE_NAMES } from '../queues';
+import {
+    queueConnection,
+    DocumentJobData,
+    QUEUE_NAMES,
+} from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { extractText, chunkText } from '../services/ai/documentProcessor';
 import { generateEmbedding } from '../services/ai/embeddingService';
@@ -15,6 +19,11 @@ import {
     DOCUMENT_FACILITY_INCLUDE,
     resolveDocumentFacilityScope,
 } from '../services/facilityScopeService';
+import {
+    DOCUMENT_RAG_ERROR_CODES,
+    DOCUMENT_RAG_STATUS,
+    isDocumentRagEligible,
+} from '../services/ai/documentRagIndexState';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -25,15 +34,19 @@ const WORKER_CONFIG = {
     },
 };
 
-// Supported file types for processing
-const SUPPORTED_FILE_TYPES = [
-    'application/pdf',
-    'text/plain',
-    'text/markdown',
-    'text/html',
-    'application/msword',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-];
+class DocumentProcessingError extends Error {
+    constructor(readonly publicCode: string, message: string) {
+        super(message);
+        this.name = 'DocumentProcessingError';
+    }
+}
+
+class StaleDocumentAttemptError extends Error {
+    constructor() {
+        super('Document indexing attempt was superseded');
+        this.name = 'StaleDocumentAttemptError';
+    }
+}
 
 interface DocumentProcessingResult {
     success: boolean;
@@ -78,7 +91,7 @@ type PreparedEmbedding = {
 };
 
 async function lockDocumentParents(
-    tx: any,
+    tx: Pick<ReturnType<typeof getTenantPrisma>, '$queryRaw'>,
     companyId: string,
     document: {
         systemId?: string | null;
@@ -117,12 +130,57 @@ async function lockDocumentParents(
     }
 }
 
+async function recordProcessingFailure(
+    companyId: string,
+    documentId: string,
+    attemptToken: string,
+    publicCode: string,
+): Promise<void> {
+    const db = getTenantPrisma(companyId);
+    const current = await db.document.findFirst({
+        where: {
+            id: documentId,
+            ragAttemptToken: attemptToken,
+            ragStatus: DOCUMENT_RAG_STATUS.PROCESSING,
+        },
+        select: {
+            ragChunkCount: true,
+            ragIndexedAt: true,
+        },
+    });
+    if (!current) return;
+
+    const hasUsableIndex = current.ragChunkCount > 0 && current.ragIndexedAt !== null;
+    await db.document.updateMany({
+        where: {
+            id: documentId,
+            ragAttemptToken: attemptToken,
+            ragStatus: DOCUMENT_RAG_STATUS.PROCESSING,
+        },
+        data: {
+            ragStatus: hasUsableIndex
+                ? DOCUMENT_RAG_STATUS.READY
+                : DOCUMENT_RAG_STATUS.FAILED,
+            ragLastAttemptErrorCode: publicCode,
+            ragStartedAt: null,
+            ...(hasUsableIndex
+                ? {}
+                : {
+                    ragChunkCount: 0,
+                    ragPageCount: null,
+                    ragIndexedAt: null,
+                }),
+        },
+    });
+}
+
 /**
  * Main document processing handler
  */
 async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentProcessingResult> {
     const startTime = Date.now();
     const { documentId, companyId } = job.data;
+    const attemptToken = job.data.ragAttemptToken;
     let quotaReservation: AiQuotaReservation | null = null;
 
     logger.info('Starting document processing', {
@@ -134,6 +192,21 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
     });
 
     try {
+        if (!attemptToken) {
+            logger.warn('Ignoring legacy or malformed document job without durable attempt token', {
+                jobId: job.id,
+                documentId,
+                companyId,
+            });
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
+        }
+
         // Get tenant-scoped database
         const db = getTenantPrisma(companyId);
 
@@ -145,6 +218,89 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
 
         if (!document) {
             throw new Error(`Document ${documentId} not found or access denied`);
+        }
+
+        // Queue payloads are hints only. A delayed or forged job must never
+        // override the current canonical document path/type/facility in DB.
+        const filePath = document.filePath;
+        const fileType = document.fileType;
+        const fileName = document.title || document.fileName || 'untitled';
+
+        // Check the canonical database file type only after resolving the row.
+        if (!isDocumentRagEligible(document.fileName, fileType)) {
+            logger.warn('Unsupported file type for processing', { documentId, fileType });
+            const hasUsableIndex = document.ragChunkCount > 0
+                && document.ragIndexedAt !== null;
+            await db.document.updateMany({
+                where: {
+                    id: documentId,
+                    ragAttemptToken: attemptToken,
+                    ragStatus: {
+                        in: [
+                            DOCUMENT_RAG_STATUS.QUEUED,
+                            DOCUMENT_RAG_STATUS.PROCESSING,
+                            DOCUMENT_RAG_STATUS.FAILED,
+                        ],
+                    },
+                },
+                data: {
+                    ragStatus: hasUsableIndex
+                        ? DOCUMENT_RAG_STATUS.READY
+                        : DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                    ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
+                    ragStartedAt: null,
+                },
+            });
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
+        }
+
+        // Claim the durable attempt before scope validation. A metadata move
+        // that already invalidated this attempt changes its status away from
+        // the active set, so the CAS below safely no-ops. Conversely, an
+        // inactive facility discovered after a successful claim can now be
+        // persisted as a terminal FAILED state instead of remaining QUEUED
+        // until every stale-retry window expires.
+        const processingStartedAt = new Date();
+        const processingTransition = await db.document.updateMany({
+            where: {
+                id: documentId,
+                ragAttemptToken: attemptToken,
+                ragStatus: {
+                    in: [
+                        DOCUMENT_RAG_STATUS.QUEUED,
+                        DOCUMENT_RAG_STATUS.PROCESSING,
+                        // Queue acknowledgement can fail after Redis accepted
+                        // the job; the matching token may recover that state.
+                        DOCUMENT_RAG_STATUS.FAILED,
+                    ],
+                },
+            },
+            data: {
+                ragStatus: DOCUMENT_RAG_STATUS.PROCESSING,
+                ragStartedAt: processingStartedAt,
+                ragLastAttemptErrorCode: null,
+            },
+        });
+        if (processingTransition.count === 0) {
+            logger.info('Ignoring stale document processing job', {
+                jobId: job.id,
+                documentId,
+                companyId,
+                ragAttemptToken: attemptToken,
+            });
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
         }
 
         const scope = resolveDocumentFacilityScope(document);
@@ -162,24 +318,6 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             throw new Error(`Document ${documentId} facility is inactive or unavailable`);
         }
 
-        // Queue payloads are hints only. A delayed or forged job must never
-        // override the current canonical document path/type/facility in DB.
-        const filePath = document.filePath;
-        const fileType = document.fileType;
-        const fileName = document.title || document.fileName || 'untitled';
-
-        // Check the canonical database file type only after resolving the row.
-        if (!SUPPORTED_FILE_TYPES.includes(fileType)) {
-            logger.warn('Unsupported file type for processing', { documentId, fileType });
-            return {
-                success: true,
-                documentId,
-                chunksProcessed: 0,
-                embeddingsCreated: 0,
-                processingTimeMs: Date.now() - startTime,
-            };
-        }
-
         // Download file content
         await job.updateProgress(10);
         const fileContent = await downloadFile(filePath);
@@ -189,14 +327,10 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         const extractedText = await extractText(fileContent, fileType);
 
         if (!extractedText || extractedText.trim().length === 0) {
-            logger.warn('No text extracted from document', { documentId, fileType });
-            return {
-                success: true,
-                documentId,
-                chunksProcessed: 0,
-                embeddingsCreated: 0,
-                processingTimeMs: Date.now() - startTime,
-            };
+            throw new DocumentProcessingError(
+                DOCUMENT_RAG_ERROR_CODES.EXTRACTION_EMPTY,
+                'No text could be extracted from the document',
+            );
         }
 
         logger.info('Text extracted from document', {
@@ -215,6 +349,12 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             documentId,
             chunkCount: chunks.length,
         });
+        if (chunks.length === 0) {
+            throw new DocumentProcessingError(
+                DOCUMENT_RAG_ERROR_CODES.EXTRACTION_EMPTY,
+                'No indexable chunks could be produced from the document',
+            );
+        }
 
         // The worker is the execution authority for async embeddings. Reserve
         // quota immediately before the first provider call so queued jobs,
@@ -291,6 +431,12 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             if (!currentDocument) {
                 throw new Error(`Document ${documentId} not found or access denied`);
             }
+            if (
+                currentDocument.ragStatus !== DOCUMENT_RAG_STATUS.PROCESSING
+                || currentDocument.ragAttemptToken !== attemptToken
+            ) {
+                throw new StaleDocumentAttemptError();
+            }
             const currentScope = resolveDocumentFacilityScope(currentDocument);
             if (currentScope.kind !== 'facility') {
                 throw new Error(`Document ${documentId} has no verifiable facility scope`);
@@ -350,6 +496,22 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                 `;
             }
 
+            const indexedAt = new Date();
+            await tx.document.update({
+                where: { id: documentId },
+                data: {
+                    ragStatus: DOCUMENT_RAG_STATUS.READY,
+                    ragLastAttemptErrorCode: null,
+                    ragChunkCount: preparedEmbeddings.length,
+                    // Page-aware extraction is introduced in the next task.
+                    // Clear any stale value until that extractor supplies it.
+                    ragPageCount: null,
+                    ragQueuedAt: null,
+                    ragStartedAt: null,
+                    ragIndexedAt: indexedAt,
+                },
+            });
+
             return currentScope.facilityId;
         });
         const embeddingsCreated = preparedEmbeddings.length;
@@ -391,6 +553,9 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
     } catch (error) {
         const processingTimeMs = Date.now() - startTime;
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        const publicCode = error instanceof DocumentProcessingError
+            ? error.publicCode
+            : DOCUMENT_RAG_ERROR_CODES.PROCESSING_FAILED;
 
         logger.error('Document processing failed', {
             jobId: job.id,
@@ -398,6 +563,21 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             error: errorMessage,
             processingTimeMs,
         });
+
+        const maxAttempts = Math.max(1, job.opts.attempts ?? 1);
+        const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
+        if (!(error instanceof StaleDocumentAttemptError) && isFinalAttempt && attemptToken) {
+            try {
+                await recordProcessingFailure(companyId, documentId, attemptToken, publicCode);
+            } catch (stateError) {
+                logger.error('Failed to persist document processing failure state', {
+                    documentId,
+                    companyId,
+                    publicCode,
+                    error: stateError instanceof Error ? stateError.message : String(stateError),
+                });
+            }
+        }
 
         throw error; // Re-throw for BullMQ retry handling
     } finally {
@@ -458,4 +638,4 @@ export function createDocumentWorker(): Worker<DocumentJobData> {
 }
 
 // Export for testing
-export { processDocumentJob, WORKER_CONFIG, SUPPORTED_FILE_TYPES };
+export { processDocumentJob, WORKER_CONFIG };

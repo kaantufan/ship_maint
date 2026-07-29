@@ -1337,16 +1337,34 @@ enum DocumentCategory {
   GENERAL
 }
 
+enum DocumentRagStatus {
+  NOT_INDEXED
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
 model Document {
-  id          String           @id @default(uuid())
-  title       String?
-  description String?
-  fileName    String
-  filePath    String
-  fileType    String
-  fileSize    Int
-  category    DocumentCategory @default(MAINTENANCE_RECORD)
-  createdAt   DateTime         @default(now())
+  id                      String            @id @default(uuid())
+  title                   String?
+  description             String?
+  fileName                String
+  filePath                String
+  fileType                String
+  fileSize                Int
+  category                DocumentCategory  @default(MAINTENANCE_RECORD)
+  ragStatus               DocumentRagStatus @default(NOT_INDEXED)
+  ragLastAttemptErrorCode String?
+  ragChunkCount           Int               @default(0)
+  ragPageCount            Int?
+  ragQueuedAt             DateTime?
+  ragStartedAt            DateTime?
+  ragIndexedAt            DateTime?
+  ragLastAttemptAt        DateTime?
+  ragAttemptCount         Int               @default(0)
+  ragAttemptToken         String?           @db.Uuid
+  createdAt               DateTime          @default(now())
 
   maintenanceRecordId String?
   maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
@@ -1375,6 +1393,7 @@ model Document {
   // embeddings. The single-column primary key remains the application key.
   @@unique([id, companyId])
   @@index([companyId])
+  @@index([companyId, facilityId, ragStatus])
   @@map("documents")
 }
 

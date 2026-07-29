@@ -162,4 +162,48 @@ describe('authenticated document downloads', () => {
         await manualsAPI.delete('manual-1');
         expect(mockApi.delete).toHaveBeenCalledWith('/manuals/manual-1');
     });
+
+    it('uses one list projection and explicit retry/status endpoints for durable RAG state', async () => {
+        const projection = {
+            success: true,
+            data: {
+                documentId: 'manual-1',
+                status: 'QUEUED',
+                lastAttemptErrorCode: null,
+                chunkCount: 0,
+                pageCount: null,
+                queuedAt: '2026-07-29T09:00:00.000Z',
+                startedAt: null,
+                indexedAt: null,
+                lastAttemptAt: '2026-07-29T09:00:00.000Z',
+                attemptCount: 2,
+                isStale: false,
+            },
+        };
+        mockApi.get.mockResolvedValueOnce({ data: projection });
+        mockApi.post.mockResolvedValueOnce({ data: projection });
+
+        const statusResult = await manualsAPI.getRagStatus('manual/1');
+        expect(statusResult).toEqual(projection);
+        expect(Object.keys(statusResult.data).sort()).toEqual([
+            'attemptCount',
+            'chunkCount',
+            'documentId',
+            'indexedAt',
+            'isStale',
+            'lastAttemptAt',
+            'lastAttemptErrorCode',
+            'pageCount',
+            'queuedAt',
+            'startedAt',
+            'status',
+        ]);
+        expect(mockApi.get).toHaveBeenCalledWith('/manuals/manual%2F1/rag-status');
+
+        const retryResult = await manualsAPI.retryRagIndex('manual/1');
+        expect(retryResult).toEqual(projection);
+        expect(Object.keys(retryResult.data).sort())
+            .toEqual(Object.keys(statusResult.data).sort());
+        expect(mockApi.post).toHaveBeenCalledWith('/manuals/manual%2F1/rag-retry');
+    });
 });

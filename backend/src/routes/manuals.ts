@@ -1,14 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, requireRole, checkFacilityAccess, hasPermission } from '../middleware';
-import { DocumentCategory } from '@prisma/client';
+import { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import logger from '../config/logger';
-import { scheduleDocumentProcessing } from '../queues';
 import {
     DOCUMENT_FACILITY_INCLUDE,
     DocumentFacilityLinks,
@@ -20,6 +19,17 @@ import {
     resolveDocumentFacilityScope,
 } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
+import {
+    DOCUMENT_RAG_ERROR_CODES,
+    DOCUMENT_RAG_STATUS,
+    isDocumentRagEligible,
+    isDocumentRagActiveStale,
+    queueDocumentRagIndex,
+} from '../services/ai/documentRagIndexState';
+import {
+    aiRateLimitBurst,
+    aiRateLimitDaily,
+} from '../middleware/aiRateLimits';
 
 const MANUAL_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/manuals');
 const MANUAL_MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -86,7 +96,11 @@ const manualUploadLimiter = rateLimit({
 });
 
 class ManualRequestError extends Error {
-    constructor(readonly statusCode: number, message: string) {
+    constructor(
+        readonly statusCode: number,
+        readonly code: string,
+        message: string,
+    ) {
         super(message);
         this.name = 'ManualRequestError';
     }
@@ -169,7 +183,7 @@ async function resolveManualWriteFacility(
             where: { id: links.facilityId, deletedAt: null, isActive: true },
             select: { id: true },
         });
-        if (!facility) throw new ManualRequestError(400, 'Invalid facility reference');
+        if (!facility) throw new ManualRequestError(400, 'INVALID_FACILITY', 'Invalid facility reference');
         facilityIds.add(links.facilityId);
     }
     if (links.systemId) {
@@ -181,7 +195,7 @@ async function resolveManualWriteFacility(
             },
             select: { id: true, facilityId: true },
         });
-        if (!system) throw new ManualRequestError(400, 'Invalid system reference');
+        if (!system) throw new ManualRequestError(400, 'INVALID_SYSTEM', 'Invalid system reference');
         facilityIds.add(system.facilityId);
     }
     if (links.partId) {
@@ -200,9 +214,9 @@ async function resolveManualWriteFacility(
                 system: { select: { facilityId: true } },
             },
         });
-        if (!part) throw new ManualRequestError(400, 'Invalid part reference');
+        if (!part) throw new ManualRequestError(400, 'INVALID_PART', 'Invalid part reference');
         if (system && part.systemId !== system.id) {
-            throw new ManualRequestError(400, 'Part does not belong to the selected system');
+            throw new ManualRequestError(400, 'PART_SYSTEM_MISMATCH', 'Part does not belong to the selected system');
         }
         facilityIds.add(part.system.facilityId);
     }
@@ -230,13 +244,13 @@ async function resolveManualWriteFacility(
             },
         });
         if (!maintenanceRecord) {
-            throw new ManualRequestError(400, 'Invalid maintenance record reference');
+            throw new ManualRequestError(400, 'INVALID_MAINTENANCE_RECORD', 'Invalid maintenance record reference');
         }
         if (system && maintenanceRecord.part.systemId !== system.id) {
-            throw new ManualRequestError(400, 'Maintenance record does not belong to the selected system');
+            throw new ManualRequestError(400, 'MAINTENANCE_SYSTEM_MISMATCH', 'Maintenance record does not belong to the selected system');
         }
         if (part && maintenanceRecord.partId !== part.id) {
-            throw new ManualRequestError(400, 'Maintenance record does not belong to the selected part');
+            throw new ManualRequestError(400, 'MAINTENANCE_PART_MISMATCH', 'Maintenance record does not belong to the selected part');
         }
         facilityIds.add(maintenanceRecord.part.system.facilityId);
     }
@@ -250,19 +264,19 @@ async function resolveManualWriteFacility(
             select: { id: true, facilityId: true, systemId: true, partId: true },
         });
         if (!workOrder?.facilityId) {
-            throw new ManualRequestError(400, 'Invalid work order reference');
+            throw new ManualRequestError(400, 'INVALID_WORK_ORDER', 'Invalid work order reference');
         }
         if (system && workOrder.systemId && workOrder.systemId !== system.id) {
-            throw new ManualRequestError(400, 'Work order does not belong to the selected system');
+            throw new ManualRequestError(400, 'WORK_ORDER_SYSTEM_MISMATCH', 'Work order does not belong to the selected system');
         }
         if (part && workOrder.partId && workOrder.partId !== part.id) {
-            throw new ManualRequestError(400, 'Work order does not belong to the selected part');
+            throw new ManualRequestError(400, 'WORK_ORDER_PART_MISMATCH', 'Work order does not belong to the selected part');
         }
         facilityIds.add(workOrder.facilityId);
     }
 
     if (facilityIds.size > 1) {
-        throw new ManualRequestError(400, 'Manual parent facilities do not match');
+        throw new ManualRequestError(400, 'MANUAL_FACILITY_MISMATCH', 'Manual parent facilities do not match');
     }
     return facilityIds.values().next().value ?? null;
 }
@@ -280,18 +294,42 @@ async function assertManualWriteScope(
     return facilityId;
 }
 
-const toManualResponse = <T extends { filePath?: unknown }>(document: T): Omit<T, 'filePath'> => {
-    const safeDocument: any = { ...document };
+function isNamedEntity(value: unknown): value is { id: string; name: string } {
+    if (!value || typeof value !== 'object') return false;
+    const entity = value as { id?: unknown; name?: unknown };
+    return typeof entity.id === 'string' && typeof entity.name === 'string';
+}
+
+const toManualResponse = <T extends object>(document: T): Record<string, unknown> => {
+    const safeDocument = { ...document } as Record<string, unknown>;
     delete safeDocument.filePath;
+    delete safeDocument.ragAttemptToken;
     delete safeDocument.maintenanceRecord;
     delete safeDocument.workOrder;
-    if (safeDocument.system) {
+    const ragStatus = safeDocument.ragStatus;
+    if (
+        typeof ragStatus === 'string'
+        && Object.values(DOCUMENT_RAG_STATUS).includes(
+            ragStatus as typeof DOCUMENT_RAG_STATUS[keyof typeof DOCUMENT_RAG_STATUS],
+        )
+    ) {
+        safeDocument.ragIsStale = isDocumentRagActiveStale({
+            ragStatus: ragStatus as typeof DOCUMENT_RAG_STATUS[keyof typeof DOCUMENT_RAG_STATUS],
+            ragQueuedAt: safeDocument.ragQueuedAt instanceof Date
+                ? safeDocument.ragQueuedAt
+                : null,
+            ragStartedAt: safeDocument.ragStartedAt instanceof Date
+                ? safeDocument.ragStartedAt
+                : null,
+        });
+    }
+    if (isNamedEntity(safeDocument.system)) {
         safeDocument.system = {
             id: safeDocument.system.id,
             name: safeDocument.system.name,
         };
     }
-    if (safeDocument.part) {
+    if (isNamedEntity(safeDocument.part)) {
         safeDocument.part = {
             id: safeDocument.part.id,
             name: safeDocument.part.name,
@@ -299,6 +337,35 @@ const toManualResponse = <T extends { filePath?: unknown }>(document: T): Omit<T
     }
     return safeDocument;
 };
+
+type ManualRagStatusDocument = {
+    id: string;
+    ragStatus: DocumentRagStatus;
+    ragLastAttemptErrorCode: string | null;
+    ragChunkCount: number;
+    ragPageCount: number | null;
+    ragQueuedAt: Date | null;
+    ragStartedAt: Date | null;
+    ragIndexedAt: Date | null;
+    ragLastAttemptAt: Date | null;
+    ragAttemptCount: number;
+};
+
+function toManualRagStatusProjection(document: ManualRagStatusDocument) {
+    return {
+        documentId: document.id,
+        status: document.ragStatus,
+        lastAttemptErrorCode: document.ragLastAttemptErrorCode,
+        chunkCount: document.ragChunkCount,
+        pageCount: document.ragPageCount,
+        queuedAt: document.ragQueuedAt,
+        startedAt: document.ragStartedAt,
+        indexedAt: document.ragIndexedAt,
+        lastAttemptAt: document.ragLastAttemptAt,
+        attemptCount: document.ragAttemptCount,
+        isStale: isDocumentRagActiveStale(document),
+    };
+}
 
 const sendManualError = (res: Response, status: number, code: string, message: string): void => {
     res.status(status).json({ error: { code, message } });
@@ -312,12 +379,12 @@ router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Res
         const { category, facilityId, systemId, partId, search } = req.query;
         const db = getTenantPrisma(req.user!.companyId);
 
-        const where: any = {};
-        if (category) where.category = category as string;
+        const where: Prisma.DocumentWhereInput = {};
+        if (category) where.category = category as DocumentCategory;
         if (systemId) where.systemId = systemId as string;
         if (partId) where.partId = partId as string;
 
-        const andConds: any[] = [];
+        const andConds: Prisma.DocumentWhereInput[] = [];
         if (search) {
             andConds.push({
                 OR: [
@@ -369,7 +436,7 @@ router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Res
         res.json({ success: true, data: accessibleDocuments.map(toManualResponse) });
     } catch (error) {
         logger.error('Manuals fetch error', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch documents' });
+        sendManualError(res, 500, 'MANUAL_LIST_FAILED', 'Failed to fetch documents');
     }
 });
 
@@ -386,16 +453,46 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             }
         });
         if (!doc) {
-            res.status(404).json({ success: false, error: 'Document not found' });
+            sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
             return;
         }
         if (!(await userCanAccessManual(db, req.user!, doc))) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
+            sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
             return;
         }
         res.json({ success: true, data: toManualResponse(doc) });
     } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch document' });
+        sendManualError(res, 500, 'MANUAL_FETCH_FAILED', 'Failed to fetch document');
+    }
+});
+
+router.get('/:id/rag-status', authenticate, async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const document = await db.document.findFirst({
+            where: { id: req.params.id },
+            include: MANUAL_SCOPE_INCLUDE,
+        });
+        if (!document) {
+            sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
+            return;
+        }
+        if (!(await userCanAccessManual(db, req.user!, document))) {
+            sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
+            return;
+        }
+
+        res.json({
+            success: true,
+            data: toManualRagStatusProjection(document),
+        });
+    } catch (error) {
+        logger.error('Manual RAG status fetch failed', {
+            documentId: req.params.id,
+            companyId: req.user!.companyId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        sendManualError(res, 500, 'MANUAL_RAG_STATUS_FAILED', 'Failed to fetch document indexing status');
     }
 });
 
@@ -417,7 +514,7 @@ router.post(
         };
         try {
             if (!req.file) {
-                res.status(400).json({ success: false, error: 'File is required' });
+                sendManualError(res, 400, 'MANUAL_FILE_REQUIRED', 'File is required');
                 return;
             }
             const db = getTenantPrisma(req.user!.companyId);
@@ -432,7 +529,7 @@ router.post(
             // upload cannot leave an orphan on disk (disk-exhaustion DoS).
             if (!title || !category) {
                 await cleanupUpload();
-                res.status(400).json({ success: false, error: 'Title and category are required' });
+                sendManualError(res, 400, 'MANUAL_FIELDS_REQUIRED', 'Title and category are required');
                 return;
             }
 
@@ -446,13 +543,14 @@ router.post(
 
             if (!Object.values(DocumentCategory).includes(category as DocumentCategory)) {
                 await cleanupUpload();
-                res.status(400).json({ success: false, error: 'Invalid document category' });
+                sendManualError(res, 400, 'INVALID_DOCUMENT_CATEGORY', 'Invalid document category');
                 return;
             }
 
             // Store relative path instead of absolute for portability
             const relativePath = path.relative(path.join(__dirname, '../../'), req.file.path);
 
+            const ragEligible = isDocumentRagEligible(req.file.originalname, req.file.mimetype);
             const doc = await db.document.create({
                 data: {
                     title,
@@ -466,7 +564,13 @@ router.post(
                     systemId: systemId || null,
                     partId: partId || null,
                     uploadedById: req.user!.id,
-                    companyId: req.user!.companyId
+                    companyId: req.user!.companyId,
+                    ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                    ragLastAttemptErrorCode: !effectiveFacilityId
+                        ? DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED
+                        : ragEligible
+                            ? null
+                            : DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
                 },
                 include: {
                     uploadedBy: { select: { id: true, name: true } }
@@ -474,51 +578,205 @@ router.post(
             });
             docCreated = true;
 
-            // Trigger RAG pipeline: chunk + embed + store in pgvector.
-            // Best-effort enqueue — log on failure but do not fail the upload.
-            try {
-                if (effectiveFacilityId) {
-                    const job = await scheduleDocumentProcessing({
-                        documentId: doc.id,
+            let responseDocument = doc;
+            if (effectiveFacilityId && ragEligible) {
+                try {
+                    const queueResult = await queueDocumentRagIndex({
+                        db,
+                        document: doc,
                         companyId: req.user!.companyId,
                         facilityId: effectiveFacilityId,
-                        filePath: doc.filePath,
-                        fileType: doc.fileType,
-                        fileName: doc.fileName,
-                        uploadedById: req.user!.id,
-                        category: doc.category,
+                        actorId: req.user!.id,
                     });
-                    if (job) {
-                        logger.info('Document processing job queued', {
-                            documentId: doc.id,
-                            jobId: job.id,
-                        });
-                    } else {
-                        logger.warn('Document queue not initialized — skipping RAG pipeline', {
-                            documentId: doc.id,
-                        });
+                    if (queueResult.kind !== 'already_active') {
+                        responseDocument = {
+                            ...doc,
+                            ...queueResult.state,
+                        };
                     }
-                } else {
-                    logger.info('Organization-wide document is not eligible for facility-scoped RAG', {
+                } catch (error) {
+                    // The durable document and its file have already committed.
+                    // Queue state is ancillary: never turn a successful storage
+                    // write into a retry-inducing upload 500.
+                    logger.error('Post-create document indexing setup failed', {
                         documentId: doc.id,
+                        companyId: req.user!.companyId,
+                        error: error instanceof Error ? error.message : String(error),
                     });
                 }
-            } catch (queueErr) {
-                logger.error('Failed to enqueue document processing job', { documentId: doc.id, error: queueErr });
+            } else {
+                logger.info('Document stored without RAG indexing', {
+                    documentId: doc.id,
+                    reason: effectiveFacilityId
+                        ? DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT
+                        : DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
+                });
             }
 
-            res.status(201).json({ success: true, data: toManualResponse(doc) });
+            try {
+                const persisted = await db.document.findFirst({
+                    where: { id: doc.id },
+                    include: {
+                        uploadedBy: { select: { id: true, name: true } },
+                    },
+                });
+                if (persisted) responseDocument = persisted;
+            } catch (error) {
+                // A post-commit read is not required for upload durability. The
+                // create snapshot plus the queue helper's state is a safe,
+                // storage-independent public fallback.
+                logger.warn('Post-create document status refresh failed', {
+                    documentId: doc.id,
+                    companyId: req.user!.companyId,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+            res.status(201).json({
+                success: true,
+                data: toManualResponse(responseDocument),
+            });
         } catch (error) {
             // If the upload failed before the DB row was created, remove the orphaned file.
             if (!docCreated) await cleanupUpload();
             if (error instanceof ManualRequestError || error instanceof FacilityScopeError) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
+                const code = error instanceof ManualRequestError
+                    ? error.code
+                    : 'FACILITY_ACCESS_DENIED';
+                sendManualError(res, error.statusCode, code, error.message);
                 return;
             }
             logger.error('Manual upload error', { error });
-            res.status(500).json({ success: false, error: 'Failed to upload document' });
+            sendManualError(res, 500, 'MANUAL_UPLOAD_FAILED', 'Failed to upload document');
         }
     }
+);
+
+router.post(
+    '/:id/rag-retry',
+    authenticate,
+    hasPermission('DOCUMENT_MANAGE'),
+    aiRateLimitBurst,
+    aiRateLimitDaily,
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const document = await db.document.findFirst({
+                where: { id: req.params.id },
+                include: MANUAL_SCOPE_INCLUDE,
+            });
+            if (!document) {
+                sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
+                return;
+            }
+
+            let facilityId: string | null;
+            try {
+                facilityId = await assertDocumentFacilityAccess(db, req.user!, document);
+            } catch (error) {
+                if (!(error instanceof FacilityScopeError)) throw error;
+                sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
+                return;
+            }
+            if (!facilityId) {
+                await db.document.updateMany({
+                    where: { id: document.id },
+                    data: {
+                        ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                        ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
+                    },
+                });
+                sendManualError(
+                    res,
+                    409,
+                    'FACILITY_REQUIRED_FOR_EMBEDDING',
+                    'Document must belong to a facility before indexing',
+                );
+                return;
+            }
+            if (!isDocumentRagEligible(document.fileName, document.fileType)) {
+                const hasUsableIndex = document.ragChunkCount > 0
+                    && document.ragIndexedAt !== null;
+                await db.document.updateMany({
+                    where: { id: document.id },
+                    data: {
+                        ragStatus: hasUsableIndex
+                            ? DOCUMENT_RAG_STATUS.READY
+                            : DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                        ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
+                    },
+                });
+                sendManualError(
+                    res,
+                    409,
+                    'UNSUPPORTED_DOCUMENT_FORMAT',
+                    'Document format is not supported for indexing',
+                );
+                return;
+            }
+
+            const result = await queueDocumentRagIndex({
+                db,
+                document,
+                companyId: req.user!.companyId,
+                facilityId,
+                actorId: req.user!.id,
+            });
+            if (result.kind === 'already_active') {
+                sendManualError(
+                    res,
+                    409,
+                    'RAG_INDEX_ALREADY_ACTIVE',
+                    'Document indexing is already queued or processing',
+                );
+                return;
+            }
+            const status = await db.document.findFirst({
+                where: { id: document.id },
+                select: {
+                    id: true,
+                    ragStatus: true,
+                    ragLastAttemptErrorCode: true,
+                    ragChunkCount: true,
+                    ragPageCount: true,
+                    ragQueuedAt: true,
+                    ragStartedAt: true,
+                    ragIndexedAt: true,
+                    ragLastAttemptAt: true,
+                    ragAttemptCount: true,
+                },
+            });
+            if (result.kind === 'unavailable') {
+                res.status(503).json({
+                    error: {
+                        code: status?.ragLastAttemptErrorCode
+                            ?? result.errorCode,
+                        message: 'Document processing queue is not available',
+                    },
+                });
+                return;
+            }
+
+            if (!status) {
+                sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
+                return;
+            }
+            res.status(202).json({
+                success: true,
+                data: toManualRagStatusProjection(status),
+            });
+        } catch (error) {
+            if (error instanceof ManualRequestError) {
+                sendManualError(res, error.statusCode, error.code, error.message);
+                return;
+            }
+            logger.error('Manual RAG retry failed', {
+                documentId: req.params.id,
+                companyId: req.user!.companyId,
+                error: error instanceof Error ? error.message : String(error),
+            });
+            sendManualError(res, 500, 'MANUAL_RAG_RETRY_FAILED', 'Failed to retry document indexing');
+        }
+    },
 );
 
 // Update document metadata
@@ -531,7 +789,7 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
                 include: MANUAL_SCOPE_INCLUDE,
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'Document not found' });
+                sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
                 return;
             }
 
@@ -540,7 +798,7 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
             // (checkFacilityAccess already validated access to the target facilityId in
             // the body; this closes the gap on the document's existing facility.)
             if (!(await userCanAccessManual(db, req.user!, existing))) {
-                res.status(403).json({ success: false, error: 'No access to this document' });
+                sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
                 return;
             }
             const isAdmin = req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'ADMIN';
@@ -563,10 +821,12 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
                 : null;
             const targetFacilityId = await assertManualWriteScope(db, req.user!, targetLinks);
             if (!isAdmin && targetFacilityId !== currentFacilityId) {
-                res.status(403).json({
-                    success: false,
-                    error: 'Only admins can move documents between facilities',
-                });
+                sendManualError(
+                    res,
+                    403,
+                    'MANUAL_MOVE_ADMIN_REQUIRED',
+                    'Only admins can move documents between facilities',
+                );
                 return;
             }
 
@@ -601,17 +861,41 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
                             companyId: req.user!.companyId,
                         },
                     });
+                    await tx.document.update({
+                        where: { id: req.params.id },
+                        data: {
+                            ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                            ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
+                            ragChunkCount: 0,
+                            ragPageCount: null,
+                            ragQueuedAt: null,
+                            ragStartedAt: null,
+                            ragIndexedAt: null,
+                        },
+                    });
                 }
 
-                return updated;
+                const persisted = await tx.document.findFirst({
+                    where: { id: updated.id },
+                    include: {
+                        uploadedBy: { select: { id: true, name: true } },
+                    },
+                });
+                if (!persisted) {
+                    throw new Error('Updated document disappeared before transaction commit');
+                }
+                return persisted;
             });
             res.json({ success: true, data: toManualResponse(doc) });
         } catch (error) {
             if (error instanceof ManualRequestError || error instanceof FacilityScopeError) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
+                const code = error instanceof ManualRequestError
+                    ? error.code
+                    : 'FACILITY_ACCESS_DENIED';
+                sendManualError(res, error.statusCode, code, error.message);
                 return;
             }
-            res.status(500).json({ success: false, error: 'Failed to update document' });
+            sendManualError(res, 500, 'MANUAL_UPDATE_FAILED', 'Failed to update document');
         }
     }
 );
@@ -621,26 +905,52 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
-            const existing = await db.document.findFirst({
-                where: { id: req.params.id }
-            });
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Document not found' });
-                return;
-            }
+            const deletedFilePath = await db.$transaction(async (tx) => {
+                const locked = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id", "filePath"
+                    FROM "documents"
+                    WHERE "id" = ${req.params.id}
+                      AND "companyId" = ${req.user!.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string; filePath: string }>;
+                if (locked.length === 0) {
+                    throw new ManualRequestError(404, 'MANUAL_NOT_FOUND', 'Document not found');
+                }
 
-            if (existing.filePath) {
-                // Resolve relative path to absolute for file deletion
-                const absolutePath = resolveManualStoragePath(existing.filePath);
-                if (fs.existsSync(absolutePath)) {
-                    fs.unlinkSync(absolutePath);
+                await tx.documentEmbedding.deleteMany({
+                    where: {
+                        documentId: req.params.id,
+                        companyId: req.user!.companyId,
+                    },
+                });
+                await tx.document.delete({ where: { id: req.params.id } });
+                return locked[0].filePath;
+            });
+
+            try {
+                const absolutePath = resolveManualStoragePath(deletedFilePath);
+                await fs.promises.unlink(absolutePath);
+            } catch (error) {
+                const errorCode = (error as NodeJS.ErrnoException).code;
+                if (errorCode !== 'ENOENT') {
+                    logger.warn('Manual row deleted but owned file cleanup failed', {
+                        documentId: req.params.id,
+                        error: error instanceof Error ? error.message : String(error),
+                    });
                 }
             }
-
-            await db.document.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Document deleted' });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to delete document' });
+        } catch (error) {
+            if (error instanceof ManualRequestError) {
+                sendManualError(res, error.statusCode, error.code, error.message);
+                return;
+            }
+            logger.error('Manual delete failed before storage cleanup', {
+                documentId: req.params.id,
+                companyId: req.user!.companyId,
+                error: error instanceof Error ? error.message : String(error),
+            });
+            sendManualError(res, 500, 'MANUAL_DELETE_FAILED', 'Failed to delete document');
         }
     }
 );

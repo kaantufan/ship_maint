@@ -1616,6 +1616,32 @@
     "clickToSelect": "クリックしてファイルを選択",
     "enterTitle": "マニュアルのタイトルを入力",
     "uploaded": "マニュアルがアップロードされました。バックグラウンドでインデックス作成中です",
+    "uploadedReady": "マニュアルがアップロードされ、AI検索の準備ができました",
+    "uploadedIndexFailed": "マニュアルは保存されましたが、インデックス作成を開始できませんでした。マニュアルカードから再試行できます。",
+    "uploadedStorageOnly": "マニュアルは保存されました。現在、AI検索では利用できません。",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "未インデックス",
+        "QUEUED": "待機中",
+        "PROCESSING": "インデックス作成中",
+        "READY": "準備完了",
+        "FAILED": "インデックス作成失敗"
+      },
+      "retry": "インデックス作成を再試行",
+      "retryQueued": "再試行をキューに追加しました",
+      "retryFailed": "インデックス作成を再試行できませんでした",
+      "stale": "このインデックス処理は応答していません。安全に再試行できます。",
+      "error": {
+        "UNKNOWN": "直近のインデックス作成が完了しませんでした。",
+        "FACILITY_REQUIRED": "インデックス作成前に、このマニュアルを施設へ割り当ててください。",
+        "UNSUPPORTED_FORMAT": "この形式は保存できますが、インデックス化できません。",
+        "QUEUE_UNAVAILABLE": "インデックスサービスは一時的に利用できません。",
+        "QUEUE_ENQUEUE_FAILED": "インデックス要求をキューに追加できませんでした。",
+        "EXTRACTION_EMPTY": "このファイルにインデックス化できるテキストがありません。",
+        "PROCESSING_FAILED": "直近のインデックス作成に失敗しました。",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "既存インデックスは利用できますが、ページ引用のため再インデックスを推奨します。"
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "技術マニュアル",
       "USER_GUIDE": "ユーザーガイド",

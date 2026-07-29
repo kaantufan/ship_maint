@@ -21,6 +21,11 @@ vi.mock('../services/ai/chatService', () => ({
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../queues', () => ({
     scheduleDocumentProcessing: mockScheduleDocumentProcessing,
+    isDocumentRagFileTypeSupported: (fileType: string) => [
+        'application/pdf',
+        'text/plain',
+        'text/markdown',
+    ].includes(fileType),
 }));
 vi.mock('../config/logger', () => ({
     default: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
@@ -30,13 +35,23 @@ vi.mock('express-rate-limit', () => ({
 }));
 
 import aiRouter from './ai';
+import {
+    aiRateLimitBurst,
+    aiRateLimitDaily,
+} from '../middleware/aiRateLimits';
 
-function handler() {
+function routeStack() {
     const layer = (aiRouter as any).stack.find(
         (entry: any) => entry.route?.path === '/embed-document'
             && entry.route.methods.post,
     );
-    return layer.route.stack[layer.route.stack.length - 1].handle;
+    return layer.route.stack.map((
+        entry: { handle: (...args: unknown[]) => unknown },
+    ) => entry.handle);
+}
+
+function handler() {
+    return routeStack().at(-1)!;
 }
 
 function response() {
@@ -67,7 +82,10 @@ function request(role: UserRole = UserRole.ADMIN) {
 
 function database() {
     return {
-        document: { findFirst: vi.fn() },
+        document: {
+            findFirst: vi.fn(),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
         facility: { findFirst: vi.fn().mockResolvedValue({ id: 'facility-a' }) },
         facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
     } as any;
@@ -90,6 +108,8 @@ function indirectDocument(overrides: Record<string, unknown> = {}) {
         maintenanceRecord: null,
         workOrderId: null,
         workOrder: null,
+        ragChunkCount: 0,
+        ragIndexedAt: null,
         ...overrides,
     };
 }
@@ -104,6 +124,13 @@ describe('POST /ai/embed-document canonical facility scope', () => {
         mockScheduleDocumentProcessing.mockResolvedValue({ id: 'job-1' });
     });
 
+    it('uses the shared cost-bearing AI limiter instances', () => {
+        expect(routeStack()).toEqual(expect.arrayContaining([
+            aiRateLimitBurst,
+            aiRateLimitDaily,
+        ]));
+    });
+
     it('propagates an indirect parent facility instead of the nullable direct FK', async () => {
         db.document.findFirst.mockResolvedValue(indirectDocument());
         const res = response();
@@ -111,16 +138,20 @@ describe('POST /ai/embed-document canonical facility scope', () => {
         await handler()(request(), res);
 
         expect(res.statusCode).toBe(200);
-        expect(mockScheduleDocumentProcessing).toHaveBeenCalledWith({
-            documentId: 'document-1',
-            companyId: 'company-1',
-            facilityId: 'facility-a',
-            filePath: 'company-1/documents/pump.pdf',
-            fileType: 'application/pdf',
-            fileName: 'Pump manual',
-            uploadedById: 'user-1',
-            category: 'TECHNICAL_MANUAL',
-        });
+        expect(mockScheduleDocumentProcessing).toHaveBeenCalledWith(
+            {
+                documentId: 'document-1',
+                companyId: 'company-1',
+                facilityId: 'facility-a',
+                filePath: 'company-1/documents/pump.pdf',
+                fileType: 'application/pdf',
+                fileName: 'Pump manual',
+                uploadedById: 'user-1',
+                category: 'TECHNICAL_MANUAL',
+                ragAttemptToken: expect.any(String),
+            },
+            { jobId: expect.stringMatching(/^doc-attempt-[0-9a-f-]{36}$/) },
+        );
     });
 
     it('rejects a truly organization-wide document instead of queuing NULL scope', async () => {

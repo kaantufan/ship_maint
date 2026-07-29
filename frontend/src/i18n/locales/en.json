@@ -1794,6 +1794,32 @@
     "clickToSelect": "Click to select file",
     "enterTitle": "Enter manual title",
     "uploaded": "Manual uploaded, indexing in background",
+    "uploadedReady": "Manual uploaded and ready for AI search",
+    "uploadedIndexFailed": "Manual stored, but indexing could not start. You can retry from the manual card.",
+    "uploadedStorageOnly": "Manual stored. It is not currently available to AI search.",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "Not indexed",
+        "QUEUED": "Queued",
+        "PROCESSING": "Indexing",
+        "READY": "Ready",
+        "FAILED": "Indexing failed"
+      },
+      "retry": "Retry indexing",
+      "retryQueued": "Indexing retry queued",
+      "retryFailed": "Could not retry indexing",
+      "stale": "This indexing attempt stopped responding. You can retry it safely.",
+      "error": {
+        "UNKNOWN": "The latest indexing attempt did not complete.",
+        "FACILITY_REQUIRED": "Assign this manual to a facility before indexing.",
+        "UNSUPPORTED_FORMAT": "This file format can be stored but cannot be indexed.",
+        "QUEUE_UNAVAILABLE": "The indexing service is temporarily unavailable.",
+        "QUEUE_ENQUEUE_FAILED": "The indexing request could not be queued.",
+        "EXTRACTION_EMPTY": "No indexable text was found in this file.",
+        "PROCESSING_FAILED": "The latest indexing attempt failed.",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "This existing index is usable, but re-indexing is recommended for page citations."
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "Technical Manual",
       "USER_GUIDE": "User Guide",

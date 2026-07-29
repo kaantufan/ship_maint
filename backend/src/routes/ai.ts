@@ -4,7 +4,6 @@ import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { chat, streamChat as streamChatSvc, checkChatHealth } from '../services/ai/chatService';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { scheduleDocumentProcessing } from '../queues';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
 import { ForbiddenError } from '../utils/errors';
@@ -16,43 +15,26 @@ import {
   FacilityScopeError,
   assertDocumentFacilityAccess,
 } from '../services/facilityScopeService';
+import {
+  isDocumentRagEligible,
+  queueDocumentRagIndex,
+} from '../services/ai/documentRagIndexState';
+import {
+  aiRateLimitBurst,
+  aiRateLimitDaily,
+  aiUserRateLimitKey,
+} from '../middleware/aiRateLimits';
 
 const router = Router();
 
 // --- Rate limiter for AI endpoints ---
-
-// Per-user key — rate-limit kullanici bazli (default IP yerine)
-const aiUserKey = (req: Request) => (req as any).user?.id || req.ip || 'anon';
-
-// Anti-burst: kullanici dakikada en fazla 5 AI sorgusu
-// P3-05 hardening (12 May 2026): validate:false added for parity with other
-// limiters in index.ts — silences express-rate-limit's IP-validation warning
-// at boot when running behind a CF→Caddy proxy chain.
-const aiRateLimitBurst = rateLimit({
-  windowMs: 60 * 1000,
-  max: 5,
-  keyGenerator: aiUserKey,
-  message: { error: { code: 'AI_BURST_LIMIT', message: 'Cok hizli istek atiyorsunuz. Lutfen biraz bekleyin.' } },
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: false});
-
-// Daily cap: kullanici basina gunluk 100 AI sorgusu (anti-abuse + butce kontrolu)
-const aiRateLimitDaily = rateLimit({
-  windowMs: 24 * 60 * 60 * 1000,
-  max: 100,
-  keyGenerator: aiUserKey,
-  message: { error: { code: 'AI_DAILY_LIMIT', message: 'Gunluk AI sorgu limitiniz (100) doldu. Yarin tekrar deneyin.' } },
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: false});
 
 // Status polling is cheaper than chat but still reaches the provider when the
 // short service cache expires. Keep it user-scoped and bounded independently.
 const aiStatusRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 12,
-  keyGenerator: aiUserKey,
+  keyGenerator: aiUserRateLimitKey,
   message: { error: { code: 'AI_STATUS_LIMIT', message: 'Too many AI status checks. Please try again shortly.' } },
   standardHeaders: true,
   legacyHeaders: false,
@@ -296,31 +278,47 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
           message: 'Document must belong to a facility before embedding',
         }});
     }
-
-    // Queue the document for async embedding via BullMQ
-    const job = await scheduleDocumentProcessing({
-      documentId,
-      companyId: req.user!.companyId,
-      facilityId: docFacilityId,
-      filePath: document.filePath,
-      fileType: document.fileType,
-      fileName: document.title || document.fileName || 'untitled',
-      uploadedById: req.user!.id,
-      category: document.category});
-
-    if (!job) {
-      return res.status(503).json({
-        error: { code: 'SERVICE_UNAVAILABLE', message: 'Document processing queue is not available. Redis may be offline.' }});
+    if (!isDocumentRagEligible(document.fileName, document.fileType)) {
+      return res.status(409).json({
+        error: {
+          code: 'UNSUPPORTED_DOCUMENT_FORMAT',
+          message: 'Document format is not supported for indexing',
+        }});
     }
 
-    logger.info('Document embedding job queued', { documentId, jobId: job.id });
+    const queueResult = await queueDocumentRagIndex({
+      db: tenantDb,
+      document,
+      companyId: req.user!.companyId,
+      facilityId: docFacilityId,
+      actorId: req.user!.id,
+    });
+    if (queueResult.kind === 'already_active') {
+      return res.status(409).json({
+        error: {
+          code: 'RAG_INDEX_ALREADY_ACTIVE',
+          message: 'Document indexing is already queued or processing',
+        }});
+    }
+    if (queueResult.kind === 'unavailable') {
+      return res.status(503).json({
+        error: {
+          code: queueResult.errorCode,
+          message: 'Document processing queue is not available',
+        }});
+    }
+
+    logger.info('Document embedding job queued', {
+      documentId,
+      jobId: queueResult.jobId,
+    });
 
     res.json({
       success: true,
       data: {
         status: 'queued',
         documentId,
-        jobId: job.id,
+        jobId: queueResult.jobId,
         message: 'Document embedding will be processed asynchronously'}});
   } catch (error) {
     logger.error('Document embedding request failed', {

@@ -1,5 +1,66 @@
 import api, { API_BASE_URL } from '../client';
 
+export type DocumentRagStatus = 'NOT_INDEXED' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED';
+
+export type ManualCategory =
+    | 'MAINTENANCE_RECORD'
+    | 'TECHNICAL_MANUAL'
+    | 'USER_GUIDE'
+    | 'GENERAL';
+
+export interface ManualDocument {
+    id: string;
+    title: string | null;
+    description: string | null;
+    fileName: string;
+    fileType: string;
+    fileSize: number;
+    category: ManualCategory;
+    facilityId: string | null;
+    facility?: { id: string; name: string } | null;
+    system?: { id: string; name: string } | null;
+    part?: { id: string; name: string } | null;
+    createdAt: string;
+    ragStatus: DocumentRagStatus;
+    ragLastAttemptErrorCode: string | null;
+    ragChunkCount: number;
+    ragPageCount: number | null;
+    ragQueuedAt: string | null;
+    ragStartedAt: string | null;
+    ragIndexedAt: string | null;
+    ragLastAttemptAt: string | null;
+    ragAttemptCount: number;
+    ragIsStale: boolean;
+}
+
+export interface ManualRagStatusProjection {
+    documentId: string;
+    status: DocumentRagStatus;
+    lastAttemptErrorCode: string | null;
+    chunkCount: number;
+    pageCount: number | null;
+    queuedAt: string | null;
+    startedAt: string | null;
+    indexedAt: string | null;
+    lastAttemptAt: string | null;
+    attemptCount: number;
+    isStale: boolean;
+}
+
+interface ApiSuccess<T> {
+    success: true;
+    data: T;
+}
+
+export interface ManualUpdateInput {
+    title?: string;
+    description?: string | null;
+    category?: ManualCategory;
+    facilityId?: string | null;
+    systemId?: string | null;
+    partId?: string | null;
+}
+
 export class DownloadWindowBlockedError extends Error {
     constructor() {
         super('Download window was blocked');
@@ -62,22 +123,30 @@ export const documentsAPI = {
 };
 
 export const manualsAPI = {
-    getAll: async (params?: Record<string, string>) => {
+    getAll: async (params?: Record<string, string>): Promise<ApiSuccess<ManualDocument[]>> => {
         const { data } = await api.get('/manuals', { params });
         return data;
     },
-    upload: async (formData: FormData) => {
+    upload: async (formData: FormData): Promise<ApiSuccess<ManualDocument>> => {
         const { data } = await api.post('/manuals', formData, {
             headers: { 'Content-Type': 'multipart/form-data' }
         });
         return data;
     },
-    update: async (id: string, manualData: any) => {
+    update: async (id: string, manualData: ManualUpdateInput): Promise<ApiSuccess<ManualDocument>> => {
         const { data } = await api.put(`/manuals/${id}`, manualData);
         return data;
     },
     delete: async (id: string) => {
         const { data } = await api.delete(`/manuals/${id}`);
+        return data;
+    },
+    getRagStatus: async (id: string): Promise<ApiSuccess<ManualRagStatusProjection>> => {
+        const { data } = await api.get(`/manuals/${encodeURIComponent(id)}/rag-status`);
+        return data;
+    },
+    retryRagIndex: async (id: string): Promise<ApiSuccess<ManualRagStatusProjection>> => {
+        const { data } = await api.post(`/manuals/${encodeURIComponent(id)}/rag-retry`);
         return data;
     },
     getDownloadUrl: (id: string) => `${API_BASE_URL}/manuals/${encodeURIComponent(id)}/download`,

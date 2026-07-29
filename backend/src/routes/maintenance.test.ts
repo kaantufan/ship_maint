@@ -95,6 +95,18 @@ function getRouteHandler(router: any, method: string, path: string) {
 
 let mockPrisma: MockPrismaClient;
 
+const INTERNAL_RAG_DOCUMENT = {
+    id: 'doc-rag-1',
+    fileName: 'maintenance-proof.pdf',
+    filePath: 'company-1/documents/private-proof.pdf',
+    ragAttemptToken: 'internal-rag-attempt-token',
+};
+
+const PUBLIC_RAG_DOCUMENT = {
+    id: 'doc-rag-1',
+    fileName: 'maintenance-proof.pdf',
+};
+
 beforeEach(() => {
     vi.clearAllMocks();
     mockPrisma = createMockPrisma();
@@ -115,7 +127,10 @@ describe('Maintenance Routes', () => {
 
         it('returns paginated maintenance records with default pagination', async () => {
             const records = [
-                buildMaintenanceRecord({ id: 'mr-1' }),
+                {
+                    ...buildMaintenanceRecord({ id: 'mr-1' }),
+                    documents: [INTERNAL_RAG_DOCUMENT],
+                },
                 buildMaintenanceRecord({ id: 'mr-2' }),
             ];
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue(records);
@@ -130,6 +145,10 @@ describe('Maintenance Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data).toHaveLength(2);
+            expect(res.body.data[0]).toEqual({
+                ...records[0],
+                documents: [PUBLIC_RAG_DOCUMENT],
+            });
             expect(res.body.pagination).toEqual({
                 page: 1,
                 limit: 20,
@@ -463,7 +482,10 @@ describe('Maintenance Routes', () => {
         const handler = getRouteHandler(maintenanceRouter, 'get', '/:id');
 
         it('returns a record when found', async () => {
-            const record = buildMaintenanceRecord({ id: 'mr-100' });
+            const record = {
+                ...buildMaintenanceRecord({ id: 'mr-100' }),
+                documents: [INTERNAL_RAG_DOCUMENT],
+            };
             mockPrisma.maintenanceRecord.findFirst.mockResolvedValue(record);
 
             const req = createMockReq({
@@ -474,7 +496,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(record);
+            expect(res.body.data).toEqual({
+                ...record,
+                documents: [PUBLIC_RAG_DOCUMENT],
+            });
         });
 
         it('does not fetch or serialize technician and approver identities for REQUESTER detail', async () => {
@@ -558,7 +583,10 @@ describe('Maintenance Routes', () => {
         const handler = getRouteHandler(maintenanceRouter, 'post', '/');
 
         it('creates a record successfully and returns 201', async () => {
-            const created = buildMaintenanceRecord({ id: 'mr-new' });
+            const created = {
+                ...buildMaintenanceRecord({ id: 'mr-new' }),
+                documents: [INTERNAL_RAG_DOCUMENT],
+            };
             mockCreateMaintenanceRecord.mockResolvedValue(created);
 
             const req = createMockReq({
@@ -573,7 +601,10 @@ describe('Maintenance Routes', () => {
 
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(created);
+            expect(res.body.data).toEqual({
+                ...created,
+                documents: [PUBLIC_RAG_DOCUMENT],
+            });
             expect(mockCreateMaintenanceRecord).toHaveBeenCalledWith(
                 mockPrisma,
                 req.body,
@@ -670,7 +701,13 @@ describe('Maintenance Routes', () => {
         const handler = getRouteHandler(maintenanceRouter, 'put', '/:id');
 
         it('updates a record successfully', async () => {
-            const updated = buildMaintenanceRecord({ id: 'mr-1', workDescription: 'Updated description' });
+            const updated = {
+                ...buildMaintenanceRecord({
+                    id: 'mr-1',
+                    workDescription: 'Updated description',
+                }),
+                documents: [INTERNAL_RAG_DOCUMENT],
+            };
             mockUpdateMaintenanceRecord.mockResolvedValue(updated);
 
             const req = createMockReq({
@@ -682,7 +719,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(updated);
+            expect(res.body.data).toEqual({
+                ...updated,
+                documents: [PUBLIC_RAG_DOCUMENT],
+            });
             expect(mockUpdateMaintenanceRecord).toHaveBeenCalledWith(
                 mockPrisma,
                 'mr-1',
@@ -781,7 +821,10 @@ describe('Maintenance Routes', () => {
         const handler = getRouteHandler(maintenanceRouter, 'patch', '/:id/review');
 
         it('approves a record successfully', async () => {
-            const reviewed = buildMaintenanceRecord({ id: 'mr-1', status: 'APPROVED' });
+            const reviewed = {
+                ...buildMaintenanceRecord({ id: 'mr-1', status: 'APPROVED' }),
+                documents: [INTERNAL_RAG_DOCUMENT],
+            };
             mockReviewMaintenanceRecord.mockResolvedValue(reviewed);
 
             const req = createMockReq({
@@ -793,7 +836,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
-            expect(res.body.data).toEqual(reviewed);
+            expect(res.body.data).toEqual({
+                ...reviewed,
+                documents: [PUBLIC_RAG_DOCUMENT],
+            });
             expect(mockReviewMaintenanceRecord).toHaveBeenCalledWith(
                 mockPrisma,
                 'mr-1',

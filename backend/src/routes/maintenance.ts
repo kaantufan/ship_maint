@@ -623,6 +623,7 @@ const toMaintenanceRecordResponse = (
         safeRecord.documents = record.documents.map((document: Record<string, unknown>) => {
             const safeDocument = { ...document };
             delete safeDocument.filePath;
+            delete safeDocument.ragAttemptToken;
             if (redactPersonnelIdentities) {
                 delete safeDocument.uploadedById;
                 delete safeDocument.uploadedBy;

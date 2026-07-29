@@ -12,6 +12,41 @@ const data: DocumentJobData = {
 };
 
 describe('document processing terminal requeue', () => {
+    it('adds a new attempt job while an older attempt for the same document is still active', async () => {
+        const oldAttempt = {
+            id: 'doc-attempt-old-token',
+            getState: vi.fn().mockResolvedValue('active'),
+            remove: vi.fn(),
+        };
+        const newAttempt = { id: 'doc-attempt-new-token' };
+        const queue = {
+            getJob: vi.fn(async (jobId: string) =>
+                jobId === oldAttempt.id ? oldAttempt : null
+            ),
+            add: vi.fn().mockResolvedValue(newAttempt),
+        } as unknown as Parameters<typeof enqueueDocumentProcessing>[0];
+        const retryData = {
+            ...data,
+            ragAttemptToken: 'new-token',
+        };
+
+        const result = await enqueueDocumentProcessing(
+            queue,
+            retryData,
+            { jobId: 'doc-attempt-new-token' },
+        );
+
+        expect(queue.getJob).toHaveBeenCalledTimes(1);
+        expect(queue.getJob).toHaveBeenCalledWith('doc-attempt-new-token');
+        expect(queue.add).toHaveBeenCalledWith(
+            'process-document',
+            retryData,
+            expect.objectContaining({ jobId: 'doc-attempt-new-token' }),
+        );
+        expect(oldAttempt.remove).not.toHaveBeenCalled();
+        expect(result).toBe(newAttempt);
+    });
+
     it.each(['completed', 'failed', 'unknown'])(
         'removes a retained %s generation before re-adding the stable job id',
         async (state) => {

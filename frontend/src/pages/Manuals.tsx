@@ -4,11 +4,15 @@ import { useTranslation } from 'react-i18next';
 import { manualsAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
+    ArrowsClockwise,
+    CheckCircle,
+    Clock,
     DownloadSimple as Download,
     Trash as Trash2,
     CircleNotch as Loader2,
     FileText,
-    UploadSimple as Upload
+    UploadSimple as Upload,
+    WarningCircle,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
@@ -19,6 +23,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
+import type { ManualDocument } from '../services/api/documents';
 
 interface ManualForm {
     title: string;
@@ -26,6 +31,17 @@ interface ManualForm {
     category: string;
     facilityId: string;
     systemId: string;
+}
+
+export function getManualUploadSuccessKey(
+    manual: Pick<ManualDocument, 'ragStatus'>,
+): string {
+    if (manual.ragStatus === 'READY') return 'manuals.uploadedReady';
+    if (manual.ragStatus === 'FAILED') return 'manuals.uploadedIndexFailed';
+    if (manual.ragStatus === 'QUEUED' || manual.ragStatus === 'PROCESSING') {
+        return 'manuals.uploaded';
+    }
+    return 'manuals.uploadedStorageOnly';
 }
 
 export default function Manuals() {
@@ -45,11 +61,18 @@ export default function Manuals() {
     const { data: manualsData, isLoading } = useQuery({
         queryKey: queryKeys.manuals.all(categoryFilter, facilityFilter),
         queryFn: () => {
-            const params: any = {};
+            const params: Record<string, string> = {};
             if (categoryFilter) params.category = categoryFilter;
             if (facilityFilter) params.facilityId = facilityFilter;
             return manualsAPI.getAll(params);
-        }
+        },
+        refetchInterval: (query) => {
+            const documents = query.state.data?.data ?? [];
+            return documents.some((manual) =>
+                (manual.ragStatus === 'QUEUED' || manual.ragStatus === 'PROCESSING')
+                && !manual.ragIsStale
+            ) ? 2500 : false;
+        },
     });
 
     const { data: facilitiesData } = useQuery({
@@ -59,9 +82,9 @@ export default function Manuals() {
 
     const uploadMutation = useMutation({
         mutationFn: (formData: FormData) => manualsAPI.upload(formData),
-        onSuccess: () => {
+        onSuccess: (response) => {
             queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
-            toast.success(t('manuals.uploaded'));
+            toast.success(t(getManualUploadSuccessKey(response.data)));
             closeModal();
         },
         onError: () => toast.error(t('manuals.uploadFailed'))
@@ -75,6 +98,15 @@ export default function Manuals() {
             setDeleteId(null);
         },
         onError: () => toast.error(t('manuals.deleteFailed'))
+    });
+
+    const retryRagMutation = useMutation({
+        mutationFn: (id: string) => manualsAPI.retryRagIndex(id),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
+            toast.success(t('manuals.rag.retryQueued'));
+        },
+        onError: () => toast.error(t('manuals.rag.retryFailed')),
     });
 
     const closeModal = () => {
@@ -98,11 +130,42 @@ export default function Manuals() {
         uploadMutation.mutate(formData);
     };
 
-    const manuals = (manualsData?.data || []).filter((m: any) =>
+    const manuals = (manualsData?.data || []).filter((m) =>
         !search || m.title?.toLowerCase().includes(search.toLowerCase()) || m.description?.toLowerCase().includes(search.toLowerCase())
     );
 
-    const facilities = facilitiesData?.data || [];
+    const facilities = (facilitiesData?.data || []) as Array<{ id: string; name: string }>;
+
+    const retryableRagErrorCodes = new Set([
+        'EXTRACTION_EMPTY',
+        'LEGACY_CITATION_METADATA_INCOMPLETE',
+        'PROCESSING_FAILED',
+        'QUEUE_ENQUEUE_FAILED',
+        'QUEUE_UNAVAILABLE',
+    ]);
+
+    const isRetryableRagState = (manual: ManualDocument) =>
+        manual.ragIsStale
+        || manual.ragStatus === 'FAILED'
+        || (
+            manual.ragStatus === 'READY'
+            && manual.ragLastAttemptErrorCode !== null
+            && retryableRagErrorCodes.has(manual.ragLastAttemptErrorCode)
+        );
+
+    const ragBadgeClass = (status: ManualDocument['ragStatus']) => {
+        if (status === 'READY') return 'badge-success';
+        if (status === 'FAILED') return 'badge-danger';
+        if (status === 'QUEUED' || status === 'PROCESSING') return 'badge-warning';
+        return '';
+    };
+
+    const ragStatusIcon = (status: ManualDocument['ragStatus']) => {
+        if (status === 'READY') return <CheckCircle className="h-3.5 w-3.5" />;
+        if (status === 'FAILED') return <WarningCircle className="h-3.5 w-3.5" />;
+        if (status === 'PROCESSING') return <Loader2 className="h-3.5 w-3.5 animate-spin" />;
+        return <Clock className="h-3.5 w-3.5" />;
+    };
 
     const getFileIcon = (fileName: string) => {
         const ext = fileName?.split('.').pop()?.toLowerCase();
@@ -146,7 +209,7 @@ export default function Manuals() {
                 </select>
                 <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-h-11 min-w-[160px]" aria-label={t('manuals.allFacilities')}>
                     <option value="">{t('manuals.allFacilities')}</option>
-                    {facilities.map((f: any) => (
+                    {facilities.map((f) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                     ))}
                 </select>
@@ -169,7 +232,7 @@ export default function Manuals() {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {manuals.map((manual: any) => (
+                    {manuals.map((manual) => (
                         <div key={manual.id} className="card hover:shadow-panel-hover transition-all duration-200 ease-maritime group">
                             <div className="flex items-start gap-3">
                                 <span className="text-2xl">{getFileIcon(manual.fileName)}</span>
@@ -193,12 +256,44 @@ export default function Manuals() {
                                 {manual.system && (
                                     <span className="badge text-xs">{manual.system.name}</span>
                                 )}
+                                <span className={`badge text-xs inline-flex items-center gap-1 ${ragBadgeClass(manual.ragStatus)}`}>
+                                    {ragStatusIcon(manual.ragStatus)}
+                                    {t(`manuals.rag.status.${manual.ragStatus}`)}
+                                </span>
                             </div>
+                            {manual.ragLastAttemptErrorCode && (
+                                <p className="mt-2 text-xs text-n-muted" role="status">
+                                    {t(
+                                        `manuals.rag.error.${manual.ragLastAttemptErrorCode}`,
+                                        { defaultValue: t('manuals.rag.error.UNKNOWN') },
+                                    )}
+                                </p>
+                            )}
+                            {manual.ragIsStale && !manual.ragLastAttemptErrorCode && (
+                                <p className="mt-2 text-xs text-n-muted" role="status">
+                                    {t('manuals.rag.stale')}
+                                </p>
+                            )}
                             <div className="mt-3 flex items-center justify-between text-xs text-n-muted">
                                 <span>{manual.fileName} · {formatFileSize(manual.fileSize)}</span>
                                 <span>{manual.createdAt && format(new Date(manual.createdAt), 'dd MMM yyyy', { locale: enUS })}</span>
                             </div>
                             <div className="mt-3 flex justify-end gap-2 border-t border-n-border pt-3">
+                                {isRetryableRagState(manual) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => retryRagMutation.mutate(manual.id)}
+                                        disabled={retryRagMutation.isPending}
+                                        className="btn-secondary btn-sm"
+                                    >
+                                        {retryRagMutation.isPending ? (
+                                            <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
+                                        ) : (
+                                            <ArrowsClockwise className="w-3.5 h-3.5 mr-1" />
+                                        )}
+                                        {t('manuals.rag.retry')}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     aria-label={t('manuals.download')}
@@ -246,7 +341,7 @@ export default function Manuals() {
                             <label className="label">{term.facility}</label>
                             <select {...register('facilityId')} className="select">
                                 <option value="">{t('manuals.general')} ({t('manuals.notTied')} {term.facility.toLowerCase()})</option>
-                                {facilities.map((f: any) => (
+                                {facilities.map((f) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
                             </select>

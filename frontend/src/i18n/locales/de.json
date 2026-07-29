@@ -1498,6 +1498,32 @@
     "clickToSelect": "Klicken zum Auswählen",
     "enterTitle": "Titel eingeben",
     "uploaded": "Handbuch hochgeladen, Indexierung im Hintergrund",
+    "uploadedReady": "Handbuch hochgeladen und für die KI-Suche bereit",
+    "uploadedIndexFailed": "Handbuch gespeichert, aber die Indexierung konnte nicht gestartet werden. Sie können sie auf der Handbuchkarte erneut versuchen.",
+    "uploadedStorageOnly": "Handbuch gespeichert. Es ist derzeit nicht für die KI-Suche verfügbar.",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "Nicht indexiert",
+        "QUEUED": "In Warteschlange",
+        "PROCESSING": "Wird indexiert",
+        "READY": "Bereit",
+        "FAILED": "Indexierung fehlgeschlagen"
+      },
+      "retry": "Indexierung wiederholen",
+      "retryQueued": "Erneute Indexierung wurde eingereiht",
+      "retryFailed": "Indexierung konnte nicht erneut gestartet werden",
+      "stale": "Dieser Indexierungsversuch reagiert nicht mehr. Sie können ihn sicher erneut starten.",
+      "error": {
+        "UNKNOWN": "Der letzte Indexierungsversuch wurde nicht abgeschlossen.",
+        "FACILITY_REQUIRED": "Ordnen Sie dieses Handbuch vor der Indexierung einem Standort zu.",
+        "UNSUPPORTED_FORMAT": "Dieses Dateiformat kann gespeichert, aber nicht indexiert werden.",
+        "QUEUE_UNAVAILABLE": "Der Indexierungsdienst ist vorübergehend nicht verfügbar.",
+        "QUEUE_ENQUEUE_FAILED": "Die Indexierungsanfrage konnte nicht eingereiht werden.",
+        "EXTRACTION_EMPTY": "In dieser Datei wurde kein indexierbarer Text gefunden.",
+        "PROCESSING_FAILED": "Der letzte Indexierungsversuch ist fehlgeschlagen.",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "Der vorhandene Index ist nutzbar; für Seitenangaben wird eine erneute Indexierung empfohlen."
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "Technisches Handbuch",
       "USER_GUIDE": "Benutzerhandbuch",

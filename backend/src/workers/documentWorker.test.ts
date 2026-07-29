@@ -26,6 +26,11 @@ vi.mock('bullmq', () => ({
 vi.mock('../queues', () => ({
     queueConnection: {},
     QUEUE_NAMES: { DOCUMENT_PROCESSING: 'document-processing' },
+    isDocumentRagFileTypeSupported: (fileType: string) => [
+        'application/pdf',
+        'text/plain',
+        'text/markdown',
+    ].includes(fileType),
 }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../services/ai/documentProcessor', () => ({
@@ -65,7 +70,11 @@ import { processDocumentJob } from './documentWorker';
 
 function database() {
     const db = {
-        document: { findFirst: vi.fn() },
+        document: {
+            findFirst: vi.fn(),
+            update: vi.fn().mockResolvedValue({}),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
         facility: { findFirst: vi.fn().mockResolvedValue({ id: 'facility-a' }) },
         $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked-row' }]),
         $executeRaw: vi.fn().mockResolvedValue(1),
@@ -75,7 +84,10 @@ function database() {
     return db;
 }
 
-function job(overrides: Record<string, unknown> = {}) {
+function job(
+    overrides: Record<string, unknown> = {},
+    jobOverrides: Record<string, unknown> = {},
+) {
     return {
         id: 'job-1',
         data: {
@@ -86,9 +98,13 @@ function job(overrides: Record<string, unknown> = {}) {
             fileType: 'image/jpeg',
             fileName: 'forged.pdf',
             uploadedById: 'user-1',
+            ragAttemptToken: 'attempt-1',
             ...overrides,
         },
         updateProgress: vi.fn().mockResolvedValue(undefined),
+        attemptsMade: 0,
+        opts: { attempts: 1 },
+        ...jobOverrides,
     } as any;
 }
 
@@ -108,6 +124,13 @@ function canonicalDocument(overrides: Record<string, unknown> = {}) {
         maintenanceRecord: null,
         workOrderId: null,
         workOrder: null,
+        ragStatus: 'PROCESSING',
+        ragChunkCount: 0,
+        ragPageCount: null,
+        ragIndexedAt: null,
+        ragLastAttemptAt: new Date('2026-07-29T09:00:00.000Z'),
+        ragLastAttemptErrorCode: null,
+        ragAttemptToken: 'attempt-1',
         ...overrides,
     };
 }
@@ -211,6 +234,150 @@ describe('document worker facility containment', () => {
         expect(db.$executeRaw).not.toHaveBeenCalled();
     });
 
+    it('moves the matching durable attempt to PROCESSING before downloading', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+
+        await processDocumentJob(job());
+
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+            }),
+            data: expect.objectContaining({
+                ragStatus: 'PROCESSING',
+                ragLastAttemptErrorCode: null,
+            }),
+        }));
+    });
+
+    it('ends an empty first extraction as FAILED without replacing embeddings', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockExtractText.mockResolvedValueOnce('');
+
+        await expect(processDocumentJob(job())).rejects.toThrow(
+            'No text could be extracted',
+        );
+
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.document.updateMany).toHaveBeenLastCalledWith({
+            where: {
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+                ragStatus: 'PROCESSING',
+            },
+            data: expect.objectContaining({
+                ragStatus: 'FAILED',
+                ragLastAttemptErrorCode: 'EXTRACTION_EMPTY',
+                ragChunkCount: 0,
+                ragIndexedAt: null,
+            }),
+        });
+    });
+
+    it('preserves a prior good index and READY state on final refresh failure', async () => {
+        const indexedAt = new Date('2026-07-01T00:00:00.000Z');
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            ragStatus: 'READY',
+            ragChunkCount: 9,
+            ragIndexedAt: indexedAt,
+        }));
+        mockGenerateEmbedding.mockRejectedValueOnce(new Error('provider unavailable'));
+
+        await expect(processDocumentJob(job())).rejects.toThrow('provider unavailable');
+
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.document.updateMany).toHaveBeenLastCalledWith({
+            where: {
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+                ragStatus: 'PROCESSING',
+            },
+            data: expect.objectContaining({
+                ragStatus: 'READY',
+                ragLastAttemptErrorCode: 'PROCESSING_FAILED',
+            }),
+        });
+        const failureData = db.document.updateMany.mock.calls.at(-1)?.[0].data;
+        expect(failureData).not.toHaveProperty('ragChunkCount');
+        expect(failureData).not.toHaveProperty('ragIndexedAt');
+    });
+
+    it('keeps PROCESSING and does not expose failure during an intermediate BullMQ retry', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockGenerateEmbedding.mockRejectedValueOnce(new Error('transient provider error'));
+
+        await expect(processDocumentJob(job({}, {
+            attemptsMade: 0,
+            opts: { attempts: 3 },
+        }))).rejects.toThrow('transient provider error');
+
+        expect(db.document.updateMany).toHaveBeenCalledTimes(1);
+        expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ ragStatus: 'PROCESSING' }),
+        }));
+    });
+
+    it('does not overwrite a document invalidated during an in-flight provider failure', async () => {
+        const canonical = canonicalDocument();
+        db.document.findFirst.mockImplementation(async (args: {
+            where?: { ragAttemptToken?: string; ragStatus?: string };
+        }) => {
+            if (
+                args.where?.ragAttemptToken === 'attempt-1'
+                && args.where?.ragStatus === 'PROCESSING'
+            ) {
+                // Simulates the metadata move transaction changing the durable
+                // status to NOT_INDEXED/FACILITY_REQUIRED before this catch.
+                return null;
+            }
+            return canonical;
+        });
+        mockGenerateEmbedding.mockRejectedValueOnce(new Error('provider unavailable'));
+
+        await expect(processDocumentJob(job())).rejects.toThrow('provider unavailable');
+
+        expect(db.document.updateMany).toHaveBeenCalledTimes(1);
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ ragStatus: 'PROCESSING' }),
+        }));
+    });
+
+    it('ignores a stale attempt token before download or provider cost', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            ragAttemptToken: 'newer-attempt',
+        }));
+        db.document.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        const result = await processDocumentJob(job());
+
+        expect(result.embeddingsCreated).toBe(0);
+        expect(mockGetSignedUrl).not.toHaveBeenCalled();
+        expect(mockGenerateEmbedding).not.toHaveBeenCalled();
+        expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+    });
+
+    it('commits replacement embeddings and READY counters in one transaction', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockChunkText.mockReturnValueOnce(['one', 'two']);
+        mockGenerateEmbedding
+            .mockResolvedValueOnce([0.1, 0.2])
+            .mockResolvedValueOnce([0.3, 0.4]);
+
+        await processDocumentJob(job());
+
+        expect(db.document.update).toHaveBeenCalledWith({
+            where: { id: 'document-1' },
+            data: expect.objectContaining({
+                ragStatus: 'READY',
+                ragLastAttemptErrorCode: null,
+                ragChunkCount: 2,
+                ragPageCount: null,
+                ragIndexedAt: expect.any(Date),
+            }),
+        });
+    });
+
     it('fails closed before download when a linked parent cannot resolve', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument({
             systemId: 'missing-system',
@@ -239,14 +406,39 @@ describe('document worker facility containment', () => {
         expect(db.$executeRaw).not.toHaveBeenCalled();
     });
 
-    it('rejects a document whose resolved facility is inactive', async () => {
-        db.document.findFirst.mockResolvedValue(canonicalDocument());
+    it('ends an attempt as FAILED when its resolved facility became inactive before start', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            ragStatus: 'QUEUED',
+        }));
         db.facility.findFirst.mockResolvedValue(null);
 
         await expect(processDocumentJob(job())).rejects.toThrow(
             'facility is inactive or unavailable',
         );
 
+        expect(db.document.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+                ragStatus: expect.objectContaining({
+                    in: expect.arrayContaining(['QUEUED']),
+                }),
+            }),
+            data: expect.objectContaining({ ragStatus: 'PROCESSING' }),
+        }));
+        expect(db.document.updateMany).toHaveBeenLastCalledWith({
+            where: {
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+                ragStatus: 'PROCESSING',
+            },
+            data: expect.objectContaining({
+                ragStatus: 'FAILED',
+                ragLastAttemptErrorCode: 'PROCESSING_FAILED',
+                ragChunkCount: 0,
+                ragIndexedAt: null,
+            }),
+        });
         expect(mockGetSignedUrl).not.toHaveBeenCalled();
         expect(db.$executeRaw).not.toHaveBeenCalled();
     });

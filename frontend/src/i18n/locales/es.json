@@ -1663,6 +1663,32 @@
     "clickToSelect": "Haga clic para seleccionar el archivo",
     "enterTitle": "Ingrese el título del manual",
     "uploaded": "Manual subido, indexando en segundo plano",
+    "uploadedReady": "Manual subido y listo para la búsqueda con IA",
+    "uploadedIndexFailed": "El manual se guardó, pero no se pudo iniciar la indexación. Puede reintentarlo desde la tarjeta del manual.",
+    "uploadedStorageOnly": "Manual guardado. Actualmente no está disponible para la búsqueda con IA.",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "Sin indexar",
+        "QUEUED": "En cola",
+        "PROCESSING": "Indexando",
+        "READY": "Listo",
+        "FAILED": "Indexación fallida"
+      },
+      "retry": "Reintentar indexación",
+      "retryQueued": "Reintento de indexación en cola",
+      "retryFailed": "No se pudo reintentar la indexación",
+      "stale": "Este intento de indexación dejó de responder. Puede reintentarlo de forma segura.",
+      "error": {
+        "UNKNOWN": "El último intento de indexación no se completó.",
+        "FACILITY_REQUIRED": "Asigne este manual a una instalación antes de indexarlo.",
+        "UNSUPPORTED_FORMAT": "Este formato puede almacenarse, pero no indexarse.",
+        "QUEUE_UNAVAILABLE": "El servicio de indexación no está disponible temporalmente.",
+        "QUEUE_ENQUEUE_FAILED": "La solicitud de indexación no pudo ponerse en cola.",
+        "EXTRACTION_EMPTY": "No se encontró texto indexable en este archivo.",
+        "PROCESSING_FAILED": "El último intento de indexación falló.",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "El índice existente es utilizable; se recomienda reindexar para obtener citas de página."
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "Manual técnico",
       "USER_GUIDE": "Guía de usuario",

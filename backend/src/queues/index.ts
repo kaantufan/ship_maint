@@ -111,6 +111,18 @@ export interface DocumentJobData {
     fileName: string;
     uploadedById: string;
     category?: string;
+    /** Immutable durable-attempt token; stale jobs must no-op. */
+    ragAttemptToken?: string;
+}
+
+export const DOCUMENT_RAG_SUPPORTED_FILE_TYPES = new Set([
+    'application/pdf',
+    'text/plain',
+    'text/markdown',
+]);
+
+export function isDocumentRagFileTypeSupported(fileType: string): boolean {
+    return DOCUMENT_RAG_SUPPORTED_FILE_TYPES.has(fileType);
 }
 
 export type PredictionAlgorithm = 'mtbf' | 'weibull' | 'anomaly';

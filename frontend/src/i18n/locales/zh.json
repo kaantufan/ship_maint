@@ -1612,6 +1612,32 @@
     "clickToSelect": "点击选择文件",
     "enterTitle": "输入手册标题",
     "uploaded": "手册已上传，正在后台建立索引",
+    "uploadedReady": "手册已上传，可用于 AI 搜索",
+    "uploadedIndexFailed": "手册已保存，但无法开始建立索引。您可以在手册卡片上重试。",
+    "uploadedStorageOnly": "手册已保存。目前无法用于 AI 搜索。",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "未建立索引",
+        "QUEUED": "排队中",
+        "PROCESSING": "正在建立索引",
+        "READY": "已就绪",
+        "FAILED": "索引失败"
+      },
+      "retry": "重试索引",
+      "retryQueued": "索引重试已加入队列",
+      "retryFailed": "无法重试索引",
+      "stale": "此索引任务已停止响应，您可以安全地重试。",
+      "error": {
+        "UNKNOWN": "最近一次索引未完成。",
+        "FACILITY_REQUIRED": "建立索引前，请将此手册分配到设施。",
+        "UNSUPPORTED_FORMAT": "此文件格式可以存储，但无法建立索引。",
+        "QUEUE_UNAVAILABLE": "索引服务暂时不可用。",
+        "QUEUE_ENQUEUE_FAILED": "索引请求无法加入队列。",
+        "EXTRACTION_EMPTY": "此文件中没有可建立索引的文本。",
+        "PROCESSING_FAILED": "最近一次索引失败。",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "现有索引可用；建议重新建立索引以获得页码引用。"
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "技术手册",
       "USER_GUIDE": "用户指南",

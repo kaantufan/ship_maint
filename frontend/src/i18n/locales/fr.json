@@ -1663,6 +1663,32 @@
     "clickToSelect": "Cliquez pour sélectionner un fichier",
     "enterTitle": "Saisissez le titre du manuel",
     "uploaded": "Manuel téléversé, indexation en arrière-plan",
+    "uploadedReady": "Manuel téléversé et prêt pour la recherche par IA",
+    "uploadedIndexFailed": "Le manuel a été enregistré, mais l’indexation n’a pas pu démarrer. Vous pouvez la relancer depuis la carte du manuel.",
+    "uploadedStorageOnly": "Manuel enregistré. Il n’est actuellement pas disponible pour la recherche par IA.",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "Non indexé",
+        "QUEUED": "En attente",
+        "PROCESSING": "Indexation en cours",
+        "READY": "Prêt",
+        "FAILED": "Échec de l’indexation"
+      },
+      "retry": "Relancer l’indexation",
+      "retryQueued": "Nouvelle indexation mise en attente",
+      "retryFailed": "Impossible de relancer l’indexation",
+      "stale": "Cette indexation ne répond plus. Vous pouvez la relancer en toute sécurité.",
+      "error": {
+        "UNKNOWN": "La dernière tentative d’indexation n’a pas abouti.",
+        "FACILITY_REQUIRED": "Associez ce manuel à un site avant de l’indexer.",
+        "UNSUPPORTED_FORMAT": "Ce format peut être stocké, mais pas indexé.",
+        "QUEUE_UNAVAILABLE": "Le service d’indexation est temporairement indisponible.",
+        "QUEUE_ENQUEUE_FAILED": "La demande d’indexation n’a pas pu être mise en attente.",
+        "EXTRACTION_EMPTY": "Aucun texte indexable n’a été trouvé dans ce fichier.",
+        "PROCESSING_FAILED": "La dernière tentative d’indexation a échoué.",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "L’index existant est utilisable ; une réindexation est recommandée pour les citations de pages."
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "Manuel technique",
       "USER_GUIDE": "Guide de l'utilisateur",

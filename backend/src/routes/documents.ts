@@ -19,9 +19,12 @@ import { protectedMediaHeaders } from '../middleware/protectedUploads';
 const router = Router();
 const storageService = getStorageService();
 
-function toDocumentUploadResponse<T extends { filePath?: unknown }>(document: T): Omit<T, 'filePath'> {
+function toDocumentUploadResponse<
+    T extends { filePath?: unknown; ragAttemptToken?: unknown },
+>(document: T): Omit<T, 'filePath' | 'ragAttemptToken'> {
     const safeDocument = { ...document };
     delete safeDocument.filePath;
+    delete safeDocument.ragAttemptToken;
     return safeDocument;
 }
 
@@ -397,18 +400,65 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const document = await db.document.findFirst({
-            where: { id },
-            include: DOCUMENT_FACILITY_INCLUDE,
-        });
+        const deletedFilePath = await db.$transaction(async (tx) => {
+            const locked = await tx.$queryRaw(Prisma.sql`
+                SELECT "id", "maintenanceRecordId", "workOrderId"
+                FROM "documents"
+                WHERE "id" = ${id}
+                  AND "companyId" = ${user.companyId}
+                FOR UPDATE
+            `) as Array<{
+                id: string;
+                maintenanceRecordId: string | null;
+                workOrderId: string | null;
+            }>;
+            if (locked.length === 0) {
+                throw new FacilityScopeError(
+                    404,
+                    'DOCUMENT_NOT_FOUND',
+                    'Document not found',
+                );
+            }
 
-        if (!document) {
-            res.status(404).json({ success: false, error: 'Document not found' });
-            return;
-        }
+            // Parent state is part of delete authorization. Lock in the same
+            // document -> maintenance -> work-order order as the indexing
+            // worker so approval/reassignment cannot race the policy check.
+            if (locked[0].maintenanceRecordId) {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "maintenance_records"
+                    WHERE "id" = ${locked[0].maintenanceRecordId}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `);
+            }
+            if (locked[0].workOrderId) {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "work_orders"
+                    WHERE "id" = ${locked[0].workOrderId}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `);
+            }
 
-        try {
-            await assertDocumentFacilityAccess(db, user, document);
+            const document = await tx.document.findFirst({
+                where: { id },
+                include: DOCUMENT_FACILITY_INCLUDE,
+            });
+            if (!document) {
+                throw new FacilityScopeError(
+                    404,
+                    'DOCUMENT_NOT_FOUND',
+                    'Document not found',
+                );
+            }
+
+            await assertDocumentFacilityAccess(
+                tx as unknown as ReturnType<typeof getTenantPrisma>,
+                user,
+                document,
+            );
             // Preserve ownership as the first mutation boundary so a caller who
             // does not own the row cannot infer its parent/action policy.
             if (document.uploadedById !== user.id && !isTenantAdmin(user.role)) {
@@ -444,17 +494,32 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                     facilityId: document.workOrder.facilityId!,
                 });
             }
-        } catch (error) {
-            if (sendDocumentScopeError(res, error, 'No access to this document')) return;
-            throw error;
-        }
 
-        // Keep the row as a retry handle when storage is unavailable; deleting the
-        // database record first would turn a transient failure into a permanent orphan.
-        await storageService.delete(document.filePath);
-        await db.document.delete({ where: { id } });
+            await tx.documentEmbedding.deleteMany({
+                where: {
+                    documentId: id,
+                    companyId: user.companyId,
+                },
+            });
+            await tx.document.delete({ where: { id } });
+            return document.filePath;
+        });
+
+        // Storage is not transactional. Once the database row and embeddings
+        // commit, the file is no longer reachable through the application;
+        // cleanup is best-effort and cannot resurrect a live-row split brain.
+        try {
+            await storageService.delete(deletedFilePath);
+        } catch (error) {
+            logger.warn('Post-delete document storage cleanup failed', {
+                documentId: id,
+                companyId: user.companyId,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
         res.json({ success: true, message: 'Document deleted' });
     } catch (error) {
+        if (sendDocumentScopeError(res, error, 'No access to this document')) return;
         logger.error('Delete error', { error });
         res.status(500).json({ success: false, error: 'Failed to delete document' });
     }

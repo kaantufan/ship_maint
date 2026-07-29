@@ -1645,6 +1645,32 @@
     "clickToSelect": "Dosya seçmek için tıklayın",
     "enterTitle": "Kılavuz başlığını girin",
     "uploaded": "Kılavuz yüklendi, indeksleme arka planda devam ediyor",
+    "uploadedReady": "Kılavuz yüklendi ve AI araması için hazır",
+    "uploadedIndexFailed": "Kılavuz kaydedildi ancak indeksleme başlatılamadı. Kılavuz kartından yeniden deneyebilirsiniz.",
+    "uploadedStorageOnly": "Kılavuz kaydedildi. Şu anda AI aramasında kullanılamıyor.",
+    "rag": {
+      "status": {
+        "NOT_INDEXED": "İndekslenmedi",
+        "QUEUED": "Sırada",
+        "PROCESSING": "İndeksleniyor",
+        "READY": "Hazır",
+        "FAILED": "İndeksleme başarısız"
+      },
+      "retry": "İndekslemeyi yeniden dene",
+      "retryQueued": "İndeksleme yeniden deneme sırasına alındı",
+      "retryFailed": "İndeksleme yeniden başlatılamadı",
+      "stale": "Bu indeksleme denemesi yanıt vermeyi kesti. Güvenle yeniden deneyebilirsiniz.",
+      "error": {
+        "UNKNOWN": "Son indeksleme denemesi tamamlanamadı.",
+        "FACILITY_REQUIRED": "İndekslemeden önce bu kılavuzu bir tesise bağlayın.",
+        "UNSUPPORTED_FORMAT": "Bu dosya saklanabilir ancak indekslenemez.",
+        "QUEUE_UNAVAILABLE": "İndeksleme hizmeti geçici olarak kullanılamıyor.",
+        "QUEUE_ENQUEUE_FAILED": "İndeksleme isteği sıraya alınamadı.",
+        "EXTRACTION_EMPTY": "Bu dosyada indekslenebilir metin bulunamadı.",
+        "PROCESSING_FAILED": "Son indeksleme denemesi başarısız oldu.",
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "Mevcut indeks kullanılabilir; sayfa atıfları için yeniden indeksleme önerilir."
+      }
+    },
     "categories": {
       "TECHNICAL_MANUAL": "Teknik Kılavuz",
       "USER_GUIDE": "Kullanıcı Kılavuzu",
