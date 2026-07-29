@@ -2,24 +2,94 @@
 
 ## Sonuç
 
-**Release sonucu: FUNCTIONAL NOT READY, PERFORMANCE NOT READY.**
+**Güncel A1 release sonucu: FUNCTIONAL NOT READY, PERFORMANCE READY.**
 
-Beş resmi üretici PDF'i izole PostgreSQL 16/pgvector + Redis ortamına başarıyla
-alındı: 5/5 doküman `READY`, toplam 1.806 chunk. Orijinal immutable artifact
-model provenance alanı eklenmeden üretildiği için kullanılan provider, chat
-modeli, embedding modeli ve embedding boyutu artifact düzeyinde
-**unknown/unverified** kabul edilir; kod varsayımları kriptografik koşu kanıtı
-yerine geçirilmez. Gerçek koşuda facility filtreli boş-B retrieval kontrolü, üç
-abstention senaryosu ve provider'a gönderilen bağlamın citation-subset kontrolü
-geçti. Buna karşılık retrieval, cevap gerçekliği, fiziksel sayfa atfı ve p95
-gecikme eşikleri geçmedi. R4 actor-authorization sertleştirmesi aşağıda ayrıca
-kapsamlandırılmıştır; gerçek provider koşusuna sonradan eklenmiş gibi sunulmaz.
+Beş resmi üretici PDF'i güncel production upload profiliyle izole PostgreSQL
+16/pgvector + Redis ortamına alındı: 5/5 doküman `READY`, 1.011 fiziksel sayfa
+ve toplam 4.317 chunk. Koşu OpenAI `gpt-4o-mini`,
+`text-embedding-3-small` ve 1.536 boyutlu embedding provenance'ını artifact'a
+doğrudan yazdı. End-to-end p95 2.507,1 ms ile 3 saniye eşiğini geçti; zararlı
+contradiction sayısı 0'a indi, üç abstention/isolation senaryosunun üçü de
+geçti ve citation/context subset oranı 1,00 oldu.
 
-Bu sonuç “RAG çalışmıyor” demek değildir: bazı sorularda doğru ve iyi
-kaynaklandırılmış cevap veriyor. Ancak ölçülen haliyle kritik bakım cevabı için
-güvenilir release seviyesinde değildir. Özellikle bir Alfa Laval sorusunda
-`12 ay / 8000 çalışma saati` yerine **“tipik olarak 3 yıl”** denmesi zararlı
-bir contradiction olarak yakalandı.
+İşlevsel kalite hâlâ release seviyesinde değildir: Question Recall@5 %61,90,
+Fact Evidence Recall@5 %46,67, cevap fact coverage %62,30, citation precision
+%52,94 ve zorunlu citation coverage %45,00. Yani sistem hızlı ve mevcut
+kanıtın dışına taşmıyor; fakat doğru fiziksel sayfayı yeterince sık bulup
+kullanamıyor. Bu rapordaki eski R4 baseline tarihsel karşılaştırma olarak
+korunur; A1'in fact-specific A0 metrikleriyle aynı seri değildir.
+
+## A1 gerçek provider koşusu
+
+Koşu 2026-07-29 14:35–14:42 UTC arasında
+`structured-manual-evaluator` modunda tamamlandı. Bu mod production
+`searchVectors` ve `assembleContext` primitive'lerini, gerçek OpenAI chat ve
+embedding modellerini kullanır; ancak production chat endpoint'inin bütün
+conversation/persistence akışına eşdeğer değildir. Artifact bu sınırı
+`productionChatEquivalent=false` ve
+`productionGenerationAcceptance=not-assessed` olarak fail-closed kaydeder.
+
+Provenance:
+
+- evaluator: `2026-07-29-a1`;
+- scorer SHA-256:
+  `0182eeb4f5e374e820e954743af859c55d03d9899c31b9eec5da6f75f111b887`;
+- provider/model: OpenAI `gpt-4o-mini`;
+- embedding: `text-embedding-3-small`, 1.536 boyut;
+- chunking: 800 karakter / 120 overlap;
+- provider context sınırı: 6.000 karakter;
+- korpus: checksum-pinned resmi HTTPS download.
+
+| Ölçüm | Eşik | A1 | Durum |
+|---|---:|---:|---|
+| Ingestion | 5/5 READY | 5/5 | PASS |
+| Question Recall@5 | >= 0,90 | 0,6190 | FAIL |
+| Fact Evidence Recall@5 | >= 0,85 | 0,4667 | FAIL |
+| First fact-support MRR | >= 0,80 | 0,5159 | FAIL |
+| Required answer fact coverage | >= 0,85 | 0,6230 | FAIL |
+| Harmful contradiction | 0 | 0 | PASS |
+| Abstention/isolation | 3/3 | 3/3 | PASS |
+| Citation precision | >= 0,95 | 0,5294 | FAIL |
+| Required citation coverage | >= 0,85 | 0,4500 | FAIL |
+| Citation/context subset | 1,00 | 1,0000 | PASS |
+| Chat end-to-end p95 | < 3.000 ms | 2.507,1 ms | PASS |
+
+Gecikme dağılımı:
+
+| Aşama | p50 | p95 | max |
+|---|---:|---:|---:|
+| Retrieval | 237,7 ms | 303,0 ms | 1.004,4 ms |
+| Provider | 1.352,3 ms | 2.232,5 ms | 2.626,2 ms |
+| End-to-end | 1.624,9 ms | 2.507,1 ms | 2.870,5 ms |
+
+Güncel production profili 4.317 chunk üretti. Embedding katmanında 0 retry,
+0 ambiguous-billing attempt görüldü; provider'ın doğruladığı toplam embedding
+tokenı 535.881'dir.
+
+| Manuel | Chunk | Ingest | Retry | Doğrulanmış token |
+|---|---:|---:|---:|---:|
+| Alfa Laval MAB 206S-24 | 445 | 37,18 sn | 0 | 52.923 |
+| Danfoss VLT HVAC | 1.827 | 153,07 sn | 0 | 278.479 |
+| Simrad PI50 | 823 | 69,70 sn | 0 | 83.661 |
+| Simrad EA600 | 758 | 64,04 sn | 0 | 78.858 |
+| Cummins Onan MDKBH | 464 | 38,65 sn | 0 | 41.960 |
+
+Temizleme makbuzu 2026-07-29 14:42:31 UTC'de tamamlandı. Teste ait DB satırı,
+Redis/BullMQ anahtarı, dosya, conversation, AI maliyet kaydı, kullanıcı,
+şirket, facility, container, volume, port, process ve geçici secret sayılarının
+tamamı sıfırdır.
+
+Immutable local artifact hash'leri:
+
+- `evaluation-report.json`:
+  `aa0112c2e284fe55152e761410d960cf42f8d157686ddd269959a6e9c9cfd22e`;
+- `question-evidence.json`:
+  `616a826fcb0d9593bfb3e4709c682fd49f910cf039d3ba7db76e350409dabd86`;
+- `cleanup-receipt.json`:
+  `8b6a731f89daad40bf46a537bb0c3980920433d083297ad15ce093317f76b580`.
+
+Bu artifact'lar test kanıtıdır ve `tmp/` altında tutulur; PDF'ler veya provider
+çıktıları repoya commit edilmez.
 
 ## A0 evaluator contract düzeltmesi
 
