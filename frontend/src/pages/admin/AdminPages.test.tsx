@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
 
@@ -118,7 +118,7 @@ function LocationProbe() {
 function renderQuery(ui: ReactNode, initialEntries = ['/']) {
     return render(
         <QueryClientProvider client={freshClient()}>
-            <MemoryRouter initialEntries={initialEntries} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={initialEntries}>
                 {ui}
             </MemoryRouter>
         </QueryClientProvider>,

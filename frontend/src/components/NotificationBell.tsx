@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { notificationsAPI, procurementInboxAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useCapabilities } from '../hooks/useCapabilities';

@@ -21,7 +21,7 @@ import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 
 interface PersonnelForm {

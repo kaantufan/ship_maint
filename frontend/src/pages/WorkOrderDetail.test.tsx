@@ -35,8 +35,8 @@ vi.mock('react-i18next', () => ({
         } as Record<string, string>)[key] ?? (typeof fallback === 'string' ? fallback : key),
     }),
 }));
-vi.mock('react-router-dom', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router')>()),
     useParams: () => ({ id: 'wo-1' }),
     useNavigate: () => mockNavigate,
 }));

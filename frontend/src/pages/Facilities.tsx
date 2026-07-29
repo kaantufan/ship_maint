@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';

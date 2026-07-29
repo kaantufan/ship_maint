@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import FleetDashboard from './FleetDashboard';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, type User } from '../store/authStore';
@@ -137,7 +137,7 @@ function createQueryClient(staleTime = 0) {
 function renderPage(client = createQueryClient()) {
     const view = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <FleetDashboard />
             </MemoryRouter>
         </QueryClientProvider>,

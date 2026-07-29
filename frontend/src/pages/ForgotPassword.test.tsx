@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { createInstance, type i18n } from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import en from '../i18n/locales/en.json';
@@ -49,7 +49,7 @@ async function renderPage(language: 'en' | 'tr'): Promise<i18n> {
 
     render(
         <I18nextProvider i18n={instance}>
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <ForgotPassword />
             </MemoryRouter>
         </I18nextProvider>,

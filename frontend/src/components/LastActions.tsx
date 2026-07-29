@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { formatDistanceToNow } from 'date-fns';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
     Wrench,
     ClipboardText as ClipboardList,

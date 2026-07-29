@@ -26,7 +26,7 @@ import {
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { useCapabilities } from '../hooks/useCapabilities';
 import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';

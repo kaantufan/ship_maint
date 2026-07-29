@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
     mockTenantAccessAPI: {
@@ -181,7 +181,6 @@ function renderPage(role: User['role'] = 'ADMIN', initialEntry = '/access-manage
         <QueryClientProvider client={client}>
             <MemoryRouter
                 initialEntries={[initialEntry]}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <LocationProbe />
                 <Routes>

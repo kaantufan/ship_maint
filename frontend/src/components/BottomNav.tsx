@@ -4,7 +4,7 @@
  * Only visible on mobile (< lg breakpoint).
  * Uses safe area padding for notched devices.
  */
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     SquaresFour as LayoutDashboard,

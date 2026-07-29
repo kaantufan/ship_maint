@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
@@ -36,7 +36,7 @@ const networkState = vi.hoisted(() => ({
 }));
 
 vi.mock('../components/Layout', async () => {
-    const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+    const { Outlet } = await vi.importActual<typeof import('react-router')>('react-router');
     return { default: () => React.createElement(Outlet) };
 });
 

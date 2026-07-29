@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storage = vi.hoisted(() => ({
@@ -43,7 +43,6 @@ function renderAssistant() {
     return render(
         <MemoryRouter
             initialEntries={['/']}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <Routes>
                 <Route path="*" element={<><PersonalAssistant /><LocationProbe /></>} />

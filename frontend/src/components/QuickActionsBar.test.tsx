@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import QuickActionsBar from './QuickActionsBar';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 
@@ -25,7 +25,7 @@ const makeUser = (role: UserRole, rank: User['rank'] = null): User => ({
 function renderFor(user: User) {
     useAuthStore.setState({ user, isAuthenticated: true });
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <QuickActionsBar />
         </MemoryRouter>,
     );

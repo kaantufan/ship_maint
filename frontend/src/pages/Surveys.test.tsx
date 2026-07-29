@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     ClassSociety,
@@ -25,8 +25,8 @@ vi.mock('@tanstack/react-query', () => ({
     useQueryClient: vi.fn(() => ({ invalidateQueries: vi.fn() })),
 }));
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router')>()),
     useNavigate: () => mocks.navigate,
 }));
 
@@ -91,7 +91,7 @@ const survey: Survey = {
 
 function renderPage() {
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <Surveys />
         </MemoryRouter>,
     );
@@ -145,7 +145,7 @@ describe('Surveys canonical workflow', () => {
             isError: true,
         });
         rerender(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <Surveys />
             </MemoryRouter>,
         );

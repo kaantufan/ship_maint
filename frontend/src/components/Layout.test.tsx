@@ -11,7 +11,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore, type User } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -34,8 +34,8 @@ const network = vi.hoisted(() => ({
     onlineGeneration: 0,
 }));
 
-vi.mock('react-router-dom', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('react-router-dom')>();
+vi.mock('react-router', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('react-router')>();
     return {
         ...actual,
         Outlet: () => <div data-testid="outlet" />,
@@ -217,7 +217,7 @@ function renderLayout(role: string, user = makeUser(role)) {
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <QueryClientProvider client={qc}>
                 <Layout />
             </QueryClientProvider>

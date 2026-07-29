@@ -1,5 +1,5 @@
 import { ShieldWarning } from '@phosphor-icons/react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 
 /** Accessible, non-redirecting denial state for direct URLs and stale links. */

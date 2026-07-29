@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { useFacilityStore } from '../store/facilityStore';
 import { useNetworkStore } from '../store/networkStore';
 import { useCapabilities } from '../hooks/useCapabilities';

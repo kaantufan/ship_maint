@@ -11,7 +11,7 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import RouteGuard from './RouteGuard';
 import { useAuthStore } from '../store/authStore';
 
@@ -19,8 +19,8 @@ import { useAuthStore } from '../store/authStore';
 
 const navigateMock = vi.fn();
 
-vi.mock('react-router-dom', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('react-router-dom')>();
+vi.mock('react-router', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('react-router')>();
     return {
         ...actual,
         Navigate: (props: { to: string; replace?: boolean }) => {
@@ -45,7 +45,7 @@ const makeUser = (role: string, extra: Record<string, unknown> = {}) => ({
 
 function renderWithGuard(guardProps: React.ComponentProps<typeof RouteGuard>) {
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <RouteGuard {...guardProps} />
         </MemoryRouter>
     );

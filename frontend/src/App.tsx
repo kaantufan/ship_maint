@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router';
 // motion import removed — page transition disabled
 import { lazy, Suspense, useLayoutEffect } from 'react';
 import { useAuthStore } from './store/authStore';
@@ -372,7 +372,7 @@ function App() {
 
     return (
         <ErrorBoundary>
-            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <BrowserRouter>
                 <AnimatedRoutes />
             </BrowserRouter>
         </ErrorBoundary>

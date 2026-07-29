@@ -1,5 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import DashboardToday from './DashboardToday';
 
@@ -22,7 +22,7 @@ const upcoming = [
 
 function renderToday(showActionQueue: boolean) {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <DashboardToday
         overdue={overdue}
         actionItems={actions}

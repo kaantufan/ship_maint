@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import MaterialRequests from './MaterialRequests';
 
 const { facilitiesAPI, inventoryAPI, materialRequestsAPI, procurementInboxAPI, authState, facilityState, networkState, capabilityState, toastMock } = vi.hoisted(() => ({
@@ -41,7 +41,7 @@ vi.mock('../hooks/useTerminology', () => ({
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><MaterialRequests /></MemoryRouter></QueryClientProvider>);
+    return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests']}><MaterialRequests /></MemoryRouter></QueryClientProvider>);
 }
 
 describe('MaterialRequests', () => {

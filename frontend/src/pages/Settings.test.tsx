@@ -7,7 +7,7 @@ import {
     Routes,
     useLocation,
     useNavigate,
-} from 'react-router-dom';
+} from 'react-router';
 
 const { mockFacilityTypesAPI, mockAuthState } = vi.hoisted(() => ({
     mockFacilityTypesAPI: {
@@ -103,7 +103,6 @@ function renderSettings(initialEntry = '/settings') {
         <QueryClientProvider client={queryClient}>
             <MemoryRouter
                 initialEntries={[initialEntry]}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <LocationControls />
                 <Routes>

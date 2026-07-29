@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import NerythLogo from '../components/NerythLogo';
 import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
 
 // Cloudflare Turnstile global type
@@ -49,7 +49,7 @@ export default function Login() {
         defaultValues: { identifier: '', password: '' },
     });
     const turnstileRef = useRef<HTMLDivElement>(null);
-    const turnstileWidgetIdRef = useRef<string>();
+    const turnstileWidgetIdRef = useRef<string | undefined>(undefined);
     const [turnstileToken, setTurnstileToken] = useState<string>('');
 
     // S0-T2: Clear any cached form state on mount (post-logout autofill leak fix).

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 const { mockApi } = vi.hoisted(() => ({
     mockApi: {
@@ -60,7 +60,7 @@ function renderPage() {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <QueryClientProvider client={client}>
                 <Personnel />
             </QueryClientProvider>

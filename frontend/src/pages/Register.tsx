@@ -10,7 +10,7 @@
 //   1) Replace this file with Register.tsx.full
 //   2) Remove the BETA LOCK block in backend/src/routes/registration.ts
 // ============================================
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { Lock, EnvelopeSimple as Mail, ArrowRight, SignIn } from '@phosphor-icons/react';

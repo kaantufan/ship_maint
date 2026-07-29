@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { useFacilityStore, type FacilityInfo } from '../store/facilityStore';
 import { useAuthStore } from '../store/authStore';
 import { useNetworkStore } from '../store/networkStore';

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MyFacilities from './MyFacilities';
 import { useAuthStore } from '../store/authStore';
@@ -48,7 +48,7 @@ describe('MyFacilities facility status boundary', () => {
   it('renders and selects only active, non-deleted facilities', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <QueryClientProvider client={queryClient}>
           <MyFacilities />
         </QueryClientProvider>

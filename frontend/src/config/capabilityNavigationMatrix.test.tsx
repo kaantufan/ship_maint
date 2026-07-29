@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import RequireCapability from '../components/RequireCapability';
 import { getBottomNavigationDefinitions } from '../components/BottomNav';
 import { buildPaletteCommands } from '../lib/paletteCommands';
@@ -87,7 +87,6 @@ function directRouteDecision(item: NavigationItemDef, capabilities: CapabilityMa
     render(
         <MemoryRouter
             initialEntries={[item.href]}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <RequireCapability navigationId={item.id as NavigationItemId} capability={item.capability} facilityContext={item.facilityContext}>
                 <span data-testid="authorized-route">authorized</span>

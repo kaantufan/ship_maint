@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import Maintenance from './Maintenance';
 import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
@@ -84,7 +84,7 @@ function renderPage(user: User, path = '/maintenance', providedClient?: QueryCli
     });
     const rendered = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={[path]}>
                 <Routes>
                     <Route path="/maintenance" element={<><Maintenance /><LocationProbe /></>} />
                 </Routes>

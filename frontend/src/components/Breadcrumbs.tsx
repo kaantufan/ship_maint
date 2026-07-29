@@ -1,4 +1,4 @@
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router';
 import { CaretRight as ChevronRight, House as Home } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';

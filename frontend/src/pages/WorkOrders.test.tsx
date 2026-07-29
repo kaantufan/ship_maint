@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import WorkOrders from './WorkOrders';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -74,7 +74,6 @@ function renderFor(user: User, path = '/work-orders?create=true') {
     return render(
         <MemoryRouter
             initialEntries={[path]}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <Routes>
                 <Route path="/work-orders" element={<><WorkOrders /><LocationProbe /></>} />

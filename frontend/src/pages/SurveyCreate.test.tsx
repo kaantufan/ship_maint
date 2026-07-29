@@ -12,8 +12,8 @@ const mocks = vi.hoisted(() => ({
   currentFacility: { id: 'facility-current', name: 'Current Facility' } as null | { id: string; name: string },
 }));
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router')>()),
   useNavigate: () => mocks.navigate,
   useParams: () => ({}),
 }));

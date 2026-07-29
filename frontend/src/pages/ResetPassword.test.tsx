@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 const { mockAuthAPI } = vi.hoisted(() => ({
     mockAuthAPI: {
@@ -61,7 +61,6 @@ function renderPage() {
     return render(
         <MemoryRouter
             initialEntries={['/reset-password?token=signed-test-token']}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <Routes>
                 <Route path="/reset-password" element={<><ResetPassword /><LocationProbe /></>} />

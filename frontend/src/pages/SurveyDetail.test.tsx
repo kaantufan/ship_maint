@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClassSociety, SurveyStatus, SurveyType, type Survey } from '../services/api/surveys';
@@ -46,8 +46,8 @@ vi.mock('@tanstack/react-query', () => ({
     useQueryClient: vi.fn(() => ({ invalidateQueries: vi.fn() })),
 }));
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router')>()),
     useNavigate: () => mocks.navigate,
     useParams: () => ({ id: 'survey-1' }),
 }));
@@ -97,7 +97,7 @@ import SurveyDetail from './SurveyDetail';
 
 function renderPage() {
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <SurveyDetail />
         </MemoryRouter>,
     );
@@ -154,7 +154,7 @@ describe('SurveyDetail canonical workflow', () => {
             isError: true,
         });
         rerender(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <SurveyDetail />
             </MemoryRouter>,
         );

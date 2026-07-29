@@ -22,7 +22,7 @@ vi.mock('./pages/Register', () => ({ default: () => <div data-testid="register">
 vi.mock('./pages/NotFound', () => ({ default: () => <div data-testid="not-found">not found</div> }));
 vi.mock('./pages/admin/AdminLogin', () => ({ default: () => <div data-testid="admin-login">admin login</div> }));
 vi.mock('./pages/admin/AdminLayout', async () => {
-    const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+    const { Outlet } = await vi.importActual<typeof import('react-router')>('react-router');
     return { default: () => <div data-testid="admin-layout"><Outlet /></div> };
 });
 vi.mock('./pages/admin/UltraPremiumDashboard', () => ({ default: () => <div data-testid="admin-dashboard">dashboard</div> }));

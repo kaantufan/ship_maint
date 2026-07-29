@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import MaterialRequestDetail from './MaterialRequestDetail';
 import { queryKeys } from '../services/queryKeys';
 
@@ -43,7 +43,7 @@ function LocationProbe() {
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    const rendered = render(<QueryClientProvider client={client}><MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={['/material-requests/request-1']}><Routes><Route path="/material-requests/:id" element={<><MaterialRequestDetail /><LocationProbe /></>} /><Route path="/material-requests" element={<LocationProbe />} /><Route path="/purchase-orders/:id" element={<LocationProbe />} /></Routes></MemoryRouter></QueryClientProvider>);
+    const rendered = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests/request-1']}><Routes><Route path="/material-requests/:id" element={<><MaterialRequestDetail /><LocationProbe /></>} /><Route path="/material-requests" element={<LocationProbe />} /><Route path="/purchase-orders/:id" element={<LocationProbe />} /></Routes></MemoryRouter></QueryClientProvider>);
     return { ...rendered, client };
 }
 

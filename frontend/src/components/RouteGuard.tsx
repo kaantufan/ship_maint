@@ -2,7 +2,7 @@
 // Backend already enforces authorization at API layer, but this prevents users
 // from accidentally landing on pages they can't use (404 → nicer 403 page).
 import { ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router';
 import { useAuthStore, isAdmin, hasPermission, canManagePersonnel } from '../store/authStore';
 
 export type GuardRule =

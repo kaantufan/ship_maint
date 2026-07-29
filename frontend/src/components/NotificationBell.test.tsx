@@ -22,8 +22,8 @@ vi.mock('../store/authStore', () => ({
         user: { id: 'user-1', authzEpoch: 'epoch-1' },
     }),
 }));
-vi.mock('react-router-dom', async () => {
-    const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+vi.mock('react-router', async () => {
+    const actual = await vi.importActual<typeof import('react-router')>('react-router');
     return { ...actual, useNavigate: () => navigate };
 });
 

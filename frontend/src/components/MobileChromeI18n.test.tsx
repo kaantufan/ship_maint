@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 const { mockNotificationsAPI } = vi.hoisted(() => ({
     mockNotificationsAPI: {
@@ -64,7 +64,7 @@ describe('mobile chrome localization', () => {
 
     it('uses translated accessible and visible labels in the bottom navigation', () => {
         render(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <BottomNav />
             </MemoryRouter>,
         );
@@ -78,7 +78,7 @@ describe('mobile chrome localization', () => {
 
     it('uses the accessible accent token for the active mobile navigation label', () => {
         render(
-            <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={['/']}>
                 <BottomNav capabilities={{ 'work-orders.read': true }} />
             </MemoryRouter>,
         );

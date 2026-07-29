@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { surveysAPI, SurveyFilters, Survey, SurveyStatus } from '../services/api/surveys';
 import { queryKeys } from '../services/queryKeys';

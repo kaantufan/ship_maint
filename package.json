@@ -54,7 +54,7 @@
     "eslint": "^10.4.0"
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.22.0"
   },
   "dependencies": {
     "bullmq": "^5.73.3",

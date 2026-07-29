@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../services/queryKeys';
 
@@ -19,8 +19,8 @@ const state = vi.hoisted(() => ({
     toast: { error: vi.fn() },
 }));
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router')>()),
     useNavigate: () => state.navigate,
 }));
 vi.mock('../services/api', () => ({
@@ -115,7 +115,7 @@ function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     const rendered = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={['/purchase-orders/po-1']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={['/purchase-orders/po-1']}>
                 <Routes>
                     <Route path="/purchase-orders/:id" element={<PurchaseOrderDetail />} />
                     <Route path="/purchase-orders" element={<div data-testid="purchase-orders-list" />} />

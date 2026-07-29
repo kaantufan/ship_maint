@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { inventoryAPI, purchaseOrdersAPI } from '../services/api';
 import type { PurchaseOrder, PurchaseOrderAllowedAction } from '../services/api/purchaseOrders';
 import { createProcurementIdempotencyKey } from '../services/api/materialRequests';

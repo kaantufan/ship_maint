@@ -244,7 +244,7 @@ describe('Modal — focus and interaction (B6)', () => {
                 <button type="button" disabled data-testid="disabled-last">Disabled</button>
                 <button type="button" hidden data-testid="hidden-last">Hidden</button>
                 <div aria-hidden="true"><button type="button" data-testid="aria-hidden-last">Hidden tree</button></div>
-                <div {...({ inert: '' } as Record<string, string>)}><button type="button" data-testid="inert-last">Inert tree</button></div>
+                <div inert><button type="button" data-testid="inert-last">Inert tree</button></div>
             </Modal>
         );
 

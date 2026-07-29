@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, CheckCircle, Clock, Package, XCircle } from '@phosphor-icons/react';
 import { Card, CardContent, Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Textarea } from '../components/ui';
 import { materialRequestsAPI, createProcurementIdempotencyKey, type MaterialRequest } from '../services/api';

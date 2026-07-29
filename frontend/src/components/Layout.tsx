@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate, Link } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';

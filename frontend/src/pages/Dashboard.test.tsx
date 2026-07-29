@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import Dashboard from './Dashboard';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore, type Sector } from '../store/facilityStore';
@@ -122,7 +122,7 @@ function renderPage(user: User, sector: Sector = 'MANUFACTURING', slaEnabled = f
         currentFacility: { id: 'facility-1', name: 'North Plant', sector, slaEnabled },
     });
     return render(
-        <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter initialEntries={['/']}>
             <Routes>
                 <Route path="/" element={<><Dashboard /><LocationProbe /></>} />
                 <Route path="/work-orders" element={<LocationProbe />} />

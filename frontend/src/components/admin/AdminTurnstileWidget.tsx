@@ -10,7 +10,7 @@ interface AdminTurnstileWidgetProps {
 
 export default memo(function AdminTurnstileWidget({ sitekey, onToken, onError, onExpired }: AdminTurnstileWidgetProps) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const widgetIdRef = useRef<string>();
+    const widgetIdRef = useRef<string | undefined>(undefined);
 
     useEffect(() => {
         let mounted = true;

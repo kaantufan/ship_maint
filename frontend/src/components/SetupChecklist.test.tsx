@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import SetupChecklist from './SetupChecklist';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -51,7 +51,7 @@ const emptyCounts = {
 function renderFor(user: User, counts = emptyCounts) {
     useAuthStore.setState({ user, isAuthenticated: true });
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <SetupChecklist {...counts} />
         </MemoryRouter>,
     );

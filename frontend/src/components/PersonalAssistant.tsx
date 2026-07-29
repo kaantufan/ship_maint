@@ -4,7 +4,7 @@
  * Reads user info from authStore, provides quick-action cards.
  */
 import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClipboardText, Users, Buildings } from '@phosphor-icons/react';
 import { useAuthStore } from '../store/authStore';
