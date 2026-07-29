@@ -1,0 +1,8 @@
+SMOKE_HELPER_VERSION=1
+TARGET_GUARD=PASS literal_loopback unique_database unique_user fresh_volume disposable_public_schema no_env_file
+MIGRATIONS=PASS applied=43
+HTTP_LIVE=PASS body={"status":"alive"}
+HTTP_DATABASE=PASS body={"status":"ok"}
+WATCHER=PASS npm_run_dev_process_group
+CLEANUP=PASS container_absent volume_absent api_port_closed database_port_closed process_group_absent
+SMOKE_RESULT=PASS

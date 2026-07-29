@@ -8,6 +8,8 @@ Implementation commits:
 - `d9600b97c540360e30ca562f1e586a60e7dcc9a1`
 - `c75b9cb312dda65d00c3377b27c738ff00f2d839`
 - `46b2d596e605028f0cfe296b806647ecd5a07cac`
+- `c9450bd5f21a55371a50a83555ab739bbc1c0c1b`
+- `563ddc41469b6fd0d635e58fface7e8662b07fe2`
 
 ## Outcome
 
@@ -76,7 +78,7 @@ verified after regeneration.
   fails closed on rule ordering, strategy type, `swDest`/`swUrl` drift, native
   registration drift, cache-security attestation drift, HTML precaching,
   navigation fallback, and disabled obsolete-precache cleanup. The final
-  checker suite passes 18/18, including one negative fixture for every
+  checker suite passes 20/20, including one negative fixture for every
   reviewer-requested invariant and a misleading-comment bypass attempt.
 - The final structural hardening treats runtime caching as a closed, exact
   seven-rule ordered inventory. It rejects unknown/catch-all/duplicate/extra
@@ -84,6 +86,14 @@ verified after regeneration.
   alternate worker install paths, second registration calls or property
   accesses, and cache attestation outside the actual
   `purgeLegacyApiCache` return branch.
+- The registrations attestation is data-flow bound to exactly one preceding
+  `const registrations = await workerContainer.getRegistrations()` declaration
+  using the expected browser-container default. Empty, spoofed, reassigned, or
+  alternate collection sources fail closed.
+- The service-worker source itself is constrained to the exact pure import
+  inventory and five approved top-level statements. Extra Serwist
+  constructions, side-effect imports, `self` access, or alternate runtime/fetch
+  listener installation paths fail closed.
 
 ## Vitest 4 compatibility
 
@@ -120,7 +130,7 @@ threshold was changed.
 | raw-SQL scope | PASS — 68 call sites, 10 exemptions |
 | upsert scope | PASS — 6 call sites, 0 exemptions |
 | API contract | PASS — 315 client calls matched 393 backend routes |
-| API contract checker unit suite | PASS — 18/18, including 14 PWA fail-closed fixtures |
+| API contract checker unit suite | PASS — 20/20, including 16 PWA fail-closed fixtures |
 | authenticated page identity | PASS |
 | no-new-explicit-any | PASS against immutable base |
 | ops security | PASS — 130/130 |
@@ -158,35 +168,33 @@ false-positive mappings. The final post-review run is 15,865 / 21,398 =
 
 ## Development-server smoke
 
-A disposable, uniquely named pgvector environment exercised the real
-`npm run dev` command through `tsx watch --clear-screen=false src/index.ts`.
-No repository or shared environment file was sourced:
+The self-contained evidence helper
+`run-residual-toolchain-dev-smoke.sh` was executed successfully twice against
+fresh environments. Each run:
 
-- Image: `pgvector/pgvector:pg16`
-- PostgreSQL and API listeners: Docker-allocated or preselected unused
-  loopback ports
-- Redis: a deliberately closed loopback port
+- refused arguments and any existing `backend/.env`;
+- created a uniquely named and labelled pgvector container, empty volume,
+  database, and database user;
+- published PostgreSQL on a Docker-resolved literal loopback port and used the
+  production-representative `public` schema only inside that disposable
+  database;
+- supplied both Prisma URLs through `env -i` and naturally applied all 43
+  migrations with no bridge, resolve, or schema workaround;
+- launched the real `npm run dev` command in a dedicated POSIX process group;
+- received `{"status":"alive"}` from `/api/health/live` and `{"status":"ok"}`
+  from the database-backed `/api/health`;
+- terminated the whole process group and proved the container, volume, API
+  port, database port, and process group absent.
 
-Both `DATABASE_URL` and `DIRECT_URL` pointed only to that disposable database.
-All 43 migrations applied, the watcher compiled and listened, pg-boss started,
-and Redis followed its expected fail-soft path. Real HTTP requests returned:
+The cleanup trap is installed before the first mutation. Targets are guarded
+as loopback-only and unique-disposable before use; there is no environment-file
+load, broad Docker prune, shared database contact, or production operation.
 
-- `/api/health/live` -> `{"status":"alive"}`
-- `/api/health` -> `{"status":"ok"}`
-
-The first isolated attempt exposed that Prisma also requires `DIRECT_URL`; it
-failed closed with `P1012` and its exact container and volume were removed
-before the corrected run. The successful run terminated the
-watcher's POSIX process group and asserted the API port closed, database port
-closed, watcher absent, container absent, and volume absent. Cleanup used exact
-names only; there was no broad Docker prune, production/shared database
-contact, or surviving container, volume, process, or listener.
-
-A reproducible sanitized command transcript, endpoint output, migration count,
-and cleanup assertions are preserved in
-[`residual-toolchain-dev-smoke-evidence.md`](residual-toolchain-dev-smoke-evidence.md).
-It contains no credential, ephemeral resource ID, production hostname, or
-permanent operations script.
+The reproducible safety contract is documented in
+[`residual-toolchain-dev-smoke-evidence.md`](residual-toolchain-dev-smoke-evidence.md);
+the fixed non-secret result is in
+[`residual-toolchain-dev-smoke-output.txt`](residual-toolchain-dev-smoke-output.txt).
+The helper's non-mutating Bash/static self-test passes 5/5.
 
 ## Files changed
 
@@ -207,15 +215,15 @@ permanent operations script.
   `inventoryCommandRegistry.ts`, and `protectedMediaCache.ts`.
 - API contract checker, its AST-backed `pwa-contract.cjs` module, and negative
   checker fixtures.
-- Sanitized disposable development-server smoke evidence under
-  `.superpowers/sdd/`.
+- Reproducible disposable smoke helper, its 5-check static self-test,
+  sanitized output, and evidence guide under `.superpowers/sdd/`.
 
 The first immutable-SHA coverage-governance run correctly rejected 59.52%
 frontend changed-line coverage and the then-root-level worker entry. The
 follow-up moved the entry under the governed `src` tree and added direct tests
 for production/dev, immediate/deferred, and disposal registration branches.
 The final immutable comparison
-`004d3657cdad3d6a25c007e2ea3cff9a8bf1cec7..46b2d596e605028f0cfe296b806647ecd5a07cac`
+`004d3657cdad3d6a25c007e2ea3cff9a8bf1cec7..563ddc41469b6fd0d635e58fface7e8662b07fe2`
 passes with 41/43 changed lines (95.35%); per-file patch coverage is 94.12%
 for `pwaRegistration.ts` and 100% for both new worker source files.
 
@@ -224,8 +232,8 @@ for `pwaRegistration.ts` and 100% for both new worker source files.
 | Finding | Closure evidence |
 | --- | --- |
 | I-1: API can be shadowed by navigation/image caching | API NetworkOnly is ordered before both; first-match regression covers an overlapping navigation/image API request; source and generated-worker checks both confirm the order. |
-| I-2: checker can pass unsafe wiring | AST traversal resolves the configured worker entry and linked factory, attests the exact seven-rule inventory and navigation expression, permits one install and one registration path only, and requires the cache-attestation return branch inside `purgeLegacyApiCache`. Fourteen independent PWA negative fixtures fail closed. |
-| I-3: dev watcher not proven over HTTP | Disposable pgvector + migrations + real `npm run dev` returned both health endpoints and was explicitly torn down with closed-port and absent-resource assertions. |
+| I-2: checker can pass unsafe wiring | AST traversal resolves the configured worker entry and linked factory, attests the exact seven-rule inventory and navigation expression, constrains both worker files to approved top-level structures, permits one install and one registration path only, and binds attestation to the preceding browser registration source. Sixteen independent PWA negative fixtures fail closed. |
+| I-3: dev watcher not proven over HTTP | The committed self-contained helper passed twice: fresh pgvector database, natural 43-migration deploy, real `npm run dev`, both health endpoints, and explicit process/container/volume/port absence assertions. |
 | M-1: obsolete precaches accumulate | `cleanupOutdatedCaches: true` is enabled under `precacheOptions`; activation regression deletes the old active-scope Workbox precache only. |
 
 ## Risks and limits

@@ -1,95 +1,81 @@
-# Residual Task E — disposable development-server smoke evidence
+# Residual Task E — reproducible development-server smoke evidence
 
 Date: 2026-07-30
 Scope: local isolated worktree only
 
-This is a sanitized transcript of the completed smoke run. Random resource
-names, disposable credentials, allocated loopback ports, container IDs, and
-timestamps are replaced with descriptive placeholders. No repository `.env`,
-shared database, production service, or external endpoint was used.
+The evidence is produced by the self-contained helper
+`run-residual-toolchain-dev-smoke.sh` in this directory. The helper is evidence
+tooling, not a production operations script.
 
-## Command sequence
-
-The run created one explicitly named pgvector container and volume. Docker
-allocated the PostgreSQL host port on loopback; the API and deliberately closed
-Redis ports were unused loopback ports selected before launch. The migration
-and watcher commands below ran from `backend/`.
+Run it from any directory:
 
 ```sh
-docker volume create "<smoke-name>-data"
-
-docker run --detach \
-  --name "<smoke-name>" \
-  --publish "127.0.0.1::5432" \
-  --env POSTGRES_DB=neryth_smoke \
-  --env POSTGRES_USER=neryth_smoke \
-  --env POSTGRES_PASSWORD="<disposable-password>" \
-  --volume "<smoke-name>-data:/var/lib/postgresql/data" \
-  pgvector/pgvector:pg16
-
-docker exec "<smoke-name>" pg_isready \
-  --username neryth_smoke \
-  --dbname neryth_smoke
-
-DATABASE_URL="postgresql://neryth_smoke:<disposable-password>@127.0.0.1:<db-port>/neryth_smoke" \
-DIRECT_URL="postgresql://neryth_smoke:<disposable-password>@127.0.0.1:<db-port>/neryth_smoke" \
-npm run db:migrate:deploy
-
-perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' -- \
-  env \
-  NODE_ENV=development \
-  PORT="<api-port>" \
-  DATABASE_URL="postgresql://neryth_smoke:<disposable-password>@127.0.0.1:<db-port>/neryth_smoke" \
-  DIRECT_URL="postgresql://neryth_smoke:<disposable-password>@127.0.0.1:<db-port>/neryth_smoke" \
-  REDIS_URL="redis://127.0.0.1:<closed-redis-port>" \
-  npm run dev
-
-curl --fail --silent "http://127.0.0.1:<api-port>/api/health/live"
-curl --fail --silent "http://127.0.0.1:<api-port>/api/health"
+/absolute/path/to/.superpowers/sdd/run-residual-toolchain-dev-smoke.sh
 ```
 
-The watcher ran in its own POSIX process group. Cleanup sent termination only
-to that group and removed only the exact smoke container and volume:
+The helper accepts no arguments and refuses to start if `backend/.env` exists.
+Every migration and server process receives a clean `env -i` environment. It
+never sources an environment file.
+
+## Safety contract
+
+- Installs `EXIT`, `INT`, `TERM`, and `ERR` handling before the first
+  filesystem or Docker mutation.
+- Generates unique, regex-guarded container, volume, PostgreSQL database, and
+  user names under the `neryth-toolchain-smoke` namespace.
+- Labels the container with its evidence purpose and unique instance name.
+- Uses the production-representative `public` schema only inside that unique
+  database and a newly created empty volume.
+- Publishes PostgreSQL only through Docker's literal `127.0.0.1` binding.
+- Validates the Prisma URL and both health targets as literal loopback before
+  migrations or application startup.
+- Uses one exact named container and volume. It contains no Docker prune,
+  wildcard cleanup, shared compose command, or external endpoint.
+- Runs `npm run dev` in a dedicated POSIX process group, terminates the whole
+  group, and verifies that the group is absent.
+- Waits with finite bounds for PostgreSQL and HTTP readiness.
+- Verifies 43 successful `_prisma_migrations` rows in the disposable
+  database's `public` schema.
+- Verifies the container, volume, API port, database port, and watcher process
+  group are absent before it can report PASS.
+
+There is no migration bridge, `migrate resolve`, schema rewriting, or
+production workaround. All 43 migrations follow the repository's natural
+`prisma migrate deploy` path against a fresh database.
+
+## Static verification
+
+The helper's non-mutating `--self-test` mode runs `bash -n` and verifies trap
+ordering, loopback-only bindings, clean environments, disposable identity
+guards, exact process-group cleanup, migration-count attestation, and the
+absence of broad Docker cleanup or migration resolution.
 
 ```sh
-kill -- "-<watcher-process-group>"
-docker rm --force "<smoke-name>"
-docker volume rm "<smoke-name>-data"
+.superpowers/sdd/run-residual-toolchain-dev-smoke.sh --self-test
 ```
 
-## Sanitized output
+## Preserved sanitized result
 
-```text
-PostgreSQL readiness: accepting connections
-Prisma migration directories present: 43
-Prisma migrate deploy: 43 migrations applied successfully
-Backend watcher: tsx watch --clear-screen=false src/index.ts
-Database connected
-Server running on configured disposable API port
-pg-boss started
-Redis unavailable on deliberately closed port; fail-soft path retained
+The successful run writes only fixed, non-secret assertions to
+`residual-toolchain-dev-smoke-output.txt`. Raw migration and backend logs live
+in a uniquely named temporary directory and are deleted by the cleanup trap.
+On failure, at most a redacted tail is emitted for diagnosis.
 
-GET /api/health/live
-{"status":"alive"}
+The final helper source was executed successfully twice in succession. Each
+run started from a new empty volume and independently reached full cleanup.
+The preserved transcript is the second run; the static self-test passes all
+five checks.
 
-GET /api/health
-{"status":"ok"}
+The preserved PASS transcript confirms:
 
-Cleanup assertions:
-container_absent
-volume_absent
-api_port_closed
-database_port_closed
-watcher_absent
-```
+- unique loopback-only targets and refusal to load `.env`;
+- a fresh volume and isolated standard `public` schema;
+- 43 applied migrations;
+- `/api/health/live` returned `{"status":"alive"}`;
+- database-backed `/api/health` returned `{"status":"ok"}`;
+- the real `npm run dev` watcher ran in its own process group;
+- container, volume, ports, and process group were absent after cleanup.
 
-## Failure-path evidence
-
-The first attempt omitted `DIRECT_URL`. Prisma rejected configuration with
-`P1012`; the attempt never reached HTTP listen. Its exact disposable container
-and volume were removed before the successful run. The corrected run supplied
-both `DATABASE_URL` and `DIRECT_URL` to the same disposable pgvector database.
-
-This evidence is documentation only, not a reusable operations script. It
-deliberately contains no credential, production hostname, external write, or
-broad Docker cleanup command.
+No credential, allocated port, generated resource name, production hostname,
+shared database identifier, external write, or reusable production mutation
+command is present in the transcript.
