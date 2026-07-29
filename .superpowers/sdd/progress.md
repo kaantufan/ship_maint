@@ -174,3 +174,11 @@ No production credentials or live endpoints were used as a fallback.
 - [x] Production functionality Task 0B complete (`a5bde36..d9723b0`, formal full-range review clean): three-sector Assets terminology and A-to-B retry/late-response behavior plus durable invitation/Spam truth browser acceptance are covered. The test-only launcher owns and attests disposable PostgreSQL/pgvector and Redis before any fixture mutation; bootstrap+sidecar 19/19, migrations 40/40, Chromium 4/4, cleanup zero, and independent Critical/Important/Minor findings zero. Provider delivery/mailbox evidence remains external and pending.
 - [x] Production functionality Task 1 complete (`d9723b0..ac6906f`, independent review clean): the retired BullMQ email producer/type/worker/log-helper surface is gone at compile time, historical queue name remains read-only inventory only, and the production active registry is exactly document/prediction/PDF with factory/run/close lifecycle coverage. Focused 4/4, lint, backend typecheck, reference scans and diff check passed.
 - [x] Production functionality Task 1A complete (`ac6906f..b5fb6aa`, independent review clean): AI cost forecast no longer imports or constructs a global Prisma client; direct/dashboard routes inject the authorized tenant client and raw SQL retains explicit company/facility predicates. AST escape-path tests plus behavior coverage passed 49/49 with lint, typecheck, raw-SQL and diff/source gates green.
+
+## 2026-07-30 known residual-risk closure
+
+- [x] Residual Task A: password-reset accessibility and real lifecycle proof
+  complete (`55cade1..d925537`, final task review clean). The UI exposes
+  independent localized visibility controls; a fail-closed, controller-attested
+  disposable PostgreSQL harness proved real route/Prisma/bcrypt reset, old/new
+  login, refresh revocation, replay rejection, and zero owned residue.
