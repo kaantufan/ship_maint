@@ -336,6 +336,18 @@ describe('Chat Service', () => {
                 invalidMarker: false,
             });
         }, 1_000);
+
+        it('flags a source namespace hidden across the marker scan boundary', () => {
+            const hiddenMarker = `[${'\u200B'.repeat(250)}Source1]`;
+
+            expect(parseExplicitSourceCitations(
+                `Supported claim [Source 1]. Hidden claim ${hiddenMarker}.`,
+                sources,
+            )).toMatchObject({
+                sources: [sources[0]],
+                invalidMarker: true,
+            });
+        });
     });
 
     describe('chat', () => {

@@ -85,7 +85,17 @@ function locateSourceMarkerCandidates(value: string): LocatedSourceMarkerCandida
       : boundedEnd;
     const raw = value.slice(start, end);
     const normalized = normalizeSanitizerInput(raw);
-    if (!SOURCE_MARKER_NAMESPACE_PATTERN.test(normalized)) continue;
+    if (!SOURCE_MARKER_NAMESPACE_PATTERN.test(normalized)) {
+      const normalizedRemainder = normalized.startsWith('[')
+        ? normalized.slice(1).trimStart().toLowerCase()
+        : '';
+      const namespaceWasTruncated = (
+        close < 0
+        || close + 1 > boundedEnd
+      ) && normalizedRemainder.length > 0
+        && 'source'.startsWith(normalizedRemainder);
+      if (!namespaceWasTruncated) continue;
+    }
 
     // Only the exact ASCII namespace is trusted. Compatibility-equivalent,
     // missing-space, nested, and other lookalike spellings are detected but invalid.
