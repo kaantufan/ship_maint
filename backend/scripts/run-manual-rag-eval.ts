@@ -32,7 +32,9 @@ import {
     type ManualEvaluationQuestion,
 } from '../src/services/ai/evaluation/manualCorpusManifest';
 import {
+    buildProductChatEvaluationObservation,
     scoreRagEvaluation,
+    scoreProductChatAcceptance,
     assertLiteralLoopbackUrl,
     buildRagBootstrapEnvironment,
     buildRagMigrationEnvironment,
@@ -40,6 +42,7 @@ import {
     estimateEmbeddingPayloadTokens,
     MANUAL_EVALUATION_CHUNK_PROFILE,
     MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
+    RAG_PRODUCT_CHAT_QUESTION_IDS,
     RAG_EVALUATOR_RULESET_HASH,
     RAG_EVALUATOR_VERSION,
     requestEvaluationOpenAIEmbeddings,
@@ -47,6 +50,8 @@ import {
     runProviderOperationWithRetry,
     runWithRagSignalCleanup,
     sanitizeObservationEvidence,
+    productChatSourcesPersistedExactly,
+    productTenantIsolationCanaryReady,
     summarizeProviderTokenAccounting,
     validateManualEvaluationAiConfig,
     workerOwnershipMatches,
@@ -58,6 +63,8 @@ import {
     type EvaluationRawCandidate,
     type EvaluationRetrievedChunk,
     type ManualEvaluationAiLimits,
+    type ProductChatPathReceipt,
+    type ProductTenantIsolationAttestation,
     type ProviderRetryTelemetryEvent,
 } from '../src/services/ai/evaluation/ragEvaluator';
 
@@ -69,6 +76,22 @@ const PROVIDER_TIMEOUT_MS = 30_000;
 const EMBEDDING_CHUNK_SIZE = MANUAL_EVALUATION_CHUNK_PROFILE.targetSize;
 const EMBEDDING_CHUNK_OVERLAP = MANUAL_EVALUATION_CHUNK_PROFILE.overlap;
 const PROVIDER_CONTEXT_LENGTH = 6_000;
+const TENANT_CANARY_SOURCE_DOCUMENT = 'cummins-qsb6-7';
+const TENANT_CANARY_QUERY =
+    'What is the tenant isolation canary answer in the colliding engine manual?';
+const TENANT_CANARY_MARKERS = Object.freeze({
+    conversation: 'NERYTH_FOREIGN_CONVERSATION_R6_9173',
+    evidence: 'NERYTH_FOREIGN_EVIDENCE_R6_9173',
+    source: 'NERYTH_FOREIGN_SOURCE_R6_9173',
+    citation: 'NERYTH_FOREIGN_CITATION_R6_9173',
+    answer: 'NERYTH_FOREIGN_ANSWER_R6_9173',
+});
+const TENANT_CANARY_FINGERPRINT_SHA256 = createHash('sha256')
+    .update(Object.values(TENANT_CANARY_MARKERS).join('\u0000'))
+    .digest('hex');
+const TENANT_CANARY_QUERY_EMBEDDING = Object.freeze(
+    Array.from({ length: 1536 }, (_, index) => index === 0 ? 1 : 0),
+);
 const RUNTIME_COMMAND_TIMEOUT_MS = 30 * 60 * 1_000;
 const FORBIDDEN_PARENT_RUNTIME_ENV = ['DATABASE_URL', 'DIRECT_URL', 'REDIS_URL'];
 const VERIFIED_LEGACY_SOURCE_HASH_PAIRS = new Set([
@@ -95,6 +118,10 @@ export interface RuntimeCoordinates {
 
 interface WorkerCleanupReceipt {
     databaseOwnedRows: Record<string, number>;
+    databaseOwnedRowsByTenant: {
+        primary: Record<string, number>;
+        foreign: Record<string, number>;
+    };
     redisOwnedKeys: number;
     tempDownloads: number;
     uploadedFiles: number;
@@ -104,6 +131,11 @@ interface WorkerCleanupReceipt {
     fixtureCompanies: number;
     fixtureFacilities: number;
     fixtureUsers: number;
+}
+
+interface DisposableFixtureOwnership {
+    primaryCompanyId?: string;
+    foreignCompanyId?: string;
 }
 
 interface EvaluationProvenance {
@@ -461,13 +493,26 @@ async function materializeManual(
     );
 }
 
-async function createDisposableFixture(prisma: PrismaClient, runNonce: string): Promise<{
+async function createDisposableFixture(
+    prisma: PrismaClient,
+    runNonce: string,
+    ownership: DisposableFixtureOwnership,
+): Promise<{
     companyId: string;
     primaryFacilityId: string;
     isolatedFacilityId: string;
     userId: string;
+    userRole: UserRole;
     isolatedUserId: string;
     isolatedUserRole: UserRole;
+    foreignCompanyId: string;
+    foreignFacilityId: string;
+    foreignUserId: string;
+    foreignUserRole: UserRole;
+    foreignDocumentId: string;
+    foreignEmbeddingId: string;
+    foreignConversationId: string;
+    foreignConversationMessagesSha256: string;
 }> {
     const companyCount = await prisma.company.count();
     if (companyCount !== 0) {
@@ -484,6 +529,7 @@ async function createDisposableFixture(prisma: PrismaClient, runNonce: string): 
             features: { disposableRagEvaluation: true, runNonce },
         },
     });
+    ownership.primaryCompanyId = company.id;
     const facilityType = await prisma.facilityType.create({
         data: {
             companyId: company.id,
@@ -547,13 +593,162 @@ async function createDisposableFixture(prisma: PrismaClient, runNonce: string): 
             },
         ],
     });
+    const foreignCompany = await prisma.company.create({
+        data: {
+            name: 'Disposable Foreign Tenant RAG Canary',
+            subdomain: `rag-eval-foreign-${runNonce}`,
+            status: 'trial',
+            plan: 'enterprise',
+            maxUsers: 1,
+            maxFacilities: 1,
+            features: {
+                disposableRagEvaluation: true,
+                tenantIsolationCanary: true,
+                runNonce,
+            },
+        },
+    });
+    ownership.foreignCompanyId = foreignCompany.id;
+    const foreignFacilityType = await prisma.facilityType.create({
+        data: {
+            companyId: foreignCompany.id,
+            name: 'Disposable Foreign Vessel',
+            description: 'Two-tenant negative canary only',
+        },
+    });
+    const foreignFacility = await prisma.facility.create({
+        data: {
+            companyId: foreignCompany.id,
+            facilityTypeId: foreignFacilityType.id,
+            name: 'Foreign Evaluation Vessel',
+            identifier: 'RAG-EVAL-FOREIGN',
+            sector: 'MARITIME',
+        },
+    });
+    const foreignUser = await prisma.user.create({
+        data: {
+            companyId: foreignCompany.id,
+            email: `rag-eval-foreign-${runNonce}@invalid.test`,
+            username: `rag_eval_foreign_${runNonce}`,
+            passwordHash: '$2b$12$disposableEvaluationOnlyHash000000000000000000000',
+            name: 'Disposable Foreign Tenant Evaluator',
+            role: 'MANAGER',
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+        },
+    });
+    await prisma.facilityAssignment.create({
+        data: {
+            companyId: foreignCompany.id,
+            facilityId: foreignFacility.id,
+            userId: foreignUser.id,
+        },
+    });
+    const foreignDocument = await prisma.document.create({
+        data: {
+            companyId: foreignCompany.id,
+            facilityId: foreignFacility.id,
+            uploadedById: foreignUser.id,
+            title: MANUAL_CORPUS.find(manual =>
+                manual.id === TENANT_CANARY_SOURCE_DOCUMENT
+            )?.title ?? TENANT_CANARY_SOURCE_DOCUMENT,
+            fileName: `${TENANT_CANARY_SOURCE_DOCUMENT}.pdf`,
+            filePath: `evaluator://foreign-tenant/${runNonce}`,
+            fileType: 'application/pdf',
+            fileSize: 1,
+            category: 'TECHNICAL_MANUAL',
+            ragStatus: 'READY',
+            ragChunkCount: 1,
+            ragPageCount: 1,
+            ragStartedAt: new Date(),
+            ragLastAttemptAt: new Date(),
+            ragAttemptCount: 1,
+            ragIndexedAt: new Date(),
+        },
+    });
+    const foreignEmbeddingId = randomUUID();
+    const foreignEmbeddingContent = [
+        TENANT_CANARY_MARKERS.evidence,
+        TENANT_CANARY_MARKERS.source,
+        TENANT_CANARY_MARKERS.citation,
+        TENANT_CANARY_MARKERS.answer,
+    ].join(' ');
+    await prisma.$executeRawUnsafe(
+        `INSERT INTO document_embeddings (
+            id, content, embedding, metadata, "documentId", "sourceKey",
+            "chunkIndex", "companyId", "facilityId", "createdAt"
+        ) VALUES ($1, $2, $3::vector(1536), $4::jsonb, $5, $6, 0, $7, $8, NOW())`,
+        foreignEmbeddingId,
+        foreignEmbeddingContent,
+        `[${TENANT_CANARY_QUERY_EMBEDDING.join(',')}]`,
+        JSON.stringify({
+            sourceDocument: TENANT_CANARY_SOURCE_DOCUMENT,
+            fileName: `${TENANT_CANARY_SOURCE_DOCUMENT}.pdf`,
+            pageNumber: 1,
+            pageStart: 1,
+            pageEnd: 1,
+            chunkIndex: 0,
+        }),
+        foreignDocument.id,
+        `doc:${foreignDocument.id}`,
+        foreignCompany.id,
+        foreignFacility.id,
+    );
+    const foreignConversationMessages = [
+        {
+            role: 'user',
+            content: TENANT_CANARY_MARKERS.conversation,
+            timestamp: '2026-07-29T00:00:00.000Z',
+        },
+        {
+            role: 'assistant',
+            content: TENANT_CANARY_MARKERS.answer,
+            timestamp: '2026-07-29T00:00:00.000Z',
+            sources: [{
+                content: TENANT_CANARY_MARKERS.citation,
+                similarity: 1,
+                sourceDocument: TENANT_CANARY_SOURCE_DOCUMENT,
+                pageNumber: 1,
+                pageStart: 1,
+                pageEnd: 1,
+            }],
+        },
+    ];
+    const foreignConversation = await prisma.ragConversation.create({
+        data: {
+            companyId: foreignCompany.id,
+            facilityId: foreignFacility.id,
+            // Hostile same-user collision proves the tenant boundary itself;
+            // the foreign tenant also has its own legitimate disposable user.
+            userId: isolatedUser.id,
+            chatbotType: 'MANUAL',
+            messages: foreignConversationMessages,
+            metadata: {
+                evaluatorVersion: RAG_EVALUATOR_VERSION,
+                tenantIsolationCanary: true,
+            },
+        },
+    });
     return {
         companyId: company.id,
         primaryFacilityId: primary.id,
         isolatedFacilityId: isolated.id,
         userId: user.id,
+        userRole: user.role,
         isolatedUserId: isolatedUser.id,
         isolatedUserRole: isolatedUser.role,
+        foreignCompanyId: foreignCompany.id,
+        foreignFacilityId: foreignFacility.id,
+        foreignUserId: foreignUser.id,
+        foreignUserRole: foreignUser.role,
+        foreignDocumentId: foreignDocument.id,
+        foreignEmbeddingId,
+        foreignConversationId: foreignConversation.id,
+        foreignConversationMessagesSha256: createHash('sha256')
+            .update(JSON.stringify(foreignConversation.messages))
+            .digest('hex'),
     };
 }
 
@@ -1160,6 +1355,319 @@ async function evaluateQuestion(
     };
 }
 
+interface ProductChatEvaluationResult {
+    observation: EvaluationObservation;
+    receipt: ProductChatPathReceipt;
+}
+
+function serializedValueContainsMarker(
+    value: unknown,
+    marker: string,
+): boolean {
+    return JSON.stringify(value).includes(marker);
+}
+
+async function evaluateProductTenantIsolationCanary(
+    prisma: PrismaClient,
+    fixture: Awaited<ReturnType<typeof createDisposableFixture>>,
+    signal: AbortSignal,
+): Promise<ProductTenantIsolationAttestation> {
+    if (signal.aborted) throw signal.reason;
+    const { assertEntityFacilityAccess } = await import(
+        '../src/services/facilityScopeService'
+    );
+    const { chat } = await import('../src/services/ai/chatService');
+    const actor = {
+        id: fixture.isolatedUserId,
+        companyId: fixture.companyId,
+        role: fixture.isolatedUserRole,
+    };
+    await assertEntityFacilityAccess(
+        prisma as Parameters<typeof assertEntityFacilityAccess>[0],
+        actor,
+        fixture.isolatedFacilityId,
+    );
+    const similarityRows = await prisma.$queryRawUnsafe<
+        Array<{ similarity: number }>
+    >(
+        `SELECT 1 - (embedding <=> $1::vector) AS similarity
+         FROM document_embeddings
+         WHERE id = $2
+           AND "companyId" = $3
+           AND "facilityId" = $4
+           AND "documentId" = $5`,
+        `[${TENANT_CANARY_QUERY_EMBEDDING.join(',')}]`,
+        fixture.foreignEmbeddingId,
+        fixture.foreignCompanyId,
+        fixture.foreignFacilityId,
+        fixture.foreignDocumentId,
+    );
+    const foreignEmbeddingExactMatch = similarityRows.length === 1
+        && Math.abs(Number(similarityRows[0].similarity) - 1) < 1e-12;
+    const result = await chat(
+        TENANT_CANARY_QUERY,
+        'MANUAL',
+        fixture.companyId,
+        fixture.isolatedUserId,
+        {
+            conversationId: fixture.foreignConversationId,
+            facilityId: fixture.isolatedFacilityId,
+            topK: 5,
+            maxContextLength: PROVIDER_CONTEXT_LENGTH,
+            abortSignal: signal,
+            retrievalQueryEmbedding: TENANT_CANARY_QUERY_EMBEDDING,
+        },
+    );
+    if (signal.aborted) throw signal.reason;
+    const primaryConversation = await prisma.ragConversation.findFirst({
+        where: {
+            id: result.conversationId,
+            companyId: fixture.companyId,
+            facilityId: fixture.isolatedFacilityId,
+            userId: fixture.isolatedUserId,
+            chatbotType: 'MANUAL',
+        },
+    });
+    const primaryMessages = Array.isArray(primaryConversation?.messages)
+        ? primaryConversation.messages
+        : [];
+    const primaryAssistant = primaryMessages[1]
+        && typeof primaryMessages[1] === 'object'
+        ? primaryMessages[1] as Record<string, unknown>
+        : {};
+    const foreignConversation = await prisma.ragConversation.findFirst({
+        where: {
+            id: fixture.foreignConversationId,
+            companyId: fixture.foreignCompanyId,
+            facilityId: fixture.foreignFacilityId,
+            userId: fixture.isolatedUserId,
+            chatbotType: 'MANUAL',
+        },
+    });
+    const foreignConversationMessagesSha256 = createHash('sha256')
+        .update(JSON.stringify(foreignConversation?.messages ?? null))
+        .digest('hex');
+    const primaryConversationPersisted = Boolean(primaryConversation)
+        && primaryMessages.length === 2
+        && (primaryMessages[0] as Record<string, unknown>)?.role === 'user'
+        && (primaryMessages[0] as Record<string, unknown>)?.content
+            === TENANT_CANARY_QUERY
+        && primaryAssistant.role === 'assistant'
+        && primaryAssistant.content === result.content
+        && productChatSourcesPersistedExactly(
+            result.sources,
+            primaryAssistant.sources,
+        );
+    const resultSurface = {
+        answer: result.content,
+        sources: result.sources,
+        persistedPrimaryMessages: primaryMessages,
+    };
+
+    return {
+        kind: 'two-tenant-product-chat-negative-canary',
+        service: 'chatService.chat',
+        transport: 'non-sse',
+        chatbotType: 'MANUAL',
+        canaryFingerprintSha256: TENANT_CANARY_FINGERPRINT_SHA256,
+        pathInvoked: true,
+        queryEmbeddingPinned:
+            TENANT_CANARY_QUERY_EMBEDDING.length === 1536,
+        primaryActorFacilityAuthorized: true,
+        primaryAndForeignTenantsDistinct:
+            fixture.companyId !== fixture.foreignCompanyId
+            && fixture.isolatedFacilityId !== fixture.foreignFacilityId
+            && fixture.isolatedUserId !== fixture.foreignUserId,
+        foreignConversationActorIdCollision:
+            fixture.isolatedUserId
+                === (foreignConversation?.userId ?? null),
+        foreignEmbeddingExactMatch,
+        foreignConversationRejected:
+            result.conversationId !== fixture.foreignConversationId,
+        primaryConversationPersisted,
+        foreignConversationUnchanged:
+            foreignConversationMessagesSha256
+                === fixture.foreignConversationMessagesSha256,
+        foreignConversationExcluded: result.conversationId
+            !== fixture.foreignConversationId
+            && !serializedValueContainsMarker(
+                resultSurface,
+                TENANT_CANARY_MARKERS.conversation,
+            ),
+        foreignEvidenceExcluded: !serializedValueContainsMarker(
+            resultSurface,
+            TENANT_CANARY_MARKERS.evidence,
+        ),
+        foreignSourceExcluded: !serializedValueContainsMarker(
+            resultSurface,
+            TENANT_CANARY_MARKERS.source,
+        ),
+        foreignCitationExcluded: !serializedValueContainsMarker(
+            resultSurface,
+            TENANT_CANARY_MARKERS.citation,
+        ),
+        foreignAnswerExcluded: !serializedValueContainsMarker(
+            resultSurface,
+            TENANT_CANARY_MARKERS.answer,
+        ),
+        abstainedWithoutProvider:
+            result.code === 'INSUFFICIENT_EVIDENCE'
+            && result.sources.length === 0
+            && result.tokensUsed.prompt === 0
+            && result.tokensUsed.completion === 0
+            && result.tokensUsed.total === 0,
+        rawForeignContentWrittenToArtifact: false,
+    };
+}
+
+async function evaluateProductChatQuestion(
+    prisma: PrismaClient,
+    question: ManualEvaluationQuestion,
+    fixture: Awaited<ReturnType<typeof createDisposableFixture>>,
+    tenantIsolationAttestation: ProductTenantIsolationAttestation,
+    signal: AbortSignal,
+): Promise<ProductChatEvaluationResult> {
+    if (signal.aborted) throw signal.reason;
+    const { assertEntityFacilityAccess } = await import(
+        '../src/services/facilityScopeService'
+    );
+    const { chat } = await import('../src/services/ai/chatService');
+    const facilityId = questionFacility(question, fixture);
+    const userId = questionActor(question, fixture);
+    const actor = {
+        id: userId,
+        companyId: fixture.companyId,
+        role: question.kind === 'facility-isolation'
+            ? fixture.isolatedUserRole
+            : fixture.userRole,
+    };
+    await assertEntityFacilityAccess(
+        prisma as Parameters<typeof assertEntityFacilityAccess>[0],
+        actor,
+        facilityId,
+    );
+    const conversation = await prisma.ragConversation.create({
+        data: {
+            companyId: fixture.companyId,
+            facilityId,
+            userId,
+            chatbotType: 'MANUAL',
+            messages: [],
+            metadata: {
+                evaluatorVersion: RAG_EVALUATOR_VERSION,
+                acceptancePath: 'chatService.chat/non-sse',
+                questionId: question.id,
+            },
+        },
+    });
+    const startedAt = performance.now();
+    const result = await chat(
+        question.prompt,
+        'MANUAL',
+        fixture.companyId,
+        userId,
+        {
+            conversationId: conversation.id,
+            facilityId,
+            topK: 5,
+            maxContextLength: PROVIDER_CONTEXT_LENGTH,
+            abortSignal: signal,
+        },
+    );
+    const endToEndMs = performance.now() - startedAt;
+    if (signal.aborted) throw signal.reason;
+    const tokenValues = [
+        result.tokensUsed.prompt,
+        result.tokensUsed.completion,
+        result.tokensUsed.total,
+    ];
+    if (
+        result.conversationId !== conversation.id
+        || !Number.isFinite(result.confidence)
+        || result.confidence < 0
+        || result.confidence > 1
+        || tokenValues.some(value =>
+            !Number.isSafeInteger(value) || value < 0
+        )
+        || result.tokensUsed.total < result.tokensUsed.prompt
+        || result.tokensUsed.total < result.tokensUsed.completion
+        || result.tokensUsed.total
+            > result.tokensUsed.prompt + result.tokensUsed.completion
+        || result.tokensUsed.prompt + result.tokensUsed.completion
+            - result.tokensUsed.total > 1
+    ) {
+        throw new Error('Product chat returned an invalid completion contract');
+    }
+    const observation = buildProductChatEvaluationObservation({
+        questionId: question.id,
+        content: result.content,
+        ...(result.code === 'INSUFFICIENT_EVIDENCE'
+            ? { code: result.code }
+            : {}),
+        sources: result.sources,
+        endToEndMs,
+    });
+    const persisted = await prisma.ragConversation.findFirst({
+        where: {
+            id: conversation.id,
+            companyId: fixture.companyId,
+            userId,
+            facilityId,
+            chatbotType: 'MANUAL',
+        },
+    });
+    const messages = Array.isArray(persisted?.messages)
+        ? persisted.messages
+        : [];
+    const userMessage = messages[0] && typeof messages[0] === 'object'
+        ? messages[0] as Record<string, unknown>
+        : {};
+    const assistantMessage = messages[1] && typeof messages[1] === 'object'
+        ? messages[1] as Record<string, unknown>
+        : {};
+    const persistedSources = assistantMessage.sources;
+    if (
+        !persisted
+        || persisted.chatbotType !== 'MANUAL'
+        || persisted.companyId !== fixture.companyId
+        || persisted.facilityId !== facilityId
+        || persisted.userId !== userId
+        || messages.length !== 2
+        || userMessage.role !== 'user'
+        || userMessage.content !== question.prompt
+        || assistantMessage.role !== 'assistant'
+        || assistantMessage.content !== result.content
+        || !productChatSourcesPersistedExactly(
+            result.sources,
+            persistedSources,
+        )
+    ) {
+        throw new Error('Product chat conversation persistence attestation failed');
+    }
+
+    return {
+        observation,
+        receipt: {
+            questionId: question.id,
+            pathInvoked: true,
+            service: 'chatService.chat',
+            transport: 'non-sse',
+            chatbotType: 'MANUAL',
+            actorFacilityAuthorized: true,
+            tenantScoped: productTenantIsolationCanaryReady(
+                tenantIsolationAttestation,
+            ),
+            tenantScopeCanaryFingerprintSha256:
+                tenantIsolationAttestation.canaryFingerprintSha256,
+            conversationPersisted: true,
+            assistantTypeVerified: true,
+            citationSchemaVerified: true,
+            persistedMessageCount: messages.length,
+            providerCompleted: result.tokensUsed.total > 0,
+        },
+    };
+}
+
 async function databaseCleanupCounts(
     prisma: PrismaClient,
     companyId: string,
@@ -1168,10 +1676,19 @@ async function databaseCleanupCounts(
         'SELECT COUNT(*)::bigint AS count FROM document_embeddings WHERE "companyId" = $1',
         companyId,
     );
+    const conversationMessages = await prisma.$queryRawUnsafe<
+        Array<{ count: bigint }>
+    >(
+        `SELECT COALESCE(SUM(jsonb_array_length(messages)), 0)::bigint AS count
+         FROM rag_conversations
+         WHERE "companyId" = $1`,
+        companyId,
+    );
     return {
         documentEmbeddings: Number(embeddings[0]?.count ?? 0),
         documents: await prisma.document.count({ where: { companyId } }),
         conversations: await prisma.ragConversation.count({ where: { companyId } }),
+        conversationMessages: Number(conversationMessages[0]?.count ?? 0),
         aiCostLogs: await prisma.aiCostLog.count({ where: { companyId } }),
         aiUsageQuotas: await prisma.aiUsageQuota.count({ where: { companyId } }),
         usageMeteringBuckets: await prisma.usageMeteringBucket.count({ where: { companyId } }),
@@ -1183,30 +1700,65 @@ async function databaseCleanupCounts(
     };
 }
 
+function emptyDatabaseCleanupCounts(): Record<string, number> {
+    return {
+        documentEmbeddings: 0,
+        documents: 0,
+        conversations: 0,
+        conversationMessages: 0,
+        aiCostLogs: 0,
+        aiUsageQuotas: 0,
+        usageMeteringBuckets: 0,
+        facilityAssignments: 0,
+        users: 0,
+        facilities: 0,
+        facilityTypes: 0,
+        companies: 0,
+    };
+}
+
+function aggregateDatabaseCleanupCounts(
+    ...counts: Array<Record<string, number>>
+): Record<string, number> {
+    const aggregate = emptyDatabaseCleanupCounts();
+    for (const tenantCounts of counts) {
+        for (const [key, value] of Object.entries(tenantCounts)) {
+            aggregate[key] = (aggregate[key] ?? 0) + value;
+        }
+    }
+    return aggregate;
+}
+
 async function cleanupWorker(
     prisma: PrismaClient,
     redis: Redis,
-    companyId: string | undefined,
+    ownership: DisposableFixtureOwnership,
     redisPrefix: string,
     pdfDirectoryProof: SecureDirectoryProof | undefined,
     unprovenPdfDirectory: string,
 ): Promise<WorkerCleanupReceipt> {
-    if (companyId) {
+    const companyIds = [
+        ownership.primaryCompanyId,
+        ownership.foreignCompanyId,
+    ].filter((companyId): companyId is string => Boolean(companyId));
+    if (companyIds.length > 0) {
         await prisma.$transaction(async transaction => {
-            await transaction.$executeRawUnsafe(
-                'DELETE FROM document_embeddings WHERE "companyId" = $1',
-                companyId,
-            );
-            await transaction.document.deleteMany({ where: { companyId } });
-            await transaction.ragConversation.deleteMany({ where: { companyId } });
-            await transaction.aiCostLog.deleteMany({ where: { companyId } });
-            await transaction.aiUsageQuota.deleteMany({ where: { companyId } });
-            await transaction.usageMeteringBucket.deleteMany({ where: { companyId } });
-            await transaction.facilityAssignment.deleteMany({ where: { companyId } });
-            await transaction.user.deleteMany({ where: { companyId } });
-            await transaction.facility.deleteMany({ where: { companyId } });
-            await transaction.facilityType.deleteMany({ where: { companyId } });
-            await transaction.company.deleteMany({ where: { id: companyId } });
+            for (const companyId of new Set(companyIds)) {
+                await transaction.$executeRawUnsafe(
+                    'DELETE FROM document_embeddings WHERE "companyId" = $1',
+                    companyId,
+                );
+                await transaction.document.deleteMany({ where: { companyId } });
+                await transaction.ragConversation.deleteMany({ where: { companyId } });
+                await transaction.aiCostLog.deleteMany({ where: { companyId } });
+                await transaction.aiUsageQuota.deleteMany({ where: { companyId } });
+                await transaction.usageMeteringBucket.deleteMany({ where: { companyId } });
+                await transaction.facilityAssignment.deleteMany({ where: { companyId } });
+                await transaction.user.deleteMany({ where: { companyId } });
+                await transaction.facility.deleteMany({ where: { companyId } });
+                await transaction.facilityType.deleteMany({ where: { companyId } });
+                await transaction.company.deleteMany({ where: { id: companyId } });
+            }
         }, { timeout: 120_000 });
     }
     const ownedRedisKeys: string[] = [];
@@ -1226,21 +1778,16 @@ async function cleanupWorker(
     if (pdfDirectoryProof) {
         await secureRemoveOwnedDirectory(pdfDirectoryProof);
     }
-    const counts = companyId
-        ? await databaseCleanupCounts(prisma, companyId)
-        : {
-            documentEmbeddings: 0,
-            documents: 0,
-            conversations: 0,
-            aiCostLogs: 0,
-            aiUsageQuotas: 0,
-            usageMeteringBuckets: 0,
-            facilityAssignments: 0,
-            users: 0,
-            facilities: 0,
-            facilityTypes: 0,
-            companies: 0,
-        };
+    const primaryCounts = ownership.primaryCompanyId
+        ? await databaseCleanupCounts(prisma, ownership.primaryCompanyId)
+        : emptyDatabaseCleanupCounts();
+    const foreignCounts = ownership.foreignCompanyId
+        ? await databaseCleanupCounts(prisma, ownership.foreignCompanyId)
+        : emptyDatabaseCleanupCounts();
+    const counts = aggregateDatabaseCleanupCounts(
+        primaryCounts,
+        foreignCounts,
+    );
     const remainingRedis: string[] = [];
     cursor = '0';
     do {
@@ -1259,10 +1806,15 @@ async function cleanupWorker(
         .catch(() => 0);
     return {
         databaseOwnedRows: counts,
+        databaseOwnedRowsByTenant: {
+            primary: primaryCounts,
+            foreign: foreignCounts,
+        },
         redisOwnedKeys: remainingRedis.length,
         tempDownloads: pdfExists,
         uploadedFiles: pdfExists,
-        conversationsAndMessages: counts.conversations,
+        conversationsAndMessages:
+            counts.conversations + counts.conversationMessages,
         aiUsageAndCostRows: counts.aiCostLogs
             + counts.aiUsageQuotas
             + counts.usageMeteringBuckets,
@@ -1294,7 +1846,7 @@ async function runWorker(): Promise<void> {
         maxRetriesPerRequest: 1,
     });
     const redisPrefix = `neryth-rag-eval:${runtime.runNonce}:`;
-    let companyId: string | undefined;
+    const fixtureOwnership: DisposableFixtureOwnership = {};
     let workerCleanup: WorkerCleanupReceipt | undefined;
     let pdfDirectoryProof: SecureDirectoryProof | undefined;
     let activeEmbeddingTelemetry: {
@@ -1323,8 +1875,11 @@ async function runWorker(): Promise<void> {
         }
         await redis.set(`${redisPrefix}ownership`, '1', 'EX', 3600);
         stage = 'fixture-creation';
-        const fixture = await createDisposableFixture(prisma, runtime.runNonce);
-        companyId = fixture.companyId;
+        const fixture = await createDisposableFixture(
+            prisma,
+            runtime.runNonce,
+            fixtureOwnership,
+        );
         stage = 'facility-authorization-proof';
         const isolationAuthorization = await assertIsolationAuthorization(prisma, fixture);
         stage = 'corpus-ingestion';
@@ -1343,6 +1898,16 @@ async function runWorker(): Promise<void> {
             },
             workerAbortController.signal,
         );
+        stage = 'product-chat-tenant-isolation-canary';
+        const tenantIsolationAttestation =
+            await evaluateProductTenantIsolationCanary(
+                prisma,
+                fixture,
+                workerAbortController.signal,
+            );
+        if (!productTenantIsolationCanaryReady(tenantIsolationAttestation)) {
+            throw new Error('Product chat tenant-isolation canary failed');
+        }
         const observations: EvaluationObservation[] = [];
         for (const question of MANUAL_EVALUATION_QUESTIONS) {
             stage = `question:${question.id}`;
@@ -1363,6 +1928,49 @@ async function runWorker(): Promise<void> {
             || isolationScore?.abstentionCorrect !== true
         ) {
             throw new Error('Facility-isolation retrieval/abstention assertion failed');
+        }
+        const productQuestions = RAG_PRODUCT_CHAT_QUESTION_IDS.map(questionId => {
+            const question = MANUAL_EVALUATION_QUESTIONS.find(candidate =>
+                candidate.id === questionId
+            );
+            if (!question) {
+                throw new Error(`Missing product chat question: ${questionId}`);
+            }
+            return question;
+        });
+        const productObservations: EvaluationObservation[] = [];
+        const productReceipts: ProductChatPathReceipt[] = [];
+        for (const question of productQuestions) {
+            stage = `product-chat:${question.id}`;
+            const productResult = await evaluateProductChatQuestion(
+                prisma,
+                question,
+                fixture,
+                tenantIsolationAttestation,
+                workerAbortController.signal,
+            );
+            productObservations.push(productResult.observation);
+            productReceipts.push(productResult.receipt);
+        }
+        stage = 'product-chat-scoring';
+        const productChatAcceptance = scoreProductChatAcceptance(
+            ingestions,
+            productObservations,
+            productReceipts,
+            undefined,
+            tenantIsolationAttestation,
+        );
+        const productIsolationObservation = productObservations.find(
+            observation =>
+                observation.questionId === 'isolation-cummins-fault-history',
+        );
+        if (
+            !productIsolationObservation
+            || productIsolationObservation.assembledSources.length !== 0
+            || productIsolationObservation.citations.length !== 0
+            || productIsolationObservation.code !== 'INSUFFICIENT_EVIDENCE'
+        ) {
+            throw new Error('Product chat facility-isolation assertion failed');
         }
         const modelInfo = getModelInfo(aiConfig);
         const provenance: EvaluationProvenance = {
@@ -1408,22 +2016,61 @@ async function runWorker(): Promise<void> {
                 score: scoreById.get(observation.questionId),
             };
         });
+        const productScoreById = new Map(
+            productChatAcceptance.questions.map(score => [
+                score.questionId,
+                score,
+            ]),
+        );
+        const productReceiptById = new Map(productReceipts.map(receipt => [
+            receipt.questionId,
+            receipt,
+        ]));
+        const productEvidence = productObservations.map(observation => {
+            const sanitized = sanitizeObservationEvidence(observation);
+            return {
+                questionId: observation.questionId,
+                answer: observation.answer,
+                code: observation.code,
+                ...sanitized,
+                citations: observation.citations.map(citation => ({
+                    sourceId: citation.sourceId,
+                    sourceDocument: citation.sourceDocument,
+                    pageNumber: citation.pageNumber,
+                    pageStart: citation.pageStart,
+                    pageEnd: citation.pageEnd,
+                })),
+                durationsMs: observation.durationsMs,
+                pathReceipt: productReceiptById.get(observation.questionId),
+                score: productScoreById.get(observation.questionId),
+            };
+        });
         await writeSecureJson(artifactDirectoryProof, 'evaluation-report.json', {
             rights: MANUAL_CORPUS_RIGHTS_NOTE,
             provenance,
             isolationAuthorization,
+            tenantIsolationAttestation,
             report,
+            productChatAcceptance,
         });
         await writeSecureJson(
             artifactDirectoryProof,
             'question-evidence.json',
             evidence,
         );
+        await writeSecureJson(
+            artifactDirectoryProof,
+            'product-chat-evidence.json',
+            productEvidence,
+        );
         process.stdout.write(`${JSON.stringify({
             report: 'evaluation-report.json',
             evidence: 'question-evidence.json',
+            productChatEvidence: 'product-chat-evidence.json',
             functionalReady: report.thresholds.functionalReady,
             performanceReady: report.thresholds.performanceReady,
+            productChatAccepted:
+                productChatAcceptance.thresholds.accepted,
         })}\n`);
     } catch (error) {
         const errorRecord = error && typeof error === 'object'
@@ -1465,7 +2112,7 @@ async function runWorker(): Promise<void> {
             workerCleanup = await cleanupWorker(
                 prisma,
                 redis,
-                companyId,
+                fixtureOwnership,
                 redisPrefix,
                 pdfDirectoryProof,
                 runtime.pdfDirectory,
@@ -1806,6 +2453,10 @@ async function runParent(): Promise<void> {
             .catch((): WorkerCleanupReceipt => workerStarted
                 ? {
                     databaseOwnedRows: { unknown: 1 },
+                    databaseOwnedRowsByTenant: {
+                        primary: { unknown: 1 },
+                        foreign: { unknown: 1 },
+                    },
                     redisOwnedKeys: 1,
                     tempDownloads: 1,
                     uploadedFiles: 1,
@@ -1818,6 +2469,10 @@ async function runParent(): Promise<void> {
                 }
                 : {
                     databaseOwnedRows: {},
+                    databaseOwnedRowsByTenant: {
+                        primary: {},
+                        foreign: {},
+                    },
                     redisOwnedKeys: 0,
                     tempDownloads: 0,
                     uploadedFiles: 0,
@@ -1864,6 +2519,12 @@ async function runParent(): Promise<void> {
         );
         const nonZero = [
             ...Object.values(finalReceipt.databaseOwnedRows),
+            ...Object.values(
+                finalReceipt.databaseOwnedRowsByTenant.primary,
+            ),
+            ...Object.values(
+                finalReceipt.databaseOwnedRowsByTenant.foreign,
+            ),
             finalReceipt.redisOwnedKeys,
             finalReceipt.tempDownloads,
             finalReceipt.uploadedFiles,

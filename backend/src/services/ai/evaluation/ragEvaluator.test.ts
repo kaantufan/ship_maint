@@ -17,6 +17,7 @@ import type { TenantPrismaClient } from '../../../config/tenantPrisma';
 import { assertEntityFacilityAccess } from '../../facilityScopeService';
 import {
     assertLiteralLoopbackUrl,
+    buildProductChatEvaluationObservation,
     buildRagBootstrapEnvironment,
     buildRagMigrationEnvironment,
     buildRagWorkerEnvironment,
@@ -26,23 +27,31 @@ import {
     MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
     MANUAL_EVALUATION_MAX_CONCURRENCY,
     MANUAL_EVALUATION_MAX_DAILY_TOKENS,
+    RAG_PRODUCT_CHAT_QUESTION_IDS,
+    productChatSourcesPersistedExactly,
+    productTenantIsolationCanaryReady,
     requestEvaluationOpenAIEmbeddings,
     resolveEvaluationOpenAIEmbeddingUrl,
     runProviderOperationWithRetry,
     runWithRagSignalCleanup,
     sanitizeObservationEvidence,
+    scoreProductChatAcceptance,
     scoreQuestion,
     scoreRagEvaluation,
     summarizeDurations,
     summarizeProviderTokenAccounting,
     validateManualEvaluationAiConfig,
     type EvaluationObservation,
+    type ProductTenantIsolationAttestation,
 } from './ragEvaluator';
 import type {
     ManualCorpusEntry,
     ManualEvaluationQuestion,
 } from './manualCorpusManifest';
-import { MANUAL_EVALUATION_QUESTIONS } from './manualCorpusManifest';
+import {
+    MANUAL_CORPUS,
+    MANUAL_EVALUATION_QUESTIONS,
+} from './manualCorpusManifest';
 import { workerOwnershipMatches } from './ragEvaluator';
 
 const question: ManualEvaluationQuestion = {
@@ -99,6 +108,30 @@ const goodObservation: EvaluationObservation = {
         'Every 3 months or 2,000 operating hours. Inspect and clean.',
     ].join('\n'),
     durationsMs: { retrieval: 100, provider: 500, endToEnd: 600 },
+};
+
+const goodTenantIsolationAttestation: ProductTenantIsolationAttestation = {
+    kind: 'two-tenant-product-chat-negative-canary',
+    service: 'chatService.chat',
+    transport: 'non-sse',
+    chatbotType: 'MANUAL',
+    canaryFingerprintSha256: 'a'.repeat(64),
+    pathInvoked: true,
+    queryEmbeddingPinned: true,
+    primaryActorFacilityAuthorized: true,
+    primaryAndForeignTenantsDistinct: true,
+    foreignConversationActorIdCollision: true,
+    foreignEmbeddingExactMatch: true,
+    foreignConversationRejected: true,
+    primaryConversationPersisted: true,
+    foreignConversationUnchanged: true,
+    foreignConversationExcluded: true,
+    foreignEvidenceExcluded: true,
+    foreignSourceExcluded: true,
+    foreignCitationExcluded: true,
+    foreignAnswerExcluded: true,
+    abstainedWithoutProvider: true,
+    rawForeignContentWrittenToArtifact: false,
 };
 
 describe('ragEvaluator', () => {
@@ -831,6 +864,251 @@ describe('ragEvaluator', () => {
         expect(score.citationContextSubset).toBe(true);
     });
 
+    it('keeps product-chat metrics separate and fails acceptance closed without path attestation', () => {
+        const productQuestions = RAG_PRODUCT_CHAT_QUESTION_IDS.map(questionId =>
+            MANUAL_EVALUATION_QUESTIONS.find(candidate =>
+                candidate.id === questionId
+            )!
+        );
+        const observations = productQuestions.map(productQuestion => {
+            if (productQuestion.kind !== 'answerable') {
+                return buildProductChatEvaluationObservation({
+                    questionId: productQuestion.id,
+                    content: 'There is not enough relevant facility evidence.',
+                    code: 'INSUFFICIENT_EVIDENCE',
+                    sources: [],
+                    endToEndMs: 10,
+                });
+            }
+            const sourceDocument = productQuestion.expectedSourceIds[0];
+            const sourceByPage = new Map<string, {
+                content: string;
+                similarity: number;
+                sourceDocument: typeof sourceDocument;
+                pageStart: number;
+                pageEnd: number;
+            }>();
+            for (const fact of productQuestion.factGroups) {
+                const page = productQuestion
+                    .acceptableCitationPagesByFact[fact.id][0];
+                const key = `${page.start}:${page.end}`;
+                const existing = sourceByPage.get(key);
+                sourceByPage.set(key, {
+                    content: [
+                        existing?.content,
+                        fact.anyOf[0].join(' '),
+                    ].filter(Boolean).join(' '),
+                    similarity: 0.9,
+                    sourceDocument,
+                    pageStart: page.start,
+                    pageEnd: page.end,
+                });
+            }
+            return buildProductChatEvaluationObservation({
+                questionId: productQuestion.id,
+                content: productQuestion.factGroups.map(fact =>
+                    fact.anyOf[0].join(' ')
+                ).join('. '),
+                sources: [...sourceByPage.values()],
+                endToEndMs: 10,
+            });
+        });
+        const receipts = productQuestions.map(productQuestion => ({
+            questionId: productQuestion.id,
+            pathInvoked: true,
+            service: 'chatService.chat' as const,
+            transport: 'non-sse' as const,
+            chatbotType: 'MANUAL' as const,
+            actorFacilityAuthorized: true,
+            tenantScoped: true,
+            tenantScopeCanaryFingerprintSha256:
+                goodTenantIsolationAttestation.canaryFingerprintSha256,
+            conversationPersisted: true,
+            assistantTypeVerified: true,
+            citationSchemaVerified: true,
+            persistedMessageCount: 2,
+            providerCompleted: productQuestion.kind === 'answerable',
+        }));
+        const ingestions = MANUAL_CORPUS.map(manual => ({
+            manualId: manual.id,
+            status: 'READY' as const,
+            chunks: 1,
+            durationMs: 1,
+        }));
+
+        const accepted = scoreProductChatAcceptance(
+            ingestions,
+            observations,
+            receipts,
+            '2026-07-29T00:00:00.000Z',
+            goodTenantIsolationAttestation,
+        );
+        expect(accepted.questionSelection).toMatchObject({
+            directAnswerable: 18,
+            crossDocument: 3,
+            abstention: 2,
+            facilityIsolation: 1,
+            manualsCovered: 5,
+            expectedProductCalls: 24,
+            maximumProviderGenerations: 23,
+        });
+        expect(accepted.metrics.retrieval).toEqual({
+            status: 'unverifiable',
+            questionRecallAt5: null,
+            factEvidenceRecallAt5: null,
+            meanReciprocalRankFirstFactSupport: null,
+        });
+        expect(accepted.evaluationMode).toMatchObject({
+            service: 'chatService.chat',
+            transport: 'non-sse',
+            chatbotType: 'MANUAL',
+            productionGenerationAcceptance: 'assessed-separately',
+        });
+        expect(accepted.metricProvenance.structuredMetricsMixed).toBe(false);
+        expect(accepted.execution.tenantIsolationCanaryReady).toBe(true);
+        expect(accepted.tenantIsolationAttestation)
+            .toEqual(goodTenantIsolationAttestation);
+        expect(accepted.knownLimitations.nonStreamingProviderAbort)
+            .toContain('open-p3');
+        expect(accepted.thresholds).toMatchObject({
+            functionalReady: false,
+            retrievalReady: false,
+            productPathReady: true,
+            productFunctionalReady: true,
+            performanceReady: true,
+            accepted: true,
+        });
+
+        const unattested = scoreProductChatAcceptance(
+            ingestions,
+            observations,
+            receipts.map((receipt, index) => index === 0
+                ? { ...receipt, pathInvoked: false }
+                : receipt),
+            undefined,
+            goodTenantIsolationAttestation,
+        );
+        expect(unattested.execution).toMatchObject({
+            observedProductCalls: 23,
+            productPathReady: false,
+        });
+        expect(unattested.thresholds.accepted).toBe(false);
+
+        const hardcodedReceiptWithoutCanary = scoreProductChatAcceptance(
+            ingestions,
+            observations,
+            receipts,
+        );
+        expect(hardcodedReceiptWithoutCanary.execution)
+            .toMatchObject({
+                tenantIsolationCanaryReady: false,
+                productPathReady: false,
+            });
+        expect(hardcodedReceiptWithoutCanary.thresholds.accepted).toBe(false);
+
+        const failedCanary = {
+            ...goodTenantIsolationAttestation,
+            foreignEvidenceExcluded: false,
+        };
+        expect(productTenantIsolationCanaryReady(failedCanary)).toBe(false);
+        const hardcodedReceiptWithFailedCanary = scoreProductChatAcceptance(
+            ingestions,
+            observations,
+            receipts,
+            undefined,
+            failedCanary,
+        );
+        expect(hardcodedReceiptWithFailedCanary.execution)
+            .toMatchObject({
+                tenantIsolationCanaryReady: false,
+                productPathReady: false,
+            });
+        expect(hardcodedReceiptWithFailedCanary.thresholds.accepted)
+            .toBe(false);
+
+        const receiptWithForgedCanaryLink = scoreProductChatAcceptance(
+            ingestions,
+            observations,
+            receipts.map(receipt => ({
+                ...receipt,
+                tenantScopeCanaryFingerprintSha256: 'b'.repeat(64),
+            })),
+            undefined,
+            goodTenantIsolationAttestation,
+        );
+        expect(receiptWithForgedCanaryLink.execution.productPathReady)
+            .toBe(false);
+        expect(receiptWithForgedCanaryLink.thresholds.accepted).toBe(false);
+    });
+
+    it('uses only provider-visible product sources and rejects invalid citation schema', () => {
+        const observation = buildProductChatEvaluationObservation({
+            questionId: question.id,
+            content: goodObservation.answer,
+            sources: [{
+                content: goodObservation.citations[0].content,
+                similarity: 0.9,
+                sourceDocument: 'alfa-mab-206s',
+                pageStart: 53,
+                pageEnd: 54,
+            }],
+            endToEndMs: 25,
+        });
+        expect(observation.rawScopedCandidates).toBeNull();
+        expect(observation.evidenceAvailability?.rawCandidates)
+            .toBe('unverifiable');
+        expect(scoreQuestion(question, observation)).toMatchObject({
+            retrievalEvidenceStatus: 'unverifiable',
+            citationPrecision: 1,
+            requiredCitationCoverage: 1,
+            citationContextSubset: true,
+            requiredFactCoverage: 1,
+        });
+
+        expect(() => buildProductChatEvaluationObservation({
+            questionId: question.id,
+            content: 'answer',
+            sources: [{
+                content: 'source',
+                similarity: Number.NaN,
+            }],
+            endToEndMs: 1,
+        })).toThrow('invalid citation schema');
+    });
+
+    it('attests persisted product sources bidirectionally, including empty results', () => {
+        const source = {
+            content: 'Every 3 months or 2,000 operating hours.',
+            similarity: 0.9,
+            sourceDocument: 'alfa-mab-206s',
+            pageStart: 53,
+            pageEnd: 54,
+        };
+
+        expect(productChatSourcesPersistedExactly([], undefined)).toBe(true);
+        expect(productChatSourcesPersistedExactly([], [])).toBe(true);
+        expect(productChatSourcesPersistedExactly([], null)).toBe(false);
+        expect(productChatSourcesPersistedExactly([], [source])).toBe(false);
+        expect(productChatSourcesPersistedExactly([source], undefined))
+            .toBe(false);
+        expect(productChatSourcesPersistedExactly([source], [])).toBe(false);
+        expect(productChatSourcesPersistedExactly([source], [{
+            pageEnd: 54,
+            sourceDocument: 'alfa-mab-206s',
+            similarity: 0.9,
+            content: 'Every 3 months or 2,000 operating hours.',
+            pageStart: 53,
+        }])).toBe(true);
+        expect(productChatSourcesPersistedExactly([source], [{
+            ...source,
+            pageEnd: 55,
+        }])).toBe(false);
+        expect(productChatSourcesPersistedExactly([source], [{
+            ...source,
+            unexpected: true,
+        }])).toBe(false);
+    });
+
     it('accepts an exact duplicate manufacturer page when its fact marker is present', () => {
         const vibrationQuestion = MANUAL_EVALUATION_QUESTIONS.find(candidate =>
             candidate.id === 'alfa-vibration-safety'
@@ -1228,6 +1506,114 @@ describe('ragEvaluator', () => {
                 runParentSource.indexOf(laterBoundary),
             );
         }
+    });
+
+    it('keeps product conversations, messages, cost and quota rows in zero-owned cleanup', async () => {
+        const workerSource = await readFile(
+            path.resolve(
+                __dirname,
+                '../../../../scripts/run-manual-rag-eval.ts',
+            ),
+            'utf8',
+        );
+        expect(workerSource).toContain('jsonb_array_length(messages)');
+        expect(workerSource).toContain(
+            'ownership.primaryCompanyId = company.id;',
+        );
+        expect(workerSource).toContain(
+            'ownership.foreignCompanyId = foreignCompany.id;',
+        );
+        expect(workerSource).toContain(
+            'databaseOwnedRowsByTenant: {',
+        );
+        expect(workerSource).toContain(
+            'for (const companyId of new Set(companyIds))',
+        );
+        expect(workerSource).toContain(
+            'await transaction.ragConversation.deleteMany({ where: { companyId } });',
+        );
+        expect(workerSource).toContain(
+            'await transaction.aiCostLog.deleteMany({ where: { companyId } });',
+        );
+        expect(workerSource).toContain(
+            'await transaction.aiUsageQuota.deleteMany({ where: { companyId } });',
+        );
+        expect(workerSource).toContain(
+            'await transaction.usageMeteringBucket.deleteMany({ where: { companyId } });',
+        );
+        expect(workerSource).toMatch(
+            /conversationsAndMessages:\s*counts\.conversations\s*\+\s*counts\.conversationMessages/u,
+        );
+        expect(workerSource).toMatch(
+            /aiUsageAndCostRows:\s*counts\.aiCostLogs\s*\+\s*counts\.aiUsageQuotas\s*\+\s*counts\.usageMeteringBuckets/u,
+        );
+        expect(workerSource).toContain(
+            'primary: primaryCounts,',
+        );
+        expect(workerSource).toContain(
+            'foreign: foreignCounts,',
+        );
+    });
+
+    it('attests the real MANUAL non-SSE product service seam without replacing structured evidence', async () => {
+        const workerSource = await readFile(
+            path.resolve(
+                __dirname,
+                '../../../../scripts/run-manual-rag-eval.ts',
+            ),
+            'utf8',
+        );
+        const productFunction = workerSource.slice(
+            workerSource.indexOf('async function evaluateProductChatQuestion('),
+            workerSource.indexOf('async function databaseCleanupCounts('),
+        );
+        const canaryFunction = workerSource.slice(
+            workerSource.indexOf(
+                'async function evaluateProductTenantIsolationCanary(',
+            ),
+            workerSource.indexOf('async function evaluateProductChatQuestion('),
+        );
+        expect(productFunction).toContain(
+            "const { chat } = await import('../src/services/ai/chatService');",
+        );
+        expect(productFunction).toMatch(
+            /const result = await chat\(\s*question\.prompt,\s*'MANUAL',/u,
+        );
+        expect(productFunction).not.toContain('streamChat');
+        expect(productFunction).toContain(
+            "service: 'chatService.chat'",
+        );
+        expect(canaryFunction).toContain(
+            'conversationId: fixture.foreignConversationId,',
+        );
+        expect(canaryFunction).toContain(
+            'retrievalQueryEmbedding: TENANT_CANARY_QUERY_EMBEDDING,',
+        );
+        expect(productFunction).toContain(
+            'tenantScoped: productTenantIsolationCanaryReady(',
+        );
+        expect(productFunction).not.toContain('tenantScoped: true');
+        expect(canaryFunction).toContain(
+            'foreignEmbeddingExactMatch',
+        );
+        expect(canaryFunction).toContain(
+            'foreignConversationUnchanged',
+        );
+        expect(canaryFunction).toContain(
+            'foreignConversationActorIdCollision',
+        );
+        expect(canaryFunction).toContain(
+            'rawForeignContentWrittenToArtifact: false',
+        );
+        expect(workerSource).toContain(
+            "'product-chat-evidence.json'",
+        );
+        expect(workerSource).toContain(
+            'productChatAcceptance,',
+        );
+        expect(workerSource).toContain(
+            'tenantIsolationAttestation,',
+        );
     });
 
     it('marks legacy assembled-only evidence unverifiable instead of inventing raw metrics', () => {

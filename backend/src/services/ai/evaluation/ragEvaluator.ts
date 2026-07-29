@@ -217,7 +217,44 @@ export const RAG_EVALUATION_MODE = Object.freeze({
     purpose: 'retrieval, evidence, citation, answer-fact, and latency measurement',
 });
 
-export const RAG_EVALUATOR_VERSION = '2026-07-29-a1';
+export const RAG_PRODUCT_CHAT_ACCEPTANCE_MODE = Object.freeze({
+    kind: 'product-chat-service-acceptance',
+    service: 'chatService.chat',
+    transport: 'non-sse',
+    chatbotType: 'MANUAL',
+    productionChatEquivalent: true,
+    productionGenerationAcceptance: 'assessed-separately',
+    purpose: 'product answer, provider-visible source, fact, citation, and end-to-end latency acceptance',
+});
+
+export const RAG_PRODUCT_CHAT_QUESTION_IDS = Object.freeze([
+    'alfa-service-intervals',
+    'alfa-major-procedure-boundary',
+    'alfa-oil-change',
+    'alfa-vibration-safety',
+    'danfoss-ama-procedure',
+    'danfoss-thermal-cutout',
+    'danfoss-alarm-14',
+    'pi50-update-rate',
+    'pi50-channel-identity',
+    'pi50-capacity',
+    'ea600-questionable-bottom',
+    'ea600-observation-table',
+    'ea600-normal-operation',
+    'ea600-bottom-detector',
+    'cummins-coolant-cap',
+    'cummins-fault-history',
+    'cummins-no-start',
+    'cummins-qualified-maintenance',
+    'cross-alfa-service',
+    'cross-pi50-capacity',
+    'cross-ea600-depths',
+    'abstain-alfa-price',
+    'abstain-danfoss-refrigerant',
+    'isolation-cummins-fault-history',
+] as const);
+
+export const RAG_EVALUATOR_VERSION = '2026-07-29-a3';
 export const RAG_EVALUATOR_RULESET_HASH = createHash('sha256')
     .update(JSON.stringify({
         version: RAG_EVALUATOR_VERSION,
@@ -225,6 +262,8 @@ export const RAG_EVALUATOR_RULESET_HASH = createHash('sha256')
         chunkProfile: MANUAL_EVALUATION_CHUNK_PROFILE,
         embeddingAdmissionProfile: MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
         evaluationMode: RAG_EVALUATION_MODE,
+        productChatAcceptanceMode: RAG_PRODUCT_CHAT_ACCEPTANCE_MODE,
+        productChatQuestionIds: RAG_PRODUCT_CHAT_QUESTION_IDS,
         questions: MANUAL_EVALUATION_QUESTIONS,
         abstentionPolicy: 'marker-without-value-claim-or-citation;isolation-retrieval-zero',
         evidencePolicy: [
@@ -1242,6 +1281,294 @@ export interface RagEvaluationReport {
     };
 }
 
+export interface ProductChatSourceInput {
+    content: string;
+    similarity: number;
+    sourceDocument?: string;
+    pageNumber?: number;
+    pageStart?: number;
+    pageEnd?: number;
+}
+
+export interface ProductChatPathReceipt {
+    questionId: string;
+    pathInvoked: boolean;
+    service: 'chatService.chat';
+    transport: 'non-sse';
+    chatbotType: 'MANUAL';
+    actorFacilityAuthorized: boolean;
+    tenantScoped: boolean;
+    tenantScopeCanaryFingerprintSha256: string;
+    conversationPersisted: boolean;
+    assistantTypeVerified: boolean;
+    citationSchemaVerified: boolean;
+    persistedMessageCount: number;
+    providerCompleted: boolean;
+}
+
+export interface ProductTenantIsolationAttestation {
+    kind: 'two-tenant-product-chat-negative-canary';
+    service: 'chatService.chat';
+    transport: 'non-sse';
+    chatbotType: 'MANUAL';
+    canaryFingerprintSha256: string;
+    pathInvoked: boolean;
+    queryEmbeddingPinned: boolean;
+    primaryActorFacilityAuthorized: boolean;
+    primaryAndForeignTenantsDistinct: boolean;
+    foreignConversationActorIdCollision: boolean;
+    foreignEmbeddingExactMatch: boolean;
+    foreignConversationRejected: boolean;
+    primaryConversationPersisted: boolean;
+    foreignConversationUnchanged: boolean;
+    foreignConversationExcluded: boolean;
+    foreignEvidenceExcluded: boolean;
+    foreignSourceExcluded: boolean;
+    foreignCitationExcluded: boolean;
+    foreignAnswerExcluded: boolean;
+    abstainedWithoutProvider: boolean;
+    rawForeignContentWrittenToArtifact: false;
+}
+
+export function productTenantIsolationCanaryReady(
+    attestation: ProductTenantIsolationAttestation | undefined,
+): boolean {
+    return attestation?.kind === 'two-tenant-product-chat-negative-canary'
+        && attestation.service === 'chatService.chat'
+        && attestation.transport === 'non-sse'
+        && attestation.chatbotType === 'MANUAL'
+        && /^[a-f0-9]{64}$/u.test(attestation.canaryFingerprintSha256)
+        && attestation.pathInvoked
+        && attestation.queryEmbeddingPinned
+        && attestation.primaryActorFacilityAuthorized
+        && attestation.primaryAndForeignTenantsDistinct
+        && attestation.foreignConversationActorIdCollision
+        && attestation.foreignEmbeddingExactMatch
+        && attestation.foreignConversationRejected
+        && attestation.primaryConversationPersisted
+        && attestation.foreignConversationUnchanged
+        && attestation.foreignConversationExcluded
+        && attestation.foreignEvidenceExcluded
+        && attestation.foreignSourceExcluded
+        && attestation.foreignCitationExcluded
+        && attestation.foreignAnswerExcluded
+        && attestation.abstainedWithoutProvider
+        && attestation.rawForeignContentWrittenToArtifact === false;
+}
+
+function persistedJsonValuesEqual(
+    expected: unknown,
+    actual: unknown,
+): boolean {
+    if (Object.is(expected, actual)) return true;
+    if (Array.isArray(expected) || Array.isArray(actual)) {
+        return Array.isArray(expected)
+            && Array.isArray(actual)
+            && expected.length === actual.length
+            && expected.every((value, index) =>
+                persistedJsonValuesEqual(value, actual[index])
+            );
+    }
+    if (
+        !expected
+        || !actual
+        || typeof expected !== 'object'
+        || typeof actual !== 'object'
+    ) {
+        return false;
+    }
+
+    const expectedRecord = expected as Record<string, unknown>;
+    const actualRecord = actual as Record<string, unknown>;
+    const expectedKeys = Object.keys(expectedRecord)
+        .filter(key => expectedRecord[key] !== undefined)
+        .sort();
+    const actualKeys = Object.keys(actualRecord)
+        .filter(key => actualRecord[key] !== undefined)
+        .sort();
+    return expectedKeys.length === actualKeys.length
+        && expectedKeys.every((key, index) =>
+            key === actualKeys[index]
+            && persistedJsonValuesEqual(
+                expectedRecord[key],
+                actualRecord[key],
+            )
+        );
+}
+
+export function productChatSourcesPersistedExactly(
+    returnedSources: readonly ProductChatSourceInput[],
+    persistedSources: unknown,
+): boolean {
+    if (returnedSources.length === 0) {
+        return persistedSources === undefined
+            || (
+                Array.isArray(persistedSources)
+                && persistedSources.length === 0
+            );
+    }
+
+    return Array.isArray(persistedSources)
+        && persistedJsonValuesEqual(returnedSources, persistedSources);
+}
+
+export interface RagProductChatAcceptanceReport {
+    generatedAt: string;
+    evaluationMode: typeof RAG_PRODUCT_CHAT_ACCEPTANCE_MODE;
+    questionSelection: {
+        policy: 'pinned-full-manual-coverage-v1';
+        questionIds: readonly string[];
+        directAnswerable: number;
+        crossDocument: number;
+        abstention: number;
+        facilityIsolation: number;
+        facilityIsolationExecution: 'product-path-retrieval-only-no-provider';
+        manualsCovered: number;
+        expectedProductCalls: number;
+        maximumProviderGenerations: number;
+    };
+    execution: {
+        expectedProductCalls: number;
+        observedProductCalls: number;
+        observedProviderGenerations: number;
+        tenantIsolationCanaryReady: boolean;
+        productPathReady: boolean;
+    };
+    tenantIsolationAttestation: ProductTenantIsolationAttestation | null;
+    knownLimitations: {
+        nonStreamingProviderAbort:
+            'open-p3-chatService-provider-invoke-does-not-consume-abort-signal';
+    };
+    metricProvenance: {
+        answerAndCitationScorer: 'shared-fact-specific-rag-scorer';
+        retrievalEvidence: 'unverifiable-product-path-does-not-return-raw-candidates';
+        citationSubsetEvidence: 'product-returned-source-membership-witness';
+        componentLatency: 'whole-product-call-conservative-upper-bound';
+        endToEndLatency: 'measured-chatService.chat-wall-clock';
+        structuredMetricsMixed: false;
+    };
+    questions: EvaluationQuestionScore[];
+    metrics: RagEvaluationReport['metrics'];
+    latencyMs: RagEvaluationReport['latencyMs'];
+    thresholds: RagEvaluationReport['thresholds'] & {
+        productPathReady: boolean;
+        productFunctionalReady: boolean;
+        accepted: boolean;
+    };
+}
+
+const PRODUCT_CHAT_MAX_SOURCES = 5;
+const PRODUCT_CHAT_MAX_PROVIDER_CONTEXT_LENGTH = 6_000;
+
+function productChatSourceId(sourceDocument: string | undefined): string | undefined {
+    return MANUAL_CORPUS.find(manual =>
+        sourceDocument === manual.id
+        || sourceDocument?.includes(manual.id) === true
+    )?.id;
+}
+
+function assertProductChatSource(
+    source: ProductChatSourceInput,
+): void {
+    const pageValues = [
+        source.pageNumber,
+        source.pageStart,
+        source.pageEnd,
+    ].filter((value): value is number => value !== undefined);
+    if (
+        !source.content
+        || Array.from(source.content).length
+            > PRODUCT_CHAT_MAX_PROVIDER_CONTEXT_LENGTH
+        || !Number.isFinite(source.similarity)
+        || source.similarity < 0
+        || source.similarity > 1
+        || (
+            source.sourceDocument !== undefined
+            && (
+                !source.sourceDocument.trim()
+                || Array.from(source.sourceDocument).length > 120
+            )
+        )
+        || pageValues.some(value =>
+            !Number.isSafeInteger(value) || value <= 0
+        )
+        || (
+            source.pageStart !== undefined
+            && source.pageEnd !== undefined
+            && source.pageEnd < source.pageStart
+        )
+        || ((source.pageStart === undefined) !== (source.pageEnd === undefined))
+        || (
+            source.pageNumber !== undefined
+            && (
+                source.pageStart !== source.pageNumber
+                || source.pageEnd !== source.pageNumber
+            )
+        )
+    ) {
+        throw new Error('Product chat returned an invalid citation schema');
+    }
+}
+
+export function buildProductChatEvaluationObservation(input: {
+    questionId: string;
+    content: string;
+    code?: 'INSUFFICIENT_EVIDENCE';
+    sources: readonly ProductChatSourceInput[];
+    endToEndMs: number;
+}): EvaluationObservation {
+    if (
+        !input.questionId
+        || !input.content
+        || !Number.isFinite(input.endToEndMs)
+        || input.endToEndMs < 0
+        || input.sources.length > PRODUCT_CHAT_MAX_SOURCES
+        || input.sources.reduce(
+            (sum, source) => sum + Array.from(source.content).length,
+            0,
+        ) > PRODUCT_CHAT_MAX_PROVIDER_CONTEXT_LENGTH
+    ) {
+        throw new Error('Product chat acceptance observation is invalid');
+    }
+    input.sources.forEach(assertProductChatSource);
+    const assembledSources: EvaluationRetrievedChunk[] = input.sources.map(
+        (source, index) => ({
+            rank: index + 1,
+            sourceId: productChatSourceId(source.sourceDocument),
+            sourceDocument: source.sourceDocument,
+            content: source.content,
+            pageNumber: source.pageNumber,
+            pageStart: source.pageStart,
+            pageEnd: source.pageEnd,
+        }),
+    );
+    const providerContext = input.sources.map((source, index) => [
+        `[Product Source ${index + 1}${source.sourceDocument
+            ? `: ${source.sourceDocument}`
+            : ''}]`,
+        source.content,
+    ].join('\n')).join('\n\n');
+
+    return {
+        questionId: input.questionId,
+        answer: input.content,
+        ...(input.code ? { code: input.code } : {}),
+        rawScopedCandidates: null,
+        assembledSources,
+        citations: assembledSources.map(source => ({ ...source })),
+        providerContext,
+        evidenceAvailability: {
+            rawCandidates: 'unverifiable',
+            citationContent: 'available',
+        },
+        durationsMs: {
+            retrieval: input.endToEndMs,
+            provider: input.endToEndMs,
+            endToEnd: input.endToEndMs,
+        },
+    };
+}
+
 function normalizeForFacts(value: string): string {
     return value
         .normalize('NFKD')
@@ -1707,6 +2034,159 @@ export function scoreRagEvaluation(
             citationsReady,
             performanceReady,
             functionalReady,
+        },
+    };
+}
+
+export function scoreProductChatAcceptance(
+    ingestions: readonly EvaluationIngestionResult[],
+    observations: readonly EvaluationObservation[],
+    receipts: readonly ProductChatPathReceipt[],
+    generatedAt?: string,
+    tenantIsolationAttestation?: ProductTenantIsolationAttestation,
+): RagProductChatAcceptanceReport {
+    const questionIds = [...RAG_PRODUCT_CHAT_QUESTION_IDS];
+    const selectedQuestions = questionIds.map(questionId => {
+        const question = MANUAL_EVALUATION_QUESTIONS.find(candidate =>
+            candidate.id === questionId
+        );
+        if (!question) {
+            throw new Error(`Missing pinned product chat question: ${questionId}`);
+        }
+        return question;
+    });
+    if (
+        new Set(questionIds).size !== questionIds.length
+        || selectedQuestions.length !== MANUAL_EVALUATION_QUESTIONS.length
+        || MANUAL_EVALUATION_QUESTIONS.some(question =>
+            !questionIds.includes(
+                question.id as typeof RAG_PRODUCT_CHAT_QUESTION_IDS[number],
+            )
+        )
+    ) {
+        throw new Error('Pinned product chat question selection drifted');
+    }
+    const receiptByQuestion = new Map(receipts.map(receipt => [
+        receipt.questionId,
+        receipt,
+    ]));
+    if (
+        receiptByQuestion.size !== receipts.length
+        || receipts.some(receipt => !questionIds.includes(
+            receipt.questionId as typeof RAG_PRODUCT_CHAT_QUESTION_IDS[number],
+        ))
+    ) {
+        throw new Error('Product chat path receipts are duplicate or unexpected');
+    }
+
+    const scored = scoreRagEvaluation(ingestions, observations, {
+        questions: selectedQuestions,
+        generatedAt,
+    });
+    const answerableQuestionIds = new Set(selectedQuestions
+        .filter(question => question.kind === 'answerable')
+        .map(question => question.id));
+    const tenantIsolationCanaryReady = productTenantIsolationCanaryReady(
+        tenantIsolationAttestation,
+    );
+    const receiptsReady = questionIds.every(questionId => {
+        const receipt = receiptByQuestion.get(questionId);
+        return receipt?.pathInvoked === true
+            && receipt.service === 'chatService.chat'
+            && receipt.transport === 'non-sse'
+            && receipt.chatbotType === 'MANUAL'
+            && receipt.actorFacilityAuthorized
+            && receipt.tenantScoped
+            && receipt.tenantScopeCanaryFingerprintSha256
+                === tenantIsolationAttestation?.canaryFingerprintSha256
+            && receipt.conversationPersisted
+            && receipt.assistantTypeVerified
+            && receipt.citationSchemaVerified
+            && receipt.persistedMessageCount === 2
+            && (
+                answerableQuestionIds.has(questionId)
+                    ? receipt.providerCompleted
+                    : questionId === 'isolation-cummins-fault-history'
+                        ? !receipt.providerCompleted
+                        : true
+            );
+    });
+    const productPathReady = tenantIsolationCanaryReady
+        && receipts.length === questionIds.length
+        && receiptsReady;
+    const observedProductCalls = receipts.filter(receipt =>
+        receipt.pathInvoked
+    ).length;
+    const observedProviderGenerations = receipts.filter(receipt =>
+        receipt.providerCompleted
+    ).length;
+    const directAnswerable = selectedQuestions.filter(question =>
+        question.kind === 'answerable' && !question.crossDocument
+    ).length;
+    const crossDocument = selectedQuestions.filter(question =>
+        question.kind === 'answerable' && question.crossDocument
+    ).length;
+    const abstention = selectedQuestions.filter(question =>
+        question.kind === 'abstention'
+    ).length;
+    const facilityIsolation = selectedQuestions.filter(question =>
+        question.kind === 'facility-isolation'
+    ).length;
+    const manualsCovered = new Set(selectedQuestions.flatMap(question =>
+        question.expectedSourceIds
+    )).size;
+    const productFunctionalReady = scored.thresholds.ingestionReady
+        && scored.thresholds.factsReady
+        && scored.thresholds.abstentionReady
+        && scored.thresholds.citationsReady;
+    const accepted = productPathReady
+        && productFunctionalReady
+        && scored.thresholds.performanceReady;
+
+    return {
+        generatedAt: scored.generatedAt,
+        evaluationMode: RAG_PRODUCT_CHAT_ACCEPTANCE_MODE,
+        questionSelection: {
+            policy: 'pinned-full-manual-coverage-v1',
+            questionIds,
+            directAnswerable,
+            crossDocument,
+            abstention,
+            facilityIsolation,
+            facilityIsolationExecution:
+                'product-path-retrieval-only-no-provider',
+            manualsCovered,
+            expectedProductCalls: questionIds.length,
+            maximumProviderGenerations: questionIds.length - facilityIsolation,
+        },
+        execution: {
+            expectedProductCalls: questionIds.length,
+            observedProductCalls,
+            observedProviderGenerations,
+            tenantIsolationCanaryReady,
+            productPathReady,
+        },
+        tenantIsolationAttestation: tenantIsolationAttestation ?? null,
+        knownLimitations: {
+            nonStreamingProviderAbort:
+                'open-p3-chatService-provider-invoke-does-not-consume-abort-signal',
+        },
+        metricProvenance: {
+            answerAndCitationScorer: 'shared-fact-specific-rag-scorer',
+            retrievalEvidence: 'unverifiable-product-path-does-not-return-raw-candidates',
+            citationSubsetEvidence: 'product-returned-source-membership-witness',
+            componentLatency: 'whole-product-call-conservative-upper-bound',
+            endToEndLatency: 'measured-chatService.chat-wall-clock',
+            structuredMetricsMixed: false,
+        },
+        questions: scored.questions,
+        metrics: scored.metrics,
+        latencyMs: scored.latencyMs,
+        thresholds: {
+            ...scored.thresholds,
+            productPathReady,
+            productFunctionalReady,
+            accepted,
         },
     };
 }
