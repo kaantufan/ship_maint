@@ -36,7 +36,7 @@ export default function ComplianceStatus({ items }: Props) {
     return (
         <Card variant="elevated" className="flex flex-col">
             <CardHeader
-                title="Compliance"
+                title={t('nav.compliance')}
                 icon={<ShieldCheck size={16} className="text-[rgb(var(--n-accent))]" />}
             />
             <CardContent className="flex-1 space-y-3">

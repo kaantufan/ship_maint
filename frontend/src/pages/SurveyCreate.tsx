@@ -18,24 +18,12 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { offlineMutationMessage } from '../db/offlinePolicy';
-
-// Survey type values — labels resolved via i18n (surveys.types.*)
-const SURVEY_TYPES = Object.values(SurveyType);
-
-// Class society labels
-const classSocietyLabels: Record<string, string> = {
-    DNV: 'DNV',
-    LLOYDS_REGISTER: "Lloyd's Register",
-    BUREAU_VERITAS: 'Bureau Veritas',
-    ABS: 'ABS',
-    NIPPON_KAIJI: 'Nippon Kaiji',
-    CCS: 'CCS',
-    RINA: 'RINA',
-    KOREAN_REGISTER: 'Korean Register',
-    INDIAN_REGISTER: 'Indian Register',
-    TURKISH_LLOYD: 'Turkish Lloyd',
-    OTHER: 'Other',
-};
+import {
+    CLASS_SOCIETY_DEFINITIONS,
+    SURVEY_TYPE_DEFINITIONS,
+    resolveClassSocietyLabel,
+    resolveSurveyTypeLabel,
+} from '../lib/surveyLabels';
 
 interface SurveyFormData {
     surveyType: SurveyType;
@@ -178,7 +166,7 @@ export default function SurveyCreate() {
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['surveys'] });
-            toast.success(isEditMode ? i18t('surveys.updated') || 'Survey updated successfully' : i18t('surveys.created') || 'Survey created successfully');
+            toast.success(isEditMode ? i18t('surveys.updated') : i18t('surveys.created'));
             unsavedGuard.markSaved();
             navigate('/surveys');
         },
@@ -193,7 +181,7 @@ export default function SurveyCreate() {
 
     const onSubmit = async (data: SurveyFormData) => {
         if (!canManage) {
-            toast.error(i18t('common.unauthorized') || 'You do not have permission to perform this action');
+            toast.error(i18t('common.unauthorized'));
             return;
         }
 
@@ -282,7 +270,7 @@ export default function SurveyCreate() {
                 <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
                     <AlertTriangle className="w-8 h-8 text-n-crit" />
                 </div>
-                <p className="text-lg font-semibold text-n-text">{i18t('common.unauthorized') || 'Unauthorized'}</p>
+                <p className="text-lg font-semibold text-n-text">{i18t('common.unauthorized')}</p>
                 <p className="text-n-muted mt-1 text-sm">{i18t('surveys.permissionDenied')}</p>
                 <button onClick={() => navigate('/surveys')} className="btn-secondary mt-4">
                     <ArrowLeft className="w-4 h-4 mr-2" />
@@ -313,12 +301,12 @@ export default function SurveyCreate() {
                 </button>
                 <div>
                     <h1 className="text-2xl font-bold text-n-text">
-                        {isEditMode ? (i18t('surveys.edit') || 'Edit Survey') : (i18t('surveys.create') || 'Create Survey')}
+                        {isEditMode ? i18t('surveys.edit') : i18t('surveys.create')}
                     </h1>
                     <p className="text-sm text-n-muted">
                         {isEditMode
-                            ? (i18t('surveys.editSubtitle') || 'Update survey details and findings')
-                            : (i18t('surveys.createSubtitle') || 'Schedule a new survey for your facility')}
+                            ? i18t('surveys.editSubtitle')
+                            : i18t('surveys.createSubtitle')}
                     </p>
                 </div>
             </div>
@@ -336,20 +324,22 @@ export default function SurveyCreate() {
                         >
                             <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
                                 <FileText size={18} className="text-n-accent" />
-                                {i18t('surveys.basicInfo') || 'Basic Information'}
+                                {i18t('surveys.basicInfo')}
                             </h2>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="label">
-                                        {i18t('surveys.type') || 'Survey Type'} <span className="text-n-crit">*</span>
+                                        {i18t('surveys.type')} <span className="text-n-crit">*</span>
                                     </label>
                                     <select
                                         {...register('surveyType', { required: i18t('surveys.typeRequired') })}
                                         className="input w-full"
                                     >
-                                        {SURVEY_TYPES.map((value) => (
-                                            <option key={value} value={value}>{i18t(`surveys.types.${value}`)}</option>
+                                        {SURVEY_TYPE_DEFINITIONS.map(({ value }) => (
+                                            <option key={value} value={value}>
+                                                {resolveSurveyTypeLabel(value, i18t)}
+                                            </option>
                                         ))}
                                     </select>
                                     {errors.surveyType && (
@@ -358,14 +348,16 @@ export default function SurveyCreate() {
                                 </div>
                                 <div>
                                     <label className="label">
-                                        {i18t('surveys.classSociety') || 'Class Society'} <span className="text-n-crit">*</span>
+                                        {i18t('surveys.classSociety')} <span className="text-n-crit">*</span>
                                     </label>
                                     <select
                                         {...register('classSociety', { required: i18t('surveys.classSocietyRequired') })}
                                         className="input w-full"
                                     >
-                                        {Object.entries(classSocietyLabels).map(([value, label]) => (
-                                            <option key={value} value={value}>{label}</option>
+                                        {CLASS_SOCIETY_DEFINITIONS.map(({ value }) => (
+                                            <option key={value} value={value}>
+                                                {resolveClassSocietyLabel(value, i18t)}
+                                            </option>
                                         ))}
                                     </select>
                                     {errors.classSociety && (
@@ -375,12 +367,12 @@ export default function SurveyCreate() {
                             </div>
 
                             <div>
-                                <label className="label">{i18t('surveys.description') || 'Description'}</label>
+                                <label className="label">{i18t('surveys.description')}</label>
                                 <textarea
                                     {...register('description')}
                                     className="input w-full"
                                     rows={2}
-                                    placeholder={i18t('surveys.descriptionPlaceholder') || 'Survey description or scope...'}
+                                    placeholder={i18t('surveys.descriptionPlaceholder')}
                                 />
                             </div>
                         </motion.div>
@@ -394,13 +386,13 @@ export default function SurveyCreate() {
                         >
                             <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
                                 <Calendar size={18} className="text-n-accent" />
-                                {i18t('surveys.dates') || 'Survey Dates'}
+                                {i18t('surveys.dates')}
                             </h2>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <div>
                                     <label className="label">
-                                        {i18t('surveys.dueDate') || 'Due Date'} <span className="text-n-crit">*</span>
+                                        {i18t('surveys.dueDate')} <span className="text-n-crit">*</span>
                                     </label>
                                     <input
                                         type="date"
@@ -412,7 +404,7 @@ export default function SurveyCreate() {
                                     )}
                                 </div>
                                 <div>
-                                    <label className="label">{i18t('surveys.windowStart') || 'Window Start'}</label>
+                                    <label className="label">{i18t('surveys.windowStart')}</label>
                                     <input
                                         type="date"
                                         {...register('windowStart')}
@@ -420,7 +412,7 @@ export default function SurveyCreate() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="label">{i18t('surveys.windowEnd') || 'Window End'}</label>
+                                    <label className="label">{i18t('surveys.windowEnd')}</label>
                                     <input
                                         type="date"
                                         {...register('windowEnd')}
@@ -439,26 +431,26 @@ export default function SurveyCreate() {
                         >
                             <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
                                 <Building2 size={18} className="text-n-accent" />
-                                {i18t('surveys.surveyorInfo') || 'Surveyor Information'}
+                                {i18t('surveys.surveyorInfo')}
                             </h2>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
-                                    <label className="label">{i18t('surveys.surveyorName') || 'Surveyor Name'}</label>
+                                    <label className="label">{i18t('surveys.surveyorName')}</label>
                                     <input
                                         type="text"
                                         {...register('surveyorName')}
                                         className="input w-full"
-                                        placeholder={i18t('surveys.surveyorNamePlaceholder') || 'Name of surveyor'}
+                                        placeholder={i18t('surveys.surveyorNamePlaceholder')}
                                     />
                                 </div>
                                 <div>
-                                    <label className="label">{i18t('surveys.surveyorEmail') || 'Surveyor Email'}</label>
+                                    <label className="label">{i18t('surveys.surveyorEmail')}</label>
                                     <input
                                         type="email"
                                         {...register('surveyorEmail')}
                                         className="input w-full"
-                                        placeholder="surveyor@example.com"
+                                        placeholder={i18t('surveys.surveyorEmailPlaceholder')}
                                     />
                                 </div>
                             </div>
@@ -473,31 +465,31 @@ export default function SurveyCreate() {
                         >
                             <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
                                 <DollarSign size={18} className="text-n-accent" />
-                                {i18t('surveys.costs') || 'Cost Information'}
+                                {i18t('surveys.costs')}
                             </h2>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
-                                    <label className="label">{i18t('surveys.estimatedCost') || 'Estimated Cost'}</label>
+                                    <label className="label">{i18t('surveys.estimatedCost')}</label>
                                     <input
                                         type="number"
                                         step="0.01"
                                         min="0"
                                         {...register('estimatedCost')}
                                         className="input w-full"
-                                        placeholder="0.00"
+                                        placeholder={i18t('surveys.costPlaceholder')}
                                     />
                                 </div>
                                 {isEditMode && (
                                     <div>
-                                        <label className="label">{i18t('surveys.actualCost') || 'Actual Cost'}</label>
+                                        <label className="label">{i18t('surveys.actualCost')}</label>
                                         <input
                                             type="number"
                                             step="0.01"
                                             min="0"
                                             {...register('actualCost')}
                                             className="input w-full"
-                                            placeholder="0.00"
+                                            placeholder={i18t('surveys.costPlaceholder')}
                                         />
                                     </div>
                                 )}
@@ -511,25 +503,25 @@ export default function SurveyCreate() {
                             transition={{ delay: 0.4 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-lg font-semibold text-n-text">{i18t('surveys.conditionsAndNotes') || 'Conditions & Notes'}</h2>
+                            <h2 className="text-lg font-semibold text-n-text">{i18t('surveys.conditionsAndNotes')}</h2>
 
                             <div>
-                                <label className="label">{i18t('surveys.conditions') || 'Conditions'}</label>
+                                <label className="label">{i18t('surveys.conditions')}</label>
                                 <textarea
                                     {...register('conditions')}
                                     className="input w-full"
                                     rows={3}
-                                    placeholder={i18t('surveys.conditionsPlaceholder') || 'Survey conditions, restrictions, or special requirements...'}
+                                    placeholder={i18t('surveys.conditionsPlaceholder')}
                                 />
                             </div>
 
                             <div>
-                                <label className="label">{i18t('surveys.notes') || 'Notes'}</label>
+                                <label className="label">{i18t('surveys.notes')}</label>
                                 <textarea
                                     {...register('notes')}
                                     className="input w-full"
                                     rows={2}
-                                    placeholder={i18t('surveys.notesPlaceholder') || 'Additional notes...'}
+                                    placeholder={i18t('surveys.notesPlaceholder')}
                                 />
                             </div>
                         </motion.div>
@@ -543,7 +535,7 @@ export default function SurveyCreate() {
                         >
                             <div className="flex items-center gap-2">
                                 <AlertTriangle size={18} className="text-n-accent" />
-                                <h2 className="text-lg font-semibold text-n-text">{i18t('surveys.findings') || 'Findings'}</h2>
+                                <h2 className="text-lg font-semibold text-n-text">{i18t('surveys.findings')}</h2>
                                 {findings.length > 0 && (
                                     <span className="text-xs bg-n-panel-alt text-n-muted px-2 py-0.5 rounded-full">
                                         {findings.length}
@@ -583,7 +575,7 @@ export default function SurveyCreate() {
                                         {...register('facilityId', { required: i18t('surveys.facilityRequired', { facility: t.facility }) })}
                                         className="input w-full"
                                     >
-                                        <option value="">{i18t('common.select') || 'Select...'}</option>
+                                    <option value="">{i18t('common.select')}</option>
                                         {facilities.map((f: any) => (
                                             <option key={f.id} value={f.id}>
                                                 {f.name}
@@ -605,16 +597,16 @@ export default function SurveyCreate() {
                             className="card p-5 space-y-4"
                         >
                             <h2 className="text-sm font-semibold text-n-text uppercase tracking-wide">
-                                {i18t('surveys.certificateAssociation') || 'Certificate Association'}
+                                {i18t('surveys.certificateAssociation')}
                             </h2>
                             <div>
-                                <label className="label">{i18t('surveys.relatedCertificate') || 'Related Certificate (Optional)'}</label>
+                                <label className="label">{i18t('surveys.relatedCertificate')}</label>
                                 <select
                                     {...register('certificateId')}
                                     className="input w-full"
                                     disabled={!facilityId}
                                 >
-                                    <option value="">{i18t('surveys.noCertificate') || 'No association'}</option>
+                                    <option value="">{i18t('surveys.noCertificate')}</option>
                                     {certificates.map((c: any) => (
                                         <option key={c.id} value={c.id}>
                                             {c.name} ({c.certificateNo || i18t('surveys.noNumber')})
@@ -641,7 +633,7 @@ export default function SurveyCreate() {
                                 onClick={leaveForm}
                                 className="btn-secondary w-full"
                             >
-                                {i18t('common.cancel') || 'Cancel'}
+                                {i18t('common.cancel')}
                             </button>
                             <button
                                 type="submit"
@@ -650,8 +642,8 @@ export default function SurveyCreate() {
                             >
                                 <Save size={16} />
                                 {submitting || mutation.isPending
-                                    ? (i18t('common.saving') || 'Saving...')
-                                    : (isEditMode ? (i18t('common.update') || 'Update') : (i18t('common.create') || 'Create'))}
+                                    ? i18t('common.saving')
+                                    : (isEditMode ? i18t('common.update') : i18t('common.create'))}
                             </button>
                         </motion.div>
                     </div>

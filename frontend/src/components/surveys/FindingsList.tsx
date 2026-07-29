@@ -1,6 +1,16 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { Warning as AlertTriangle, CheckCircle, Clock, Plus, Trash as Trash2, PencilSimple as Edit2 } from '@phosphor-icons/react';
+import { formatDateTime } from '../../lib/format';
+import {
+    FINDING_SEVERITY_DEFINITIONS,
+    FINDING_STATUS_DEFINITIONS,
+    findingSeverityColorClass,
+    findingStatusColorClass,
+    resolveFindingSeverityLabel,
+    resolveFindingStatusLabel,
+} from '../../lib/surveyLabels';
 
 // Simple UUID generator
 const generateId = () => Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
@@ -20,43 +30,20 @@ interface FindingsListProps {
     readOnly?: boolean;
 }
 
-const severityConfig = {
-    minor: {
-        label: 'Minor',
-        color: 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20',
-        icon: AlertTriangle,
-    },
-    major: {
-        label: 'Major',
-        color: 'bg-orange-500/10 text-orange-500 border-orange-500/20',
-        icon: AlertTriangle,
-    },
-    critical: {
-        label: 'Critical',
-        color: 'bg-red-500/10 text-red-500 border-red-500/20',
-        icon: AlertTriangle,
-    },
+const severityIcons: Record<SurveyFinding['severity'], typeof AlertTriangle> = {
+    minor: AlertTriangle,
+    major: AlertTriangle,
+    critical: AlertTriangle,
 };
 
-const statusConfig = {
-    open: {
-        label: 'Open',
-        color: 'bg-red-500/10 text-red-500',
-        icon: AlertTriangle,
-    },
-    in_progress: {
-        label: 'In Progress',
-        color: 'bg-blue-500/10 text-blue-500',
-        icon: Clock,
-    },
-    resolved: {
-        label: 'Resolved',
-        color: 'bg-green-500/10 text-green-500',
-        icon: CheckCircle,
-    },
+const statusIcons: Record<SurveyFinding['status'], typeof AlertTriangle> = {
+    open: AlertTriangle,
+    in_progress: Clock,
+    resolved: CheckCircle,
 };
 
 export function FindingsList({ findings, onChange, readOnly = false }: FindingsListProps) {
+    const { t: i18t } = useTranslation();
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [newFinding, setNewFinding] = useState<Partial<SurveyFinding>>({
@@ -85,7 +72,6 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
             f.id === id ? { ...f, ...updates } : f
         );
         onChange(updated);
-        setEditingId(null);
     };
 
     const handleDelete = (id: string) => {
@@ -104,7 +90,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
     if (readOnly && findings.length === 0) {
         return (
             <div className="text-sm text-n-muted italic">
-                No findings recorded
+                {i18t('surveys.noFindings')}
             </div>
         );
     }
@@ -112,10 +98,10 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
     return (
         <div className="space-y-3">
             {findings.map((finding) => {
-                const severity = severityConfig[finding.severity];
-                const status = statusConfig[finding.status];
-                const SeverityIcon = severity.icon;
-                const StatusIcon = status.icon;
+                const severityColor = findingSeverityColorClass(finding.severity);
+                const statusColor = findingStatusColorClass(finding.status);
+                const SeverityIcon = severityIcons[finding.severity] ?? AlertTriangle;
+                const StatusIcon = statusIcons[finding.status] ?? AlertTriangle;
                 const isEditing = editingId === finding.id;
 
                 return (
@@ -123,15 +109,15 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                         key={finding.id}
                         className={cn(
                             'p-3 rounded-lg border bg-n-panel',
-                            finding.severity === 'critical' && 'border-red-500/30',
-                            finding.severity === 'major' && 'border-orange-500/30',
-                            finding.severity === 'minor' && 'border-yellow-500/30'
+                            finding.severity === 'critical' && 'border-n-crit/30',
+                            finding.severity !== 'critical' && 'border-n-warn/30',
                         )}
                     >
                         {isEditing ? (
                             <div className="space-y-3">
                                 <textarea
                                     className="input w-full text-sm"
+                                    aria-label={i18t('surveys.findingDescription')}
                                     value={finding.description}
                                     onChange={(e) =>
                                         handleUpdate(finding.id, { description: e.target.value })
@@ -141,6 +127,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                 <div className="flex gap-2">
                                     <select
                                         className="input text-sm"
+                                        aria-label={i18t('surveys.findingSeverity')}
                                         value={finding.severity}
                                         onChange={(e) =>
                                             handleUpdate(finding.id, {
@@ -148,12 +135,15 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                             })
                                         }
                                     >
-                                        <option value="minor">Minor</option>
-                                        <option value="major">Major</option>
-                                        <option value="critical">Critical</option>
+                                        {FINDING_SEVERITY_DEFINITIONS.map(({ value }) => (
+                                            <option key={value} value={value}>
+                                                {resolveFindingSeverityLabel(value, i18t)}
+                                            </option>
+                                        ))}
                                     </select>
                                     <select
                                         className="input text-sm"
+                                        aria-label={i18t('surveys.findingStatus')}
                                         value={finding.status}
                                         onChange={(e) =>
                                             handleUpdate(finding.id, {
@@ -161,36 +151,41 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                             })
                                         }
                                     >
-                                        <option value="open">Open</option>
-                                        <option value="in_progress">In Progress</option>
-                                        <option value="resolved">Resolved</option>
+                                        {FINDING_STATUS_DEFINITIONS.map(({ value }) => (
+                                            <option key={value} value={value}>
+                                                {resolveFindingStatusLabel(value, i18t)}
+                                            </option>
+                                        ))}
                                     </select>
                                     <button
+                                        type="button"
                                         onClick={() => setEditingId(null)}
                                         className="ml-auto btn-primary text-xs px-2 py-1"
                                     >
-                                        Done
+                                        {i18t('common.done')}
                                     </button>
                                 </div>
                             </div>
                         ) : (
                             <div className="flex items-start gap-3">
-                                <div className={cn('p-1.5 rounded', severity.color)}>
+                                <div className={cn('p-1.5 rounded', severityColor)}>
                                     <SeverityIcon className="w-4 h-4" />
                                 </div>
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-medium">{finding.description}</p>
                                     <div className="flex items-center gap-2 mt-1.5">
-                                        <span className={cn('text-xs px-1.5 py-0.5 rounded', severity.color)}>
-                                            {severity.label}
+                                        <span className={cn('text-xs px-1.5 py-0.5 rounded', severityColor)}>
+                                            {resolveFindingSeverityLabel(finding.severity, i18t)}
                                         </span>
-                                        <span className={cn('text-xs px-1.5 py-0.5 rounded flex items-center gap-1', status.color)}>
+                                        <span className={cn('text-xs px-1.5 py-0.5 rounded flex items-center gap-1', statusColor)}>
                                             <StatusIcon className="w-3 h-3" />
-                                            {status.label}
+                                            {resolveFindingStatusLabel(finding.status, i18t)}
                                         </span>
                                         {finding.resolvedDate && (
                                             <span className="text-xs text-n-muted">
-                                                Resolved {new Date(finding.resolvedDate).toLocaleDateString()}
+                                                {i18t('surveys.findingResolvedOn', {
+                                                    date: formatDateTime(finding.resolvedDate),
+                                                })}
                                             </span>
                                         )}
                                     </div>
@@ -204,24 +199,30 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                     <div className="flex items-center gap-1">
                                         {finding.status !== 'resolved' && (
                                             <button
+                                                type="button"
                                                 onClick={() => handleResolve(finding.id)}
                                                 className="p-1.5 text-n-muted hover:text-n-ok transition-colors"
-                                                title="Mark as resolved"
+                                                title={i18t('surveys.markFindingResolved')}
+                                                aria-label={i18t('surveys.markFindingResolved')}
                                             >
                                                 <CheckCircle className="w-4 h-4" />
                                             </button>
                                         )}
                                         <button
+                                            type="button"
                                             onClick={() => setEditingId(finding.id)}
                                             className="p-1.5 text-n-muted hover:text-n-text transition-colors"
-                                            title="Edit"
+                                            title={i18t('common.edit')}
+                                            aria-label={i18t('common.edit')}
                                         >
                                             <Edit2 className="w-4 h-4" />
                                         </button>
                                         <button
+                                            type="button"
                                             onClick={() => handleDelete(finding.id)}
                                             className="p-1.5 text-n-muted hover:text-n-crit transition-colors"
-                                            title="Delete"
+                                            title={i18t('common.delete')}
+                                            aria-label={i18t('common.delete')}
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
@@ -239,7 +240,8 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                         <div className="p-3 rounded-lg border border-n-border bg-n-panel space-y-3">
                             <textarea
                                 className="input w-full text-sm"
-                                placeholder="Finding description..."
+                                placeholder={i18t('surveys.findingDescriptionPlaceholder')}
+                                aria-label={i18t('surveys.findingDescription')}
                                 value={newFinding.description || ''}
                                 onChange={(e) =>
                                     setNewFinding({ ...newFinding, description: e.target.value })
@@ -249,6 +251,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                             <div className="flex gap-2">
                                 <select
                                     className="input text-sm"
+                                    aria-label={i18t('surveys.findingSeverity')}
                                     value={newFinding.severity}
                                     onChange={(e) =>
                                         setNewFinding({
@@ -257,12 +260,15 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                         })
                                     }
                                 >
-                                    <option value="minor">Minor</option>
-                                    <option value="major">Major</option>
-                                    <option value="critical">Critical</option>
+                                    {FINDING_SEVERITY_DEFINITIONS.map(({ value }) => (
+                                        <option key={value} value={value}>
+                                            {resolveFindingSeverityLabel(value, i18t)}
+                                        </option>
+                                    ))}
                                 </select>
                                 <select
                                     className="input text-sm"
+                                    aria-label={i18t('surveys.findingStatus')}
                                     value={newFinding.status}
                                     onChange={(e) =>
                                         setNewFinding({
@@ -271,15 +277,18 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                         })
                                     }
                                 >
-                                    <option value="open">Open</option>
-                                    <option value="in_progress">In Progress</option>
-                                    <option value="resolved">Resolved</option>
+                                    {FINDING_STATUS_DEFINITIONS.map(({ value }) => (
+                                        <option key={value} value={value}>
+                                            {resolveFindingStatusLabel(value, i18t)}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
                             <input
                                 type="text"
                                 className="input w-full text-sm"
-                                placeholder="Additional notes (optional)..."
+                                placeholder={i18t('surveys.findingNotesPlaceholder')}
+                                aria-label={i18t('surveys.findingNotes')}
                                 value={newFinding.notes || ''}
                                 onChange={(e) =>
                                     setNewFinding({ ...newFinding, notes: e.target.value })
@@ -287,30 +296,33 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                             />
                             <div className="flex gap-2">
                                 <button
+                                    type="button"
                                     onClick={handleAdd}
                                     disabled={!newFinding.description?.trim()}
                                     className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50"
                                 >
-                                    Add Finding
+                                    {i18t('surveys.addFinding')}
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => {
                                         setIsAdding(false);
                                         setNewFinding({ severity: 'minor', status: 'open' });
                                     }}
                                     className="btn-secondary text-xs px-3 py-1.5"
                                 >
-                                    Cancel
+                                    {i18t('common.cancel')}
                                 </button>
                             </div>
                         </div>
                     ) : (
                         <button
+                            type="button"
                             onClick={() => setIsAdding(true)}
                             className="flex items-center gap-2 w-full p-3 text-sm text-n-muted hover:text-n-text border border-dashed border-n-border rounded-lg hover:border-solid transition-colors"
                         >
                             <Plus className="w-4 h-4" />
-                            Add Finding
+                            {i18t('surveys.addFinding')}
                         </button>
                     )}
                 </div>
