@@ -6,6 +6,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const repoRoot = path.resolve(__dirname, '..');
+const ts = require(path.join(repoRoot, 'backend/node_modules/typescript'));
 const rehearsalSource = path.join(repoRoot, 'scripts/rehearse-release.sh');
 const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
 const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
@@ -25,8 +26,134 @@ const secureSignOutHook = path.join(repoRoot, 'frontend/src/hooks/useSecureSignO
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const releaseSuiteManifest = path.join(repoRoot, 'tests/e2e/release-suite-manifest.json');
 const aiRagReleaseGate = path.join(repoRoot, 'backend/src/__tests__/integration/ai-rag-release-gate.test.ts');
+const AI_RAG_SUITE_TITLE = 'AI/RAG real pgvector release gate (opt-in)';
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+
+const VITEST_FACTORY_MODIFIERS = new Set(['each', 'skipIf', 'runIf']);
+
+function vitestApiRoot(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return vitestApiRoot(expression.expression);
+  if (ts.isCallExpression(expression)) return vitestApiRoot(expression.expression);
+  return null;
+}
+
+function isVitestInvocation(call, api) {
+  return isVitestInvocationFromNames(call, new Set([api]));
+}
+
+function isVitestInvocationFromNames(call, apiNames) {
+  if (!ts.isCallExpression(call) || !apiNames.has(vitestApiRoot(call.expression))) return false;
+  if (ts.isCallExpression(call.expression)) return true;
+  return !(
+    ts.isPropertyAccessExpression(call.expression)
+      && VITEST_FACTORY_MODIFIERS.has(call.expression.name.text)
+  );
+}
+
+function expressionResolvesToVitestApi(expression, apiNames) {
+  if (ts.isParenthesizedExpression(expression)) return expressionResolvesToVitestApi(expression.expression, apiNames);
+  if (ts.isConditionalExpression(expression)) {
+    return expressionResolvesToVitestApi(expression.whenTrue, apiNames)
+      && expressionResolvesToVitestApi(expression.whenFalse, apiNames);
+  }
+  return apiNames.has(vitestApiRoot(expression));
+}
+
+function collectDescribeAliases(sourceFile) {
+  const aliases = new Set(['describe']);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const visit = (node) => {
+      if (
+        ts.isVariableDeclaration(node)
+          && ts.isIdentifier(node.name)
+          && node.initializer
+          && !aliases.has(node.name.text)
+          && expressionResolvesToVitestApi(node.initializer, aliases)
+      ) {
+        aliases.add(node.name.text);
+        changed = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+  return aliases;
+}
+
+function sourceLocation(sourceFile, node) {
+  const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+  return `${position.line + 1}:${position.character + 1}`;
+}
+
+function staticVitestTitle(node, sourceFile, label) {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    assert.ok(node.text.length > 0, `${label} title must not be empty at ${sourceLocation(sourceFile, node)}.`);
+    return node.text;
+  }
+  throw new Error(`${label} title must be a static string literal at ${sourceLocation(sourceFile, node)}.`);
+}
+
+function suiteBody(call, sourceFile, label) {
+  const callback = call.arguments[1];
+  assert.ok(
+    callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && ts.isBlock(callback.body),
+    `${label} must have a block callback at ${sourceLocation(sourceFile, call)}.`,
+  );
+  return callback.body;
+}
+
+function extractVitestTitlePaths(source, targetSuiteTitle) {
+  const sourceFile = ts.createSourceFile(
+    'ai-rag-release-gate.test.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  let targetSuite = null;
+  const describeAliases = collectDescribeAliases(sourceFile);
+
+  const findTargetSuite = (node) => {
+    if (ts.isCallExpression(node) && isVitestInvocationFromNames(node, describeAliases) && node.arguments.length > 0) {
+      const title = node.arguments[0];
+      if ((ts.isStringLiteral(title) || ts.isNoSubstitutionTemplateLiteral(title)) && title.text === targetSuiteTitle) {
+        assert.equal(targetSuite, null, `Target describe suite is duplicated: ${targetSuiteTitle}.`);
+        targetSuite = node;
+      }
+    }
+    ts.forEachChild(node, findTargetSuite);
+  };
+  findTargetSuite(sourceFile);
+  assert.ok(targetSuite, `Target describe suite is missing: ${targetSuiteTitle}.`);
+
+  const titles = [];
+  const collect = (node, suitePath) => {
+    if (ts.isCallExpression(node) && isVitestInvocationFromNames(node, describeAliases)) {
+      assert.ok(node.arguments.length > 0, `Nested describe is missing a title at ${sourceLocation(sourceFile, node)}.`);
+      const nestedTitle = staticVitestTitle(node.arguments[0], sourceFile, 'Nested describe');
+      const nestedBody = suiteBody(node, sourceFile, 'Nested describe');
+      ts.forEachChild(nestedBody, (child) => collect(child, [...suitePath, nestedTitle]));
+      return;
+    }
+    if (ts.isCallExpression(node) && (isVitestInvocation(node, 'it') || isVitestInvocation(node, 'test'))) {
+      assert.ok(node.arguments.length > 0, `Vitest test is missing a title at ${sourceLocation(sourceFile, node)}.`);
+      const title = staticVitestTitle(node.arguments[0], sourceFile, 'Vitest test');
+      titles.push([...suitePath, title].join(' > '));
+      return;
+    }
+    if (ts.isFunctionLike(node)) return;
+    ts.forEachChild(node, (child) => collect(child, suitePath));
+  };
+
+  const body = suiteBody(targetSuite, sourceFile, 'Target describe suite');
+  ts.forEachChild(body, (child) => collect(child, [targetSuiteTitle]));
+  assert.ok(titles.length > 0, `Target describe suite has no collected Vitest tests: ${targetSuiteTitle}.`);
+  return titles;
+}
 
 async function createHarness({ dirty = false, merge = false, pause = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-rehearsal-test-'));
@@ -973,9 +1100,7 @@ test('machine-readable verifier synthetic adversarial matrix passes', () => {
 test('AI/RAG release manifest stays in exact source order with the real pgvector gate', async () => {
   const manifest = JSON.parse(await readFile(releaseSuiteManifest, 'utf8'));
   const source = await readFile(aiRagReleaseGate, 'utf8');
-  const sourceTitles = [...source.matchAll(/^    it\('([^']+)'/gm)].map((match) => (
-    `AI/RAG real pgvector release gate (opt-in) > ${match[1]}`
-  ));
+  const sourceTitles = extractVitestTitlePaths(source, AI_RAG_SUITE_TITLE);
   const manifestGroup = manifest.groups.find((group) => (
     group.phase === 'ai-rag'
       && group.runner === 'vitest'
@@ -985,4 +1110,55 @@ test('AI/RAG release manifest stays in exact source order with the real pgvector
 
   assert.ok(manifestGroup, 'AI/RAG real pgvector release gate must be declared in the release manifest.');
   assert.deepEqual(manifestGroup.fullTitlePaths, sourceTitles);
+});
+
+test('AI/RAG source-title extractor preserves quoted, templated, unindented, and parameterized tests', () => {
+  const source = [
+    `describe("${AI_RAG_SUITE_TITLE}", () => {`,
+    "it('single-quoted', () => {});",
+    '  test("double-quoted", () => {});',
+    'it(`template-literal`, () => {});',
+    "test.each([['case']])('parameterized', () => {});",
+    "describe('nested suite', () => { test('nested test', () => {}); });",
+    '});',
+  ].join('\n');
+  const titles = extractVitestTitlePaths(source, AI_RAG_SUITE_TITLE);
+
+  assert.deepEqual(titles, [
+    `${AI_RAG_SUITE_TITLE} > single-quoted`,
+    `${AI_RAG_SUITE_TITLE} > double-quoted`,
+    `${AI_RAG_SUITE_TITLE} > template-literal`,
+    `${AI_RAG_SUITE_TITLE} > parameterized`,
+    `${AI_RAG_SUITE_TITLE} > nested suite > nested test`,
+  ]);
+  assert.notDeepEqual(titles, [`${AI_RAG_SUITE_TITLE} > single-quoted`]);
+});
+
+test('AI/RAG source-title extractor fails closed for dynamic, empty, and missing suites', () => {
+  const source = (body, suiteTitle = `'${AI_RAG_SUITE_TITLE}'`) => [
+    `describe(${suiteTitle}, () => {`,
+    body,
+    '});',
+  ].join('\n');
+
+  assert.throws(
+    () => extractVitestTitlePaths(source("const title = 'dynamic'; it(title, () => {});"), AI_RAG_SUITE_TITLE),
+    /Vitest test title must be a static string literal/,
+  );
+  assert.throws(
+    () => extractVitestTitlePaths(source('it(`dynamic ${title}`, () => {});'), AI_RAG_SUITE_TITLE),
+    /Vitest test title must be a static string literal/,
+  );
+  assert.throws(
+    () => extractVitestTitlePaths(source("it('', () => {});"), AI_RAG_SUITE_TITLE),
+    /Vitest test title must not be empty/,
+  );
+  assert.throws(
+    () => extractVitestTitlePaths(source(''), AI_RAG_SUITE_TITLE),
+    /Target describe suite has no collected Vitest tests/,
+  );
+  assert.throws(
+    () => extractVitestTitlePaths(source("it('other', () => {});", "'different suite'"), AI_RAG_SUITE_TITLE),
+    /Target describe suite is missing/,
+  );
 });
