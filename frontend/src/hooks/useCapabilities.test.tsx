@@ -4,10 +4,16 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
+interface MockCapabilityUser {
+    id: string;
+    authzEpoch?: string;
+    capabilities?: CapabilityMap;
+}
+
 const { mockApi, mockAuthApi, mockAuth, mockFacility, mockNetwork } = vi.hoisted(() => ({
     mockApi: { get: vi.fn() },
     mockAuthApi: { me: vi.fn() },
-    mockAuth: { user: null as any },
+    mockAuth: { user: null as MockCapabilityUser | null, sessionEpoch: 0 },
     mockFacility: { currentFacilityId: null as string | null },
     mockNetwork: { isOnline: true, onlineGeneration: 0 },
 }));
@@ -28,6 +34,10 @@ vi.mock('../store/networkStore', () => ({
 }));
 
 import { useCapabilities } from './useCapabilities';
+import {
+    clearCapabilitySnapshots,
+    useCapabilitySnapshotStore,
+} from '../store/capabilitySnapshotStore';
 
 function createWrapper(client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -70,9 +80,11 @@ describe('useCapabilities', () => {
             authzEpoch: 'epoch-a',
             capabilities: { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
         };
+        mockAuth.sessionEpoch = 0;
         mockFacility.currentFacilityId = 'facility-a';
         mockNetwork.isOnline = true;
         mockNetwork.onlineGeneration = 0;
+        clearCapabilitySnapshots();
     });
 
     it('loads actor/facility capabilities and exposes the authorization epoch', async () => {
@@ -155,7 +167,7 @@ describe('useCapabilities', () => {
 
         const pending = deferred<typeof freshSnapshot>();
         mockApi.get.mockReturnValueOnce(pending.promise);
-        const queryKey = ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0];
+        const queryKey = ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0, 0];
         const refetch = client.refetchQueries({ queryKey, exact: true });
         await waitFor(() => expect(result.current.isFetching).toBe(true));
 
@@ -198,7 +210,7 @@ describe('useCapabilities', () => {
         const pending = deferred<typeof freshSnapshot>();
         mockApi.get.mockReturnValueOnce(pending.promise);
         const refetch = client.refetchQueries({
-            queryKey: ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0],
+            queryKey: ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0, 0],
             exact: true,
         });
         await waitFor(() => expect(result.current.isFetching).toBe(true));
@@ -224,6 +236,49 @@ describe('useCapabilities', () => {
         expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
     });
 
+    it('keeps a validated read route available offline when the live query is reset mid-session', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const snapshot = {
+            data: {
+                data: {
+                    facilityId: 'facility-a',
+                    authzEpoch: 'epoch-a',
+                    capabilities: completeCapabilities({
+                        [CAPABILITY_KEYS.MATERIAL_REQUESTS_READ]: true,
+                        [CAPABILITY_KEYS.MATERIAL_REQUESTS_CREATE]: true,
+                    }),
+                },
+            },
+        };
+        mockApi.get.mockResolvedValueOnce(snapshot);
+
+        const { result, rerender } = renderHook(() => useCapabilities(), {
+            wrapper: createWrapper(client),
+        });
+        await waitFor(() => expect(
+            result.current.can(CAPABILITY_KEYS.MATERIAL_REQUESTS_CREATE),
+        ).toBe(true));
+
+        const pending = deferred<typeof snapshot>();
+        mockApi.get.mockReturnValueOnce(pending.promise);
+        client.clear();
+        rerender();
+        await waitFor(() => expect(result.current.isFetching).toBe(true));
+
+        mockNetwork.isOnline = false;
+        rerender();
+
+        expect(result.current.isLoading).toBe(false);
+        expect(result.current.isFetching).toBe(false);
+        expect(result.current.hasAuthoritativeSnapshot).toBe(true);
+        expect(result.current.can(CAPABILITY_KEYS.MATERIAL_REQUESTS_READ)).toBe(true);
+        expect(result.current.can(CAPABILITY_KEYS.MATERIAL_REQUESTS_CREATE)).toBe(false);
+
+        pending.reject(new Error('offline'));
+    });
+
     it.each([
         {
             name: 'logout',
@@ -234,13 +289,19 @@ describe('useCapabilities', () => {
         {
             name: 'actor change',
             changeIdentity: () => {
-                mockAuth.user = { ...mockAuth.user, id: 'user-b' };
+                mockAuth.user = { ...mockAuth.user!, id: 'user-b' };
             },
         },
         {
             name: 'authorization epoch change',
             changeIdentity: () => {
-                mockAuth.user = { ...mockAuth.user, authzEpoch: 'epoch-b' };
+                mockAuth.user = { ...mockAuth.user!, authzEpoch: 'epoch-b' };
+            },
+        },
+        {
+            name: 'session generation change',
+            changeIdentity: () => {
+                mockAuth.sessionEpoch += 1;
             },
         },
         {
@@ -275,6 +336,8 @@ describe('useCapabilities', () => {
         expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
         expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
         expect(result.current.hasAuthoritativeSnapshot).toBe(false);
+        expect(result.current.isLoading).toBe(false);
+        expect(result.current.isFetching).toBe(false);
     });
 
     it('discards a capability response that completes after the connection went offline', async () => {
@@ -301,7 +364,7 @@ describe('useCapabilities', () => {
         } } });
 
         await waitFor(() => expect(client.getQueryState(
-            ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0],
+            ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0, 0],
         )?.status).toBe('error'));
         expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
         expect(result.current.hasAuthoritativeSnapshot).toBe(false);
@@ -383,6 +446,13 @@ describe('useCapabilities', () => {
             .filter((key) => key[0] === 'facility-features' || key[0] === 'auth-capabilities');
         expect(capabilityKeys).toHaveLength(2);
         expect(capabilityKeys.every((key) => key[key.length - 1] === 2)).toBe(true);
+        const retainedSnapshots = Object.values(
+            useCapabilitySnapshotStore.getState().snapshots,
+        );
+        expect(retainedSnapshots).toHaveLength(2);
+        expect(retainedSnapshots.every(
+            (snapshot) => snapshot.identity.onlineGeneration === 2,
+        )).toBe(true);
         expect(client.getQueryData(['workOrders', 'sentinel'])).toEqual({ keep: true });
     });
 
@@ -390,7 +460,7 @@ describe('useCapabilities', () => {
         const client = new QueryClient({
             defaultOptions: { queries: { retry: false, gcTime: Infinity } },
         });
-        const oldKey = ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0] as const;
+        const oldKey = ['facility-features', 'facility-a', 'user-a', 'epoch-a', 0, 0] as const;
         const oldSnapshot = {
             facilityId: 'facility-a',
             authzEpoch: 'epoch-a',
@@ -531,13 +601,13 @@ describe('useCapabilities', () => {
         {
             name: 'actor change',
             changeIdentity: () => {
-                mockAuth.user = { ...mockAuth.user, id: 'user-b' };
+                mockAuth.user = { ...mockAuth.user!, id: 'user-b' };
             },
         },
         {
             name: 'authorization epoch change',
             changeIdentity: () => {
-                mockAuth.user = { ...mockAuth.user, authzEpoch: 'epoch-b' };
+                mockAuth.user = { ...mockAuth.user!, authzEpoch: 'epoch-b' };
             },
         },
     ])('does not reuse a global offline snapshot after $name', async ({ changeIdentity }) => {

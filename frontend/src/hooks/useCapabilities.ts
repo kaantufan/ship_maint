@@ -4,6 +4,13 @@ import api from '../services/client';
 import { authAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
+import {
+    capabilitySnapshotKey,
+    pruneCapabilitySnapshots,
+    recordCapabilitySnapshot,
+    useCapabilitySnapshotStore,
+    type CapabilitySnapshotIdentity,
+} from '../store/capabilitySnapshotStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useNetworkStore } from '../store/networkStore';
 import {
@@ -83,17 +90,17 @@ function assertCurrentOnlineGeneration(expectedGeneration: number): void {
 function capabilityQueryGeneration(queryKey: readonly unknown[]): number | null {
     if (
         queryKey[0] === 'facility-features'
+        && queryKey.length === 6
+        && typeof queryKey[5] === 'number'
+    ) {
+        return queryKey[5];
+    }
+    if (
+        queryKey[0] === 'auth-capabilities'
         && queryKey.length === 5
         && typeof queryKey[4] === 'number'
     ) {
         return queryKey[4];
-    }
-    if (
-        queryKey[0] === 'auth-capabilities'
-        && queryKey.length === 4
-        && typeof queryKey[3] === 'number'
-    ) {
-        return queryKey[3];
     }
     return null;
 }
@@ -115,9 +122,10 @@ function pruneInactiveCapabilityGenerations(
 /**
  * Reads the server-authoritative actor/facility capability snapshot.
  *
- * Query identity includes principal, facility and authorization epoch. A role
- * change or facility switch can therefore never reuse another actor's stale
- * decision. Missing/error data deliberately remains deny-by-default.
+ * Query identity includes principal, session generation, facility and
+ * authorization epoch. A role change or facility switch can therefore never
+ * reuse another actor's stale decision. Missing/error data deliberately
+ * remains deny-by-default.
  */
 export function useCapabilities(facilityIdOverride?: string | null) {
     const user = useAuthStore((state) => state.user);
@@ -125,20 +133,35 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const facilityId = facilityIdOverride === undefined ? selectedFacilityId : facilityIdOverride;
     const actorId = user?.id ?? null;
     const authzEpoch = user?.authzEpoch ?? 'unknown';
+    const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
     const isOnline = useNetworkStore((state) => state.isOnline);
     const onlineGeneration = useNetworkStore((state) => state.onlineGeneration);
     const queryClient = useQueryClient();
+    const snapshotIdentity: CapabilitySnapshotIdentity | null = actorId
+        ? {
+              actorId,
+              authzEpoch,
+              sessionEpoch,
+              facilityId: facilityId ?? null,
+              onlineGeneration,
+          }
+        : null;
+    const snapshotKey = snapshotIdentity ? capabilitySnapshotKey(snapshotIdentity) : null;
+    const retainedSnapshot = snapshotKey
+        ? useCapabilitySnapshotStore.getState().snapshots[snapshotKey]?.capabilities
+        : undefined;
 
     const featuresKeyFactory = queryKeys.facilities?.features;
     const facilityQueryKey = [
         ...(featuresKeyFactory
             ? featuresKeyFactory(facilityId ?? '', actorId ?? '', authzEpoch)
             : ['facility-features', facilityId ?? '', actorId ?? '', authzEpoch]),
+        sessionEpoch,
         onlineGeneration,
     ];
     const capabilityQueryKey = facilityId
         ? facilityQueryKey
-        : ['auth-capabilities', actorId ?? '', authzEpoch, onlineGeneration];
+        : ['auth-capabilities', actorId ?? '', authzEpoch, sessionEpoch, onlineGeneration];
     const query = useQuery<FacilityCapabilityResponse | GlobalCapabilityResponse | null>({
         // A minimal isolated shell test may mock only auth query keys. Keep
         // the hook deterministic there while the real app always uses the
@@ -150,11 +173,25 @@ export function useCapabilities(facilityIdOverride?: string | null) {
             if (facilityId) {
                 const response = await api.get(`/facilities/${facilityId}/features`);
                 assertCurrentOnlineGeneration(requestedGeneration);
-                return response.data?.data as FacilityCapabilityResponse;
+                const capabilityResponse = response.data?.data as FacilityCapabilityResponse;
+                if (
+                    snapshotIdentity
+                    && isCompleteCapabilitySnapshot(capabilityResponse, facilityId, authzEpoch)
+                ) {
+                    recordCapabilitySnapshot(snapshotIdentity, capabilityResponse.capabilities);
+                }
+                return capabilityResponse;
             }
             const response = await authAPI.me();
             assertCurrentOnlineGeneration(requestedGeneration);
-            return response?.data as GlobalCapabilityResponse;
+            const capabilityResponse = response?.data as GlobalCapabilityResponse;
+            if (
+                snapshotIdentity
+                && isCompleteGlobalCapabilitySnapshot(capabilityResponse, actorId, authzEpoch)
+            ) {
+                recordCapabilitySnapshot(snapshotIdentity, capabilityResponse.capabilities);
+            }
+            return capabilityResponse;
         },
         enabled: Boolean(actorId && isOnline),
         staleTime: 5 * 60 * 1000,
@@ -168,9 +205,22 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     // skipped; their own generation update runs this same effect after they
     // release the old query.
     useEffect(() => {
-        if (!isOnline) return;
+        if (!isOnline || !actorId) return;
         pruneInactiveCapabilityGenerations(queryClient, onlineGeneration);
-    }, [isOnline, onlineGeneration, queryClient]);
+        pruneCapabilitySnapshots({
+            actorId,
+            authzEpoch,
+            sessionEpoch,
+            onlineGeneration,
+        });
+    }, [
+        actorId,
+        authzEpoch,
+        isOnline,
+        onlineGeneration,
+        queryClient,
+        sessionEpoch,
+    ]);
 
     const hasCompleteFacilitySnapshot = Boolean(
         facilityId
@@ -209,8 +259,11 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const hasOfflineReadSnapshot = Boolean(
         !isOnline
         && actorId
-        && hasCompleteSnapshot
+        && (hasCompleteSnapshot || retainedSnapshot)
     );
+    const offlineCapabilities = hasCompleteSnapshot
+        ? query.data?.capabilities
+        : retainedSnapshot;
 
     const capabilities = useMemo<CapabilityMap>(() => {
         // A concrete facility context is fail-closed until the response is a
@@ -220,14 +273,15 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         if (hasFreshSnapshot) {
             return { ...EMPTY_CAPABILITIES, ...query.data!.capabilities };
         }
-        if (hasOfflineReadSnapshot) {
-            return projectReadOnlyCapabilities(query.data!.capabilities!);
+        if (hasOfflineReadSnapshot && offlineCapabilities) {
+            return projectReadOnlyCapabilities(offlineCapabilities);
         }
         return EMPTY_CAPABILITIES;
     }, [
         query.data,
         hasFreshSnapshot,
         hasOfflineReadSnapshot,
+        offlineCapabilities,
     ]);
 
     const can = (capability: CapabilityKey): boolean => hasCapability(capabilities, capability);
@@ -240,10 +294,10 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         can,
         facilityId,
         authzEpoch: snapshotAuthzEpoch ?? authzEpoch,
-        isLoading: hasOfflineReadSnapshot
+        isLoading: !isOnline
             ? false
             : Boolean(actorId) && query.isLoading,
-        isFetching: hasOfflineReadSnapshot ? false : query.isFetching,
+        isFetching: isOnline ? query.isFetching : false,
         isError: query.isError,
         error: query.error,
         refetch: query.refetch,

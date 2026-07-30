@@ -2,6 +2,7 @@ import { resetSessionQueryCache } from './queryClient';
 import { useBrandingStore } from '../store/brandingStore';
 import { useChatStore } from '../store/chatStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { clearCapabilitySnapshots } from '../store/capabilitySnapshotStore';
 import { useSelectionStore } from '../store/selectionStore';
 import { clearInventoryCommandRegistry } from './inventoryCommandRegistry';
 import {
@@ -19,6 +20,7 @@ import {
  */
 export function resetAuthorizationScopedClientState(): void {
     resetSessionQueryCache();
+    clearCapabilitySnapshots();
     useFacilityStore.getState().clearCurrentFacility();
     useSelectionStore.getState().setSelectionMode(false);
     useChatStore.getState().setChatOpen(false);

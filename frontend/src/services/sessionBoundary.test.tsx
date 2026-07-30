@@ -8,6 +8,12 @@ import { useFacilityStore } from '../store/facilityStore';
 import { useSelectionStore } from '../store/selectionStore';
 import { useChatStore } from '../store/chatStore';
 import { DEFAULT_BRANDING, useBrandingStore } from '../store/brandingStore';
+import {
+    clearCapabilitySnapshots,
+    recordCapabilitySnapshot,
+    useCapabilitySnapshotStore,
+} from '../store/capabilitySnapshotStore';
+import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import {
     clearInventoryCommandRegistry,
@@ -73,6 +79,7 @@ describe('frontend session boundary', () => {
         useSelectionStore.getState().setSelectionMode(false);
         useChatStore.getState().setChatOpen(false);
         useBrandingStore.getState().resetBranding();
+        clearCapabilitySnapshots();
         clearInventoryCommandRegistry();
     });
 
@@ -293,6 +300,29 @@ describe('frontend session boundary', () => {
         expect(useAuthStore.getState().isAuthenticated).toBe(false);
         expect(appQueryClient.getQueryData(['server-capabilities', capabilityUser.id])).toBeUndefined();
         expect(localStorage.getItem('auth-storage')).toBeNull();
+    });
+
+    it('clears retained offline capabilities at a same-principal authorization boundary', () => {
+        act(() => {
+            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+        });
+        recordCapabilitySnapshot(
+            {
+                actorId: userA.id,
+                authzEpoch: 'epoch-a',
+                sessionEpoch: useAuthStore.getState().sessionEpoch,
+                facilityId: 'facility-a',
+                onlineGeneration: 0,
+            },
+            { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
+        );
+        expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(1);
+
+        act(() => {
+            useAuthStore.getState().updateUser({ role: 'VIEWER' });
+        });
+
+        expect(useCapabilitySnapshotStore.getState().snapshots).toEqual({});
     });
 
     it('clears the local principal on a remote logout without emitting an echo', () => {
