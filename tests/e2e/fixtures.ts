@@ -300,9 +300,7 @@ export async function dismissOnboardingTour(page: Page): Promise<void> {
         await expect(tour).toBeHidden({ timeout: 3_000 });
     }
 
-    const assistant = page.locator('[role="dialog"]').filter({
-        has: page.getByRole('button', { name: /go to dashboard|panele git/i }),
-    }).first();
+    const assistant = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
     if (await assistant.isVisible().catch(() => false)) {
         await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
         await expect(assistant).toBeHidden({ timeout: 3_000 });
