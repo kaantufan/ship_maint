@@ -41,6 +41,11 @@ const READ_CAPABILITY_KEYS = Object.values(CAPABILITY_KEYS).filter(
     (key) => key.endsWith('.read'),
 );
 
+// Inactive authorization data must not remain in QueryClient indefinitely.
+// Five minutes matches the online freshness window, while the separately
+// bounded exact-identity snapshot store preserves fail-closed offline reads.
+const CAPABILITY_QUERY_GC_TIME_MS = 5 * 60 * 1000;
+
 function projectReadOnlyCapabilities(capabilities: CapabilityMap): CapabilityMap {
     const readOnlyCapabilities = { ...EMPTY_CAPABILITIES };
     for (const key of READ_CAPABILITY_KEYS) {
@@ -226,11 +231,12 @@ export function useCapabilities(facilityIdOverride?: string | null) {
                 if (
                     isCompleteCapabilitySnapshot(capabilityResponse, facilityId, authzEpoch)
                 ) {
+                    const currentSelectedFacilityId = useFacilityStore.getState().currentFacilityId;
                     if (!recordCapabilitySnapshot(
                         requestedIdentity,
                         capabilityResponse.capabilities,
                         requestedBoundaryToken,
-                        selectedFacilityId,
+                        currentSelectedFacilityId,
                     )) {
                         throwCapabilityRequestInvalidated();
                     }
@@ -248,11 +254,12 @@ export function useCapabilities(facilityIdOverride?: string | null) {
             if (
                 isCompleteGlobalCapabilitySnapshot(capabilityResponse, actorId, authzEpoch)
             ) {
+                const currentSelectedFacilityId = useFacilityStore.getState().currentFacilityId;
                 if (!recordCapabilitySnapshot(
                     requestedIdentity,
                     capabilityResponse.capabilities,
                     requestedBoundaryToken,
-                    selectedFacilityId,
+                    currentSelectedFacilityId,
                 )) {
                     throwCapabilityRequestInvalidated();
                 }
@@ -261,15 +268,14 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         },
         enabled: Boolean(actorId && companyId && isOnline),
         staleTime: 5 * 60 * 1000,
-        gcTime: Infinity,
+        gcTime: CAPABILITY_QUERY_GC_TIME_MS,
         refetchOnReconnect: 'always',
     });
 
-    // Infinity is intentional for current-generation offline remounts. Once
-    // connectivity advances, every inactive prior-generation capability
-    // decision is unreachable and must be removed. Active observers are
-    // skipped; their own generation update runs this same effect after they
-    // release the old query.
+    // Once connectivity advances, every inactive prior-generation capability
+    // decision is unreachable and is removed immediately instead of waiting
+    // for the finite QueryClient collection window. Active observers are
+    // skipped; their own generation update runs this same effect after release.
     useEffect(() => {
         if (!isOnline || !actorId || !companyId) return;
         const boundaryToken = getCapabilitySnapshotBoundaryToken();

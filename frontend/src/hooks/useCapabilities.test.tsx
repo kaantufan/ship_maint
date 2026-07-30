@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
@@ -42,7 +42,11 @@ vi.mock('../store/networkStore', () => ({
 
 import { useCapabilities } from './useCapabilities';
 import {
+    capabilitySnapshotKey,
+    getCapabilitySnapshotBoundaryToken,
     invalidateCapabilitySnapshotBoundary,
+    MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION,
+    recordCapabilitySnapshot,
     useCapabilitySnapshotStore,
 } from '../store/capabilitySnapshotStore';
 
@@ -76,6 +80,61 @@ function deferred<T>() {
         reject = rej;
     });
     return { promise, resolve, reject };
+}
+
+const EXPECTED_CAPABILITY_QUERY_GC_TIME_MS = 5 * 60 * 1000;
+
+function capabilitySnapshotIdentity(facilityId: string | null) {
+    return {
+        companyId: 'company-a',
+        actorId: 'user-a',
+        authzEpoch: 'epoch-a',
+        sessionEpoch: 0,
+        facilityId,
+        onlineGeneration: 0,
+    };
+}
+
+function seedSelectionRaceSnapshots(
+    currentSelectedFacilityId: string,
+    staleSelectedFacilityId: string,
+): void {
+    const boundaryToken = getCapabilitySnapshotBoundaryToken();
+    const facilityIds = [
+        currentSelectedFacilityId,
+        staleSelectedFacilityId,
+        ...Array.from({ length: 14 }, (_, index) => `facility-filler-${index}`),
+    ];
+    for (const facilityId of facilityIds) {
+        expect(recordCapabilitySnapshot(
+            capabilitySnapshotIdentity(facilityId),
+            completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+            boundaryToken,
+        )).toBe(true);
+    }
+    expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(
+        MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION,
+    );
+}
+
+function expectCurrentSelectionProtectedAfterDelayedRecord(
+    currentSelectedFacilityId: string,
+    staleSelectedFacilityId: string,
+    delayedFacilityId: string | null,
+): void {
+    const snapshots = useCapabilitySnapshotStore.getState().snapshots;
+    expect(Object.keys(snapshots)).toHaveLength(
+        MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION,
+    );
+    expect(snapshots[capabilitySnapshotKey(
+        capabilitySnapshotIdentity(currentSelectedFacilityId),
+    )]).toBeDefined();
+    expect(snapshots[capabilitySnapshotKey(
+        capabilitySnapshotIdentity(staleSelectedFacilityId),
+    )]).toBeUndefined();
+    expect(snapshots[capabilitySnapshotKey(
+        capabilitySnapshotIdentity(delayedFacilityId),
+    )]).toBeDefined();
 }
 
 describe('useCapabilities', () => {
@@ -385,6 +444,41 @@ describe('useCapabilities', () => {
         expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(0);
     });
 
+    it('protects the current selection when a delayed explicit facility response reaches eviction', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const delayedFacilityId = 'facility-delayed';
+        const staleSelectedFacilityId = 'facility-a';
+        const currentSelectedFacilityId = 'facility-current';
+        const delayed = deferred<{ data: { data: {
+            facilityId: string;
+            authzEpoch: string;
+            capabilities: CapabilityMap;
+        } } }>();
+        mockApi.get.mockReturnValueOnce(delayed.promise);
+        const hook = renderHook(() => useCapabilities(delayedFacilityId), {
+            wrapper: createWrapper(client),
+        });
+        await waitFor(() => expect(client.isFetching()).toBe(1));
+        seedSelectionRaceSnapshots(currentSelectedFacilityId, staleSelectedFacilityId);
+
+        mockFacility.currentFacilityId = currentSelectedFacilityId;
+        hook.rerender();
+        delayed.resolve({ data: { data: {
+            facilityId: delayedFacilityId,
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expectCurrentSelectionProtectedAfterDelayedRecord(
+            currentSelectedFacilityId,
+            staleSelectedFacilityId,
+            delayedFacilityId,
+        );
+    });
+
     it('does not let a delayed global response cross a session boundary', async () => {
         const client = new QueryClient({
             defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -418,6 +512,40 @@ describe('useCapabilities', () => {
         expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(0);
         expect(maximumSnapshotCount).toBe(0);
         unsubscribe();
+    });
+
+    it('protects the current selection when a delayed global response reaches eviction', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const staleSelectedFacilityId = 'facility-a';
+        const currentSelectedFacilityId = 'facility-current';
+        const delayed = deferred<{ data: {
+            id: string;
+            authzEpoch: string;
+            capabilities: CapabilityMap;
+        } }>();
+        mockAuthApi.me.mockReturnValueOnce(delayed.promise);
+        const hook = renderHook(() => useCapabilities(null), {
+            wrapper: createWrapper(client),
+        });
+        await waitFor(() => expect(client.isFetching()).toBe(1));
+        seedSelectionRaceSnapshots(currentSelectedFacilityId, staleSelectedFacilityId);
+
+        mockFacility.currentFacilityId = currentSelectedFacilityId;
+        hook.rerender();
+        delayed.resolve({ data: {
+            id: 'user-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.FACILITIES_READ]: true }),
+        } });
+
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expectCurrentSelectionProtectedAfterDelayedRecord(
+            currentSelectedFacilityId,
+            staleSelectedFacilityId,
+            null,
+        );
     });
 
     it.each([
@@ -535,6 +663,81 @@ describe('useCapabilities', () => {
         expect(second.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
         expect(second.result.current.hasAuthoritativeSnapshot).toBe(true);
         expect(mockApi.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('collects inactive facility capability queries after a finite window and keeps the active query', async () => {
+        vi.useFakeTimers();
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+        });
+        mockApi.get.mockImplementation(async (url: string) => {
+            const facilityId = url.split('/')[2];
+            return { data: { data: {
+                facilityId,
+                authzEpoch: 'epoch-a',
+                capabilities: completeCapabilities({
+                    [CAPABILITY_KEYS.WORK_ORDERS_READ]: true,
+                }),
+            } } };
+        });
+
+        try {
+            mockFacility.currentFacilityId = 'facility-0';
+            const hook = renderHook(
+                ({ facilityId }: { facilityId: string }) => useCapabilities(facilityId),
+                {
+                    initialProps: { facilityId: 'facility-0' },
+                    wrapper: createWrapper(client),
+                },
+            );
+            for (let index = 0; index <= MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION; index += 1) {
+                const facilityId = `facility-${index}`;
+                if (index > 0) {
+                    mockFacility.currentFacilityId = facilityId;
+                    hook.rerender({ facilityId });
+                }
+                await act(async () => {
+                    await vi.advanceTimersByTimeAsync(0);
+                });
+                expect(client.getQueryState([
+                    'facility-features',
+                    facilityId,
+                    'user-a',
+                    'epoch-a',
+                    0,
+                    0,
+                ])?.status).toBe('success');
+            }
+
+            const capabilityQueries = () => client.getQueryCache().getAll()
+                .filter((query) => query.queryKey[0] === 'facility-features');
+            expect(capabilityQueries()).toHaveLength(
+                MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION + 1,
+            );
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(EXPECTED_CAPABILITY_QUERY_GC_TIME_MS - 1);
+            });
+            expect(capabilityQueries()).toHaveLength(
+                MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION + 1,
+            );
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(1);
+            });
+            expect(capabilityQueries().map((query) => query.queryKey[1])).toEqual([
+                `facility-${MAX_CAPABILITY_SNAPSHOTS_PER_IDENTITY_GENERATION}`,
+            ]);
+
+            hook.unmount();
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(EXPECTED_CAPABILITY_QUERY_GC_TIME_MS);
+            });
+            expect(capabilityQueries()).toHaveLength(0);
+        } finally {
+            client.clear();
+            vi.useRealTimers();
+        }
     });
 
     it('prunes only old capability generations across reconnect flaps', async () => {
