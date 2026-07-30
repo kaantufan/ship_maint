@@ -150,9 +150,9 @@
      Elsewhere this loop writes the same custom properties, so the
      visual maths in motion.css stays the single source of truth. */
   (function () {
-    var supportsScrollTimeline = !!(window.CSS && CSS.supports
-      && CSS.supports('animation-timeline', 'view()')
-      && CSS.supports('animation-timeline', 'scroll(root block)'));
+    var supportsScrollTimeline = !!(window.CSS && window.CSS.supports
+      && window.CSS.supports('animation-timeline', 'view()')
+      && window.CSS.supports('animation-timeline', 'scroll(root block)'));
     var drives = [].slice.call(document.querySelectorAll('[data-drive]'));
     var cards = [].slice.call(document.querySelectorAll('[data-card]'));
     var last = window.scrollY;
@@ -224,7 +224,7 @@
         source.addEventListener('focus', function () { selectBlueprint(key); });
       });
       if ('IntersectionObserver' in window) {
-        var walker = new IntersectionObserver(function (entries) {
+        var walker = new window.IntersectionObserver(function (entries) {
           entries.forEach(function (entry) {
             if (entry.isIntersecting) selectBlueprint(entry.target.getAttribute('data-bp-src'));
           });
