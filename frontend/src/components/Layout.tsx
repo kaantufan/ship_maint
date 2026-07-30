@@ -17,10 +17,8 @@ import {
     Command,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { authAPI } from '../services/api';
-import { queryKeys } from '../services/queryKeys';
 import { parseScanCode, resolveScanPath } from '../lib/scanResolver';
 import NotificationBell from './NotificationBell';
 import ThemeToggle from './ThemeToggle';
@@ -49,7 +47,7 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 
 /* ── Navigation sections ── */
 export default function Layout() {
-    const { user, logout, updateUser } = useAuthStore();
+    const { user, logout } = useAuthStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const { impersonation, stopImpersonation } = useAdminStore();
@@ -102,21 +100,7 @@ export default function Layout() {
     const sidebarCloseRef = useRef<HTMLButtonElement>(null);
     const wasSidebarOpenRef = useRef(false);
 
-    const { data: meData } = useQuery({
-        queryKey: queryKeys.auth.me(),
-        queryFn: authAPI.me,
-        staleTime: 5 * 60 * 1000,
-    });
-    useEffect(() => {
-        const current = meData?.data;
-        if (!current) return;
-        updateUser({
-            ...current,
-            companyName: current.company?.name,
-            terminology: current.company?.terminology,
-        });
-    }, [meData, updateUser]);
-    const companyInfo = meData?.data?.company;
+    const companyInfo = user?.company;
 
     useEffect(() => {
         requestPersistentStorage();
@@ -440,8 +424,8 @@ export default function Layout() {
             <div className={`transition-all duration-280 ${contentMargin}`}>
                 {/* Trial banner */}
                 <TrialBanner
-                    trialEndsAt={companyInfo?.trialEndsAt}
-                    status={companyInfo?.status}
+                    trialEndsAt={companyInfo?.trialEndsAt ?? undefined}
+                    status={companyInfo?.status ?? undefined}
                 />
 
                 {/* ── Top header bar — Glass (theme-aware) ── */}

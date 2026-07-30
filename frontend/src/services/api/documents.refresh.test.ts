@@ -72,6 +72,10 @@ describe('expired-session download preflight', () => {
                         role: 'ADMIN',
                         companyId: 'company-1',
                         company: { name: 'Neryth Test' },
+                        authzEpoch: 'authz-1',
+                        capabilities: {},
+                        facilityAssignments: [],
+                        partAssignments: [],
                     },
                 });
             }
@@ -87,6 +91,10 @@ describe('expired-session download preflight', () => {
             role: 'ADMIN',
             companyId: 'company-1',
             companyName: 'Neryth Test',
+            authzEpoch: 'authz-0',
+            capabilities: {},
+            facilityAssignments: [],
+            partAssignments: [],
         });
 
         const popup = {

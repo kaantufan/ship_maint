@@ -115,6 +115,13 @@ export interface User {
     authzEpoch?: string;
     facilityAssignments?: UserFacilityAssignment[];
     partAssignments?: UserPartAssignment[];
+    company?: {
+        name?: string | null;
+        terminology?: Partial<Terminology> | null;
+        status?: string | null;
+        plan?: string | null;
+        trialEndsAt?: string | null;
+    } | null;
 }
 
 interface AuthState {
@@ -122,6 +129,8 @@ interface AuthState {
     refreshToken: string | null;
     user: User | null;
     isAuthenticated: boolean;
+    /** RAM-only proof that the current user came from login or a validated /auth/me. */
+    isAuthorizationReady: boolean;
     sessionEpoch: number;
     login: (accessToken: string, refreshToken: string, user: User) => void;
     setTokens: (accessToken: string, refreshToken: string) => void;
@@ -131,11 +140,20 @@ interface AuthState {
         user: User,
         expectedEpoch: number,
     ) => boolean;
+    applyValidatedPrincipal: (user: User, expectedEpoch: number) => boolean;
     logout: () => void;
     updateUser: (user: Partial<User>) => void;
 }
 
 const AUTH_STORAGE_KEY = 'auth-storage';
+const VALID_USER_ROLES: readonly UserRole[] = [
+    'SUPER_ADMIN',
+    'ADMIN',
+    'MANAGER',
+    'TECHNICIAN',
+    'VIEWER',
+    'REQUESTER',
+];
 
 function sortedUnique(values: Array<string | null | undefined>): string[] {
     return [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
@@ -155,6 +173,15 @@ function canonicalCapabilities(
     return Object.entries(capabilities ?? {})
         .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
         .map(([key, allowed]) => [key, allowed]);
+}
+
+export function isAuthoritativeAuthorizationPrincipal(user: User): boolean {
+    if (typeof user.authzEpoch !== 'string' || user.authzEpoch.length === 0) return false;
+    if (!user.capabilities || Array.isArray(user.capabilities)) return false;
+    if (!Object.values(user.capabilities).every((allowed) => typeof allowed === 'boolean')) {
+        return false;
+    }
+    return Array.isArray(user.facilityAssignments) && Array.isArray(user.partAssignments);
 }
 
 /**
@@ -244,6 +271,44 @@ function persistedPartAssignments(assignments: UserPartAssignment[] | undefined)
         .map((partId) => ({ partId }));
 }
 
+function sanitizePersistedPrincipal(value: unknown): User | null {
+    if (!value || typeof value !== 'object') return null;
+    const candidate = value as Partial<User>;
+    if (
+        typeof candidate.id !== 'string'
+        || typeof candidate.name !== 'string'
+        || typeof candidate.role !== 'string'
+        || !VALID_USER_ROLES.includes(candidate.role as UserRole)
+        || typeof candidate.companyId !== 'string'
+    ) {
+        return null;
+    }
+    return {
+        id: candidate.id,
+        email: '',
+        name: candidate.name,
+        role: candidate.role as UserRole,
+        rankId: typeof candidate.rankId === 'string' ? candidate.rankId : null,
+        rank: candidate.rank && typeof candidate.rank === 'object' ? candidate.rank : null,
+        companyId: candidate.companyId,
+        companyName: '',
+        facilityAssignments: persistedFacilityAssignments(
+            Array.isArray(candidate.facilityAssignments)
+                ? candidate.facilityAssignments.filter(
+                    (assignment) => Boolean(assignment) && typeof assignment === 'object',
+                )
+                : undefined,
+        ),
+        partAssignments: persistedPartAssignments(
+            Array.isArray(candidate.partAssignments)
+                ? candidate.partAssignments.filter(
+                    (assignment) => Boolean(assignment) && typeof assignment === 'object',
+                )
+                : undefined,
+        ),
+    };
+}
+
 export const useAuthStore = create<AuthState>()(
     persist(
         (set, get) => ({
@@ -251,6 +316,7 @@ export const useAuthStore = create<AuthState>()(
             refreshToken: null,
             user: null,
             isAuthenticated: false,
+            isAuthorizationReady: false,
             sessionEpoch: 0,
 
             login: (accessToken, refreshToken, user) => {
@@ -263,6 +329,7 @@ export const useAuthStore = create<AuthState>()(
                     refreshToken,
                     user,
                     isAuthenticated: true,
+                    isAuthorizationReady: isAuthoritativeAuthorizationPrincipal(user),
                     sessionEpoch: state.sessionEpoch + 1,
                 }));
                 publishCurrentPrincipal(user);
@@ -279,6 +346,15 @@ export const useAuthStore = create<AuthState>()(
                     || !current.isAuthenticated
                     || !current.user
                 ) {
+                    return false;
+                }
+
+                if (!isAuthoritativeAuthorizationPrincipal(user)) {
+                    resetAuthorizationScopedClientState();
+                    set((state) => ({
+                        isAuthorizationReady: false,
+                        sessionEpoch: state.sessionEpoch + 1,
+                    }));
                     return false;
                 }
 
@@ -299,6 +375,44 @@ export const useAuthStore = create<AuthState>()(
                     refreshToken,
                     user,
                     isAuthenticated: true,
+                    isAuthorizationReady: true,
+                    sessionEpoch: authorizationChanged
+                        ? state.sessionEpoch + 1
+                        : state.sessionEpoch,
+                }));
+                if (authorizationChanged) {
+                    if (samePrincipal) publishCurrentAuthorization(user);
+                    else publishCurrentPrincipal(user);
+                }
+                return true;
+            },
+
+            applyValidatedPrincipal: (user, expectedEpoch) => {
+                const current = get();
+                if (
+                    current.sessionEpoch !== expectedEpoch
+                    || !current.isAuthenticated
+                    || !current.user
+                    || !isAuthoritativeAuthorizationPrincipal(user)
+                ) {
+                    return false;
+                }
+
+                const authorizationChanged =
+                    authorizationPrincipalSignature(current.user)
+                    !== authorizationPrincipalSignature(user);
+                const samePrincipal = hasSamePrincipal(current.user, user);
+                if (authorizationChanged) {
+                    if (samePrincipal) resetAuthorizationScopedClientState();
+                    else {
+                        resetSessionScopedClientState();
+                        hydratePrincipalScopedClientState(principalForUser(user));
+                    }
+                }
+                set((state) => ({
+                    user,
+                    isAuthenticated: true,
+                    isAuthorizationReady: true,
                     sessionEpoch: authorizationChanged
                         ? state.sessionEpoch + 1
                         : state.sessionEpoch,
@@ -323,6 +437,7 @@ export const useAuthStore = create<AuthState>()(
                     refreshToken: null,
                     user: null,
                     isAuthenticated: false,
+                    isAuthorizationReady: false,
                     sessionEpoch: state.sessionEpoch + 1,
                 }));
                 resetSessionScopedClientState();
@@ -349,6 +464,9 @@ export const useAuthStore = create<AuthState>()(
                 }
                 set((state) => ({
                     user: nextUser,
+                    isAuthorizationReady: authorizationChanged
+                        ? false
+                        : state.isAuthorizationReady,
                     sessionEpoch: authorizationChanged
                         ? state.sessionEpoch + 1
                         : state.sessionEpoch,
@@ -370,10 +488,9 @@ export const useAuthStore = create<AuthState>()(
             // re-fetched from /api/auth/me on every page load, so removing them
             // from localStorage does not break UX.
             //
-            // We KEEP `id`, `name`, `role`, `companyId`, `rank` because the
-            // permission helpers (canApprove, hasPermission, canManageRank,
-            // canManagePersonnel) read them synchronously during render and
-            // must work before /me completes.
+            // The remaining principal fields provide identity continuity only.
+            // SessionBoundLayout never exposes them to the interactive shell
+            // until /auth/me replaces them with a complete in-memory snapshot.
             partialize: (state) => ({
                 user: state.user
                     ? {
@@ -392,6 +509,21 @@ export const useAuthStore = create<AuthState>()(
                     : null,
                 isAuthenticated: state.isAuthenticated,
             }),
+            merge: (persistedState, currentState) => {
+                const restored = persistedState as {
+                    user?: unknown;
+                    isAuthenticated?: unknown;
+                };
+                const user = sanitizePersistedPrincipal(restored.user);
+                return {
+                    ...currentState,
+                    user,
+                    isAuthenticated: restored.isAuthenticated === true && Boolean(user),
+                    // SECURITY: persisted identity is navigation continuity only.
+                    // Authorization must be proven again by /auth/me in this runtime.
+                    isAuthorizationReady: false,
+                };
+            },
             onRehydrateStorage: () => (state) => {
                 if (state?.isAuthenticated && state.user) {
                     hydratePrincipalScopedClientState(principalForUser(state.user));
@@ -427,6 +559,7 @@ subscribeToSessionEvents((event) => {
             refreshToken: null,
             user: null,
             isAuthenticated: false,
+            isAuthorizationReady: false,
             sessionEpoch: state.sessionEpoch + 1,
         }));
         try {
@@ -450,6 +583,7 @@ subscribeToSessionEvents((event) => {
             // as a session replacement. Keep same-principal inventory retries.
             resetAuthorizationScopedClientState();
             useAuthStore.setState((state) => ({
+                isAuthorizationReady: false,
                 sessionEpoch: state.sessionEpoch + 1,
             }));
             return;
@@ -463,6 +597,7 @@ subscribeToSessionEvents((event) => {
         refreshToken: null,
         user: null,
         isAuthenticated: false,
+        isAuthorizationReady: false,
         sessionEpoch: state.sessionEpoch + 1,
     }));
 

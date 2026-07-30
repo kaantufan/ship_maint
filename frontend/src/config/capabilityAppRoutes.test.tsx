@@ -1,7 +1,8 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render as testingRender, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
@@ -33,6 +34,8 @@ const featureState = vi.hoisted(() => ({
 
 const networkState = vi.hoisted(() => ({
     initialize: vi.fn(),
+    isOnline: false,
+    onlineGeneration: 0,
 }));
 
 vi.mock('../components/Layout', async () => {
@@ -50,7 +53,7 @@ vi.mock('../hooks/useFacilityFeatures', () => ({
 
 vi.mock('../store/networkStore', () => ({
     useNetworkStore: Object.assign(
-        () => networkState,
+        <T,>(selector: (state: typeof networkState) => T): T => selector(networkState),
         { getState: () => networkState },
     ),
 }));
@@ -114,6 +117,17 @@ vi.mock('../pages/Register', () => ({ default: () => <div data-testid="register-
 vi.mock('../pages/NotFound', () => ({ default: () => <div data-testid="not-found-page">not found</div> }));
 
 import App, { FullRoutes, LegacyFleetRedirect, TenantRoutes } from '../App';
+
+function render(ui: React.ReactElement) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+    });
+    return testingRender(
+        <QueryClientProvider client={queryClient}>
+            {ui}
+        </QueryClientProvider>,
+    );
+}
 
 /**
  * These are the tenant route-tree entry points that must never render a
@@ -198,7 +212,11 @@ function setDeniedPrincipal() {
             companyId: 'company-a',
             companyName: 'Company A',
             authzEpoch: 'epoch-a',
+            capabilities: {},
+            facilityAssignments: [],
+            partAssignments: [],
         },
+        isAuthorizationReady: true,
     });
     useFacilityStore.setState({
         currentFacilityId: 'facility-a',

@@ -18,6 +18,7 @@ const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
 const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
+const sessionBoundLayout = path.join(repoRoot, 'frontend/src/components/SessionBoundLayout.tsx');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -863,6 +864,10 @@ test('real login cache waits for authenticated persisted principal without stori
   assert.match(source, /readPersistedAuthenticatedPrincipal/);
   assert.match(source, /isAuthenticated[\s\S]*state\.user\?\.id[\s\S]*state\.user\?\.companyId/);
   assert.match(source, /['"]token['"][\s\S]*['"]refreshToken['"]/);
+  assert.match(source, /isAuthorizationReady[\s\S]*authzEpoch[\s\S]*capabilities/);
+  assert.match(source, /hasOwnProperty\.call\(state, 'isAuthorizationReady'\)/);
+  assert.match(source, /hasOwnProperty\.call\(state\.user, 'authzEpoch'\)/);
+  assert.match(source, /hasOwnProperty\.call\(state\.user, 'capabilities'\)/);
   assert.ok(
     uncachedLogin.indexOf('toHaveURL') < uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal'),
     'post-login navigation must complete before persisted auth is snapshotted',
@@ -871,6 +876,20 @@ test('real login cache waits for authenticated persisted principal without stori
     uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal') < uncachedLogin.indexOf('cachedSessions.set'),
     'validated persisted auth must be captured before the session is cached',
   );
+});
+
+test('persisted-session authorization bootstrap gates the interactive keyed shell above Layout', async () => {
+  const barrier = await readFile(sessionBoundLayout, 'utf8');
+  const layout = await readFile(path.join(repoRoot, 'frontend/src/components/Layout.tsx'), 'utf8');
+  assert.match(barrier, /isAuthorizationReady/);
+  assert.match(barrier, /enabled:\s*isAuthenticated && Boolean\(user\) && isOnline/);
+  assert.match(barrier, /if \(!isAuthorizationReady\)[\s\S]*<BootstrapFallback/);
+  assert.match(barrier, /return <Layout key=\{sessionEpoch\} \/>/);
+  assert.match(barrier, /retry:\s*false/);
+  assert.match(barrier, /common\.connectionError/);
+  assert.match(barrier, /common\.retry/);
+  assert.match(barrier, /auth\.logout/);
+  assert.doesNotMatch(layout, /queryKeys\.auth\.me|authAPI\.me/);
 });
 
 test('full login acceptance uses the same attested login preparation as cached fixtures', async () => {

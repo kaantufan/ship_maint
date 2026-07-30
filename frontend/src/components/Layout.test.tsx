@@ -215,6 +215,8 @@ const makeUser = (role: string): User => ({
     companyId: 'c-1',
     companyName: 'Neryth Co',
     authzEpoch: 'epoch-1',
+    facilityAssignments: [],
+    partAssignments: [],
     // The shell now consumes server-authoritative capabilities. Keep this
     // isolated fixture explicit instead of relying on role mirrors.
     capabilities: completeCapabilities(role === 'VIEWER'
@@ -234,7 +236,13 @@ const makeUser = (role: string): User => ({
 
 function renderLayout(role: string, user = makeUser(role)) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
+    useAuthStore.setState({
+        token: 'tok',
+        user,
+        isAuthenticated: true,
+        refreshToken: null,
+        isAuthorizationReady: true,
+    });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
     return render(
@@ -248,7 +256,7 @@ function renderLayout(role: string, user = makeUser(role)) {
 
 function renderSessionBoundLayout(role: string, user = makeUser(role)) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
+    useAuthStore.getState().login('tok', 'refresh', user);
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
     const view = render(
@@ -299,6 +307,7 @@ beforeEach(() => {
                 : { company: null },
         } as never;
     });
+    vi.mocked(authAPI.me).mockClear();
     clearInventoryCommandRegistry();
     useAuthStore.setState({
         token: null,
@@ -306,6 +315,7 @@ beforeEach(() => {
         isAuthenticated: false,
         refreshToken: null,
         sessionEpoch: 0,
+        isAuthorizationReady: false,
     });
 });
 
@@ -410,7 +420,7 @@ describe('Layout — user name display', () => {
 });
 
 describe('Layout — same-principal auth hydration', () => {
-    it('keeps unresolved inventory recovery when /auth/me adds authorization scope', async () => {
+    it('keeps unresolved inventory recovery when bootstrap /auth/me adds authorization scope', async () => {
         const user = makeUser('ADMIN');
         const principal = `${user.companyId}:${user.id}`;
         const command = getInventoryCommand(
@@ -428,12 +438,34 @@ describe('Layout — same-principal auth hydration', () => {
             },
         } as never);
 
-        renderLayout('ADMIN', user);
+        useAuthStore.setState({
+            token: null,
+            refreshToken: null,
+            user: {
+                id: user.id,
+                email: '',
+                name: user.name,
+                role: user.role,
+                companyId: user.companyId,
+                companyName: '',
+            },
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={queryClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
 
         await waitFor(() => expect(useAuthStore.getState().user?.facilityAssignments)
             .toEqual([{ facilityId: 'facility-a' }]));
         expect(findInventoryCommand(principal, 'adjustment', 'part-1')).toEqual(command);
         expect(useAuthStore.getState().sessionEpoch).toBe(1);
+        expect(facilitySwitcher.mounts).toBe(1);
     });
 
     it('keeps the facility selector open after delayed equivalent /auth/me and remounts on a real authz change', async () => {
@@ -467,17 +499,165 @@ describe('Layout — same-principal auth hydration', () => {
 
         act(() => {
             queryClient.setQueryData(['auth-me'], {
-                data: {
+                principal: {
                     ...user,
                     authzEpoch: 'epoch-2',
                     company: { name: user.companyName, terminology: null },
                 },
+                expectedEpoch: useAuthStore.getState().sessionEpoch,
             });
         });
 
         await waitFor(() => expect(useAuthStore.getState().sessionEpoch).toBe(startingEpoch + 1));
         expect(screen.getByTestId('facility-switcher')).toHaveAttribute('aria-expanded', 'false');
         expect(facilitySwitcher.mounts).toBe(2);
+    });
+
+    it('gates 50 sanitized persisted restores until delayed /auth/me succeeds, then mounts once', async () => {
+        const fullUser = makeUser('ADMIN');
+        for (let iteration = 0; iteration < 50; iteration += 1) {
+            facilitySwitcher.mounts = 0;
+            let resolveMe!: (value: unknown) => void;
+            vi.mocked(authAPI.me).mockReturnValue(new Promise((resolve) => {
+                resolveMe = resolve;
+            }) as never);
+            useAuthStore.setState({
+                token: null,
+                refreshToken: null,
+                user: {
+                    id: fullUser.id,
+                    email: '',
+                    name: fullUser.name,
+                    role: fullUser.role,
+                    companyId: fullUser.companyId,
+                    companyName: '',
+                },
+                isAuthenticated: true,
+                sessionEpoch: iteration,
+                isAuthorizationReady: false,
+            });
+            const queryClient = new QueryClient({
+                defaultOptions: { queries: { retry: false } },
+            });
+            const view = render(
+                <MemoryRouter>
+                    <QueryClientProvider client={queryClient}>
+                        <SessionBoundLayout />
+                    </QueryClientProvider>
+                </MemoryRouter>,
+            );
+
+            expect(screen.queryByTestId('facility-switcher')).toBeNull();
+            expect(facilitySwitcher.mounts).toBe(0);
+
+            await act(async () => {
+                resolveMe({
+                    data: {
+                        ...fullUser,
+                        company: { name: fullUser.companyName, terminology: null },
+                    },
+                });
+            });
+
+            await waitFor(() => expect(screen.getByTestId('facility-switcher')).toBeDefined());
+            expect(facilitySwitcher.mounts).toBe(1);
+            view.unmount();
+            queryClient.clear();
+        }
+    });
+
+    it('shows a noninteractive retry and reauthentication path when bootstrap /auth/me fails', async () => {
+        const user = makeUser('ADMIN');
+        vi.mocked(authAPI.me)
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce({
+                data: {
+                    ...user,
+                    company: { name: user.companyName, terminology: null },
+                },
+            } as never);
+        useAuthStore.setState({
+            token: null,
+            refreshToken: null,
+            user: {
+                id: user.id,
+                email: '',
+                name: user.name,
+                role: user.role,
+                companyId: user.companyId,
+                companyName: '',
+            },
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={queryClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('common.connectionError');
+        expect(screen.queryByTestId('facility-switcher')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+
+        await waitFor(() => expect(screen.getByTestId('facility-switcher')).toBeDefined());
+        expect(facilitySwitcher.mounts).toBe(1);
+    });
+
+    it('fails closed on a fresh offline reload and allows the user to clear the session', async () => {
+        const user = makeUser('ADMIN');
+        network.isOnline = false;
+        useAuthStore.setState({
+            token: null,
+            refreshToken: null,
+            user: {
+                id: user.id,
+                email: '',
+                name: user.name,
+                role: user.role,
+                companyId: user.companyId,
+                companyName: '',
+            },
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={queryClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByRole('alert')).toHaveTextContent('common.connectionError');
+        expect(screen.queryByTestId('facility-switcher')).toBeNull();
+        expect(authAPI.me).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'auth.logout' }));
+        expect(useAuthStore.getState().isAuthenticated).toBe(false);
+        expect(useAuthStore.getState()).toMatchObject({ isAuthorizationReady: false });
+    });
+
+    it('preserves the interactive shell offline inside an authorization-ready live runtime', () => {
+        const user = makeUser('ADMIN');
+        network.isOnline = false;
+        useAuthStore.getState().login('tok', 'refresh', user);
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={queryClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByTestId('facility-switcher')).toBeDefined();
+        expect(facilitySwitcher.mounts).toBe(1);
+        expect(authAPI.me).not.toHaveBeenCalled();
+        expect(useAuthStore.getState()).toMatchObject({ isAuthorizationReady: true });
     });
 });
 

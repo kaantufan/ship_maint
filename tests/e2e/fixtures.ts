@@ -232,7 +232,13 @@ async function readPersistedAuthenticatedPrincipal(
         const parsed = JSON.parse(persistedAuth) as {
             state?: {
                 isAuthenticated?: unknown;
-                user?: { id?: unknown; companyId?: unknown } | null;
+                isAuthorizationReady?: unknown;
+                user?: {
+                    id?: unknown;
+                    companyId?: unknown;
+                    authzEpoch?: unknown;
+                    capabilities?: unknown;
+                } | null;
                 token?: unknown;
                 refreshToken?: unknown;
             };
@@ -244,6 +250,9 @@ async function readPersistedAuthenticatedPrincipal(
             || state.user?.companyId !== principal.companyId
             || Object.prototype.hasOwnProperty.call(state, 'token')
             || Object.prototype.hasOwnProperty.call(state, 'refreshToken')
+            || Object.prototype.hasOwnProperty.call(state, 'isAuthorizationReady')
+            || Object.prototype.hasOwnProperty.call(state.user, 'authzEpoch')
+            || Object.prototype.hasOwnProperty.call(state.user, 'capabilities')
         ) {
             throw new Error('invalid persisted auth');
         }
@@ -273,6 +282,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         }, { key: 'auth-storage', value: cached.persistedAuth });
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+        await expect(page.locator('button[aria-haspopup="listbox"]').first()).toBeVisible();
         return { principal: cached.principal, accessToken: cached.accessToken };
     }
 

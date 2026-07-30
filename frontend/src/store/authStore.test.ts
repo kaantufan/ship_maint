@@ -39,6 +39,10 @@ const makeUser = (role: string, extra: Record<string, unknown> = {}) => ({
     role: role as any,
     companyId: 'c-1',
     companyName: 'Test Co',
+    authzEpoch: 'authz-default',
+    capabilities: {},
+    facilityAssignments: [],
+    partAssignments: [],
     ...extra,
 });
 
@@ -53,6 +57,7 @@ beforeEach(() => {
         user: null,
         isAuthenticated: false,
         sessionEpoch: 0,
+        isAuthorizationReady: false,
     });
 });
 
@@ -61,8 +66,13 @@ beforeEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('authStore.login()', () => {
-    it('sets token, refreshToken, user, and isAuthenticated', () => {
-        const user = makeUser('ADMIN');
+    it('marks a complete fresh login principal authorization-ready in memory', () => {
+        const user = makeUser('ADMIN', {
+            authzEpoch: 'epoch-1',
+            capabilities: { 'settings.manage': true },
+            facilityAssignments: [],
+            partAssignments: [],
+        });
         useAuthStore.getState().login('access-abc', 'refresh-xyz', user);
 
         const state = useAuthStore.getState();
@@ -70,6 +80,20 @@ describe('authStore.login()', () => {
         expect(state.refreshToken).toBe('refresh-xyz');
         expect(state.user).toEqual(user);
         expect(state.isAuthenticated).toBe(true);
+        expect(state).toMatchObject({ isAuthorizationReady: true });
+    });
+
+    it('does not trust an incomplete login principal as an authorization snapshot', () => {
+        useAuthStore.getState().login('access-abc', 'refresh-xyz', {
+            id: 'u-1',
+            email: 'test@example.com',
+            name: 'Test User',
+            role: 'ADMIN',
+            companyId: 'c-1',
+            companyName: 'Test Co',
+        });
+
+        expect(useAuthStore.getState()).toMatchObject({ isAuthorizationReady: false });
     });
 
     it('replaces previously logged-in session', () => {
@@ -91,7 +115,12 @@ describe('authStore.login()', () => {
 
 describe('authStore.logout()', () => {
     it('clears token, refreshToken, user, and isAuthenticated', () => {
-        useAuthStore.getState().login('tok', 'ref', makeUser('ADMIN'));
+        useAuthStore.getState().login('tok', 'ref', makeUser('ADMIN', {
+            authzEpoch: 'epoch-1',
+            capabilities: {},
+            facilityAssignments: [],
+            partAssignments: [],
+        }));
         useAuthStore.getState().logout();
 
         const state = useAuthStore.getState();
@@ -99,6 +128,7 @@ describe('authStore.logout()', () => {
         expect(state.refreshToken).toBeNull();
         expect(state.user).toBeNull();
         expect(state.isAuthenticated).toBe(false);
+        expect(state).toMatchObject({ isAuthorizationReady: false });
     });
 
     it('is idempotent — second call does not throw', () => {
@@ -589,6 +619,8 @@ describe('getRankDisplayName()', () => {
 describe('authStore persistence (partialize)', () => {
     it('partialize strips tokens and sensitive fields', () => {
         const user = makeUser('ADMIN', {
+            authzEpoch: 'epoch-secret',
+            capabilities: { 'settings.manage': true },
             facilityAssignments: [{ facilityId: 'facility-a' }],
             partAssignments: [{ partId: 'part-a' }],
         });
@@ -608,6 +640,37 @@ describe('authStore persistence (partialize)', () => {
             expect(stored.state.user?.id).toBe('u-1');
             expect(stored.state.user?.facilityAssignments).toEqual([{ facilityId: 'facility-a' }]);
             expect(stored.state.user?.partAssignments).toEqual([{ partId: 'part-a' }]);
+            expect(stored.state.user).not.toHaveProperty('authzEpoch');
+            expect(stored.state.user).not.toHaveProperty('capabilities');
+            expect(stored.state).not.toHaveProperty('isAuthorizationReady');
         }
+    });
+
+    it('forces authorization readiness false whenever sanitized state is rehydrated', async () => {
+        useAuthStore.setState({ isAuthorizationReady: true });
+        localStorage.setItem('auth-storage', JSON.stringify({
+            state: {
+                isAuthenticated: true,
+                isAuthorizationReady: true,
+                user: {
+                    id: 'u-1',
+                    name: 'Persisted User',
+                    role: 'ADMIN',
+                    companyId: 'c-1',
+                    authzEpoch: 'forged-epoch',
+                    capabilities: { 'settings.manage': true },
+                },
+            },
+            version: 0,
+        }));
+
+        await useAuthStore.persist.rehydrate();
+
+        expect(useAuthStore.getState()).toMatchObject({
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        expect(useAuthStore.getState().user).not.toHaveProperty('authzEpoch');
+        expect(useAuthStore.getState().user).not.toHaveProperty('capabilities');
     });
 });

@@ -78,6 +78,10 @@ const userFixture = {
     role: 'ADMIN' as const,
     companyId: 'company-1',
     companyName: 'Old Company',
+    authzEpoch: 'authz-1',
+    capabilities: {},
+    facilityAssignments: [],
+    partAssignments: [],
 };
 
 describe('session refresh coordination', () => {
