@@ -1,19 +1,43 @@
 /**
- * UpdatePrompt — Shows a toast/banner when a new service worker version is available.
- * Uses the useServiceWorkerUpdate hook.
+ * UpdatePrompt — Shows an inline status banner when the service worker has
+ * finished preparing the application for offline use.
  */
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { X, CheckCircle as CheckCircle2 } from '@phosphor-icons/react';
 import { useServiceWorkerUpdate } from '../hooks/useServiceWorkerUpdate';
 import { useTranslation } from 'react-i18next';
-import { useEffect } from 'react';
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export default function UpdatePrompt() {
     const { t } = useTranslation();
+    const titleId = useId();
+    const shouldReduceMotion = useReducedMotion();
+    const [mainPortalHost, setMainPortalHost] = useState<HTMLDivElement | null>(null);
+    const [portalResolved, setPortalResolved] = useState(false);
     const {
         offlineReady,
         dismissOfflineReady,
     } = useServiceWorkerUpdate();
+
+    useLayoutEffect(() => {
+        const main = document.querySelector('main');
+        if (!main) {
+            setPortalResolved(true);
+            return undefined;
+        }
+
+        // Keep the transient banner in normal document flow. A fixed toast
+        // obscured dashboard actions at narrow widths and sat outside every
+        // landmark; prepending a dedicated host reserves real layout space.
+        const host = document.createElement('div');
+        host.dataset.updatePromptHost = '';
+        main.prepend(host);
+        setMainPortalHost(host);
+        setPortalResolved(true);
+
+        return () => host.remove();
+    }, []);
 
     useEffect(() => {
         if (!offlineReady) return undefined;
@@ -21,35 +45,60 @@ export default function UpdatePrompt() {
         return () => window.clearTimeout(timeout);
     }, [dismissOfflineReady, offlineReady]);
 
-    return (
+    const prompt = (
         <AnimatePresence>
-            {/* Offline Ready */}
             {offlineReady && (
-                <motion.div
-                    className="fixed bottom-48 sm:bottom-24 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-80 z-50
-                               bg-n-ok text-white rounded-lg shadow-elevated
-                               p-4 flex items-center gap-3"
-                    initial={{ y: 100, opacity: 0, scale: 0.9 }}
+                <motion.aside
+                    aria-labelledby={titleId}
+                    className="mb-4 flex items-center gap-3 rounded-lg border border-n-ok/40
+                               bg-n-panel p-3 text-n-text shadow-elevated sm:p-4"
+                    initial={shouldReduceMotion ? false : { y: -12, opacity: 0 }}
                     animate={{ y: 0, opacity: 1, scale: 1 }}
-                    exit={{ y: 100, opacity: 0, scale: 0.9 }}
-                    transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+                    exit={shouldReduceMotion
+                        ? { opacity: 0 }
+                        : { y: -12, opacity: 0 }}
+                    transition={shouldReduceMotion
+                        ? { duration: 0 }
+                        : { duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
                 >
-                    <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm">{t('updatePrompt.offlineTitle')}</p>
-                        <p className="text-xs text-white/70 mt-0.5">
+                    <CheckCircle2
+                        aria-hidden="true"
+                        className="h-6 w-6 flex-shrink-0 text-n-ok"
+                    />
+                    <div
+                        className="min-w-0 flex-1"
+                        role="status"
+                        aria-live="polite"
+                        aria-atomic="true"
+                    >
+                        <p id={titleId} className="text-sm font-semibold text-n-text">
+                            {t('updatePrompt.offlineTitle')}
+                        </p>
+                        <p className="mt-0.5 text-xs text-n-muted">
                             {t('updatePrompt.offlineBody')}
                         </p>
                     </div>
                     <button
+                        type="button"
                         onClick={dismissOfflineReady}
                         aria-label={t('common.close')}
-                        className="min-h-11 min-w-11 flex items-center justify-center text-white/70 hover:text-white transition-colors duration-200"
+                        className="flex min-h-[45px] min-w-[45px] flex-shrink-0 items-center justify-center
+                                   rounded-lg text-n-muted transition-colors duration-200
+                                   hover:bg-n-panel-alt hover:text-n-text
+                                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent
+                                   focus-visible:ring-offset-2 focus-visible:ring-offset-n-panel
+                                   motion-reduce:duration-0"
                     >
-                        <X className="w-4 h-4" />
+                        <X aria-hidden="true" className="h-4 w-4" />
                     </button>
-                </motion.div>
+                </motion.aside>
             )}
         </AnimatePresence>
     );
+
+    // Wait until the layout effect resolves the host so assistive technology
+    // receives one live-region mount instead of a fallback that is immediately
+    // remounted through a portal.
+    if (!portalResolved) return null;
+    return mainPortalHost ? createPortal(prompt, mainPortalHost) : prompt;
 }
