@@ -19,6 +19,8 @@ const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
 const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
+const agentsGuide = path.join(repoRoot, 'AGENTS.md');
+const backendPackage = path.join(repoRoot, 'backend/package.json');
 const sessionBoundLayout = path.join(repoRoot, 'frontend/src/components/SessionBoundLayout.tsx');
 const authorizationPrincipal = path.join(repoRoot, 'frontend/src/services/authorizationPrincipal.ts');
 const capabilitiesHook = path.join(repoRoot, 'frontend/src/hooks/useCapabilities.ts');
@@ -787,7 +789,7 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
   assert.match(guardedSource ? await readFile(guardedSource, 'utf8') : '', /--retries=0/);
 });
 
-test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside its portal', async () => {
+test('CP4 onboarding dismissal waits for dashboard mount and leaves an uncovered painted page', async () => {
   const source = await readFile(e2eFixtures, 'utf8');
   const sourceFile = ts.createSourceFile(
     'fixtures.ts',
@@ -814,41 +816,7 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   assert.match(helper, /go to dashboard\|panele git/i);
   assert.doesNotMatch(helper, /getByRole\('alertdialog'/);
   assert.doesNotMatch(helper, /waitForTimeout/);
-
-  const assistantDeclaration = helperDeclaration.body.statements
-    .filter(ts.isVariableStatement)
-    .flatMap((statement) => [...statement.declarationList.declarations])
-    .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === 'assistant');
-  assert.ok(assistantDeclaration?.initializer && ts.isCallExpression(assistantDeclaration.initializer));
-  assert.ok(ts.isPropertyAccessExpression(assistantDeclaration.initializer.expression));
-  assert.equal(assistantDeclaration.initializer.expression.expression.getText(sourceFile), 'page');
-  assert.equal(assistantDeclaration.initializer.expression.name.text, 'locator');
-  assert.equal(assistantDeclaration.initializer.arguments.length, 1);
-  assert.ok(ts.isStringLiteral(assistantDeclaration.initializer.arguments[0]));
-  assert.equal(
-    assistantDeclaration.initializer.arguments[0].text,
-    '[role="dialog"][aria-labelledby="personal-assistant-title"]',
-  );
-
-  const assistantLifecycle = helperDeclaration.body.statements.find(
-    (statement) => ts.isIfStatement(statement) && /assistant\.isVisible\(\)/.test(statement.expression.getText(sourceFile)),
-  );
-  assert.ok(assistantLifecycle && ts.isIfStatement(assistantLifecycle));
-  assert.ok(ts.isBlock(assistantLifecycle.thenStatement));
-  const lifecycleCalls = assistantLifecycle.thenStatement.statements.map((statement) => {
-    assert.ok(ts.isExpressionStatement(statement) && ts.isAwaitExpression(statement.expression));
-    assert.ok(ts.isCallExpression(statement.expression.expression));
-    return statement.expression.expression;
-  });
-  const methodName = (call) => {
-    assert.ok(ts.isPropertyAccessExpression(call.expression));
-    return call.expression.name.text;
-  };
-  assert.deepEqual(
-    lifecycleCalls.map(methodName),
-    ['click', 'toBeHidden', 'waitFor', 'waitForFunction', 'evaluate'],
-    'assistant lifecycle must stay visible -> hidden -> detached -> font-ready -> painted',
-  );
+  assert.doesNotMatch(helper, /assistant\.isVisible/);
 
   const property = (object, name) => {
     assert.ok(ts.isObjectLiteralExpression(object));
@@ -862,6 +830,84 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
     assert.ok(ts.isNumericLiteral(node));
     return Number(node.getText(sourceFile).replaceAll('_', ''));
   };
+  const awaitedCall = (statement) => {
+    assert.ok(ts.isExpressionStatement(statement) && ts.isAwaitExpression(statement.expression));
+    assert.ok(ts.isCallExpression(statement.expression.expression));
+    return statement.expression.expression;
+  };
+  const methodName = (call) => {
+    assert.ok(ts.isPropertyAccessExpression(call.expression));
+    return call.expression.name.text;
+  };
+  const declarations = helperDeclaration.body.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations]);
+
+  const dashboardDeclaration = declarations.find(
+    (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === 'dashboardContent',
+  );
+  assert.ok(dashboardDeclaration?.initializer && ts.isCallExpression(dashboardDeclaration.initializer));
+  assert.equal(dashboardDeclaration.initializer.expression.getText(sourceFile), 'page.locator');
+  assert.ok(ts.isStringLiteral(dashboardDeclaration.initializer.arguments[0]));
+  assert.equal(dashboardDeclaration.initializer.arguments[0].text, 'main [data-tour="dashboard-header"]');
+  const dashboardWaitIndex = helperDeclaration.body.statements.findIndex((statement) => (
+    ts.isExpressionStatement(statement)
+    && ts.isAwaitExpression(statement.expression)
+    && statement.expression.expression.getText(sourceFile).startsWith('dashboardContent.waitFor(')
+  ));
+  assert.ok(dashboardWaitIndex >= 0, 'dashboard content readiness must be awaited directly');
+  const dashboardWait = awaitedCall(helperDeclaration.body.statements[dashboardWaitIndex]);
+  assert.equal(methodName(dashboardWait), 'waitFor');
+  assert.ok(ts.isStringLiteral(property(dashboardWait.arguments[0], 'state')));
+  assert.equal(property(dashboardWait.arguments[0], 'state').text, 'visible');
+  assert.equal(numericValue(property(dashboardWait.arguments[0], 'timeout')), 10_000);
+
+  const assistantDeclaration = declarations
+    .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === 'assistant');
+  assert.ok(assistantDeclaration?.initializer && ts.isCallExpression(assistantDeclaration.initializer));
+  assert.ok(ts.isPropertyAccessExpression(assistantDeclaration.initializer.expression));
+  assert.equal(assistantDeclaration.initializer.expression.expression.getText(sourceFile), 'page');
+  assert.equal(assistantDeclaration.initializer.expression.name.text, 'locator');
+  assert.equal(assistantDeclaration.initializer.arguments.length, 1);
+  assert.ok(ts.isStringLiteral(assistantDeclaration.initializer.arguments[0]));
+  assert.equal(
+    assistantDeclaration.initializer.arguments[0].text,
+    '[role="dialog"][aria-labelledby="personal-assistant-title"]',
+  );
+
+  const assistantProbeIndex = helperDeclaration.body.statements.findIndex(
+    (statement) => ts.isTryStatement(statement)
+      && /assistant\.waitFor/.test(statement.tryBlock.getText(sourceFile)),
+  );
+  assert.ok(assistantProbeIndex > dashboardWaitIndex, 'assistant probe must follow dashboard readiness');
+  const assistantProbe = helperDeclaration.body.statements[assistantProbeIndex];
+  assert.ok(ts.isTryStatement(assistantProbe));
+  assert.equal(assistantProbe.tryBlock.statements.length, 2);
+  const assistantVisibleWait = awaitedCall(assistantProbe.tryBlock.statements[0]);
+  assert.equal(assistantVisibleWait.expression.expression.getText(sourceFile), 'assistant');
+  assert.equal(methodName(assistantVisibleWait), 'waitFor');
+  assert.ok(ts.isStringLiteral(property(assistantVisibleWait.arguments[0], 'state')));
+  assert.equal(property(assistantVisibleWait.arguments[0], 'state').text, 'visible');
+  assert.equal(numericValue(property(assistantVisibleWait.arguments[0], 'timeout')), 3_000);
+  assert.equal(assistantProbe.tryBlock.statements[1].getText(sourceFile), 'assistantVisible = true;');
+  assert.ok(assistantProbe.catchClause);
+  assert.equal(assistantProbe.catchClause.block.statements.length, 1);
+  assert.equal(assistantProbe.catchClause.block.statements[0].getText(sourceFile), 'assistantVisible = false;');
+
+  const assistantLifecycleIndex = helperDeclaration.body.statements.findIndex(
+    (statement) => ts.isIfStatement(statement)
+      && statement.expression.getText(sourceFile) === 'assistantVisible',
+  );
+  assert.ok(assistantLifecycleIndex > assistantProbeIndex);
+  const assistantLifecycle = helperDeclaration.body.statements[assistantLifecycleIndex];
+  assert.ok(ts.isIfStatement(assistantLifecycle));
+  assert.ok(ts.isBlock(assistantLifecycle.thenStatement));
+  const lifecycleCalls = assistantLifecycle.thenStatement.statements.map(awaitedCall);
+  assert.deepEqual(
+    lifecycleCalls.map(methodName),
+    ['click', 'toBeHidden', 'waitFor'],
+    'visible assistant lifecycle must stay click -> hidden -> detached',
+  );
 
   const hiddenCall = lifecycleCalls[1];
   assert.equal(numericValue(property(hiddenCall.arguments[0], 'timeout')), 3_000);
@@ -872,7 +918,15 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   assert.equal(property(detachedCall.arguments[0], 'state').text, 'detached');
   assert.equal(numericValue(property(detachedCall.arguments[0], 'timeout')), 3_000);
 
-  const fontReadyCall = lifecycleCalls[3];
+  const topLevelAwaitedCalls = helperDeclaration.body.statements
+    .map((statement, index) => ({ statement, index }))
+    .filter(({ statement }) => ts.isExpressionStatement(statement) && ts.isAwaitExpression(statement.expression))
+    .map(({ statement, index }) => ({ call: awaitedCall(statement), index }));
+  const fontReadyEntry = topLevelAwaitedCalls.find(
+    ({ call }) => call.expression.getText(sourceFile) === 'page.waitForFunction',
+  );
+  assert.ok(fontReadyEntry && fontReadyEntry.index > assistantLifecycleIndex);
+  const fontReadyCall = fontReadyEntry.call;
   assert.equal(fontReadyCall.expression.expression.getText(sourceFile), 'page');
   assert.equal(fontReadyCall.arguments.length, 3);
   assert.ok(ts.isArrowFunction(fontReadyCall.arguments[0]));
@@ -894,7 +948,11 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   assert.equal(fontReadyCall.arguments[1].text, 'undefined');
   assert.equal(numericValue(property(fontReadyCall.arguments[2], 'timeout')), 3_000);
 
-  const paintCall = lifecycleCalls[4];
+  const paintEntry = topLevelAwaitedCalls.find(
+    ({ call }) => call.expression.getText(sourceFile) === 'page.evaluate',
+  );
+  assert.ok(paintEntry && paintEntry.index > fontReadyEntry.index);
+  const paintCall = paintEntry.call;
   assert.equal(paintCall.expression.expression.getText(sourceFile), 'page');
   assert.equal(paintCall.arguments.length, 1);
   assert.ok(ts.isArrowFunction(paintCall.arguments[0]) && ts.isBlock(paintCall.arguments[0].body));
@@ -916,6 +974,62 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
       && animationFrameCalls[1].end <= animationFrameCalls[0].arguments[0].end,
     'second animation frame must be nested inside the first',
   );
+
+  const finalAbsenceEntry = topLevelAwaitedCalls.find(({ call, index }) => (
+    index > paintEntry.index
+    && methodName(call) === 'toHaveCount'
+    && call.expression.expression.getText(sourceFile) === 'expect(assistant)'
+  ));
+  assert.ok(finalAbsenceEntry, 'helper must prove the assistant is absent after the paint barrier');
+  assert.equal(numericValue(finalAbsenceEntry.call.arguments[0]), 0);
+  assert.equal(numericValue(property(finalAbsenceEntry.call.arguments[1], 'timeout')), 3_000);
+});
+
+test('CP4 quick-action measurements prove the assistant overlay is detached and each link is hit-testable', async () => {
+  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const sourceFile = ts.createSourceFile(
+    '07-cp4-hostile-browser.spec.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const functions = [];
+  const collectFunctions = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'assertQuickActionTargetSizes') {
+      functions.push(node);
+    }
+    ts.forEachChild(node, collectFunctions);
+  };
+  collectFunctions(sourceFile);
+  assert.equal(functions.length, 1);
+  const declaration = functions[0];
+  assert.ok(declaration.body);
+  const body = declaration.body.getText(sourceFile);
+  assert.match(
+    body,
+    /page\.locator\('\[role="dialog"\]\[aria-labelledby="personal-assistant-title"\]'\)/,
+  );
+  assert.match(body, /expect\(assistantOverlay\)\.toHaveCount\(0,\s*\{\s*timeout:\s*3_000\s*\}\)/);
+  assert.match(body, /document\.elementFromPoint\(/);
+  assert.match(body, /element\.contains\(topElement\)/);
+  assert.match(body, /pointerReachable/);
+  assert.match(body, /expect\(\s*target\.pointerReachable[\s\S]*?\)\.toBe\(true\)/);
+  assert.doesNotMatch(body, /waitForTimeout|force:\s*true/);
+});
+
+test('AGENTS backend dev-runner description matches the package manifest', async () => {
+  const [guide, backendManifestSource] = await Promise.all([
+    readFile(agentsGuide, 'utf8'),
+    readFile(backendPackage, 'utf8'),
+  ]);
+  const backendManifest = JSON.parse(backendManifestSource);
+  assert.equal(backendManifest.scripts.dev, 'tsx watch --clear-screen=false src/index.ts');
+  assert.match(
+    guide,
+    /npm run dev\s+# concurrently: backend \(tsx watch --clear-screen=false\) \+ frontend \(vite\)/,
+  );
+  assert.doesNotMatch(guide, /npm run dev\s+# concurrently: backend \(ts-node-dev\)/);
 });
 
 test('CP4 manager acceptance exposes bounded semantic phase evidence', async () => {

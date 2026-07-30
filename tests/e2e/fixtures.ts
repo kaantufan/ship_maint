@@ -300,27 +300,46 @@ export async function dismissOnboardingTour(page: Page): Promise<void> {
         await expect(tour).toBeHidden({ timeout: 3_000 });
     }
 
+    // Dashboard mounts PersonalAssistant only after its loading shell resolves.
+    // Waiting for this sibling content proves the assistant component has
+    // committed before the bounded visibility probe starts.
+    const dashboardContent = page.locator('main [data-tour="dashboard-header"]');
+    await dashboardContent.waitFor({ state: 'visible', timeout: 10_000 });
+
     const assistant = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
-    if (await assistant.isVisible().catch(() => false)) {
+    let assistantVisible = false;
+    try {
+        await assistant.waitFor({ state: 'visible', timeout: 3_000 });
+        assistantVisible = true;
+    } catch {
+        assistantVisible = false;
+    }
+
+    if (assistantVisible) {
         await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
         await expect(assistant).toBeHidden({ timeout: 3_000 });
         // Keep the DOM-role locator bound after AnimatePresence hides the dialog;
         // its exit backdrop otherwise remains an interaction/a11y obstruction.
         await assistant.waitFor({ state: 'detached', timeout: 3_000 });
-        await page.waitForFunction(
-            async () => {
-                await document.fonts.ready;
-                return document.fonts.status === 'loaded';
-            },
-            undefined,
-            { timeout: 3_000 },
-        );
-        await page.evaluate(async () => {
-            await new Promise<void>((resolve) => {
-                requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-            });
-        });
     }
+
+    // Always settle fonts and two paints, including sessions where the greeting
+    // was already acknowledged. This keeps responsive/a11y measurements from
+    // racing either font substitution or a late passive-effect render.
+    await page.waitForFunction(
+        async () => {
+            await document.fonts.ready;
+            return document.fonts.status === 'loaded';
+        },
+        undefined,
+        { timeout: 3_000 },
+    );
+    await page.evaluate(async () => {
+        await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+    });
+    await expect(assistant).toHaveCount(0, { timeout: 3_000 });
 }
 
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {

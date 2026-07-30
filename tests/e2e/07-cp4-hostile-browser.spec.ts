@@ -136,6 +136,8 @@ const quickActionHrefs = [
 ] as const;
 
 async function assertQuickActionTargetSizes(page: import('@playwright/test').Page, viewportWidth: number): Promise<void> {
+    const assistantOverlay = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
+    await expect(assistantOverlay).toHaveCount(0, { timeout: 3_000 });
     const main = page.getByRole('main');
     for (const href of quickActionHrefs) {
         const routeAnchor = main.locator(`a[href="${href}"]`);
@@ -147,14 +149,24 @@ async function assertQuickActionTargetSizes(page: import('@playwright/test').Pag
 
         const target = await semanticLink.evaluate((element) => {
             const rect = element.getBoundingClientRect();
+            const topElement = document.elementFromPoint(
+                rect.left + rect.width / 2,
+                rect.top + rect.height / 2,
+            );
             return {
                 width: rect.width,
                 height: rect.height,
                 label: element.getAttribute('aria-label') ?? element.textContent?.trim(),
+                pointerReachable: topElement !== null
+                    && (topElement === element || element.contains(topElement)),
             };
         });
         expect(target.width, `QuickAction too narrow at ${viewportWidth}px: ${href} (${target.label})`).toBeGreaterThanOrEqual(44);
         expect(target.height, `QuickAction too short at ${viewportWidth}px: ${href} (${target.label})`).toBeGreaterThanOrEqual(44);
+        expect(
+            target.pointerReachable,
+            `QuickAction center is obscured at ${viewportWidth}px: ${href} (${target.label})`,
+        ).toBe(true);
     }
 }
 

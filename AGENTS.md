@@ -85,7 +85,7 @@ pkill -f "5433:localhost:5432"            # close tunnel
 
 **Run dev (both apps):**
 ```bash
-npm run dev                # concurrently: backend (ts-node-dev) + frontend (vite)
+npm run dev                # concurrently: backend (tsx watch --clear-screen=false) + frontend (vite)
 npm run dev:backend        # backend only
 npm run dev:frontend       # frontend only
 ```
