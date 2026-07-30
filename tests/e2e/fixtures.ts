@@ -307,6 +307,12 @@ export async function dismissOnboardingTour(page: Page): Promise<void> {
         // Keep the DOM-role locator bound after AnimatePresence hides the dialog;
         // its exit backdrop otherwise remains an interaction/a11y obstruction.
         await assistant.waitFor({ state: 'detached', timeout: 3_000 });
+        await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((resolve) => {
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            });
+        });
     }
 }
 
