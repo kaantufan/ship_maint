@@ -36,8 +36,8 @@ export const authAPI = {
         const { data } = await api.post('/auth/logout-all');
         return data;
     },
-    me: async () => {
-        const { data } = await api.get('/auth/me');
+    me: async ({ signal }: { signal?: AbortSignal } = {}) => {
+        const { data } = await api.get('/auth/me', { signal });
         return data;
     },
     getMyMaintenance: async (params?: Record<string, any>) => {

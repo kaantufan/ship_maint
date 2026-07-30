@@ -9,7 +9,8 @@ import { useSelectionStore } from '../store/selectionStore';
 import { useChatStore } from '../store/chatStore';
 import { DEFAULT_BRANDING, useBrandingStore } from '../store/brandingStore';
 import {
-    clearCapabilitySnapshots,
+    getCapabilitySnapshotBoundaryToken,
+    invalidateCapabilitySnapshotBoundary,
     recordCapabilitySnapshot,
     useCapabilitySnapshotStore,
 } from '../store/capabilitySnapshotStore';
@@ -79,7 +80,7 @@ describe('frontend session boundary', () => {
         useSelectionStore.getState().setSelectionMode(false);
         useChatStore.getState().setChatOpen(false);
         useBrandingStore.getState().resetBranding();
-        clearCapabilitySnapshots();
+        invalidateCapabilitySnapshotBoundary();
         clearInventoryCommandRegistry();
     });
 
@@ -144,6 +145,7 @@ describe('frontend session boundary', () => {
 
     it('cancels an old tenant query so its late response cannot repopulate the cache', async () => {
         let resolveTenantA!: (value: { data: Array<{ email: string }> }) => void;
+        let tenantASignal: AbortSignal | undefined;
         const tenantAResponse = new Promise<{ data: Array<{ email: string }> }>((resolve) => {
             resolveTenantA = resolve;
         });
@@ -153,13 +155,17 @@ describe('frontend session boundary', () => {
         });
         const oldRequest = appQueryClient.fetchQuery({
             queryKey: ['tenant-a', 'late-personnel'],
-            queryFn: () => tenantAResponse,
+            queryFn: ({ signal }) => {
+                tenantASignal = signal;
+                return tenantAResponse;
+            },
         }).catch((error: unknown) => error);
 
         act(() => {
             useAuthStore.getState().logout();
             useAuthStore.getState().login('access-b', 'refresh-b', userB);
         });
+        expect(tenantASignal?.aborted).toBe(true);
         resolveTenantA({ data: [{ email: 'late-secret@tenant-a.test' }] });
         await oldRequest;
 
@@ -308,6 +314,7 @@ describe('frontend session boundary', () => {
         });
         recordCapabilitySnapshot(
             {
+                companyId: userA.companyId,
                 actorId: userA.id,
                 authzEpoch: 'epoch-a',
                 sessionEpoch: useAuthStore.getState().sessionEpoch,
@@ -315,6 +322,7 @@ describe('frontend session boundary', () => {
                 onlineGeneration: 0,
             },
             { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
+            getCapabilitySnapshotBoundaryToken(),
         );
         expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(1);
 

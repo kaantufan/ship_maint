@@ -12,8 +12,10 @@ export const appQueryClient = new QueryClient({
 
 /**
  * Stop in-flight reads before removing every query and mutation carrying data
- * from the current session. Query cancellation is initiated synchronously, so
- * a late response from the prior principal cannot recreate cleared cache data.
+ * from the current session. Auth store transitions are intentionally
+ * synchronous, so cancellation is initiated (and AbortSignals flip) before
+ * the cache is cleared. External authorization stores additionally enforce
+ * their own monotonic boundary token and never rely on cancellation alone.
  */
 export function resetSessionQueryCache(): void {
     void appQueryClient.cancelQueries();

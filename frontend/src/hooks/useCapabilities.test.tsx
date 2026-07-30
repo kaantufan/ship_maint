@@ -6,6 +6,7 @@ import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistr
 
 interface MockCapabilityUser {
     id: string;
+    companyId: string;
     authzEpoch?: string;
     capabilities?: CapabilityMap;
 }
@@ -21,10 +22,16 @@ const { mockApi, mockAuthApi, mockAuth, mockFacility, mockNetwork } = vi.hoisted
 vi.mock('../services/client', () => ({ default: mockApi }));
 vi.mock('../services/api', () => ({ authAPI: mockAuthApi }));
 vi.mock('../store/authStore', () => ({
-    useAuthStore: <T,>(selector: (state: typeof mockAuth) => T): T => selector(mockAuth),
+    useAuthStore: Object.assign(
+        <T,>(selector: (state: typeof mockAuth) => T): T => selector(mockAuth),
+        { getState: () => mockAuth },
+    ),
 }));
 vi.mock('../store/facilityStore', () => ({
-    useFacilityStore: <T,>(selector: (state: typeof mockFacility) => T): T => selector(mockFacility),
+    useFacilityStore: Object.assign(
+        <T,>(selector: (state: typeof mockFacility) => T): T => selector(mockFacility),
+        { getState: () => mockFacility },
+    ),
 }));
 vi.mock('../store/networkStore', () => ({
     useNetworkStore: Object.assign(
@@ -35,7 +42,7 @@ vi.mock('../store/networkStore', () => ({
 
 import { useCapabilities } from './useCapabilities';
 import {
-    clearCapabilitySnapshots,
+    invalidateCapabilitySnapshotBoundary,
     useCapabilitySnapshotStore,
 } from '../store/capabilitySnapshotStore';
 
@@ -77,6 +84,7 @@ describe('useCapabilities', () => {
         mockAuthApi.me.mockReset();
         mockAuth.user = {
             id: 'user-a',
+            companyId: 'company-a',
             authzEpoch: 'epoch-a',
             capabilities: { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
         };
@@ -84,7 +92,7 @@ describe('useCapabilities', () => {
         mockFacility.currentFacilityId = 'facility-a';
         mockNetwork.isOnline = true;
         mockNetwork.onlineGeneration = 0;
-        clearCapabilitySnapshots();
+        invalidateCapabilitySnapshotBoundary();
     });
 
     it('loads actor/facility capabilities and exposes the authorization epoch', async () => {
@@ -101,7 +109,10 @@ describe('useCapabilities', () => {
         const { result } = renderHook(() => useCapabilities(), { wrapper });
         await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-        expect(mockApi.get).toHaveBeenCalledWith('/facilities/facility-a/features');
+        expect(mockApi.get).toHaveBeenCalledWith(
+            '/facilities/facility-a/features',
+            { signal: expect.any(AbortSignal) },
+        );
         expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
         expect(result.current.can(CAPABILITY_KEYS.FLEET_READ)).toBe(false);
         expect(result.current.authzEpoch).toBe('epoch-a');
@@ -277,6 +288,136 @@ describe('useCapabilities', () => {
         expect(result.current.can(CAPABILITY_KEYS.MATERIAL_REQUESTS_CREATE)).toBe(false);
 
         pending.reject(new Error('offline'));
+    });
+
+    it.each([
+        {
+            boundary: 'logout',
+            invalidateIdentity: () => {
+                mockAuth.user = null;
+                mockAuth.sessionEpoch += 1;
+            },
+        },
+        {
+            boundary: 'authorization change',
+            invalidateIdentity: () => {
+                mockAuth.user = { ...mockAuth.user!, authzEpoch: 'epoch-b' };
+                mockAuth.sessionEpoch += 1;
+            },
+        },
+        {
+            boundary: 'session replacement',
+            invalidateIdentity: () => {
+                mockAuth.user = {
+                    ...mockAuth.user!,
+                    id: 'user-b',
+                    companyId: 'company-b',
+                };
+                mockAuth.sessionEpoch += 1;
+            },
+        },
+    ])('does not let a delayed facility response repopulate snapshots after $boundary', async ({
+        invalidateIdentity,
+    }) => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const delayed = deferred<{ data: { data: {
+            facilityId: string;
+            authzEpoch: string;
+            capabilities: CapabilityMap;
+        } } }>();
+        mockApi.get.mockReturnValueOnce(delayed.promise);
+        renderHook(() => useCapabilities(), { wrapper: createWrapper(client) });
+        await waitFor(() => expect(client.isFetching()).toBe(1));
+
+        let maximumSnapshotCount = 0;
+        const unsubscribe = useCapabilitySnapshotStore.subscribe((state) => {
+            maximumSnapshotCount = Math.max(
+                maximumSnapshotCount,
+                Object.keys(state.snapshots).length,
+            );
+        });
+        invalidateIdentity();
+        invalidateCapabilitySnapshotBoundary();
+        delayed.resolve({ data: { data: {
+            facilityId: 'facility-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(0);
+        expect(maximumSnapshotCount).toBe(0);
+        unsubscribe();
+    });
+
+    it('passes the TanStack signal to the facility transport and rejects an aborted late response', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const delayed = deferred<{ data: { data: {
+            facilityId: string;
+            authzEpoch: string;
+            capabilities: CapabilityMap;
+        } } }>();
+        let requestSignal: AbortSignal | undefined;
+        mockApi.get.mockImplementationOnce((
+            _url: string,
+            config: { signal?: AbortSignal } | undefined,
+        ) => {
+            requestSignal = config?.signal;
+            return delayed.promise;
+        });
+        renderHook(() => useCapabilities(), { wrapper: createWrapper(client) });
+        await waitFor(() => expect(requestSignal).toBeInstanceOf(AbortSignal));
+
+        await client.cancelQueries();
+        expect(requestSignal?.aborted).toBe(true);
+        delayed.resolve({ data: { data: {
+            facilityId: 'facility-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+        await delayed.promise;
+        await Promise.resolve();
+
+        expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(0);
+    });
+
+    it('does not let a delayed global response cross a session boundary', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        const delayed = deferred<{ data: {
+            id: string;
+            authzEpoch: string;
+            capabilities: CapabilityMap;
+        } }>();
+        mockAuthApi.me.mockReturnValueOnce(delayed.promise);
+        renderHook(() => useCapabilities(null), { wrapper: createWrapper(client) });
+        await waitFor(() => expect(client.isFetching()).toBe(1));
+
+        let maximumSnapshotCount = 0;
+        const unsubscribe = useCapabilitySnapshotStore.subscribe((state) => {
+            maximumSnapshotCount = Math.max(
+                maximumSnapshotCount,
+                Object.keys(state.snapshots).length,
+            );
+        });
+        mockAuth.user = null;
+        mockAuth.sessionEpoch += 1;
+        invalidateCapabilitySnapshotBoundary();
+        delayed.resolve({ data: {
+            id: 'user-a',
+            authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.FACILITIES_READ]: true }),
+        } });
+
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(0);
+        expect(maximumSnapshotCount).toBe(0);
+        unsubscribe();
     });
 
     it.each([
@@ -569,6 +710,9 @@ describe('useCapabilities', () => {
         });
         await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.SETTINGS_MANAGE)).toBe(true));
         expect(mockAuthApi.me).toHaveBeenCalledOnce();
+        expect(mockAuthApi.me).toHaveBeenCalledWith({
+            signal: expect.any(AbortSignal),
+        });
 
         mockNetwork.isOnline = false;
         rerender();

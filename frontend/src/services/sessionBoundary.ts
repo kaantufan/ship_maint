@@ -2,7 +2,7 @@ import { resetSessionQueryCache } from './queryClient';
 import { useBrandingStore } from '../store/brandingStore';
 import { useChatStore } from '../store/chatStore';
 import { useFacilityStore } from '../store/facilityStore';
-import { clearCapabilitySnapshots } from '../store/capabilitySnapshotStore';
+import { invalidateCapabilitySnapshotBoundary } from '../store/capabilitySnapshotStore';
 import { useSelectionStore } from '../store/selectionStore';
 import { clearInventoryCommandRegistry } from './inventoryCommandRegistry';
 import {
@@ -19,8 +19,8 @@ import {
  * role, rank, or facility/part-scope refresh.
  */
 export function resetAuthorizationScopedClientState(): void {
+    invalidateCapabilitySnapshotBoundary();
     resetSessionQueryCache();
-    clearCapabilitySnapshots();
     useFacilityStore.getState().clearCurrentFacility();
     useSelectionStore.getState().setSelectionMode(false);
     useChatStore.getState().setChatOpen(false);

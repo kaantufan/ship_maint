@@ -6,6 +6,7 @@ import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
 import {
     capabilitySnapshotKey,
+    getCapabilitySnapshotBoundaryToken,
     pruneCapabilitySnapshots,
     recordCapabilitySnapshot,
     useCapabilitySnapshotStore,
@@ -87,6 +88,46 @@ function assertCurrentOnlineGeneration(expectedGeneration: number): void {
     }
 }
 
+function throwCapabilityRequestInvalidated(): never {
+    const error = new Error('Capability request crossed an authorization boundary');
+    error.name = 'AbortError';
+    throw error;
+}
+
+function assertCurrentCapabilityRequest({
+    signal,
+    boundaryToken,
+    identity,
+    requiresSelectedFacility,
+}: {
+    signal: AbortSignal;
+    boundaryToken: number;
+    identity: CapabilitySnapshotIdentity;
+    requiresSelectedFacility: boolean;
+}): void {
+    if (signal.aborted || getCapabilitySnapshotBoundaryToken() !== boundaryToken) {
+        throwCapabilityRequestInvalidated();
+    }
+    const auth = useAuthStore.getState();
+    const currentUser = auth.user;
+    if (
+        !currentUser
+        || currentUser.companyId !== identity.companyId
+        || currentUser.id !== identity.actorId
+        || (currentUser.authzEpoch ?? 'unknown') !== identity.authzEpoch
+        || auth.sessionEpoch !== identity.sessionEpoch
+    ) {
+        throwCapabilityRequestInvalidated();
+    }
+    assertCurrentOnlineGeneration(identity.onlineGeneration);
+    if (
+        requiresSelectedFacility
+        && useFacilityStore.getState().currentFacilityId !== identity.facilityId
+    ) {
+        throwCapabilityRequestInvalidated();
+    }
+}
+
 function capabilityQueryGeneration(queryKey: readonly unknown[]): number | null {
     if (
         queryKey[0] === 'facility-features'
@@ -132,13 +173,15 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const selectedFacilityId = useFacilityStore((state) => state.currentFacilityId);
     const facilityId = facilityIdOverride === undefined ? selectedFacilityId : facilityIdOverride;
     const actorId = user?.id ?? null;
+    const companyId = user?.companyId ?? null;
     const authzEpoch = user?.authzEpoch ?? 'unknown';
     const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
     const isOnline = useNetworkStore((state) => state.isOnline);
     const onlineGeneration = useNetworkStore((state) => state.onlineGeneration);
     const queryClient = useQueryClient();
-    const snapshotIdentity: CapabilitySnapshotIdentity | null = actorId
+    const snapshotIdentity: CapabilitySnapshotIdentity | null = actorId && companyId
         ? {
+              companyId,
               actorId,
               authzEpoch,
               sessionEpoch,
@@ -167,33 +210,56 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         // the hook deterministic there while the real app always uses the
         // actor/epoch-aware factory above.
         queryKey: capabilityQueryKey,
-        queryFn: async () => {
-            const requestedGeneration = onlineGeneration;
-            if (!actorId) return null;
+        queryFn: async ({ signal }) => {
+            const requestedIdentity = snapshotIdentity;
+            const requestedBoundaryToken = getCapabilitySnapshotBoundaryToken();
+            if (!actorId || !requestedIdentity) return null;
             if (facilityId) {
-                const response = await api.get(`/facilities/${facilityId}/features`);
-                assertCurrentOnlineGeneration(requestedGeneration);
+                const response = await api.get(`/facilities/${facilityId}/features`, { signal });
+                assertCurrentCapabilityRequest({
+                    signal,
+                    boundaryToken: requestedBoundaryToken,
+                    identity: requestedIdentity,
+                    requiresSelectedFacility: facilityIdOverride === undefined,
+                });
                 const capabilityResponse = response.data?.data as FacilityCapabilityResponse;
                 if (
-                    snapshotIdentity
-                    && isCompleteCapabilitySnapshot(capabilityResponse, facilityId, authzEpoch)
+                    isCompleteCapabilitySnapshot(capabilityResponse, facilityId, authzEpoch)
                 ) {
-                    recordCapabilitySnapshot(snapshotIdentity, capabilityResponse.capabilities);
+                    if (!recordCapabilitySnapshot(
+                        requestedIdentity,
+                        capabilityResponse.capabilities,
+                        requestedBoundaryToken,
+                        selectedFacilityId,
+                    )) {
+                        throwCapabilityRequestInvalidated();
+                    }
                 }
                 return capabilityResponse;
             }
-            const response = await authAPI.me();
-            assertCurrentOnlineGeneration(requestedGeneration);
+            const response = await authAPI.me({ signal });
+            assertCurrentCapabilityRequest({
+                signal,
+                boundaryToken: requestedBoundaryToken,
+                identity: requestedIdentity,
+                requiresSelectedFacility: false,
+            });
             const capabilityResponse = response?.data as GlobalCapabilityResponse;
             if (
-                snapshotIdentity
-                && isCompleteGlobalCapabilitySnapshot(capabilityResponse, actorId, authzEpoch)
+                isCompleteGlobalCapabilitySnapshot(capabilityResponse, actorId, authzEpoch)
             ) {
-                recordCapabilitySnapshot(snapshotIdentity, capabilityResponse.capabilities);
+                if (!recordCapabilitySnapshot(
+                    requestedIdentity,
+                    capabilityResponse.capabilities,
+                    requestedBoundaryToken,
+                    selectedFacilityId,
+                )) {
+                    throwCapabilityRequestInvalidated();
+                }
             }
             return capabilityResponse;
         },
-        enabled: Boolean(actorId && isOnline),
+        enabled: Boolean(actorId && companyId && isOnline),
         staleTime: 5 * 60 * 1000,
         gcTime: Infinity,
         refetchOnReconnect: 'always',
@@ -205,20 +271,24 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     // skipped; their own generation update runs this same effect after they
     // release the old query.
     useEffect(() => {
-        if (!isOnline || !actorId) return;
+        if (!isOnline || !actorId || !companyId) return;
+        const boundaryToken = getCapabilitySnapshotBoundaryToken();
         pruneInactiveCapabilityGenerations(queryClient, onlineGeneration);
         pruneCapabilitySnapshots({
+            companyId,
             actorId,
             authzEpoch,
             sessionEpoch,
             onlineGeneration,
-        });
+        }, boundaryToken, selectedFacilityId);
     }, [
         actorId,
         authzEpoch,
+        companyId,
         isOnline,
         onlineGeneration,
         queryClient,
+        selectedFacilityId,
         sessionEpoch,
     ]);
 
