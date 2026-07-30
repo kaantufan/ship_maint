@@ -12,14 +12,25 @@
 ## Implementation
 
 1. Added `protocols h1 h2` to the existing global Caddy `servers` block.
-2. Extended the existing operational-security source contract so that:
-   - an explicit frontend UDP 443 publish permits a future intentional protocol
-     change; and
-   - while UDP 443 is unpublished, the global Caddy server protocol set must be
-     exactly `h1` and `h2`.
+2. Added the exported deterministic contract module
+   `scripts/lib/quic-contract.cjs`:
+   - its narrow, indentation-aware Compose parser reads only
+     `services.frontend.ports`, supports short and long port syntax, ignores
+     comments and block-scalar contents, and rejects missing, duplicate,
+     aliased, ambiguous, or unsupported extraction structures;
+   - its Caddy parser finds the global options block with balanced-brace
+     scanning, enumerates every authored `servers` block, and rejects qualified
+     listener overrides, duplicate blocks, duplicate/missing protocol
+     directives, H3, and unparseable blocks.
+3. Replaced the inline regex in `scripts/check-ops-security.cjs` with the
+   exported contract and added `scripts/quic-contract.test.cjs` to the
+   operational-security gate as a separate Node test invocation.
 
-The contract fails closed when either the global options/server block or the
-production frontend service cannot be extracted.
+The current safe rule is unconditional: exactly one unqualified global
+`servers` block must contain exactly one `protocols h1 h2` directive. Detecting
+a real UDP 443 publish does **not** automatically permit H3; enabling H3
+requires an explicit coordinated update to Compose, host/network tuning, and
+this contract.
 
 ## TDD Evidence
 
@@ -36,6 +47,21 @@ After adding `protocols h1 h2`, the same contract passed:
 ```text
 Operational security contract passed.
 ```
+
+During reviewer hardening, the hostile fixture suite was added before its
+exported module and first failed closed with `MODULE_NOT_FOUND`. After the
+structural parsers were implemented, all `28/28` focused tests passed. Fixtures
+cover:
+
+- UDP-looking text in comments, environment values, block scalars, and another
+  service without treating it as `frontend.ports`;
+- real short-form and long-form UDP 443 detection;
+- H3 rejection even when UDP 443 is genuinely published;
+- listener-specific `servers :443` override rejection;
+- missing/duplicate Compose and Caddy extraction boundaries;
+- anchors, merge keys at both extraction and port-entry boundaries, port ranges,
+  ambiguous indentation, duplicate protocol directives, unbalanced braces,
+  quoted/comment braces, placeholder site labels, and trailing global blocks.
 
 ## Validation Evidence
 
@@ -59,6 +85,7 @@ module during validation; no real secret was read.
 ```
 
 - `npm run check:ops-security`: passed
+  - QUIC hostile fixtures: `28/28`
   - Node tests: `130/130`
   - Operational security source contract: passed
   - The same source contract retains the Cloudflare origin-only,

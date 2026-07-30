@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { assertQuicContract } = require('./lib/quic-contract.cjs');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -26,26 +27,14 @@ const deploy = read('scripts/deploy.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
 const productionCompose = read('docker-compose.prod.yml');
-const globalOptions = landingCaddy.match(/^\{([\s\S]*?)^\}/m)?.[1] || '';
-const globalServers = globalOptions.match(/^\s+servers\s*\{([\s\S]*?)^\s+\}/m)?.[1] || '';
-const globalServerProtocols = [
-  ...globalServers.matchAll(/^[ \t]*protocols[ \t]+([^\s#]+(?:[ \t]+[^\s#]+)*)[ \t]*(?:#.*)?$/gm),
-].flatMap((match) => match[1].split(/\s+/));
-const productionFrontend = productionCompose.match(
-  /^  frontend:\s*$([\s\S]*?)(?=^  [a-zA-Z0-9_-]+:\s*$|^volumes:\s*$)/m,
-)?.[1] || '';
-const productionPublishesUdp443 = /^\s*-\s*["']?(?:[^#\s"']*:)?443:443\/udp["']?\s*(?:#.*)?$/m.test(
-  productionFrontend,
-);
-requireMatch(
-  productionPublishesUdp443 ||
-    (
-      globalServerProtocols.length === 2 &&
-      globalServerProtocols.includes('h1') &&
-      globalServerProtocols.includes('h2')
-    ),
-  'Caddy must disable H3 unless the production frontend explicitly publishes UDP 443',
-);
+try {
+  assertQuicContract({
+    caddyfile: landingCaddy,
+    productionCompose,
+  });
+} catch (error) {
+  requireMatch(false, `Caddy QUIC/production port contract failed: ${error.message}`);
+}
 requireMatch(
   productionCompose.includes('--maxmemory-policy noeviction') &&
     !productionCompose.includes('--maxmemory-policy allkeys-lru'),

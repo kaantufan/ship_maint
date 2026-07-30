@@ -28,7 +28,7 @@
     "check:api-contract": "node scripts/check-api-contract.cjs",
     "check:page-identity": "node scripts/check-authenticated-page-identity.cjs",
     "check:no-new-any": "node scripts/check-no-new-explicit-any.cjs",
-    "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/restore-offsite.sh scripts/migrate-legacy-b2-backups.sh scripts/lock-existing-b2-ciphertext.sh scripts/monitor.sh scripts/lib/backup-manifest.sh scripts/lib/backup-retention.sh scripts/lib/b2-lifecycle.sh && node --test scripts/backup-manifest.test.cjs scripts/backup-retention.test.cjs scripts/migrate-legacy-b2-backups.test.cjs scripts/lock-existing-b2-ciphertext.test.cjs scripts/deploy-rollback.test.cjs scripts/deploy-email-quiesce.test.cjs scripts/deploy-forward-recovery.test.cjs && node scripts/check-ops-security.cjs",
+    "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/restore-offsite.sh scripts/migrate-legacy-b2-backups.sh scripts/lock-existing-b2-ciphertext.sh scripts/monitor.sh scripts/lib/backup-manifest.sh scripts/lib/backup-retention.sh scripts/lib/b2-lifecycle.sh && node --test scripts/quic-contract.test.cjs && node --test scripts/backup-manifest.test.cjs scripts/backup-retention.test.cjs scripts/migrate-legacy-b2-backups.test.cjs scripts/lock-existing-b2-ciphertext.test.cjs scripts/deploy-rollback.test.cjs scripts/deploy-email-quiesce.test.cjs scripts/deploy-forward-recovery.test.cjs && node scripts/check-ops-security.cjs",
     "check:coverage": "node scripts/check-coverage.cjs",
     "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
