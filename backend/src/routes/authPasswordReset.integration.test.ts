@@ -146,13 +146,56 @@ describe('password reset disposable database guard', () => {
     });
 });
 
+type TestRequest = {
+    method: string;
+    path: string;
+    originalUrl: string;
+    ip: string;
+    socket: { remoteAddress: string };
+    body: unknown;
+    cookies: Record<string, string>;
+    headers: Record<string, string>;
+    [key: string]: unknown;
+};
+
+type TestResponse = {
+    statusCode: number;
+    body: unknown;
+    cookies: Map<string, string>;
+    status(code: number): TestResponse;
+    json(payload: unknown): TestResponse;
+    cookie(name: string, value: string): TestResponse;
+    clearCookie(): TestResponse;
+};
+
+type TestRouteHandler = (
+    req: TestRequest,
+    res: TestResponse,
+    next: (error?: unknown) => void,
+) => unknown | Promise<unknown>;
+
+type RouterLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: TestRouteHandler }>;
+    };
+};
+
+type RouterWithStack = {
+    stack: RouterLayer[];
+};
+
 function route(path: string) {
-    const layer = (router as any).stack.find((candidate: any) => (
+    const layer = (router as unknown as RouterWithStack).stack.find((candidate) => (
         candidate.route?.path === path && candidate.route?.methods.post
     ));
-    if (!layer) throw new Error(`Missing POST ${path} route`);
-    const handlers = layer.route.stack.map((entry: any) => entry.handle);
-    return async (req: any, res: any) => {
+    const matchedRoute = layer?.route;
+    if (!matchedRoute) throw new Error(`Missing POST ${path} route`);
+    const handlers = matchedRoute.stack.map((entry) => entry.handle);
+    const routeHandler = handlers.at(-1);
+    if (!routeHandler) throw new Error(`Missing handler for POST ${path} route`);
+    return async (req: TestRequest, res: TestResponse) => {
         for (const middleware of handlers.slice(0, -1)) {
             await new Promise<void>((resolve, reject) => {
                 Promise.resolve(middleware(req, res, (error?: unknown) => {
@@ -161,11 +204,11 @@ function route(path: string) {
                 })).catch(reject);
             });
         }
-        await handlers.at(-1)(req, res);
+        await routeHandler(req, res, () => undefined);
     };
 }
 
-function request(overrides: Record<string, unknown> = {}) {
+function request(overrides: Record<string, unknown> = {}): TestRequest {
     return {
         method: 'POST',
         path: '/api/auth',
@@ -179,8 +222,8 @@ function request(overrides: Record<string, unknown> = {}) {
     };
 }
 
-function response() {
-    const result: any = {
+function response(): TestResponse {
+    const result: TestResponse = {
         statusCode: 200,
         body: undefined,
         cookies: new Map<string, string>(),
@@ -281,7 +324,9 @@ integrationDescribe('password reset lifecycle against an owned disposable Postgr
             body: { identifier: email, password: oldPassword },
         }), beforeResetLogin);
         expect(beforeResetLogin.statusCode).toBe(200);
-        const preResetRefreshToken = beforeResetLogin.body.data.refreshToken as string;
+        const preResetRefreshToken = (
+            beforeResetLogin.body as { data: { refreshToken: string } }
+        ).data.refreshToken;
         expect(preResetRefreshToken).toMatch(/^[a-f0-9]{128}$/);
 
         const forgotPasswordResponse = response();
