@@ -218,7 +218,7 @@ function parseProductionFrontendPorts(source) {
   };
 }
 
-function maskCaddy(source) {
+function maskCaddy(source, maskQuoted = true) {
   const output = [...source];
   let comment = false;
   let escaped = false;
@@ -229,7 +229,7 @@ function maskCaddy(source) {
       if (character === '\n') comment = false;
       else output[index] = ' ';
     } else if (quote) {
-      output[index] = character === '\n' ? '\n' : ' ';
+      if (maskQuoted) output[index] = character === '\n' ? '\n' : ' ';
       if (quote === '"' && escaped) escaped = false;
       else if (quote === '"' && character === '\\') escaped = true;
       else if (character === quote) quote = null;
@@ -238,7 +238,7 @@ function maskCaddy(source) {
       output[index] = ' ';
     } else if (character === '"' || character === "'" || character === '`') {
       quote = character;
-      output[index] = ' ';
+      if (maskQuoted) output[index] = ' ';
     }
   }
   if (quote) fail('Caddyfile contains an unterminated quoted value');
@@ -256,14 +256,19 @@ function closingBrace(masked, opening, label) {
   fail(`${label} has unbalanced braces`);
 }
 
-function caddyLines(raw, masked, offset = 0) {
+function caddyLines(raw, masked, offset = 0, initialDepth = 1) {
   const output = [];
   const rawLines = raw.split('\n');
   const maskedLines = masked.split('\n');
   let cursor = 0;
-  let depth = 1;
+  let depth = initialDepth;
   for (let index = 0; index < rawLines.length; index += 1) {
-    output.push({ depth, masked: maskedLines[index], offset: offset + cursor });
+    output.push({
+      depth,
+      masked: maskedLines[index],
+      offset: offset + cursor,
+      raw: rawLines[index],
+    });
     for (const character of maskedLines[index]) {
       if (character === '{') depth += 1;
       else if (character === '}') depth -= 1;
@@ -271,6 +276,52 @@ function caddyLines(raw, masked, offset = 0) {
     cursor += rawLines[index].length + 1;
   }
   return output;
+}
+
+function validateCaddyPreprocessors(source, masked, globalStart, globalEnd) {
+  const visible = maskCaddy(source, false);
+  const lines = caddyLines(visible, masked, 0, 0);
+  if (lines.some((line) => line.depth === 0 && /^import(?:\s|$)/.test(line.masked.trim()))) {
+    fail('Caddy import directives cannot inject global options');
+  }
+
+  const globalVisible = visible.slice(globalStart + 1, globalEnd);
+  const globalMasked = masked.slice(globalStart + 1, globalEnd);
+  if (caddyLines(globalVisible, globalMasked).some(
+    (line) => /^import(?:\s|$)/.test(line.masked.trim()),
+  )) {
+    fail('Caddy import directives cannot inject global options');
+  }
+
+  for (const line of lines) {
+    const directive = line.raw.trim();
+    if (!directive.includes('{$')) continue;
+    const insideGlobal = line.offset > globalStart && line.offset < globalEnd;
+    const allowed =
+      (
+        insideGlobal &&
+        line.depth === 1 &&
+        /^email \{\$ACME_EMAIL:admin@example\.com\}$/.test(directive)
+      ) ||
+      (
+        !insideGlobal &&
+        line.depth === 0 &&
+        /^(?:\{\$APP_DOMAIN:localhost\}|(?:www|app|\*)\.\{\$APP_DOMAIN:localhost\}) \{$/.test(directive)
+      ) ||
+      (
+        !insideGlobal &&
+        line.depth === 2 &&
+        /^dns \{\$DNS_PROVIDER:cloudflare\} \{\$DNS_API_TOKEN\}$/.test(directive)
+      ) ||
+      (
+        !insideGlobal &&
+        (line.depth === 1 || line.depth === 2) &&
+        /^redir https:\/\/(?:app\.)?\{\$APP_DOMAIN\}\{uri\} 301$/.test(directive)
+      );
+    if (!allowed) {
+      fail('Caddy parse-time environment expansion is not allowlisted in this structural context');
+    }
+  }
 }
 
 function serverProtocols(raw, masked) {
@@ -291,9 +342,15 @@ function serverProtocols(raw, masked) {
 function parseCaddyGlobalServers(source) {
   if (typeof source !== 'string' || !source) fail('Caddyfile must be non-empty text');
   const masked = maskCaddy(source);
+  if (caddyLines(source, masked, 0, 0).some(
+    (line) => line.depth === 0 && /^import(?:\s|$)/.test(line.masked.trim()),
+  )) {
+    fail('Caddy import directives cannot inject global options');
+  }
   const start = masked.search(/\S/);
   if (start < 0 || masked[start] !== '{') fail('Caddyfile must begin with a global options block');
   const end = closingBrace(masked, start, 'Caddy global options block');
+  validateCaddyPreprocessors(source, masked, start, end);
   if (/^[ \t]*\{(?:[ \t]|\n|$)/m.test(masked.slice(end + 1))) {
     fail('Caddyfile must contain exactly one global options block');
   }

@@ -21,7 +21,15 @@
    - its Caddy parser finds the global options block with balanced-brace
      scanning, enumerates every authored `servers` block, and rejects qualified
      listener overrides, duplicate blocks, duplicate/missing protocol
-     directives, H3, and unparseable blocks.
+     directives, H3, and unparseable blocks;
+   - its preprocessor guard rejects every import inside global options and every
+     depth-zero top-level import, so imported content cannot inject a hidden
+     global block or server override;
+   - parse-time environment expansion is allowed only for the current exact
+     non-structural contexts: global `ACME_EMAIL`, the four `APP_DOMAIN` site
+     labels, `DNS_PROVIDER` plus `DNS_API_TOKEN` inside `tls`, and the two
+     `APP_DOMAIN` redirect forms. Standalone/global expansion and expansion in
+     `servers` or `protocols` structure is rejected.
 3. Replaced the inline regex in `scripts/check-ops-security.cjs` with the
    exported contract and added `scripts/quic-contract.test.cjs` to the
    operational-security gate as a separate Node test invocation.
@@ -50,7 +58,8 @@ Operational security contract passed.
 
 During reviewer hardening, the hostile fixture suite was added before its
 exported module and first failed closed with `MODULE_NOT_FOUND`. After the
-structural parsers were implemented, all `28/28` focused tests passed. Fixtures
+structural parsers were implemented and preprocessor bypasses were closed, all
+`38/38` focused tests passed. Fixtures
 cover:
 
 - UDP-looking text in comments, environment values, block scalars, and another
@@ -61,7 +70,10 @@ cover:
 - missing/duplicate Compose and Caddy extraction boundaries;
 - anchors, merge keys at both extraction and port-entry boundaries, port ranges,
   ambiguous indentation, duplicate protocol directives, unbalanced braces,
-  quoted/comment braces, placeholder site labels, and trailing global blocks.
+  quoted/comment braces, placeholder site labels, and trailing global blocks;
+- imports inside global options, top-level imports before or after the global
+  block, standalone `{$GLOBAL_OPTIONS}`, env expansion in listener/protocol
+  structure, and a known env variable reused in the wrong context.
 
 ## Validation Evidence
 
@@ -85,7 +97,7 @@ module during validation; no real secret was read.
 ```
 
 - `npm run check:ops-security`: passed
-  - QUIC hostile fixtures: `28/28`
+  - QUIC hostile fixtures: `38/38`
   - Node tests: `130/130`
   - Operational security source contract: passed
   - The same source contract retains the Cloudflare origin-only,

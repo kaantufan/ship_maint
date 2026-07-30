@@ -255,3 +255,102 @@ test('rejects unbalanced or trailing duplicate global options blocks', () => {
     /global options block/,
   );
 });
+
+test('rejects imports that can inject global options', async (t) => {
+  const cases = [
+    ['inside global options', `{
+    import injected-global-options
+    servers {
+        protocols h1 h2
+    }
+}
+`],
+    ['top-level after global options', `${safeCaddy}
+import injected-global-options
+`],
+    ['top-level before global options', `import injected-global-options
+${safeCaddy}
+`],
+  ];
+
+  for (const [name, caddyfile] of cases) {
+    await t.test(name, () => {
+      assert.throws(
+        () => parseCaddyGlobalServers(caddyfile),
+        /import directives cannot inject global options/,
+      );
+    });
+  }
+});
+
+test('rejects parse-time environment expansion in structural positions', async (t) => {
+  const cases = [
+    ['standalone global expansion', `{
+    {$GLOBAL_OPTIONS}
+    servers {
+        protocols h1 h2
+    }
+}
+`],
+    ['listener expansion', `{
+    servers {$LISTENER} {
+        protocols h1 h2
+    }
+}
+`],
+    ['protocol expansion', `{
+    servers {
+        protocols h1 {$EXTRA_PROTOCOL}
+    }
+}
+`],
+    ['known variable in wrong context', `{
+    servers {$APP_DOMAIN} {
+        protocols h1 h2
+    }
+}
+`],
+  ];
+
+  for (const [name, caddyfile] of cases) {
+    await t.test(name, () => {
+      assert.throws(
+        () => parseCaddyGlobalServers(caddyfile),
+        /parse-time environment expansion is not allowlisted/,
+      );
+    });
+  }
+});
+
+test('allows only the current non-structural environment placeholder contexts', () => {
+  const caddyfile = `{
+    email {$ACME_EMAIL:admin@example.com}
+    servers {
+        protocols h1 h2
+    }
+}
+
+{$APP_DOMAIN:localhost} {
+    tls {
+        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
+    }
+    handle {
+        redir https://app.{$APP_DOMAIN}{uri} 301
+    }
+}
+
+www.{$APP_DOMAIN:localhost} {
+    redir https://{$APP_DOMAIN}{uri} 301
+}
+
+app.{$APP_DOMAIN:localhost} {
+    respond "ok"
+}
+
+*.{$APP_DOMAIN:localhost} {
+    respond "ok"
+}
+`;
+
+  assert.deepEqual(parseCaddyGlobalServers(caddyfile).protocols, ['h1', 'h2']);
+});
