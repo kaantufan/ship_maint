@@ -4,8 +4,20 @@ import { MemoryRouter } from 'react-router';
 import QuickActionsBar from './QuickActionsBar';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 
+const actionLabels = {
+    maintenance: 'Planlanmamış Yeni Bakım Kaydı',
+    facility: 'Yeni Denizcilik Operasyon Tesisi',
+    user: 'Yeni Kullanıcı Hesabı Oluştur',
+} as const;
+
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string) => key }),
+    useTranslation: () => ({
+        t: (key: string) => ({
+            'dashboard.quickActions.newMaintenance': actionLabels.maintenance,
+            'dashboard.quickActions.newFacility': actionLabels.facility,
+            'accessManagement.create': actionLabels.user,
+        })[key] ?? key,
+    }),
 }));
 
 vi.mock('../hooks/useTerminology', () => ({
@@ -66,12 +78,39 @@ describe('QuickActionsBar RBAC visibility', () => {
     });
 
     it('shows all tenant setup actions to an admin', () => {
-        renderFor(makeUser('ADMIN'));
+        const { container } = renderFor(makeUser('ADMIN'));
 
-        expect(document.querySelectorAll('a')).toHaveLength(3);
+        const actionGrid = container.firstElementChild;
+        expect(actionGrid).toHaveClass('grid-cols-1', 'sm:grid-cols-2', 'xl:grid-cols-4');
+
+        const expectedActions = [
+            [actionLabels.maintenance, '/maintenance?create=true'],
+            [actionLabels.facility, '/facilities?create=true'],
+            [actionLabels.user, '/access-management?create=true'],
+        ] as const;
+        expectedActions.forEach(([label, href]) => {
+            const link = screen.getByRole('link', { name: label });
+            expect(link).toHaveAttribute('href', href);
+            expect(link).toHaveClass('min-h-[64px]');
+            expect(link).not.toHaveClass(
+                'truncate',
+                'whitespace-nowrap',
+                'overflow-hidden',
+                'line-clamp-1',
+            );
+
+            const labelElement = link.querySelector('span');
+            expect(labelElement).toHaveTextContent(label);
+            expect(labelElement).not.toHaveClass(
+                'truncate',
+                'whitespace-nowrap',
+                'overflow-hidden',
+                'line-clamp-1',
+            );
+        });
+
+        expect(screen.getAllByRole('link')).toHaveLength(3);
         expect(document.querySelector('[href="/work-orders?create=true"]')).toBeNull();
-        expect(screen.getByRole('link', { name: 'accessManagement.create' }))
-            .toHaveAttribute('href', '/access-management?create=true');
         expect(document.querySelector('[href="/personnel?create=true"]')).toBeNull();
     });
 
@@ -79,6 +118,6 @@ describe('QuickActionsBar RBAC visibility', () => {
         renderFor(makeUser('SUPER_ADMIN'));
 
         expect(document.querySelector('[href="/access-management?create=true"]')).toBeNull();
-        expect(screen.queryByRole('link', { name: 'accessManagement.create' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: actionLabels.user })).not.toBeInTheDocument();
     });
 });
