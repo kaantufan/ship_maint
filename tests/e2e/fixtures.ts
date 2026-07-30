@@ -300,14 +300,14 @@ export async function dismissOnboardingTour(page: Page): Promise<void> {
         await expect(tour).toBeHidden({ timeout: 3_000 });
     }
 
-    const assistant = page.getByRole('dialog').filter({
+    const assistant = page.locator('[role="dialog"]').filter({
         has: page.getByRole('button', { name: /go to dashboard|panele git/i }),
     }).first();
     if (await assistant.isVisible().catch(() => false)) {
         await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
         await expect(assistant).toBeHidden({ timeout: 3_000 });
-        // AnimatePresence can hide the dialog before its exit backdrop unmounts,
-        // leaving an interaction and accessibility obstruction over the page.
+        // Keep the DOM-role locator bound after AnimatePresence hides the dialog;
+        // its exit backdrop otherwise remains an interaction/a11y obstruction.
         await assistant.waitFor({ state: 'detached', timeout: 3_000 });
     }
 }
