@@ -39,7 +39,7 @@ export default function QRCodeButton({
         link.href = qrInfo.pngDataUrl;
         link.download = `${entityType}-${qrInfo.entityName || entityId}.png`;
         link.click();
-        toast.success('PNG downloaded');
+        toast.success(t('qr.downloaded', { format: 'PNG' }));
     };
 
     const handleDownloadSvg = () => {
@@ -51,7 +51,7 @@ export default function QRCodeButton({
         link.download = `${entityType}-${qrInfo.entityName || entityId}.svg`;
         link.click();
         URL.revokeObjectURL(url);
-        toast.success('SVG downloaded');
+        toast.success(t('qr.downloaded', { format: 'SVG' }));
     };
 
     const handleCopyUrl = async () => {
@@ -60,9 +60,9 @@ export default function QRCodeButton({
             await navigator.clipboard.writeText(qrInfo.scanUrl);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
-            toast.success('URL copied');
+            toast.success(t('qr.urlCopied'));
         } catch {
-            toast.error('Copy failed');
+            toast.error(t('qr.copyFailed'));
         }
     };
 
@@ -134,6 +134,7 @@ export default function QRCodeButton({
                                 <button
                                     onClick={() => setOpen(false)}
                                     className="absolute top-3 right-3 p-1 rounded-lg hover:bg-n-panel-alt text-n-muted"
+                                    aria-label={t('common.close')}
                                 >
                                     <X className="h-5 w-5" />
                                 </button>
@@ -168,7 +169,8 @@ export default function QRCodeButton({
                                             <button
                                                 onClick={handleCopyUrl}
                                                 className="p-1 rounded hover:bg-n-panel-alt text-n-muted flex-shrink-0"
-                                                title="Copy URL"
+                                                title={t('qr.copyUrl')}
+                                                aria-label={t('qr.copyUrl')}
                                             >
                                                 {copied ? <Check className="h-4 w-4 text-n-ok" /> : <Copy className="h-4 w-4" />}
                                             </button>

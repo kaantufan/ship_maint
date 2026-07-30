@@ -175,7 +175,11 @@ export async function flushUsageBuckets(before = minuteStart()): Promise<number>
         try {
             const hash = await redis.hgetall(key);
             const bucketDate = hash.bucketStart ? new Date(hash.bucketStart) : null;
-            if (!bucketDate || bucketDate >= before) continue;
+            if (
+                !bucketDate
+                || Number.isNaN(bucketDate.getTime())
+                || bucketDate >= before
+            ) continue;
             const reservoir = await redis.lrange(`${key}:latency`, 0, RESERVOIR_LIMIT - 1);
             const bucket = parseBucket(hash, reservoir);
             if (!bucket) continue;

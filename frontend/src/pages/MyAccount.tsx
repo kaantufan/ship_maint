@@ -23,6 +23,7 @@ import {
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
+import { apiErrorMessage } from '../lib/apiError';
 
 interface ChangePasswordForm {
     currentPassword: string;
@@ -61,8 +62,8 @@ export default function MyAccount() {
             reset();
             setShowPasswordForm(false);
         },
-        onError: (error: any) => {
-            toast.error(error.response?.data?.error || i18n('account.passwordChangeFailed'));
+        onError: (error: unknown) => {
+            toast.error(apiErrorMessage(error, i18n('account.passwordChangeFailed')));
         }
     });
 
@@ -212,20 +213,24 @@ export default function MyAccount() {
                 {showPasswordForm && (
                     <form onSubmit={handleSubmit(onPasswordSubmit)} className="space-y-4 max-w-md">
                         <div>
-                            <label className="label">{i18n('account.currentPassword')}</label>
+                            <label htmlFor="account-current-password" className="label">{i18n('account.currentPassword')}</label>
                             <input
+                                id="account-current-password"
                                 type="password"
                                 {...register('currentPassword', { required: i18n('account.currentPasswordRequired') as string })}
                                 className="input"
                                 placeholder={i18n('account.currentPasswordPlaceholder') as string}
+                                aria-invalid={!!errors.currentPassword}
+                                aria-describedby={errors.currentPassword ? 'account-current-password-error' : undefined}
                             />
                             {errors.currentPassword && (
-                                <p className="text-sm text-n-crit mt-1">{errors.currentPassword.message}</p>
+                                <p id="account-current-password-error" className="text-sm text-n-crit mt-1">{errors.currentPassword.message}</p>
                             )}
                         </div>
                         <div>
-                            <label className="label">{i18n('account.newPassword')}</label>
+                            <label htmlFor="account-new-password" className="label">{i18n('account.newPassword')}</label>
                             <input
+                                id="account-new-password"
                                 type="password"
                                 {...register('newPassword', {
                                     required: i18n('account.newPasswordRequired') as string,
@@ -234,14 +239,17 @@ export default function MyAccount() {
                                 })}
                                 className="input"
                                 placeholder={i18n('account.newPasswordPlaceholder') as string}
+                                aria-invalid={!!errors.newPassword}
+                                aria-describedby={errors.newPassword ? 'account-new-password-error' : undefined}
                             />
                             {errors.newPassword && (
-                                <p className="text-sm text-n-crit mt-1">{errors.newPassword.message}</p>
+                                <p id="account-new-password-error" className="text-sm text-n-crit mt-1">{errors.newPassword.message}</p>
                             )}
                         </div>
                         <div>
-                            <label className="label">{i18n('account.confirmPassword')}</label>
+                            <label htmlFor="account-confirm-password" className="label">{i18n('account.confirmPassword')}</label>
                             <input
+                                id="account-confirm-password"
                                 type="password"
                                 {...register('confirmPassword', {
                                     required: i18n('register.confirmRequired') as string,
@@ -249,9 +257,11 @@ export default function MyAccount() {
                                 })}
                                 className="input"
                                 placeholder={i18n('account.confirmPasswordPlaceholder') as string}
+                                aria-invalid={!!errors.confirmPassword}
+                                aria-describedby={errors.confirmPassword ? 'account-confirm-password-error' : undefined}
                             />
                             {errors.confirmPassword && (
-                                <p className="text-sm text-n-crit mt-1">{errors.confirmPassword.message}</p>
+                                <p id="account-confirm-password-error" className="text-sm text-n-crit mt-1">{errors.confirmPassword.message}</p>
                             )}
                         </div>
                         <div className="flex gap-3">

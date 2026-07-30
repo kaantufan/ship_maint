@@ -1482,7 +1482,15 @@
     "dropHere": "Déposez les photos ici...",
     "camera": "Caméra",
     "gallery": "Galerie",
-    "invalidType": "{{name}} : type de fichier invalide. Utilisez JPEG, PNG ou WebP."
+    "invalidType": "{{name}} : type de fichier invalide. Utilisez JPEG, PNG ou WebP.",
+    "delete": "Supprimer la photo",
+    "deleteError": "Impossible de supprimer la photo",
+    "tooLarge": "{{name}} : Fichier trop volumineux. Maximum 10MB.",
+    "addLimit": "Vous ne pouvez ajouter que {{count}} photo(s) supplémentaire(s).",
+    "uploadCountSuccess": "{{count}} photo(s) importée(s).",
+    "uploadError": "Impossible d’importer les photos.",
+    "captureSuccess": "Photo prise et importée.",
+    "captureError": "Impossible d’importer la photo prise."
   },
   "purchaseOrders": {
     "materialRequests": "Demandes de matériel",
@@ -2829,6 +2837,11 @@
   "settings_branding_saved": "Paramètres de marque enregistrés",
   "settings_branding_resetDone": "Réinitialisé aux paramètres par défaut",
   "settings_branding_logoUploaded": "Logo téléversé",
+  "settings_branding_logoLabel": "Logo",
+  "settings_branding_faviconLabel": "Favicon",
+  "settings_branding_faviconUploaded": "Favicon téléversé",
+  "settings_branding_backgroundUploaded": "Arrière-plan téléversé",
+  "settings_branding_uploadFailed": "Échec du téléversement de l’image",
   "settings_branding_resetConfirmMsg": "Tous les paramètres de marque (couleurs, logo, favicon, arrière-plan) seront réinitialisés aux valeurs par défaut. Cette action est irréversible.",
   "camera": {
     "permissionDenied": "Autorisation de la caméra refusée. Veuillez autoriser l'accès à la caméra dans les paramètres de votre navigateur.",
@@ -2949,7 +2962,11 @@
   "qr": {
     "title": "Code QR",
     "print": "Imprimer",
-    "loadError": "Échec du chargement du code QR."
+    "loadError": "Échec du chargement du code QR.",
+    "copyUrl": "Copier l’URL",
+    "urlCopied": "URL copiée",
+    "copyFailed": "Impossible de copier l’URL",
+    "downloaded": "{{format}} téléchargé"
   },
   "trial": {
     "expired": "Votre période d'essai a expiré.",

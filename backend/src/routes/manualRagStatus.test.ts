@@ -120,6 +120,14 @@ function response() {
     return res;
 }
 
+function errorCode(body: unknown): string | undefined {
+    if (!body || typeof body !== 'object' || !('error' in body)) return undefined;
+    const error = (body as { error?: unknown }).error;
+    if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+}
+
 function user() {
     return {
         id: 'user-1',
@@ -513,6 +521,111 @@ describe('manual RAG durable status routes', () => {
         expect(mocks.scheduleDocumentProcessing).not.toHaveBeenCalled();
     });
 
+    it('returns not-found and bounded failures for RAG status reads', async () => {
+        const { db } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        db.document.findFirst.mockResolvedValueOnce(null);
+        const missing = response();
+        await routeHandler('get', '/:id/rag-status')({
+            user: user(),
+            params: { id: 'missing' },
+        }, missing);
+        expect(missing.statusCode).toBe(404);
+        expect(errorCode(missing.body)).toBe('MANUAL_NOT_FOUND');
+
+        db.document.findFirst.mockRejectedValueOnce('opaque persistence rejection');
+        const failed = response();
+        await routeHandler('get', '/:id/rag-status')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, failed);
+        expect(failed.statusCode).toBe(500);
+        expect(errorCode(failed.body)).toBe('MANUAL_RAG_STATUS_FAILED');
+    });
+
+    it('rejects retry for missing and organization-wide documents', async () => {
+        const { db } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        db.document.findFirst.mockResolvedValueOnce(null);
+        const missing = response();
+        await routeHandler('post', '/:id/rag-retry')({
+            user: user(),
+            params: { id: 'missing' },
+        }, missing);
+        expect(missing.statusCode).toBe(404);
+
+        db.document.findFirst.mockResolvedValueOnce(manual({ facilityId: null }));
+        mocks.assertDocumentFacilityAccess.mockResolvedValueOnce(null);
+        const organizationWide = response();
+        await routeHandler('post', '/:id/rag-retry')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, organizationWide);
+        expect(organizationWide.statusCode).toBe(409);
+        expect(errorCode(organizationWide.body)).toBe('FACILITY_REQUIRED_FOR_EMBEDDING');
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'FACILITY_REQUIRED',
+            }),
+        }));
+    });
+
+    it('preserves a usable historical index for newly unsupported formats', async () => {
+        const { db } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        db.document.findFirst.mockResolvedValueOnce(manual({
+            fileName: 'legacy.docx',
+            fileType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            ragChunkCount: 12,
+            ragIndexedAt: new Date('2026-01-01T00:00:00.000Z'),
+        }));
+        const res = response();
+
+        await routeHandler('post', '/:id/rag-retry')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ ragStatus: 'READY' }),
+        }));
+    });
+
+    it('returns not-found when a queued document disappears before projection', async () => {
+        const { db } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        db.document.findFirst
+            .mockResolvedValueOnce(manual())
+            .mockResolvedValueOnce(null);
+        const res = response();
+
+        await routeHandler('post', '/:id/rag-retry')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(errorCode(res.body)).toBe('MANUAL_NOT_FOUND');
+    });
+
+    it('fails closed when facility authorization infrastructure throws unexpectedly', async () => {
+        const { db } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        db.document.findFirst.mockResolvedValueOnce(manual());
+        mocks.assertDocumentFacilityAccess.mockRejectedValueOnce('authorization unavailable');
+        const res = response();
+
+        await routeHandler('post', '/:id/rag-retry')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(errorCode(res.body)).toBe('MANUAL_RAG_RETRY_FAILED');
+    });
+
     it('deletes embeddings and the row before best-effort owned file cleanup', async () => {
         const { db, tx } = database();
         mocks.getTenantPrisma.mockReturnValue(db);
@@ -563,5 +676,40 @@ describe('manual RAG durable status routes', () => {
             },
         });
         expect(mocks.unlink).not.toHaveBeenCalled();
+    });
+
+    it('returns not-found when the tenant-scoped delete lock finds no row', async () => {
+        const { db, tx } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        tx.$queryRaw.mockResolvedValueOnce([]);
+        const res = response();
+
+        await routeHandler('delete', '/:id')({
+            user: user(),
+            params: { id: 'missing' },
+        }, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(errorCode(res.body)).toBe('MANUAL_NOT_FOUND');
+        expect(tx.documentEmbedding.deleteMany).not.toHaveBeenCalled();
+        expect(tx.document.delete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['already missing file', Object.assign(new Error('missing'), { code: 'ENOENT' })],
+        ['storage cleanup failure', new Error('filesystem unavailable')],
+    ])('keeps a committed delete successful after %s', async (_label, unlinkError) => {
+        const { db } = database();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        mocks.unlink.mockRejectedValueOnce(unlinkError);
+        const res = response();
+
+        await routeHandler('delete', '/:id')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({ success: true, message: 'Document deleted' });
     });
 });

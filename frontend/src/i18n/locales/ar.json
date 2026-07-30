@@ -1431,7 +1431,15 @@
     "dropHere": "أفلت الصور هنا...",
     "camera": "الكاميرا",
     "gallery": "المعرض",
-    "invalidType": "{{name}}: نوع ملف غير صالح. استخدم JPEG أو PNG أو WebP."
+    "invalidType": "{{name}}: نوع ملف غير صالح. استخدم JPEG أو PNG أو WebP.",
+    "delete": "حذف الصورة",
+    "deleteError": "تعذر حذف الصورة",
+    "tooLarge": "{{name}}: الملف كبير جدًا. الحد الأقصى 10MB.",
+    "addLimit": "يمكنك إضافة {{count}} صورة فقط.",
+    "uploadCountSuccess": "تم تحميل {{count}} صورة.",
+    "uploadError": "تعذر تحميل الصور.",
+    "captureSuccess": "تم التقاط الصورة وتحميلها.",
+    "captureError": "تعذر تحميل الصورة الملتقطة."
   },
   "purchaseOrders": {
     "materialRequests": "طلبات المواد",
@@ -2778,6 +2786,11 @@
   "settings_branding_saved": "تم حفظ إعدادات العلامة التجارية",
   "settings_branding_resetDone": "تمت إعادة التعيين إلى الإعدادات الافتراضية",
   "settings_branding_logoUploaded": "تم رفع الشعار",
+  "settings_branding_logoLabel": "الشعار",
+  "settings_branding_faviconLabel": "أيقونة الموقع",
+  "settings_branding_faviconUploaded": "تم رفع أيقونة الموقع",
+  "settings_branding_backgroundUploaded": "تم رفع الخلفية",
+  "settings_branding_uploadFailed": "تعذر رفع الصورة",
   "settings_branding_resetConfirmMsg": "ستتم إعادة تعيين جميع إعدادات العلامة التجارية (الألوان، الشعار، أيقونة الموقع، الخلفية) إلى الإعدادات الافتراضية. لا يمكن التراجع عن هذا الإجراء.",
   "camera": {
     "permissionDenied": "تم رفض إذن الكاميرا. يرجى السماح بالوصول إلى الكاميرا من إعدادات المتصفح.",
@@ -2898,7 +2911,11 @@
   "qr": {
     "title": "رمز QR",
     "print": "طباعة",
-    "loadError": "فشل تحميل رمز QR."
+    "loadError": "فشل تحميل رمز QR.",
+    "copyUrl": "نسخ الرابط",
+    "urlCopied": "تم نسخ الرابط",
+    "copyFailed": "تعذر نسخ الرابط",
+    "downloaded": "تم تنزيل {{format}}"
   },
   "trial": {
     "expired": "انتهت فترتك التجريبية.",

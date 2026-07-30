@@ -32,6 +32,7 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBind
             count: vi.fn().mockResolvedValue(0)},
         adminUser: {
             findUnique: vi.fn().mockResolvedValue(null),
+            findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({})},
         godAuditLog: {
@@ -207,6 +208,7 @@ describe('Admin Routes', () => {
         mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
         mockPrisma.adminAuditLog.create.mockResolvedValue({});
+        mockPrisma.adminUser.findMany.mockResolvedValue([]);
         mockPrisma.$transaction.mockImplementation(async (fn: Function) => fn(mockPrisma));
         mockResolveCname.mockImplementation((_domain: string, callback: Function) => {
             callback(null, ['test-platform.com']);
@@ -1681,6 +1683,254 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.send).toHaveBeenCalledWith('Error');
+        });
+    });
+
+    describe('admin user deny-by-default and lifecycle branches', () => {
+        const targetId = '02610fa1-018a-411e-9fac-555c21cebad1';
+        const target = {
+            id: targetId,
+            email: 'target@platform.com',
+            name: 'Target Admin',
+            role: AdminRole.PLATFORM_SUPPORT,
+            isActive: true,
+            createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            lastLoginAt: null,
+        };
+
+        it('GET /me denies missing and inactive identities and hides database failures', async () => {
+            const handler = getHandler('get', '/me');
+
+            const anonymous = createMockRes();
+            await handler(buildAdminReq({ adminUser: undefined }), anonymous);
+            expect(anonymous.statusCode).toBe(401);
+            expect(anonymous.body.error.code).toBe('UNAUTHENTICATED');
+
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce({ ...MOCK_ADMIN_USER, isActive: false });
+            const inactive = createMockRes();
+            await handler(buildAdminReq(), inactive);
+            expect(inactive.statusCode).toBe(401);
+            expect(inactive.body.error.code).toBe('INACTIVE');
+
+            mockPrisma.adminUser.findUnique.mockRejectedValueOnce(new Error('database detail'));
+            const failed = createMockRes();
+            await handler(buildAdminReq(), failed);
+            expect(failed.statusCode).toBe(500);
+            expect(failed.body.error).toEqual({
+                code: 'INTERNAL_ERROR',
+                message: 'Failed to load profile',
+            });
+        });
+
+        it('GET /users scopes support admins to themselves and privileged admins to all rows', async () => {
+            mockPrisma.adminUser.findMany.mockResolvedValue([target]);
+            const handler = getHandler('get', '/users');
+
+            const support = createMockRes();
+            await handler(buildAdminReq({
+                adminUser: { ...MOCK_ADMIN_USER, role: AdminRole.PLATFORM_SUPPORT },
+            }), support);
+            expect(mockPrisma.adminUser.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+                where: { id: MOCK_ADMIN_USER.id },
+            }));
+
+            const privileged = createMockRes();
+            await handler(buildAdminReq({
+                adminUser: { ...MOCK_ADMIN_USER, role: AdminRole.PLATFORM_ADMIN },
+            }), privileged);
+            expect(mockPrisma.adminUser.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+                where: {},
+            }));
+            expect(privileged.body.data).toEqual([target]);
+        });
+
+        it('GET /users also treats SUPER_ADMIN as privileged and maps query errors safely', async () => {
+            const handler = getHandler('get', '/users');
+            const success = createMockRes();
+            await handler(buildAdminReq(), success);
+            expect(mockPrisma.adminUser.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {} }));
+
+            mockPrisma.adminUser.findMany.mockRejectedValueOnce(new Error('sensitive database detail'));
+            const failed = createMockRes();
+            await handler(buildAdminReq(), failed);
+            expect(failed.statusCode).toBe(500);
+            expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+            expect(JSON.stringify(failed.body)).not.toContain('sensitive database detail');
+        });
+
+        it('POST /users rejects malformed identities and weak credentials before persistence', async () => {
+            const req = buildAdminReq({
+                method: 'POST',
+                body: {
+                    email: 'not-an-email',
+                    name: 'x',
+                    password: 'weak',
+                    role: 'OWNER',
+                },
+            });
+            const res = createMockRes();
+            await runRoute('post', '/users', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('VALIDATION_ERROR');
+            expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+        });
+
+        it('POST /users returns audit-unavailable when duplicate denial cannot be persisted', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce(target);
+            mockPrisma.adminAuditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+            const res = createMockRes();
+            await getHandler('post', '/users')(buildAdminReq({
+                method: 'POST',
+                body: {
+                    email: target.email,
+                    name: target.name,
+                    password: 'StrongPassword1',
+                    role: target.role,
+                },
+            }), res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        });
+
+        it('PATCH /users/:id blocks self role changes and self-deactivation', async () => {
+            const handler = getHandler('patch', '/users/:id');
+
+            const roleChange = createMockRes();
+            await handler(buildAdminReq({
+                method: 'PATCH',
+                params: { id: MOCK_ADMIN_USER.id },
+                body: { role: AdminRole.PLATFORM_SUPPORT },
+            }), roleChange);
+            expect(roleChange.statusCode).toBe(400);
+            expect(roleChange.body.error.code).toBe('CANNOT_MODIFY_SELF');
+
+            const deactivate = createMockRes();
+            await handler(buildAdminReq({
+                method: 'PATCH',
+                params: { id: MOCK_ADMIN_USER.id },
+                body: { isActive: false },
+            }), deactivate);
+            expect(deactivate.statusCode).toBe(400);
+            expect(deactivate.body.error.code).toBe('CANNOT_MODIFY_SELF');
+            expect(mockPrisma.adminUser.update).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /users/:id allows self name updates while omitting absent fields', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce({
+                ...MOCK_ADMIN_USER,
+                isActive: true,
+            });
+            mockPrisma.adminUser.update.mockResolvedValueOnce({
+                ...MOCK_ADMIN_USER,
+                name: 'Renamed Admin',
+                isActive: true,
+            });
+            const res = createMockRes();
+            await getHandler('patch', '/users/:id')(buildAdminReq({
+                method: 'PATCH',
+                params: { id: MOCK_ADMIN_USER.id },
+                body: { name: 'Renamed Admin' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith(expect.objectContaining({
+                data: { name: 'Renamed Admin' },
+            }));
+            expect(res.body.data.name).toBe('Renamed Admin');
+        });
+
+        it('PATCH /users/:id validates route UUID and allowed update values', async () => {
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: 'not-a-uuid' },
+                body: { role: 'OWNER', isActive: 'yes', name: 'x' },
+            });
+            const res = createMockRes();
+            await runRoute('patch', '/users/:id', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        });
+
+        it('POST /users/:id/reset-password validates input and denies missing targets', async () => {
+            const invalid = createMockRes();
+            await runRoute('post', '/users/:id/reset-password', buildAdminReq({
+                method: 'POST',
+                params: { id: 'bad-id' },
+                body: { newPassword: 'weak' },
+            }), invalid);
+            expect(invalid.statusCode).toBe(400);
+            expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce(null);
+            const missing = createMockRes();
+            await getHandler('post', '/users/:id/reset-password')(buildAdminReq({
+                method: 'POST',
+                params: { id: targetId },
+                body: { newPassword: 'StrongPassword1' },
+            }), missing);
+            expect(missing.statusCode).toBe(404);
+            expect(missing.body.error.code).toBe('NOT_FOUND');
+        });
+
+        it('POST /users/:id/reset-password rotates the hash transactionally', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce(target);
+            const res = createMockRes();
+            await getHandler('post', '/users/:id/reset-password')(buildAdminReq({
+                method: 'POST',
+                params: { id: targetId },
+                body: { newPassword: 'StrongPassword1' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockBcrypt.hash).toHaveBeenCalledWith('StrongPassword1', 12);
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith({
+                where: { id: targetId },
+                data: { passwordHash: 'hashed-password' },
+            });
+        });
+
+        it('DELETE /users/:id denies self-deletion and absent targets', async () => {
+            const handler = getHandler('delete', '/users/:id');
+            const self = createMockRes();
+            await handler(buildAdminReq({
+                method: 'DELETE',
+                params: { id: MOCK_ADMIN_USER.id },
+            }), self);
+            expect(self.statusCode).toBe(400);
+            expect(self.body.error.code).toBe('CANNOT_DELETE_SELF');
+
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce(null);
+            const missing = createMockRes();
+            await handler(buildAdminReq({
+                method: 'DELETE',
+                params: { id: targetId },
+            }), missing);
+            expect(missing.statusCode).toBe(404);
+            expect(missing.body.error.code).toBe('NOT_FOUND');
+        });
+
+        it('DELETE /users/:id soft-deletes the target and audits previous active state', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValueOnce(target);
+            mockPrisma.adminUser.update.mockResolvedValueOnce({
+                id: targetId,
+                email: target.email,
+                isActive: false,
+            });
+            const res = createMockRes();
+            await getHandler('delete', '/users/:id')(buildAdminReq({
+                method: 'DELETE',
+                params: { id: targetId },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: targetId },
+                data: { isActive: false },
+            }));
+            expect(res.body.data.isActive).toBe(false);
         });
     });
 });

@@ -60,9 +60,9 @@ export default function PhotoUploader({
         mutationFn: (photoId: string) => maintenanceAPI.deletePhoto(recordId, photoId),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey });
-            toast.success('Photo deleted');
+            toast.success(t('photos.deleteSuccess'));
         },
-        onError: () => toast.error('Failed to delete photo'),
+        onError: () => toast.error(t('photos.deleteError')),
     });
 
     const photos: PhotoRecord[] = photosData?.data || [];
@@ -80,7 +80,7 @@ export default function PhotoUploader({
                 continue;
             }
             if (file.size > 10 * 1024 * 1024) {
-                toast.error(`${file.name}: Too large. Maximum 10MB.`);
+                toast.error(t('photos.tooLarge', { name: file.name }));
                 continue;
             }
             validFiles.push(file);
@@ -88,7 +88,7 @@ export default function PhotoUploader({
 
         const remaining = maxPhotos - photos.length;
         if (validFiles.length > remaining) {
-            toast.error(`Can only add ${remaining} more photo(s)`);
+            toast.error(t('photos.addLimit', { count: remaining }));
             validFiles.splice(remaining);
         }
 
@@ -98,9 +98,9 @@ export default function PhotoUploader({
         try {
             await maintenanceAPI.uploadPhotos(recordId, validFiles);
             queryClient.invalidateQueries({ queryKey });
-            toast.success(`${validFiles.length} photo(s) uploaded`);
+            toast.success(t('photos.uploadCountSuccess', { count: validFiles.length }));
         } catch {
-            toast.error('Failed to upload photos');
+            toast.error(t('photos.uploadError'));
         } finally {
             setUploading(false);
         }
@@ -112,13 +112,13 @@ export default function PhotoUploader({
         try {
             await maintenanceAPI.uploadPhotos(recordId, [file]);
             queryClient.invalidateQueries({ queryKey });
-            toast.success('Photo captured and uploaded');
+            toast.success(t('photos.captureSuccess'));
         } catch {
-            toast.error('Failed to upload captured photo');
+            toast.error(t('photos.captureError'));
         } finally {
             setUploading(false);
         }
-    }, [recordId, queryClient, queryKey]);
+    }, [recordId, queryClient, queryKey, t]);
 
     return (
         <div className="space-y-3">
@@ -179,6 +179,7 @@ export default function PhotoUploader({
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); setPreviewUrl(photo.url); }}
                                         className="p-1.5 bg-white/90 rounded-full"
+                                        aria-label={t('photos.preview')}
                                     >
                                         <ZoomIn className="w-4 h-4 text-n-text" />
                                     </button>
@@ -188,6 +189,7 @@ export default function PhotoUploader({
                                             onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(photo.id); }}
                                             className="p-1.5 bg-n-crit/90 rounded-full"
                                             disabled={deleteMutation.isPending}
+                                            aria-label={t('photos.delete')}
                                         >
                                             <Trash2 className="w-4 h-4 text-white" />
                                         </button>
@@ -251,7 +253,7 @@ export default function PhotoUploader({
                     >
                         <motion.img
                             src={previewUrl}
-                            alt="Preview"
+                            alt={t('photos.preview')}
                             className="max-w-full max-h-full object-contain rounded-lg"
                             initial={{ scale: 0.8, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
@@ -260,6 +262,7 @@ export default function PhotoUploader({
                         <button
                             className="absolute top-4 right-4 p-2 bg-white/20 rounded-full text-white hover:bg-white/30 transition-colors duration-200"
                             onClick={() => setPreviewUrl(null)}
+                            aria-label={t('common.close')}
                         >
                             <X className="w-6 h-6" />
                         </button>

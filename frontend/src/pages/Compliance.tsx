@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -19,7 +18,6 @@ import {
 } from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import { ComplianceProgressBar, ComplianceBadge } from '../components/compliance/ComplianceProgressBar';
-import Modal from '../components/Modal';
 import { cn } from '../lib/utils';
 
 const FRAMEWORK_ICONS: Record<string, typeof Shield> = {
@@ -55,7 +53,6 @@ interface Framework {
 export default function Compliance() {
   const { t } = useTranslation();
   const currentFacility = useFacilityStore((state) => state.currentFacility);
-  const [selectedFramework, setSelectedFramework] = useState<Framework | null>(null);
 
   // Fetch frameworks
   const { data, isLoading, isError } = useQuery({
@@ -69,7 +66,7 @@ export default function Compliance() {
   // Calculate overall stats
   const totalChecks = frameworks.reduce((sum, fw) => sum + fw.totalChecks, 0);
   const totalCompliant = frameworks.reduce((sum, fw) => fw.compliancePercentage > 0 ? sum + (fw.totalChecks * fw.compliancePercentage / 100) : sum, 0);
-  const overallPercentage = totalChecks > 0 ? Math.round(totalCompliant / totalChecks) : 0;
+  const overallPercentage = totalChecks > 0 ? Math.round((totalCompliant / totalChecks) * 100) : 0;
   const criticalFrameworks = frameworks.filter(fw => fw.compliancePercentage < 40).length;
 
   if (isLoading) {
@@ -267,37 +264,6 @@ export default function Compliance() {
         </div>
       )}
 
-      {/* Framework Detail Modal (for quick preview) */}
-      <Modal
-        isOpen={!!selectedFramework}
-        onClose={() => setSelectedFramework(null)}
-        title={selectedFramework?.code || t('compliance.framework')}
-      >
-        {selectedFramework && (
-          <div className="space-y-4">
-            <p className="text-sm text-[rgb(var(--n-muted))]">{selectedFramework.description}</p>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
-                <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.version')}</p>
-                <p className="text-sm font-medium text-[rgb(var(--n-text))]">{selectedFramework.version}</p>
-              </div>
-              <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
-                <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.lastUpdated')}</p>
-                <p className="text-sm font-medium text-[rgb(var(--n-text))]">
-                  {new Date(selectedFramework.updatedAt).toLocaleDateString()}
-                </p>
-              </div>
-            </div>
-            <Link
-              to={`/compliance/${selectedFramework.id}?facilityId=${currentFacility?.id || ''}`}
-              className="btn-primary w-full justify-center"
-              onClick={() => setSelectedFramework(null)}
-            >
-              {t('compliance.viewDetails')}
-            </Link>
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

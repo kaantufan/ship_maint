@@ -31,6 +31,7 @@ import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
 import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
 import { getTenantPrisma } from './config/tenantPrisma';
 import { releaseLoadProfile } from './config/releaseLoadProfile';
+import { tenantIpRateLimitKey, tenantRateLimitKey } from './middleware/rateLimitIdentity';
 
 // Validate configuration
 validateConfig();
@@ -148,13 +149,6 @@ app.use((_req, res, next) => {
 mountEmailDeliveryWebhook(app);
 mountSendGridEventWebhook(app);
 
-// Rate limiting — per-tenant key generator
-const tenantKeyGenerator = (req: express.Request): string => {
-    // Use tenantId + IP for per-tenant isolation
-    const tenantId = (req as any).tenantId || 'global';
-    return `${tenantId}:${req.ip}`;
-};
-
 type ReleaseRehearsalProfile = {
     schemaVersion?: unknown;
     backendPort?: unknown;
@@ -184,7 +178,7 @@ const generalLimiter = rateLimit({
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator: tenantRateLimitKey,
     // Authentication endpoints have dedicated, substantially tighter limiters
     // below. Do not double-count them against the ordinary SPA request budget.
     skip: (req) => isDedicatedAuthRateLimitPath(req.originalUrl)
@@ -202,7 +196,7 @@ const authLimiter = rateLimit({
     message: { success: false, error: 'Too many login attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator: tenantIpRateLimitKey,
     validate: false,
 });
 
@@ -353,7 +347,7 @@ const sensitiveAuthLimiter = rateLimit({
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator: tenantIpRateLimitKey,
     validate: false,
 });
 
@@ -364,7 +358,7 @@ const refreshLimiter = rateLimit({
     message: { success: false, error: 'Too many refresh attempts' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator: tenantIpRateLimitKey,
     validate: false,
 });
 

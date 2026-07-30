@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Tree, NodeApi } from 'react-arborist';
 import { CaretRight as ChevronRight, CaretDown as ChevronDown, FileText, Folder, FolderOpen, CheckCircle as CheckCircle2, WarningCircle as AlertCircle, XCircle, Question as HelpCircle, MinusCircle } from '@phosphor-icons/react';
 import { cn } from '../../lib/utils';
@@ -187,13 +186,6 @@ export function ComplianceTree({
   selectedCheckId,
   className
 }: ComplianceTreeProps) {
-  const [openByDefault, setOpenByDefault] = useState<string[]>([]);
-
-  // Auto-expand first level
-  if (openByDefault.length === 0 && data.length > 0) {
-    setOpenByDefault(data.map(d => d.id));
-  }
-
   if (!data || data.length === 0) {
     return (
       <div className={cn('p-4 text-center text-[rgb(var(--n-muted))]', className)}>

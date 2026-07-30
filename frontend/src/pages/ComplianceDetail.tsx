@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams, Link } from 'react-router';
@@ -472,11 +472,14 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
   const [selectedStatus, setSelectedStatus] = useState<CheckStatus>(check?.status || 'not_assessed');
   const [notes, setNotes] = useState(check?.notes || '');
 
-  // Reset when check changes
-  if (check && check.status !== selectedStatus) {
+  // Reset the draft only when the modal target or server state changes.
+  // Updating state during render compared the live draft with the original
+  // check on every render, which immediately reverted a user's status choice.
+  useEffect(() => {
+    if (!isOpen || !check) return;
     setSelectedStatus(check.status);
     setNotes(check.notes || '');
-  }
+  }, [isOpen, check]);
 
   if (!check) return null;
 

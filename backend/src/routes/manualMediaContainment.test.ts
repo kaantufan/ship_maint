@@ -774,4 +774,400 @@ describe('manual authenticated media containment', () => {
             middlewareNames.indexOf('middleware'),
         );
     });
+
+    it('scopes filtered lists to assigned facilities plus organization-wide manuals', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+        db.document.findMany.mockResolvedValue([
+            {
+                id: 'facility-manual',
+                facilityId: 'facility-a',
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            },
+            {
+                id: 'org-manual',
+                facilityId: null,
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            },
+            {
+                id: 'foreign-manual',
+                facilityId: 'facility-b',
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            },
+        ]);
+        const res = response();
+
+        await routeHandler('get', '/')({
+            user: user(UserRole.TECHNICIAN),
+            query: {
+                category: 'TECHNICAL_MANUAL',
+                systemId: 'system-a',
+                partId: 'part-a',
+                search: 'engine',
+            },
+        }, res);
+
+        expect(db.document.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                category: 'TECHNICAL_MANUAL',
+                systemId: 'system-a',
+                partId: 'part-a',
+                AND: expect.any(Array),
+            }),
+        }));
+        expect(res.body.data.map((document: any) => document.id)).toEqual([
+            'facility-manual',
+            'org-manual',
+        ]);
+    });
+
+    it('requires an exact effective facility match for explicit facility lists', async () => {
+        db.document.findMany.mockResolvedValue([
+            {
+                id: 'direct-match',
+                facilityId: 'facility-a',
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            },
+            {
+                id: 'org-wide',
+                facilityId: null,
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            },
+            {
+                id: 'invalid-conflict',
+                facilityId: 'facility-a',
+                systemId: 'system-b',
+                system: { facilityId: 'facility-b' },
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            },
+        ]);
+        const res = response();
+
+        await routeHandler('get', '/')({
+            user: user(UserRole.ADMIN),
+            query: { facilityId: 'facility-a' },
+        }, res);
+
+        expect(res.body.data.map((document: any) => document.id)).toEqual(['direct-match']);
+    });
+
+    it('maps list and detail persistence failures to bounded errors', async () => {
+        db.document.findMany.mockRejectedValueOnce(new Error('tenant table detail'));
+        const list = response();
+        await routeHandler('get', '/')({ user: user(), query: {} }, list);
+        expect(list.statusCode).toBe(500);
+        expect(list.body.error.code).toBe('MANUAL_LIST_FAILED');
+
+        db.document.findFirst.mockRejectedValueOnce(new Error('tenant table detail'));
+        const detail = response();
+        await routeHandler('get', '/:id')({
+            user: user(),
+            params: { id: 'manual' },
+        }, detail);
+        expect(detail.statusCode).toBe(500);
+        expect(detail.body.error.code).toBe('MANUAL_FETCH_FAILED');
+        expect(JSON.stringify([list.body, detail.body])).not.toContain('tenant table detail');
+    });
+
+    it('returns not-found without disclosing a missing manual identifier', async () => {
+        db.document.findFirst.mockResolvedValueOnce(null);
+        const res = response();
+        await routeHandler('get', '/:id')({
+            user: user(),
+            params: { id: 'foreign-secret-manual' },
+        }, res);
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('MANUAL_NOT_FOUND');
+        expect(JSON.stringify(res.body)).not.toContain('foreign-secret-manual');
+    });
+
+    it('rejects uploads without a file or required metadata before persistence', async () => {
+        const missingFile = response();
+        await routeHandler('post', '/')({
+            user: user(),
+            body: { title: 'Manual', category: 'GENERAL' },
+        }, missingFile);
+        expect(missingFile.statusCode).toBe(400);
+        expect(missingFile.body.error.code).toBe('MANUAL_FILE_REQUIRED');
+
+        const missingFields = response();
+        await routeHandler('post', '/')({
+            user: user(),
+            body: { title: '', category: '' },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1,
+                path: '/uploads/manuals/manual.pdf',
+            },
+        }, missingFields);
+        expect(missingFields.statusCode).toBe(400);
+        expect(missingFields.body.error.code).toBe('MANUAL_FIELDS_REQUIRED');
+        expect(db.document.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['facilityId', 'facility-a', 'INVALID_FACILITY'],
+        ['systemId', 'system-a', 'INVALID_SYSTEM'],
+        ['partId', 'part-a', 'INVALID_PART'],
+    ])('rejects an invalid %s upload reference', async (field, value, expectedCode) => {
+        const res = response();
+        await routeHandler('post', '/')({
+            user: user(),
+            body: {
+                title: 'Manual',
+                category: 'GENERAL',
+                [field]: value,
+            },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1,
+                path: '/uploads/manuals/manual.pdf',
+            },
+        }, res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe(expectedCode);
+    });
+
+    it('rejects invalid categories after validating facility scope', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+        const res = response();
+        await routeHandler('post', '/')({
+            user: user(),
+            body: {
+                title: 'Manual',
+                category: 'EXECUTABLE',
+                facilityId: 'facility-a',
+            },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1,
+                path: '/uploads/manuals/manual.pdf',
+            },
+        }, res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_DOCUMENT_CATEGORY');
+        expect(db.document.create).not.toHaveBeenCalled();
+    });
+
+    it('stores unsupported facility media without scheduling false RAG work', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+        db.document.create.mockResolvedValueOnce({
+            id: 'image-manual',
+            title: 'Diagram',
+            fileName: 'diagram.jpg',
+            fileType: 'image/jpeg',
+            filePath: 'uploads/manuals/diagram.jpg',
+            facilityId: 'facility-a',
+            ragStatus: 'NOT_INDEXED',
+            ragLastAttemptErrorCode: 'UNSUPPORTED_FORMAT',
+        });
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(),
+            body: {
+                title: 'Diagram',
+                category: 'GENERAL',
+                facilityId: 'facility-a',
+            },
+            file: {
+                originalname: 'diagram.jpg',
+                mimetype: 'image/jpeg',
+                size: 1,
+                path: '/uploads/manuals/diagram.jpg',
+            },
+        }, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(mockScheduleDocumentProcessing).not.toHaveBeenCalled();
+        expect(db.document.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                ragLastAttemptErrorCode: 'UNSUPPORTED_FORMAT',
+            }),
+        }));
+    });
+
+    it('cleans up and returns a bounded error when document creation fails', async () => {
+        db.document.create.mockRejectedValueOnce(new Error('database failure'));
+        const res = response();
+        await routeHandler('post', '/')({
+            user: user(),
+            body: { title: 'Manual', category: 'GENERAL' },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 1,
+                path: '/uploads/manuals/manual.pdf',
+            },
+        }, res);
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('MANUAL_UPLOAD_FAILED');
+    });
+
+    it('returns update not-found and current-scope denial before metadata writes', async () => {
+        db.document.findFirst.mockResolvedValueOnce(null);
+        const missing = response();
+        await routeHandler('put', '/:id')({
+            user: user(),
+            params: { id: 'missing' },
+            body: {},
+        }, missing);
+        expect(missing.statusCode).toBe(404);
+
+        db.document.findFirst.mockResolvedValueOnce({
+            id: 'manual-a',
+            facilityId: 'facility-a',
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        db.facilityAssignment.findMany.mockResolvedValueOnce([{ facilityId: 'facility-b' }]);
+        const denied = response();
+        await routeHandler('put', '/:id')({
+            user: user(UserRole.TECHNICIAN),
+            params: { id: 'manual-a' },
+            body: {},
+        }, denied);
+        expect(denied.statusCode).toBe(403);
+        expect(denied.body.error.code).toBe('MANUAL_ACCESS_DENIED');
+    });
+
+    it('fails update atomically if the updated row disappears', async () => {
+        db.document.findFirst
+            .mockResolvedValueOnce({
+                id: 'manual-a',
+                facilityId: null,
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            })
+            .mockResolvedValueOnce(null);
+        db.document.update.mockResolvedValueOnce({
+            id: 'manual-a',
+            title: 'Updated',
+        });
+        const res = response();
+
+        await routeHandler('put', '/:id')({
+            user: user(UserRole.SUPER_ADMIN),
+            params: { id: 'manual-a' },
+            body: { title: 'Updated', category: '' },
+        }, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('MANUAL_UPDATE_FAILED');
+    });
+
+    it('denies out-of-scope downloads and reports missing owned files', async () => {
+        db.document.findFirst.mockResolvedValueOnce({
+            id: 'manual-a',
+            fileName: 'manual.pdf',
+            filePath: 'uploads/manuals/manual.pdf',
+            facilityId: 'facility-a',
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        db.facilityAssignment.findMany.mockResolvedValueOnce([{ facilityId: 'facility-b' }]);
+        const denied = response();
+        await routeHandler('get', '/:id/download')({
+            user: user(UserRole.TECHNICIAN),
+            params: { id: 'manual-a' },
+        }, denied);
+        expect(denied.statusCode).toBe(403);
+
+        db.document.findFirst.mockResolvedValueOnce({
+            id: 'manual-b',
+            fileName: 'manual.pdf',
+            filePath: 'uploads/manuals/manual.pdf',
+            facilityId: null,
+        });
+        mockExistsSync.mockReturnValueOnce(false);
+        const missing = response();
+        await routeHandler('get', '/:id/download')({
+            user: user(),
+            params: { id: 'manual-b' },
+        }, missing);
+        expect(missing.statusCode).toBe(404);
+        expect(missing.body.error.code).toBe('MANUAL_FILE_NOT_FOUND');
+    });
+
+    it('handles download callback errors before and after headers are sent', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            fileName: 'manual.pdf',
+            filePath: 'uploads/manuals/manual.pdf',
+            facilityId: null,
+        });
+
+        const beforeHeaders = response();
+        beforeHeaders.download.mockImplementation(
+            (_path: string, _name: string, callback: (error?: Error) => void) => {
+                callback(new Error('stream failed'));
+                return beforeHeaders;
+            },
+        );
+        await routeHandler('get', '/:id/download')({
+            user: user(),
+            params: { id: 'manual-a' },
+        }, beforeHeaders);
+        expect(beforeHeaders.statusCode).toBe(500);
+        expect(beforeHeaders.body.error.code).toBe('MANUAL_DOWNLOAD_FAILED');
+
+        const afterHeaders = response();
+        afterHeaders.headersSent = true;
+        afterHeaders.download.mockImplementation(
+            (_path: string, _name: string, callback: (error?: Error) => void) => {
+                callback(new Error('stream failed'));
+                return afterHeaders;
+            },
+        );
+        await routeHandler('get', '/:id/download')({
+            user: user(),
+            params: { id: 'manual-a' },
+        }, afterHeaders);
+        expect(afterHeaders.body).toBeUndefined();
+    });
+
+    it('fails closed on download lookup errors without double-writing sent headers', async () => {
+        db.document.findFirst.mockRejectedValue(new Error('database unavailable'));
+
+        const beforeHeaders = response();
+        await routeHandler('get', '/:id/download')({
+            user: user(),
+            params: { id: 'manual-a' },
+        }, beforeHeaders);
+        expect(beforeHeaders.statusCode).toBe(500);
+        expect(beforeHeaders.body.error.code).toBe('MANUAL_DOWNLOAD_FAILED');
+
+        const afterHeaders = response();
+        afterHeaders.headersSent = true;
+        await routeHandler('get', '/:id/download')({
+            user: user(),
+            params: { id: 'manual-a' },
+        }, afterHeaders);
+        expect(afterHeaders.body).toBeUndefined();
+    });
 });

@@ -20,6 +20,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import HintButton from '../components/HintButton';
 import { useTerminology } from '../hooks/useTerminology';
+import { apiErrorMessage } from '../lib/apiError';
 
 interface SupplierForm {
     name: string;
@@ -54,7 +55,7 @@ export default function Suppliers() {
             toast.success(i18n('suppliers.create'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18n('errors.generic'))
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, i18n('errors.generic')))
     });
 
     const updateMutation = useMutation({
@@ -64,7 +65,7 @@ export default function Suppliers() {
             toast.success(i18n('common.update'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18n('errors.generic'))
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, i18n('errors.generic')))
     });
 
     const deleteMutation = useMutation({
@@ -74,7 +75,7 @@ export default function Suppliers() {
             toast.success(i18n('common.delete'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || i18n('errors.generic'))
+        onError: (error: unknown) => toast.error(apiErrorMessage(error, i18n('errors.generic')))
     });
 
     const openModal = (supplier?: any) => {
@@ -175,10 +176,20 @@ export default function Suppliers() {
                                 </div>
                                 {canManage && (
                                     <div className="flex gap-1">
-                                        <button onClick={() => openModal(s)} className="p-1.5 text-n-muted hover:text-n-text-sub rounded-lg transition-all duration-200 ease-maritime">
+                                        <button
+                                            type="button"
+                                            onClick={() => openModal(s)}
+                                            aria-label={`${i18n('common.edit')} ${s.name}`}
+                                            className="p-1.5 text-n-muted hover:text-n-text-sub rounded-lg transition-all duration-200 ease-maritime"
+                                        >
                                             <Edit className="w-3.5 h-3.5" />
                                         </button>
-                                        <button onClick={() => setDeleteId(s.id)} className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-all duration-200 ease-maritime">
+                                        <button
+                                            type="button"
+                                            onClick={() => setDeleteId(s.id)}
+                                            aria-label={`${i18n('common.delete')} ${s.name}`}
+                                            className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-all duration-200 ease-maritime"
+                                        >
                                             <Trash2 className="w-3.5 h-3.5" />
                                         </button>
                                     </div>
@@ -210,27 +221,56 @@ export default function Suppliers() {
             <Modal isOpen={isModalOpen} onClose={closeModal} title={editingSupplier ? i18n('suppliers.editSupplier') : i18n('suppliers.newSupplier')}>
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{i18n('common.name')} *</label>
-                        <input {...register('name', { required: i18n('common.nameRequired') || 'Name is required' })} className="input" placeholder="ABC Supply" />
-                        {errors.name && <p className="text-sm text-n-crit mt-1">{errors.name.message}</p>}
+                        <label htmlFor="supplier-name" className="label">{i18n('common.name')} *</label>
+                        <input
+                            id="supplier-name"
+                            {...register('name', { required: i18n('common.nameRequired') })}
+                            className="input"
+                            placeholder={i18n('suppliers.namePlaceholder')}
+                            aria-invalid={!!errors.name}
+                            aria-describedby={errors.name ? 'supplier-name-error' : undefined}
+                        />
+                        {errors.name && <p id="supplier-name-error" className="text-sm text-n-crit mt-1">{errors.name.message}</p>}
                     </div>
                     <div>
-                        <label className="label">{i18n('suppliers.contactPerson')}</label>
-                        <input {...register('contactInfo')} className="input" placeholder="Ali Veli" />
+                        <label htmlFor="supplier-contact-info" className="label">{i18n('suppliers.contactPerson')}</label>
+                        <input
+                            id="supplier-contact-info"
+                            {...register('contactInfo')}
+                            className="input"
+                            placeholder={i18n('suppliers.contactPerson')}
+                        />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">{i18n('common.email')}</label>
-                            <input type="email" {...register('email')} className="input" placeholder="info@firma.com" />
+                            <label htmlFor="supplier-email" className="label">{i18n('common.email')}</label>
+                            <input
+                                id="supplier-email"
+                                type="email"
+                                {...register('email')}
+                                className="input"
+                                placeholder={i18n('suppliers.emailPlaceholder')}
+                            />
                         </div>
                         <div>
-                            <label className="label">{i18n('suppliers.phone')}</label>
-                            <input {...register('phone')} className="input" placeholder="+90 555 123 4567" />
+                            <label htmlFor="supplier-phone" className="label">{i18n('suppliers.phone')}</label>
+                            <input
+                                id="supplier-phone"
+                                {...register('phone')}
+                                className="input"
+                                placeholder={i18n('suppliers.phone')}
+                            />
                         </div>
                     </div>
                     <div>
-                        <label className="label">{i18n('suppliers.address')}</label>
-                        <textarea {...register('address')} className="input" rows={2} placeholder="Istanbul, Turkey" />
+                        <label htmlFor="supplier-address" className="label">{i18n('suppliers.address')}</label>
+                        <textarea
+                            id="supplier-address"
+                            {...register('address')}
+                            className="input"
+                            rows={2}
+                            placeholder={i18n('suppliers.addressPlaceholder')}
+                        />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={closeModal} className="btn-secondary">{i18n('common.cancel')}</button>

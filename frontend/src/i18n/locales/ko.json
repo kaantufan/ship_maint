@@ -1431,7 +1431,15 @@
     "dropHere": "여기에 사진을 놓으십시오...",
     "camera": "카메라",
     "gallery": "갤러리",
-    "invalidType": "{{name}}: 잘못된 파일 형식입니다. JPEG, PNG 또는 WebP를 사용하세요."
+    "invalidType": "{{name}}: 잘못된 파일 형식입니다. JPEG, PNG 또는 WebP를 사용하세요.",
+    "delete": "사진 삭제",
+    "deleteError": "사진을 삭제하지 못했습니다",
+    "tooLarge": "{{name}}: 파일이 너무 큽니다. 최대 10MB입니다.",
+    "addLimit": "사진을 {{count}}장만 더 추가할 수 있습니다.",
+    "uploadCountSuccess": "사진 {{count}}장을 업로드했습니다.",
+    "uploadError": "사진을 업로드하지 못했습니다.",
+    "captureSuccess": "사진을 촬영하고 업로드했습니다.",
+    "captureError": "촬영한 사진을 업로드하지 못했습니다."
   },
   "purchaseOrders": {
     "materialRequests": "자재 요청",
@@ -2778,6 +2786,11 @@
   "settings_branding_saved": "브랜딩 설정이 저장되었습니다",
   "settings_branding_resetDone": "기본 설정으로 초기화되었습니다",
   "settings_branding_logoUploaded": "로고가 업로드되었습니다",
+  "settings_branding_logoLabel": "로고",
+  "settings_branding_faviconLabel": "파비콘",
+  "settings_branding_faviconUploaded": "파비콘이 업로드되었습니다",
+  "settings_branding_backgroundUploaded": "배경이 업로드되었습니다",
+  "settings_branding_uploadFailed": "이미지를 업로드하지 못했습니다",
   "settings_branding_resetConfirmMsg": "모든 브랜딩 설정(색상, 로고, 파비콘, 배경)이 기본값으로 초기화됩니다. 이 작업은 되돌릴 수 없습니다.",
   "camera": {
     "permissionDenied": "카메라 권한이 거부되었습니다. 브라우저 설정에서 카메라 접근을 허용해 주세요.",
@@ -2898,7 +2911,11 @@
   "qr": {
     "title": "QR 코드",
     "print": "인쇄",
-    "loadError": "QR 코드를 불러올 수 없습니다."
+    "loadError": "QR 코드를 불러올 수 없습니다.",
+    "copyUrl": "URL 복사",
+    "urlCopied": "URL을 복사했습니다",
+    "copyFailed": "URL을 복사하지 못했습니다",
+    "downloaded": "{{format}} 다운로드 완료"
   },
   "trial": {
     "expired": "체험 기간이 만료되었습니다.",

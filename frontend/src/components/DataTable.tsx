@@ -159,7 +159,16 @@ export default function DataTable<T extends Record<string, any>>({
                                 <tr
                                     key={item[keyField] || index}
                                     onClick={onRowClick ? () => onRowClick(item) : undefined}
-                                    className={`transition-colors duration-180 ${onRowClick ? 'cursor-pointer' : ''}`}
+                                    onKeyDown={onRowClick ? (event) => {
+                                        if (event.target !== event.currentTarget) return;
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                            event.preventDefault();
+                                            onRowClick(item);
+                                        }
+                                    } : undefined}
+                                    role={onRowClick ? 'button' : undefined}
+                                    tabIndex={onRowClick ? 0 : undefined}
+                                    className={`transition-colors duration-180 ${onRowClick ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-n-accent' : ''}`}
                                     style={{ borderTop: index === 0 ? 'none' : '1px solid rgb(var(--n-border))' }}
                                     onMouseEnter={e => {
                                         (e.currentTarget as HTMLTableRowElement).style.background = 'rgb(var(--n-accent) / 0.09)';

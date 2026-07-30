@@ -12,8 +12,28 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor, cleanup } from '@testing-library/react';
+
+const refreshHarness = vi.hoisted(() => ({
+    refresh: vi.fn(),
+}));
+
+vi.mock('../services/sessionRefresh', () => {
+    class SessionSupersededError extends Error {
+        constructor() {
+            super('Session changed while refresh was in progress');
+            this.name = 'SessionSupersededError';
+        }
+    }
+    return {
+        refreshAndHydrateSession: refreshHarness.refresh,
+        SessionSupersededError,
+    };
+});
+
 import { useSocket } from './useSocket';
 import { useAuthStore } from '../store/authStore';
+import { useAdminStore } from '../store/adminStore';
+import { SessionSupersededError } from '../services/sessionRefresh';
 
 // ─── Mock socket.io-client ────────────────────────────────────────────────────
 
@@ -30,6 +50,9 @@ function createMockSocket() {
         disconnect: vi.fn(() => {
             socket.connected = false;
             listeners['disconnect']?.forEach((cb) => cb('transport close'));
+        }),
+        connect: vi.fn(() => {
+            socket.connected = true;
         }),
         emit: vi.fn(),
         _listeners: listeners,
@@ -60,6 +83,14 @@ beforeEach(() => {
         user: null,
         isAuthenticated: true,
     });
+    useAdminStore.setState({
+        impersonation: {
+            isImpersonating: false,
+            originalAdminToken: null,
+            impersonatedCompanyName: null,
+        },
+    });
+    refreshHarness.refresh.mockReset().mockResolvedValue('fresh-token');
     vi.clearAllMocks();
     mockIo.mockReturnValue(mockSocketInstance as any);
 });
@@ -72,6 +103,15 @@ afterEach(() => {
         user: null,
         isAuthenticated: false,
     });
+    useAdminStore.setState({
+        impersonation: {
+            isImpersonating: false,
+            originalAdminToken: null,
+            impersonatedCompanyName: null,
+        },
+    });
+    vi.useRealTimers();
+    vi.restoreAllMocks();
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -253,5 +293,124 @@ describe('useSocket — unmount cleanup', () => {
         const { unmount } = renderHook(() => useSocket());
         unmount();
         expect(mockSocketInstance.disconnect).toHaveBeenCalled();
+    });
+});
+
+describe('useSocket — guarded recovery paths', () => {
+    it('does not connect while an admin impersonation session is active', () => {
+        useAdminStore.setState({
+            impersonation: {
+                isImpersonating: true,
+                originalAdminToken: 'admin-token',
+                impersonatedCompanyName: 'Tenant',
+            },
+        });
+        const { result } = renderHook(() => useSocket());
+
+        expect(mockIo).not.toHaveBeenCalled();
+        act(() => result.current.connect());
+        expect(mockIo).not.toHaveBeenCalled();
+    });
+
+    it('does not duplicate a connected socket and replaces a disconnected instance', () => {
+        const { result } = renderHook(() => useSocket());
+        expect(mockIo).toHaveBeenCalledOnce();
+
+        mockSocketInstance.connected = true;
+        act(() => result.current.connect());
+        expect(mockIo).toHaveBeenCalledOnce();
+
+        mockSocketInstance.connected = false;
+        act(() => result.current.connect());
+        expect(mockSocketInstance.disconnect).toHaveBeenCalledOnce();
+        expect(mockIo).toHaveBeenCalledTimes(2);
+    });
+
+    it('uses fallback socket and connection error messages', async () => {
+        const { result } = renderHook(() => useSocket());
+
+        act(() => mockSocketInstance._trigger('connect_error', { message: '' }));
+        await waitFor(() => expect(result.current.error).toBe('Connection error'));
+
+        act(() => mockSocketInstance._trigger('error', 'Transport failed'));
+        expect(result.current.error).toBe('Transport failed');
+
+        act(() => mockSocketInstance._trigger('error', { message: '' }));
+        expect(result.current.error).toBe('Socket error');
+    });
+
+    it('does not rotate auth while realtime infrastructure is unavailable', async () => {
+        const { result } = renderHook(() => useSocket());
+
+        act(() => {
+            mockSocketInstance._trigger(
+                'connect_error',
+                new Error('REALTIME_UNAVAILABLE: revocation authority unavailable'),
+            );
+        });
+        await waitFor(() => {
+            expect(result.current.error).toContain('REALTIME_UNAVAILABLE');
+        });
+        expect(refreshHarness.refresh).not.toHaveBeenCalled();
+    });
+
+    it('deduplicates invalid-token recovery and logs out when refresh cannot recover', async () => {
+        let finishRefresh: ((value: string | null) => void) | undefined;
+        refreshHarness.refresh.mockReturnValue(new Promise((resolve) => {
+            finishRefresh = resolve;
+        }));
+        const logout = vi.spyOn(useAuthStore.getState(), 'logout').mockImplementation(() => undefined);
+        renderHook(() => useSocket());
+
+        act(() => {
+            mockSocketInstance._trigger('connect_error', new Error('Authentication error: invalid token'));
+            mockSocketInstance._trigger('connect_error', new Error('Authentication error: invalid token'));
+        });
+        expect(refreshHarness.refresh).toHaveBeenCalledOnce();
+
+        finishRefresh?.(null);
+        await waitFor(() => expect(logout).toHaveBeenCalledOnce());
+    });
+
+    it('preserves a newer session when socket refresh is superseded', async () => {
+        const logout = vi.spyOn(useAuthStore.getState(), 'logout').mockImplementation(() => undefined);
+        refreshHarness.refresh.mockRejectedValue(new SessionSupersededError());
+        useAuthStore.setState({ token: 'newer-token', isAuthenticated: true });
+        renderHook(() => useSocket());
+
+        act(() => {
+            mockSocketInstance._trigger('connect_error', new Error('Authentication error: invalid token'));
+        });
+        await waitFor(() => expect(refreshHarness.refresh).toHaveBeenCalledOnce());
+        await Promise.resolve();
+        expect(logout).not.toHaveBeenCalled();
+    });
+
+    it('reconnects after a realtime revocation outage while the principal remains valid', () => {
+        vi.useFakeTimers();
+        const { result } = renderHook(() => useSocket());
+
+        act(() => {
+            mockSocketInstance._trigger('auth:revoked', { reason: 'realtime-unavailable' });
+        });
+        expect(result.current.error).toBe('Realtime temporarily unavailable');
+        expect(refreshHarness.refresh).not.toHaveBeenCalled();
+
+        act(() => vi.advanceTimersByTime(10_000));
+        expect(mockSocketInstance.connect).toHaveBeenCalledOnce();
+    });
+
+    it('recovers ordinary auth revocation once and logs out on terminal failure', async () => {
+        refreshHarness.refresh.mockResolvedValue(null);
+        const logout = vi.spyOn(useAuthStore.getState(), 'logout').mockImplementation(() => undefined);
+        renderHook(() => useSocket());
+
+        act(() => {
+            mockSocketInstance._trigger('auth:revoked', { reason: 'role-changed' });
+            mockSocketInstance._trigger('auth:revoked', { reason: 'role-changed' });
+        });
+
+        await waitFor(() => expect(refreshHarness.refresh).toHaveBeenCalledOnce());
+        await waitFor(() => expect(logout).toHaveBeenCalledOnce());
     });
 });

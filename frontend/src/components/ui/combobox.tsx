@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { CaretDown as ChevronDown, X, MagnifyingGlass as Search } from '@phosphor-icons/react';
 
@@ -30,18 +31,23 @@ export function Combobox({
     options,
     value,
     onChange,
-    placeholder = 'Select...',
-    searchPlaceholder = 'Search...',
+    placeholder,
+    searchPlaceholder,
     disabled = false,
     multiple = false,
     clearable = false,
     className,
     label,
 }: ComboboxProps) {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = React.useState(false);
     const [search, setSearch] = React.useState('');
     const containerRef = React.useRef<HTMLDivElement>(null);
     const inputRef = React.useRef<HTMLInputElement>(null);
+    const labelId = React.useId();
+    const dropdownId = React.useId();
+    const resolvedPlaceholder = placeholder ?? t('common.select2');
+    const resolvedSearchPlaceholder = searchPlaceholder ?? t('common.search');
 
     const selectedValues = multiple
         ? (value as string[]) || []
@@ -106,14 +112,34 @@ export function Combobox({
     return (
         <div ref={containerRef} className={cn('relative', className)}>
             {label && (
-                <label className="block text-sm font-medium text-[rgb(var(--n-text-1))] mb-1.5">
+                <span id={labelId} className="block text-sm font-medium text-[rgb(var(--n-text-1))] mb-1.5">
                     {label}
-                </label>
+                </span>
             )}
 
             {/* Trigger / Input area */}
             <div
                 onClick={() => !disabled && setIsOpen(!isOpen)}
+                onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (disabled) return;
+                    if (event.key === 'Escape') {
+                        setIsOpen(false);
+                        return;
+                    }
+                    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        setIsOpen(event.key === 'ArrowDown' ? true : !isOpen);
+                    }
+                }}
+                role="combobox"
+                tabIndex={disabled ? -1 : 0}
+                aria-expanded={isOpen}
+                aria-controls={isOpen ? dropdownId : undefined}
+                aria-haspopup="listbox"
+                aria-disabled={disabled}
+                aria-labelledby={label ? labelId : undefined}
+                aria-label={label ? undefined : resolvedPlaceholder}
                 className={cn(
                     'min-h-[42px] px-3 py-2',
                     'rounded-lg',
@@ -127,7 +153,7 @@ export function Combobox({
                 )}
             >
                 {selectedOptions.length === 0 ? (
-                    <span className="text-[rgb(var(--n-muted))] text-sm">{placeholder}</span>
+                    <span className="text-[rgb(var(--n-muted))] text-sm">{resolvedPlaceholder}</span>
                 ) : (
                     selectedOptions.map((opt) => (
                         <span
@@ -143,10 +169,12 @@ export function Combobox({
                             {opt.label}
                             {multiple && (
                                 <button
+                                    type="button"
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         handleRemove(opt.value);
                                     }}
+                                    aria-label={`${t('common.remove')} ${opt.label}`}
                                     className="hover:text-[rgb(var(--n-crit))] transition-colors"
                                 >
                                     <X size={14} />
@@ -160,10 +188,12 @@ export function Combobox({
 
                 {clearable && selectedOptions.length > 0 && (
                     <button
+                        type="button"
                         onClick={(e) => {
                             e.stopPropagation();
                             handleClear();
                         }}
+                        aria-label={t('common.clear')}
                         className="p-1 text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-crit))] transition-colors"
                     >
                         <X size={16} />
@@ -182,6 +212,9 @@ export function Combobox({
             {/* Dropdown */}
             {isOpen && (
                 <div
+                    id={dropdownId}
+                    role="listbox"
+                    aria-multiselectable={multiple || undefined}
                     className={cn(
                         'absolute z-50 w-full mt-1',
                         'rounded-xl',
@@ -203,7 +236,8 @@ export function Combobox({
                                 type="text"
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
-                                placeholder={searchPlaceholder}
+                                placeholder={resolvedSearchPlaceholder}
+                                aria-label={resolvedSearchPlaceholder}
                                 className={cn(
                                     'w-full pl-9 pr-3 py-2',
                                     'rounded-lg text-sm',
@@ -220,14 +254,17 @@ export function Combobox({
                     <div className="max-h-60 overflow-y-auto p-1">
                         {filteredOptions.length === 0 ? (
                             <div className="px-3 py-4 text-sm text-[rgb(var(--n-muted))] text-center">
-                                No results found
+                                {t('common.noData')}
                             </div>
                         ) : (
                             filteredOptions.map((opt) => (
                                 <button
+                                    type="button"
                                     key={opt.value}
                                     onClick={() => handleSelect(opt.value)}
                                     disabled={opt.disabled}
+                                    role="option"
+                                    aria-selected={selectedValues.includes(opt.value)}
                                     className={cn(
                                         'w-full px-3 py-2 text-left',
                                         'rounded-lg text-sm',
@@ -262,15 +299,19 @@ export function TagInput({
     value = [],
     onChange,
     suggestions = [],
-    placeholder = 'Add tags...',
+    placeholder,
     maxTags,
     label,
     className,
     ...props
 }: TagInputProps) {
+    const { t } = useTranslation();
     const [inputValue, setInputValue] = React.useState('');
     const [showSuggestions, setShowSuggestions] = React.useState(false);
     const inputRef = React.useRef<HTMLInputElement>(null);
+    const generatedInputId = React.useId();
+    const inputId = props.id ?? generatedInputId;
+    const resolvedPlaceholder = placeholder ?? t('common.add');
 
     const addTag = (tag: string) => {
         const trimmed = tag.trim();
@@ -302,7 +343,7 @@ export function TagInput({
     return (
         <div className={cn('relative', className)}>
             {label && (
-                <label className="block text-sm font-medium text-[rgb(var(--n-text-1))] mb-1.5">
+                <label htmlFor={inputId} className="block text-sm font-medium text-[rgb(var(--n-text-1))] mb-1.5">
                     {label}
                 </label>
             )}
@@ -328,7 +369,9 @@ export function TagInput({
                     >
                         {tag}
                         <button
+                            type="button"
                             onClick={() => removeTag(tag)}
+                            aria-label={`${t('common.remove')} ${tag}`}
                             className="hover:text-[rgb(var(--n-crit))] transition-colors"
                         >
                             <X size={14} />
@@ -339,6 +382,7 @@ export function TagInput({
                 {(!maxTags || value.length < maxTags) && (
                     <input
                         ref={inputRef}
+                        id={inputId}
                         type="text"
                         value={inputValue}
                         onChange={(e) => {
@@ -347,7 +391,7 @@ export function TagInput({
                         }}
                         onKeyDown={handleKeyDown}
                         onFocus={() => setShowSuggestions(true)}
-                        placeholder={value.length === 0 ? placeholder : ''}
+                        placeholder={value.length === 0 ? resolvedPlaceholder : ''}
                         className={cn(
                             'flex-1 min-w-[80px] bg-transparent',
                             'text-sm text-[rgb(var(--n-text-0))]',
@@ -374,6 +418,7 @@ export function TagInput({
                     <div className="p-1">
                         {filteredSuggestions.map((suggestion) => (
                             <button
+                                type="button"
                                 key={suggestion}
                                 onClick={() => {
                                     addTag(suggestion);

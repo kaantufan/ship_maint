@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
 
@@ -9,7 +9,9 @@ const {
     mockPartsAPI,
     mockInventoryAPI,
     mockBomAPI,
+    mockRunningHoursAPI,
     mockAuthState,
+    mockFacilityState,
     mockCapabilities,
     mockToast,
 } = vi.hoisted(() => ({
@@ -18,6 +20,7 @@ const {
     mockPartsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     mockInventoryAPI: { getAll: vi.fn() },
     mockBomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    mockRunningHoursAPI: { update: vi.fn() },
     mockAuthState: {
         user: {
             id: 'admin-1',
@@ -28,6 +31,10 @@ const {
             companyName: 'Neryth',
         },
     },
+    mockFacilityState: {
+        currentFacility: { id: 'facility-1', name: 'Current facility', slaEnabled: false } as any,
+        setCurrentFacility: vi.fn(),
+    },
     mockCapabilities: { 'sla.configure': true } as Record<string, boolean>,
     mockToast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -36,10 +43,14 @@ vi.mock('../services/api', () => ({
     facilitiesAPI: mockFacilitiesAPI,
     systemsAPI: mockSystemsAPI,
     partsAPI: mockPartsAPI,
-    runningHoursAPI: { update: vi.fn() },
+    runningHoursAPI: mockRunningHoursAPI,
     bomAPI: mockBomAPI,
     inventoryAPI: mockInventoryAPI,
     qrAPI: { getQRInfo: vi.fn() },
+}));
+
+vi.mock('../store/facilityStore', () => ({
+    useFacilityStore: (selector: (state: typeof mockFacilityState) => unknown) => selector(mockFacilityState),
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -70,9 +81,41 @@ vi.mock('../hooks/useCapabilities', () => ({
     }),
 }));
 
+vi.mock('../components/measurements/ManualMeasurementForm', () => ({
+    default: ({
+        partId,
+        onSuccess,
+        onCancel,
+    }: {
+        partId: string;
+        onSuccess: () => void;
+        onCancel: () => void;
+    }) => (
+        <div>
+            <span>measurement-form-{partId}</span>
+            <button type="button" onClick={onSuccess}>measurement-success</button>
+            <button type="button" onClick={onCancel}>measurement-cancel</button>
+        </div>
+    ),
+}));
+
+vi.mock('../components/QRPrintSheet', () => ({
+    default: ({ facilityId, onClose }: { facilityId: string; onClose: () => void }) => (
+        <div>
+            <span>qr-print-{facilityId}</span>
+            <button type="button" onClick={onClose}>qr-print-close</button>
+        </div>
+    ),
+}));
+
 const translations: Record<string, string> = {
+    'common.add': 'Add',
+    'common.cancel': 'Cancel',
+    'common.close': 'Close',
     'common.edit': 'Edit',
     'common.delete': 'Delete',
+    'common.remove': 'Remove',
+    'common.update': 'Update',
     'facilities.backToList': 'Back to Facilities',
     'facilities.addSystem': 'Add System',
     'facilities.addPart': 'Add Part',
@@ -147,6 +190,7 @@ function renderPage() {
             >
                 <Routes>
                     <Route path="/facilities/:id" element={<FacilityRoute />} />
+                    <Route path="/facilities" element={<div>Facilities index</div>} />
                 </Routes>
             </MemoryRouter>
         </QueryClientProvider>,
@@ -159,9 +203,19 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         vi.clearAllMocks();
         mockCapabilities['sla.configure'] = true;
         mockAuthState.user.role = 'ADMIN';
+        mockFacilityState.currentFacility = { id: 'facility-1', name: 'Current facility', slaEnabled: false };
         mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        mockFacilitiesAPI.setSlaModule.mockResolvedValue({ success: true, data: {} });
+        mockSystemsAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockSystemsAPI.update.mockResolvedValue({ success: true, data: {} });
+        mockSystemsAPI.delete.mockResolvedValue({ success: true, data: {} });
+        mockPartsAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+        mockPartsAPI.delete.mockResolvedValue({ success: true, data: {} });
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true, data: {} });
         mockBomAPI.getByPart.mockResolvedValue({ success: true, data: [] });
         mockBomAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockBomAPI.delete.mockResolvedValue({ success: true, data: {} });
         mockInventoryAPI.getAll.mockResolvedValue({ success: true, data: [] });
     });
 
@@ -231,6 +285,10 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         });
         fireEvent.click(toggle);
         await waitFor(() => expect(mockFacilitiesAPI.setSlaModule).toHaveBeenCalledWith(facility.id, true));
+        await waitFor(() => expect(mockFacilityState.setCurrentFacility).toHaveBeenCalledWith({
+            ...mockFacilityState.currentFacility,
+            slaEnabled: true,
+        }));
     });
 
     it('does not expose the SLA module toggle to SUPER_ADMIN when the capability matrix denies configuration', async () => {
@@ -262,7 +320,7 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         }));
         const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
         fireEvent.change(nameInput, { target: { value: facility.systems[0].parts[0].name } });
-        const submit = screen.getByRole('button', { name: 'common.update' });
+        const submit = screen.getByRole('button', { name: 'Update' });
         fireEvent.submit(nameInput.closest('form')!);
 
         await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledWith(
@@ -292,7 +350,7 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         fireEvent.change(screen.getByPlaceholderText('facilities.systemNamePlaceholder'), {
             target: { value: 'Emergency generator' },
         });
-        const submit = screen.getByRole('button', { name: 'common.add' });
+        const submit = screen.getByRole('button', { name: 'Add' });
         fireEvent.click(submit);
 
         await waitFor(() => expect(mockSystemsAPI.create).toHaveBeenCalled());
@@ -408,6 +466,264 @@ describe('FacilityDetail responsive hierarchy actions', () => {
             }),
         ));
     });
+
+    it('renders loading and no-data states without exposing stale hierarchy content', async () => {
+        let resolveFacility!: (value: unknown) => void;
+        mockFacilitiesAPI.getById.mockReturnValueOnce(new Promise((resolve) => {
+            resolveFacility = resolve;
+        }));
+        const { container } = renderPage();
+
+        expect(container.querySelectorAll('.skeleton')).toHaveLength(4);
+        expect(screen.queryByRole('heading', { name: facility.name })).toBeNull();
+
+        resolveFacility({ data: null });
+        expect(await screen.findByText('facilities.loadDetailError')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Back to Facilities' }));
+        expect(await screen.findByText('Facilities index')).toBeInTheDocument();
+    });
+
+    it('shows an empty hierarchy and hides management actions from a viewer', async () => {
+        mockAuthState.user.role = 'VIEWER';
+        mockFacilitiesAPI.getById.mockResolvedValueOnce({
+            data: { ...facility, systems: [] },
+        });
+
+        renderPage();
+
+        expect(await screen.findByText('facilities.noSystems')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Add System' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Print labels' })).toBeNull();
+    });
+
+    it('updates and deletes a system through explicit confirmation', async () => {
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', {
+            name: `Edit: ${facility.systems[0].name}`,
+        }));
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Emergency power system' } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockSystemsAPI.update).toHaveBeenCalledWith('system-1', {
+            name: 'Emergency power system',
+            description: undefined,
+        }));
+        await waitFor(() => expect(screen.queryByPlaceholderText('facilities.systemNamePlaceholder'))
+            .not.toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole('button', {
+            name: `Delete: ${facility.systems[0].name}`,
+        }));
+        const confirmDialog = await screen.findByRole('dialog', {
+            name: 'facilities.deleteItemTitle',
+        });
+        fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete' }));
+
+        await waitFor(() => expect(mockSystemsAPI.delete).toHaveBeenCalledWith('system-1'));
+        await waitFor(() => expect(screen.queryByRole('dialog', {
+            name: 'facilities.deleteItemTitle',
+        })).not.toBeInTheDocument());
+    });
+
+    it('keeps system editing recoverable when update and delete requests fail', async () => {
+        mockSystemsAPI.update.mockRejectedValueOnce({
+            response: { data: { error: 'System update rejected' } },
+        });
+        mockSystemsAPI.delete.mockRejectedValueOnce(new Error('network down'));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', {
+            name: `Edit: ${facility.systems[0].name}`,
+        }));
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Rejected edit' } });
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('System update rejected'));
+        expect(nameInput).toHaveValue('Rejected edit');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        fireEvent.click(screen.getByRole('button', {
+            name: `Delete: ${facility.systems[0].name}`,
+        }));
+        fireEvent.click(within(await screen.findByRole('dialog', {
+            name: 'facilities.deleteItemTitle',
+        })).getByRole('button', { name: 'Delete' }));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'facilities.systemDeleteFailed',
+        ));
+        expect(screen.getByRole('dialog', {
+            name: 'facilities.deleteItemTitle',
+        })).toBeInTheDocument();
+    });
+
+    it('creates and deletes parts while preserving facility hierarchy scope', async () => {
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', {
+            name: `Add Part: ${facility.systems[0].name}`,
+        }));
+        const partName = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(partName, { target: { value: 'Emergency coolant pump' } });
+        const partForm = partName.closest('form')!;
+        fireEvent.change(partForm.querySelector('input[name="partNumber"]')!, {
+            target: { value: '  EP-200  ' },
+        });
+        fireEvent.click(within(partForm).getByRole('checkbox', {
+            name: 'runningHours.tracking',
+        }));
+        fireEvent.change(within(partForm).getByPlaceholderText('500'), {
+            target: { value: '750' },
+        });
+        fireEvent.submit(partForm);
+
+        await waitFor(() => expect(mockPartsAPI.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                name: 'Emergency coolant pump',
+                partNumber: 'EP-200',
+                systemId: 'system-1',
+                runningHoursEnabled: true,
+                maintenanceIntervalHours: 750,
+            }),
+        ));
+        await waitFor(() => expect(screen.queryByPlaceholderText('facilities.partNamePlaceholder'))
+            .not.toBeInTheDocument());
+
+        const systemToggle = screen.getByRole('button', { expanded: false });
+        fireEvent.click(systemToggle);
+        fireEvent.click(screen.getByRole('button', {
+            name: `Delete: ${facility.systems[0].parts[0].name}`,
+        }));
+        fireEvent.click(within(await screen.findByRole('dialog', {
+            name: 'facilities.deleteItemTitle',
+        })).getByRole('button', { name: 'Delete' }));
+
+        await waitFor(() => expect(mockPartsAPI.delete).toHaveBeenCalledWith('part-1'));
+    });
+
+    it('surfaces part create, update, and delete failures without closing the active control', async () => {
+        mockPartsAPI.create.mockRejectedValueOnce({
+            response: { data: { error: 'Part create rejected' } },
+        });
+        mockPartsAPI.update.mockRejectedValueOnce({
+            response: { data: { error: { message: 'Part update rejected' } } },
+        });
+        mockPartsAPI.delete.mockRejectedValueOnce(new Error('offline'));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', {
+            name: `Add Part: ${facility.systems[0].name}`,
+        }));
+        let nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Rejected part' } });
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part create rejected'));
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        fireEvent.click(screen.getByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', {
+            name: `Edit: ${facility.systems[0].parts[0].name}`,
+        }));
+        nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Rejected update' } });
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part update rejected'));
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        fireEvent.click(screen.getByRole('button', {
+            name: `Delete: ${facility.systems[0].parts[0].name}`,
+        }));
+        fireEvent.click(within(await screen.findByRole('dialog', {
+            name: 'facilities.deleteItemTitle',
+        })).getByRole('button', { name: 'Delete' }));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'facilities.partDeleteFailed',
+        ));
+    });
+
+    it('validates and persists monotonic running hours with optional notes', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        const updateCounter = screen.getByRole('button', {
+            name: `Update counter: ${facility.systems[0].parts[0].name}`,
+        });
+
+        fireEvent.click(updateCounter);
+        let dialog = await screen.findByRole('dialog', { name: 'Update counter' });
+        let reading = within(dialog).getByPlaceholderText('>= 120');
+        fireEvent.change(reading, { target: { value: '-1' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Update' }));
+        expect(mockToast.error).toHaveBeenLastCalledWith('runningHours.invalidValue');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+
+        fireEvent.change(reading, { target: { value: '100' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Update' }));
+        expect(mockToast.error).toHaveBeenLastCalledWith('runningHours.valueTooLow');
+
+        fireEvent.change(reading, { target: { value: '150.5' } });
+        fireEvent.change(within(dialog).getByPlaceholderText('runningHours.notePlaceholder'), {
+            target: { value: 'Shift handover reading' },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Update' }));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith(
+            'part-1',
+            150.5,
+            'Shift handover reading',
+        ));
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Update counter' }))
+            .not.toBeInTheDocument());
+
+        mockRunningHoursAPI.update.mockRejectedValueOnce({
+            response: { data: { error: 'Counter locked' } },
+        });
+        fireEvent.click(updateCounter);
+        dialog = await screen.findByRole('dialog', { name: 'Update counter' });
+        reading = within(dialog).getByPlaceholderText('>= 120');
+        fireEvent.change(reading, { target: { value: '160' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Update' }));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Counter locked'));
+        expect(dialog).toBeInTheDocument();
+    });
+
+    it('opens and closes manual measurement and QR print workflows', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+
+        const measurementButton = screen.getByRole('button', {
+            name: `Add measurement: ${facility.systems[0].parts[0].name}`,
+        });
+        fireEvent.click(measurementButton);
+        expect(await screen.findByText('measurement-form-part-1')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'measurement-success' }));
+        await waitFor(() => expect(screen.queryByText('measurement-form-part-1'))
+            .not.toBeInTheDocument());
+
+        fireEvent.click(measurementButton);
+        fireEvent.click(await screen.findByRole('button', { name: 'measurement-cancel' }));
+        await waitFor(() => expect(screen.queryByText('measurement-form-part-1'))
+            .not.toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole('button', { name: 'Print labels' }));
+        expect(await screen.findByText('qr-print-facility-1')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'qr-print-close' }));
+        await waitFor(() => expect(screen.queryByText('qr-print-facility-1'))
+            .not.toBeInTheDocument());
+    });
+
+    it('keeps the SLA value unchanged and reports the canonical toggle error', async () => {
+        mockFacilitiesAPI.setSlaModule.mockRejectedValueOnce({
+            response: { data: { error: { message: 'SLA policy denied' } } },
+        });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('switch', {
+            name: 'facilities.slaModule',
+        }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('SLA policy denied'));
+        expect(mockFacilityState.setCurrentFacility).not.toHaveBeenCalled();
+    });
 });
 
 const facilityOneItem = {
@@ -449,11 +765,14 @@ async function openBomModal() {
 describe('FacilityDetail facility-scoped BOM inventory', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockFacilityState.currentFacility = { id: 'facility-1', name: 'Current facility', slaEnabled: false };
         mockFacilitiesAPI.getById.mockImplementation(async (facilityId: string) => ({
             data: { ...facility, id: facilityId },
         }));
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true, data: {} });
         mockBomAPI.getByPart.mockResolvedValue({ success: true, data: [] });
         mockBomAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockBomAPI.delete.mockResolvedValue({ success: true, data: {} });
         mockInventoryAPI.getAll.mockResolvedValue({ success: true, data: [] });
     });
 
@@ -580,5 +899,61 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
             quantity: '1',
             notes: undefined,
         }));
+    });
+
+    it('rejects invalid quantities and reports failed BOM creation safely', async () => {
+        mockInventoryAPI.getAll.mockResolvedValue({ success: true, data: [facilityOneItem] });
+        mockBomAPI.create.mockRejectedValueOnce({
+            response: { data: { error: 'Material write denied' } },
+        });
+        renderPage();
+        await openBomModal();
+
+        const dialog = await screen.findByRole('dialog', { name: 'Bill of materials' });
+        fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'item-1' } });
+        const quantity = dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+        fireEvent.change(quantity, { target: { value: '0' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add material' }));
+        expect(mockToast.error).toHaveBeenLastCalledWith('bom.qtyMin');
+        expect(mockBomAPI.create).not.toHaveBeenCalled();
+
+        fireEvent.change(quantity, { target: { value: '2.5' } });
+        fireEvent.change(within(dialog).getByPlaceholderText('common.optional'), {
+            target: { value: 'Critical spare' },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add material' }));
+        await waitFor(() => expect(mockBomAPI.create).toHaveBeenCalledWith('part-1', {
+            inventoryItemId: 'item-1',
+            quantity: '2.5',
+            notes: 'Critical spare',
+        }));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Material write denied'));
+    });
+
+    it('removes an existing BOM entry and leaves it actionable after an API failure', async () => {
+        const bomEntry = {
+            id: 'bom-1',
+            quantity: '3',
+            notes: 'On-board stock',
+            partId: 'part-1',
+            inventoryItemId: 'item-1',
+            inventoryItem: { ...facilityOneItem, currentStock: 1 },
+            companyId: 'company-1',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        };
+        mockBomAPI.getByPart.mockResolvedValue({ success: true, data: [bomEntry] });
+        renderPage();
+        await openBomModal();
+
+        fireEvent.click(await screen.findByTitle('Remove'));
+        await waitFor(() => expect(mockBomAPI.delete).toHaveBeenCalledWith('part-1', 'bom-1'));
+        await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('bom.removed'));
+
+        mockBomAPI.delete.mockRejectedValueOnce({
+            response: { data: { error: 'Material is in use' } },
+        });
+        fireEvent.click(screen.getByTitle('Remove'));
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Material is in use'));
     });
 });

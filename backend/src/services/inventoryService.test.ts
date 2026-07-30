@@ -5,6 +5,7 @@ import {
     assignLegacyInventoryFacility,
     createInventoryItem,
     deleteInventoryItem,
+    deleteSupplierWithInventoryCleanup,
     InventoryServiceError,
     recordInventoryAdjustment,
     updateInventoryItem,
@@ -503,5 +504,235 @@ describe('CP2 linked stock delta contract', () => {
         expect(tx.inventoryItem.findFirst).not.toHaveBeenCalled();
         expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
         expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['direction', { direction: 'SIDEWAYS' }],
+        ['expected version zero', { expectedVersion: 0 }],
+        ['unsafe expected version', { expectedVersion: Number.MAX_SAFE_INTEGER + 1 }],
+        ['missing company', { companyId: '' }],
+        ['missing facility', { facilityId: '' }],
+        ['missing item', { itemId: '' }],
+        ['missing actor', { actor: null }],
+        ['missing actor id', { actor: { id: '', name: actor.name } }],
+        ['blank actor name', { actor: { id: actor.id, name: ' ' } }],
+        ['non-string reason', { reason: null }],
+        ['blank reason', { reason: ' ' }],
+        ['oversized reason', { reason: 'x'.repeat(1001) }],
+        ['missing parent', { parent: null }],
+        ['array parent', { parent: [] }],
+    ])('rejects malformed linked command envelope: %s', async (_name, override) => {
+        const tx = mockDb();
+        await expect(applyLinkedStockDelta(tx, { ...input, ...override } as any))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the owning inventory command is missing or crosses tenant/facility scope', async () => {
+        const commandInput = {
+            ...input,
+            parent: { workOrderId: 'work-order-1' },
+            inventoryCommandId: 'inventory-command-1',
+        };
+
+        const missing = mockDb();
+        missing.inventoryCommand.findFirst.mockResolvedValue(null);
+        await expect(applyLinkedStockDelta(missing, commandInput))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_COMMAND_CONTEXT_INVALID' });
+
+        const foreign = mockDb();
+        foreign.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'inventory-command-1',
+            companyId: 'other-company',
+            workOrderFacilityId: facilityId,
+        });
+        await expect(applyLinkedStockDelta(foreign, commandInput))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_COMMAND_CONTEXT_INVALID' });
+
+        const wrongFacility = mockDb();
+        wrongFacility.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'inventory-command-1',
+            companyId: actor.companyId,
+            workOrderFacilityId: 'other-facility',
+        });
+        await expect(applyLinkedStockDelta(wrongFacility, commandInput))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_COMMAND_CONTEXT_INVALID' });
+    });
+
+    it('persists return and purchase-receipt provenance without losing command ownership', async () => {
+        const workOrderTx = mockDb();
+        workOrderTx.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'inventory-command-1',
+            companyId: actor.companyId,
+            workOrderFacilityId: facilityId,
+        });
+        const returned = await applyLinkedStockDelta(workOrderTx, {
+            ...input,
+            direction: 'IN',
+            parent: { workOrderId: 'work-order-1' },
+            inventoryCommandId: 'inventory-command-1',
+            reason: 'Unused part returned',
+        });
+        expect(returned).toMatchObject({
+            type: 'IN',
+            inventoryCommandId: 'inventory-command-1',
+            workOrderId: 'work-order-1',
+            maintenanceRecordId: null,
+            newStock: '12',
+        });
+        expect(workOrderTx.stockMovement.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ source: 'WORK_ORDER_RETURN' }),
+        });
+
+        const purchaseTx = mockDb();
+        const received = await applyLinkedStockDelta(purchaseTx, {
+            ...input,
+            direction: 'IN',
+            parent: { purchaseOrderId: 'purchase-order-1', purchaseOrderItemId: 'line-1' },
+            procurementCommandId: 'procurement-command-1',
+            reason: 'Dock receipt',
+        });
+        expect(received.reason).toContain('PO_RECEIPT purchaseOrderId=purchase-order-1');
+        expect(purchaseTx.stockMovement.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                source: 'PURCHASE_RECEIPT',
+                procurementCommandId: 'procurement-command-1',
+            }),
+        });
+    });
+
+    it('rejects a purchase receipt whose canonical evidence would exceed the ledger limit', async () => {
+        const tx = mockDb();
+        await expect(applyLinkedStockDelta(tx, {
+            ...input,
+            direction: 'IN',
+            parent: { purchaseOrderId: 'purchase-order-1', purchaseOrderItemId: 'line-1' },
+            reason: 'x'.repeat(980),
+        })).rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['item disappeared', null, 'INVENTORY_ITEM_NOT_FOUND'],
+        ['stock was consumed', {
+            id: 'item-1', currentStock: decimal(1), version: 1, facilityId,
+        }, 'INSUFFICIENT_STOCK'],
+    ])('classifies a zero-row OUT CAS when %s', async (_name, latest, code) => {
+        const tx = mockDb();
+        tx.inventoryItem.updateMany.mockResolvedValue({ count: 0 });
+        tx.inventoryItem.findFirst
+            .mockResolvedValueOnce({
+                id: 'item-1', currentStock: decimal(2), version: 1, facilityId,
+            })
+            .mockResolvedValueOnce(latest);
+        await expect(applyLinkedStockDelta(tx, input))
+            .rejects.toMatchObject({ code });
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+
+    it('classifies an IN overflow introduced between the scoped read and CAS', async () => {
+        const tx = mockDb();
+        tx.inventoryItem.updateMany.mockResolvedValue({ count: 0 });
+        tx.inventoryItem.findFirst
+            .mockResolvedValueOnce({
+                id: 'item-1',
+                currentStock: decimal('999999999999998.999'),
+                version: 1,
+                facilityId,
+            })
+            .mockResolvedValueOnce({
+                id: 'item-1',
+                currentStock: decimal('999999999999999.999'),
+                version: 1,
+                facilityId,
+            });
+        await expect(applyLinkedStockDelta(tx, { ...input, direction: 'IN', quantity: quantity(1) }))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_STOCK_OVERFLOW' });
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('inventory catalog branch and cleanup contract', () => {
+    let db: ReturnType<typeof mockDb>;
+    beforeEach(() => { db = mockDb(); });
+
+    it.each([
+        ['missing name', { facilityId }],
+        ['blank unit', { name: 'Bolt', unit: ' ', facilityId }],
+        ['oversized name', { name: 'x'.repeat(256), facilityId }],
+        ['invalid minimum', { name: 'Bolt', minimumStock: -1, facilityId }],
+        ['opening stock injection', { name: 'Bolt', currentStock: 1, facilityId }],
+    ])('rejects invalid catalog creation input: %s', async (_name, value) => {
+        await expect(createInventoryItem(db, value as any, actor))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        expect(db.inventoryItem.create).not.toHaveBeenCalled();
+    });
+
+    it('maps inactive facilities and unique conflicts without leaking raw persistence errors', async () => {
+        db.facility.findFirst.mockResolvedValueOnce(null);
+        await expect(createInventoryItem(db, { name: 'Bolt', facilityId }, actor))
+            .rejects.toMatchObject({ status: 403, code: 'FACILITY_ACCESS_DENIED' });
+
+        const conflict = mockDb();
+        conflict.$transaction.mockRejectedValueOnce({ code: 'P2002' });
+        await expect(createInventoryItem(conflict, { name: 'Bolt', facilityId }, actor))
+            .rejects.toMatchObject({ status: 409, code: 'PART_NUMBER_CONFLICT' });
+    });
+
+    it('locks supplier deletion, clears active links, and preserves the supplier name snapshot', async () => {
+        db.$queryRaw.mockResolvedValueOnce([{ id: 'supplier-1', name: 'Legacy Supplier' }]);
+        db.supplier.update = vi.fn().mockResolvedValue({ id: 'supplier-1' });
+
+        await expect(deleteSupplierWithInventoryCleanup(db, 'supplier-1', actor))
+            .resolves.toEqual({ id: 'supplier-1' });
+        expect(db.$queryRaw.mock.calls[0][0].strings.join('?')).toContain('FOR UPDATE');
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith({
+            where: {
+                companyId: actor.companyId,
+                supplierId: 'supplier-1',
+                deletedAt: null,
+            },
+            data: {
+                supplierId: null,
+                supplierNameSnapshot: 'Legacy Supplier',
+            },
+        });
+    });
+
+    it('does not delete an absent supplier or any linked inventory rows', async () => {
+        db.supplier.update = vi.fn();
+        await expect(deleteSupplierWithInventoryCleanup(db, 'missing-supplier', actor))
+            .rejects.toMatchObject({ status: 404, code: 'SUPPLIER_NOT_FOUND' });
+        expect(db.inventoryItem.updateMany).not.toHaveBeenCalled();
+        expect(db.supplier.update).not.toHaveBeenCalled();
+    });
+
+    it('fails catalog updates closed on empty commands, lost CAS, and disappeared rows', async () => {
+        await expect(updateInventoryItem(db, 'item-1', { expectedVersion: 1 }, actor))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+
+        const lostCas = mockDb();
+        lostCas.inventoryItem.updateMany.mockResolvedValueOnce({ count: 0 });
+        await expect(updateInventoryItem(lostCas, 'item-1', { name: 'Changed', expectedVersion: 1 }, actor))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+
+        const disappeared = mockDb();
+        disappeared.inventoryItem.findFirst
+            .mockResolvedValueOnce({
+                id: 'item-1', name: 'Bolt', currentStock: decimal(10),
+                minimumStock: decimal(3), version: 1, facilityId,
+            })
+            .mockResolvedValueOnce(null);
+        await expect(updateInventoryItem(disappeared, 'item-1', { name: 'Changed', expectedVersion: 1 }, actor))
+            .rejects.toMatchObject({ status: 404, code: 'INVENTORY_ITEM_NOT_FOUND' });
+    });
+
+    it('deletes an unreferenced item through a version-scoped CAS', async () => {
+        await expect(deleteInventoryItem(db, 'item-1', 1, actor))
+            .resolves.toEqual({ id: 'item-1', version: 2 });
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'item-1', version: { equals: 1, lt: 2_147_483_647 } }),
+        }));
     });
 });

@@ -1431,7 +1431,15 @@
     "dropHere": "将照片拖放到此处……",
     "camera": "相机",
     "gallery": "相册",
-    "invalidType": "{{name}}：文件类型无效。请使用 JPEG、PNG 或 WebP 格式。"
+    "invalidType": "{{name}}：文件类型无效。请使用 JPEG、PNG 或 WebP 格式。",
+    "delete": "删除照片",
+    "deleteError": "无法删除照片",
+    "tooLarge": "{{name}}：文件过大，最大为10MB。",
+    "addLimit": "您只能再添加{{count}}张照片。",
+    "uploadCountSuccess": "已上传{{count}}张照片。",
+    "uploadError": "无法上传照片。",
+    "captureSuccess": "照片已拍摄并上传。",
+    "captureError": "无法上传拍摄的照片。"
   },
   "purchaseOrders": {
     "materialRequests": "物料申请",
@@ -2778,6 +2786,11 @@
   "settings_branding_saved": "品牌设置已保存",
   "settings_branding_resetDone": "已重置为默认设置",
   "settings_branding_logoUploaded": "徽标已上传",
+  "settings_branding_logoLabel": "徽标",
+  "settings_branding_faviconLabel": "网站图标",
+  "settings_branding_faviconUploaded": "网站图标已上传",
+  "settings_branding_backgroundUploaded": "背景已上传",
+  "settings_branding_uploadFailed": "图片上传失败",
   "settings_branding_resetConfirmMsg": "所有品牌设置（颜色、徽标、favicon、背景）将恢复为默认值。此操作无法撤销。",
   "camera": {
     "permissionDenied": "摄像头权限被拒绝。请在浏览器设置中允许访问摄像头。",
@@ -2898,7 +2911,11 @@
   "qr": {
     "title": "二维码",
     "print": "打印",
-    "loadError": "二维码加载失败。"
+    "loadError": "二维码加载失败。",
+    "copyUrl": "复制URL",
+    "urlCopied": "URL已复制",
+    "copyFailed": "无法复制URL",
+    "downloaded": "{{format}}已下载"
   },
   "trial": {
     "expired": "您的试用期已结束。",

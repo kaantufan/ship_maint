@@ -1507,7 +1507,15 @@
     "maxAllowed": "Maximum {max} photos allowed. You can upload {remaining} more.",
     "camera": "Camera",
     "gallery": "Gallery",
-    "invalidType": "{{name}}: Invalid file type. Use JPEG, PNG, or WebP."
+    "invalidType": "{{name}}: Invalid file type. Use JPEG, PNG, or WebP.",
+    "delete": "Delete photo",
+    "deleteError": "Failed to delete photo",
+    "tooLarge": "{{name}}: Too large. Maximum 10MB.",
+    "addLimit": "You can only add {{count}} more photo(s).",
+    "uploadCountSuccess": "{{count}} photo(s) uploaded.",
+    "uploadError": "Failed to upload photos.",
+    "captureSuccess": "Photo captured and uploaded.",
+    "captureError": "Failed to upload captured photo."
   },
   "commandPalette": {
     "title": "Command Palette",
@@ -2968,6 +2976,11 @@
   "settings_branding_saved": "Branding settings saved",
   "settings_branding_resetDone": "Reset to default settings",
   "settings_branding_logoUploaded": "Logo uploaded",
+  "settings_branding_logoLabel": "Logo",
+  "settings_branding_faviconLabel": "Favicon",
+  "settings_branding_faviconUploaded": "Favicon uploaded",
+  "settings_branding_backgroundUploaded": "Background uploaded",
+  "settings_branding_uploadFailed": "Image upload failed",
   "settings_branding_resetConfirmMsg": "All branding settings (colors, logo, favicon, background) will be reset to defaults. This action cannot be undone.",
   "camera": {
     "permissionDenied": "Camera permission denied. Please allow camera access in your browser settings.",
@@ -3088,7 +3101,11 @@
   "qr": {
     "title": "QR Code",
     "print": "Print",
-    "loadError": "Failed to load QR code."
+    "loadError": "Failed to load QR code.",
+    "copyUrl": "Copy URL",
+    "urlCopied": "URL copied",
+    "copyFailed": "Could not copy URL",
+    "downloaded": "{{format}} downloaded"
   },
   "trial": {
     "expired": "Your trial has expired.",

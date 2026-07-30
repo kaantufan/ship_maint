@@ -1507,7 +1507,15 @@
     "maxAllowed": "En fazla {max} fotoğraf yüklenebilir. {remaining} fotoğraf daha yükleyebilirsiniz.",
     "camera": "Kamera",
     "gallery": "Galeri",
-    "invalidType": "{{name}}: Geçersiz dosya türü. JPEG, PNG veya WebP kullanın."
+    "invalidType": "{{name}}: Geçersiz dosya türü. JPEG, PNG veya WebP kullanın.",
+    "delete": "Fotoğrafı sil",
+    "deleteError": "Fotoğraf silinemedi",
+    "tooLarge": "{{name}}: Dosya çok büyük. En fazla 10MB olabilir.",
+    "addLimit": "Yalnızca {{count}} fotoğraf daha ekleyebilirsiniz.",
+    "uploadCountSuccess": "{{count}} fotoğraf yüklendi.",
+    "uploadError": "Fotoğraflar yüklenemedi.",
+    "captureSuccess": "Fotoğraf çekildi ve yüklendi.",
+    "captureError": "Çekilen fotoğraf yüklenemedi."
   },
   "commandPalette": {
     "title": "Komut Paleti",
@@ -2863,6 +2871,11 @@
   "settings_branding_saved": "Marka ayarları kaydedildi",
   "settings_branding_resetDone": "Varsayılan ayarlara sıfırlandı",
   "settings_branding_logoUploaded": "Logo yüklendi",
+  "settings_branding_logoLabel": "Logo",
+  "settings_branding_faviconLabel": "Favicon",
+  "settings_branding_faviconUploaded": "Favicon yüklendi",
+  "settings_branding_backgroundUploaded": "Arka plan yüklendi",
+  "settings_branding_uploadFailed": "Görsel yüklenemedi",
   "settings_branding_resetConfirmMsg": "Tüm marka ayarları (renkler, logo, favicon, arka plan) varsayılana sıfırlanacak. Bu işlem geri alınamaz.",
   "camera": {
     "permissionDenied": "Kamera izni reddedildi. Lütfen tarayıcı ayarlarından kamera erişimine izin verin.",
@@ -2983,7 +2996,11 @@
   "qr": {
     "title": "QR Kodu",
     "print": "Yazdır",
-    "loadError": "QR kodu yüklenemedi."
+    "loadError": "QR kodu yüklenemedi.",
+    "copyUrl": "URL'yi kopyala",
+    "urlCopied": "URL kopyalandı",
+    "copyFailed": "URL kopyalanamadı",
+    "downloaded": "{{format}} indirildi"
   },
   "trial": {
     "expired": "Deneme süreniz sona erdi.",

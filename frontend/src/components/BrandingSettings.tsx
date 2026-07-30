@@ -84,9 +84,11 @@ function FileUploader({
                     </div>
                     {onDelete && (
                         <button
+                            type="button"
                             onClick={onDelete}
                             className="p-2 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
                             title={t('common.delete')}
+                            aria-label={`${t('common.delete')} ${label}`}
                         >
                             <Trash size={16} />
                         </button>
@@ -99,8 +101,17 @@ function FileUploader({
                 onDragLeave={() => setDragOver(false)}
                 onDrop={handleDrop}
                 onClick={() => inputRef.current?.click()}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        inputRef.current?.click();
+                    }
+                }}
+                role="button"
+                tabIndex={0}
+                aria-label={`${label}: ${t('settings_branding_dropzone')}`}
                 className={`
-                    relative flex flex-col items-center justify-center p-6 rounded-lg border-2 border-dashed cursor-pointer transition-all
+                    relative flex flex-col items-center justify-center p-6 rounded-lg border-2 border-dashed cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent
                     ${dragOver
                         ? 'border-n-accent bg-n-accent/10'
                         : 'border-n-border hover:border-n-accent/50 hover:bg-n-panel-alt'
@@ -256,7 +267,7 @@ export default function BrandingSettings() {
                 toast.success(t('settings_branding_resetDone'));
                 setShowResetConfirm(false);
             },
-            onError: () => toast.error('Could not reset'),
+            onError: () => toast.error(t('common.couldNotUpdate')),
         });
     };
 
@@ -362,32 +373,32 @@ export default function BrandingSettings() {
 
                         <div className="grid sm:grid-cols-2 gap-6">
                             <FileUploader
-                                label="Logo"
+                                label={t('settings_branding_logoLabel')}
                                 description={t('settings_branding_logoDesc')}
                                 currentUrl={branding.logoUrl}
                                 onUpload={(file) =>
                                     uploadLogo.mutate(file, {
                                         onSuccess: () => toast.success(t('settings_branding_logoUploaded')),
-                                        onError: () => toast.error('Logo upload failed'),
+                                        onError: () => toast.error(t('settings_branding_uploadFailed')),
                                     })
                                 }
                                 onDelete={() =>
                                     deleteLogo.mutate(undefined, {
-                                        onSuccess: () => toast.success('Logo deleted'),
-                                        onError: () => toast.error('Logo delete failed'),
+                                        onSuccess: () => toast.success(t('common.deleted')),
+                                        onError: () => toast.error(t('common.couldNotDelete')),
                                     })
                                 }
                                 isUploading={uploadLogo.isPending}
                             />
 
                             <FileUploader
-                                label="Favicon"
+                                label={t('settings_branding_faviconLabel')}
                                 description={t('settings_branding_faviconDesc')}
                                 currentUrl={branding.faviconUrl}
                                 onUpload={(file) =>
                                     uploadFavicon.mutate(file, {
-                                        onSuccess: () => toast.success('Favicon uploaded'),
-                                        onError: () => toast.error('Favicon upload failed'),
+                                        onSuccess: () => toast.success(t('settings_branding_faviconUploaded')),
+                                        onError: () => toast.error(t('settings_branding_uploadFailed')),
                                     })
                                 }
                                 isUploading={uploadFavicon.isPending}
@@ -400,8 +411,8 @@ export default function BrandingSettings() {
                             currentUrl={branding.loginBgImage}
                             onUpload={(file) =>
                                 uploadLoginBg.mutate(file, {
-                                    onSuccess: () => toast.success('Background uploaded'),
-                                    onError: () => toast.error('Background upload failed'),
+                                    onSuccess: () => toast.success(t('settings_branding_backgroundUploaded')),
+                                    onError: () => toast.error(t('settings_branding_uploadFailed')),
                                 })
                             }
                             isUploading={uploadLoginBg.isPending}

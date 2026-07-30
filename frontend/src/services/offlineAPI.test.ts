@@ -8,7 +8,16 @@
  *  (3) every adapter entry point fails closed without touching the bridge
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { assertElectronOfflineUnavailable, isElectron, offlineFacilitiesAPI, offlinePartsAPI, offlineDashboardAPI } from './offlineAPI';
+import {
+    assertElectronOfflineUnavailable,
+    isElectron,
+    offlineDashboardAPI,
+    offlineFacilitiesAPI,
+    offlineMaintenanceAPI,
+    offlinePartsAPI,
+    offlinePersonnelAPI,
+    offlineSystemsAPI,
+} from './offlineAPI';
 
 // ─── Mock window.electronAPI ──────────────────────────────────────────────────
 
@@ -202,5 +211,73 @@ describe('offline adapter runtime boundary', () => {
         vi.stubGlobal('window', undefined);
         expect(() => assertElectronOfflineUnavailable()).toThrow('OFFLINE_ADAPTER_DISABLED');
         vi.unstubAllGlobals();
+    });
+
+    it('fails closed across every exported read and mutation entry point', async () => {
+        const mock = createMockElectronAPI();
+        setElectronAPI(mock);
+        const calls: Array<Promise<unknown>> = [
+            offlineFacilitiesAPI.getAll(),
+            offlineFacilitiesAPI.getById('facility-1'),
+            offlineFacilitiesAPI.create({ name: 'Ship' }),
+            offlineFacilitiesAPI.update('facility-1', { name: 'Renamed' }),
+            offlineFacilitiesAPI.delete('facility-1'),
+            offlineSystemsAPI.getAll(),
+            offlineSystemsAPI.getAll('facility-1'),
+            offlineSystemsAPI.getById('system-1'),
+            offlineSystemsAPI.create({ name: 'Engine' }),
+            offlineSystemsAPI.update('system-1', { name: 'Main engine' }),
+            offlineSystemsAPI.delete('system-1'),
+            offlinePartsAPI.getAll(),
+            offlinePartsAPI.getAll({ systemId: 'system-1' }),
+            offlinePartsAPI.getAll({ facilityId: 'facility-1' }),
+            offlinePartsAPI.getById('part-1'),
+            offlinePartsAPI.create({ name: 'Pump', maintenanceIntervalDays: 30 }),
+            offlinePartsAPI.update('part-1', { name: 'Updated pump' }),
+            offlinePartsAPI.delete('part-1'),
+            offlineMaintenanceAPI.getAll(),
+            offlineMaintenanceAPI.getAll({
+                partId: 'part-1',
+                facilityId: 'facility-1',
+                status: 'OVERDUE',
+                page: 2,
+                limit: 5,
+            }),
+            offlineMaintenanceAPI.getById('maintenance-1'),
+            offlineMaintenanceAPI.create({ partId: 'part-1', performedDate: '2026-07-30' }),
+            offlineMaintenanceAPI.review('maintenance-1', 'REJECTED', 'Incomplete'),
+            offlineMaintenanceAPI.delete('maintenance-1'),
+            offlineDashboardAPI.getStats(),
+            offlineDashboardAPI.getUpcoming(),
+            offlineDashboardAPI.getUpcoming(7),
+            offlineDashboardAPI.getOverdue(),
+            offlineDashboardAPI.getActivity(),
+            offlineDashboardAPI.getActivity(20),
+            offlinePersonnelAPI.getAll(),
+            offlinePersonnelAPI.getById('user-1'),
+        ];
+
+        const results = await Promise.allSettled(calls);
+        expect(results).toHaveLength(calls.length);
+        for (const result of results) {
+            expect(result.status).toBe('rejected');
+            if (result.status === 'rejected') {
+                expect(result.reason).toEqual(new Error('OFFLINE_ADAPTER_DISABLED'));
+            }
+        }
+
+        for (const method of [
+            mock.db.getAll,
+            mock.db.getById,
+            mock.db.query,
+            mock.db.insert,
+            mock.db.update,
+            mock.db.delete,
+            mock.db.count,
+            mock.sync.addToQueue,
+            mock.generateId,
+        ]) {
+            expect(method).not.toHaveBeenCalled();
+        }
     });
 });

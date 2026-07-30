@@ -1472,7 +1472,15 @@
     "dropHere": "Перетащите фотографии сюда...",
     "camera": "Камера",
     "gallery": "Галерея",
-    "invalidType": "{{name}}: Недопустимый тип файла. Используйте JPEG, PNG или WebP."
+    "invalidType": "{{name}}: Недопустимый тип файла. Используйте JPEG, PNG или WebP.",
+    "delete": "Удалить фото",
+    "deleteError": "Не удалось удалить фото",
+    "tooLarge": "{{name}}: Файл слишком большой. Максимум 10MB.",
+    "addLimit": "Можно добавить ещё только {{count}} фото.",
+    "uploadCountSuccess": "Загружено фото: {{count}}.",
+    "uploadError": "Не удалось загрузить фотографии.",
+    "captureSuccess": "Фото сделано и загружено.",
+    "captureError": "Не удалось загрузить сделанное фото."
   },
   "purchaseOrders": {
     "materialRequests": "Заявки на материалы",
@@ -2819,6 +2827,11 @@
   "settings_branding_saved": "Настройки бренда сохранены",
   "settings_branding_resetDone": "Сброшено к настройкам по умолчанию",
   "settings_branding_logoUploaded": "Логотип загружен",
+  "settings_branding_logoLabel": "Логотип",
+  "settings_branding_faviconLabel": "Фавикон",
+  "settings_branding_faviconUploaded": "Фавикон загружен",
+  "settings_branding_backgroundUploaded": "Фон загружен",
+  "settings_branding_uploadFailed": "Не удалось загрузить изображение",
   "settings_branding_resetConfirmMsg": "Все настройки бренда (цвета, логотип, favicon, фон) будут сброшены к значениям по умолчанию. Это действие нельзя отменить.",
   "camera": {
     "permissionDenied": "Доступ к камере запрещён. Разрешите доступ к камере в настройках браузера.",
@@ -2939,7 +2952,11 @@
   "qr": {
     "title": "QR-код",
     "print": "Печать",
-    "loadError": "Не удалось загрузить QR-код."
+    "loadError": "Не удалось загрузить QR-код.",
+    "copyUrl": "Копировать URL",
+    "urlCopied": "URL скопирован",
+    "copyFailed": "Не удалось скопировать URL",
+    "downloaded": "{{format}} загружен"
   },
   "trial": {
     "expired": "Ваш пробный период истёк.",

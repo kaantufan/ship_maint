@@ -1435,7 +1435,15 @@
     "dropHere": "ここに写真をドロップ...",
     "camera": "カメラ",
     "gallery": "ギャラリー",
-    "invalidType": "{{name}}: 無効なファイル形式です。JPEG、PNG、WebPを使用してください。"
+    "invalidType": "{{name}}: 無効なファイル形式です。JPEG、PNG、WebPを使用してください。",
+    "delete": "写真を削除",
+    "deleteError": "写真を削除できませんでした",
+    "tooLarge": "{{name}}: ファイルが大きすぎます。最大10MBです。",
+    "addLimit": "あと{{count}}枚の写真を追加できます。",
+    "uploadCountSuccess": "{{count}}枚の写真をアップロードしました。",
+    "uploadError": "写真をアップロードできませんでした。",
+    "captureSuccess": "写真を撮影してアップロードしました。",
+    "captureError": "撮影した写真をアップロードできませんでした。"
   },
   "purchaseOrders": {
     "materialRequests": "資材リクエスト",
@@ -2782,6 +2790,11 @@
   "settings_branding_saved": "ブランディング設定を保存しました",
   "settings_branding_resetDone": "デフォルト設定にリセットしました",
   "settings_branding_logoUploaded": "ロゴをアップロードしました",
+  "settings_branding_logoLabel": "ロゴ",
+  "settings_branding_faviconLabel": "ファビコン",
+  "settings_branding_faviconUploaded": "ファビコンをアップロードしました",
+  "settings_branding_backgroundUploaded": "背景画像をアップロードしました",
+  "settings_branding_uploadFailed": "画像をアップロードできませんでした",
   "settings_branding_resetConfirmMsg": "すべてのブランディング設定（色、ロゴ、ファビコン、背景）がデフォルトにリセットされます。この操作は元に戻せません。",
   "camera": {
     "permissionDenied": "カメラの権限が拒否されました。ブラウザの設定でカメラへのアクセスを許可してください。",
@@ -2902,7 +2915,11 @@
   "qr": {
     "title": "QRコード",
     "print": "印刷",
-    "loadError": "QRコードを読み込めませんでした。"
+    "loadError": "QRコードを読み込めませんでした。",
+    "copyUrl": "URLをコピー",
+    "urlCopied": "URLをコピーしました",
+    "copyFailed": "URLをコピーできませんでした",
+    "downloaded": "{{format}}をダウンロードしました"
   },
   "trial": {
     "expired": "無料トライアルの期限が切れました。",

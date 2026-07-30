@@ -1482,7 +1482,15 @@
     "dropHere": "Solte as fotos aqui...",
     "camera": "Câmera",
     "gallery": "Galeria",
-    "invalidType": "{{name}}: Tipo de arquivo inválido. Use JPEG, PNG ou WebP."
+    "invalidType": "{{name}}: Tipo de arquivo inválido. Use JPEG, PNG ou WebP.",
+    "delete": "Eliminar foto",
+    "deleteError": "Não foi possível eliminar a foto",
+    "tooLarge": "{{name}}: O arquivo é grande demais. Máximo de 10MB.",
+    "addLimit": "Só pode adicionar mais {{count}} foto(s).",
+    "uploadCountSuccess": "{{count}} foto(s) carregada(s).",
+    "uploadError": "Não foi possível carregar as fotos.",
+    "captureSuccess": "Foto capturada e carregada.",
+    "captureError": "Não foi possível carregar a foto capturada."
   },
   "purchaseOrders": {
     "materialRequests": "Solicitações de material",
@@ -2829,6 +2837,11 @@
   "settings_branding_saved": "Configurações de marca salvas",
   "settings_branding_resetDone": "Restaurado para as configurações padrão",
   "settings_branding_logoUploaded": "Logotipo enviado",
+  "settings_branding_logoLabel": "Logotipo",
+  "settings_branding_faviconLabel": "Favicon",
+  "settings_branding_faviconUploaded": "Favicon enviado",
+  "settings_branding_backgroundUploaded": "Plano de fundo enviado",
+  "settings_branding_uploadFailed": "Não foi possível enviar a imagem",
   "settings_branding_resetConfirmMsg": "Todas as configurações de marca (cores, logotipo, favicon, plano de fundo) serão redefinidas para os padrões. Esta ação não pode ser desfeita.",
   "camera": {
     "permissionDenied": "Permissão de câmera negada. Permita o acesso à câmera nas configurações do navegador.",
@@ -2949,7 +2962,11 @@
   "qr": {
     "title": "Código QR",
     "print": "Imprimir",
-    "loadError": "Falha ao carregar o código QR."
+    "loadError": "Falha ao carregar o código QR.",
+    "copyUrl": "Copiar URL",
+    "urlCopied": "URL copiado",
+    "copyFailed": "Não foi possível copiar o URL",
+    "downloaded": "{{format}} transferido"
   },
   "trial": {
     "expired": "Seu período de teste expirou.",

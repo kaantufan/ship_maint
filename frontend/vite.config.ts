@@ -18,6 +18,39 @@ function releaseEnvDir(): string | undefined {
     return resolved;
 }
 
+function vendorChunk(id: string): string | undefined {
+    const normalizedId = id.replaceAll('\\', '/');
+    if (!normalizedId.includes('/node_modules/')) return undefined;
+
+    const belongsTo = (...packages: string[]) => packages.some(
+        (packageName) => normalizedId.includes(`/node_modules/${packageName}/`)
+    );
+
+    if (belongsTo('react', 'react-dom', 'react-router', 'react-router-dom', 'scheduler')) {
+        return 'react-vendor';
+    }
+    if (belongsTo('@tanstack/react-query', '@tanstack/react-table')) {
+        return 'query-vendor';
+    }
+    if (belongsTo('framer-motion')) return 'motion-vendor';
+    if (belongsTo('recharts')) return 'charts-vendor';
+    if (belongsTo('@phosphor-icons/react')) return 'phosphor-vendor';
+    if (belongsTo('i18next', 'react-i18next', 'i18next-browser-languagedetector')) {
+        return 'i18n-vendor';
+    }
+    if (belongsTo('date-fns', 'axios', 'zustand')) return 'utils-vendor';
+    if (belongsTo('decimal.js', 'dexie')) return 'data-vendor';
+    if (belongsTo('react-hook-form')) return 'forms-vendor';
+    if (belongsTo('react-joyride', '@floating-ui/core', '@floating-ui/dom', '@floating-ui/react-dom', '@floating-ui/utils', '@gilbarbara/hooks')) {
+        return 'tour-vendor';
+    }
+    if (belongsTo('socket.io-client', '@socket.io/component-emitter', 'engine.io-client')) {
+        return 'realtime-vendor';
+    }
+
+    return undefined;
+}
+
 export default defineConfig(({ mode }) => ({
     envDir: releaseEnvDir(),
     // SECURITY: drop console.* and debugger statements from production bundles.
@@ -78,15 +111,7 @@ export default defineConfig(({ mode }) => ({
         chunkSizeWarningLimit: 600,
         rollupOptions: {
             output: {
-                manualChunks: {
-                    'react-vendor': ['react', 'react-dom', 'react-router'],
-                    'query-vendor': ['@tanstack/react-query'],
-                    'motion-vendor': ['framer-motion'],
-                    'charts-vendor': ['recharts'],
-                    'phosphor-vendor': ['@phosphor-icons/react'],
-                    'i18n-vendor': ['i18next', 'react-i18next'],
-                    'utils-vendor': ['date-fns', 'axios', 'zustand'],
-                },
+                manualChunks: vendorChunk,
             },
         },
     }

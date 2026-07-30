@@ -9,7 +9,18 @@ interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
-    ({ label, error, hint, className = '', required, icon, id, ...props }, ref) => {
+    ({
+        label,
+        error,
+        hint,
+        className = '',
+        required,
+        icon,
+        id,
+        onFocus,
+        onBlur,
+        ...props
+    }, ref) => {
         const [isFocused, setIsFocused] = useState(false);
         const generatedId = useId();
         const inputId = id || generatedId;
@@ -43,15 +54,15 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                             ${error ? 'border-n-crit/50 focus:border-n-crit' : ''}
                             ${icon ? 'pl-10' : ''}
                         `}
+                        {...props}
                         onFocus={(e) => {
                             setIsFocused(true);
-                            props.onFocus?.(e);
+                            onFocus?.(e);
                         }}
                         onBlur={(e) => {
                             setIsFocused(false);
-                            props.onBlur?.(e);
+                            onBlur?.(e);
                         }}
-                        {...props}
                     />
 
                     {/* Industrial Luxury Focus Line Glow Effect */}

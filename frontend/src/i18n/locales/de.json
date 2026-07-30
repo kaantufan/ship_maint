@@ -1673,7 +1673,15 @@
     "uploading": "Wird hochgeladen...",
     "camera": "Kamera",
     "gallery": "Galerie",
-    "invalidType": "{{name}}: Ungültiger Dateityp. Verwenden Sie JPEG, PNG oder WebP."
+    "invalidType": "{{name}}: Ungültiger Dateityp. Verwenden Sie JPEG, PNG oder WebP.",
+    "delete": "Foto löschen",
+    "deleteError": "Foto konnte nicht gelöscht werden",
+    "tooLarge": "{{name}}: Datei ist zu groß. Maximal 10MB.",
+    "addLimit": "Sie können nur noch {{count}} Foto(s) hinzufügen.",
+    "uploadCountSuccess": "{{count}} Foto(s) hochgeladen.",
+    "uploadError": "Fotos konnten nicht hochgeladen werden.",
+    "captureSuccess": "Foto aufgenommen und hochgeladen.",
+    "captureError": "Aufgenommenes Foto konnte nicht hochgeladen werden."
   },
   "purchaseOrders": {
     "materialRequests": "Materialanforderungen",
@@ -2829,6 +2837,11 @@
   "settings_branding_saved": "Branding-Einstellungen gespeichert",
   "settings_branding_resetDone": "Auf Standardeinstellungen zurückgesetzt",
   "settings_branding_logoUploaded": "Logo hochgeladen",
+  "settings_branding_logoLabel": "Logo",
+  "settings_branding_faviconLabel": "Favicon",
+  "settings_branding_faviconUploaded": "Favicon hochgeladen",
+  "settings_branding_backgroundUploaded": "Hintergrund hochgeladen",
+  "settings_branding_uploadFailed": "Bild konnte nicht hochgeladen werden",
   "settings_branding_resetConfirmMsg": "Alle Branding-Einstellungen (Farben, Logo, Favicon, Hintergrund) werden auf die Standardwerte zurückgesetzt. Diese Aktion kann nicht rückgängig gemacht werden.",
   "camera": {
     "permissionDenied": "Kamerazugriff verweigert. Bitte erlauben Sie den Kamerazugriff in Ihren Browser-Einstellungen.",
@@ -2949,7 +2962,11 @@
   "qr": {
     "title": "QR-Code",
     "print": "Drucken",
-    "loadError": "QR-Code konnte nicht geladen werden."
+    "loadError": "QR-Code konnte nicht geladen werden.",
+    "copyUrl": "URL kopieren",
+    "urlCopied": "URL kopiert",
+    "copyFailed": "URL konnte nicht kopiert werden",
+    "downloaded": "{{format}} heruntergeladen"
   },
   "trial": {
     "expired": "Ihre Testphase ist abgelaufen.",

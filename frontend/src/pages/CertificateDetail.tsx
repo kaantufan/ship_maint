@@ -133,6 +133,7 @@ export default function CertificateDetail() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => navigate('/certificates')}
+            aria-label={i18t('common.back')}
             className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
           >
             <ArrowLeft size={20} className="text-n-muted" />

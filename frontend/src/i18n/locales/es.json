@@ -1482,7 +1482,15 @@
     "dropHere": "Suelte las fotos aquí...",
     "camera": "Cámara",
     "gallery": "Galería",
-    "invalidType": "{{name}}: Tipo de archivo no válido. Usa JPEG, PNG o WebP."
+    "invalidType": "{{name}}: Tipo de archivo no válido. Usa JPEG, PNG o WebP.",
+    "delete": "Eliminar foto",
+    "deleteError": "No se pudo eliminar la foto",
+    "tooLarge": "{{name}}: El archivo es demasiado grande. Máximo 10MB.",
+    "addLimit": "Solo puede añadir {{count}} foto(s) más.",
+    "uploadCountSuccess": "Se subieron {{count}} foto(s).",
+    "uploadError": "No se pudieron subir las fotos.",
+    "captureSuccess": "Foto capturada y subida.",
+    "captureError": "No se pudo subir la foto capturada."
   },
   "purchaseOrders": {
     "materialRequests": "Solicitudes de material",
@@ -2829,6 +2837,11 @@
   "settings_branding_saved": "Ajustes de marca guardados",
   "settings_branding_resetDone": "Restablecido a los ajustes predeterminados",
   "settings_branding_logoUploaded": "Logo subido",
+  "settings_branding_logoLabel": "Logo",
+  "settings_branding_faviconLabel": "Favicon",
+  "settings_branding_faviconUploaded": "Favicon subido",
+  "settings_branding_backgroundUploaded": "Fondo subido",
+  "settings_branding_uploadFailed": "No se pudo subir la imagen",
   "settings_branding_resetConfirmMsg": "Todos los ajustes de marca (colores, logo, favicon, fondo) se restablecerán a los valores predeterminados. Esta acción no se puede deshacer.",
   "camera": {
     "permissionDenied": "Permiso de cámara denegado. Permite el acceso a la cámara en la configuración de tu navegador.",
@@ -2949,7 +2962,11 @@
   "qr": {
     "title": "Código QR",
     "print": "Imprimir",
-    "loadError": "Error al cargar el código QR."
+    "loadError": "Error al cargar el código QR.",
+    "copyUrl": "Copiar URL",
+    "urlCopied": "URL copiada",
+    "copyFailed": "No se pudo copiar la URL",
+    "downloaded": "{{format}} descargado"
   },
   "trial": {
     "expired": "Tu período de prueba ha expirado.",

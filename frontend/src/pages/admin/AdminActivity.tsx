@@ -13,7 +13,13 @@ export default function AdminActivity() {
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => ({ companyId: params.get('companyId') || '', eventCode: params.get('eventCode') || '', userId: params.get('userId') || '' }), [params]);
     const query = useQuery({ queryKey: ['admin', 'activity', Object.fromEntries(params)], queryFn: () => adminActivityAPI.list({ companyId: filters.companyId || undefined, eventCode: filters.eventCode || undefined, userId: filters.userId || undefined, cursor: params.get('cursor') || undefined, pageSize: 50 }) });
-    const updateFilter = (key: string, value: string) => { const next = new URLSearchParams(params); if (value) next.set(key, value); else next.delete(key); next.delete('cursor'); setParams(next); };
+    const updateFilter = (key: string, value: string) => {
+        const next = new URLSearchParams(params);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        if (key !== 'cursor') next.delete('cursor');
+        setParams(next);
+    };
     const items = query.data?.items ?? [];
     return (
         <div className="space-y-6">

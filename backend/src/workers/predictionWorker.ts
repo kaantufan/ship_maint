@@ -147,7 +147,9 @@ async function detectAnomalies(
         for (let i = 1; i < recentWorkOrders.length; i++) {
             const prev = new Date(recentWorkOrders[i - 1].completedDate!).getTime();
             const curr = new Date(recentWorkOrders[i].completedDate!).getTime();
-            const diffDays = (curr - prev) / (1000 * 60 * 60 * 24);
+            // The query is newest-first, so the previous row is chronologically
+            // later than the current row.
+            const diffDays = (prev - curr) / (1000 * 60 * 60 * 24);
             if (diffDays > 0) {
                 intervals.push(diffDays);
             }
@@ -160,12 +162,13 @@ async function detectAnomalies(
             const firstAvg = firstHalf.reduce((a, b) => a + b, 0) / firstHalf.length;
             const secondAvg = secondHalf.reduce((a, b) => a + b, 0) / secondHalf.length;
 
-            // If average interval is decreasing (failures more frequent)
-            if (secondAvg < firstAvg * 0.7) {
+            // firstHalf contains the most recent intervals. A materially
+            // smaller recent average means failures are becoming more frequent.
+            if (firstAvg < secondAvg * 0.7) {
                 anomalies.push({
                     type: 'INCREASING_FAILURE_RATE',
-                    description: `Failure frequency increased by ${Math.round((1 - secondAvg / firstAvg) * 100)}%`,
-                    severity: secondAvg < firstAvg * 0.5 ? 'high' : 'medium',
+                    description: `Failure frequency increased by ${Math.round((1 - firstAvg / secondAvg) * 100)}%`,
+                    severity: firstAvg < secondAvg * 0.5 ? 'high' : 'medium',
                 });
             }
         }
