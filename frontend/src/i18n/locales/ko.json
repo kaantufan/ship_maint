@@ -1112,6 +1112,7 @@
     "citationPageRange": "{{start}}–{{end}}페이지",
     "noSources": "출처를 찾을 수 없습니다",
     "aiUnavailable": "AI 서비스를 일시적으로 사용할 수 없습니다",
+    "groundedUnavailable": "근거 기반 AI가 릴리스 검증을 통과할 때까지 매뉴얼 및 유지보수 도우미를 사용할 수 없습니다.",
     "tabHelp": "도움말",
     "tabManual": "매뉴얼",
     "tabMaintenance": "유지보수",

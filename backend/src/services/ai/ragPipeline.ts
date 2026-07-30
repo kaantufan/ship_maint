@@ -67,6 +67,10 @@ interface RawVectorSearchRow {
     similarity: number;
     documentTitle?: string | null;
     documentFileName?: string | null;
+    denseRank?: number | null;
+    lexicalRank?: number | null;
+    lexicalScore?: number | null;
+    hybridScore?: number | null;
 }
 
 interface RawAdjacentVectorSearchRow extends RawVectorSearchRow {
@@ -122,16 +126,18 @@ const MAX_PROMPT_SOURCE_NAME_LENGTH = 120;
 const DEFAULT_VECTOR_TOP_K = 5;
 const DEFAULT_VECTOR_CANDIDATE_POOL_SIZE = 50;
 const MAX_VECTOR_CANDIDATE_POOL_SIZE = 50;
+const MAX_HYBRID_CANDIDATE_POOL_SIZE = 100;
 const MAX_ADJACENCY_ANCHORS = 10;
 const MAX_ADJACENT_CHUNK_DISTANCE = 1;
 const MAX_ADJACENT_CANDIDATES = 20;
 const MAX_ADJACENT_CANDIDATES_PER_ANCHOR = 2;
-const MAX_ADJACENCY_RERANK_BOOST = 0.06;
 const MAX_RETRIEVAL_QUERY_LENGTH = 2048;
 const MAX_RERANK_TEXT_LENGTH = 6000;
 const MAX_RERANK_TOKENS = 64;
 const MAX_CONTEXT_CANDIDATES = 50;
-const MAX_LEXICAL_RERANK_BOOST = 0.064;
+const MAX_LEXICAL_QUERY_TOKENS = 16;
+const RRF_RANK_CONSTANT = 60;
+const RRF_ADJACENCY_WEIGHT = 1.5;
 const TOKEN_PATTERN = /[\p{L}\p{N}]+(?:[-/.,][\p{L}\p{N}]+)*|[%°][\p{L}]*/gu;
 
 const TECHNICAL_KEYWORDS = new Set([
@@ -162,11 +168,10 @@ const QUERY_STOP_TOKENS = new Set([
 // prepositions can change technical meaning, so only articles are ignored.
 const DEDUPE_STOP_TOKENS = new Set(['a', 'an', 'the']);
 
-interface RerankFeatures {
-    all: Set<string>;
-    identifiers: Set<string>;
-    technical: Set<string>;
-    numericUnits: Set<string>;
+interface CandidateRankSignals {
+    denseRank?: number;
+    lexicalRank?: number;
+    adjacencyRank?: number;
 }
 
 interface PreparedContextCandidate {
@@ -214,70 +219,30 @@ function isNumericToken(token: string): boolean {
     return /^\d+(?:\.\d+)?$/.test(token);
 }
 
-function buildRerankFeatures(query: string): RerankFeatures {
+function buildLexicalSearchQuery(query: string): string {
     const tokens = tokenizeForRerank(query, MAX_RETRIEVAL_QUERY_LENGTH);
-    const all = new Set(tokens);
-    const technical = new Set(tokens.filter(token => TECHNICAL_KEYWORDS.has(token)));
-    const numericUnits = new Set(tokens.filter(token => (
-        isNumericToken(token) || UNIT_TOKENS.has(token)
-    )));
-    const identifiers = new Set(tokens.filter(token => (
-        !QUERY_STOP_TOKENS.has(token)
-        && !TECHNICAL_KEYWORDS.has(token)
-        && !UNIT_TOKENS.has(token)
-        && !isNumericToken(token)
-        && token.length >= 2
-    )));
-    return { all, identifiers, technical, numericUnits };
-}
-
-function countMatches(queryTokens: Set<string>, candidateTokens: Set<string>): number {
-    let count = 0;
-    for (const token of queryTokens) {
-        if (candidateTokens.has(token)) count++;
+    const meaningfulTokens: string[] = [];
+    const seen = new Set<string>();
+    for (const token of tokens) {
+        if (QUERY_STOP_TOKENS.has(token) || seen.has(token)) continue;
+        seen.add(token);
+        meaningfulTokens.push(token);
     }
-    return count;
-}
-
-function boundedCoverage(queryTokens: Set<string>, candidateTokens: Set<string>): number {
-    if (queryTokens.size === 0) return 0;
-    return countMatches(queryTokens, candidateTokens) / queryTokens.size;
-}
-
-function calculateLexicalBoost(
-    queryFeatures: RerankFeatures,
-    result: VectorSearchResult,
-): number {
-    const contentTokens = new Set(tokenizeForRerank(
-        result.content,
-        MAX_RERANK_TEXT_LENGTH,
+    const prioritizedTokens = meaningfulTokens.filter(token => (
+        TECHNICAL_KEYWORDS.has(token)
+        || UNIT_TOKENS.has(token)
+        || isNumericToken(token)
+        || /\d/u.test(token)
     ));
-    const sourceTokens = new Set(tokenizeForRerank(
-        firstNonEmptyString(result.metadata.sourceDocument) ?? '',
-        MAX_PROMPT_SOURCE_NAME_LENGTH * 2,
+    const remainingTokens = meaningfulTokens.filter(token => (
+        !prioritizedTokens.includes(token)
     ));
-
-    const identifierBoost = boundedCoverage(
-        queryFeatures.identifiers,
-        contentTokens,
-    ) * 0.03;
-    const technicalBoost = boundedCoverage(
-        queryFeatures.technical,
-        contentTokens,
-    ) * 0.012;
-    const numericUnitBoost = boundedCoverage(
-        queryFeatures.numericUnits,
-        contentTokens,
-    ) * 0.012;
-    const sourceTitleBoost = boundedCoverage(
-        queryFeatures.all,
-        sourceTokens,
-    ) * 0.01;
-
-    return Math.min(
-        MAX_LEXICAL_RERANK_BOOST,
-        identifierBoost + technicalBoost + numericUnitBoost + sourceTitleBoost,
-    );
+    const selectedTokens = meaningfulTokens.length > 0
+        ? [...prioritizedTokens, ...remainingTokens].slice(0, MAX_LEXICAL_QUERY_TOKENS)
+        : tokens.slice(0, MAX_LEXICAL_QUERY_TOKENS);
+    // websearch_to_tsquery parses this value as search syntax, not SQL. Tokens
+    // come from the bounded Unicode-aware tokenizer and cannot contain quotes.
+    return selectedTokens.join(' OR ');
 }
 
 function compareStableIds(left: string, right: string): number {
@@ -286,32 +251,39 @@ function compareStableIds(left: string, right: string): number {
 }
 
 function rerankCandidates(
-    query: string,
     candidates: VectorSearchResult[],
     topK: number,
     adjacencyDistances: ReadonlyMap<string, number> = new Map(),
+    rankSignals: ReadonlyMap<string, CandidateRankSignals> = new Map(),
 ): VectorSearchResult[] {
-    const queryFeatures = buildRerankFeatures(query);
     return candidates
         .map((result, originalIndex) => {
-            const lexicalBoost = calculateLexicalBoost(queryFeatures, result);
+            const configuredSignals = rankSignals.get(result.id);
+            const signals = configuredSignals ?? { denseRank: originalIndex + 1 };
             const adjacencyDistance = adjacencyDistances.get(result.id);
-            const adjacencyBoost = adjacencyDistance === undefined
-                ? 0
-                : MAX_ADJACENCY_RERANK_BOOST;
+            const reciprocalRankScore =
+                (signals.denseRank === undefined
+                    ? 0
+                    : 1 / (RRF_RANK_CONSTANT + signals.denseRank))
+                + (signals.lexicalRank === undefined
+                    ? 0
+                    : 1 / (RRF_RANK_CONSTANT + signals.lexicalRank))
+                + (signals.adjacencyRank === undefined
+                    ? 0
+                    : RRF_ADJACENCY_WEIGHT
+                        / (RRF_RANK_CONSTANT + signals.adjacencyRank));
             return {
                 result,
                 originalIndex,
-                lexicalBoost,
-                adjacencyBoost,
-                score: result.similarity + lexicalBoost + adjacencyBoost,
+                reciprocalRankScore,
+                adjacencyDistance,
             };
         })
         .sort((left, right) => (
-            right.score - left.score
+            right.reciprocalRankScore - left.reciprocalRankScore
             || right.result.similarity - left.result.similarity
-            || right.lexicalBoost - left.lexicalBoost
-            || right.adjacencyBoost - left.adjacencyBoost
+            || (left.adjacencyDistance ?? Number.MAX_SAFE_INTEGER)
+                - (right.adjacencyDistance ?? Number.MAX_SAFE_INTEGER)
             || compareStableIds(left.result.id, right.result.id)
             || left.originalIndex - right.originalIndex
         ))
@@ -960,58 +932,147 @@ export async function searchVectors(
             ? Array.from(queryEmbedding)
             : await generateEmbedding(boundedQuery);
         const vectorString = `[${embedding.join(',')}]`;
+        const lexicalQuery = buildLexicalSearchQuery(boundedQuery);
 
-        // Build query with optional filters
-        // Param positions: $1=vector, $2=companyId, $3=candidate cap, then filters extend
-        let filterClause = '';
+        // Dense and lexical branches repeat every scope predicate deliberately:
+        // neither branch may broaden company, facility, or document scope.
+        // Param positions: $1=vector, $2=companyId, $3=per-branch cap,
+        // $4=facilityId, $5=bounded lexical query, then optional filters extend.
+        let denseDocumentFilter = '';
+        let lexicalDocumentFilter = '';
         const params: (string | number | string[] | null)[] = [
             vectorString,  // $1
             companyId,     // $2
-            candidatePoolSize, // $3 -- bounded LIMIT references this
+            candidatePoolSize, // $3
+            facilityId, // $4
+            lexicalQuery, // $5
         ];
 
-        // Facility isolation is mandatory for every vector query. NULL legacy
-        // rows are quarantined by reconciliation and never enter a result set.
-        params.push(facilityId);
-        filterClause += ` AND de."facilityId" = $${params.length}`;
-
-        // Document filter (push first, then reference post-push index)
         if (documentIds && documentIds.length > 0) {
             params.push(documentIds);
-            filterClause += ` AND de."documentId" = ANY($${params.length}::text[])`;
+            denseDocumentFilter =
+                ` AND de."documentId" = ANY($${params.length}::text[])`;
+            lexicalDocumentFilter =
+                ` AND de."documentId" = ANY($${params.length}::text[])`;
         }
+        params.push(MAX_HYBRID_CANDIDATE_POOL_SIZE);
+        const hybridLimitPosition = params.length;
 
         const results = await db.$queryRawUnsafe<RawVectorSearchRow[]>(
-            `SELECT
-                de.id,
-                de."sourceKey",
-                de.content,
-                de.metadata::text as metadata,
-                d.title AS "documentTitle",
-                d."fileName" AS "documentFileName",
-                1 - (de.embedding <=> $1::vector) as similarity
-            FROM document_embeddings de
-            LEFT JOIN documents d
-                ON d.id = de."documentId"
-                AND d."companyId" = de."companyId"
-            WHERE de."companyId" = $2
-                AND de.embedding IS NOT NULL
-                ${filterClause}
-            ORDER BY de.embedding <=> $1::vector, de.id ASC
-            LIMIT $3`,
+            `WITH lexical_query AS (
+                SELECT websearch_to_tsquery('simple', $5) AS query
+            ),
+            dense_candidates AS (
+                SELECT
+                    de.id,
+                    ROW_NUMBER() OVER (
+                        ORDER BY de.embedding <=> $1::vector, de.id ASC
+                    )::int AS "denseRank"
+                FROM document_embeddings de
+                WHERE de."companyId" = $2
+                    AND de."facilityId" = $4
+                    AND de.embedding IS NOT NULL
+                    ${denseDocumentFilter}
+                ORDER BY de.embedding <=> $1::vector, de.id ASC
+                LIMIT $3
+            ),
+            lexical_candidates AS (
+                SELECT
+                    de.id,
+                    ts_rank_cd(
+                        to_tsvector('simple', de.content),
+                        lexical_query.query
+                    ) AS "lexicalScore",
+                    ROW_NUMBER() OVER (
+                        ORDER BY
+                            ts_rank_cd(
+                                to_tsvector('simple', de.content),
+                                lexical_query.query
+                            ) DESC,
+                            de.id ASC
+                    )::int AS "lexicalRank"
+                FROM document_embeddings de
+                CROSS JOIN lexical_query
+                WHERE de."companyId" = $2
+                    AND de."facilityId" = $4
+                    AND to_tsvector('simple', de.content) @@ lexical_query.query
+                    ${lexicalDocumentFilter}
+                ORDER BY "lexicalScore" DESC, de.id ASC
+                LIMIT $3
+            ),
+            hybrid_ids AS (
+                SELECT id FROM dense_candidates
+                UNION
+                SELECT id FROM lexical_candidates
+            ),
+            ranked_hybrid AS (
+                SELECT
+                    de.id,
+                    de."sourceKey",
+                    de.content,
+                    de.metadata::text AS metadata,
+                    d.title AS "documentTitle",
+                    d."fileName" AS "documentFileName",
+                    1 - (de.embedding <=> $1::vector) AS similarity,
+                    dense_candidates."denseRank",
+                    lexical_candidates."lexicalRank",
+                    lexical_candidates."lexicalScore",
+                    (
+                        COALESCE(
+                            1.0 / (${RRF_RANK_CONSTANT} + dense_candidates."denseRank"),
+                            0
+                        )
+                        + COALESCE(
+                            1.0 / (${RRF_RANK_CONSTANT} + lexical_candidates."lexicalRank"),
+                            0
+                        )
+                    ) AS "hybridScore"
+                FROM hybrid_ids
+                INNER JOIN document_embeddings de
+                    ON de.id = hybrid_ids.id
+                    AND de."companyId" = $2
+                    AND de."facilityId" = $4
+                LEFT JOIN dense_candidates ON dense_candidates.id = de.id
+                LEFT JOIN lexical_candidates ON lexical_candidates.id = de.id
+                LEFT JOIN documents d
+                    ON d.id = de."documentId"
+                    AND d."companyId" = de."companyId"
+            )
+            SELECT *
+            FROM ranked_hybrid
+            ORDER BY "hybridScore" DESC, similarity DESC, id ASC
+            LIMIT $${hybridLimitPosition}`,
             ...params
         );
 
-        // Parse only the bounded dense candidate set. The query contributes
-        // ranking signals but can never synthesize or inject a new candidate.
-        const filteredResults = results
-            .slice(0, candidatePoolSize)
-            .filter(r => r.similarity >= similarityThreshold)
+        const hybridRows = results.slice(0, MAX_HYBRID_CANDIDATE_POOL_SIZE);
+        const fallbackDenseRanks = new Map(
+            [...hybridRows]
+                .sort((left, right) => (
+                    right.similarity - left.similarity
+                    || compareStableIds(left.id, right.id)
+                ))
+                .map((row, index) => [row.id, index + 1] as const),
+        );
+        const initialRankSignals = new Map<string, CandidateRankSignals>();
+        const filteredResults = hybridRows
+            .filter(row => {
+                const denseRank = positiveInteger(row.denseRank) ?? (
+                    row.denseRank === undefined ? fallbackDenseRanks.get(row.id) : undefined
+                );
+                const lexicalRank = positiveInteger(row.lexicalRank);
+                initialRankSignals.set(row.id, {
+                    ...(denseRank === undefined ? {} : { denseRank }),
+                    ...(lexicalRank === undefined ? {} : { lexicalRank }),
+                });
+                return lexicalRank !== undefined || row.similarity >= similarityThreshold;
+            })
             .map(parseVectorSearchRow);
         const rankedDenseCandidatePool = rerankCandidates(
-            boundedQuery,
             filteredResults,
-            candidatePoolSize,
+            MAX_HYBRID_CANDIDATE_POOL_SIZE,
+            new Map(),
+            initialRankSignals,
         );
         const anchorIds = suppressDuplicateContextCandidates(
             rankedDenseCandidatePool.map((result): PreparedContextCandidate => {
@@ -1031,6 +1092,7 @@ export async function searchVectors(
 
         const adjacentResults: VectorSearchResult[] = [];
         const adjacencyDistances = new Map<string, number>();
+        const finalRankSignals = new Map(initialRankSignals);
         if (anchorIds.length > 0) {
             const adjacencyParams: (string | number | string[])[] = [
                 vectorString, // $1
@@ -1135,7 +1197,15 @@ export async function searchVectors(
                 ...adjacencyParams,
             );
 
-            for (const row of adjacentRows.slice(0, MAX_ADJACENT_CANDIDATES)) {
+            const boundedAdjacentRows = adjacentRows
+                .slice(0, MAX_ADJACENT_CANDIDATES)
+                .sort((left, right) => (
+                    right.similarity - left.similarity
+                    || left.anchorDistance - right.anchorDistance
+                    || compareStableIds(left.id, right.id)
+                ));
+            for (const [index, row] of boundedAdjacentRows
+                .entries()) {
                 const anchorDistance = positiveInteger(row.anchorDistance);
                 if (
                     anchorDistance === undefined
@@ -1147,6 +1217,10 @@ export async function searchVectors(
                 const parsed = parseVectorSearchRow(row);
                 adjacentResults.push(parsed);
                 adjacencyDistances.set(parsed.id, anchorDistance);
+                finalRankSignals.set(parsed.id, {
+                    ...(finalRankSignals.get(parsed.id) ?? {}),
+                    adjacencyRank: index + 1,
+                });
             }
         }
 
@@ -1162,10 +1236,10 @@ export async function searchVectors(
         }
         const combinedCandidates = [...candidatesById.values()];
         const rankedCandidatePool = rerankCandidates(
-            boundedQuery,
             combinedCandidates,
             combinedCandidates.length,
             adjacencyDistances,
+            finalRankSignals,
         );
         // Remove duplicates before final topK selection so a repeated chunk
         // cannot crowd a distinct lower-ranked candidate out of the context.
@@ -1192,7 +1266,11 @@ export async function searchVectors(
             facilityId,
             provider,
             queryLength: boundedQuery.length,
-            denseCandidateCount: filteredResults.length,
+            denseCandidateCount: hybridRows.filter(row => positiveInteger(row.denseRank) !== undefined
+                || row.denseRank === undefined).length,
+            lexicalCandidateCount: hybridRows.filter(row => (
+                positiveInteger(row.lexicalRank) !== undefined
+            )).length,
             adjacentCandidateCount: adjacentResults.length,
             candidateCount: combinedCandidates.length,
             resultCount: rerankedResults.length,

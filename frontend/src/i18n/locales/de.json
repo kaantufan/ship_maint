@@ -1163,6 +1163,7 @@
     "citationPageRange": "Seiten {{start}}–{{end}}",
     "noSources": "Keine Quellen gefunden",
     "aiUnavailable": "KI-Dienst vorübergehend nicht verfügbar",
+    "groundedUnavailable": "Handbuch- und Wartungsassistenten sind nicht verfügbar, bis die quellenbasierte KI die Freigabeprüfungen besteht.",
     "tabHelp": "Hilfe",
     "tabManual": "Handbuch",
     "tabMaintenance": "Wartung",

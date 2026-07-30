@@ -1163,6 +1163,7 @@
     "citationPageRange": "Páginas {{start}}–{{end}}",
     "noSources": "Nenhuma fonte encontrada",
     "aiUnavailable": "O serviço de IA está temporariamente indisponível",
+    "groundedUnavailable": "Os assistentes de manuais e manutenção ficam indisponíveis até que a IA fundamentada passe nas verificações de lançamento.",
     "tabHelp": "Ajuda",
     "tabManual": "Manual",
     "tabMaintenance": "Manutenção",

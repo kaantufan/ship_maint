@@ -1116,6 +1116,7 @@
     "citationPageRange": "{{start}}～{{end}}ページ",
     "noSources": "出典が見つかりません",
     "aiUnavailable": "AIサービスは一時的に利用できません",
+    "groundedUnavailable": "根拠付きAIがリリース確認に合格するまで、マニュアルおよび保守アシスタントは利用できません。",
     "tabHelp": "ヘルプ",
     "tabManual": "マニュアル",
     "tabMaintenance": "メンテナンス",

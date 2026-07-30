@@ -129,6 +129,32 @@ describe('useAIChat — initial state', () => {
     });
 });
 
+describe('useAIChat — grounded capability boundary', () => {
+    it.each(['MANUAL', 'MAINTENANCE'] as const)(
+        'does not expose a hidden %s request path when capability is absent',
+        async chatbotType => {
+            const fetchSpy = vi.fn();
+            vi.stubGlobal('fetch', fetchSpy);
+            const { result } = renderHook(() => useAIChat(chatbotType, {
+                streaming: false,
+            }), {
+                wrapper: createWrapper(),
+            });
+
+            await act(async () => {
+                await result.current.sendMessage('Hidden grounded request');
+            });
+
+            expect(mockAiChat).not.toHaveBeenCalled();
+            expect(fetchSpy).not.toHaveBeenCalled();
+            expect(result.current.messages).toEqual([]);
+            expect(result.current.error?.message).toBe(
+                'Grounded AI chat is unavailable',
+            );
+        },
+    );
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // sendMessage — success path
 // ─────────────────────────────────────────────────────────────────────────────
@@ -199,7 +225,10 @@ describe('useAIChat — sendMessage() success', () => {
                 conversationId: 'conv-range',
             },
         });
-        const { result } = renderHook(() => useAIChat('MANUAL', { streaming: false }), {
+        const { result } = renderHook(() => useAIChat('MANUAL', {
+            streaming: false,
+            groundedChatEnabled: true,
+        }), {
             wrapper: createWrapper(),
         });
 
@@ -231,7 +260,10 @@ describe('useAIChat — sendMessage() success', () => {
                 conversationId: 'conv-bounded',
             },
         });
-        const { result } = renderHook(() => useAIChat('MANUAL', { streaming: false }), {
+        const { result } = renderHook(() => useAIChat('MANUAL', {
+            streaming: false,
+            groundedChatEnabled: true,
+        }), {
             wrapper: createWrapper(),
         });
 
@@ -251,7 +283,10 @@ describe('useAIChat — sendMessage() success', () => {
     });
 
     it('calls aiAPI.chat with correct chatbotType and message', async () => {
-        const { result } = renderHook(() => useAIChat('MAINTENANCE', { streaming: false }), {
+        const { result } = renderHook(() => useAIChat('MAINTENANCE', {
+            streaming: false,
+            groundedChatEnabled: true,
+        }), {
             wrapper: createWrapper(),
         });
 
@@ -452,7 +487,9 @@ describe('useAIChat — session boundary', () => {
             },
         });
         vi.stubGlobal('fetch', fetchMock);
-        const { result } = renderHook(() => useAIChat('MANUAL'), {
+        const { result } = renderHook(() => useAIChat('MANUAL', {
+            groundedChatEnabled: true,
+        }), {
             wrapper: createWrapper(),
         });
 

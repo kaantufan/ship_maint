@@ -3,6 +3,8 @@ import { ChatCircle as MessageCircle, X } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ChatPanel from './ChatPanel';
 import { useChatStore } from '../../store/chatStore';
+import { useTranslation } from 'react-i18next';
+import { useAICapabilities } from '../../hooks/useAICapabilities';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -10,10 +12,16 @@ type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 export const OPEN_CHAT_EVENT = 'neryth:open-chat';
 
 export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: boolean }) {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [chatbotType, setChatbotType] = useState<ChatbotType>('HELP');
   const [hasInteracted, setHasInteracted] = useState(false);
   const setChatOpen = useChatStore((s) => s.setChatOpen);
+  const { groundedChatEnabled } = useAICapabilities();
+
+  useEffect(() => {
+    if (!groundedChatEnabled) setChatbotType('HELP');
+  }, [groundedChatEnabled]);
 
   const handleToggle = () => {
     const next = !isOpen;
@@ -46,6 +54,7 @@ export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: bo
         chatbotType={chatbotType}
         onChangeChatbotType={setChatbotType}
         showTypeSelector
+        groundedChatEnabled={groundedChatEnabled}
       />
 
       {/* Floating Action Button */}
@@ -64,7 +73,7 @@ export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: bo
             btn-accent shadow-lg
             flex items-center justify-center
             active:translate-y-px transition-transform"
-          aria-label={isOpen ? 'Close chat' : 'Open chat'}
+          aria-label={isOpen ? t('chat.closeChatAria') : t('chat.openChatAria')}
         >
           {isOpen ? (
             <X className="w-5 h-5 sm:w-6 sm:h-6" />

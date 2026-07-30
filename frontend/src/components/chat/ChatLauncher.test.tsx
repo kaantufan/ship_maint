@@ -14,12 +14,35 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import ChatLauncher from './ChatLauncher';
 
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string) => ({
+            'chat.openChatAria': 'Open chat',
+            'chat.closeChatAria': 'Close chat',
+        }[key] ?? key),
+    }),
+}));
+
 // ─── Mock ChatPanel — avoid rendering the full chat panel ────────────────────
 
 vi.mock('./ChatPanel', () => ({
-    default: ({ isOpen }: { isOpen: boolean; onClose: () => void; chatbotType: string; showTypeSelector: boolean; onChangeChatbotType?: (type: string) => void }) => (
-        <div data-testid="chat-panel" data-open={isOpen ? 'true' : 'false'} />
+    default: ({ isOpen, chatbotType, groundedChatEnabled }: { isOpen: boolean; onClose: () => void; chatbotType: string; showTypeSelector: boolean; groundedChatEnabled?: boolean; onChangeChatbotType?: (type: string) => void }) => (
+        <div
+            data-testid="chat-panel"
+            data-open={isOpen ? 'true' : 'false'}
+            data-chatbot-type={chatbotType}
+            data-grounded-enabled={groundedChatEnabled ? 'true' : 'false'}
+        />
     ),
+}));
+
+let mockGroundedChatEnabled = false;
+vi.mock('../../hooks/useAICapabilities', () => ({
+    useAICapabilities: () => ({
+        groundedChatEnabled: mockGroundedChatEnabled,
+        isPending: false,
+        isError: false,
+    }),
 }));
 
 // ─── Mock chatStore ────────────────────────────────────────────────────────────
@@ -52,6 +75,7 @@ vi.mock('framer-motion', () => ({
 
 beforeEach(() => {
     mockSetChatOpen.mockClear();
+    mockGroundedChatEnabled = false;
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,6 +99,18 @@ describe('ChatLauncher — initial render', () => {
         // badge is a span with bg-red-500 — should not exist initially
         const badge = document.querySelector('.bg-red-500');
         expect(badge).toBeNull();
+    });
+
+    it('passes the fail-closed server capability to the panel', () => {
+        render(<ChatLauncher />);
+        expect(screen.getByTestId('chat-panel')).toHaveAttribute(
+            'data-grounded-enabled',
+            'false',
+        );
+        expect(screen.getByTestId('chat-panel')).toHaveAttribute(
+            'data-chatbot-type',
+            'HELP',
+        );
     });
 });
 

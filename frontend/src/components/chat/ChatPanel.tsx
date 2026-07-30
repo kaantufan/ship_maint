@@ -21,6 +21,7 @@ interface ChatPanelProps {
   chatbotType: ChatbotType;
   onChangeChatbotType?: (type: ChatbotType) => void;
   showTypeSelector?: boolean;
+  groundedChatEnabled?: boolean;
 }
 
 // CHATBOT_META resolved inside component for i18n
@@ -123,6 +124,7 @@ export default function ChatPanel({
   chatbotType,
   onChangeChatbotType,
   showTypeSelector = false,
+  groundedChatEnabled = false,
 }: ChatPanelProps) {
   const { t } = useTranslation();
   const CHATBOT_META: Record<ChatbotType, { label: string; tab: string; icon: React.ComponentType<{ className?: string }> }> = {
@@ -130,7 +132,14 @@ export default function ChatPanel({
     MANUAL: { label: t('chat.manualAssistant'), tab: t('chat.tabManual'), icon: BookOpen },
     MAINTENANCE: { label: t('chat.maintenanceAssistant'), tab: t('chat.tabMaintenance'), icon: Wrench },
   };
-  const { messages, sendMessage, clearChat, isLoading } = useAIChat(chatbotType);
+  const effectiveChatbotType = groundedChatEnabled ? chatbotType : 'HELP';
+  const availableChatbotTypes: ChatbotType[] = groundedChatEnabled
+    ? ['HELP', 'MANUAL', 'MAINTENANCE']
+    : ['HELP'];
+  const { messages, sendMessage, clearChat, isLoading } = useAIChat(
+    effectiveChatbotType,
+    { groundedChatEnabled },
+  );
   const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -162,7 +171,7 @@ export default function ChatPanel({
     inputRef.current?.focus();
   };
 
-  const meta = CHATBOT_META[chatbotType];
+  const meta = CHATBOT_META[effectiveChatbotType];
   const Icon = meta.icon;
 
   return (
@@ -206,8 +215,9 @@ export default function ChatPanel({
 
           {/* Type Selector Tabs */}
           {showTypeSelector && onChangeChatbotType && (
+            <>
             <div className="flex border-b border-n-border bg-n-panel-alt">
-              {(Object.keys(CHATBOT_META) as ChatbotType[]).map((type) => {
+              {availableChatbotTypes.map((type) => {
                 const m = CHATBOT_META[type];
                 const TabIcon = m.icon;
                 const active = type === chatbotType;
@@ -225,6 +235,12 @@ export default function ChatPanel({
                 );
               })}
             </div>
+            {!groundedChatEnabled && (
+              <p className="px-3 py-2 text-xs text-n-muted border-b border-n-border bg-n-panel-alt">
+                {t('chat.groundedUnavailable')}
+              </p>
+            )}
+            </>
           )}
 
           {/* Messages Area */}
@@ -234,9 +250,9 @@ export default function ChatPanel({
                 <Icon className="w-10 h-10 text-n-muted mb-3" />
                 <p className="text-sm text-n-muted">
                   {t('chat.askAbout')}{' '}
-                  {chatbotType === 'HELP'
+                  {effectiveChatbotType === 'HELP'
                     ? t('chat.scopeHelp')
-                    : chatbotType === 'MANUAL'
+                    : effectiveChatbotType === 'MANUAL'
                       ? t('chat.scopeManual')
                       : t('chat.scopeMaintenance')}
                   .

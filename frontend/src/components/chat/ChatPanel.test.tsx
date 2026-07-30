@@ -65,14 +65,18 @@ let mockMessages: Array<{
         pageEnd?: number;
     }>;
 }> = [];
+const mockUseAIChat = vi.fn();
 
 vi.mock('../../hooks/useAIChat', () => ({
-    useAIChat: () => ({
-        messages: mockMessages,
-        sendMessage: (text: string) => mockSendMessage(text),
-        clearChat: vi.fn(),
-        isLoading: mockIsLoading,
-    }),
+    useAIChat: (...args: unknown[]) => {
+        mockUseAIChat(...args);
+        return {
+            messages: mockMessages,
+            sendMessage: (text: string) => mockSendMessage(text),
+            clearChat: vi.fn(),
+            isLoading: mockIsLoading,
+        };
+    },
 }));
 
 import ChatPanel from './ChatPanel';
@@ -100,6 +104,7 @@ describe('ChatPanel — input focus (B7)', () => {
     beforeEach(() => {
         mockIsLoading = false;
         mockMessages = [];
+        mockUseAIChat.mockClear();
     });
 
     it('input is focused when the panel opens', () => {
@@ -162,6 +167,55 @@ describe('ChatPanel — input focus (B7)', () => {
         // Visual loading cue via className
         expect(input.className).toMatch(/opacity-50/);
         expect(input.className).toMatch(/cursor-not-allowed/);
+    });
+});
+
+describe('ChatPanel — grounded capability', () => {
+    beforeEach(() => {
+        mockIsLoading = false;
+        mockMessages = [];
+        mockUseAIChat.mockClear();
+    });
+
+    it('forces HELP-only and exposes no hidden grounded selector when disabled', () => {
+        render(
+            <ChatPanel
+                isOpen
+                onClose={() => {}}
+                chatbotType="MANUAL"
+                onChangeChatbotType={() => {}}
+                showTypeSelector
+                groundedChatEnabled={false}
+            />,
+        );
+
+        expect(screen.getByRole('button', { name: 'chat.tabHelp' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'chat.tabManual' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'chat.tabMaintenance' })).not.toBeInTheDocument();
+        expect(screen.getByText('chat.groundedUnavailable')).toBeInTheDocument();
+        expect(mockUseAIChat).toHaveBeenCalledWith('HELP', {
+            groundedChatEnabled: false,
+        });
+    });
+
+    it('shows all modes only for an explicit fresh server capability', () => {
+        render(
+            <ChatPanel
+                isOpen
+                onClose={() => {}}
+                chatbotType="MANUAL"
+                onChangeChatbotType={() => {}}
+                showTypeSelector
+                groundedChatEnabled
+            />,
+        );
+
+        expect(screen.getByRole('button', { name: 'chat.tabHelp' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'chat.tabManual' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'chat.tabMaintenance' })).toBeInTheDocument();
+        expect(mockUseAIChat).toHaveBeenCalledWith('MANUAL', {
+            groundedChatEnabled: true,
+        });
     });
 });
 

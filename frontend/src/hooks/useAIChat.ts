@@ -31,6 +31,7 @@ export interface AIChatMessage {
 
 interface UseAIChatOptions {
   streaming?: boolean; // default true
+  groundedChatEnabled?: boolean;
 }
 
 const MAX_CITATION_COUNT = 20;
@@ -102,6 +103,7 @@ function toError(value: unknown): Error {
 
 export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = {}) {
   const streaming = options.streaming !== false;
+  const chatEnabled = chatbotType === 'HELP' || options.groundedChatEnabled === true;
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -133,6 +135,10 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
 
   const sendMessage = useCallback(
     async (text: string) => {
+      if (!chatEnabled) {
+        setError(new Error('Grounded AI chat is unavailable'));
+        return;
+      }
       const requestGeneration = requestGenerationRef.current + 1;
       requestGenerationRef.current = requestGeneration;
       abortRef.current?.abort();
@@ -328,7 +334,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [chatbotType, conversationId, currentFacilityId, streaming, token]
+    [chatEnabled, chatbotType, conversationId, currentFacilityId, streaming, token]
   );
 
   const clearChat = useCallback(() => {

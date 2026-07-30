@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { CHATBOT_SYSTEM_PROMPTS } from './aiConfig';
+import { CHATBOT_SYSTEM_PROMPTS, isGroundedChatEnabled } from './aiConfig';
+
+describe('grounded chat release capability', () => {
+    it('defaults to disabled', () => {
+        expect(isGroundedChatEnabled({})).toBe(false);
+    });
+
+    it('enables only for the exact explicit value true', () => {
+        expect(isGroundedChatEnabled({ AI_GROUNDED_CHAT_ENABLED: 'true' })).toBe(true);
+    });
+
+    it.each(['false', 'TRUE', '1', 'yes', '', ' true ', 'invalid'])(
+        'fails closed for %j',
+        value => {
+            expect(isGroundedChatEnabled({ AI_GROUNDED_CHAT_ENABLED: value })).toBe(false);
+        },
+    );
+});
 
 describe('AI chatbot system prompts', () => {
     it('requires MANUAL answers to be complete, exact, evidence-bound, and citation-safe', () => {

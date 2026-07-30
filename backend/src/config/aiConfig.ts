@@ -13,6 +13,17 @@ export type AIProvider = 'openai' | 'anthropic' | 'ollama';
 /** Chatbot types for specialized prompts */
 export type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
+/**
+ * Grounded MANUAL/MAINTENANCE chat is a measured release capability.
+ * Only an exact, explicit `true` enables it; missing and malformed values fail
+ * closed without loading provider credentials or any other AI configuration.
+ */
+export function isGroundedChatEnabled(
+    env: NodeJS.ProcessEnv = process.env,
+): boolean {
+    return env.AI_GROUNDED_CHAT_ENABLED === 'true';
+}
+
 /** Configuration interface for AI providers */
 export interface AIConfig {
     provider: AIProvider;

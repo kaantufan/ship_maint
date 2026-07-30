@@ -398,6 +398,8 @@ describe('RAG Pipeline Service', () => {
                     chunkIndex: index,
                 }),
                 similarity: 0.82 - index / 1000,
+                denseRank: index + 1,
+                lexicalRank: null as number | null,
             }));
             denseRows[30] = {
                 id: 'alarm-14-ground-fault',
@@ -408,6 +410,8 @@ describe('RAG Pipeline Service', () => {
                     chunkIndex: 30,
                 }),
                 similarity: 0.79,
+                denseRank: 31,
+                lexicalRank: 1,
             };
             mockPrisma.$queryRawUnsafe
                 .mockResolvedValueOnce(denseRows)
@@ -421,6 +425,106 @@ describe('RAG Pipeline Service', () => {
 
             expect(results.map(result => result.id)).toContain('alarm-14-ground-fault');
             expect(mockPrisma.$queryRawUnsafe.mock.calls[0][3]).toBe(50);
+        });
+
+        it('builds bounded dense and simple-FTS lexical branches with identical scope', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([]);
+            const documentIds = ['11111111-1111-4111-8111-111111111111'];
+
+            await searchVectors(
+                'MAB 206S-24 Alarm 14 at 1500 hours / 2.5 bar',
+                'company-1',
+                {
+                    facilityId: 'facility-1',
+                    documentIds,
+                },
+            );
+
+            const call = mockPrisma.$queryRawUnsafe.mock.calls[0];
+            const sql = String(call[0]);
+            expect(sql).toContain('dense_candidates AS');
+            expect(sql).toContain('lexical_candidates AS');
+            expect(sql).toContain("websearch_to_tsquery('simple'");
+            expect(sql).toContain("to_tsvector('simple', de.content)");
+            expect(sql.match(/de\."companyId" = \$2/g)).toHaveLength(3);
+            expect(sql.match(/de\."facilityId" = \$4/g)).toHaveLength(3);
+            expect(sql.match(/de\."documentId" = ANY\(\$6::text\[\]\)/g)).toHaveLength(2);
+            expect(sql).toContain('ORDER BY');
+            expect(sql).toContain('"hybridScore" DESC');
+            expect(sql).toContain('de.id ASC');
+            expect(call[5]).toMatch(/MAB|206S-24|Alarm|1500|hours|2.5|bar/);
+            expect(call[6]).toEqual(documentIds);
+        });
+
+        it('uses reciprocal-rank fusion to admit exact lexical evidence outside dense similarity', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            mockPrisma.$queryRawUnsafe.mockResolvedValue([
+                {
+                    id: 'dense-only',
+                    sourceKey: 'doc:manual-1',
+                    content: 'General drive maintenance.',
+                    metadata: '{}',
+                    similarity: 0.92,
+                    denseRank: 1,
+                    lexicalRank: null,
+                },
+                {
+                    id: 'hybrid-exact',
+                    sourceKey: 'doc:manual-1',
+                    content: 'Alarm 14 is an earth fault at the drive output to the motor.',
+                    metadata: '{}',
+                    similarity: 0.42,
+                    denseRank: 40,
+                    lexicalRank: 1,
+                },
+            ]);
+
+            const results = await searchVectors(
+                'Alarm 14 earth fault drive output motor',
+                'company-1',
+                { facilityId: 'facility-1', topK: 2, similarityThreshold: 0.5 },
+            );
+
+            expect(results.map(result => result.id)).toEqual([
+                'hybrid-exact',
+                'dense-only',
+            ]);
+        });
+
+        it('keeps hybrid ranking stable when dense, lexical, and similarity scores tie', async () => {
+            mockEmbeddingService.generateEmbedding.mockResolvedValue(Array(1536).fill(0.1));
+            const rows = [
+                {
+                    id: 'chunk-b',
+                    content: 'Alarm 14 evidence.',
+                    metadata: '{}',
+                    similarity: 0.8,
+                    denseRank: 2,
+                    lexicalRank: 2,
+                },
+                {
+                    id: 'chunk-a',
+                    content: 'Alarm 14 evidence.',
+                    metadata: '{}',
+                    similarity: 0.8,
+                    denseRank: 2,
+                    lexicalRank: 2,
+                },
+            ];
+            mockPrisma.$queryRawUnsafe.mockResolvedValue(rows);
+
+            const first = await searchVectors('Alarm 14', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 2,
+            });
+            const second = await searchVectors('Alarm 14', 'company-1', {
+                facilityId: 'facility-1',
+                topK: 2,
+            });
+
+            expect(first.map(result => result.id)).toEqual(['chunk-a', 'chunk-b']);
+            expect(second.map(result => result.id)).toEqual(['chunk-a', 'chunk-b']);
         });
 
         it('recovers bounded adjacent manual evidence that dense retrieval leaves outside topK', async () => {
@@ -632,6 +736,8 @@ describe('RAG Pipeline Service', () => {
                     content: 'General maintenance overview.',
                     metadata: JSON.stringify({ sourceDocument: 'generic.pdf' }),
                     similarity: 0.8,
+                    denseRank: 1,
+                    lexicalRank: null,
                 },
                 {
                     id: 'exact-manual',
@@ -640,6 +746,8 @@ describe('RAG Pipeline Service', () => {
                         sourceDocument: 'Alfa Laval Separator MAB 206S-24 Manual.pdf',
                     }),
                     similarity: 0.77,
+                    denseRank: 2,
+                    lexicalRank: 1,
                 },
             ]);
 
@@ -978,6 +1086,8 @@ describe('RAG Pipeline Service', () => {
                 'company-1',
                 50,
                 'facility-1',
+                expect.stringContaining('release'),
+                100,
             );
         });
 
@@ -1086,7 +1196,9 @@ describe('RAG Pipeline Service', () => {
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
-                'facility-1'
+                'facility-1',
+                expect.anything(),
+                100,
             );
         });
 
@@ -1100,12 +1212,14 @@ describe('RAG Pipeline Service', () => {
             });
 
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
-                expect.stringContaining('\"documentId\" = ANY($5::text[])'),
+                expect.stringContaining('\"documentId\" = ANY($6::text[])'),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
-                expect.anything()
+                expect.anything(),
+                expect.anything(),
+                expect.anything(),
             );
         });
 

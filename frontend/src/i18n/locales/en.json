@@ -1564,6 +1564,7 @@
     "citationPageRange": "Pages {{start}}–{{end}}",
     "noSources": "No sources found",
     "aiUnavailable": "AI service is temporarily unavailable",
+    "groundedUnavailable": "Manual and maintenance assistants are unavailable until grounded AI passes release checks.",
     "tabHelp": "Help",
     "tabManual": "Manual",
     "tabMaintenance": "Maintenance",

@@ -56,6 +56,7 @@ vi.mock('../../config/aiConfig', () => ({
         embeddingModel: 'text-embedding-3-small',
         dimensions: 1536,
     })),
+    isGroundedChatEnabled: vi.fn(() => true),
 }));
 
 import aiRouter from '../../routes/ai';

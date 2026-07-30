@@ -12,6 +12,7 @@ const {
   mockConversationFindMany,
   mockConversationFindFirst,
   mockConversationDelete,
+  mockIsGroundedChatEnabled,
   mockLogger,
 } = vi.hoisted(() => ({
   mockRateLimit: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
@@ -24,6 +25,7 @@ const {
   mockConversationFindMany: vi.fn(),
   mockConversationFindFirst: vi.fn(),
   mockConversationDelete: vi.fn(),
+  mockIsGroundedChatEnabled: vi.fn(),
   mockLogger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
@@ -47,6 +49,7 @@ vi.mock('../services/ai/costTracker', () => ({
 }));
 vi.mock('../config/aiConfig', () => ({
   getModelInfo: vi.fn(() => ({ provider: 'openai', chatModel: 'gpt-4o-mini' })),
+  isGroundedChatEnabled: mockIsGroundedChatEnabled,
 }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../queues', () => ({ scheduleDocumentProcessing: vi.fn() }));
@@ -132,6 +135,7 @@ describe('AI status and streaming route hardening', () => {
     mockConversationFindMany.mockReset();
     mockConversationFindFirst.mockReset();
     mockConversationDelete.mockReset();
+    mockIsGroundedChatEnabled.mockReset();
     mockLogger.error.mockClear();
     mockCheckChatHealth.mockResolvedValue({
       healthy: true,
@@ -151,6 +155,7 @@ describe('AI status and streaming route hardening', () => {
     mockConversationFindMany.mockResolvedValue([]);
     mockConversationFindFirst.mockResolvedValue(null);
     mockConversationDelete.mockResolvedValue({ id: 'conversation-1' });
+    mockIsGroundedChatEnabled.mockReturnValue(true);
   });
 
   it('uses an authenticated per-user limiter for status polling', () => {
@@ -186,6 +191,9 @@ describe('AI status and streaming route hardening', () => {
         models: {
           embedding: 'text-embedding-3-small',
           chat: 'gpt-4o-mini',
+        },
+        capabilities: {
+          groundedChat: true,
         },
         error: undefined,
       },
@@ -327,6 +335,62 @@ describe('AI status and streaming route hardening', () => {
     expect(mockChat).not.toHaveBeenCalled();
     expect(mockStreamChat).not.toHaveBeenCalled();
     expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+  });
+
+  it.each(['/chat', '/chat/stream'] as const)(
+    'fails grounded %s closed before facility, quota, provider, DB, conversation, or SSE work',
+    async path => {
+      mockIsGroundedChatEnabled.mockReturnValue(false);
+      const res = path === '/chat' ? jsonResponse() : streamResponse();
+
+      await routeHandler('post', path)(
+        request({
+          message: 'Question?',
+          chatbotType: 'MANUAL',
+          facilityId: 'facility-1',
+          conversationId: 'conversation-private',
+        }),
+        res,
+      );
+
+      expect(res.statusCode).toBe(503);
+      expect(res.body).toEqual({
+        error: {
+          code: 'AI_GROUNDED_CHAT_DISABLED',
+          message: 'Grounded AI chat is temporarily unavailable.',
+        },
+      });
+      expect(mockAssertFacilityAccess).not.toHaveBeenCalled();
+      expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+      expect(mockChat).not.toHaveBeenCalled();
+      expect(mockStreamChat).not.toHaveBeenCalled();
+      expect(mockGetTenantPrisma).not.toHaveBeenCalled();
+      if (path === '/chat/stream') {
+        expect(res.setHeader).not.toHaveBeenCalled();
+        expect(res.flushHeaders).not.toHaveBeenCalled();
+        expect(res.write).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('keeps HELP chat available while grounded chat is disabled', async () => {
+    mockIsGroundedChatEnabled.mockReturnValue(false);
+    mockChat.mockResolvedValue({
+      content: 'Help answer',
+      sources: [],
+      confidence: 1,
+      conversationId: 'conversation-1',
+      tokensUsed: { prompt: 1, completion: 1, total: 2 },
+    });
+    const res = jsonResponse();
+
+    await routeHandler('post', '/chat')(
+      request({ message: 'How do I use Neryth?', chatbotType: 'HELP' }),
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(mockChat).toHaveBeenCalledOnce();
   });
 
   it('rejects unauthorized evidence-bound facilities before service or quota work', async () => {

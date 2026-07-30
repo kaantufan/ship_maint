@@ -9,7 +9,7 @@ import logger from '../config/logger';
 import { ForbiddenError } from '../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
 import { estimateCost } from '../services/ai/costTracker';
-import { getModelInfo } from '../config/aiConfig';
+import { getModelInfo, isGroundedChatEnabled } from '../config/aiConfig';
 import {
   DOCUMENT_FACILITY_INCLUDE,
   FacilityScopeError,
@@ -43,10 +43,24 @@ const aiStatusRateLimit = rateLimit({
 // --- POST /chat ---
 
 const VALID_CHATBOT_TYPES = ['HELP', 'MANUAL', 'MAINTENANCE'] as const;
+const GROUNDED_CHAT_DISABLED_ERROR = {
+  error: {
+    code: 'AI_GROUNDED_CHAT_DISABLED',
+    message: 'Grounded AI chat is temporarily unavailable.',
+  },
+} as const;
+
+function isGroundedChatbotType(value: unknown): value is 'MANUAL' | 'MAINTENANCE' {
+  return value === 'MANUAL' || value === 'MAINTENANCE';
+}
 
 router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { message, chatbotType, facilityId, conversationId } = req.body;
+
+    if (isGroundedChatbotType(chatbotType) && !isGroundedChatEnabled()) {
+      return res.status(503).json(GROUNDED_CHAT_DISABLED_ERROR);
+    }
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({
@@ -117,6 +131,10 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
 // --- POST /chat/stream — SSE streaming variant of /chat (B-10) ---
 router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   const { message, chatbotType, facilityId, conversationId } = req.body;
+
+  if (isGroundedChatbotType(chatbotType) && !isGroundedChatEnabled()) {
+    return res.status(503).json(GROUNDED_CHAT_DISABLED_ERROR);
+  }
 
   if (!message || typeof message !== 'string' || message.length > 4000) {
     return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'message required (≤4000 chars)' } });
@@ -401,6 +419,9 @@ router.get('/status', authenticate, aiStatusRateLimit, async (_req: Request, res
         models: {
           embedding: health.embeddingModel,
           chat: health.chatModel},
+        capabilities: {
+          groundedChat: isGroundedChatEnabled(),
+        },
         error: health.error}});
   } catch {
     logger.error('AI status check failed', { event: 'AI_STATUS_CHECK_FAILED' });
