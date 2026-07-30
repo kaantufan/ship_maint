@@ -24,7 +24,7 @@ Neryth is a **multi-tenant, multi-sector CMMS** (Computerized Maintenance Manage
 
 ## 2. Tech stack (verified versions)
 
-**Backend** (`backend/`, package `@neryth/backend`, Node ≥22.13 / CI on Node 22.13):
+**Backend** (`backend/`, package `@neryth/backend`, Node ≥22.22.0 / CI on Node 22.22.0):
 - TypeScript 5.9, Express 4.18, Prisma 5.9 / `@prisma/client` 5.22, PostgreSQL 16 + **pgvector**
 - Redis 7 via ioredis; queues via **BullMQ 5** + pg-boss; realtime via socket.io 4
 - AI/RAG: LangChain (`langchain` + `@langchain/openai|anthropic|ollama|core`); **default provider OpenAI** (`gpt-4o-mini` chat + `text-embedding-3-small`, **1536-dim**), configurable in `backend/src/config/aiConfig.ts`
@@ -213,7 +213,7 @@ If a change genuinely requires touching one of these, call it out explicitly and
 
 ---
 
-## 11. CI gates (`.github/workflows/ci.yml`, Node 22.13)
+## 11. CI gates (`.github/workflows/ci.yml`, Node 22.22.0)
 
 Jobs that must pass on PR → `main`:
 - **lint-and-typecheck** — eslint + `tsc --noEmit` (both apps).
