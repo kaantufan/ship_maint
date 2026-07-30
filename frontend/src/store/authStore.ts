@@ -364,7 +364,11 @@ export const useAuthStore = create<AuthState>()(
 
                 const samePrincipal = hasSamePrincipal(current.user, user);
                 if (authorizationChanged) {
-                    if (samePrincipal) resetAuthorizationScopedClientState();
+                    if (samePrincipal) {
+                        resetAuthorizationScopedClientState({
+                            preserveAuthorizationPrincipal: 'fetching',
+                        });
+                    }
                     else {
                         resetSessionScopedClientState();
                         hydratePrincipalScopedClientState(principalForUser(user));
@@ -403,7 +407,11 @@ export const useAuthStore = create<AuthState>()(
                     !== authorizationPrincipalSignature(user);
                 const samePrincipal = hasSamePrincipal(current.user, user);
                 if (authorizationChanged) {
-                    if (samePrincipal) resetAuthorizationScopedClientState();
+                    if (samePrincipal) {
+                        resetAuthorizationScopedClientState({
+                            preserveAuthorizationPrincipal: 'active',
+                        });
+                    }
                     else {
                         resetSessionScopedClientState();
                         hydratePrincipalScopedClientState(principalForUser(user));

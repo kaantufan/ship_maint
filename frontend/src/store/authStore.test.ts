@@ -9,6 +9,7 @@
  *  (5) Persisted state restores on hydration (localStorage round-trip)
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { QueryObserver } from '@tanstack/react-query';
 import {
     useAuthStore,
     isAdmin,
@@ -29,6 +30,11 @@ import {
     findInventoryCommand,
     getInventoryCommand,
 } from '../services/inventoryCommandRegistry';
+import {
+    getCapabilitySnapshotBoundaryToken,
+    recordCapabilitySnapshot,
+    useCapabilitySnapshotStore,
+} from './capabilitySnapshotStore';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -318,6 +324,101 @@ describe('authStore.updateUser()', () => {
         expect(authorizationEvents).toHaveLength(1);
         expect(authorizationEvents[0]?.authorizationSignature).toContain('authz-2');
         storageWrite.mockRestore();
+    });
+
+    it('drops an idle shared principal query when refresh hydration changes authorization', () => {
+        const currentUser = makeUser('MANAGER', {
+            capabilities: { 'inventory.read': true },
+            authzEpoch: 'authz-1',
+        });
+        useAuthStore.getState().login('access', 'refresh', currentUser);
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+        const principalKey = queryKeys.auth.principal(
+            currentUser.id,
+            currentUser.companyId,
+            0,
+        );
+        const stalePrincipalResult = { principal: currentUser, expectedEpoch };
+        appQueryClient.setQueryData(principalKey, stalePrincipalResult);
+        const principalObserver = new QueryObserver(appQueryClient, {
+            queryKey: principalKey,
+            queryFn: async () => stalePrincipalResult,
+            staleTime: Infinity,
+        });
+        const unsubscribePrincipal = principalObserver.subscribe(() => undefined);
+
+        try {
+            const applied = useAuthStore.getState().applyHydratedSession(
+                'new-access',
+                'new-refresh',
+                makeUser('MANAGER', {
+                    capabilities: { 'inventory.read': false },
+                    authzEpoch: 'authz-2',
+                }),
+                expectedEpoch,
+            );
+
+            expect(applied).toBe(true);
+            expect(appQueryClient.getQueryData(principalKey)).toBeUndefined();
+        } finally {
+            unsubscribePrincipal();
+        }
+    });
+
+    it('preserves only the shared principal query while applying its validated auth change', () => {
+        const currentUser = makeUser('MANAGER', {
+            capabilities: { 'inventory.read': true },
+            authzEpoch: 'authz-1',
+        });
+        useAuthStore.getState().login('access', 'refresh', currentUser);
+        const expectedEpoch = useAuthStore.getState().sessionEpoch;
+        const principalKey = queryKeys.auth.principal(
+            currentUser.id,
+            currentUser.companyId,
+            0,
+        );
+        const principalResult = {
+            principal: makeUser('MANAGER', {
+                capabilities: { 'inventory.read': false },
+                authzEpoch: 'authz-2',
+            }),
+            expectedEpoch,
+        };
+        appQueryClient.setQueryData(principalKey, principalResult);
+        const principalObserver = new QueryObserver(appQueryClient, {
+            queryKey: principalKey,
+            queryFn: async () => principalResult,
+            staleTime: Infinity,
+        });
+        const unsubscribePrincipal = principalObserver.subscribe(() => undefined);
+        appQueryClient.setQueryData(queryKeys.personnel.all(), {
+            data: [{ id: 'authorization-scoped-person' }],
+        });
+        const capabilityBoundary = getCapabilitySnapshotBoundaryToken();
+        expect(recordCapabilitySnapshot({
+            companyId: currentUser.companyId,
+            actorId: currentUser.id,
+            authzEpoch: currentUser.authzEpoch,
+            sessionEpoch: expectedEpoch,
+            facilityId: null,
+            onlineGeneration: 0,
+        }, currentUser.capabilities, capabilityBoundary)).toBe(true);
+
+        try {
+            const applied = useAuthStore.getState().applyValidatedPrincipal(
+                principalResult.principal,
+                expectedEpoch,
+            );
+
+            expect(applied).toBe(true);
+            expect(appQueryClient.getQueryData(principalKey)).toEqual(principalResult);
+            expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toBeUndefined();
+            expect(Object.keys(useCapabilitySnapshotStore.getState().snapshots)).toHaveLength(0);
+            expect(getCapabilitySnapshotBoundaryToken()).toBeGreaterThan(capabilityBoundary);
+            expect(useAuthStore.getState().sessionEpoch).toBe(expectedEpoch + 1);
+        } finally {
+            unsubscribePrincipal();
+        }
     });
 
     it('clears unresolved inventory commands when hydration replaces the principal or tenant', () => {

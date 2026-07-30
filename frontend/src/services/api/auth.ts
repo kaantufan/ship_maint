@@ -25,9 +25,14 @@ export const authAPI = {
         const { data } = await api.post('/auth/refresh', { refreshToken });
         return data;
     },
-    logout: async () => {
+    logout: async ({ signal }: { signal?: AbortSignal } = {}) => {
         try {
-            await api.post('/auth/logout');
+            await api.post('/auth/logout', undefined, {
+                signal,
+                // A rejected logout must never trigger a token refresh. The
+                // caller owns the fail-closed local session boundary.
+                skipAuthRefresh: true,
+            } as Parameters<typeof api.post>[2] & { skipAuthRefresh: true });
         } catch {
             // Ignore errors on logout
         }

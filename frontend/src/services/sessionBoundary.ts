@@ -1,4 +1,7 @@
-import { resetSessionQueryCache } from './queryClient';
+import {
+    resetSessionQueryCache,
+    type AuthorizationPrincipalPreservation,
+} from './queryClient';
 import { useBrandingStore } from '../store/brandingStore';
 import { useChatStore } from '../store/chatStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -18,9 +21,13 @@ import {
  * they belong to the same principal and can still be safely retried after a
  * role, rank, or facility/part-scope refresh.
  */
-export function resetAuthorizationScopedClientState(): void {
+export function resetAuthorizationScopedClientState({
+    preserveAuthorizationPrincipal = false,
+}: {
+    preserveAuthorizationPrincipal?: AuthorizationPrincipalPreservation;
+} = {}): void {
     invalidateCapabilitySnapshotBoundary();
-    resetSessionQueryCache();
+    resetSessionQueryCache({ preserveAuthorizationPrincipal });
     useFacilityStore.getState().clearCurrentFacility();
     useSelectionStore.getState().setSelectionMode(false);
     useChatStore.getState().setChatOpen(false);

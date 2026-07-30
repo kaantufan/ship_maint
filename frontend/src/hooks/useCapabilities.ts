@@ -1,8 +1,11 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import api from '../services/client';
-import { authAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import {
+    authorizationPrincipalQueryOptions,
+    type AuthorizationPrincipalResult,
+} from '../services/authorizationPrincipal';
 import { useAuthStore } from '../store/authStore';
 import {
     capabilitySnapshotKey,
@@ -32,6 +35,11 @@ interface GlobalCapabilityResponse {
     capabilities?: CapabilityMap;
     authzEpoch?: string;
 }
+
+type CapabilityQueryResponse =
+    | FacilityCapabilityResponse
+    | AuthorizationPrincipalResult
+    | null;
 
 const EMPTY_CAPABILITIES: CapabilityMap = Object.fromEntries(
     Object.values(CAPABILITY_KEYS).map((key) => [key, false]),
@@ -148,6 +156,13 @@ function capabilityQueryGeneration(queryKey: readonly unknown[]): number | null 
     ) {
         return queryKey[4];
     }
+    if (
+        queryKey[0] === 'auth-principal'
+        && queryKey.length === 4
+        && typeof queryKey[3] === 'number'
+    ) {
+        return queryKey[3];
+    }
     return null;
 }
 
@@ -184,16 +199,26 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     const isOnline = useNetworkStore((state) => state.isOnline);
     const onlineGeneration = useNetworkStore((state) => state.onlineGeneration);
     const queryClient = useQueryClient();
-    const snapshotIdentity: CapabilitySnapshotIdentity | null = actorId && companyId
-        ? {
-              companyId,
-              actorId,
-              authzEpoch,
-              sessionEpoch,
-              facilityId: facilityId ?? null,
-              onlineGeneration,
-          }
-        : null;
+    const snapshotIdentity = useMemo<CapabilitySnapshotIdentity | null>(
+        () => actorId && companyId
+            ? {
+                  companyId,
+                  actorId,
+                  authzEpoch,
+                  sessionEpoch,
+                  facilityId: facilityId ?? null,
+                  onlineGeneration,
+              }
+            : null,
+        [
+            actorId,
+            authzEpoch,
+            companyId,
+            facilityId,
+            onlineGeneration,
+            sessionEpoch,
+        ],
+    );
     const snapshotKey = snapshotIdentity ? capabilitySnapshotKey(snapshotIdentity) : null;
     const retainedSnapshot = snapshotKey
         ? useCapabilitySnapshotStore.getState().snapshots[snapshotKey]?.capabilities
@@ -207,10 +232,14 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         sessionEpoch,
         onlineGeneration,
     ];
-    const capabilityQueryKey = facilityId
-        ? facilityQueryKey
-        : ['auth-capabilities', actorId ?? '', authzEpoch, sessionEpoch, onlineGeneration];
-    const query = useQuery<FacilityCapabilityResponse | GlobalCapabilityResponse | null>({
+    const principalQueryOptions = authorizationPrincipalQueryOptions({
+        actorId,
+        companyId,
+        onlineGeneration,
+        enabled: Boolean(actorId && companyId && isOnline && !facilityId),
+    });
+    const capabilityQueryKey = facilityId ? facilityQueryKey : principalQueryOptions.queryKey;
+    const query = useQuery<CapabilityQueryResponse>({
         // A minimal isolated shell test may mock only auth query keys. Keep
         // the hook deterministic there while the real app always uses the
         // actor/epoch-aware factory above.
@@ -243,34 +272,18 @@ export function useCapabilities(facilityIdOverride?: string | null) {
                 }
                 return capabilityResponse;
             }
-            const response = await authAPI.me({ signal });
-            assertCurrentCapabilityRequest({
-                signal,
-                boundaryToken: requestedBoundaryToken,
-                identity: requestedIdentity,
-                requiresSelectedFacility: false,
-            });
-            const capabilityResponse = response?.data as GlobalCapabilityResponse;
-            if (
-                isCompleteGlobalCapabilitySnapshot(capabilityResponse, actorId, authzEpoch)
-            ) {
-                const currentSelectedFacilityId = useFacilityStore.getState().currentFacilityId;
-                if (!recordCapabilitySnapshot(
-                    requestedIdentity,
-                    capabilityResponse.capabilities,
-                    requestedBoundaryToken,
-                    currentSelectedFacilityId,
-                )) {
-                    throwCapabilityRequestInvalidated();
-                }
-            }
-            return capabilityResponse;
+            return principalQueryOptions.queryFn({ signal });
         },
         enabled: Boolean(actorId && companyId && isOnline),
         staleTime: 5 * 60 * 1000,
         gcTime: CAPABILITY_QUERY_GC_TIME_MS,
         refetchOnReconnect: 'always',
     });
+    const globalPrincipal = !facilityId
+        && query.data
+        && 'principal' in query.data
+        ? query.data.principal
+        : null;
 
     // Once connectivity advances, every inactive prior-generation capability
     // decision is unreachable and is removed immediately instead of waiting
@@ -298,6 +311,30 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         sessionEpoch,
     ]);
 
+    useEffect(() => {
+        if (
+            facilityId
+            || !snapshotIdentity
+            || !globalPrincipal
+            || !isCompleteGlobalCapabilitySnapshot(globalPrincipal, actorId ?? '', authzEpoch)
+        ) {
+            return;
+        }
+        const boundaryToken = getCapabilitySnapshotBoundaryToken();
+        recordCapabilitySnapshot(
+            snapshotIdentity,
+            globalPrincipal.capabilities,
+            boundaryToken,
+            useFacilityStore.getState().currentFacilityId,
+        );
+    }, [
+        actorId,
+        authzEpoch,
+        facilityId,
+        globalPrincipal,
+        snapshotIdentity,
+    ]);
+
     const hasCompleteFacilitySnapshot = Boolean(
         facilityId
         && isCompleteCapabilitySnapshot(
@@ -308,11 +345,11 @@ export function useCapabilities(facilityIdOverride?: string | null) {
     );
     const hasCompleteGlobalSnapshot = Boolean(
         !facilityId
-        && actorId
-        && isCompleteGlobalCapabilitySnapshot(
-            query.data as GlobalCapabilityResponse | null | undefined,
-            actorId,
-            authzEpoch,
+            && actorId
+            && isCompleteGlobalCapabilitySnapshot(
+                globalPrincipal,
+                actorId,
+                authzEpoch,
         ),
     );
 
@@ -338,7 +375,9 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         && (hasCompleteSnapshot || retainedSnapshot)
     );
     const offlineCapabilities = hasCompleteSnapshot
-        ? query.data?.capabilities
+        ? (facilityId
+            ? (query.data as FacilityCapabilityResponse | null)?.capabilities
+            : globalPrincipal?.capabilities)
         : retainedSnapshot;
 
     const capabilities = useMemo<CapabilityMap>(() => {
@@ -347,7 +386,12 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         // In particular, never spread global permissions while a facility
         // switch is loading or the request has failed.
         if (hasFreshSnapshot) {
-            return { ...EMPTY_CAPABILITIES, ...query.data!.capabilities };
+            return {
+                ...EMPTY_CAPABILITIES,
+                ...(facilityId
+                    ? (query.data as FacilityCapabilityResponse).capabilities
+                    : globalPrincipal?.capabilities),
+            };
         }
         if (hasOfflineReadSnapshot && offlineCapabilities) {
             return projectReadOnlyCapabilities(offlineCapabilities);
@@ -355,6 +399,8 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         return EMPTY_CAPABILITIES;
     }, [
         query.data,
+        facilityId,
+        globalPrincipal,
         hasFreshSnapshot,
         hasOfflineReadSnapshot,
         offlineCapabilities,
@@ -362,7 +408,11 @@ export function useCapabilities(facilityIdOverride?: string | null) {
 
     const can = (capability: CapabilityKey): boolean => hasCapability(capabilities, capability);
     const hasAuthoritativeSnapshot = hasFreshSnapshot || hasOfflineReadSnapshot;
-    const snapshotAuthzEpoch = hasCompleteSnapshot ? query.data?.authzEpoch : undefined;
+    const snapshotAuthzEpoch = hasCompleteSnapshot
+        ? (facilityId
+            ? (query.data as FacilityCapabilityResponse | null)?.authzEpoch
+            : globalPrincipal?.authzEpoch)
+        : undefined;
 
     return {
         capabilities,

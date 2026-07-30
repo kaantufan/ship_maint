@@ -19,6 +19,9 @@ const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
 const sessionBoundLayout = path.join(repoRoot, 'frontend/src/components/SessionBoundLayout.tsx');
+const authorizationPrincipal = path.join(repoRoot, 'frontend/src/services/authorizationPrincipal.ts');
+const capabilitiesHook = path.join(repoRoot, 'frontend/src/hooks/useCapabilities.ts');
+const secureSignOutHook = path.join(repoRoot, 'frontend/src/hooks/useSecureSignOut.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -656,10 +659,10 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
 });
 
 test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside its portal', async () => {
-  const source = await readFile(cp4HostileBrowser, 'utf8');
+  const source = await readFile(e2eFixtures, 'utf8');
   const helper = source.slice(
-    source.indexOf('async function dismissOnboardingTour'),
-    source.indexOf('async function selectFacility'),
+    source.indexOf('export async function dismissOnboardingTour'),
+    source.indexOf('export async function login'),
   );
   assert.match(helper, /#react-joyride-portal/);
   assert.match(helper, /\[role="dialog"\], \[role="alertdialog"\]/);
@@ -868,6 +871,13 @@ test('real login cache waits for authenticated persisted principal without stori
   assert.match(source, /hasOwnProperty\.call\(state, 'isAuthorizationReady'\)/);
   assert.match(source, /hasOwnProperty\.call\(state\.user, 'authzEpoch'\)/);
   assert.match(source, /hasOwnProperty\.call\(state\.user, 'capabilities'\)/);
+  assert.match(source, /CACHED_AUTH_SEED_MARKER/);
+  assert.match(source, /sessionStorage\.getItem\(marker\) === '1'/);
+  assert.ok(
+    source.indexOf("sessionStorage.setItem(marker, '1')")
+      < source.indexOf('localStorage.setItem(key, value)'),
+    'the one-shot marker must fail closed before the cached identity is seeded',
+  );
   assert.ok(
     uncachedLogin.indexOf('toHaveURL') < uncachedLogin.indexOf('readPersistedAuthenticatedPrincipal'),
     'post-login navigation must complete before persisted auth is snapshotted',
@@ -881,15 +891,37 @@ test('real login cache waits for authenticated persisted principal without stori
 test('persisted-session authorization bootstrap gates the interactive keyed shell above Layout', async () => {
   const barrier = await readFile(sessionBoundLayout, 'utf8');
   const layout = await readFile(path.join(repoRoot, 'frontend/src/components/Layout.tsx'), 'utf8');
+  const principal = await readFile(authorizationPrincipal, 'utf8');
+  const capabilities = await readFile(capabilitiesHook, 'utf8');
   assert.match(barrier, /isAuthorizationReady/);
-  assert.match(barrier, /enabled:\s*isAuthenticated && Boolean\(user\) && isOnline/);
+  assert.match(barrier, /authorizationPrincipalQueryOptions/);
+  assert.match(barrier, /enabled:\s*isAuthenticated && isOnline/);
   assert.match(barrier, /if \(!isAuthorizationReady\)[\s\S]*<BootstrapFallback/);
   assert.match(barrier, /return <Layout key=\{sessionEpoch\} \/>/);
-  assert.match(barrier, /retry:\s*false/);
+  assert.match(principal, /queryKeys\.auth\.principal/);
+  assert.match(principal, /retry:\s*false/);
+  assert.match(capabilities, /authorizationPrincipalQueryOptions/);
+  assert.doesNotMatch(capabilities, /authAPI\.me/);
   assert.match(barrier, /common\.connectionError/);
   assert.match(barrier, /common\.retry/);
   assert.match(barrier, /auth\.logout/);
   assert.doesNotMatch(layout, /queryKeys\.auth\.me|authAPI\.me/);
+});
+
+test('normal and bootstrap logout share one bounded fail-closed termination boundary', async () => {
+  const barrier = await readFile(sessionBoundLayout, 'utf8');
+  const layout = await readFile(path.join(repoRoot, 'frontend/src/components/Layout.tsx'), 'utf8');
+  const hook = await readFile(secureSignOutHook, 'utf8');
+  assert.match(barrier, /useSecureSignOut/);
+  assert.match(layout, /useSecureSignOut/);
+  assert.match(hook, /let signOutInFlight: Promise<void> \| null = null/);
+  assert.match(hook, /AbortController/);
+  assert.match(hook, /SERVER_LOGOUT_TIMEOUT_MS/);
+  assert.match(hook, /authAPI\.logout\(\{ signal: controller\.signal \}\)/);
+  assert.match(hook, /finally[\s\S]*clearLocalSessionBoundary\(\)/);
+  assert.match(hook, /localStorage\.removeItem\('auth-storage'\)/);
+  assert.match(barrier, /disabled=\{isSigningOut\}/);
+  assert.match(layout, /disabled=\{isSigningOut\}/);
 });
 
 test('full login acceptance uses the same attested login preparation as cached fixtures', async () => {
@@ -899,6 +931,11 @@ test('full login acceptance uses the same attested login preparation as cached f
   assert.match(fixtureSource, /export async function login[\s\S]*prepareLoginPage\(page\)/);
   assert.match(acceptanceSource, /await login\(page, TEST_USERS\.admin\)/);
   assert.match(acceptanceSource, /invalid credentials[\s\S]*await prepareLoginPage\(page\)/i);
+  assert.match(acceptanceSource, /test\.use\(\{ serviceWorkers: 'block' \}\)/);
+  assert.match(acceptanceSource, /test\.step\('auth-refresh:login-and-converge'/);
+  assert.match(acceptanceSource, /test\.step\('auth-refresh:bounded-secure-logout'/);
+  assert.match(acceptanceSource, /await dismissOnboardingTour\(page\)/);
+  assert.doesNotMatch(acceptanceSource, /waitForTimeout/);
 });
 
 test('focused invitation acceptance leaves browser bodies untouched and reads durable state twice', async () => {
@@ -919,6 +956,7 @@ test('focused invitation acceptance leaves browser bodies untouched and reads du
   ], { cwd: repoRoot, encoding: 'utf8' });
   assert.equal(scoped.status, 0, scoped.stderr);
   assert.deepEqual(scoped.stdout.trim().split('\n').sort(), [
+    'tests/e2e/01-login.spec.ts',
     'tests/e2e/08-selected-facility-assets.spec.ts',
     'tests/e2e/09-personnel-invitation-delivery.spec.ts',
   ]);

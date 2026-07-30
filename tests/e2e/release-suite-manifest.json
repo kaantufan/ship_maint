@@ -36,7 +36,10 @@
       "fullTitlePaths": [
         "Login & Authentication > admin can login with valid credentials",
         "Login & Authentication > invalid credentials show an error without poisoning the seeded admin account",
-        "Login & Authentication > protected route redirects to /login when logged out"
+        "Login & Authentication > protected route redirects to /login when logged out",
+        "Login & Authentication > cached persisted bootstrap shares exactly one authoritative principal request",
+        "Login & Authentication > refresh recovery uses three principal requests and secure logout clears cookies once",
+        "Login & Authentication > cached seed cannot resurrect a session after 401 refresh failure and hard navigation"
       ]
     },
     {

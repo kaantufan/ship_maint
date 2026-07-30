@@ -35,6 +35,7 @@ const network = vi.hoisted(() => ({
     onlineGeneration: 0,
 }));
 const facilitySwitcher = vi.hoisted(() => ({ mounts: 0 }));
+const router = vi.hoisted(() => ({ navigate: vi.fn() }));
 
 vi.mock('react-router', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router')>();
@@ -47,7 +48,7 @@ vi.mock('react-router', async (importOriginal) => {
                 typeof children === 'function' ? children({ isActive: false }) : children
             }</a>;
         },
-        useNavigate: () => vi.fn(),
+        useNavigate: () => router.navigate,
     };
 });
 
@@ -308,6 +309,9 @@ beforeEach(() => {
         } as never;
     });
     vi.mocked(authAPI.me).mockClear();
+    vi.mocked(authAPI.logout).mockReset();
+    vi.mocked(authAPI.logout).mockResolvedValue(undefined);
+    router.navigate.mockReset();
     clearInventoryCommandRegistry();
     useAuthStore.setState({
         token: null,
@@ -420,6 +424,46 @@ describe('Layout — user name display', () => {
 });
 
 describe('Layout — same-principal auth hydration', () => {
+    it('shares one authoritative /auth/me request across persisted bootstrap and global capabilities', async () => {
+        const user = makeUser('ADMIN');
+        vi.mocked(authAPI.me).mockResolvedValue({
+            data: {
+                ...user,
+                company: { name: user.companyName, terminology: null },
+            },
+        } as never);
+        useAuthStore.setState({
+            token: null,
+            refreshToken: null,
+            user: {
+                id: user.id,
+                email: '',
+                name: user.name,
+                role: user.role,
+                companyId: user.companyId,
+                companyName: '',
+            },
+            isAuthenticated: true,
+            sessionEpoch: 0,
+            isAuthorizationReady: false,
+        });
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={queryClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        await screen.findByTestId('facility-switcher');
+        await act(async () => {
+            await Promise.resolve();
+        });
+
+        expect(authAPI.me).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps unresolved inventory recovery when bootstrap /auth/me adds authorization scope', async () => {
         const user = makeUser('ADMIN');
         const principal = `${user.companyId}:${user.id}`;
@@ -498,7 +542,12 @@ describe('Layout — same-principal auth hydration', () => {
         expect(facilitySwitcher.mounts).toBe(1);
 
         act(() => {
-            queryClient.setQueryData(['auth-me'], {
+            queryClient.setQueryData([
+                'auth-principal',
+                user.id,
+                user.companyId,
+                network.onlineGeneration,
+            ], {
                 principal: {
                     ...user,
                     authzEpoch: 'epoch-2',
@@ -607,7 +656,104 @@ describe('Layout — same-principal auth hydration', () => {
         expect(facilitySwitcher.mounts).toBe(1);
     });
 
-    it('fails closed on a fresh offline reload and allows the user to clear the session', async () => {
+    it('revokes the server session exactly once before clearing a failed bootstrap locally', async () => {
+        const user = makeUser('ADMIN');
+        let resolveLogout!: () => void;
+        vi.mocked(authAPI.me).mockRejectedValue(new Error('bootstrap failed'));
+        vi.mocked(authAPI.logout).mockReturnValue(new Promise<void>((resolve) => {
+            resolveLogout = resolve;
+        }));
+        useAuthStore.setState({
+            token: 'access-token',
+            refreshToken: 'refresh-token',
+            user: {
+                id: user.id,
+                email: '',
+                name: user.name,
+                role: user.role,
+                companyId: user.companyId,
+                companyName: '',
+            },
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={queryClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        await screen.findByRole('alert');
+        const button = screen.getByRole('button', { name: 'auth.logout' });
+        fireEvent.click(button);
+        fireEvent.click(button);
+
+        expect(authAPI.logout).toHaveBeenCalledTimes(1);
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-busy', 'true');
+
+        resolveLogout();
+
+        await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+        expect(router.navigate).toHaveBeenCalledWith('/login', { replace: true });
+        expect(localStorage.getItem('auth-storage')).toBeNull();
+    });
+
+    it('clears locally after a failed logout request and does not leave sign-out single-flight stuck', async () => {
+        const user = makeUser('ADMIN');
+        vi.mocked(authAPI.me).mockRejectedValue(new Error('bootstrap failed'));
+        vi.mocked(authAPI.logout)
+            .mockRejectedValueOnce(new Error('network failed'))
+            .mockResolvedValueOnce(undefined);
+        useAuthStore.setState({
+            token: 'access-token',
+            refreshToken: 'refresh-token',
+            user,
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        const firstClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const first = render(
+            <MemoryRouter>
+                <QueryClientProvider client={firstClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        await screen.findByRole('alert');
+        fireEvent.click(screen.getByRole('button', { name: 'auth.logout' }));
+        await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+        expect(authAPI.logout).toHaveBeenCalledTimes(1);
+        first.unmount();
+
+        useAuthStore.setState({
+            token: 'second-access',
+            refreshToken: 'second-refresh',
+            user,
+            isAuthenticated: true,
+            isAuthorizationReady: false,
+        });
+        const secondClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <MemoryRouter>
+                <QueryClientProvider client={secondClient}>
+                    <SessionBoundLayout />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+
+        await screen.findByRole('alert');
+        fireEvent.click(screen.getByRole('button', { name: 'auth.logout' }));
+        await waitFor(() => expect(authAPI.logout).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+    });
+
+    it('fails closed on a fresh offline reload and clears locally without a network attempt', async () => {
         const user = makeUser('ADMIN');
         network.isOnline = false;
         useAuthStore.setState({
@@ -637,7 +783,8 @@ describe('Layout — same-principal auth hydration', () => {
         expect(screen.queryByTestId('facility-switcher')).toBeNull();
         expect(authAPI.me).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole('button', { name: 'auth.logout' }));
-        expect(useAuthStore.getState().isAuthenticated).toBe(false);
+        await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+        expect(authAPI.logout).not.toHaveBeenCalled();
         expect(useAuthStore.getState()).toMatchObject({ isAuthorizationReady: false });
     });
 
@@ -658,6 +805,66 @@ describe('Layout — same-principal auth hydration', () => {
         expect(facilitySwitcher.mounts).toBe(1);
         expect(authAPI.me).not.toHaveBeenCalled();
         expect(useAuthStore.getState()).toMatchObject({ isAuthorizationReady: true });
+    });
+});
+
+describe('Layout — secure sign-out', () => {
+    it('keeps normal server-first semantics and coalesces duplicate clicks', async () => {
+        let resolveLogout!: () => void;
+        vi.mocked(authAPI.logout).mockReturnValue(new Promise<void>((resolve) => {
+            resolveLogout = resolve;
+        }));
+        renderLayout('ADMIN');
+        localStorage.setItem('auth-storage', 'persisted-session');
+
+        const button = screen.getByRole('button', { name: 'nav.logOut' });
+        fireEvent.click(button);
+        fireEvent.click(button);
+
+        expect(authAPI.logout).toHaveBeenCalledTimes(1);
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-busy', 'true');
+
+        resolveLogout();
+
+        await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+        expect(localStorage.getItem('auth-storage')).toBeNull();
+        expect(router.navigate).toHaveBeenCalledWith('/login', { replace: true });
+    });
+
+    it('fails closed locally when server logout exceeds the bounded timeout', async () => {
+        vi.useFakeTimers();
+        vi.mocked(authAPI.logout).mockReturnValue(new Promise<void>(() => undefined));
+        renderLayout('ADMIN');
+
+        try {
+            fireEvent.click(screen.getByRole('button', { name: 'nav.logOut' }));
+            expect(useAuthStore.getState().isAuthenticated).toBe(true);
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(5_000);
+            });
+
+            expect(useAuthStore.getState().isAuthenticated).toBe(false);
+            expect(authAPI.logout).toHaveBeenCalledTimes(1);
+            expect(router.navigate).toHaveBeenCalledWith('/login', { replace: true });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('treats a logout 401 as terminal and still clears the local boundary', async () => {
+        vi.mocked(authAPI.logout).mockRejectedValue({
+            response: { status: 401 },
+        });
+        renderLayout('ADMIN');
+
+        fireEvent.click(screen.getByRole('button', { name: 'nav.logOut' }));
+
+        await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+        expect(authAPI.logout).toHaveBeenCalledTimes(1);
+        expect(router.navigate).toHaveBeenCalledWith('/login', { replace: true });
     });
 });
 

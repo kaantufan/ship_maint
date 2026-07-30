@@ -18,7 +18,6 @@ import {
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { authAPI } from '../services/api';
 import { parseScanCode, resolveScanPath } from '../lib/scanResolver';
 import NotificationBell from './NotificationBell';
 import ThemeToggle from './ThemeToggle';
@@ -42,6 +41,7 @@ import HelpButton from './onboarding/HelpButton';
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 import { useCapabilities } from '../hooks/useCapabilities';
+import { useSecureSignOut } from '../hooks/useSecureSignOut';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 
@@ -55,6 +55,7 @@ export default function Layout() {
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
     const capabilitySnapshot = useCapabilities();
+    const { signOut, isSigningOut } = useSecureSignOut();
 
     // V7.1 — Sidebar registry-driven (config/sidebarRegistry.ts)
     // Sektör görünürlüğü ve sıralaması registry'den gelir.
@@ -170,27 +171,6 @@ export default function Layout() {
         document.addEventListener('mousedown', handler);
         return () => document.removeEventListener('mousedown', handler);
     }, []);
-
-    const handleLogout = async () => {
-        // BUG-5 fix: Call backend logout BEFORE clearing local state so the
-        // server can revoke the refresh token AND mark the access token as
-        // revoked. Without this, a leaked access token stays valid for up to
-        // 15 minutes after the user clicks "Log Out".
-        try {
-            await authAPI.logout();
-        } catch {
-            // Swallow network errors — user wants out, log them out locally either way
-        }
-        logout();
-        // Belt-and-suspenders: nuke persisted Zustand slice so a stale
-        // `{ user, isAuthenticated: true }` cannot survive in localStorage.
-        try {
-            localStorage.removeItem('auth-storage');
-        } catch {
-            // Private browsing can make localStorage unavailable.
-        }
-        navigate('/login');
-    };
 
     const handleQrScan = async (code: string) => {
         const parsed = parseScanCode(code);
@@ -409,13 +389,19 @@ export default function Layout() {
                         )}
                     </Link>
                         <button
-                            onClick={handleLogout}
+                            onClick={() => void signOut()}
+                            disabled={isSigningOut}
+                            aria-busy={isSigningOut}
                             className={`min-h-11 flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
                             title={collapsed ? i18t('nav.logOut') : undefined}
-                            aria-label={i18t('nav.logOut')}
+                            aria-label={isSigningOut ? i18t('common.loading') : i18t('nav.logOut')}
                         >
                         <LogOut className="w-[18px] h-[18px]" />
-                        {!collapsed && <span className="font-medium text-[13px]">{i18t('nav.logOut')}</span>}
+                        {!collapsed && (
+                            <span className="font-medium text-[13px]">
+                                {isSigningOut ? i18t('common.loading') : i18t('nav.logOut')}
+                            </span>
+                        )}
                     </button>
                 </div>
             </aside>
@@ -528,11 +514,14 @@ export default function Layout() {
                                                     {i18t('nav.devices')}
                                                 </Link>
                                                 <button
-                                                    onClick={handleLogout}
+                                                    onClick={() => void signOut()}
+                                                    disabled={isSigningOut}
+                                                    aria-busy={isSigningOut}
+                                                    aria-label={isSigningOut ? i18t('common.loading') : i18t('nav.logOut')}
                                                     className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-crit hover:bg-n-crit/10 w-full transition-colors duration-180"
                                                 >
                                                     <LogOut size={15} />
-                                                    {i18t('nav.logOut')}
+                                                    {isSigningOut ? i18t('common.loading') : i18t('nav.logOut')}
                                                 </button>
                                             </div>
                                         </motion.div>

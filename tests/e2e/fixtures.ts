@@ -50,6 +50,7 @@ type AuthenticatedSession = {
 // API responses.  A fresh test process always performs one real login per
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
+export const CACHED_AUTH_SEED_MARKER = 'neryth-e2e-cached-auth-seeded-v1';
 const guardedPageAccessTokens = new WeakMap<Page, string>();
 
 type GuardedReleaseTurnstile = {
@@ -268,6 +269,46 @@ export async function prepareLoginPage(page: Page): Promise<void> {
     await page.goto('/login');
 }
 
+export async function dismissOnboardingTour(page: Page): Promise<void> {
+    // The tour mounts asynchronously after the authenticated shell paint.
+    // Scope every action to Joyride's portal so a normal page button can never
+    // be mistaken for the dismiss action.
+    const portal = page.locator('#react-joyride-portal');
+    const tour = portal.locator('[role="dialog"], [role="alertdialog"]').first();
+    let tourVisible = false;
+    try {
+        await tour.waitFor({ state: 'visible', timeout: 4_000 });
+        tourVisible = true;
+    } catch {
+        tourVisible = false;
+    }
+
+    if (tourVisible) {
+        const dismiss = tour
+            .getByRole('button', { name: /skip tour|turu atla|turu geç|close|kapat/i })
+            .first();
+        const portalButtons = portal.locator('button');
+        if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
+            await dismiss.click();
+        } else if (await portalButtons.count() > 0) {
+            // Some translated welcome steps expose an unnamed Joyride close
+            // icon as the first portal button.
+            await portalButtons.first().click();
+        } else {
+            await page.keyboard.press('Escape');
+        }
+        await expect(tour).toBeHidden({ timeout: 3_000 });
+    }
+
+    const assistant = page.getByRole('dialog').filter({
+        has: page.getByRole('button', { name: /go to dashboard|panele git/i }),
+    }).first();
+    if (await assistant.isVisible().catch(() => false)) {
+        await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
+        await expect(assistant).toBeHidden({ timeout: 3_000 });
+    }
+}
+
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
     if (!user.email || !user.password) {
         throw new Error(
@@ -277,9 +318,18 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     const cached = cachedSessions.get(user.email);
     if (cached) {
         await page.context().addCookies(cached.cookies);
-        await page.addInitScript(({ key, value }) => {
+        await page.addInitScript(({ key, marker, value }) => {
+            if (window.sessionStorage.getItem(marker) === '1') return;
+            // Mark before writing. If storage is unavailable or corrupt, the
+            // fixture fails closed instead of resurrecting auth on every hard
+            // navigation after the application has terminated the session.
+            window.sessionStorage.setItem(marker, '1');
             window.localStorage.setItem(key, value);
-        }, { key: 'auth-storage', value: cached.persistedAuth });
+        }, {
+            key: 'auth-storage',
+            marker: CACHED_AUTH_SEED_MARKER,
+            value: cached.persistedAuth,
+        });
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
         await expect(page.locator('button[aria-haspopup="listbox"]').first()).toBeVisible();
@@ -327,6 +377,10 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         accessToken: accessToken as string,
     });
     return { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
+}
+
+export function invalidateCachedSession(user: TestUser): void {
+    cachedSessions.delete(user.email);
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {

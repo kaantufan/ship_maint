@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { test, expect, login, type TestUser } from './fixtures';
+import {
+    dismissOnboardingTour,
+    test,
+    expect,
+    login,
+    type TestUser,
+} from './fixtures';
 
 /**
  * CP4-F hostile-browser release evidence.
@@ -71,53 +77,6 @@ async function scanA11y(page: import('@playwright/test').Page, name: string): Pr
     // prove the WCAG rule for the rendered document.
     expect(result.incomplete, JSON.stringify(result.incomplete, null, 2)).toEqual([]);
     expect(result.violations, JSON.stringify(result.violations, null, 2)).toEqual([]);
-}
-
-async function dismissOnboardingTour(page: import('@playwright/test').Page): Promise<void> {
-    // The tour mounts asynchronously after the authenticated shell paint. The
-    // responsive and axe assertions must inspect the shell, never an overlay
-    // that intentionally dims and obscures it.
-    // react-joyride renders its portal as a dialog (not consistently an
-    // alertdialog) and the first welcome step exposes only the close icon and
-    // the primary Next button. Scope the probe to the portal so a normal
-    // page button can never be mistaken for the tour's dismiss action.
-    const portal = page.locator('#react-joyride-portal');
-    const tour = portal.locator('[role="dialog"], [role="alertdialog"]').first();
-    let tourVisible = false;
-    try {
-        // The portal is mounted after the authenticated shell, so a fixed
-        // sleep can race it. Wait for the semantic dialog itself instead of
-        // treating an empty portal container as proof that no tour exists.
-        await tour.waitFor({ state: 'visible', timeout: 4_000 });
-        tourVisible = true;
-    } catch {
-        tourVisible = false;
-    }
-
-    if (tourVisible) {
-        const dismiss = tour.getByRole('button', { name: /skip tour|turu atla|turu geç|close|kapat/i }).first();
-        const portalButtons = portal.locator('button');
-        if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
-            await dismiss.click();
-        } else if (await portalButtons.count() > 0) {
-            // The initial welcome step has no translated skip label in some
-            // locales; Joyride's close icon is the first button in that portal.
-            await portalButtons.first().click();
-        } else {
-            // Escape is the documented Joyride close path and is also the safest
-            // fallback when the icon has no accessible name in a translated shell.
-            await page.keyboard.press('Escape');
-        }
-        await expect(tour).toBeHidden({ timeout: 3_000 });
-    }
-
-    const assistant = page.getByRole('dialog').filter({
-        has: page.getByRole('button', { name: /go to dashboard|panele git/i }),
-    }).first();
-    if (await assistant.isVisible().catch(() => false)) {
-        await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
-        await expect(assistant).toBeHidden({ timeout: 3_000 });
-    }
 }
 
 async function selectFacility(page: import('@playwright/test').Page, facilityId: string): Promise<void> {

@@ -20,8 +20,39 @@ const { mockApi, mockAuthApi, mockAuth, mockFacility, mockNetwork } = vi.hoisted
 }));
 
 vi.mock('../services/client', () => ({ default: mockApi }));
-vi.mock('../services/api', () => ({ authAPI: mockAuthApi }));
+vi.mock('../services/api', () => ({
+    authAPI: {
+        me: async (...args: unknown[]) => {
+            const response = await mockAuthApi.me(...args);
+            if (!response?.data) return response;
+            return {
+                ...response,
+                data: {
+                    email: 'user-a@neryth.test',
+                    name: 'User A',
+                    role: 'ADMIN',
+                    companyId: 'company-a',
+                    companyName: 'Company A',
+                    facilityAssignments: [],
+                    partAssignments: [],
+                    ...response.data,
+                },
+            };
+        },
+    },
+}));
 vi.mock('../store/authStore', () => ({
+    isAuthoritativeAuthorizationPrincipal: (user: {
+        authzEpoch?: unknown;
+        capabilities?: unknown;
+        facilityAssignments?: unknown;
+        partAssignments?: unknown;
+    }) => (
+        typeof user.authzEpoch === 'string'
+        && Boolean(user.capabilities)
+        && Array.isArray(user.facilityAssignments)
+        && Array.isArray(user.partAssignments)
+    ),
     useAuthStore: Object.assign(
         <T,>(selector: (state: typeof mockAuth) => T): T => selector(mockAuth),
         { getState: () => mockAuth },
@@ -787,7 +818,7 @@ describe('useCapabilities', () => {
 
         const capabilityKeys = client.getQueryCache().getAll()
             .map((query) => query.queryKey)
-            .filter((key) => key[0] === 'facility-features' || key[0] === 'auth-capabilities');
+            .filter((key) => key[0] === 'facility-features' || key[0] === 'auth-principal');
         expect(capabilityKeys).toHaveLength(2);
         expect(capabilityKeys.every((key) => key[key.length - 1] === 2)).toBe(true);
         const retainedSnapshots = Object.values(

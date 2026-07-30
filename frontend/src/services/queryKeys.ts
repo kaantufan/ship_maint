@@ -12,6 +12,9 @@ export const queryKeys = {
     // Auth
     auth: {
         me: () => ['auth-me'] as const,
+        principal: (actorId: string, companyId: string, onlineGeneration: number) => (
+            ['auth-principal', actorId, companyId, onlineGeneration] as const
+        ),
     },
 
     // Dashboard — uses ['dashboard', ...] prefix so invalidateQueries({ queryKey: ['dashboard'] }) works

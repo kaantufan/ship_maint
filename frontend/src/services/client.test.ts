@@ -145,6 +145,32 @@ describe('axios client instance', () => {
             logoutSpy.mockRestore();
         }
     });
+
+    it('does not refresh or redirect when terminal logout itself returns 401', async () => {
+        const client = await import('./client');
+        const handlers = (
+            client.default.interceptors.response as unknown as {
+                handlers: Array<{
+                    rejected?: (error: unknown) => Promise<never>;
+                } | null>;
+            }
+        ).handlers;
+        const rejected = handlers.find(Boolean)?.rejected as (error: unknown) => Promise<never>;
+        const logoutSpy = vi.spyOn(useAuthStore.getState(), 'logout');
+        const locationBefore = window.location.href;
+        const error = {
+            config: { url: '/auth/logout', skipAuthRefresh: true },
+            response: { status: 401 },
+        };
+
+        try {
+            await expect(rejected(error)).rejects.toBe(error);
+            expect(logoutSpy).not.toHaveBeenCalled();
+            expect(window.location.href).toBe(locationBefore);
+        } finally {
+            logoutSpy.mockRestore();
+        }
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

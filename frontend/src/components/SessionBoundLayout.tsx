@@ -1,78 +1,24 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import {
-    isAuthoritativeAuthorizationPrincipal,
-    useAuthStore,
-    type User,
-    type UserRole,
-} from '../store/authStore';
+import { useAuthStore } from '../store/authStore';
 import { useNetworkStore } from '../store/networkStore';
-import { authAPI } from '../services/api';
-import { queryKeys } from '../services/queryKeys';
+import { authorizationPrincipalQueryOptions } from '../services/authorizationPrincipal';
+import { useSecureSignOut } from '../hooks/useSecureSignOut';
 import Layout from './Layout';
-
-const USER_ROLES: ReadonlySet<string> = new Set<UserRole>([
-    'SUPER_ADMIN',
-    'ADMIN',
-    'MANAGER',
-    'TECHNICIAN',
-    'VIEWER',
-    'REQUESTER',
-]);
-
-interface BootstrapResult {
-    principal: User;
-    expectedEpoch: number;
-}
-
-function normalizePrincipal(payload: unknown): User | null {
-    if (!payload || typeof payload !== 'object') return null;
-    const candidate = payload as Partial<User>;
-    if (
-        typeof candidate.id !== 'string'
-        || typeof candidate.email !== 'string'
-        || typeof candidate.name !== 'string'
-        || typeof candidate.role !== 'string'
-        || !USER_ROLES.has(candidate.role)
-        || typeof candidate.companyId !== 'string'
-    ) {
-        return null;
-    }
-    const companyName = candidate.companyName ?? candidate.company?.name;
-    const principal: User = {
-        ...candidate,
-        id: candidate.id,
-        email: candidate.email,
-        name: candidate.name,
-        role: candidate.role as UserRole,
-        companyId: candidate.companyId,
-        companyName: typeof companyName === 'string' ? companyName : '',
-        terminology: candidate.terminology ?? candidate.company?.terminology ?? undefined,
-    };
-    return isAuthoritativeAuthorizationPrincipal(principal) ? principal : null;
-}
-
-async function fetchAuthorizationPrincipal(): Promise<BootstrapResult> {
-    const expectedEpoch = useAuthStore.getState().sessionEpoch;
-    const response = await authAPI.me();
-    const principal = normalizePrincipal(response?.data);
-    if (!principal) {
-        throw new Error('Invalid authorization principal response');
-    }
-    return { principal, expectedEpoch };
-}
 
 function BootstrapFallback({
     failed,
     online,
     retry,
-    logout,
+    signOut,
+    isSigningOut,
 }: {
     failed: boolean;
     online: boolean;
     retry: () => void;
-    logout: () => void;
+    signOut: () => Promise<void>;
+    isSigningOut: boolean;
 }) {
     const { t } = useTranslation();
     if (!failed && online) {
@@ -99,8 +45,15 @@ function BootstrapFallback({
                             {t('common.retry')}
                         </button>
                     )}
-                    <button type="button" className="btn-ghost min-h-11" onClick={logout}>
-                        {t('auth.logout')}
+                    <button
+                        type="button"
+                        className="btn-ghost min-h-11"
+                        onClick={() => void signOut()}
+                        disabled={isSigningOut}
+                        aria-busy={isSigningOut}
+                        aria-label={isSigningOut ? t('common.loading') : t('auth.logout')}
+                    >
+                        {isSigningOut ? t('common.loading') : t('auth.logout')}
                     </button>
                 </div>
             </div>
@@ -120,15 +73,15 @@ export default function SessionBoundLayout() {
     const isAuthorizationReady = useAuthStore((state) => state.isAuthorizationReady);
     const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
     const applyValidatedPrincipal = useAuthStore((state) => state.applyValidatedPrincipal);
-    const logout = useAuthStore((state) => state.logout);
     const isOnline = useNetworkStore((state) => state.isOnline);
-    const principalQuery = useQuery({
-        queryKey: queryKeys.auth.me(),
-        queryFn: fetchAuthorizationPrincipal,
-        enabled: isAuthenticated && Boolean(user) && isOnline,
-        retry: false,
-        staleTime: 5 * 60 * 1000,
-    });
+    const onlineGeneration = useNetworkStore((state) => state.onlineGeneration);
+    const { signOut, isSigningOut } = useSecureSignOut();
+    const principalQuery = useQuery(authorizationPrincipalQueryOptions({
+        actorId: user?.id ?? null,
+        companyId: user?.companyId ?? null,
+        onlineGeneration,
+        enabled: isAuthenticated && isOnline,
+    }));
 
     useEffect(() => {
         if (!principalQuery.data) return;
@@ -147,7 +100,8 @@ export default function SessionBoundLayout() {
                 retry={() => {
                     void principalQuery.refetch();
                 }}
-                logout={logout}
+                signOut={signOut}
+                isSigningOut={isSigningOut}
             />
         );
     }

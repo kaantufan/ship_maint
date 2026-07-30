@@ -99,6 +99,17 @@ api.interceptors.response.use(
     async (error) => {
         const originalRequest = error.config;
 
+        // Logout is a terminal session-boundary request. A 401 here means
+        // there is nothing left to revoke; trying to refresh would resurrect
+        // the exact session the user is terminating.
+        if (
+            error.response?.status === 401
+            && (originalRequest as typeof originalRequest & { skipAuthRefresh?: boolean })
+                ?.skipAuthRefresh === true
+        ) {
+            return Promise.reject(error);
+        }
+
         // If 401 and not already retrying
         if (error.response?.status === 401 && !originalRequest._retry) {
             // Invalid login credentials are an expected form error. Preserve the current
