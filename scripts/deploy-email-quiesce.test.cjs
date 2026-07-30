@@ -32,6 +32,7 @@ function createFixture(t, scenario = {}) {
 
   for (const relative of [
     'scripts/deploy.sh',
+    'scripts/lib/caddy-env-guard.sh',
     'scripts/lib/deploy-rollback.sh',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
@@ -48,7 +49,8 @@ function createFixture(t, scenario = {}) {
     'POSTGRES_PASSWORD_URL=test-only-password',
     'POSTGRES_DB=neryth',
     'APP_DB_USER=neryth_app',
-    'DNS_PROVIDER=none',
+    'DNS_PROVIDER=cloudflare',
+    `DNS_API_TOKEN=${'a'.repeat(40)}`,
     'CLOUDFLARE_PURGE_REQUIRED=false',
     '',
   ].join('\n'));

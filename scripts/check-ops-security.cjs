@@ -24,6 +24,7 @@ for (const entry of [
 }
 
 const deploy = read('scripts/deploy.sh');
+const caddyEnvGuard = read('scripts/lib/caddy-env-guard.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
 const productionCompose = read('docker-compose.prod.yml');
@@ -35,6 +36,21 @@ try {
 } catch (error) {
   requireMatch(false, `Caddy QUIC/production port contract failed: ${error.message}`);
 }
+requireMatch(
+  deploy.includes('source "${SCRIPT_DIR}/lib/caddy-env-guard.sh"'),
+  'Deploy must source the Caddy runtime environment guard',
+);
+requireMatch(
+  /source \.env\nvalidate_and_export_caddy_env\nPUBLIC_APP_URL=/.test(deploy) &&
+    deploy.indexOf('validate_and_export_caddy_env') < deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache'),
+  'Deploy must validate and export Caddy environment immediately after .env and before URL derivation or build',
+);
+requireMatch(
+  caddyEnvGuard.includes('export APP_DOMAIN ACME_EMAIL DNS_PROVIDER DNS_API_TOKEN') &&
+    caddyEnvGuard.includes('readonly APP_DOMAIN ACME_EMAIL DNS_PROVIDER DNS_API_TOKEN') &&
+    !caddyEnvGuard.includes('printf \'%s\' "$effective_dns_token"'),
+  'Caddy environment guard must export immutable effective values without printing the DNS token',
+);
 requireMatch(
   productionCompose.includes('--maxmemory-policy noeviction') &&
     !productionCompose.includes('--maxmemory-policy allkeys-lru'),

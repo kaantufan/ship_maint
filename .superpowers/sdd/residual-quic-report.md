@@ -6,8 +6,10 @@
 - Branch: `codex/close-known-residual-risks-2026-07-29`
 - Protected-file exception used exactly as authorized: the existing global
   `servers` block in `Caddyfile` now declares `protocols h1 h2`.
-- No Compose, Dockerfile, TLS/origin/WAF/header, application, migration,
-  `god-dashboard`, host, or production changes were made.
+- The deployment entrypoint and its tests now validate Caddy's parse-time
+  environment before deriving `PUBLIC_APP_URL` or starting a build.
+- No Compose, Dockerfile, further Caddy, TLS/origin/WAF/header, application,
+  migration, `god-dashboard`, host, or production changes were made.
 
 ## Implementation
 
@@ -39,6 +41,30 @@ The current safe rule is unconditional: exactly one unqualified global
 a real UDP 443 publish does **not** automatically permit H3; enabling H3
 requires an explicit coordinated update to Compose, host/network tuning, and
 this contract.
+
+## Caddy Runtime Environment Guard
+
+The sourced Bash helper `scripts/lib/caddy-env-guard.sh` now validates and
+exports the exact effective values consumed by Compose/Caddy:
+
+- `APP_DOMAIN` is required and must be a bounded, lowercase RFC-style
+  hostname with valid label boundaries;
+- `ACME_EMAIL` defaults to `admin@${APP_DOMAIN}` and must be one bounded,
+  single email token;
+- `DNS_PROVIDER` defaults to and must equal `cloudflare`;
+- `DNS_API_TOKEN` is required, bounded to 1-256 characters, and limited to
+  the token-safe `[A-Za-z0-9_-]` alphabet.
+
+All four values reject whitespace, control/newline, brace, and structural
+injection. The helper emits only the rejected variable name, never its value
+or the DNS token. The accepted effective values are exported and made
+read-only. `scripts/deploy.sh` sources the helper once, then calls
+`validate_and_export_caddy_env` on the line immediately after `source .env`
+and before `PUBLIC_APP_URL`, Docker build, or any deployment mutation.
+
+The deployment test fixture now uses `DNS_PROVIDER=cloudflare` plus a
+synthetic token while retaining `CLOUDFLARE_PURGE_REQUIRED=false`; it no longer
+relies on the invalid `none` provider.
 
 ## TDD Evidence
 
@@ -97,11 +123,18 @@ module during validation; no real secret was read.
 ```
 
 - `npm run check:ops-security`: passed
+  - Caddy environment guard fixtures: `33/33`
   - QUIC hostile fixtures: `38/38`
-  - Node tests: `130/130`
+  - Existing operational Node tests: `130/130`
   - Operational security source contract: passed
   - The same source contract retains the Cloudflare origin-only,
     trusted-proxy, TLS, and security-header assertions.
+- Deploy rollback/email/forward-recovery tests run separately: `75/75`
+- Exact hostile environment probe:
+  - multiline `ACME_EMAIL` containing a `servers { protocols h1 h2 h3 }`
+    payload exited `1` with `Invalid ACME_EMAIL`;
+  - the downstream exact `caddy adapt --validate` command was not reached;
+  - neither the payload nor the synthetic DNS token was echoed.
 - `git diff --check`: passed
 
 ## Bounded Runtime Evidence
@@ -114,11 +147,12 @@ reported:
 server running ... "name":"srv0","protocols":["h1","h2"]
 ```
 
-No QUIC/HTTP/3 listener or UDP receive-buffer warning was present. The temporary
-container was stopped and removed. Caddy also logged the benign
-`HTTP/3 skipped because it requires TLS` message for its generated plaintext
-HTTP-to-HTTPS redirect server; that TCP-only helper did not open a QUIC listener
-and did not emit the receive-buffer warning.
+The generated `remaining_auto_https_redirects` helper is plaintext TCP `:80`.
+Caddy logged `HTTP/3 skipped because it requires TLS` for that helper.
+Fail-closed inspection of `/proc/net/udp` and `/proc/net/udp6` found no UDP
+listener on port 80 or 443, and no UDP receive-buffer warning was present.
+The helper's advertised capability list is therefore not an active QUIC
+listener. Both temporary containers were stopped and removed.
 
 ## Self-Review and Remaining Boundaries
 

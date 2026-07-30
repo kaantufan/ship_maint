@@ -13,6 +13,8 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 # shellcheck source=scripts/lib/deploy-rollback.sh
 source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
+# shellcheck source=scripts/lib/caddy-env-guard.sh
+source "${SCRIPT_DIR}/lib/caddy-env-guard.sh"
 SKIP_BACKUP=false
 RESUME_FORWARD=false
 NORMAL_DEPLOY_OPTION_USED=false
@@ -1000,6 +1002,7 @@ if [ ! -f ".env" ]; then
 fi
 
 source .env
+validate_and_export_caddy_env
 PUBLIC_APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
 PUBLIC_APP_URL="${PUBLIC_APP_URL%/}"
 case "$PUBLIC_APP_URL" in
