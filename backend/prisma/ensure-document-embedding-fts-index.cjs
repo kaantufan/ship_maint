@@ -5,10 +5,12 @@ const { PrismaClient } = require('@prisma/client');
 
 const INDEX_NAME = 'document_embeddings_content_simple_fts_idx';
 const EXPECTED_EXPRESSION = "to_tsvector('simple'::regconfig, content)";
+const EXPECTED_PREDICATE = '(embedding IS NOT NULL)';
 const CREATE_INDEX_SQL = `
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "document_embeddings_content_simple_fts_idx"
 ON "document_embeddings"
 USING GIN (to_tsvector('simple'::regconfig, "content"))
+WHERE "embedding" IS NOT NULL
 `;
 const TABLE_EXISTS_SQL = `
 SELECT to_regclass('public.document_embeddings')::text AS "tableName"
@@ -21,7 +23,7 @@ SELECT
   access_method.amname AS "accessMethod",
   i.indisvalid AS "isValid",
   i.indisready AS "isReady",
-  i.indpred IS NULL AS "hasNoPredicate",
+  pg_get_expr(i.indpred, i.indrelid) AS predicate,
   pg_get_expr(i.indexprs, i.indrelid) AS expression
 FROM pg_index AS i
 INNER JOIN pg_class AS index_class ON index_class.oid = i.indexrelid
@@ -43,7 +45,7 @@ function isExactIndex(row) {
     && row.accessMethod === 'gin'
     && row.isValid === true
     && row.isReady === true
-    && row.hasNoPredicate === true
+    && row.predicate === EXPECTED_PREDICATE
     && row.expression === EXPECTED_EXPRESSION;
 }
 

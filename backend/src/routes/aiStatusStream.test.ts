@@ -13,9 +13,25 @@ const {
   mockConversationFindFirst,
   mockConversationDelete,
   mockIsGroundedChatEnabled,
+  mockLimiterInvoke,
+  mockLimiterStoreConsume,
   mockLogger,
-} = vi.hoisted(() => ({
-  mockRateLimit: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
+} = vi.hoisted(() => {
+  const limiterInvoke = vi.fn();
+  const limiterStoreConsume = vi.fn();
+  return {
+  mockRateLimit: vi.fn((options: unknown) => (
+    _req: unknown,
+    _res: unknown,
+    next: () => void,
+  ) => {
+    const code = (options as {
+      message?: { error?: { code?: string } };
+    })?.message?.error?.code;
+    limiterInvoke(code);
+    limiterStoreConsume(code);
+    next();
+  }),
   mockChat: vi.fn(),
   mockStreamChat: vi.fn(),
   mockCheckChatHealth: vi.fn(),
@@ -26,8 +42,11 @@ const {
   mockConversationFindFirst: vi.fn(),
   mockConversationDelete: vi.fn(),
   mockIsGroundedChatEnabled: vi.fn(),
+  mockLimiterInvoke: limiterInvoke,
+  mockLimiterStoreConsume: limiterStoreConsume,
   mockLogger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-}));
+  };
+});
 
 vi.mock('../middleware', () => ({
   authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -61,13 +80,51 @@ vi.mock('../services/facilityScopeService', () => ({
 vi.mock('../config/logger', () => ({ default: mockLogger }));
 vi.mock('express-rate-limit', () => ({ default: mockRateLimit }));
 
-import aiRouter from './ai';
+import aiRouter, { rejectDisabledGroundedChat } from './ai';
+import { aiRateLimitBurst, aiRateLimitDaily } from '../middleware/aiRateLimits';
 
 function routeHandler(method: 'delete' | 'get' | 'post', path: string) {
   const layer = (aiRouter as any).stack.find(
     (entry: any) => entry.route?.path === path && entry.route.methods[method],
   );
   return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function routeStack(method: 'delete' | 'get' | 'post', path: string) {
+  type TestMiddleware = (
+    req: unknown,
+    res: unknown,
+    next: (error?: unknown) => Promise<void>,
+  ) => unknown;
+  interface TestRouteLayer {
+    route?: {
+      path: string;
+      methods: Record<string, boolean>;
+      stack: Array<{ handle: TestMiddleware }>;
+    };
+  }
+  const layers = (aiRouter as unknown as { stack: TestRouteLayer[] }).stack;
+  const layer = layers.find(
+    entry => entry.route?.path === path && entry.route.methods[method],
+  );
+  if (!layer?.route) throw new Error(`Missing ${method.toUpperCase()} ${path} route`);
+  return layer.route.stack.map(entry => entry.handle);
+}
+
+async function dispatchRouteStack(
+  method: 'delete' | 'get' | 'post',
+  path: string,
+  req: unknown,
+  res: unknown,
+): Promise<void> {
+  const stack = routeStack(method, path);
+  let index = 0;
+  const next = async (error?: unknown): Promise<void> => {
+    if (error) throw error;
+    const middleware = stack[index++];
+    if (middleware) await middleware(req, res, next);
+  };
+  await next();
 }
 
 function request(body: Record<string, unknown> = {}) {
@@ -123,6 +180,12 @@ function streamResponse() {
 const statusLimiterOptions = (mockRateLimit.mock.calls as unknown as Array<[any]>)
   .map(call => call[0] as any)
   .find(options => options?.message?.error?.code === 'AI_STATUS_LIMIT');
+const GROUNDED_CHAT_DISABLED_RESPONSE = {
+  error: {
+    code: 'AI_GROUNDED_CHAT_DISABLED',
+    message: 'Grounded AI chat is temporarily unavailable.',
+  },
+};
 
 describe('AI status and streaming route hardening', () => {
   beforeEach(() => {
@@ -136,6 +199,8 @@ describe('AI status and streaming route hardening', () => {
     mockConversationFindFirst.mockReset();
     mockConversationDelete.mockReset();
     mockIsGroundedChatEnabled.mockReset();
+    mockLimiterInvoke.mockClear();
+    mockLimiterStoreConsume.mockClear();
     mockLogger.error.mockClear();
     mockCheckChatHealth.mockResolvedValue({
       healthy: true,
@@ -343,7 +408,7 @@ describe('AI status and streaming route hardening', () => {
       mockIsGroundedChatEnabled.mockReturnValue(false);
       const res = path === '/chat' ? jsonResponse() : streamResponse();
 
-      await routeHandler('post', path)(
+      await dispatchRouteStack('post', path,
         request({
           message: 'Question?',
           chatbotType: 'MANUAL',
@@ -373,7 +438,53 @@ describe('AI status and streaming route hardening', () => {
     },
   );
 
-  it('keeps HELP chat available while grounded chat is disabled', async () => {
+  it.each(['/chat', '/chat/stream'] as const)(
+    'places the grounded kill-switch before both cost-bearing limiters on %s',
+    path => {
+      const stack = routeStack('post', path);
+      type StackEntry = (typeof stack)[number];
+      expect(stack.indexOf(rejectDisabledGroundedChat as unknown as StackEntry)).toBe(2);
+      expect(stack.indexOf(aiRateLimitBurst as unknown as StackEntry)).toBe(3);
+      expect(stack.indexOf(aiRateLimitDaily as unknown as StackEntry)).toBe(4);
+    },
+  );
+
+  it('repeated disabled grounded requests never invoke or consume either limiter', async () => {
+    mockIsGroundedChatEnabled.mockReturnValue(false);
+
+    for (const path of ['/chat', '/chat/stream'] as const) {
+      for (const chatbotType of ['MANUAL', 'MAINTENANCE'] as const) {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const res = path === '/chat' ? jsonResponse() : streamResponse();
+          await dispatchRouteStack(
+            'post',
+            path,
+            request({
+              message: 'Question?',
+              chatbotType,
+              facilityId: 'facility-1',
+            }),
+            res,
+          );
+          expect(res.statusCode).toBe(503);
+          expect(res.body).toEqual(GROUNDED_CHAT_DISABLED_RESPONSE);
+          if (path === '/chat/stream') {
+            expect(res.setHeader).not.toHaveBeenCalled();
+            expect(res.flushHeaders).not.toHaveBeenCalled();
+          }
+        }
+      }
+    }
+
+    expect(mockLimiterInvoke).not.toHaveBeenCalled();
+    expect(mockLimiterStoreConsume).not.toHaveBeenCalled();
+    expect(mockAssertFacilityAccess).not.toHaveBeenCalled();
+    expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+    expect(mockChat).not.toHaveBeenCalled();
+    expect(mockStreamChat).not.toHaveBeenCalled();
+  });
+
+  it('keeps HELP chat available and routes normal and SSE calls through both limiters', async () => {
     mockIsGroundedChatEnabled.mockReturnValue(false);
     mockChat.mockResolvedValue({
       content: 'Help answer',
@@ -382,15 +493,46 @@ describe('AI status and streaming route hardening', () => {
       conversationId: 'conversation-1',
       tokensUsed: { prompt: 1, completion: 1, total: 2 },
     });
-    const res = jsonResponse();
+    mockAssertAiQuotaAvailable.mockResolvedValue({
+      release: vi.fn().mockResolvedValue(undefined),
+      retainUntilExpiry: vi.fn(),
+    });
+    mockStreamChat.mockImplementation(async function* () {
+      yield {
+        content: '',
+        done: true,
+        sources: [],
+        confidence: 1,
+        conversationId: 'conversation-1',
+      };
+    });
 
-    await routeHandler('post', '/chat')(
+    const normalRes = jsonResponse();
+    await dispatchRouteStack('post', '/chat',
       request({ message: 'How do I use Neryth?', chatbotType: 'HELP' }),
-      res,
+      normalRes,
+    );
+    const streamRes = streamResponse();
+    await dispatchRouteStack('post', '/chat/stream',
+      request({ message: 'How do I use Neryth?', chatbotType: 'HELP' }),
+      streamRes,
     );
 
-    expect(res.statusCode).toBe(200);
+    expect(normalRes.statusCode).toBe(200);
     expect(mockChat).toHaveBeenCalledOnce();
+    expect(mockStreamChat).toHaveBeenCalledOnce();
+    expect(mockLimiterInvoke.mock.calls.map(call => call[0])).toEqual([
+      'AI_BURST_LIMIT',
+      'AI_DAILY_LIMIT',
+      'AI_BURST_LIMIT',
+      'AI_DAILY_LIMIT',
+    ]);
+    expect(mockLimiterStoreConsume.mock.calls.map(call => call[0])).toEqual([
+      'AI_BURST_LIMIT',
+      'AI_DAILY_LIMIT',
+      'AI_BURST_LIMIT',
+      'AI_DAILY_LIMIT',
+    ]);
   });
 
   it('rejects unauthorized evidence-bound facilities before service or quota work', async () => {

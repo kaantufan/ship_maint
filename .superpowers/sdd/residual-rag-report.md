@@ -13,8 +13,10 @@ citation, and latency results did not meet the committed release thresholds.
 `AI_GROUNDED_CHAT_ENABLED` therefore remains strictly default-off. Both the
 HTTP routes and the direct `chatService` normal/streaming entry points reject
 MANUAL and MAINTENANCE chat with `AI_GROUNDED_CHAT_DISABLED` before quota,
-provider, database, cost, conversation, or SSE-header work. HELP remains
-available. The authenticated capability response is the frontend authority;
+provider, database, cost, conversation, limiter consumption, or SSE-header
+work. The shared route middleware runs after authentication and role
+authorization but before both cost-bearing limiters. HELP remains available
+and still traverses both limiters. The authenticated capability response is the frontend authority;
 missing, malformed, failed, disabled, or stale capability state renders
 HELP-only and cannot issue a hidden grounded request.
 
@@ -33,6 +35,11 @@ No production access or deployment was performed.
 - Preserved mandatory `companyId` and `facilityId` predicates independently in
   both dense and lexical branches. Optional document filters remain in both
   branches. Every user-derived value is a bound SQL parameter.
+- Excluded NULL embeddings from the lexical branch as well as the dense branch.
+  Document metadata fallback now joins on exact document ID, company, and
+  facility in both primary and adjacency retrieval; a legacy mismatched or
+  NULL-facility document therefore loses title/file-name fallback rather than
+  leaking cross-facility metadata.
 - Bounded and normalized lexical input to 2,048 query characters, 64 tokenizer
   tokens, and 16 prioritized lexical terms. Exact identifiers, numeric values,
   units, hostile strings, empty input, and Unicode normalization are covered by
@@ -42,8 +49,9 @@ No production access or deployment was performed.
 - Added an idempotent forward migration for a `simple`-configuration GIN
   expression index on document-embedding content. Production first runs a
   constant-only PrismaClient preflight from the newly built backend image:
-  existing tables get `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, followed by an
-  exact valid/ready GIN catalog assertion. Missing tables return
+  existing tables get a partial `CREATE INDEX CONCURRENTLY IF NOT EXISTS`
+  limited to `embedding IS NOT NULL`, followed by an exact valid/ready GIN
+  expression and predicate catalog assertion. Missing tables return
   `EMPTY_DB_SKIP`, after which the transaction-safe migration creates and
   validates the index on the fresh empty table. Same-name drift fails without
   destructive repair. The squashed baseline was not changed.
@@ -168,33 +176,37 @@ volumes, bound ports, evaluator processes, and temporary secrets.
 ## Verification
 
 - Backend focused config/route/RAG tests: 122/122 PASS.
-- Direct-service release-guard/config/route/contract tests: 93/93 PASS.
+- Direct-service release-guard/config/route/contract tests: 96/96 PASS.
 - Frontend capability/chat focused tests: 53/53 PASS.
 - AI evaluator/security/isolation focused tests: 279/279 PASS.
-- Real PostgreSQL 16 + pgvector integration: 9/9 PASS, including tenant and
-  facility negative canaries.
+- Real PostgreSQL 16 + pgvector integration: 11/11 PASS, including tenant and
+  facility negative canaries, NULL lexical exclusion, and a hostile
+  cross-facility document-title/file-name fallback mismatch.
 - Disposable migration/preflight rehearsal:
   - absent table returned `EMPTY_DB_SKIP`, all 44 migrations then applied, the
-    transaction-safe fallback produced one exact valid/ready GIN index, and a
+    transaction-safe fallback produced one exact valid/ready partial GIN index,
+    with the exact `(embedding IS NOT NULL)` predicate, and a
     second deploy reported no pending migrations;
   - a populated table concurrently produced the exact index twice
     idempotently;
   - a wrong same-name B-tree caused fixed hard failure and was not dropped or
     rebuilt.
-- Deploy fixture: 41/41 PASS. The FTS preflight runs after the new image build and DB readiness,
+- Deploy fixture: 42/42 PASS. The FTS preflight runs after the new image build and DB readiness,
   with owner URLs passed only by `DATABASE_URL`/`DIRECT_URL` environment names,
   before Prisma migrate and app replacement. Preflight failure blocks both.
+- Both fake runtime writers use unique same-directory temporary files and
+  atomic rename with best-effort temporary cleanup. A concurrent 24-writer
+  stress regression repeatedly parsed the parent JSON without a partial read
+  or leftover temporary file.
 - Backend full suite: 200 files PASS, 11 environment-gated files skipped;
-  4,080 tests PASS, 98 skipped.
+  4,083 tests PASS, 100 skipped.
 - Frontend full suite: 127 files and 2,565 tests PASS.
 - Backend and frontend typecheck/build/lint: PASS.
 - Strict i18n parity: 11 locales, 2,826 keys each, no missing/extra/empty keys.
 - i18n sector-leak, raw-SQL scope, upsert scope, API contract, and
   no-new-explicit-any checks: PASS.
-- The composite ops-security run passed 131/132 assertions; its only failure was
-  the real-sleep SIGTERM fixture reading a concurrently rewritten JSON fixture
-  under the composite runner's load. The complete deploy fixture passed 41/41
-  standalone, and that exact SIGTERM case passed 1/1 when rerun sequentially.
+- The complete composite ops-security contract passed three consecutive times:
+  133/133, 133/133, and 133/133, each with zero failures.
 - `git diff --check`: PASS.
 - Independent Neryth AI security review: no exploitable critical, high, or
   medium finding. Its two initial conditions—concurrent index provisioning and
@@ -211,7 +223,8 @@ experiment must reuse the immutable evaluator contract and must not enable the
 feature unless every threshold passes.
 
 The production preflight avoids broad writer quiescence: an existing
-`document_embeddings` table is indexed concurrently before `migrate deploy`.
+`document_embeddings` table is indexed concurrently with the same non-NULL
+embedding predicate as the lexical query before `migrate deploy`.
 The migration's atomic non-concurrent fallback is reached only when the helper
 proved the table absent, so the baseline creates an empty table first. Any
 catalog drift, invalid/not-ready state, unexpected predicate, access method, or

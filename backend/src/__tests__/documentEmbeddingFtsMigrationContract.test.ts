@@ -26,6 +26,7 @@ describe('document embedding lexical index migration contract', () => {
         expect(sql).toContain(
             'USING GIN (to_tsvector(\'simple\'::regconfig, "content"))',
         );
+        expect(sql).toContain('WHERE "embedding" IS NOT NULL');
         expect(sql).not.toContain('CREATE INDEX CONCURRENTLY');
         expect(sql).toContain('DO $$');
         expect(sql).toContain('RAISE EXCEPTION');
@@ -41,7 +42,8 @@ describe('document embedding lexical index migration contract', () => {
             "access_method.amname = 'gin'",
             'i.indisvalid',
             'i.indisready',
-            'i.indpred IS NULL',
+            "pg_get_expr(i.indpred, i.indrelid)",
+            "(embedding IS NOT NULL)",
             "pg_get_expr(i.indexprs, i.indrelid)",
             "to_tsvector(''simple''::regconfig, content)",
             'RAISE EXCEPTION',
@@ -57,11 +59,13 @@ describe('document embedding lexical index migration contract', () => {
         expect(helper).toContain(
             'CREATE INDEX CONCURRENTLY IF NOT EXISTS "document_embeddings_content_simple_fts_idx"',
         );
+        expect(helper).toContain('WHERE "embedding" IS NOT NULL');
         expect(helper).toContain("to_regclass('public.document_embeddings')");
         expect(helper).toContain("EXPECTED_EXPRESSION = \"to_tsvector('simple'::regconfig, content)\"");
+        expect(helper).toContain("EXPECTED_PREDICATE = '(embedding IS NOT NULL)'");
         expect(helper).toContain('row.isValid === true');
         expect(helper).toContain('row.isReady === true');
-        expect(helper).toContain('row.hasNoPredicate === true');
+        expect(helper).toContain('row.predicate === EXPECTED_PREDICATE');
         expect(helper).toContain('FTS_INDEX_PREFLIGHT_FAILED');
         expect(helper).not.toMatch(/\b(?:DROP|ALTER|DELETE|UPDATE|TRUNCATE)\b/i);
         expect(helper).not.toContain('process.argv');
@@ -93,8 +97,15 @@ describe('document embedding lexical index migration contract', () => {
         expect(ragPipeline).toContain(
             "to_tsvector('simple', de.content) @@ lexical_query.query",
         );
+        expect(ragPipeline.match(/de\.embedding IS NOT NULL/g)).toHaveLength(3);
         expect(ragPipeline).toContain(
             "websearch_to_tsquery('simple', $5)",
+        );
+        expect(ragPipeline).toContain(
+            'AND d."facilityId" = de."facilityId"',
+        );
+        expect(ragPipeline).toContain(
+            'AND d."facilityId" = ra."facilityId"',
         );
     });
 });

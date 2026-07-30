@@ -122,6 +122,14 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
     const companyB = crypto.randomUUID();
     const userA = crypto.randomUUID();
     const emptyFacility = crypto.randomUUID();
+    const nullLexicalEmbeddingId = crypto.randomUUID();
+    const mismatchDocumentId = crypto.randomUUID();
+    const mismatchEmbeddingId = crypto.randomUUID();
+    const nullLexicalToken = `nulllexical${suffix.replace(/-/g, '')}`;
+    const mismatchToken = `facilitymismatch${suffix.replace(/-/g, '')}`;
+    const mismatchTitle = `FOREIGN FACILITY TITLE ${suffix}`;
+    const mismatchFileName = `foreign-facility-${suffix}.pdf`;
+    const mismatchSourceKey = `doc:${mismatchDocumentId}`;
     const sectorFixtures = {
         MARITIME: {
             vector: vectorAt(0),
@@ -200,6 +208,34 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
                 );
             }
         }
+        await ownerClient.$executeRawUnsafe(
+            `INSERT INTO "documents"
+                ("id","title","fileName","filePath","fileType","fileSize","facilityId","companyId")
+             VALUES ($1,$2,$3,$4,'application/pdf',1,$5,$6)`,
+            mismatchDocumentId,
+            mismatchTitle,
+            mismatchFileName,
+            `task-2d/${mismatchFileName}`,
+            sectorFixtures.MARITIME.sibling,
+            companyA,
+        );
+        await ownerClient.$executeRawUnsafe(
+            `INSERT INTO document_embeddings
+                (id, content, embedding, metadata, "documentId", "sourceKey", "chunkIndex", "companyId", "facilityId", "createdAt")
+             VALUES
+                ($1,$2,NULL,'{}'::jsonb,NULL,$3,0,$4,$5,CURRENT_TIMESTAMP),
+                ($6,$7,$8::vector,'{}'::jsonb,$9,$10,0,$4,$5,CURRENT_TIMESTAMP)`,
+            nullLexicalEmbeddingId,
+            `NULL LEXICAL HIT ${nullLexicalToken}`,
+            `manual:legacy:null-lexical-${suffix}`,
+            companyA,
+            sectorFixtures.MARITIME.target,
+            mismatchEmbeddingId,
+            `FACILITY MISMATCH ${mismatchToken}`,
+            vectorLiteral(vectorAt(3)),
+            mismatchDocumentId,
+            mismatchSourceKey,
+        );
     });
 
     beforeEach(() => {
@@ -219,6 +255,9 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
         );
         await ownerClient.$executeRawUnsafe(
             'DELETE FROM document_embeddings WHERE "companyId" IN ($1,$2)', companyA, companyB,
+        );
+        await ownerClient.$executeRawUnsafe(
+            'DELETE FROM "documents" WHERE "companyId" IN ($1,$2)', companyA, companyB,
         );
         await ownerClient.$executeRawUnsafe(
             'DELETE FROM "facilities" WHERE "companyId" IN ($1,$2)', companyA, companyB,
@@ -251,6 +290,33 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
             queryEmbedding: vectorAt(100),
             similarityThreshold: 0.5,
         })).resolves.toEqual([]);
+    });
+
+    it('never admits a NULL-embedding lexical hit into hybrid retrieval', async () => {
+        const results = await searchVectors(nullLexicalToken, companyA, {
+            facilityId: sectorFixtures.MARITIME.target,
+            queryEmbedding: vectorAt(4),
+            topK: 5,
+        });
+
+        expect(results.map(result => result.id)).not.toContain(nullLexicalEmbeddingId);
+        expect(JSON.stringify(results)).not.toContain(nullLexicalToken);
+    });
+
+    it('never falls back to metadata from a document in another facility', async () => {
+        const results = await searchVectors(mismatchToken, companyA, {
+            facilityId: sectorFixtures.MARITIME.target,
+            queryEmbedding: vectorAt(3),
+            topK: 5,
+        });
+
+        expect(results).toHaveLength(1);
+        expect(results[0]).toMatchObject({
+            id: mismatchEmbeddingId,
+            metadata: { sourceDocument: mismatchSourceKey },
+        });
+        expect(JSON.stringify(results)).not.toContain(mismatchTitle);
+        expect(JSON.stringify(results)).not.toContain(mismatchFileName);
     });
 
     it('abstains before provider invocation for non-streaming no-source and below-threshold retrieval', async () => {

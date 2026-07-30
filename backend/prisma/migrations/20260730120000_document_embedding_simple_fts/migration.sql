@@ -6,7 +6,8 @@
 -- where the transaction-safe fallback is intentionally atomic.
 CREATE INDEX IF NOT EXISTS "document_embeddings_content_simple_fts_idx"
   ON "document_embeddings"
-  USING GIN (to_tsvector('simple'::regconfig, "content"));
+  USING GIN (to_tsvector('simple'::regconfig, "content"))
+  WHERE "embedding" IS NOT NULL;
 
 -- IF NOT EXISTS alone would accept a stale or wrong same-name index. Fail the
 -- migration unless PostgreSQL reports the exact, ready, valid GIN expression
@@ -28,7 +29,8 @@ BEGIN
       AND access_method.amname = 'gin'
       AND i.indisvalid
       AND i.indisready
-      AND i.indpred IS NULL
+      AND pg_get_expr(i.indpred, i.indrelid)
+        = '(embedding IS NOT NULL)'
       AND pg_get_expr(i.indexprs, i.indrelid)
         = 'to_tsvector(''simple''::regconfig, content)'
   ) THEN

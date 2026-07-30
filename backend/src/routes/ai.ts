@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess } from '../middleware/facilityAccess';
@@ -54,13 +54,21 @@ function isGroundedChatbotType(value: unknown): value is 'MANUAL' | 'MAINTENANCE
   return value === 'MANUAL' || value === 'MAINTENANCE';
 }
 
-router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+export function rejectDisabledGroundedChat(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (isGroundedChatbotType(req.body?.chatbotType) && !isGroundedChatEnabled()) {
+    res.status(503).json(GROUNDED_CHAT_DISABLED_ERROR);
+    return;
+  }
+  next();
+}
+
+router.post('/chat', authenticate, requireRole('VIEWER'), rejectDisabledGroundedChat, aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { message, chatbotType, facilityId, conversationId } = req.body;
-
-    if (isGroundedChatbotType(chatbotType) && !isGroundedChatEnabled()) {
-      return res.status(503).json(GROUNDED_CHAT_DISABLED_ERROR);
-    }
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({
@@ -129,12 +137,8 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
 });
 
 // --- POST /chat/stream — SSE streaming variant of /chat (B-10) ---
-router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+router.post('/chat/stream', authenticate, requireRole('VIEWER'), rejectDisabledGroundedChat, aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   const { message, chatbotType, facilityId, conversationId } = req.body;
-
-  if (isGroundedChatbotType(chatbotType) && !isGroundedChatEnabled()) {
-    return res.status(503).json(GROUNDED_CHAT_DISABLED_ERROR);
-  }
 
   if (!message || typeof message !== 'string' || message.length > 4000) {
     return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'message required (≤4000 chars)' } });

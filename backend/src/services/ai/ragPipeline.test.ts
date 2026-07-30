@@ -1027,6 +1027,9 @@ describe('RAG Pipeline Service', () => {
             expect(mockPrisma.$queryRawUnsafe.mock.calls[1][6]).toBe(1);
             expect(mockPrisma.$queryRawUnsafe.mock.calls[1][7]).toBe(20);
             expect(mockPrisma.$queryRawUnsafe.mock.calls[1][8]).toBe(2);
+            const adjacencySql = String(mockPrisma.$queryRawUnsafe.mock.calls[1][0]);
+            expect(adjacencySql).toContain('AND d."companyId" = ra."companyId"');
+            expect(adjacencySql).toContain('AND d."facilityId" = ra."facilityId"');
             expect(results).toHaveLength(5);
             expect(results.map(result => result.id)).not.toContain('beyond-expansion-cap');
             expect(mockLogger.info).toHaveBeenCalledWith(
@@ -1080,6 +1083,10 @@ describe('RAG Pipeline Service', () => {
             });
 
             expect(mockEmbeddingService.generateEmbedding).not.toHaveBeenCalled();
+            const hybridSql = String(mockPrisma.$queryRawUnsafe.mock.calls[0][0]);
+            expect(hybridSql.match(/de\.embedding IS NOT NULL/g)).toHaveLength(2);
+            expect(hybridSql).toContain('AND d."companyId" = de."companyId"');
+            expect(hybridSql).toContain('AND d."facilityId" = de."facilityId"');
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
                 expect.stringContaining('WHERE de."companyId" = $2'),
                 `[${queryEmbedding.join(',')}]`,

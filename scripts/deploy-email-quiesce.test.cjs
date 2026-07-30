@@ -84,14 +84,33 @@ function createFixture(t, scenario = {}) {
     postBoundaryPsCount: 0,
   }));
 
-  const fakeDocker = String.raw`#!/usr/bin/env node
+const fakeDocker = String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const args = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(process.env.HARNESS_SCENARIO, 'utf8'));
 const runtimePath = process.env.HARNESS_RUNTIME;
 const runtime = JSON.parse(fs.readFileSync(runtimePath, 'utf8'));
 fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['docker', ...args]) + '\n');
-const save = () => fs.writeFileSync(runtimePath, JSON.stringify(runtime));
+const save = () => {
+  const temporary = path.join(
+    path.dirname(runtimePath),
+    '.' + path.basename(runtimePath) + '.' + process.pid + '.' + randomUUID() + '.tmp',
+  );
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(runtime), { mode: 0o600 });
+    const pauseMs = Number(process.env.HARNESS_ATOMIC_WRITE_PAUSE_MS || 0);
+    if (Number.isFinite(pauseMs) && pauseMs > 0) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pauseMs);
+    }
+    fs.renameSync(temporary, runtimePath);
+  } finally {
+    try { fs.unlinkSync(temporary); } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+};
 const serviceForId = (id) => Object.entries(runtime.services).find(([, value]) => value.id === id);
 const actionIndex = args[0] === 'compose'
   ? args.findIndex((value, index) => index > 0 && ['ps', 'exec', 'run', 'up', 'build', 'images', 'logs'].includes(value))
@@ -269,13 +288,31 @@ if (existed && process.env.HARNESS_SIGNAL_AFTER_MANIFEST_REMOVE) {
 `);
   writeExecutable(path.join(dir, 'bin', 'sleep'), String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const seconds = process.argv[2] || '';
 fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['sleep', seconds]) + '\n');
 if (process.env.HARNESS_BLOCK_SLEEP === 'true' && seconds === '120') {
-  const runtime = JSON.parse(fs.readFileSync(process.env.HARNESS_RUNTIME, 'utf8'));
+  const runtimePath = process.env.HARNESS_RUNTIME;
+  const runtime = JSON.parse(fs.readFileSync(runtimePath, 'utf8'));
   runtime.sleeping = true;
-  fs.writeFileSync(process.env.HARNESS_RUNTIME, JSON.stringify(runtime));
-  setInterval(() => {}, 1000);
+  const temporary = path.join(
+    path.dirname(runtimePath),
+    '.' + path.basename(runtimePath) + '.' + process.pid + '.' + randomUUID() + '.tmp',
+  );
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(runtime), { mode: 0o600 });
+    const pauseMs = Number(process.env.HARNESS_ATOMIC_WRITE_PAUSE_MS || 0);
+    if (Number.isFinite(pauseMs) && pauseMs > 0) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pauseMs);
+    }
+    fs.renameSync(temporary, runtimePath);
+  } finally {
+    try { fs.unlinkSync(temporary); } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  if (process.env.HARNESS_SLEEP_WRITER_EXIT !== 'true') setInterval(() => {}, 1000);
 } else if (process.env.HARNESS_TERM_DURING_SLEEP === 'true' && seconds === '120') {
   process.exit(143);
 }
@@ -438,6 +475,65 @@ function commandIndex(entries, predicate) {
 }
 
 function registerTests() {
+  test('concurrent fake runtime writers never expose partial JSON or temp files', async (t) => {
+    const fixture = createFixture(t);
+    const writerEnvironment = {
+      ...process.env,
+      HARNESS_SCENARIO: fixture.scenarioFile,
+      HARNESS_RUNTIME: fixture.runtimeFile,
+      HARNESS_LOG: fixture.logFile,
+      HARNESS_BLOCK_SLEEP: 'true',
+      HARNESS_SLEEP_WRITER_EXIT: 'true',
+      HARNESS_ATOMIC_WRITE_PAUSE_MS: '15',
+    };
+    const children = [];
+    for (let repetition = 0; repetition < 12; repetition += 1) {
+      children.push(spawn(
+        path.join(fixture.dir, 'bin', 'docker'),
+        ['inspect', '--format', '{{.State.Running}}', 'old-backend-id'],
+        { env: writerEnvironment, stdio: 'ignore' },
+      ));
+      children.push(spawn(
+        path.join(fixture.dir, 'bin', 'sleep'),
+        ['120'],
+        { env: writerEnvironment, stdio: 'ignore' },
+      ));
+    }
+
+    let readers = 0;
+    let activeWriters = children.length;
+    const completions = children.map(child => new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', status => {
+        activeWriters -= 1;
+        if (status === 0) resolve();
+        else reject(new Error(`atomic runtime writer exited ${status}`));
+      });
+    }));
+    let completionError;
+    const allCompletions = Promise.all(completions).catch(error => {
+      completionError = error;
+    });
+
+    while (activeWriters > 0) {
+      const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+      assert.equal(typeof runtime.services.backend.id, 'string');
+      readers += 1;
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    await allCompletions;
+    if (completionError) throw completionError;
+
+    assert.ok(readers >= 10, `expected repeated concurrent reads, received ${readers}`);
+    assert.doesNotThrow(() => JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8')));
+    const temporaryPrefix = `.${path.basename(fixture.runtimeFile)}.`;
+    assert.deepEqual(
+      fs.readdirSync(path.dirname(fixture.runtimeFile))
+        .filter(name => name.startsWith(temporaryPrefix) && name.endsWith('.tmp')),
+      [],
+    );
+  });
+
   test('pending migrations quiesce exact writers before the migration boundary', (t) => {
     const fixture = createFixture(t);
     const result = runDeploy(fixture);

@@ -995,6 +995,7 @@ export async function searchVectors(
                 CROSS JOIN lexical_query
                 WHERE de."companyId" = $2
                     AND de."facilityId" = $4
+                    AND de.embedding IS NOT NULL
                     AND to_tsvector('simple', de.content) @@ lexical_query.query
                     ${lexicalDocumentFilter}
                 ORDER BY "lexicalScore" DESC, de.id ASC
@@ -1037,6 +1038,7 @@ export async function searchVectors(
                 LEFT JOIN documents d
                     ON d.id = de."documentId"
                     AND d."companyId" = de."companyId"
+                    AND d."facilityId" = de."facilityId"
             )
             SELECT *
             FROM ranked_hybrid
@@ -1140,6 +1142,8 @@ export async function searchVectors(
                         de.content,
                         de.metadata::text AS metadata,
                         de."documentId",
+                        de."companyId",
+                        de."facilityId",
                         a.id AS "anchorId",
                         ABS(de."chunkIndex" - a."chunkIndex")::int AS "anchorDistance",
                         1 - (de.embedding <=> $1::vector) AS similarity,
@@ -1187,7 +1191,8 @@ export async function searchVectors(
                 FROM deduped_adjacency ra
                 LEFT JOIN documents d
                     ON d.id = ra."documentId"
-                    AND d."companyId" = $2
+                    AND d."companyId" = ra."companyId"
+                    AND d."facilityId" = ra."facilityId"
                 WHERE ra."candidateRank" = 1
                 ORDER BY
                     ra.similarity DESC,
