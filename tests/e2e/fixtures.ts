@@ -306,6 +306,9 @@ export async function dismissOnboardingTour(page: Page): Promise<void> {
     if (await assistant.isVisible().catch(() => false)) {
         await assistant.getByRole('button', { name: /go to dashboard|panele git/i }).click();
         await expect(assistant).toBeHidden({ timeout: 3_000 });
+        // AnimatePresence can hide the dialog before its exit backdrop unmounts,
+        // leaving an interaction and accessibility obstruction over the page.
+        await assistant.waitFor({ state: 'detached', timeout: 3_000 });
     }
 }
 

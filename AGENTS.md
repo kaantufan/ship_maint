@@ -30,15 +30,15 @@ Neryth is a **multi-tenant, multi-sector CMMS** (Computerized Maintenance Manage
 - AI/RAG: LangChain (`langchain` + `@langchain/openai|anthropic|ollama|core`); **default provider OpenAI** (`gpt-4o-mini` chat + `text-embedding-3-small`, **1536-dim**), configurable in `backend/src/config/aiConfig.ts`
 - Auth: JWT + refresh tokens, bcryptjs, RBAC middleware, TOTP 2FA (otplib)
 - Sentry, helmet, express-rate-limit, multer, sharp, puppeteer-core + `@sparticuz/chromium` (PDF), nodemailer, `@aws-sdk/client-s3`, winston
-- Tests: **Vitest 3**
+- Tests: **Vitest 4.1.10**
 
 **Frontend** (`frontend/`, package `@neryth/frontend`):
-- React 18, **Vite 7**, TypeScript 5.3, Tailwind 3.4
+- React 19.2.7, **Vite 7**, TypeScript 5.3, Tailwind 3.4
 - State: Zustand 4.5; server state: TanStack Query 5 (+ TanStack Table 8)
-- Routing react-router-dom 6, axios, socket.io-client, recharts 3, framer-motion 12, react-hook-form 7
-- Offline/PWA: dexie 4 + vite-plugin-pwa 1
+- Routing `react-router` 8.3.0, axios, socket.io-client, recharts 3, framer-motion 12, react-hook-form 7
+- Offline/PWA: dexie 4 + Serwist 9.5.12
 - **i18n: i18next 26 + react-i18next 17 + i18next-browser-languagedetector 8 — 11 languages**
-- Tests: Vitest 3 + @testing-library/react + msw 2 + happy-dom/jsdom
+- Tests: Vitest 4.1.10 + @testing-library/react + msw 2 + happy-dom/jsdom
 
 **Infra:** Docker Compose (`docker-compose.yml` dev, `docker-compose.prod.yml` prod), Caddy reverse proxy (`Caddyfile`), self-hosted Postgres reached over an SSH tunnel in local dev.
 
