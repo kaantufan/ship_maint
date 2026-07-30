@@ -11,11 +11,6 @@ import {
 
 test.describe('Login & Authentication', () => {
     test.describe.configure({ mode: 'serial' });
-    // Playwright cannot route requests once a service worker controls the
-    // page. These auth-recovery cases deliberately inject exact 401 responses,
-    // while the production worker's network-only API contract is verified
-    // separately.
-    test.use({ serviceWorkers: 'block' });
 
     test('admin can login with valid credentials', async ({ page }) => {
         await login(page, TEST_USERS.admin);
@@ -60,6 +55,14 @@ test.describe('Login & Authentication', () => {
         console.info(`AUTH_PRINCIPAL_BROWSER_REPRO mode=normal meRequests=${meRequests}`);
         await cachedPage.close();
     });
+});
+
+test.describe('Login & Authentication', () => {
+    test.describe.configure({ mode: 'serial' });
+    // Playwright cannot route requests once a service worker controls the
+    // page. Only these auth-recovery cases inject exact 401 responses; the
+    // baseline login cases above keep the production worker enabled.
+    test.use({ serviceWorkers: 'block' });
 
     test('refresh recovery uses three principal requests and secure logout clears cookies once', async ({
         page,
