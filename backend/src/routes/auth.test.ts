@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { UserRole } from '@prisma/client';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 
 // ============================================
@@ -343,6 +344,58 @@ function buildMockLoginSession(overrides: Record<string, any> = {}) {
     };
 }
 
+interface AuthorizationSignatureUser {
+    role: UserRole;
+    rankId?: string | null;
+    rank?: {
+        id: string;
+        level: number;
+        canApprove: boolean;
+        permissions?: string[];
+        canManagePersonnel?: boolean;
+        maxManageableLevel?: number | null;
+        canAssignPermissions?: boolean;
+        canCreateRanks?: boolean;
+    } | null;
+    capabilities?: Record<string, boolean>;
+    authzEpoch?: string;
+    facilityAssignments?: Array<{
+        facilityId?: string | null;
+        facility?: { id?: string | null } | null;
+    }>;
+    partAssignments?: Array<{
+        partId?: string | null;
+        part?: { id?: string | null } | null;
+    }>;
+}
+
+function authorizationSignatureFields(user: AuthorizationSignatureUser) {
+    return {
+        role: user.role,
+        rankId: user.rankId ?? null,
+        rank: user.rank
+            ? {
+                id: user.rank.id,
+                level: user.rank.level,
+                canApprove: user.rank.canApprove,
+                permissions: [...(user.rank.permissions ?? [])].sort(),
+                canManagePersonnel: user.rank.canManagePersonnel ?? false,
+                maxManageableLevel: user.rank.maxManageableLevel ?? null,
+                canAssignPermissions: user.rank.canAssignPermissions ?? false,
+                canCreateRanks: user.rank.canCreateRanks ?? false,
+            }
+            : null,
+        capabilities: user.capabilities,
+        authzEpoch: user.authzEpoch,
+        facilityIds: (user.facilityAssignments ?? [])
+            .map((assignment) => assignment.facilityId ?? assignment.facility?.id)
+            .sort(),
+        partIds: (user.partAssignments ?? [])
+            .map((assignment) => assignment.partId ?? assignment.part?.id)
+            .sort(),
+    };
+}
+
 // ============================================
 // TESTS
 // ============================================
@@ -684,6 +737,117 @@ describe('Auth Routes', () => {
                     },
                 }),
             }));
+        });
+
+        it.each([
+            {
+                label: 'ADMIN',
+                role: UserRole.ADMIN,
+                rankId: null,
+                rank: null,
+                facilityAssignments: [],
+                partAssignments: [],
+            },
+            {
+                label: 'assignment-scoped TECHNICIAN',
+                role: UserRole.TECHNICIAN,
+                rankId: 'rank-1',
+                rank: {
+                    id: 'rank-1',
+                    name: 'Technician',
+                    level: 2,
+                    canApprove: false,
+                    permissions: ['WORK_ORDER_VIEW', 'MAINTENANCE_VIEW'],
+                    canManagePersonnel: false,
+                    maxManageableLevel: null,
+                    canAssignPermissions: false,
+                    canCreateRanks: false,
+                    department: 'Maintenance',
+                },
+                facilityAssignments: [{
+                    facilityId: 'facility-1',
+                    facility: { id: 'facility-1', name: 'Vessel One', identifier: 'IMO-1' },
+                }],
+                partAssignments: [{
+                    partId: 'part-1',
+                    part: { id: 'part-1', name: 'Main Engine' },
+                }],
+            },
+        ])('returns a $label authorization snapshot identical to /me', async ({
+            role,
+            rankId,
+            rank,
+            facilityAssignments,
+            partAssignments,
+        }) => {
+            const authzEpoch = `authz-${role.toLowerCase()}`;
+            const user = buildMockDbUser({ role, rankId, rank });
+            mockPrisma.user.findUnique.mockResolvedValue(user);
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({
+                user: {
+                    ...buildMockLoginSession().user,
+                    role,
+                    rankId,
+                    rank,
+                    facilityAssignments,
+                    partAssignments,
+                    authzEpoch,
+                },
+            }));
+
+            const loginReq = createMockReq({
+                method: 'POST',
+                body: { identifier: user.email, password: 'password123' },
+                tenantId: user.companyId,
+                ip: '127.0.0.1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const loginRes = buildRes();
+            await handler(loginReq, loginRes);
+
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: user.id,
+                email: user.email,
+                username: user.username,
+                name: user.name,
+                role,
+                emailVerified: user.emailVerified,
+                rankId,
+                rank,
+                companyId: user.companyId,
+                updatedAt: user.updatedAt,
+                company: {
+                    name: user.company.name,
+                    terminology: user.company.terminology,
+                    status: user.company.status,
+                    plan: 'PROFESSIONAL',
+                    trialEndsAt: user.company.trialEndsAt,
+                },
+                facilityAssignments,
+                partAssignments,
+            });
+            const meReq = createMockReq({
+                method: 'GET',
+                user: createMockUser({
+                    id: user.id,
+                    companyId: user.companyId,
+                    role,
+                    rankId,
+                    rank,
+                    authzVersion: authzEpoch,
+                }),
+            });
+            const meRes = buildRes();
+            await getHandler('get', '/me')(meReq, meRes);
+
+            expect(loginRes.statusCode).toBe(200);
+            expect(meRes.statusCode).toBe(200);
+            expect(authorizationSignatureFields(loginRes.body.data.user))
+                .toEqual(authorizationSignatureFields(meRes.body.data));
+            const serializedUser = JSON.stringify(loginRes.body.data.user).toLowerCase();
+            expect(serializedUser).not.toContain('password');
+            expect(serializedUser).not.toContain('secret');
         });
 
         it('should login via username lookup (non-email identifier)', async () => {

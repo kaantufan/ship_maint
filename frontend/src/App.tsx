@@ -4,7 +4,7 @@ import { lazy, Suspense, useLayoutEffect } from 'react';
 import { useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
-import Layout from './components/Layout';
+import SessionBoundLayout from './components/SessionBoundLayout';
 import RequireFeature from './components/RequireFeature';
 import RequireCapability, { RequireNavigation } from './components/RequireCapability';
 import { CAPABILITY_KEYS } from './config/capabilityRegistry';
@@ -115,17 +115,6 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     }
 
     return <>{children}</>;
-}
-
-/**
- * Local page state (draft comments, open dialogs, chat streams) is scoped to a
- * single authorization snapshot. A principal/scope change therefore remounts
- * the complete authenticated shell instead of letting privileged state survive
- * behind freshly hidden controls.
- */
-function SessionBoundLayout() {
-    const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
-    return <Layout key={sessionEpoch} />;
 }
 
 /**

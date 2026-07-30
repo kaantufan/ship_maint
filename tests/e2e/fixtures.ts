@@ -322,13 +322,10 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
     const trigger = page.locator('button[aria-haspopup="listbox"]').first();
     await expect(trigger).toBeVisible();
-    // The authoritative facility query can hydrate the switcher immediately
-    // after the shell becomes visible. If that hydration replaces the trigger
-    // during the first click, retry only until its semantic open state sticks.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (await trigger.getAttribute('aria-expanded') === 'true') break;
-        await trigger.click();
-    }
+    // Login and /auth/me now expose the same authorization snapshot. A single
+    // click must survive reconciliation; retrying here would hide a shell
+    // remount regression.
+    await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const listbox = page.getByRole('listbox');
     await expect(listbox).toBeVisible();

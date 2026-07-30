@@ -8,8 +8,6 @@ import {authenticate, requireRole} from '../middleware';
 import { invalidateUserCache } from '../middleware/auth';
 import { trackError } from '../middleware/errorTracker';
 import { MaintenanceStatus, Prisma, UserStatus } from '@prisma/client';
-import { getRoleCapabilities } from '../config/rbac';
-import { getActorCapabilities } from '../services/capabilityService';
 import {
     authService,
     DeviceLimitReachedError,
@@ -26,6 +24,7 @@ import {
     bumpUserAuthorizationUpdatedAt,
     isCompanyAuthenticationEligible,
     isUserAuthenticationEligible,
+    USER_PRINCIPAL_ASSIGNMENTS_SELECT,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
@@ -48,6 +47,7 @@ import {
     SECURITY_PASSWORD_RESET,
     verifySecurityActionToken,
 } from '../services/securityEventOutboxService';
+import { buildPrincipalAuthorizationSnapshot } from '../utils/userPrincipal';
 
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
@@ -368,7 +368,11 @@ router.post('/login',
                         companyId: currentUser.companyId,
                         companyName: currentUser.company.name,
                         terminology: currentUser.company.terminology || {},
-                        emailVerified: currentUser.emailVerified
+                        emailVerified: currentUser.emailVerified,
+                        ...buildPrincipalAuthorizationSnapshot(
+                            currentUser,
+                            currentUser.authzEpoch,
+                        ),
                     }
                 }
             });
@@ -726,16 +730,7 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
                 companyId: true,
                 updatedAt: true,
                 company: { select: { name: true, terminology: true, status: true, plan: true, trialEndsAt: true } },
-                facilityAssignments: {
-                    include: {
-                        facility: { select: { id: true, name: true, identifier: true } }
-                    }
-                },
-                partAssignments: {
-                    include: {
-                        part: { select: { id: true, name: true } }
-                    }
-                }
+                ...USER_PRINCIPAL_ASSIGNMENTS_SELECT,
             }
         });
 
@@ -747,15 +742,14 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
             success: true,
             data: {
                 ...user,
-                capabilities: {
-                    ...getRoleCapabilities(user.role),
-                    ...getActorCapabilities({ role: user.role, rank: user.rank }),
-                },
                 // Use the same authorization fingerprint that authenticate()
                 // validates for the JWT. This is the cache epoch shared with
                 // facility capability responses; timestamp fallback keeps
                 // compatibility with test/API clients that omit the claim.
-                authzEpoch: req.user!.authzVersion ?? user.updatedAt.toISOString(),
+                ...buildPrincipalAuthorizationSnapshot(
+                    user,
+                    req.user!.authzVersion ?? user.updatedAt.toISOString(),
+                ),
             },
         });
     } catch {

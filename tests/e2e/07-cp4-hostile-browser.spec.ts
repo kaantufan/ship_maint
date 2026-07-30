@@ -131,11 +131,10 @@ async function selectFacility(page: import('@playwright/test').Page, facilityId:
     // stable listbox affordance is the semantic contract here.
     const switcher = page.locator('button[aria-haspopup="listbox"]').first();
     await expect(switcher).toBeVisible({ timeout: 10_000 });
-    // The shell replaces its trigger once the authoritative facility list is
-    // hydrated. Give React one paint after visibility so Playwright does not
-    // click the pre-hydration node that is about to be detached.
-    await page.waitForTimeout(200);
+    // One click must survive the delayed /auth/me reconciliation. A fixed wait
+    // here would only make the bootstrap race harder to observe.
     await switcher.click();
+    await expect(switcher).toHaveAttribute('aria-expanded', 'true');
     const option = page.locator(`[data-facility-id="${facilityId}"]`);
     await expect(option).toBeVisible();
     const alreadySelected = await option.getAttribute('aria-selected') === 'true';

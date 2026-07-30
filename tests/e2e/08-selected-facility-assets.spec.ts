@@ -75,7 +75,7 @@ async function withFacilityFlowStep<T>(
 async function openTopFacilitySelector(page: Page, requestedFacility: string | null = null) {
     return withFacilityFlowStep(page, 'open-selector', requestedFacility, async () => {
         const selector = page.locator('button[aria-haspopup="listbox"]');
-        const selectableFacilityNames = await test.step('open-selector:facility-list', async () => {
+        await test.step('open-selector:facility-list', async () => {
             await expect(selector).toHaveCount(1);
             await expect(selector).toBeVisible();
             const facilitiesResponse = await awaitBounded(page, guardedFacilitiesList(page), 'guarded-facilities-list');
@@ -86,23 +86,11 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
                 .filter(isSelectableFacility)
                 .map((facility) => facility.name);
             expect(names.length).toBeGreaterThan(0);
-            return names;
-        });
-        await test.step('open-selector:selector-hydration', async () => {
-            await expect.poll(async () => {
-                const [expanded, text] = await Promise.all([
-                    selector.getAttribute('aria-expanded'),
-                    selector.textContent(),
-                ]);
-                return expanded === 'false'
-                    && selectableFacilityNames.some((facilityName) => text?.includes(facilityName));
-            }, {
-                message: 'The sole facility selector must finish principal/facility hydration before opening.',
-                timeout: DEFERRED_DEADLINE_MS,
-            }).toBe(true);
         });
 
         return test.step('open-selector:selector-open', async () => {
+            // Do not wait for a selected label or retry the click: the selector
+            // must stay open across any delayed same-signature reconciliation.
             await selector.click();
             await expect(selector).toHaveAttribute('aria-expanded', 'true');
             const listbox = page.getByRole('listbox');

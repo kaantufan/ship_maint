@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore, type User } from '../store/authStore';
@@ -22,6 +22,7 @@ import {
     getInventoryCommand,
 } from '../services/inventoryCommandRegistry';
 import Layout from './Layout';
+import SessionBoundLayout from './SessionBoundLayout';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
@@ -33,6 +34,7 @@ const network = vi.hoisted(() => ({
     isOnline: true,
     onlineGeneration: 0,
 }));
+const facilitySwitcher = vi.hoisted(() => ({ mounts: 0 }));
 
 vi.mock('react-router', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router')>();
@@ -143,9 +145,28 @@ vi.mock('./CommandPalette', () => ({
     default: () => null,
 }));
 
-vi.mock('./FacilitySwitcher', () => ({
-    default: () => <div data-testid="facility-switcher">FacilitySwitcher</div>,
-}));
+vi.mock('./FacilitySwitcher', async () => {
+    const ReactModule = await import('react');
+    return {
+        default: () => {
+            const [open, setOpen] = ReactModule.useState(false);
+            ReactModule.useEffect(() => {
+                facilitySwitcher.mounts += 1;
+            }, []);
+            return (
+                <button
+                    type="button"
+                    data-testid="facility-switcher"
+                    aria-haspopup="listbox"
+                    aria-expanded={open}
+                    onClick={() => setOpen((current) => !current)}
+                >
+                    FacilitySwitcher
+                </button>
+            );
+        },
+    };
+});
 
 vi.mock('./chat/ChatLauncher', () => ({
     default: () => null,
@@ -225,6 +246,21 @@ function renderLayout(role: string, user = makeUser(role)) {
     );
 }
 
+function renderSessionBoundLayout(role: string, user = makeUser(role)) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useAuthStore.setState({ token: 'tok', user, isAuthenticated: true, refreshToken: null });
+    useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+
+    const view = render(
+        <MemoryRouter>
+            <QueryClientProvider client={qc}>
+                <SessionBoundLayout />
+            </QueryClientProvider>
+        </MemoryRouter>
+    );
+    return { ...view, queryClient: qc };
+}
+
 function mockViewport(isDesktop: boolean) {
     Object.defineProperty(window, 'matchMedia', {
         configurable: true,
@@ -245,6 +281,7 @@ function mockViewport(isDesktop: boolean) {
 // ─── Reset ────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+    facilitySwitcher.mounts = 0;
     network.initialize.mockReset();
     network.cleanup.mockReset();
     network.initialize.mockReturnValue(network.cleanup);
@@ -397,6 +434,50 @@ describe('Layout — same-principal auth hydration', () => {
             .toEqual([{ facilityId: 'facility-a' }]));
         expect(findInventoryCommand(principal, 'adjustment', 'part-1')).toEqual(command);
         expect(useAuthStore.getState().sessionEpoch).toBe(1);
+    });
+
+    it('keeps the facility selector open after delayed equivalent /auth/me and remounts on a real authz change', async () => {
+        let resolveMe!: (value: unknown) => void;
+        const delayedMe = new Promise((resolve) => {
+            resolveMe = resolve;
+        });
+        const user = makeUser('ADMIN');
+        vi.mocked(authAPI.me).mockReturnValue(delayedMe as never);
+
+        const { queryClient } = renderSessionBoundLayout('ADMIN', user);
+        const trigger = screen.getByTestId('facility-switcher');
+        fireEvent.click(trigger);
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(facilitySwitcher.mounts).toBe(1);
+        const startingEpoch = useAuthStore.getState().sessionEpoch;
+
+        await act(async () => {
+            resolveMe({
+                data: {
+                    ...user,
+                    company: { name: user.companyName, terminology: null },
+                },
+            });
+        });
+
+        await waitFor(() => expect(useAuthStore.getState().user?.authzEpoch).toBe(user.authzEpoch));
+        expect(useAuthStore.getState().sessionEpoch).toBe(startingEpoch);
+        expect(screen.getByTestId('facility-switcher')).toHaveAttribute('aria-expanded', 'true');
+        expect(facilitySwitcher.mounts).toBe(1);
+
+        act(() => {
+            queryClient.setQueryData(['auth-me'], {
+                data: {
+                    ...user,
+                    authzEpoch: 'epoch-2',
+                    company: { name: user.companyName, terminology: null },
+                },
+            });
+        });
+
+        await waitFor(() => expect(useAuthStore.getState().sessionEpoch).toBe(startingEpoch + 1));
+        expect(screen.getByTestId('facility-switcher')).toHaveAttribute('aria-expanded', 'false');
+        expect(facilitySwitcher.mounts).toBe(2);
     });
 });
 

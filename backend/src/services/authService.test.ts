@@ -99,6 +99,7 @@ import {
     REFRESH_ROTATION_RETRY_GRACE_MS,
 } from './authService';
 import jwt from 'jsonwebtoken';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -145,6 +146,8 @@ function buildAuthorizationState(overrides: Record<string, unknown> = {}) {
             subscriptionEndDate: null,
             trialEndsAt: null,
         },
+        facilityAssignments: [],
+        partAssignments: [],
         ...overrides,
     };
 }
@@ -200,6 +203,9 @@ describe('AuthService', () => {
                     email: 'test@test.com',
                     role: 'ADMIN',
                     companyId: 'company-1',
+                    authzEpoch: expect.stringMatching(/^[0-9a-f]{64}$/),
+                    facilityAssignments: [],
+                    partAssignments: [],
                 }),
             }));
             expect(mockBcryptCompare).toHaveBeenCalledWith('password123', 'hashed-password');
@@ -223,6 +229,56 @@ describe('AuthService', () => {
                     }),
                 }),
             }));
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
+        });
+
+        it('returns exact tenant-scoped assignment ids without credential fields', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                role: 'TECHNICIAN',
+                facilityAssignments: [{
+                    facilityId: 'facility-1',
+                    facility: { id: 'facility-1', name: 'Vessel One', identifier: 'IMO-1' },
+                }],
+                partAssignments: [{
+                    partId: 'part-1',
+                    part: { id: 'part-1', name: 'Main Engine' },
+                }],
+            }));
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([]);
+
+            const result = await service.generateLoginSession(
+                'user-1', 'company-1', 'password123', request,
+            );
+
+            expect(result?.user.facilityAssignments).toEqual([{
+                facilityId: 'facility-1',
+                facility: { id: 'facility-1', name: 'Vessel One', identifier: 'IMO-1' },
+            }]);
+            expect(result?.user.partAssignments).toEqual([{
+                partId: 'part-1',
+                part: { id: 'part-1', name: 'Main Engine' },
+            }]);
+            expect(mockPrisma.user.findFirst).toHaveBeenCalledWith({
+                where: { id: 'user-1' },
+                select: expect.objectContaining({
+                    facilityAssignments: {
+                        select: {
+                            facilityId: true,
+                            facility: { select: { id: true, name: true, identifier: true } },
+                        },
+                    },
+                    partAssignments: {
+                        select: {
+                            partId: true,
+                            part: { select: { id: true, name: true } },
+                        },
+                    },
+                }),
+            });
+            const serializedUser = JSON.stringify(result?.user).toLowerCase();
+            expect(serializedUser).not.toContain('password');
+            expect(serializedUser).not.toContain('secret');
         });
 
         it('revokes the previous same-device token before relinking the device', async () => {

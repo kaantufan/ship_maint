@@ -72,6 +72,22 @@ export const USER_AUTHORIZATION_STATE_SELECT = {
     },
 } as const;
 
+/** Minimal relation projection shared by login bootstrap and /auth/me. */
+export const USER_PRINCIPAL_ASSIGNMENTS_SELECT = {
+    facilityAssignments: {
+        select: {
+            facilityId: true,
+            facility: { select: { id: true, name: true, identifier: true } },
+        },
+    },
+    partAssignments: {
+        select: {
+            partId: true,
+            part: { select: { id: true, name: true } },
+        },
+    },
+} as const;
+
 /**
  * Produce an exact, millisecond-resolution authorization revision without
  * materializing assignment collections. User security/credential and scoped

@@ -17,6 +17,7 @@ import {
     isCompanyAuthenticationEligible,
     isUserAuthenticationEligible,
     nextAuthorizationUpdatedAt,
+    USER_PRINCIPAL_ASSIGNMENTS_SELECT,
     UserAuthorizationState,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
@@ -50,9 +51,30 @@ export interface LoginSessionResult extends TokenPair {
         name: string;
         role: UserRole;
         rankId: string | null;
-        rank: unknown;
+        rank: {
+            id: string;
+            name: string;
+            level: number;
+            canApprove: boolean;
+            permissions: string[];
+            canManagePersonnel: boolean;
+            maxManageableLevel: number | null;
+            canAssignPermissions: boolean;
+            canCreateRanks: boolean;
+            department: string | null;
+            updatedAt: Date;
+        } | null;
         companyId: string;
         emailVerified: boolean;
+        authzEpoch: string;
+        facilityAssignments: Array<{
+            facilityId: string;
+            facility: { id: string; name: string; identifier: string | null };
+        }>;
+        partAssignments: Array<{
+            partId: string;
+            part: { id: string; name: string };
+        }>;
         company: {
             id: string;
             name: string;
@@ -342,6 +364,7 @@ export class AuthService {
                             terminology: true,
                         },
                     },
+                    ...USER_PRINCIPAL_ASSIGNMENTS_SELECT,
                 },
             });
             if (
@@ -454,6 +477,9 @@ export class AuthService {
                     rank: authorizationState.rank,
                     companyId: authorizationState.companyId,
                     emailVerified: authorizationState.emailVerified,
+                    authzEpoch: buildUserAuthorizationVersion(authorizationState),
+                    facilityAssignments: authorizationState.facilityAssignments,
+                    partAssignments: authorizationState.partAssignments,
                     company: {
                         id: authorizationState.company.id,
                         name: authorizationState.company.name,

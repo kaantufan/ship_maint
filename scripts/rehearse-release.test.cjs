@@ -610,18 +610,18 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
     source.indexOf('async function openTopFacilitySelector'),
     source.indexOf('async function selectFacilityFromTopSelector'),
   );
-  assert.match(selectorHelper, /expect\.poll/);
-  for (const phase of ['facility-list', 'selector-hydration', 'selector-open']) {
+  for (const phase of ['facility-list', 'selector-open']) {
     assert.match(selectorHelper, new RegExp(`test\\.step\\('open-selector:${phase}'`));
   }
+  assert.doesNotMatch(selectorHelper, /selector-hydration|expect\.poll/);
   assert.match(selectorHelper, /awaitBounded\(page, guardedFacilitiesList\(page\), 'guarded-facilities-list'\)/);
-  assert.match(selectorHelper, /aria-expanded.*false/s);
+  assert.match(selectorHelper, /aria-expanded.*true/s);
   assert.match(selectorHelper, /guardedFacilitiesList\(page\)/);
   assert.match(selectorHelper, /isSelectableFacility/);
   assert.doesNotMatch(selectorHelper, /knownAssignedFacilityNames|knownText/);
   assert.ok(
     selectorHelper.indexOf('guardedFacilitiesList(page)') < selectorHelper.indexOf('selector.click()'),
-    'facility/principal readiness must be proven before the first selector click',
+    'the real facility contract must be proven before the first selector click',
   );
   assert.equal((selectorHelper.match(/selector\.click\(\)/g) ?? []).length, 1);
   assert.doesNotMatch(selectorHelper, /for \(let attempt|setTimeout/);
