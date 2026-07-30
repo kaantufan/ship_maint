@@ -23,6 +23,8 @@ const authorizationPrincipal = path.join(repoRoot, 'frontend/src/services/author
 const capabilitiesHook = path.join(repoRoot, 'frontend/src/hooks/useCapabilities.ts');
 const secureSignOutHook = path.join(repoRoot, 'frontend/src/hooks/useSecureSignOut.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
+const releaseSuiteManifest = path.join(repoRoot, 'tests/e2e/release-suite-manifest.json');
+const aiRagReleaseGate = path.join(repoRoot, 'backend/src/__tests__/integration/ai-rag-release-gate.test.ts');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
@@ -966,4 +968,21 @@ test('machine-readable verifier synthetic adversarial matrix passes', () => {
   const result = spawnSync(process.execPath, [verifier, '--self-test'], { encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /SELF_TEST PASS/);
+});
+
+test('AI/RAG release manifest stays in exact source order with the real pgvector gate', async () => {
+  const manifest = JSON.parse(await readFile(releaseSuiteManifest, 'utf8'));
+  const source = await readFile(aiRagReleaseGate, 'utf8');
+  const sourceTitles = [...source.matchAll(/^    it\('([^']+)'/gm)].map((match) => (
+    `AI/RAG real pgvector release gate (opt-in) > ${match[1]}`
+  ));
+  const manifestGroup = manifest.groups.find((group) => (
+    group.phase === 'ai-rag'
+      && group.runner === 'vitest'
+      && group.project === 'backend'
+      && group.repoRelativeFile === 'backend/src/__tests__/integration/ai-rag-release-gate.test.ts'
+  ));
+
+  assert.ok(manifestGroup, 'AI/RAG real pgvector release gate must be declared in the release manifest.');
+  assert.deepEqual(manifestGroup.fullTitlePaths, sourceTitles);
 });

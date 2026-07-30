@@ -230,6 +230,8 @@
         "AI/RAG real pgvector release gate (opt-in) > returns only the Manufacturing target facility source",
         "AI/RAG real pgvector release gate (opt-in) > returns only the Default target facility source",
         "AI/RAG real pgvector release gate (opt-in) > returns no sources for an empty facility and below-threshold relevance",
+        "AI/RAG real pgvector release gate (opt-in) > never admits a NULL-embedding lexical hit into hybrid retrieval",
+        "AI/RAG real pgvector release gate (opt-in) > never falls back to metadata from a document in another facility",
         "AI/RAG real pgvector release gate (opt-in) > abstains before provider invocation for non-streaming no-source and below-threshold retrieval",
         "AI/RAG real pgvector release gate (opt-in) > abstains before provider streaming for streaming no-source and below-threshold retrieval",
         "AI/RAG real pgvector release gate (opt-in) > keeps facility-less MANUAL and MAINTENANCE requests at 400",
