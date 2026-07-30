@@ -219,7 +219,7 @@ describe('CSVImportButton', () => {
     });
 
     await waitFor(() => expect(onImport).toHaveBeenCalledWith(file));
-    expect(screen.getByText('common.csvResult:{"success":3}')).toBeTruthy();
+    expect(await screen.findByText('common.csvResult:{"success":3}')).toBeTruthy();
   });
 
   it('shows bounded import errors and remaining count', async () => {
