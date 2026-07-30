@@ -140,6 +140,9 @@ vi.mock('../../config/aiConfig', () => ({
         MAINTENANCE: 'MAINTENANCE',
     },
     getModelInfo: mockGetModelInfo,
+    isGroundedChatEnabled: (env: NodeJS.ProcessEnv = process.env) => (
+        env.AI_GROUNDED_CHAT_ENABLED === 'true'
+    ),
     CHATBOT_SYSTEM_PROMPTS: {
         HELP: 'You are a helpful assistant.',
         MANUAL: 'You are a technical manual assistant.',
@@ -194,6 +197,7 @@ import {
 } from './chatService';
 
 describe('Chat Service', () => {
+    const originalGroundedChatEnabled = process.env.AI_GROUNDED_CHAT_ENABLED;
     const mockPrisma = {
         aiUsageQuota: {
             findFirst: vi.fn().mockResolvedValue(null),
@@ -212,6 +216,7 @@ describe('Chat Service', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        process.env.AI_GROUNDED_CHAT_ENABLED = 'true';
         // Reset mockTenantPrisma to return mockPrisma
         mockTenantPrisma.mockReturnValue(mockPrisma);
         // Drift fix: afterEach's vi.resetAllMocks() wipes hoisted defaults,
@@ -242,6 +247,11 @@ describe('Chat Service', () => {
     });
 
     afterEach(() => {
+        if (originalGroundedChatEnabled === undefined) {
+            delete process.env.AI_GROUNDED_CHAT_ENABLED;
+        } else {
+            process.env.AI_GROUNDED_CHAT_ENABLED = originalGroundedChatEnabled;
+        }
         vi.resetAllMocks();
     });
 
@@ -351,6 +361,45 @@ describe('Chat Service', () => {
     });
 
     describe('chat', () => {
+        it.each([
+            ['missing', undefined],
+            ['invalid', 'TRUE'],
+        ])('rejects grounded chat with %s capability before any side effect', async (
+            _caseName,
+            capabilityValue,
+        ) => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            if (capabilityValue === undefined) {
+                delete process.env.AI_GROUNDED_CHAT_ENABLED;
+            } else {
+                process.env.AI_GROUNDED_CHAT_ENABLED = capabilityValue;
+            }
+
+            await expect(chat(
+                'Question?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                {
+                    facilityId: 'facility-1',
+                    quotaReservation: { release, retainUntilExpiry },
+                },
+            )).rejects.toMatchObject({
+                code: 'AI_GROUNDED_CHAT_DISABLED',
+                message: 'Grounded AI chat is temporarily unavailable.',
+            });
+
+            expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(mockGetModelInfo).not.toHaveBeenCalled();
+            expect(mockTenantPrisma).not.toHaveBeenCalled();
+            expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
+            expect(mockAIProviderService.createChatModel).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+            expect(mockPrisma.ragConversation.create).not.toHaveBeenCalled();
+        });
+
         it('should complete chat with RAG context', async () => {
             // Setup full mock chain
             const mockModel = {
@@ -1159,6 +1208,47 @@ describe('Chat Service', () => {
     // Streaming Chat Tests
     // ==========================================
     describe('streamChat', () => {
+        it.each([
+            ['missing', undefined],
+            ['invalid', '1'],
+        ])('rejects grounded streaming with %s capability before any side effect', async (
+            _caseName,
+            capabilityValue,
+        ) => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            if (capabilityValue === undefined) {
+                delete process.env.AI_GROUNDED_CHAT_ENABLED;
+            } else {
+                process.env.AI_GROUNDED_CHAT_ENABLED = capabilityValue;
+            }
+
+            const iterator = streamChat(
+                'Question?',
+                'MAINTENANCE',
+                'company-1',
+                'user-1',
+                {
+                    facilityId: 'facility-1',
+                    quotaReservation: { release, retainUntilExpiry },
+                },
+            );
+
+            await expect(iterator.next()).rejects.toMatchObject({
+                code: 'AI_GROUNDED_CHAT_DISABLED',
+                message: 'Grounded AI chat is temporarily unavailable.',
+            });
+
+            expect(release).toHaveBeenCalledOnce();
+            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(mockGetModelInfo).not.toHaveBeenCalled();
+            expect(mockTenantPrisma).not.toHaveBeenCalled();
+            expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
+            expect(mockAIProviderService.createChatModel).not.toHaveBeenCalled();
+            expect(mockLogAiCost).not.toHaveBeenCalled();
+            expect(mockPrisma.ragConversation.create).not.toHaveBeenCalled();
+        });
+
         it('returns one machine-readable terminal abstention without opening a provider stream', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();

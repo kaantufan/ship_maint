@@ -10,12 +10,13 @@ five manuals reached `READY`, the isolation and cleanup canaries passed, and
 harmful contradictions remained zero. The measured retrieval, answer,
 citation, and latency results did not meet the committed release thresholds.
 
-`AI_GROUNDED_CHAT_ENABLED` therefore remains strictly default-off. The backend
-rejects MANUAL and MAINTENANCE chat, including SSE, with
-`AI_GROUNDED_CHAT_DISABLED` before quota, provider, database, conversation, or
-SSE-header work. HELP remains available. The authenticated capability response
-is the frontend authority; missing, malformed, failed, disabled, or stale
-capability state renders HELP-only and cannot issue a hidden grounded request.
+`AI_GROUNDED_CHAT_ENABLED` therefore remains strictly default-off. Both the
+HTTP routes and the direct `chatService` normal/streaming entry points reject
+MANUAL and MAINTENANCE chat with `AI_GROUNDED_CHAT_DISABLED` before quota,
+provider, database, cost, conversation, or SSE-header work. HELP remains
+available. The authenticated capability response is the frontend authority;
+missing, malformed, failed, disabled, or stale capability state renders
+HELP-only and cannot issue a hidden grounded request.
 
 No production access or deployment was performed.
 
@@ -39,8 +40,13 @@ No production access or deployment was performed.
 - Preserved bounded page-adjacency expansion, deduplication, context limits,
   similarity fallback behavior, and stable ordering.
 - Added an idempotent forward migration for a `simple`-configuration GIN
-  expression index on document-embedding content. The squashed baseline was not
-  changed.
+  expression index on document-embedding content. Production first runs a
+  constant-only PrismaClient preflight from the newly built backend image:
+  existing tables get `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, followed by an
+  exact valid/ready GIN catalog assertion. Missing tables return
+  `EMPTY_DB_SKIP`, after which the transaction-safe migration creates and
+  validates the index on the fresh empty table. Same-name drift fails without
+  destructive repair. The squashed baseline was not changed.
 
 ## Single real-provider evaluation
 
@@ -162,22 +168,37 @@ volumes, bound ports, evaluator processes, and temporary secrets.
 ## Verification
 
 - Backend focused config/route/RAG tests: 122/122 PASS.
+- Direct-service release-guard/config/route/contract tests: 93/93 PASS.
 - Frontend capability/chat focused tests: 53/53 PASS.
 - AI evaluator/security/isolation focused tests: 279/279 PASS.
 - Real PostgreSQL 16 + pgvector integration: 9/9 PASS, including tenant and
   facility negative canaries.
-- Disposable migration rehearsal: all 44 migrations applied, the new GIN index
-  existed exactly once, and a second deploy reported no pending migrations.
-- Backend full suite: 199 files PASS, 11 environment-gated files skipped;
-  4,071 tests PASS, 98 skipped.
+- Disposable migration/preflight rehearsal:
+  - absent table returned `EMPTY_DB_SKIP`, all 44 migrations then applied, the
+    transaction-safe fallback produced one exact valid/ready GIN index, and a
+    second deploy reported no pending migrations;
+  - a populated table concurrently produced the exact index twice
+    idempotently;
+  - a wrong same-name B-tree caused fixed hard failure and was not dropped or
+    rebuilt.
+- Deploy fixture: 41/41 PASS. The FTS preflight runs after the new image build and DB readiness,
+  with owner URLs passed only by `DATABASE_URL`/`DIRECT_URL` environment names,
+  before Prisma migrate and app replacement. Preflight failure blocks both.
+- Backend full suite: 200 files PASS, 11 environment-gated files skipped;
+  4,080 tests PASS, 98 skipped.
 - Frontend full suite: 127 files and 2,565 tests PASS.
 - Backend and frontend typecheck/build/lint: PASS.
 - Strict i18n parity: 11 locales, 2,826 keys each, no missing/extra/empty keys.
 - i18n sector-leak, raw-SQL scope, upsert scope, API contract, and
   no-new-explicit-any checks: PASS.
+- The composite ops-security run passed 131/132 assertions; its only failure was
+  the real-sleep SIGTERM fixture reading a concurrently rewritten JSON fixture
+  under the composite runner's load. The complete deploy fixture passed 41/41
+  standalone, and that exact SIGTERM case passed 1/1 when rerun sequentially.
 - `git diff --check`: PASS.
-- Independent Neryth AI security review: PASS WITH CONDITIONS; no exploitable
-  critical, high, or medium finding.
+- Independent Neryth AI security review: no exploitable critical, high, or
+  medium finding. Its two initial conditions—concurrent index provisioning and
+  direct-service kill-switch defense—were implemented and revalidated.
 
 ## Remaining risk and next optimization
 
@@ -189,13 +210,10 @@ dense candidates, and query expansion for manual-specific identifiers. Each
 experiment must reuse the immutable evaluator contract and must not enable the
 feature unless every threshold passes.
 
-The forward GIN index uses standard `CREATE INDEX IF NOT EXISTS`. Applying it
-while embedding writers are busy can wait on or briefly block writes, so a
-future production migration needs a writer-quiescence maintenance boundary,
-lock monitoring, and a post-deploy catalog definition/validity check. This task
-did not deploy the migration.
-
-The current production grounded-chat inventory enters through the guarded HTTP
-routes. If a worker or another internal caller is later added for
-`chatService.chat`/`streamChat`, it must add the same kill switch at that
-service boundary before becoming reachable.
+The production preflight avoids broad writer quiescence: an existing
+`document_embeddings` table is indexed concurrently before `migrate deploy`.
+The migration's atomic non-concurrent fallback is reached only when the helper
+proved the table absent, so the baseline creates an empty table first. Any
+catalog drift, invalid/not-ready state, unexpected predicate, access method, or
+expression fails closed before migration and app replacement. This task did
+not deploy the migration.

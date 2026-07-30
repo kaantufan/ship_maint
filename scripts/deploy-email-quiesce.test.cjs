@@ -34,6 +34,7 @@ function createFixture(t, scenario = {}) {
     'scripts/deploy.sh',
     'scripts/lib/caddy-env-guard.sh',
     'scripts/lib/deploy-rollback.sh',
+    'backend/prisma/ensure-document-embedding-fts-index.cjs',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
   ]) {
@@ -192,7 +193,13 @@ if (action === 'exec') {
     process.stdout.write(String(scenario.queueCount) + '\n'); process.exit(0);
   }
 }
-if (action === 'run') process.exit(scenario.migrationFail ? 1 : 0);
+if (action === 'run') {
+  const command = tail.join(' ');
+  if (command.includes('ensure-document-embedding-fts-index.cjs')) {
+    process.exit(scenario.ftsPreflightFail ? 1 : 0);
+  }
+  process.exit(scenario.migrationFail ? 1 : 0);
+}
 if (action === 'up') {
   const mentionsApp = ['backend', 'worker', 'frontend'].some((name) => tail.includes(name)) || tail.includes('--remove-orphans');
   if (mentionsApp) {
@@ -457,6 +464,60 @@ function registerTests() {
     assert.equal(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop'), false);
     assert.equal(entries.some((entry) => entry[0] === 'sleep' && entry[1] === '120'), false);
     assert.ok(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')));
+  });
+
+  test('FTS preflight uses named owner env before migrate and app replacement', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    const preflight = commandIndex(entries, (entry) => (
+      entry[0] === 'docker'
+      && entry.some((value) => value.endsWith('/ensure-document-embedding-fts-index.cjs'))
+    ));
+    const migrate = commandIndex(entries, (entry) => (
+      entry[0] === 'docker'
+      && entry.includes('migrate')
+      && entry.includes('deploy')
+    ));
+    const appStart = commandIndex(entries, (entry) => (
+      entry[0] === 'docker'
+      && entry.includes('up')
+      && entry.includes('--remove-orphans')
+    ));
+
+    assert.ok(
+      preflight >= 0 && migrate > preflight && appStart > migrate,
+      JSON.stringify(entries),
+    );
+    assert.ok(entries[preflight].includes('DATABASE_URL'));
+    assert.ok(entries[preflight].includes('DIRECT_URL'));
+    assert.doesNotMatch(JSON.stringify(entries[preflight]), /test-only-password/);
+  });
+
+  test('FTS preflight failure blocks migrate and application replacement', (t) => {
+    const fixture = createFixture(t, {
+      migrationRows: appliedRows,
+      ftsPreflightFail: true,
+    });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    const entries = commands(fixture);
+
+    assert.ok(entries.some((entry) => (
+      entry[0] === 'docker'
+      && entry.some((value) => value.endsWith('/ensure-document-embedding-fts-index.cjs'))
+    )), JSON.stringify(entries));
+    assert.equal(entries.some((entry) => (
+      entry.includes('migrate') && entry.includes('deploy')
+    )), false);
+    assert.equal(entries.some((entry) => (
+      entry.includes('up') && entry.includes('--remove-orphans')
+    )), false);
+    assert.equal(
+      fs.readFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), 'utf8').trim(),
+      runningSha,
+    );
   });
 
   for (const [name, rows, succeeds] of [

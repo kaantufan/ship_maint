@@ -1270,6 +1270,19 @@ if [ "$db_ready" != true ]; then
     false
 fi
 
+# Precreate the lexical expression index without blocking existing embedding
+# writers. Pass owner credentials only through named container environment
+# variables; never place the value in argv or logs. The helper is constant-only
+# and fails closed on same-name catalog drift. An empty database is intentionally
+# skipped because the transaction-safe migration will create the index after the
+# baseline creates the empty table.
+echo "🔎 Ensuring the document-embedding FTS index is ready..."
+DATABASE_URL="$MIGRATION_DATABASE_URL" DIRECT_URL="$MIGRATION_DATABASE_URL" \
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+    -e DATABASE_URL \
+    -e DIRECT_URL \
+    backend node prisma/ensure-document-embedding-fts-index.cjs
+
 # Classify both exact migrations from owner-visible Prisma history. Human prose
 # from `prisma migrate status` is intentionally never parsed.
 if ! classify_email_migrations; then
