@@ -145,6 +145,105 @@
     spy();
   }
 
+  /* ---------- scroll direction + scroll driven fallback ----------
+     Native CSS scroll timelines drive --p and --c where supported.
+     Elsewhere this loop writes the same custom properties, so the
+     visual maths in motion.css stays the single source of truth. */
+  (function () {
+    var supportsScrollTimeline = !!(window.CSS && CSS.supports
+      && CSS.supports('animation-timeline', 'view()')
+      && CSS.supports('animation-timeline', 'scroll(root block)'));
+    var drives = [].slice.call(document.querySelectorAll('[data-drive]'));
+    var cards = [].slice.call(document.querySelectorAll('[data-card]'));
+    var last = window.scrollY;
+    var dir = 'down';
+    var pending = false;
+
+    root.setAttribute('data-dir', dir);
+    root.setAttribute('data-top', window.scrollY < 48 ? 'yes' : 'no');
+
+    function clamp01(value) { return value < 0 ? 0 : value > 1 ? 1 : value; }
+
+    function writeProgress() {
+      var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      var docSpan = Math.max(1, document.documentElement.scrollHeight - vh);
+      drives.forEach(function (el) {
+        var mode = el.getAttribute('data-drive');
+        var p;
+        if (mode === 'root') p = window.scrollY / docSpan;
+        else {
+          var r = el.getBoundingClientRect();
+          p = (mode === 'contain' && r.height > vh) ? (-r.top / (r.height - vh)) : ((vh - r.top) / (vh + r.height));
+        }
+        el.style.setProperty('--p', clamp01(p).toFixed(4));
+      });
+      cards.forEach(function (el) {
+        var box = el.getBoundingClientRect();
+        var stagger = parseFloat(el.getAttribute('data-stagger') || '0') * 0.1;
+        el.style.setProperty('--c', clamp01((vh - box.top) / (vh * (0.4 + stagger) + box.height * 0.25)).toFixed(4));
+      });
+    }
+
+    function readDirection() {
+      var y = window.scrollY;
+      root.setAttribute('data-top', y < 48 ? 'yes' : 'no');
+      if (Math.abs(y - last) < 6) return;
+      var next = y > last ? 'down' : 'up';
+      if (next !== dir) { dir = next; root.setAttribute('data-dir', dir); }
+      last = y;
+    }
+
+    function frame() {
+      pending = false;
+      readDirection();
+      if (!supportsScrollTimeline && !reduce && root.getAttribute('data-anim') !== 'off') writeProgress();
+    }
+    function schedule() { if (!pending) { pending = true; requestAnimationFrame(frame); } }
+
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    frame();
+
+    /* sector blueprints: pointer or focus selects, scroll position falls back */
+    var prints = [].slice.call(document.querySelectorAll('[data-bp]'));
+    var sources = [].slice.call(document.querySelectorAll('[data-bp-src]'));
+    if (prints.length && sources.length) {
+      var stages = [].slice.call(document.querySelectorAll('.sd-rail'));
+      var selectBlueprint = function (key) {
+        prints.forEach(function (print) {
+          print.setAttribute('data-on', print.getAttribute('data-bp') === key ? '1' : '0');
+        });
+        sources.forEach(function (source) {
+          source.setAttribute('data-hot', source.getAttribute('data-bp-src') === key ? '1' : '0');
+        });
+        stages.forEach(function (stage) { stage.setAttribute('data-active', key); });
+      };
+      sources.forEach(function (source) {
+        var key = source.getAttribute('data-bp-src');
+        source.addEventListener('pointerenter', function () { selectBlueprint(key); });
+        source.addEventListener('focus', function () { selectBlueprint(key); });
+      });
+      if ('IntersectionObserver' in window) {
+        var walker = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) selectBlueprint(entry.target.getAttribute('data-bp-src'));
+          });
+        }, { rootMargin: '-48% 0px -48% 0px' });
+        sources.forEach(function (source) { walker.observe(source); });
+      }
+    }
+
+    /* aperture pupil follows the pointer, skipped under reduced motion */
+    if (document.querySelector('.sd-eye') && !reduce) {
+      window.addEventListener('pointermove', function (event) {
+        var x = (event.clientX / (window.innerWidth || 1)) * 2 - 1;
+        var y = (event.clientY / (window.innerHeight || 1)) * 2 - 1;
+        root.style.setProperty('--eye-x', (x * 10).toFixed(2));
+        root.style.setProperty('--eye-y', (y * 8).toFixed(2));
+      }, { passive: true });
+    }
+  })();
+
   /* ---------- deliberate fallback when photography fails ---------- */
   document.querySelectorAll('.band-photo img, .ph-frame img, .outro .bgph img').forEach(function (img) {
     function fail() {

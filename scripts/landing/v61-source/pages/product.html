@@ -1,7 +1,6 @@
 <main>
 
 <section class="hero rv-host" data-layout-style="compact-bottom">
-  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">Neryth ürünü</span><span class="L-en">Neryth product</span></span>
     <h1 data-rv data-rv-delay="90">
@@ -32,17 +31,33 @@
         </h2>
       </div>
     </div>
-    <div class="mod-grid" data-rv data-rv-delay="180">
-      <article class="mod-cell" data-product-area><h3><span class="L-tr">Planlama</span><span class="L-en">Planning</span></h3></article>
-      <article class="mod-cell" data-product-area><h3><span class="L-tr">Saha</span><span class="L-en">Field</span></h3></article>
-      <article class="mod-cell" data-product-area><h3><span class="L-tr">Ekip</span><span class="L-en">Team</span></h3></article>
-      <article class="mod-cell" data-product-area><h3><span class="L-tr">Görünürlük</span><span class="L-en">Visibility</span></h3></article>
+    <div class="mod-grid sd-wall sd-wall--3" data-rv data-rv-delay="180">
+      <article class="mod-cell sd-cell" data-product-area data-card>
+        <span class="no">01</span>
+        <h3><span class="L-tr">Planlama</span><span class="L-en">Planning</span></h3>
+        <p><span class="L-tr">Periyot ve çalışma saati girişlerinden bakım takvimi oluşur.</span><span class="L-en">Interval and running hour entries build the maintenance calendar.</span></p>
+      </article>
+      <article class="mod-cell sd-cell" data-product-area data-card data-stagger="1">
+        <span class="no">02</span>
+        <h3><span class="L-tr">Saha</span><span class="L-en">Field</span></h3>
+        <p><span class="L-tr">Kontrol listeleri, fotoğraf ve ölçüm girişleri sahada tamamlanır.</span><span class="L-en">Checklists, photos and measurement entries are completed in the field.</span></p>
+      </article>
+      <article class="mod-cell sd-cell" data-product-area data-card data-stagger="1">
+        <span class="no">03</span>
+        <h3><span class="L-tr">Ekip</span><span class="L-en">Team</span></h3>
+        <p><span class="L-tr">Kimin neyi üstlendiği ve yükün nasıl dağıldığı görünür kalır.</span><span class="L-en">Who has taken on what, and how the load is spread, stays visible.</span></p>
+      </article>
+      <article class="mod-cell sd-cell" data-product-area data-card data-stagger="2">
+        <span class="no">04</span>
+        <h3><span class="L-tr">Görünürlük</span><span class="L-en">Visibility</span></h3>
+        <p><span class="L-tr">Açık işler ve gecikmeler tesis kırılımıyla birlikte okunur.</span><span class="L-en">Open work and delays are read together with the site breakdown.</span></p>
+      </article>
     </div>
   </div>
 </section>
 
-<div class="band-photo">
-  <div class="plx" data-plx="6"><img src="./assets/img/sectors/havacilik.jpg" alt="Jet motoru türbini, muayene lambası altında" width="1500" height="837" loading="lazy" decoding="async" /></div>
+<div class="band-photo sd-reveal" data-card>
+  <div class="plx sd-shift" data-plx="6"><img src="./assets/img/sectors/havacilik.jpg" alt="Jet motoru türbini, muayene lambası altında" width="1500" height="837" loading="lazy" decoding="async" /></div>
   <div class="scrim"></div>
   <div class="frame" aria-hidden="true"></div>
   <div class="cap">
@@ -53,6 +68,78 @@
     </p>
   </div>
 </div>
+
+
+<section class="sd-slider" data-drive="contain" aria-label="Ürün turu">
+  <div class="sd-stage">
+    <div class="sd-track">
+      <article class="sd-slide">
+        <span class="sd-slide__no" aria-hidden="true">01</span>
+        <div class="sd-slide__in">
+          <span class="kicker"><span class="L-tr">Planlama</span><span class="L-en">Planning</span></span>
+          <h3><span class="L-tr">Bakım takvimi önceden kurulur.</span><span class="L-en">The maintenance calendar is set in advance.</span></h3>
+          <p><span class="L-tr">Periyot ve çalışma saati girişleri, işleri zamana yayar.</span><span class="L-en">Interval and running hour entries spread the work over time.</span></p>
+        </div>
+                <div class="sd-slide__stack">
+          <figure class="sd-slide__media sd-reveal" data-card><img src="./assets/img/sectors/uretim.jpg" alt="Üretim hattında planlı bakım penceresi" width="900" height="563" loading="lazy" decoding="async" /></figure>
+  <span class="dash sd-slide__dash" aria-hidden="true" data-card>
+          <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Takvim</span><span class="L-en">Calendar</span></span></span>
+          <span class="dash__body dash-grid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </span>
+        </div>
+      </article>
+      <article class="sd-slide">
+        <span class="sd-slide__no" aria-hidden="true">02</span>
+        <div class="sd-slide__in">
+          <span class="kicker"><span class="L-tr">Saha</span><span class="L-en">Field</span></span>
+          <h3><span class="L-tr">Kontrol listesi sahada tamamlanır.</span><span class="L-en">Checklists are completed in the field.</span></h3>
+          <p><span class="L-tr">Teknisyen adımları işaretler, kayıt ekipte görünür kalır.</span><span class="L-en">Technicians tick the steps and the record stays visible to the team.</span></p>
+        </div>
+                <div class="sd-slide__stack">
+          <figure class="sd-slide__media sd-reveal" data-card><img src="./assets/img/sectors/denizcilik.jpg" alt="Gemi güvertesinde saha kontrolü" width="900" height="563" loading="lazy" decoding="async" /></figure>
+  <span class="dash sd-slide__dash" aria-hidden="true" data-card>
+          <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Kontrol listesi</span><span class="L-en">Checklist</span></span></span>
+          <span class="dash__body dash-list"><span class="dash-row"><b></b><s></s></span><span class="dash-row"><b></b><s></s></span><span class="dash-row"><b></b><s></s></span><span class="dash-row"><b></b><s></s></span></span>
+        </span>
+        </div>
+      </article>
+      <article class="sd-slide">
+        <span class="sd-slide__no" aria-hidden="true">03</span>
+        <div class="sd-slide__in">
+          <span class="kicker"><span class="L-tr">Ekip</span><span class="L-en">Team</span></span>
+          <h3><span class="L-tr">Yük ekipler arasında dengelenir.</span><span class="L-en">Work is balanced across teams.</span></h3>
+          <p><span class="L-tr">Kimin neyi üstlendiği tek yerden izlenir.</span><span class="L-en">Who has taken on what is followed from one place.</span></p>
+        </div>
+                <div class="sd-slide__stack">
+          <figure class="sd-slide__media sd-reveal" data-card><img src="./assets/img/sectors/tesis.jpg" alt="Tesis ekiplerinin ortak görünümü" width="900" height="563" loading="lazy" decoding="async" /></figure>
+  <span class="dash sd-slide__dash" aria-hidden="true" data-card>
+          <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Yük</span><span class="L-en">Load</span></span></span>
+          <span class="dash__body dash-bars"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </span>
+        </div>
+      </article>
+      <article class="sd-slide">
+        <span class="sd-slide__no" aria-hidden="true">04</span>
+        <div class="sd-slide__in">
+          <span class="kicker"><span class="L-tr">Görünürlük</span><span class="L-en">Visibility</span></span>
+          <h3><span class="L-tr">Durum tek görünümde okunur.</span><span class="L-en">Status is read in one view.</span></h3>
+          <p><span class="L-tr">Açık işler, gecikmeler ve tesis kırılımı yan yana durur.</span><span class="L-en">Open work, delays and the site breakdown sit side by side.</span></p>
+        </div>
+                <div class="sd-slide__stack">
+          <figure class="sd-slide__media sd-reveal" data-card><img src="./assets/img/sectors/enerji.jpg" alt="Enerji tesisinde durum takibi" width="900" height="563" loading="lazy" decoding="async" /></figure>
+  <span class="dash sd-slide__dash" aria-hidden="true" data-card>
+          <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Akış</span><span class="L-en">Flow</span></span></span>
+          <span class="dash__body dash-flow"><span class="dash-flow__line"><i></i></span><span class="dash-flow__node"></span><span class="dash-flow__node"></span><span class="dash-flow__node"></span></span>
+        </span>
+        </div>
+      </article>
+    </div>
+    <div class="sd-slider__hud" aria-hidden="true">
+      <span><span class="L-tr">Dikey kaydırma, yatay tur</span><span class="L-en">Vertical scroll, horizontal tour</span></span>
+      <span class="sd-slider__bar"><i></i></span>
+    </div>
+  </div>
+</section>
 
 <section class="sec rv-host">
   <div class="rail">

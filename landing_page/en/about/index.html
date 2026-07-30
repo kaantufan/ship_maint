@@ -27,8 +27,9 @@
   <link rel="preload" href="/assets/neryth-display-latin-ext.571b840666.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/neryth-sans-latin-ext.80ea976644.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/neryth-mono-latin-ext.d41eb887d6.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/site.d778a0bb04.css">
+  <link rel="stylesheet" href="/assets/site.58d15aabea.css">
   <link rel="stylesheet" href="/assets/pages.106d434178.css">
+  <link rel="stylesheet" href="/assets/motion.40d6f22d89.css">
   <script src="/assets/bootstrap.8172c68537.js"></script>
 </head>
 <body data-page="about">
@@ -82,6 +83,7 @@
         <a href="/tr/hakkimizda/" hreflang="tr" lang="tr">TR</a>
         <a href="/en/about/" hreflang="en" lang="en" class="on" aria-current="page">EN</a>
       </div></div></details>
+  <span class="nav-prog" data-drive="root" aria-hidden="true"><i></i></span>
 </nav>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Menu">
   <a href="/en/product/"><span class="L-tr">Ürün</span><span class="L-en">Product</span></a>
@@ -106,26 +108,40 @@
 </aside>
 <main id="main-content" tabindex="-1">
 
-<section class="hero rv-host" data-screen-label="01 Hero, Hakkımızda" data-layout-style="compact-bottom">
-  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+<section class="hero rv-host sd-hero-eye" data-screen-label="01 Hero, Hakkımızda" data-layout-style="compact-bottom" data-drive="root">
   <div class="rail">
+    <div class="sd-hero-eye__copy">
     <span class="kicker" data-rv><span class="L-tr">Hakkımızda</span><span class="L-en">About</span></span>
     <h1 data-rv data-rv-delay="90"><span class="L-tr">Bakım ekipleri için <em>daha net bir çalışma alanı.</em></span><span class="L-en">A clearer <em>workspace for maintenance teams.</em></span></h1>
     <div class="sub"><p data-rv data-rv-delay="180"><span class="L-tr">Neryth, bakım işlerini planlamayı, koordine etmeyi ve gözden geçirmeyi kolaylaştırmak için geliştiriliyor.</span><span class="L-en">Neryth is being built to make maintenance work easier to plan, coordinate, and review.</span></p></div>
-  </div>
+    </div>
+    <div class="sd-hero-eye__aside" aria-hidden="true">
+      <span class="sd-eye">
+        <span class="sd-eye__ring"></span>
+        <span class="sd-eye__lens">
+          <span class="sd-eye__ticks"></span>
+          <span class="sd-eye__iris"></span>
+          <span class="sd-eye__pupil"></span>
+          <span class="sd-eye__glint"></span>
+          <span class="sd-eye__lid sd-eye__lid--t"></span>
+          <span class="sd-eye__lid sd-eye__lid--b"></span>
+        </span>
+      </span>
+      <span class="sd-hero-eye__label"><span class="L-tr">Günlük işe bakıyoruz</span><span class="L-en">We watch the daily work</span></span>
+    </div>
 </section>
 
 <section class="sec-tight rv-host" data-screen-label="02 Yaklaşım">
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">Yaklaşımımız</span><span class="L-en">Our approach</span></span>
     <h2 data-rv data-rv-delay="90" data-layout-style="section-heading"><span class="L-tr">Önce <em>günlük işi</em> anlayın.</span><span class="L-en">Start with <em>the work itself</em>.</span></h2>
-    <div class="mv-grid">
-      <article class="mv-card" data-rv data-rv-delay="180">
+    <div class="mv-grid sd-wall sd-wall--3">
+      <article class="mv-card sd-cell" data-card>
         <span class="stage"><span class="L-tr">Amaç</span><span class="L-en">Purpose</span></span>
         <h3><span class="L-tr">Ekipleri aynı görünümde buluşturmak</span><span class="L-en">Bring teams into one shared view</span></h3>
         <p><span class="L-tr">Bakım çalışmalarının önceliklerini ve ilerlemesini daha anlaşılır kılmayı amaçlıyoruz.</span><span class="L-en">We aim to make maintenance priorities and progress easier to understand.</span></p>
       </article>
-      <article class="mv-card" data-rv data-rv-delay="260">
+      <article class="mv-card sd-cell" data-card data-stagger="1">
         <span class="stage"><span class="L-tr">Yön</span><span class="L-en">Direction</span></span>
         <h3><span class="L-tr">Farklı sektörler, ortak netlik</span><span class="L-en">Different sectors, shared clarity</span></h3>
         <p><span class="L-tr">Neryth’i farklı bakım ortamlarına uyum sağlayan sade bir ürün olarak geliştiriyoruz.</span><span class="L-en">We are developing Neryth as a focused product that can fit different maintenance environments.</span></p>
@@ -151,10 +167,10 @@
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">İlkelerimiz</span><span class="L-en">Our principles</span></span>
     <h2 data-rv data-rv-delay="90" data-layout-style="section-heading"><span class="L-tr">Sade, faydalı, <em>ekip odaklı</em>.</span><span class="L-en">Focused, useful, <em>team centred</em>.</span></h2>
-    <div class="value" data-layout-style="flush-block"><div class="grid">
-      <article class="col" data-rv data-rv-delay="160"><span class="no">01</span><h3><span class="L-tr">Günlük işe yakın</span><span class="L-en">Close to daily work</span></h3></article>
-      <article class="col" data-rv data-rv-delay="240"><span class="no">02</span><h3><span class="L-tr">Açık ve anlaşılır</span><span class="L-en">Clear and understandable</span></h3></article>
-      <article class="col" data-rv data-rv-delay="320"><span class="no">03</span><h3><span class="L-tr">Ekip odaklı</span><span class="L-en">Team centred</span></h3></article>
+    <div class="value" data-layout-style="flush-block"><div class="grid sd-wall sd-wall--2">
+      <article class="col sd-cell" data-card><span class="no">01</span><h3><span class="L-tr">Günlük işe yakın</span><span class="L-en">Close to daily work</span></h3></article>
+      <article class="col sd-cell" data-card data-stagger="1"><span class="no">02</span><h3><span class="L-tr">Açık ve anlaşılır</span><span class="L-en">Clear and understandable</span></h3></article>
+      <article class="col sd-cell" data-card data-stagger="2"><span class="no">03</span><h3><span class="L-tr">Ekip odaklı</span><span class="L-en">Team centred</span></h3></article>
     </div></div>
   </div>
 </section>
@@ -202,7 +218,7 @@
     </div>
   </div>
 </footer>
-  <script src="/assets/interface.e3b58045a9.js" defer></script>
+  <script src="/assets/interface.593f417d29.js" defer></script>
 
 </body>
 </html>
