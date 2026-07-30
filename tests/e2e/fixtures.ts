@@ -308,7 +308,10 @@ export async function dismissOnboardingTour(page: Page): Promise<void> {
         // its exit backdrop otherwise remains an interaction/a11y obstruction.
         await assistant.waitFor({ state: 'detached', timeout: 3_000 });
         await page.waitForFunction(
-            () => document.fonts.status === 'loaded',
+            async () => {
+                await document.fonts.ready;
+                return document.fonts.status === 'loaded';
+            },
             undefined,
             { timeout: 3_000 },
         );

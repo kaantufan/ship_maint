@@ -814,7 +814,6 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   assert.match(helper, /go to dashboard\|panele git/i);
   assert.doesNotMatch(helper, /getByRole\('alertdialog'/);
   assert.doesNotMatch(helper, /waitForTimeout/);
-  assert.doesNotMatch(helper, /document\.fonts\.ready/);
 
   const assistantDeclaration = helperDeclaration.body.statements
     .filter(ts.isVariableStatement)
@@ -878,11 +877,19 @@ test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside
   assert.equal(fontReadyCall.arguments.length, 3);
   assert.ok(ts.isArrowFunction(fontReadyCall.arguments[0]));
   const fontPredicate = fontReadyCall.arguments[0].body;
-  assert.ok(ts.isBinaryExpression(fontPredicate));
-  assert.equal(fontPredicate.left.getText(sourceFile), 'document.fonts.status');
-  assert.equal(fontPredicate.operatorToken.kind, ts.SyntaxKind.EqualsEqualsEqualsToken);
-  assert.ok(ts.isStringLiteral(fontPredicate.right));
-  assert.equal(fontPredicate.right.text, 'loaded');
+  assert.ok(ts.isBlock(fontPredicate));
+  assert.equal(fontPredicate.statements.length, 2);
+  const fontReadyStatement = fontPredicate.statements[0];
+  assert.ok(ts.isExpressionStatement(fontReadyStatement));
+  assert.ok(ts.isAwaitExpression(fontReadyStatement.expression));
+  assert.equal(fontReadyStatement.expression.expression.getText(sourceFile), 'document.fonts.ready');
+  const fontStatusStatement = fontPredicate.statements[1];
+  assert.ok(ts.isReturnStatement(fontStatusStatement));
+  assert.ok(fontStatusStatement.expression && ts.isBinaryExpression(fontStatusStatement.expression));
+  assert.equal(fontStatusStatement.expression.left.getText(sourceFile), 'document.fonts.status');
+  assert.equal(fontStatusStatement.expression.operatorToken.kind, ts.SyntaxKind.EqualsEqualsEqualsToken);
+  assert.ok(ts.isStringLiteral(fontStatusStatement.expression.right));
+  assert.equal(fontStatusStatement.expression.right.text, 'loaded');
   assert.ok(ts.isIdentifier(fontReadyCall.arguments[1]));
   assert.equal(fontReadyCall.arguments[1].text, 'undefined');
   assert.equal(numericValue(property(fontReadyCall.arguments[2], 'timeout')), 3_000);
