@@ -6,6 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
+const {
+  readRuntime,
+  runtimeLockPath,
+  updateRuntime,
+} = require('./lib/fake-runtime-state.cjs');
 
 const root = path.resolve(__dirname, '..');
 const expectedSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -15,6 +20,10 @@ const migrationTwo = '20260719123000_email_submission_quarantine_hardening';
 const migrationOneChecksum = 'a7f658442bea90c4e99c3c883e73fc8a2de1ad8eac84ed37a51dcb4417d55b50';
 const migrationTwoChecksum = 'c21186e3d8fe3e1b315c13a870ce470e68cf4566e5f0de2fd7d390e690d9eca8';
 const appliedRows = `${migrationOne}|${migrationOneChecksum}|100|1|0\n${migrationTwo}|${migrationTwoChecksum}|200|1|0\n`;
+// Recovery may legitimately wait behind the runtime helper's bounded 5-second
+// lock acquisition before the shell trap can close. Keep the watchdog bounded
+// but strictly above that internal deadline plus child-process teardown.
+const postSignalCloseTimeoutMs = 12_000;
 
 function writeExecutable(file, body) {
   fs.writeFileSync(file, body, { mode: 0o755 });
@@ -34,6 +43,7 @@ function createFixture(t, scenario = {}) {
     'scripts/deploy.sh',
     'scripts/lib/caddy-env-guard.sh',
     'scripts/lib/deploy-rollback.sh',
+    'scripts/lib/fake-runtime-state.cjs',
     'backend/prisma/ensure-document-embedding-fts-index.cjs',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
@@ -86,32 +96,18 @@ function createFixture(t, scenario = {}) {
 
 const fakeDocker = String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const {
+  optionsFromEnvironment,
+  readRuntime,
+  updateRuntime,
+} = require('../scripts/lib/fake-runtime-state.cjs');
 const args = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(process.env.HARNESS_SCENARIO, 'utf8'));
 const runtimePath = process.env.HARNESS_RUNTIME;
-const runtime = JSON.parse(fs.readFileSync(runtimePath, 'utf8'));
+const runtimeOptions = optionsFromEnvironment(process.env);
 fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['docker', ...args]) + '\n');
-const save = () => {
-  const temporary = path.join(
-    path.dirname(runtimePath),
-    '.' + path.basename(runtimePath) + '.' + process.pid + '.' + randomUUID() + '.tmp',
-  );
-  try {
-    fs.writeFileSync(temporary, JSON.stringify(runtime), { mode: 0o600 });
-    const pauseMs = Number(process.env.HARNESS_ATOMIC_WRITE_PAUSE_MS || 0);
-    if (Number.isFinite(pauseMs) && pauseMs > 0) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pauseMs);
-    }
-    fs.renameSync(temporary, runtimePath);
-  } finally {
-    try { fs.unlinkSync(temporary); } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-};
-const serviceForId = (id) => Object.entries(runtime.services).find(([, value]) => value.id === id);
+const serviceForId = (runtime, id) =>
+  Object.entries(runtime.services).find(([, value]) => value.id === id);
 const actionIndex = args[0] === 'compose'
   ? args.findIndex((value, index) => index > 0 && ['ps', 'exec', 'run', 'up', 'build', 'images', 'logs'].includes(value))
   : -1;
@@ -120,13 +116,11 @@ const tail = actionIndex >= 0 ? args.slice(actionIndex + 1) : args.slice(1);
 
 if (args[0] === 'inspect') {
   const id = args.at(-1);
-  const found = serviceForId(id);
+  const runtime = readRuntime(runtimePath);
+  const found = serviceForId(runtime, id);
   if (!found) process.exit(1);
   const [, service] = found;
   const format = args[args.indexOf('--format') + 1] || '';
-  if (scenario.identityDriftAfterStop && !service.running && id === scenario.identityDriftAfterStop) {
-    service.configHash = 'drifted-config';
-  }
     if ((scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) ||
         scenario.resumeInspectFail === id) process.exit(1);
     if (format === '{{.State.Running}}') {
@@ -140,30 +134,48 @@ if (args[0] === 'inspect') {
   } else {
     process.stdout.write(service.id + '\n');
   }
-  save();
   process.exit(0);
 }
 if (args[0] === 'container' && args[1] === 'ls') {
   if (scenario.containerLsFail || scenario.postStopInspectFail) process.exit(1);
   const filter = args[args.indexOf('--filter') + 1] || '';
   const id = filter.replace(/^id=/, '');
-  if (serviceForId(id)) process.stdout.write(id + '\n');
+  if (serviceForId(readRuntime(runtimePath), id)) process.stdout.write(id + '\n');
   process.exit(0);
 }
 if (args[0] === 'stop' || args[0] === 'start') {
   if (args[0] === 'stop' && scenario.postStopFail && args.slice(1).some((id) => id.startsWith('new-'))) process.exit(1);
-  for (const id of args.slice(1)) {
-    const found = serviceForId(id);
-    if (!found) process.exit(1);
-    if (!(args[0] === 'stop' && scenario.postStopStillRunning === id)) found[1].running = args[0] === 'start';
-  }
-  save();
+  let missingService = false;
+  updateRuntime(runtimePath, runtime => {
+    const requestedServices = args.slice(1).map(id => serviceForId(runtime, id));
+    if (requestedServices.some(found => found === undefined)) {
+      missingService = true;
+      return;
+    }
+    for (const id of args.slice(1)) {
+      const found = serviceForId(runtime, id);
+      if (!(args[0] === 'stop' && scenario.postStopStillRunning === id)) {
+        found[1].running = args[0] === 'start';
+      }
+      if (
+        args[0] === 'stop'
+        && scenario.identityDriftAfterStop === id
+      ) {
+        found[1].configHash = 'drifted-config';
+      }
+    }
+  }, runtimeOptions);
+  if (missingService) process.exit(1);
   process.exit(0);
 }
 if (args[0] === 'image' && args[1] === 'tag') {
-  runtime.imageTags[args[3]] = args[2]; save(); process.exit(0);
+  updateRuntime(runtimePath, runtime => {
+    runtime.imageTags[args[3]] = args[2];
+  }, runtimeOptions);
+  process.exit(0);
 }
 if (args[0] === 'image' && args[1] === 'inspect') {
+  const runtime = readRuntime(runtimePath);
   const ref = args.at(-1);
   const id = runtime.imageTags[ref] || ref;
   if (scenario.missingImage === ref || scenario.missingImage === id) process.exit(1);
@@ -171,11 +183,17 @@ if (args[0] === 'image' && args[1] === 'inspect') {
 }
 if (args[0] === 'image' || args[0] === 'builder') process.exit(0);
 if (action === 'ps') {
+  let runtime = readRuntime(runtimePath);
   if (runtime.appReplaced) {
-    runtime.postBoundaryPsCount += 1;
-    save();
+    let postBoundaryPsCount = 0;
+    updateRuntime(runtimePath, latestRuntime => {
+      if (!latestRuntime.appReplaced) return;
+      latestRuntime.postBoundaryPsCount += 1;
+      postBoundaryPsCount = latestRuntime.postBoundaryPsCount;
+    }, runtimeOptions);
     if (scenario.postBoundaryPsFail ||
-        (scenario.postBoundaryPsFailAfter && runtime.postBoundaryPsCount > scenario.postBoundaryPsFailAfter)) process.exit(1);
+        (scenario.postBoundaryPsFailAfter && postBoundaryPsCount > scenario.postBoundaryPsFailAfter)) process.exit(1);
+    runtime = readRuntime(runtimePath);
   }
   if (scenario.resumeComposePsFail && !runtime.appReplaced) process.exit(1);
   const service = tail.at(-1);
@@ -183,6 +201,7 @@ if (action === 'ps') {
   process.exit(0);
 }
 if (action === 'images') {
+  const runtime = readRuntime(runtimePath);
   const service = tail.at(-1);
   process.stdout.write(runtime.newImages[service] + '\n');
   process.exit(0);
@@ -196,7 +215,12 @@ if (action === 'exec') {
     if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
     else if (input.includes('neryth:app-sessions')) {
       const values = scenario.sessionCounts || ['0', '0'];
-      process.stdout.write(String(values[Math.min(runtime.sessionIndex++, values.length - 1)]) + '\n'); save();
+      let selectedValue;
+      updateRuntime(runtimePath, runtime => {
+        selectedValue = values[Math.min(runtime.sessionIndex, values.length - 1)];
+        runtime.sessionIndex += 1;
+      }, runtimeOptions);
+      process.stdout.write(String(selectedValue) + '\n');
     } else if (input.includes('neryth:active-email-leases')) process.stdout.write(String(scenario.activeLeaseCount) + '\n');
     else if (input.includes('neryth:expired-email-leases')) process.stdout.write(String(scenario.expiredLeaseCount) + '\n');
     else process.exit(2);
@@ -222,11 +246,12 @@ if (action === 'run') {
 if (action === 'up') {
   const mentionsApp = ['backend', 'worker', 'frontend'].some((name) => tail.includes(name)) || tail.includes('--remove-orphans');
   if (mentionsApp) {
-    runtime.services.backend = { id: 'new-backend-id', image: runtime.newImages.backend, configHash: 'new-backend-config', running: true };
-    runtime.services.worker = { id: 'new-worker-id', image: runtime.newImages.worker, configHash: 'new-worker-config', running: true };
-    runtime.services.frontend = { id: 'new-frontend-id', image: runtime.newImages.frontend, configHash: 'new-frontend-config', running: true };
-    runtime.appReplaced = true;
-    save();
+    updateRuntime(runtimePath, runtime => {
+      runtime.services.backend = { id: 'new-backend-id', image: runtime.newImages.backend, configHash: 'new-backend-config', running: true };
+      runtime.services.worker = { id: 'new-worker-id', image: runtime.newImages.worker, configHash: 'new-worker-config', running: true };
+      runtime.services.frontend = { id: 'new-frontend-id', image: runtime.newImages.frontend, configHash: 'new-frontend-config', running: true };
+      runtime.appReplaced = true;
+    }, runtimeOptions);
   }
   process.exit(0);
 }
@@ -288,30 +313,17 @@ if (existed && process.env.HARNESS_SIGNAL_AFTER_MANIFEST_REMOVE) {
 `);
   writeExecutable(path.join(dir, 'bin', 'sleep'), String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const {
+  optionsFromEnvironment,
+  updateRuntime,
+} = require('../scripts/lib/fake-runtime-state.cjs');
 const seconds = process.argv[2] || '';
 fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['sleep', seconds]) + '\n');
 if (process.env.HARNESS_BLOCK_SLEEP === 'true' && seconds === '120') {
   const runtimePath = process.env.HARNESS_RUNTIME;
-  const runtime = JSON.parse(fs.readFileSync(runtimePath, 'utf8'));
-  runtime.sleeping = true;
-  const temporary = path.join(
-    path.dirname(runtimePath),
-    '.' + path.basename(runtimePath) + '.' + process.pid + '.' + randomUUID() + '.tmp',
-  );
-  try {
-    fs.writeFileSync(temporary, JSON.stringify(runtime), { mode: 0o600 });
-    const pauseMs = Number(process.env.HARNESS_ATOMIC_WRITE_PAUSE_MS || 0);
-    if (Number.isFinite(pauseMs) && pauseMs > 0) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pauseMs);
-    }
-    fs.renameSync(temporary, runtimePath);
-  } finally {
-    try { fs.unlinkSync(temporary); } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
+  updateRuntime(runtimePath, runtime => {
+    runtime.sleeping = true;
+  }, optionsFromEnvironment(process.env));
   if (process.env.HARNESS_SLEEP_WRITER_EXIT !== 'true') setInterval(() => {}, 1000);
 } else if (process.env.HARNESS_TERM_DURING_SLEEP === 'true' && seconds === '120') {
   process.exit(143);
@@ -436,7 +448,7 @@ function runDeployWithSignal(fixture, signal, t) {
         }
         postSignalTimer = setTimeout(() => {
           forceKillAndWait(new Error(`deploy did not close after ${signal}\nstdout=${stdout}\nstderr=${stderr}`));
-        }, 5000);
+        }, postSignalCloseTimeoutMs);
         return;
       }
       if (Date.now() > deadline) {
@@ -475,8 +487,190 @@ function commandIndex(entries, predicate) {
 }
 
 function registerTests() {
-  test('concurrent fake runtime writers never expose partial JSON or temp files', async (t) => {
+  test('fake docker inspect is a pure runtime snapshot read', (t) => {
     const fixture = createFixture(t);
+    const beforeBytes = fs.readFileSync(fixture.runtimeFile);
+    const beforeStats = fs.statSync(fixture.runtimeFile, { bigint: true });
+    const result = spawnSync(
+      path.join(fixture.dir, 'bin', 'docker'),
+      ['inspect', '--format', '{{.State.Running}}', 'old-backend-id'],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          HARNESS_SCENARIO: fixture.scenarioFile,
+          HARNESS_RUNTIME: fixture.runtimeFile,
+          HARNESS_LOG: fixture.logFile,
+        },
+      },
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'true');
+    assert.deepEqual(fs.readFileSync(fixture.runtimeFile), beforeBytes);
+    assert.equal(
+      fs.statSync(fixture.runtimeFile, { bigint: true }).mtimeNs,
+      beforeStats.mtimeNs,
+    );
+    assert.equal(fs.existsSync(runtimeLockPath(fixture.runtimeFile)), false);
+  });
+
+  test('stale dead-owner runtime lock is recovered without residue', (t) => {
+    const fixture = createFixture(t);
+    const lockPath = runtimeLockPath(fixture.runtimeFile);
+    fs.mkdirSync(lockPath, { mode: 0o700 });
+    fs.writeFileSync(
+      path.join(lockPath, 'owner.json'),
+      JSON.stringify({
+        token: 'stale-dead-owner',
+        pid: 2_147_483_647,
+        createdAt: Date.now() - 60_000,
+      }),
+      { mode: 0o600 },
+    );
+    const staleTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(lockPath, staleTime, staleTime);
+
+    updateRuntime(fixture.runtimeFile, runtime => {
+      runtime.sessionIndex += 1;
+    }, {
+      lockTimeoutMs: 500,
+      lockStaleMs: 10,
+      lockPollMs: 1,
+    });
+
+    assert.equal(readRuntime(fixture.runtimeFile).sessionIndex, 1);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.deepEqual(
+      fs.readdirSync(path.dirname(lockPath))
+        .filter(name => name.includes('.lock.stale.')),
+      [],
+    );
+  });
+
+  test('stale-looking live-owner runtime lock is bounded and never stolen', (t) => {
+    const fixture = createFixture(t);
+    const lockPath = runtimeLockPath(fixture.runtimeFile);
+    fs.mkdirSync(lockPath, { mode: 0o700 });
+    fs.writeFileSync(
+      path.join(lockPath, 'owner.json'),
+      JSON.stringify({
+        token: 'live-owner',
+        pid: process.pid,
+        createdAt: Date.now() - 60_000,
+      }),
+      { mode: 0o600 },
+    );
+    const staleTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(lockPath, staleTime, staleTime);
+    const startedAt = Date.now();
+
+    assert.throws(
+      () => updateRuntime(fixture.runtimeFile, runtime => {
+        runtime.sessionIndex += 1;
+      }, {
+        lockTimeoutMs: 50,
+        lockStaleMs: 10,
+        lockPollMs: 1,
+      }),
+      error => error?.message === 'RUNTIME_LOCK_TIMEOUT'
+        && error.cause?.code === 'EEXIST',
+    );
+    assert.ok(Date.now() - startedAt < 1_000);
+    assert.equal(readRuntime(fixture.runtimeFile).sessionIndex, 0);
+    assert.equal(fs.existsSync(lockPath), true);
+    fs.unlinkSync(path.join(lockPath, 'owner.json'));
+    fs.rmdirSync(lockPath);
+  });
+
+  test('unsafe symlink runtime lock is rejected without touching its target', (t) => {
+    const fixture = createFixture(t);
+    const lockPath = runtimeLockPath(fixture.runtimeFile);
+    const targetDirectory = path.join(fixture.dir, 'lock-target');
+    const sentinel = path.join(targetDirectory, 'sentinel');
+    fs.mkdirSync(targetDirectory, { mode: 0o700 });
+    fs.writeFileSync(sentinel, 'unchanged', { mode: 0o600 });
+    fs.symlinkSync(targetDirectory, lockPath, 'dir');
+
+    assert.throws(
+      () => updateRuntime(fixture.runtimeFile, runtime => {
+        runtime.sessionIndex += 1;
+      }, {
+        lockTimeoutMs: 50,
+        lockStaleMs: 10,
+        lockPollMs: 1,
+      }),
+      /RUNTIME_LOCK_UNSAFE/,
+    );
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'unchanged');
+    assert.equal(readRuntime(fixture.runtimeFile).sessionIndex, 0);
+    fs.unlinkSync(lockPath);
+  });
+
+  for (const [name, corruptLock] of [
+    ['world-writable', lockPath => {
+      fs.mkdirSync(lockPath, { mode: 0o700 });
+      fs.chmodSync(lockPath, 0o777);
+    }],
+    ['malformed-owner', lockPath => {
+      fs.mkdirSync(lockPath, { mode: 0o700 });
+      fs.writeFileSync(path.join(lockPath, 'owner.json'), '{', { mode: 0o600 });
+      const staleTime = new Date(Date.now() - 60_000);
+      fs.utimesSync(lockPath, staleTime, staleTime);
+    }],
+  ]) {
+    test(`${name} runtime lock fails closed without changing the snapshot`, (t) => {
+      const fixture = createFixture(t);
+      const lockPath = runtimeLockPath(fixture.runtimeFile);
+      const before = fs.readFileSync(fixture.runtimeFile);
+      corruptLock(lockPath);
+
+      assert.throws(
+        () => updateRuntime(fixture.runtimeFile, runtime => {
+          runtime.sessionIndex += 1;
+        }, {
+          lockTimeoutMs: 50,
+          lockStaleMs: 10,
+          lockPollMs: 1,
+        }),
+        /RUNTIME_LOCK_UNSAFE/,
+      );
+      assert.deepEqual(fs.readFileSync(fixture.runtimeFile), before);
+      fs.chmodSync(lockPath, 0o700);
+      if (fs.existsSync(path.join(lockPath, 'owner.json'))) {
+        fs.unlinkSync(path.join(lockPath, 'owner.json'));
+      }
+      fs.rmdirSync(lockPath);
+    });
+  }
+
+  test('failed mutation preserves the primary error and releases all runtime artifacts', (t) => {
+    const fixture = createFixture(t);
+    const primaryError = new Error('PRIMARY_MUTATION_FAILURE');
+    const before = fs.readFileSync(fixture.runtimeFile);
+
+    assert.throws(
+      () => updateRuntime(fixture.runtimeFile, () => {
+        throw primaryError;
+      }),
+      error => error === primaryError,
+    );
+    assert.deepEqual(fs.readFileSync(fixture.runtimeFile), before);
+    assert.equal(fs.existsSync(runtimeLockPath(fixture.runtimeFile)), false);
+    const temporaryPrefix = `.${path.basename(fixture.runtimeFile)}.`;
+    assert.deepEqual(
+      fs.readdirSync(path.dirname(fixture.runtimeFile))
+        .filter(name => name.startsWith(temporaryPrefix) && name.endsWith('.tmp')),
+      [],
+    );
+  });
+
+  test('concurrent disjoint fake runtime mutations never lose state or expose partial JSON', async (t) => {
+    const fixture = createFixture(t);
+    const barrierDirectory = path.join(fixture.dir, 'runtime-writer-barrier');
+    fs.mkdirSync(barrierDirectory, { mode: 0o700 });
+    const repetitions = 8;
+    const writerCount = repetitions * 3;
     const writerEnvironment = {
       ...process.env,
       HARNESS_SCENARIO: fixture.scenarioFile,
@@ -484,13 +678,25 @@ function registerTests() {
       HARNESS_LOG: fixture.logFile,
       HARNESS_BLOCK_SLEEP: 'true',
       HARNESS_SLEEP_WRITER_EXIT: 'true',
-      HARNESS_ATOMIC_WRITE_PAUSE_MS: '15',
+      HARNESS_ATOMIC_WRITE_PAUSE_MS: '5',
+      HARNESS_RUNTIME_LOCK_TIMEOUT_MS: '10000',
+      HARNESS_RUNTIME_BARRIER_DIR: barrierDirectory,
+      HARNESS_RUNTIME_BARRIER_EXPECTED: String(writerCount),
+      HARNESS_RUNTIME_BARRIER_TIMEOUT_MS: '10000',
     };
     const children = [];
-    for (let repetition = 0; repetition < 12; repetition += 1) {
+    // The barrier makes every writer start from the same logical instant.
+    // A read-once/full-snapshot implementation cannot produce a final state
+    // containing all three disjoint mutations regardless of write order.
+    for (let repetition = 0; repetition < repetitions; repetition += 1) {
       children.push(spawn(
         path.join(fixture.dir, 'bin', 'docker'),
-        ['inspect', '--format', '{{.State.Running}}', 'old-backend-id'],
+        ['stop', 'old-backend-id'],
+        { env: writerEnvironment, stdio: 'ignore' },
+      ));
+      children.push(spawn(
+        path.join(fixture.dir, 'bin', 'docker'),
+        ['stop', 'old-worker-id'],
         { env: writerEnvironment, stdio: 'ignore' },
       ));
       children.push(spawn(
@@ -516,7 +722,7 @@ function registerTests() {
     });
 
     while (activeWriters > 0) {
-      const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+      const runtime = readRuntime(fixture.runtimeFile);
       assert.equal(typeof runtime.services.backend.id, 'string');
       readers += 1;
       await new Promise(resolve => setTimeout(resolve, 1));
@@ -525,13 +731,20 @@ function registerTests() {
     if (completionError) throw completionError;
 
     assert.ok(readers >= 10, `expected repeated concurrent reads, received ${readers}`);
-    assert.doesNotThrow(() => JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8')));
+    const finalRuntime = readRuntime(fixture.runtimeFile);
+    assert.equal(finalRuntime.sleeping, true);
+    assert.equal(finalRuntime.services.backend.running, false);
+    assert.equal(finalRuntime.services.worker.running, false);
+    assert.equal(finalRuntime.services.frontend.running, true);
+    assert.equal(finalRuntime.sessionIndex, 0);
     const temporaryPrefix = `.${path.basename(fixture.runtimeFile)}.`;
     assert.deepEqual(
       fs.readdirSync(path.dirname(fixture.runtimeFile))
         .filter(name => name.startsWith(temporaryPrefix) && name.endsWith('.tmp')),
       [],
     );
+    assert.equal(fs.existsSync(runtimeLockPath(fixture.runtimeFile)), false);
+    fs.rmSync(barrierDirectory, { recursive: true, force: false });
   });
 
   test('pending migrations quiesce exact writers before the migration boundary', (t) => {

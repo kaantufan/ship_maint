@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
+const { updateRuntime } = require('./lib/fake-runtime-state.cjs');
 const {
   createFixture,
   runDeploy,
@@ -55,10 +56,10 @@ function manifestPath(fixture) {
 
 function writeManifest(fixture, manifest = validManifest(fixture)) {
   fs.writeFileSync(manifestPath(fixture), `${JSON.stringify(manifest)}\n`, { mode: 0o600 });
-  const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
-  runtime.services.backend.running = false;
-  runtime.services.worker.running = false;
-  fs.writeFileSync(fixture.runtimeFile, JSON.stringify(runtime));
+  updateRuntime(fixture.runtimeFile, runtime => {
+    runtime.services.backend.running = false;
+    runtime.services.worker.running = false;
+  });
 }
 
 function runResume(fixture, extraEnv = {}, args = ['--resume-forward', '--expected-sha', expectedSha]) {

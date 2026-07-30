@@ -191,13 +191,22 @@ volumes, bound ports, evaluator processes, and temporary secrets.
     idempotently;
   - a wrong same-name B-tree caused fixed hard failure and was not dropped or
     rebuilt.
-- Deploy fixture: 42/42 PASS. The FTS preflight runs after the new image build and DB readiness,
+- Deploy fixture: 49/49 PASS. Forward-recovery fixture: 32/32 PASS. The FTS
+  preflight runs after the new image build and DB readiness,
   with owner URLs passed only by `DATABASE_URL`/`DIRECT_URL` environment names,
   before Prisma migrate and app replacement. Preflight failure blocks both.
-- Both fake runtime writers use unique same-directory temporary files and
-  atomic rename with best-effort temporary cleanup. A concurrent 24-writer
-  stress regression repeatedly parsed the parent JSON without a partial read
-  or leftover temporary file.
+- Every fake runtime writer now uses one `updateRuntime(mutator)` primitive:
+  it acquires an owner-token inter-process lock, re-reads the latest snapshot
+  under that lock, applies only the requested mutation, and persists through a
+  unique mode-0600 same-directory temporary file, file fsync, atomic rename,
+  and directory fsync. Inspect is a pure read. Dead-owner stale recovery is
+  time-bounded and rejects live-owner, unsafe symlink, insecure permissions,
+  foreign ownership, or malformed lock state.
+- A barrier-coordinated 24-writer regression proves the old read-once/full-
+  snapshot design cannot satisfy the contract: the final snapshot must preserve
+  `sleeping=true`, independently stopped backend and worker state, unchanged
+  frontend/session state, parseable JSON, and zero temporary/lock residue.
+  Primary mutation errors also survive cleanup unchanged.
 - Backend full suite: 200 files PASS, 11 environment-gated files skipped;
   4,083 tests PASS, 100 skipped.
 - Frontend full suite: 127 files and 2,565 tests PASS.
@@ -206,7 +215,7 @@ volumes, bound ports, evaluator processes, and temporary secrets.
 - i18n sector-leak, raw-SQL scope, upsert scope, API contract, and
   no-new-explicit-any checks: PASS.
 - The complete composite ops-security contract passed three consecutive times:
-  133/133, 133/133, and 133/133, each with zero failures.
+  140/140, 140/140, and 140/140, each with zero failures.
 - `git diff --check`: PASS.
 - Independent Neryth AI security review: no exploitable critical, high, or
   medium finding. Its two initial conditions—concurrent index provisioning and
