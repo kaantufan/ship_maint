@@ -27,8 +27,9 @@
   <link rel="preload" href="/assets/neryth-display-latin-ext.571b840666.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/neryth-sans-latin-ext.80ea976644.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/neryth-mono-latin-ext.d41eb887d6.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/site.d778a0bb04.css">
+  <link rel="stylesheet" href="/assets/site.58d15aabea.css">
   <link rel="stylesheet" href="/assets/pages.106d434178.css">
+  <link rel="stylesheet" href="/assets/motion.40d6f22d89.css">
   <script src="/assets/bootstrap.8172c68537.js"></script>
 </head>
 <body data-page="contact">
@@ -82,6 +83,7 @@
         <a href="/tr/iletisim/" hreflang="tr" lang="tr" class="on" aria-current="page">TR</a>
         <a href="/en/contact/" hreflang="en" lang="en">EN</a>
       </div></div></details>
+  <span class="nav-prog" data-drive="root" aria-hidden="true"><i></i></span>
 </nav>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Menü">
   <a href="/tr/urun/"><span class="L-tr">Ürün</span><span class="L-en">Product</span></a>
@@ -106,27 +108,41 @@
 </aside>
 <main id="main-content" tabindex="-1">
 
-<section class="hero rv-host" data-screen-label="01 Hero, İletişim" data-layout-style="compact-bottom">
-  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+<section class="hero rv-host sd-hero-eye" data-screen-label="01 Hero, İletişim" data-layout-style="compact-bottom" data-drive="root">
   <div class="rail">
+    <div class="sd-hero-eye__copy">
     <span class="kicker" data-rv><span class="L-tr">Konuşalım</span><span class="L-en">Let’s talk</span></span>
     <h1 data-rv data-rv-delay="90"><span class="L-tr">Neryth’in ekibinize uygunluğunu <em>birlikte değerlendirelim.</em></span><span class="L-en">Let’s evaluate whether Neryth <em>fits your team.</em></span></h1>
     <div class="sub"><p data-rv data-rv-delay="180"><span class="L-tr">Ürünü görmek ve sorularınızı konuşmak için bir görüşme isteyin.</span><span class="L-en">Request a conversation to see the product and discuss your questions.</span></p></div>
-  </div>
+    </div>
+    <div class="sd-hero-eye__aside" aria-hidden="true">
+      <span class="sd-eye">
+        <span class="sd-eye__ring"></span>
+        <span class="sd-eye__lens">
+          <span class="sd-eye__ticks"></span>
+          <span class="sd-eye__iris"></span>
+          <span class="sd-eye__pupil"></span>
+          <span class="sd-eye__glint"></span>
+          <span class="sd-eye__lid sd-eye__lid--t"></span>
+          <span class="sd-eye__lid sd-eye__lid--b"></span>
+        </span>
+      </span>
+      <span class="sd-hero-eye__label"><span class="L-tr">Sorularınızı dinliyoruz</span><span class="L-en">We are listening</span></span>
+    </div>
 </section>
 
 <section class="sec-tight rv-host" data-screen-label="02 İletişim">
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">İletişim</span><span class="L-en">Contact</span></span>
     <h2 data-rv data-rv-delay="90" data-layout-style="section-heading"><span class="L-tr">Kısa bir e-posta ile <em>başlayın</em>.</span><span class="L-en"><em>Start</em> with a short email.</span></h2>
-    <div class="ch-grid" data-rv data-rv-delay="200">
-      <article class="ch-card">
+    <div class="ch-grid sd-wall sd-wall--4" data-rv data-rv-delay="200">
+      <article class="ch-card sd-cell" data-card>
         <span class="badge"><span class="L-tr">E-posta</span><span class="L-en">Email</span></span>
         <h3>sales@neryth.com</h3>
         <span class="meta"><span class="L-tr">Ürün hakkında görüşün</span><span class="L-en">Discuss the product</span></span>
         <div class="cta"><a href="#conversationRequest" class="lnk"><span class="L-tr">Görüşme isteyin</span><span class="L-en">Request a conversation</span> →</a></div>
       </article>
-      <article class="ch-card">
+      <article class="ch-card sd-cell" data-card data-stagger="1">
         <span class="badge"><span class="L-tr">Ürün incelemesi</span><span class="L-en">Product review</span></span>
         <h3><span class="L-tr">Neryth’i keşfedin</span><span class="L-en">Explore Neryth</span></h3>
         <span class="meta"><span class="L-tr">Sorularınıza odaklanın</span><span class="L-en">Focus on your questions</span></span>
@@ -194,7 +210,7 @@
     </div>
   </div>
 </footer>
-  <script src="/assets/interface.e3b58045a9.js" defer></script>
+  <script src="/assets/interface.593f417d29.js" defer></script>
 
 </body>
 </html>

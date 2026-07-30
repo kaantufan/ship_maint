@@ -91,6 +91,7 @@ ${dropdown}
     </div>
   </div>
   <details class="nojs-nav"><summary>${bilingual('Menü', 'Menu')}</summary><div class="nojs-nav-links">${noJsLinks}${renderLanguageSwitch(locale, routeId)}</div></details>
+  <span class="nav-prog" data-drive="root" aria-hidden="true"><i></i></span>
 </nav>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="${locale === 'tr' ? 'Menü' : 'Menu'}">
   <a href="${product}">${bilingual('Ürün', 'Product')}</a>

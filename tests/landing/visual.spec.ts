@@ -14,24 +14,22 @@ test('home retains the approved warm-editorial composition and exact hero master
   expect(palette).toEqual({ bg: '#FBF8F1', ink: '#1C1914', accent: '#B26B12' });
 });
 
-test('hero blobs stay decorative instead of expanding the document flow', async ({ page }) => {
+test('hero decoration is photographic depth only and never expands the document flow', async ({ page }) => {
   await page.goto('/tr/');
 
-  const blobs = await page.locator('.hero-blobs svg').evaluateAll((nodes) => nodes.map((node) => {
-    const bounds = node.getBoundingClientRect();
+  // The tinted blob layer was removed by owner decision; the hero decoration is
+  // now the photographic depth flow, which must stay absolutely positioned.
+  await expect(page.locator('.hero-blobs, .aurora')).toHaveCount(0);
+
+  const planes = await page.locator('.sd-depth .sd-plane').evaluateAll((nodes) => nodes.map((node) => {
     const style = getComputedStyle(node);
-    return {
-      width: bounds.width,
-      height: bounds.height,
-      position: style.position,
-    };
+    return { position: style.position, pointerEvents: getComputedStyle(node.parentElement!).pointerEvents };
   }));
 
-  expect(blobs).toHaveLength(2);
-  for (const blob of blobs) {
-    expect(blob.position).toBe('absolute');
-    expect(blob.width).toBeLessThanOrEqual(620);
-    expect(blob.height).toBeLessThanOrEqual(620);
+  expect(planes.length).toBeGreaterThanOrEqual(4);
+  for (const plane of planes) {
+    expect(plane.position).toBe('absolute');
+    expect(plane.pointerEvents).toBe('none');
   }
   await expect(page.locator('.hero h1')).toBeInViewport();
 });

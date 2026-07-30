@@ -55,44 +55,44 @@ const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, d
 
 export const V61_PAGES = Object.freeze({
   home: page({
-    source: 'pages/home.html', styles: ['css/v6.css'],
+    source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
     titleTr: 'Neryth | Bakım ekipleri için ortak çalışma alanı',
     titleEn: 'Neryth | A shared workspace for maintenance teams',
     descriptionTr: 'Bakım işlerini planlayın, ilerlemeyi görün ve ekiplerinizi aynı çalışma alanında buluşturun.',
     descriptionEn: 'Plan maintenance work, see progress, and bring teams together in one workspace.',
   }),
   product: page({
-    source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css'],
+    source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Ürün | Neryth bakım çalışma alanı', titleEn: 'Product | Neryth maintenance workspace',
     descriptionTr: 'Bakım işlerini planlamak, koordine etmek ve gözden geçirmek için Neryth’i inceleyin.',
     descriptionEn: 'Explore Neryth for planning, coordinating, and reviewing maintenance work.',
   }),
   solutions: page({
-    source: 'pages/solutions.html', styles: ['css/v6.css'],
+    source: 'pages/solutions.html', styles: ['css/v6.css', 'css/motion.css'],
     titleTr: 'Çözümler | Neryth sektörleri', titleEn: 'Solutions | Neryth sectors',
     descriptionTr: 'Neryth’in desteklediği sektörleri keşfedin ve ekibiniz için uygunluğu konuşun.',
     descriptionEn: 'Discover the sectors Neryth supports and discuss the fit for your team.',
   }),
   pricing: page({
-    source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css'],
+    source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma | Neryth', titleEn: 'Pricing | Neryth',
     descriptionTr: 'Ekibiniz için uygun kapsamı ve fiyatlandırmayı görüşün.',
     descriptionEn: 'Discuss the right scope and pricing for your team.',
   }),
   resources: page({
-    source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css'],
+    source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Kaynaklar | Neryth’i inceleyin', titleEn: 'Resources | Explore Neryth',
     descriptionTr: 'Neryth’i değerlendirmek için ürün, çözümler ve fiyatlandırma sayfalarını inceleyin.',
     descriptionEn: 'Review the product, solutions, and pricing pages to evaluate Neryth.',
   }),
   about: page({
-    source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css'],
+    source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Hakkımızda | Neryth', titleEn: 'About | Neryth',
     descriptionTr: 'Neryth, bakım ekiplerinin daha net ve bağlantılı çalışmasına yardımcı olmak için geliştiriliyor.',
     descriptionEn: 'Neryth is being built to help maintenance teams work with greater clarity and continuity.',
   }),
   contact: page({
-    source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css'],
+    source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'İletişim | Neryth ile görüşün', titleEn: 'Contact | Talk with Neryth',
     descriptionTr: 'Neryth’i değerlendirmek için ekibimizle bir görüşme isteyin.',
     descriptionEn: 'Request a conversation with our team to evaluate Neryth.',

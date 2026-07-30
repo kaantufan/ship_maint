@@ -1,0 +1,1054 @@
+<!doctype html>
+<html lang="tr" data-motion="on" data-bounds="off" data-dir="down" data-top="yes">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Neryth · Hero Scroll Lab (preview)</title>
+<style>
+/* ============================================================
+   Neryth Hero Scroll Lab — local preview
+   Efektler: Prismic "CSS scroll effects" no. 7, 16, 27, 28, 29, 35, 37
+   Tek dosya. Üretim build'ine dahil değildir.
+   ============================================================ */
+
+@font-face{font-family:'Bricolage Grotesque';src:url('../v61-source/assets/fonts/neryth-display-latin-ext.woff2') format('woff2');font-weight:500 800;font-display:swap}
+@font-face{font-family:'Hanken Grotesk';src:url('../v61-source/assets/fonts/neryth-sans-latin-ext.woff2') format('woff2');font-weight:400 900;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('../v61-source/assets/fonts/neryth-mono-latin-ext.woff2') format('woff2');font-weight:600;font-display:swap}
+
+/* ---- scroll sürücüleri ---- */
+@property --p { syntax:'<number>'; inherits:true; initial-value:0 }
+@property --c { syntax:'<number>'; inherits:true; initial-value:0 }
+@keyframes drive-p { from{--p:0} to{--p:1} }
+@keyframes drive-c { from{--c:0} to{--c:1} }
+
+:root{
+  --bg:#FBF8F1; --bg-2:#F4EFE3; --bg-3:#EDE6D6;
+  --ink:#1C1914; --ink-80:rgba(28,25,20,.80); --ink-65:rgba(28,25,20,.65);
+  --ink-45:rgba(28,25,20,.45); --ink-25:rgba(28,25,20,.25); --ink-12:rgba(28,25,20,.12); --ink-07:rgba(28,25,20,.07);
+  --paper:#FBF8F1; --paper-65:rgba(251,248,241,.65); --paper-45:rgba(251,248,241,.45); --paper-18:rgba(251,248,241,.18);
+  --accent:#B26B12; --accent-2:#D98A2B; --teal:#0E6E89;
+  --display:'Bricolage Grotesque',ui-sans-serif,system-ui,sans-serif;
+  --sans:'Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+  --ease:cubic-bezier(.22,.61,.36,1); --ease-out:cubic-bezier(.16,1,.3,1);
+  --gut:clamp(22px,4.2vw,76px); --rail:1320px; --nav-h:64px;
+  --dir-sign:1;
+  --eye-x:0; --eye-y:0; --ptr-x:0; --ptr-y:0;
+}
+:root[data-dir="up"]{ --dir-sign:-1 }
+
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+/* overflow-x:clip (hidden DEĞİL): hidden body'yi scroll container yapar ve
+   view() timeline'larını dondurur. clip scroll container oluşturmaz. */
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:clip}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.rail{max-width:var(--rail);margin:0 auto;padding-inline:var(--gut);width:100%}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+.kicker{display:inline-flex;align-items:center;gap:10px;font:600 11.5px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-45)}
+.kicker::before{content:'';width:12px;height:12px;border:1.5px solid var(--accent);border-top-color:transparent;border-radius:50%}
+.kicker.on-dark{color:var(--paper-45)}
+.kicker.on-dark::before{border-color:var(--accent-2);border-top-color:transparent}
+
+h1,h2,h3{font-family:var(--display);font-weight:600;letter-spacing:-.02em;line-height:1.04;text-wrap:balance}
+h1{font-size:clamp(38px,6.4vw,92px)}
+h2{font-size:clamp(30px,4.2vw,62px)}
+h3{font-size:clamp(19px,1.7vw,25px);line-height:1.16}
+em{font-style:normal;color:var(--accent)}
+
+.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border:1px solid var(--ink-25);border-radius:999px;font:600 14px/1 var(--sans);transition:background .35s var(--ease),color .35s var(--ease),border-color .35s var(--ease),transform .35s var(--ease)}
+.btn:hover{transform:translateY(-2px)}
+.btn-accent{background:var(--accent);border-color:var(--accent);color:#FDF9F0}
+.btn-accent:hover{background:var(--ink);border-color:var(--ink)}
+.btn-on-dark{border-color:var(--paper-45);color:var(--paper)}
+
+/* ============================================================
+   SAHNE ALT YAPISI
+   ============================================================ */
+.scene{position:relative}
+.scene-tag{position:absolute;top:calc(var(--nav-h) + 16px);left:var(--gut);z-index:6;display:flex;align-items:center;gap:9px;font:600 10.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-45);pointer-events:none}
+.scene-tag b{color:var(--accent);font-weight:600}
+.scene-tag.on-dark{color:var(--paper-45)}
+[data-bounds="on"] .scene{outline:1px dashed rgba(178,107,18,.5);outline-offset:-1px}
+[data-bounds="on"] .scene-tag{color:var(--accent);background:rgba(251,248,241,.86);padding:5px 9px;border-radius:99px}
+[data-bounds="on"] .scene-tag::after{content:' · p=' counter(x);}
+.sticky{position:sticky;top:0;height:100svh;overflow:hidden;display:grid}
+
+/* native scroll-driven animations */
+@supports (animation-timeline: view()) {
+  [data-drive]{animation:drive-p linear both;animation-duration:auto}
+  [data-drive="contain"]{animation-timeline:view();animation-range:contain 0% contain 100%}
+  [data-drive="cover"]{animation-timeline:view();animation-range:cover 0% cover 100%}
+  [data-drive="root"]{animation-timeline:scroll(root block)}
+  [data-card]{animation:drive-c linear both;animation-duration:auto;animation-timeline:view();animation-range:entry 0% cover 40%}
+  [data-card][data-stagger="1"]{animation-range:entry 0% cover 50%}
+  [data-card][data-stagger="2"]{animation-range:entry 0% cover 60%}
+  .navover__strip{scroll-timeline-name:--strip;scroll-timeline-axis:inline}
+  .navover{timeline-scope:--strip}
+  .navover__side{animation:drive-p linear both;animation-duration:auto;animation-timeline:--strip}
+  .strip-item{animation:drive-c linear both;animation-duration:auto;animation-timeline:view(inline);animation-range:entry 0% entry 100%}
+}
+
+/* hareket kapalı / azaltılmış hareket → bitmiş durum */
+:root[data-motion="off"] [data-drive],
+:root[data-motion="off"] [data-card]{animation:none!important}
+:root[data-motion="off"] [data-drive]{--p:1}
+:root[data-motion="off"] [data-card]{--c:1}
+:root[data-motion="off"] .sc-zoom{--p:.24}
+:root[data-motion="off"] .sc-slider{--p:0}
+:root[data-motion="off"] .sc-eye{--p:.5}
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  [data-drive],[data-card]{animation:none!important}
+  [data-drive]{--p:1} [data-card]{--c:1}
+  .sc-zoom{--p:.24} .sc-slider{--p:0} .sc-eye{--p:.5}
+}
+
+/* ============================================================
+   00 · EFEKT 37 — FULL-SCREEN NAVIGATION BAR (yön duyarlı)
+   ============================================================ */
+.topbar{position:fixed;inset:0 0 auto;z-index:60;background:rgba(251,248,241,.82);backdrop-filter:blur(14px) saturate(1.1);border-bottom:1px solid var(--ink-12);transition:transform .5s var(--ease-out),background .4s var(--ease),border-color .4s var(--ease)}
+.topbar__in{max-width:var(--rail);margin:0 auto;padding:0 var(--gut);height:var(--nav-h);display:flex;align-items:center;gap:clamp(16px,3vw,44px);transition:height .45s var(--ease-out)}
+.mark{font:600 15px/1 var(--display);letter-spacing:-.01em;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.mark span{font:600 10px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-45)}
+.topbar__links{display:flex;gap:clamp(10px,1.6vw,22px);margin-inline-start:auto;overflow:hidden;transition:opacity .4s var(--ease),max-height .45s var(--ease-out),transform .45s var(--ease-out)}
+.topbar__links a{font:600 11px/1 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--ink-45);padding:6px 0;border-bottom:1px solid transparent;transition:color .3s,border-color .3s}
+.topbar__links a:hover{color:var(--ink);border-color:var(--accent)}
+.menu-btn{display:flex;align-items:center;gap:10px;font:600 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;border:1px solid var(--ink-25);border-radius:999px;padding:10px 16px;transition:background .3s,color .3s,border-color .3s}
+.menu-btn i{width:14px;height:8px;border-top:1.5px solid currentColor;border-bottom:1.5px solid currentColor;display:block}
+.menu-btn:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.topbar__prog{position:absolute;inset:auto 0 -1px;height:2px;background:var(--ink-07);display:block}
+.topbar__prog i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));transform-origin:0 50%;transform:scaleX(var(--p))}
+
+/* yön duyarlılık: aşağı → daralır ve linkler çekilir · yukarı → açılır */
+:root[data-dir="down"][data-top="no"] .topbar__in{height:46px}
+:root[data-dir="down"][data-top="no"] .topbar__links{opacity:0;max-height:0;transform:translateY(-8px);pointer-events:none}
+:root[data-dir="up"] .topbar{background:rgba(251,248,241,.94)}
+:root[data-top="yes"] .topbar{background:transparent;border-color:transparent}
+:root[data-top="yes"] .topbar__prog{opacity:0}
+
+/* tam ekran overlay */
+.navover{position:fixed;inset:0;z-index:70;overflow:hidden;background:#14120E;color:var(--paper);display:grid;grid-template-columns:minmax(150px,17%) minmax(0,1fr);clip-path:circle(0% at calc(100% - 84px) 32px);transition:clip-path .78s cubic-bezier(.76,0,.24,1);pointer-events:none}
+body[data-nav="open"] .navover{clip-path:circle(150% at calc(100% - 84px) 32px);pointer-events:auto}
+.navover__bg{position:absolute;inset:0;overflow:hidden;opacity:.26}
+.navover__bg img{width:110%;height:110%;object-fit:cover;filter:grayscale(1) contrast(1.1);transform:translate3d(calc(var(--ptr-x)*-14px),calc(var(--ptr-y)*-14px),0)}
+.navover__side{position:relative;z-index:2;border-inline-end:1px solid var(--paper-18);padding:calc(var(--nav-h) + 34px) 18px 26px var(--gut);display:flex;flex-direction:column;gap:12px;opacity:calc(1 - var(--p)*1.15);transform:translateX(calc(var(--p)*-26px));transition:opacity .3s linear}
+.navover__side span{font:600 10.5px/1.7 var(--mono);letter-spacing:.14em;color:var(--paper-45)}
+.navover__side b{font:600 10.5px/1 var(--mono);letter-spacing:.16em;color:var(--accent-2)}
+.navover__main{position:relative;z-index:2;min-width:0;padding:calc(var(--nav-h) + 34px) var(--gut) 26px clamp(20px,3vw,48px);display:flex;flex-direction:column;min-height:0}
+.navover__list{list-style:none;display:flex;flex-direction:column;gap:clamp(2px,.9vh,10px);margin-block:auto}
+.navover__list li{overflow:hidden}
+.navover__list a{display:flex;align-items:baseline;gap:clamp(12px,2vw,26px);font:600 clamp(26px,4.4vw,58px)/1.06 var(--display);letter-spacing:-.02em;transform:translateY(110%);transition:transform .7s var(--ease-out),color .3s}
+.navover__list a small{font:600 11px/1 var(--mono);letter-spacing:.16em;color:var(--accent-2)}
+.navover__list a:hover{color:var(--accent-2)}
+body[data-nav="open"] .navover__list a{transform:translateY(0)}
+.navover__list li:nth-child(1) a{transition-delay:.12s} .navover__list li:nth-child(2) a{transition-delay:.17s}
+.navover__list li:nth-child(3) a{transition-delay:.22s} .navover__list li:nth-child(4) a{transition-delay:.27s}
+.navover__list li:nth-child(5) a{transition-delay:.32s} .navover__list li:nth-child(6) a{transition-delay:.37s}
+.navover__list li:nth-child(7) a{transition-delay:.42s} .navover__list li:nth-child(8) a{transition-delay:.47s}
+.navover__strip{display:flex;gap:14px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;padding:14px 0 6px;scrollbar-width:thin}
+.strip-item{flex:0 0 clamp(150px,17vw,220px);scroll-snap-align:start;border:1px solid var(--paper-18);border-radius:10px;overflow:hidden;background:rgba(251,248,241,.05);opacity:calc(.28 + var(--c)*.72);transform:translateY(calc((1 - var(--c))*18px)) scale(calc(.94 + var(--c)*.06))}
+.strip-item img{aspect-ratio:16/10;object-fit:cover;width:100%;filter:grayscale(.55)}
+.strip-item span{display:block;padding:9px 11px;font:600 10.5px/1.3 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--paper-65)}
+.navover__foot{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding-top:14px;border-top:1px solid var(--paper-18);font:600 10.5px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--paper-45)}
+.navover__close{position:absolute;top:22px;right:var(--gut);z-index:3;border:1px solid var(--paper-45);color:var(--paper);border-radius:999px;padding:10px 16px;font:600 11px/1 var(--mono);letter-spacing:.16em}
+.navover__close:hover{background:var(--paper);color:#14120E}
+@media (max-width:1180px){ .topbar__links{display:none} }
+@media (max-width:860px){
+  .navover{grid-template-columns:1fr}
+  .navover__side{display:none}
+}
+
+/* ============================================================
+   01 · EFEKT 16 — 3D SPATIAL SCROLL ZOOM (hero)
+   ============================================================ */
+.sc-zoom{height:340svh;background:
+  radial-gradient(1100px 620px at 78% 18%, rgba(217,138,43,.20), transparent 62%),
+  radial-gradient(900px 560px at 12% 74%, rgba(14,110,137,.16), transparent 66%),
+  var(--bg)}
+.zoom-space{position:absolute;inset:0;perspective:1150px;perspective-origin:50% 46%;transform-style:preserve-3d}
+.zplane{position:absolute;inset:0;display:grid;place-items:center;transform-style:preserve-3d;will-change:transform,opacity;
+  --zz:calc(var(--z0) + var(--p)*3300);
+  transform:translate3d(calc(var(--x)*1px),calc(var(--y)*1px),calc(var(--zz)*1px)) rotate(calc(var(--r)*1deg));
+  opacity:calc(clamp(0,(var(--zz) + 4400)/800,1) * (1 - clamp(0,(var(--zz) + 520)/440,1)))}
+.zcard{width:clamp(210px,26vw,400px);border-radius:12px;overflow:hidden;border:1px solid rgba(28,25,20,.14);box-shadow:0 30px 80px -40px rgba(28,25,20,.5);background:var(--bg-2)}
+.zcard img{aspect-ratio:4/3;object-fit:cover;width:100%}
+.zcard figcaption{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;font:600 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-45)}
+.zcard figcaption b{color:var(--accent);font-weight:600}
+.zoom-grid{position:absolute;inset:-20%;background-image:linear-gradient(rgba(28,25,20,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(28,25,20,.06) 1px,transparent 1px);background-size:88px 88px;mask:radial-gradient(circle at 50% 46%,#000 8%,transparent 68%)}
+.zoom-hero{position:absolute;inset:0;z-index:4;display:grid;align-content:center;pointer-events:none}
+.zoom-hero .rail{pointer-events:auto}
+.zoom-hero__in{position:relative;max-width:min(880px,58vw);
+  opacity:calc(1 - clamp(0,(var(--p) - .04)/.24,1));
+  transform:translateY(calc(var(--p)*-52px)) scale(calc(1 + var(--p)*.16));
+  filter:blur(calc(clamp(0,(var(--p) - .06)/.3,1)*5px))}
+.zoom-hero__in::before{content:'';position:absolute;inset:-14% -24% -18% -30%;z-index:-1;pointer-events:none;
+  background:radial-gradient(58% 62% at 34% 50%,rgba(251,248,241,.94) 0 46%,rgba(251,248,241,.72) 66%,transparent 100%)}
+.zoom-hero h1{margin:16px 0 0;max-width:16em}
+.zoom-hero p{margin-top:22px;max-width:44ch;color:var(--ink-65);font-size:clamp(16px,1.3vw,19px)}
+.zoom-hero .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.zoom-mid{position:absolute;inset:auto 0 0;z-index:5;padding:0 0 clamp(40px,8vh,90px);
+  opacity:calc(clamp(0,(var(--p) - .22)/.10,1) * (1 - clamp(0,(var(--p) - .46)/.10,1)));
+  transform:translateY(calc((1 - clamp(0,(var(--p) - .22)/.10,1))*24px))}
+.zoom-mid h2{max-width:20ch;margin-top:12px}
+.zoom-mid p{margin-top:12px;max-width:44ch;color:var(--ink-65)}
+.zoom-out{position:absolute;inset:auto 0 0;z-index:5;padding:0 0 clamp(40px,8vh,90px);
+  opacity:clamp(0,(var(--p) - .58)/.22,1);transform:translateY(calc((1 - clamp(0,(var(--p) - .58)/.22,1))*28px))}
+.zoom-out h2{max-width:22ch}
+.zoom-out p{margin-top:14px;max-width:46ch;color:var(--ink-65)}
+.zoom-cue{position:absolute;inset:auto var(--gut) 22px auto;z-index:6;display:flex;align-items:center;gap:10px;font:600 10.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-45);opacity:calc(1 - clamp(0,var(--p)/.12,1))}
+.zoom-cue b{display:block;width:1px;height:34px;background:linear-gradient(var(--accent),transparent)}
+.zoom-vig{position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(120% 90% at 50% 46%,transparent 40%,rgba(251,248,241,.72) 88%)}
+
+/* ============================================================
+   02 · EFEKT 7 — STICKY SECTION LAYOUT (+ parallax)
+   ============================================================ */
+.sc-sticky{min-height:260svh;background:var(--bg-2);padding-block:clamp(80px,10vh,140px)}
+.sc-sticky__bg{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.sc-sticky__bg img{position:absolute;inset:-16% 0 auto;width:100%;height:132%;object-fit:cover;filter:grayscale(1) contrast(1.05);opacity:.10;
+  transform:translate3d(0,calc(var(--p)*-16%),0) scale(1.06)}
+.sc-sticky .rail{position:relative;display:grid;grid-template-columns:minmax(240px,30%) 1fr;gap:clamp(30px,6vw,90px);align-items:start}
+.st-rail{position:sticky;top:calc(var(--nav-h) + 30px)}
+.st-rail h2{margin:14px 0 18px}
+.st-rail p{color:var(--ink-65);font-size:15.5px;max-width:34ch}
+.st-ticks{display:flex;flex-direction:column;gap:7px;margin-top:26px;border-inline-start:1px solid var(--ink-12);padding-inline-start:16px}
+.st-tick{display:flex;align-items:center;gap:10px;font:600 11px/1 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--ink-25);transition:color .35s var(--ease),transform .35s var(--ease)}
+.st-tick i{width:12px;height:1px;background:currentColor;transition:width .35s var(--ease)}
+.st-tick[data-on="1"]{color:var(--accent);transform:translateX(4px)}
+.st-tick[data-on="1"] i{width:26px}
+.st-count{margin-top:24px;font:600 clamp(38px,5vw,64px)/1 var(--display);color:var(--ink);letter-spacing:-.03em}
+.st-count span{color:var(--ink-25);font-size:.42em;letter-spacing:.1em;margin-inline-start:8px}
+.st-list{display:flex;flex-direction:column}
+.st-item{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:clamp(14px,2.4vw,34px);align-items:center;padding:clamp(20px,2.6vh,30px) 0;border-top:1px solid var(--ink-12);
+  opacity:calc(.32 + var(--c)*.68);transform:translateY(calc((1 - var(--c))*22px))}
+.st-item:last-child{border-bottom:1px solid var(--ink-12)}
+.st-item__no{font:600 11px/1 var(--mono);letter-spacing:.14em;color:var(--accent)}
+.st-item h3{font-size:clamp(22px,2.5vw,36px)}
+.st-item p{color:var(--ink-65);font-size:15px;margin-top:6px;max-width:52ch}
+.st-item__thumb{width:clamp(64px,7vw,104px);aspect-ratio:1;border-radius:8px;overflow:hidden;border:1px solid var(--ink-12);
+  clip-path:inset(calc((1 - var(--c))*100%) 0 0 0)}
+.st-item__thumb img{width:100%;height:100%;object-fit:cover;filter:grayscale(.4);transform:scale(calc(1.14 - var(--c)*.14))}
+@media (max-width:860px){
+  .sc-sticky .rail{grid-template-columns:1fr}
+  .st-rail{position:relative;top:0}
+  .st-item{grid-template-columns:auto 1fr}
+  .st-item__thumb{display:none}
+}
+
+/* ============================================================
+   03 · EFEKT 29 — CSS SCROLL ANIMATION + SUBGRID  ⭐
+   ============================================================ */
+.sc-wall{background:var(--bg);padding-block:clamp(96px,13vh,170px)}
+.wall-head{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;margin-bottom:clamp(34px,5vh,60px)}
+.wall-head h2{margin-top:14px;max-width:22ch}
+.wall-head p{color:var(--ink-65);max-width:40ch;font-size:15.5px;margin-top:12px}
+.sg-switch{display:flex;align-items:center;gap:10px;border:1px solid var(--ink-25);border-radius:999px;padding:9px 15px;font:600 10.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;white-space:nowrap}
+.sg-switch b{color:var(--accent)}
+.sg-switch i{width:26px;height:14px;border-radius:99px;background:var(--ink-12);position:relative;transition:background .3s}
+.sg-switch i::after{content:'';position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--ink-45);transition:transform .3s var(--ease),background .3s}
+.wall[data-subgrid="on"] ~ * .sg-switch i,.sg-switch[aria-pressed="true"] i{background:rgba(178,107,18,.22)}
+.sg-switch[aria-pressed="true"] i::after{transform:translateX(12px);background:var(--accent)}
+
+.wall{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px 24px}
+.sg-card{grid-row:span 4;display:grid;gap:12px;align-content:start;
+  opacity:calc(.06 + var(--c)*.94);transform:translateY(calc((1 - var(--c))*36px)) scale(calc(.968 + var(--c)*.032))}
+.wall[data-subgrid="on"] .sg-card{grid-template-rows:subgrid}
+.wall[data-subgrid="off"] .sg-card{grid-template-rows:auto auto auto auto}
+.sg-media{overflow:hidden;border-radius:10px;border:1px solid var(--ink-12);align-self:start}
+/* subgrid açıkken görsel satırı ortak ize uzar → tüm kartlarda aynı yükseklik */
+.wall[data-subgrid="on"] .sg-media{align-self:stretch}
+.wall[data-subgrid="on"] .sg-media img{height:100%}
+.sg-media img{aspect-ratio:var(--ar,5/4);width:100%;object-fit:cover;
+  clip-path:inset(calc((1 - var(--c))*100%) 0 0 0);
+  transform:scale(calc(1.1 - var(--c)*.1)) translateY(calc((1 - var(--c))*14px))}
+.sg-kicker{display:grid;gap:8px;font:600 10.5px/1 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--ink-45);align-self:start}
+.sg-kicker::after{content:'';height:1px;background:var(--accent);transform:scaleX(var(--c));transform-origin:0 50%}
+.sg-card h3{align-self:start}
+.sg-meta{font-size:14.5px;color:var(--ink-65);align-self:start;border-top:1px solid var(--ink-12);padding-top:10px}
+.sg-note{margin-top:clamp(28px,4vh,48px);display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;align-items:start;font-size:14.5px;color:var(--ink-65);max-width:76ch}
+.sg-note b{font:600 10.5px/1.9 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);white-space:nowrap}
+.sg-note code{font:600 12.5px/1 var(--mono);background:var(--ink-07);padding:2px 6px;border-radius:5px;white-space:nowrap}
+@media (max-width:680px){ .sg-note{grid-template-columns:1fr} }
+@media (max-width:1080px){ .wall{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:680px){
+  .wall{grid-template-columns:1fr;gap:30px}
+  .wall-head{grid-template-columns:1fr}
+}
+
+/* ============================================================
+   04 · EFEKT 27 — CSS INVERTED REVEAL SCROLLER
+   ============================================================ */
+.sc-inv{background:var(--bg-3);padding-block:clamp(96px,13vh,170px);overflow:hidden}
+.inv-head{margin-bottom:clamp(40px,6vh,80px);display:grid;gap:14px;max-width:56ch}
+.inv-dir{display:inline-flex;align-items:center;gap:10px;font:600 10.5px/1 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--ink-45)}
+.inv-dir b{color:var(--accent);min-width:8ch}
+.inv-dir i{display:block;width:0;height:0;border:5px solid transparent;border-top-color:var(--accent);transition:transform .4s var(--ease)}
+:root[data-dir="up"] .inv-dir i{transform:rotate(180deg)}
+.inv-row{display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,5vw,72px);align-items:center;padding-block:clamp(40px,7vh,90px);border-top:1px solid var(--ink-12)}
+.inv-row:nth-child(even) .inv-media{order:2}
+.inv-media{position:relative;overflow:hidden;border-radius:12px}
+.inv-shift{transform:translateY(calc(var(--dir-sign)*-16px));transition:transform .75s var(--ease-out)}
+.inv-media img{aspect-ratio:4/3;width:100%;object-fit:cover;
+  clip-path:inset(calc((1 - var(--c))*44%) 0 calc((1 - var(--c))*44%) 0);
+  transform:translateY(calc((1 - var(--c))*var(--dir-sign)*70px)) scale(calc(1.08 - var(--c)*.08))}
+.inv-media__no{position:absolute;top:12px;left:14px;z-index:2;font:600 11px/1 var(--mono);letter-spacing:.16em;color:var(--paper);mix-blend-mode:difference}
+.inv-copy .l{display:block;overflow:hidden}
+.inv-copy .l > div{transform:translateY(calc((1 - var(--lc))*110% * var(--dir-sign)))}
+.inv-copy .l:nth-child(2) > div{--lc:clamp(0,(var(--c) - .06)/.5,1)}
+.inv-copy .l:nth-child(3) > div{--lc:clamp(0,(var(--c) - .18)/.5,1)}
+.inv-copy h3{font-size:clamp(26px,3.2vw,46px);margin-bottom:8px}
+.inv-copy p{color:var(--ink-65);max-width:46ch}
+.inv-copy .kicker{margin-bottom:16px}
+@media (max-width:860px){
+  .inv-row{grid-template-columns:1fr;gap:22px}
+  .inv-row:nth-child(even) .inv-media{order:0}
+}
+
+/* ============================================================
+   05 · EFEKT 28 — SLIDER TRANSITIONS (dikey scroll → yatay)
+   ============================================================ */
+.sc-slider{height:360svh;background:#14120E;color:var(--paper)}
+.sl-stage{position:relative}
+.sl-track{position:absolute;inset:0;display:flex;width:400%;transform:translate3d(calc(var(--p)*-75%),0,0);will-change:transform}
+.sl-slide{position:relative;width:25%;flex:0 0 25%;display:grid;place-items:center;overflow:hidden;
+  --f:clamp(0,1 - max((var(--p)*3 - var(--i)),(var(--i) - var(--p)*3)),1);
+  --o:calc(var(--p)*3 - var(--i))}
+.sl-slide__bg{position:absolute;inset:0;overflow:hidden}
+.sl-slide__bg img{width:100%;height:100%;object-fit:cover;filter:grayscale(.6) contrast(1.06);opacity:calc(.30 + var(--f)*.34);
+  transform:translate3d(calc(var(--o)*-90px),0,0) scale(calc(1.04 + var(--f)*.06))}
+.sl-slide__in{position:relative;z-index:2;max-width:min(760px,74vw);text-align:left;
+  opacity:var(--f);filter:blur(calc((1 - var(--f))*9px));
+  transform:translate3d(calc(var(--o)*70px),calc((1 - var(--f))*20px),0)}
+.sl-slide h3{font-size:clamp(32px,5vw,72px);margin:14px 0 16px}
+.sl-slide p{color:var(--paper-65);max-width:44ch}
+.sl-slide__no{position:absolute;inset:auto auto clamp(24px,6vh,60px) var(--gut);z-index:2;font:600 clamp(56px,10vw,140px)/1 var(--display);color:var(--paper-18);letter-spacing:-.04em}
+.sl-hud{position:absolute;inset:auto var(--gut) clamp(24px,5vh,44px) auto;z-index:3;display:flex;align-items:center;gap:16px}
+.sl-bar{width:clamp(110px,18vw,260px);height:2px;background:var(--paper-18);position:relative}
+.sl-bar i{position:absolute;inset:0;background:var(--accent-2);transform-origin:0 50%;transform:scaleX(var(--p))}
+.sl-hud span{font:600 10.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--paper-45)}
+.sl-head{position:absolute;inset:calc(var(--nav-h) + 26px) auto auto var(--gut);z-index:3}
+@media (max-width:860px){
+  .sc-slider{height:auto;padding-block:clamp(80px,10vh,120px)}
+  .sc-slider .sticky{position:relative;height:auto;overflow:visible}
+  .sl-stage{position:relative;height:auto}
+  .sl-track{position:relative;inset:auto;width:auto;transform:none;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;padding-inline:var(--gut)}
+  .sl-slide{width:86vw;flex:0 0 86vw;scroll-snap-align:center;min-height:64svh;border-radius:14px;--f:1;--o:0}
+  .sl-hud,.sl-head{position:relative;inset:auto;margin:20px var(--gut) 0}
+}
+
+/* ============================================================
+   06 · EFEKT 35 — EYE SCROLL (operasyon gözü + arka plan geçişi)
+   ============================================================ */
+.sc-eye{height:300svh;--mix:clamp(0,(var(--p) - .12)/.62,1);
+  --sec-bg:color-mix(in oklab,var(--bg) 100%,#14120E calc(var(--mix)*92%));background:var(--sec-bg)}
+.eye-bg{position:absolute;inset:0;background:var(--sec-bg)}
+/* kâğıt→mürekkep geçişinde kontrast garantisi: koyu plaka, alfası --mix ile söner */
+.eye-copy{color:var(--paper);background:rgba(20,18,14,calc(.88*(1 - var(--mix))));
+  padding:clamp(18px,2.4vh,28px) clamp(20px,3vw,38px);border-radius:16px;
+  border:1px solid rgba(251,248,241,calc(.10*(1 - var(--mix))))}
+.eye-copy .kicker{color:var(--paper-45)}
+.eye-copy .kicker::before{border-color:var(--accent-2);border-top-color:transparent}
+.eye-stage{position:relative;display:grid;place-items:center;gap:clamp(20px,4vh,44px);align-content:center;padding:calc(var(--nav-h) + 40px) var(--gut) 40px;text-align:center}
+.eye-row{display:flex;align-items:center;gap:clamp(14px,3vw,46px)}
+.eye{position:relative;width:var(--sz);aspect-ratio:1}
+.eye--main{--sz:clamp(200px,30vw,380px)}
+.eye--mini{--sz:clamp(52px,7vw,96px)}
+.eye__lens{position:absolute;inset:0;border-radius:50%;overflow:hidden;border:1px solid color-mix(in oklab,var(--ink-25) 100%,var(--paper-45) calc(var(--mix)*100%));
+  background:radial-gradient(circle at 42% 34%,#FFFDF7,#EDE6D6 58%,#D9CFB8 100%)}
+.eye__ticks{position:absolute;inset:5%;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgba(28,25,20,.5) 0 .45deg,transparent .45deg 5deg);
+  -webkit-mask:radial-gradient(circle,transparent 0 63%,#000 64% 100%);mask:radial-gradient(circle,transparent 0 63%,#000 64% 100%);
+  transform:rotate(calc(var(--p)*var(--spin,320)*1deg))}
+.eye__iris{position:absolute;left:50%;top:50%;width:46%;aspect-ratio:1;margin:-23% 0 0 -23%;border-radius:50%;
+  background:radial-gradient(circle at 38% 32%,#E8B468,#B26B12 52%,#0E6E89 118%);
+  box-shadow:0 0 0 1px rgba(28,25,20,.25) inset,0 10px 30px -14px rgba(28,25,20,.6);
+  transform:rotate(calc(var(--p)*var(--spin2,-240)*1deg)) scale(calc(1 + var(--p)*.12))}
+.eye__iris::after{content:'';position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgba(28,25,20,.5) 0 1.1deg,transparent 1.1deg 7deg);
+  -webkit-mask:radial-gradient(circle,transparent 0 32%,#000 36% 100%);mask:radial-gradient(circle,transparent 0 32%,#000 36% 100%)}
+.eye__pupil{position:absolute;left:50%;top:50%;width:16%;aspect-ratio:1;border-radius:50%;background:#14120E;
+  transform:translate(calc(-50% + var(--eye-x)*1px + (var(--p) - .5)*22px),calc(-50% + var(--eye-y)*1px))}
+.eye__glint{position:absolute;left:32%;top:26%;width:12%;aspect-ratio:1;border-radius:50%;background:rgba(255,255,255,.85);filter:blur(1px)}
+.eye__lid{position:absolute;left:-2%;width:104%;height:56%;background:var(--sec-bg);border-block:1px solid rgba(28,25,20,.2);
+  --blink:max(clamp(0,(.05 - var(--p))/.05,1),clamp(0,(var(--p) - .95)/.05,1))}
+.eye__lid.t{top:-6%;transform-origin:50% 0;transform:scaleY(var(--blink))}
+.eye__lid.b{bottom:-6%;transform-origin:50% 100%;transform:scaleY(var(--blink))}
+.eye-copy{max-width:56ch;display:grid;gap:14px;justify-items:center}
+.eye-copy h2{font-size:clamp(28px,3.8vw,56px)}
+.eye-copy p{color:var(--paper-65)}
+.eye-meta{display:flex;gap:clamp(14px,3vw,40px);flex-wrap:wrap;justify-content:center;font:600 10.5px/1 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--paper-45)}
+.eye-meta b{color:var(--accent-2)}
+
+/* ============================================================
+   07 · KAPANIŞ + EFEKT KÜNYESİ
+   ============================================================ */
+.sc-out{position:relative;overflow:hidden;background:#14120E;color:var(--paper);padding-block:clamp(96px,13vh,170px)}
+.sc-out__bg{position:absolute;inset:0}
+.sc-out__bg img{width:100%;height:100%;object-fit:cover;opacity:.3;filter:grayscale(.6)}
+.sc-out__bg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(20,18,14,.72),rgba(20,18,14,.92))}
+.sc-out .rail{position:relative;z-index:2}
+.sc-out h2{margin:16px 0 18px;max-width:24ch}
+.sc-out p{color:var(--paper-65);max-width:52ch}
+.sc-out .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}
+.legend{margin-top:clamp(48px,7vh,90px);border-top:1px solid var(--paper-18);padding-top:26px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:20px}
+.legend div{display:grid;gap:5px}
+.legend b{font:600 10.5px/1 var(--mono);letter-spacing:.15em;color:var(--accent-2)}
+.legend span{font-size:14.5px;color:var(--paper-65)}
+.legend i{font:600 10.5px/1 var(--mono);letter-spacing:.15em;color:var(--paper-45);font-style:normal}
+
+/* ============================================================
+   HUD + DEĞERLENDİRME PANELİ
+   ============================================================ */
+.hud{position:fixed;left:var(--gut);bottom:20px;z-index:55;display:flex;align-items:center;gap:12px;background:rgba(251,248,241,.86);backdrop-filter:blur(10px);border:1px solid var(--ink-12);border-radius:999px;padding:8px 14px 8px 10px;font:600 10.5px/1 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--ink-65);pointer-events:none}
+.hud__ring{width:26px;height:26px;border-radius:50%;background:conic-gradient(var(--accent) calc(var(--p)*360deg),var(--ink-12) 0);
+  -webkit-mask:radial-gradient(circle,transparent 0 58%,#000 60%);mask:radial-gradient(circle,transparent 0 58%,#000 60%)}
+.hud b{color:var(--accent)}
+.panel{position:fixed;right:var(--gut);bottom:20px;z-index:55;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:min(52vw,420px)}
+.panel button{background:rgba(251,248,241,.88);backdrop-filter:blur(10px);border:1px solid var(--ink-25);border-radius:999px;padding:9px 14px;font:600 10.5px/1 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--ink-65);transition:background .3s,color .3s,border-color .3s}
+.panel button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.panel button:hover{border-color:var(--accent)}
+@media (max-width:680px){
+  .hud{left:12px;bottom:12px;padding:6px 10px 6px 8px}
+  .panel{right:12px;bottom:12px;gap:6px}
+  .panel button{padding:8px 10px}
+}
+</style>
+</head>
+<body>
+
+<a class="sr" href="#s01">İçeriğe geç</a>
+
+<!-- ===================== 00 · EFEKT 37 — NAV ===================== -->
+<header class="topbar">
+  <div class="topbar__in">
+    <a class="mark" href="#s01">Neryth <span>scroll lab</span></a>
+    <nav class="topbar__links" aria-label="Sahneler">
+      <a href="#s01">01 3D zoom</a>
+      <a href="#s02">02 sticky</a>
+      <a href="#s03">03 subgrid</a>
+      <a href="#s04">04 inverted</a>
+      <a href="#s05">05 slider</a>
+      <a href="#s06">06 eye</a>
+    </nav>
+    <button class="menu-btn" data-menu-open aria-expanded="false" aria-controls="navover">Menü <i aria-hidden="true"></i></button>
+  </div>
+  <span class="topbar__prog" data-drive="root" aria-hidden="true"><i></i></span>
+</header>
+
+<div class="navover" id="navover" data-navover aria-hidden="true">
+  <div class="navover__bg" aria-hidden="true"><img src="../v61-source/assets/img/manifesto.jpg" alt="" width="1500" height="837" loading="lazy" decoding="async"></div>
+  <div class="navover__side" aria-hidden="true">
+    <span>Dizin</span>
+    <b>01 — 07</b>
+    <span style="margin-top:auto">Yatay kaydırın →<br>kenar çubuğu çekilir</span>
+  </div>
+  <div class="navover__main">
+    <button class="navover__close" data-menu-close>Kapat</button>
+    <ul class="navover__list">
+      <li><a href="#s01" data-nav-link><small>01</small> 3D spatial zoom</a></li>
+      <li><a href="#s02" data-nav-link><small>02</small> Sticky section</a></li>
+      <li><a href="#s03" data-nav-link><small>03</small> Subgrid scroll</a></li>
+      <li><a href="#s04" data-nav-link><small>04</small> Inverted reveal</a></li>
+      <li><a href="#s05" data-nav-link><small>05</small> Slider transitions</a></li>
+      <li><a href="#s06" data-nav-link><small>06</small> Eye scroll</a></li>
+      <li><a href="#s07" data-nav-link><small>07</small> Kapanış</a></li>
+    </ul>
+    <div class="navover__strip" tabindex="0" aria-label="Sektör şeridi (yatay kaydırma)">
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/denizcilik.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>01 Denizcilik</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/havacilik.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>02 Havacılık</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/uretim.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>03 Üretim</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/tesis.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>04 Tesis</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/lojistik.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>05 Ulaşım</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/enerji.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>06 Enerji</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/telekom.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>07 Telekom</span></div>
+      <div class="strip-item"><img src="../v61-source/assets/img/sectors/su-atik.jpg" alt="" width="600" height="375" loading="lazy" decoding="async"><span>08 Su ve atık su</span></div>
+    </div>
+    <div class="navover__foot">
+      <span>Efekt 37 · full-screen navigation bar</span>
+      <span>Dikey scroll barı daraltır · yatay scroll kenar çubuğunu siler</span>
+    </div>
+  </div>
+</div>
+
+<main>
+
+<!-- ===================== 01 · EFEKT 16 — 3D SPATIAL SCROLL ZOOM ===================== -->
+<section class="scene sc-zoom" id="s01" data-scene="01" data-drive="contain" data-effect="16 · 3D spatial scroll zoom">
+  <div class="sticky">
+    <div class="zoom-space" aria-hidden="true">
+      <div class="zoom-grid zplane" style="--z0:-3600;--x:0;--y:0;--r:0"></div>
+      <div class="zplane" style="--z0:-700;--x:640;--y:-280;--r:-3">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/denizcilik.jpg" alt="" width="800" height="600" loading="eager" decoding="async"><figcaption><b>01</b> Denizcilik</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-1070;--x:700;--y:260;--r:2">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/havacilik.jpg" alt="" width="800" height="600" loading="eager" decoding="async"><figcaption><b>02</b> Havacılık</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-1440;--x:-760;--y:520;--r:3">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/uretim.jpg" alt="" width="800" height="600" loading="eager" decoding="async"><figcaption><b>03</b> Üretim</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-1810;--x:480;--y:-420;--r:-2">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/tesis.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>04</b> Tesis</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-2180;--x:-620;--y:-460;--r:1">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/lojistik.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>05</b> Ulaşım</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-2550;--x:560;--y:480;--r:-1">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/enerji.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>06</b> Enerji</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-2920;--x:-520;--y:300;--r:2">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/telekom.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>07</b> Telekom</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-3290;--x:300;--y:-520;--r:-3">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/tarim.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>08</b> Tarım</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-3660;--x:-260;--y:-300;--r:1">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/insaat.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>09</b> İnşaat</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-4030;--x:180;--y:240;--r:-2">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/su-atik.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>10</b> Su ve atık su</figcaption></figure>
+      </div>
+      <div class="zplane" style="--z0:-4400;--x:-120;--y:60;--r:2">
+        <figure class="zcard"><img src="../v61-source/assets/img/sectors/genel.jpg" alt="" width="800" height="600" loading="lazy" decoding="async"><figcaption><b>11</b> Genel</figcaption></figure>
+      </div>
+    </div>
+
+    <div class="zoom-vig" aria-hidden="true"></div>
+
+    <div class="zoom-hero">
+      <div class="rail">
+        <div class="zoom-hero__in">
+          <span class="kicker">Bakım operasyonları</span>
+          <h1>Bakım operasyonu, <em>sektörünüze göre şekillenir.</em></h1>
+          <p>Kaydırdıkça sahaya girersiniz: her düzlem bir sektör, kamera ilerledikçe yanınızdan geçer.</p>
+          <div class="cta">
+            <a class="btn btn-accent" href="#s03">Subgrid sahnesine geç</a>
+            <a class="btn" href="#s07">Efekt künyesi</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="zoom-mid">
+      <div class="rail">
+        <span class="kicker">Derinlik</span>
+        <h2>Her düzlem bir sektör.</h2>
+        <p>Aynı şirket içinde farklı tesisler; her biri kendi bağlamıyla çalışır.</p>
+      </div>
+    </div>
+
+    <div class="zoom-out">
+      <div class="rail">
+        <span class="kicker">Saha</span>
+        <h2>On bir sektör, tek bir bakım kaydı.</h2>
+        <p>Tesis düzeyinde sektör ataması: aynı şirket içinde liman, fabrika ve enerji tesisi kendi bağlamıyla çalışır.</p>
+      </div>
+    </div>
+
+    <div class="zoom-cue"><b aria-hidden="true"></b> Kaydırın</div>
+    <p class="scene-tag"><b>01</b> Efekt 16 · 3D spatial scroll zoom</p>
+  </div>
+</section>
+
+<!-- ===================== 02 · EFEKT 7 — STICKY SECTION LAYOUT ===================== -->
+<section class="scene sc-sticky" id="s02" data-scene="02" data-drive="contain" data-effect="7 · Sticky section layout">
+  <div class="sc-sticky__bg" aria-hidden="true"><img src="../v61-source/assets/img/hero.jpg" alt="" width="1500" height="837" loading="lazy" decoding="async"></div>
+  <p class="scene-tag"><b>02</b> Efekt 7 · sticky section + parallax</p>
+  <div class="rail">
+    <aside class="st-rail">
+      <span class="kicker">Sektör dizini</span>
+      <h2>Sektörünüzü <em>bulun</em>.</h2>
+      <p>Sol ray sabit kalır, kayıt akar. Arka plan fotoğrafı bölüm ilerlemesiyle yavaşça sürüklenir.</p>
+      <div class="st-ticks" data-ticks></div>
+      <div class="st-count"><span data-count-cur>01</span><span>/ 11</span></div>
+    </aside>
+    <div class="st-list" data-st-list>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Denizcilik">
+        <span class="st-item__no">01</span>
+        <div><h3>Denizcilik</h3><p>Gemi ve liman ekipmanı için sefer temposuna uyan bakım planı.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/denizcilik.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Havacılık">
+        <span class="st-item__no">02</span>
+        <div><h3>Havacılık</h3><p>Sertifika ve uçuş öncesi kontrol listeleri tek akışta görünür.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/havacilik.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Üretim">
+        <span class="st-item__no">03</span>
+        <div><h3>Üretim</h3><p>Hat duruşları, çalışma saati ve yedek parça aynı kayıtta buluşur.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/uretim.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Tesis Yönetimi">
+        <span class="st-item__no">04</span>
+        <div><h3>Tesis Yönetimi</h3><p>Bina, alan ve ekip dağılımı tek görünümde toplanır.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/tesis.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Ulaşım">
+        <span class="st-item__no">05</span>
+        <div><h3>Ulaşım</h3><p>Filo kilometreleri ve saha ekipleri aynı takvimde ilerler.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/lojistik.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Enerji">
+        <span class="st-item__no">06</span>
+        <div><h3>Enerji</h3><p>Kritik ekipmanda planlı bakım ile arıza kaydı yan yana durur.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/enerji.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Telekomünikasyon">
+        <span class="st-item__no">07</span>
+        <div><h3>Telekomünikasyon</h3><p>Dağınık saha noktaları için tek bakım geçmişi.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/telekom.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Tarım">
+        <span class="st-item__no">08</span>
+        <div><h3>Tarım</h3><p>Sezon temposuna göre esneyen ekipman bakımı.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/tarim.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="İnşaat">
+        <span class="st-item__no">09</span>
+        <div><h3>İnşaat</h3><p>Şantiye şantiye değişen ekipman envanteri düzenli kalır.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/insaat.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Su ve Atık Su">
+        <span class="st-item__no">10</span>
+        <div><h3>Su ve Atık Su</h3><p>Tesis hatlarında ölçüm ve bakım kaydı elle girilir, izlenebilir kalır.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/su-atik.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+      <article class="st-item" data-card data-stagger="0" data-st-name="Genel">
+        <span class="st-item__no">11</span>
+        <div><h3>Genel</h3><p>Sektör ataması yapılmamış tesisler için temel yapı.</p></div>
+        <div class="st-item__thumb"><img src="../v61-source/assets/img/sectors/genel.jpg" alt="" width="300" height="300" loading="lazy" decoding="async"></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 03 · EFEKT 29 — SUBGRID SCROLL ANIMATION ===================== -->
+<section class="scene sc-wall" id="s03" data-scene="03" data-drive="cover" data-effect="29 · scroll animation + subgrid">
+  <p class="scene-tag"><b>03</b> Efekt 29 · css scroll animation w/ subgrid</p>
+  <div class="rail">
+    <div class="wall-head">
+      <div>
+        <span class="kicker">Ürün alanları</span>
+        <h2>Satırlar <em>hizada</em> kalır.</h2>
+        <p>Her kart kendi scroll zaman çizelgesiyle açılır; görsel, kicker, başlık ve meta satırları <b>subgrid</b> sayesinde kartlar arasında aynı hatta oturur — metin uzunlukları farklı olsa bile.</p>
+      </div>
+      <button class="sg-switch" data-sg-toggle aria-pressed="true">Subgrid <b data-sg-state>açık</b> <i aria-hidden="true"></i></button>
+    </div>
+
+    <div class="wall" data-subgrid="on" data-wall>
+      <article class="sg-card" data-card data-stagger="0">
+        <div class="sg-media" style="--ar:5/4"><img src="../v61-source/assets/img/sectors/denizcilik.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">01 · Planlama</span>
+        <h3>Periyodik bakım takvimi</h3>
+        <p class="sg-meta">Takvim ve çalışma saati tetikleyicileri.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="1">
+        <div class="sg-media" style="--ar:4/3"><img src="../v61-source/assets/img/sectors/havacilik.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">02 · Saha</span>
+        <h3>Kontrol listeleri ve iş emri akışı</h3>
+        <p class="sg-meta">Teknisyen telefondan doldurur, kayıt anında ofiste görünür.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="2">
+        <div class="sg-media" style="--ar:1/1"><img src="../v61-source/assets/img/sectors/uretim.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">03 · Görünürlük</span>
+        <h3>Durum</h3>
+        <p class="sg-meta">Açık iş, gecikme ve yük dağılımı.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="0">
+        <div class="sg-media" style="--ar:4/3"><img src="../v61-source/assets/img/sectors/enerji.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">04 · Varlık</span>
+        <h3>Ekipman geçmişi ve yedek parça listesi</h3>
+        <p class="sg-meta">Her varlığın kendi kaydı, BOM ve ölçüm girişleriyle birlikte tutulur.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="1">
+        <div class="sg-media" style="--ar:1/1"><img src="../v61-source/assets/img/sectors/tesis.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">05 · Tesis</span>
+        <h3>Tesis düzeyinde sektör</h3>
+        <p class="sg-meta">Aynı şirkette farklı sektörler.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="2">
+        <div class="sg-media" style="--ar:5/4"><img src="../v61-source/assets/img/sectors/telekom.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">06 · Yetki</span>
+        <h3>Rol bazlı erişim</h3>
+        <p class="sg-meta">Altı rol, varsayılan olarak kapalı yetkiler ve tesis bazlı görünürlük.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="0">
+        <div class="sg-media" style="--ar:1/1"><img src="../v61-source/assets/img/sectors/lojistik.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">07 · Filo</span>
+        <h3>Araç ve saha noktaları</h3>
+        <p class="sg-meta">Kilometre ve konum bilgisi elle girilir.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="1">
+        <div class="sg-media" style="--ar:5/4"><img src="../v61-source/assets/img/sectors/su-atik.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">08 · Uyum</span>
+        <h3>Sertifika ve denetim izleri</h3>
+        <p class="sg-meta">Sektör presetine göre açılan modüller.</p>
+      </article>
+      <article class="sg-card" data-card data-stagger="2">
+        <div class="sg-media" style="--ar:4/3"><img src="../v61-source/assets/img/sectors/genel.jpg" alt="" width="700" height="560" loading="lazy" decoding="async"></div>
+        <span class="sg-kicker">09 · Raporlama</span>
+        <h3>Özet çıktı</h3>
+        <p class="sg-meta">Ekip ve tesis kırılımında dışa aktarım.</p>
+      </article>
+    </div>
+
+    <p class="sg-note"><b>Nasıl çalışıyor</b> <span>Üst grid satır izlerini tanımlar; her kart <code>grid-row: span 4</code> + <code>grid-template-rows: subgrid</code> ile bu izleri devralır. Anahtarı kapatın: kartlar kendi satırlarını hesaplar, görsel yükseklikleri ve başlık hattı dağılır.</span></p>
+  </div>
+</section>
+
+<!-- ===================== 04 · EFEKT 27 — INVERTED REVEAL SCROLLER ===================== -->
+<section class="scene sc-inv" id="s04" data-scene="04" data-drive="cover" data-effect="27 · inverted reveal scroller">
+  <p class="scene-tag"><b>04</b> Efekt 27 · inverted reveal scroller</p>
+  <div class="rail">
+    <div class="inv-head">
+      <span class="kicker">Ters yönlü açılım</span>
+      <h2>Görsel, <em>kaydırma yönünün tersine</em> kayarak açılır.</h2>
+      <p class="inv-dir"><i aria-hidden="true"></i> Yön: <b data-dir-label>aşağı</b> — yukarı kaydırın, açılım yönü döner.</p>
+    </div>
+
+    <article class="inv-row" data-card data-stagger="0">
+      <div class="inv-media"><span class="inv-media__no">04</span><div class="inv-shift"><img src="../v61-source/assets/img/sectors/insaat.jpg" alt="" width="900" height="675" loading="lazy" decoding="async"></div></div>
+      <div class="inv-copy">
+        <span class="kicker">Saha kaydı</span>
+        <div class="l"><div><h3>İş, olduğu yerde kayda geçer.</h3></div></div>
+        <div class="l"><div><p>Teknisyen sahada iken doldurur; ofis aynı kaydı gecikmesiz görür.</p></div></div>
+      </div>
+    </article>
+
+    <article class="inv-row" data-card data-stagger="0">
+      <div class="inv-media"><span class="inv-media__no">03</span><div class="inv-shift"><img src="../v61-source/assets/img/sectors/tarim.jpg" alt="" width="900" height="675" loading="lazy" decoding="async"></div></div>
+      <div class="inv-copy">
+        <span class="kicker">Ölçüm</span>
+        <div class="l"><div><h3>Ölçümler elle girilir, sensör gerekmez.</h3></div></div>
+        <div class="l"><div><p>Çalışma saati, kilometre ve sıcaklık girişleri bakım tetikleyicisine dönüşür.</p></div></div>
+      </div>
+    </article>
+
+    <article class="inv-row" data-card data-stagger="0">
+      <div class="inv-media"><span class="inv-media__no">02</span><div class="inv-shift"><img src="../v61-source/assets/img/sectors/su-atik.jpg" alt="" width="900" height="675" loading="lazy" decoding="async"></div></div>
+      <div class="inv-copy">
+        <span class="kicker">İzlenebilirlik</span>
+        <div class="l"><div><h3>Geçmiş, varlıkla birlikte taşınır.</h3></div></div>
+        <div class="l"><div><p>Ekipman tesis değiştirse de bakım geçmişi kaydın içinde kalır.</p></div></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ===================== 05 · EFEKT 28 — SLIDER TRANSITIONS ===================== -->
+<section class="scene sc-slider" id="s05" data-scene="05" data-drive="contain" data-effect="28 · slider transitions">
+  <div class="sticky">
+    <div class="sl-stage">
+      <div class="sl-track">
+        <div class="sl-slide" style="--i:0">
+          <div class="sl-slide__bg" aria-hidden="true"><img src="../v61-source/assets/img/sectors/uretim.jpg" alt="" width="1500" height="837" loading="lazy" decoding="async"></div>
+          <span class="sl-slide__no" aria-hidden="true">01</span>
+          <div class="sl-slide__in">
+            <span class="kicker on-dark">Planlama</span>
+            <h3>Bakım takvimi kurulur.</h3>
+            <p>Periyot, çalışma saati ve sektör presetine göre iş emirleri önceden oluşur.</p>
+          </div>
+        </div>
+        <div class="sl-slide" style="--i:1">
+          <div class="sl-slide__bg" aria-hidden="true"><img src="../v61-source/assets/img/sectors/denizcilik.jpg" alt="" width="1500" height="837" loading="lazy" decoding="async"></div>
+          <span class="sl-slide__no" aria-hidden="true">02</span>
+          <div class="sl-slide__in">
+            <span class="kicker on-dark">Saha</span>
+            <h3>Ekip işi sahada kapatır.</h3>
+            <p>Kontrol listesi, fotoğraf ve ölçüm girişi aynı ekranda tamamlanır.</p>
+          </div>
+        </div>
+        <div class="sl-slide" style="--i:2">
+          <div class="sl-slide__bg" aria-hidden="true"><img src="../v61-source/assets/img/sectors/enerji.jpg" alt="" width="1500" height="837" loading="lazy" decoding="async"></div>
+          <span class="sl-slide__no" aria-hidden="true">03</span>
+          <div class="sl-slide__in">
+            <span class="kicker on-dark">Görünürlük</span>
+            <h3>Durum tek yerden okunur.</h3>
+            <p>Açık iş, gecikme ve tesis kırılımı yöneticiye aynı görünümde gelir.</p>
+          </div>
+        </div>
+        <div class="sl-slide" style="--i:3">
+          <div class="sl-slide__bg" aria-hidden="true"><img src="../v61-source/assets/img/end-frame.jpg" alt="" width="1500" height="818" loading="lazy" decoding="async"></div>
+          <span class="sl-slide__no" aria-hidden="true">04</span>
+          <div class="sl-slide__in">
+            <span class="kicker on-dark">Karar</span>
+            <h3>Sonraki dönem buna göre planlanır.</h3>
+            <p>Kayıt biriktikçe planlama daha isabetli hâle gelir.</p>
+          </div>
+        </div>
+      </div>
+      <div class="sl-head"><p class="scene-tag on-dark" style="position:static"><b>05</b> Efekt 28 · slider transitions</p></div>
+      <div class="sl-hud"><span>Dikey scroll · yatay geçiş</span><span class="sl-bar" aria-hidden="true"><i></i></span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 06 · EFEKT 35 — EYE SCROLL ===================== -->
+<section class="scene sc-eye" id="s06" data-scene="06" data-drive="contain" data-effect="35 · eye scroll">
+  <div class="sticky">
+    <div class="eye-bg" aria-hidden="true"></div>
+    <div class="eye-stage">
+      <p class="scene-tag" style="position:absolute;top:calc(var(--nav-h) + 12px)"><b>06</b> Efekt 35 · eye scroll</p>
+      <div class="eye-row" aria-hidden="true">
+        <div class="eye eye--mini" style="--spin:-520;--spin2:380">
+          <div class="eye__lens"><div class="eye__ticks"></div><div class="eye__iris"></div><div class="eye__pupil"></div><div class="eye__glint"></div><div class="eye__lid t"></div><div class="eye__lid b"></div></div>
+        </div>
+        <div class="eye eye--main" style="--spin:320;--spin2:-240">
+          <div class="eye__lens"><div class="eye__ticks"></div><div class="eye__iris"></div><div class="eye__pupil"></div><div class="eye__glint"></div><div class="eye__lid t"></div><div class="eye__lid b"></div></div>
+        </div>
+        <div class="eye eye--mini" style="--spin:640;--spin2:-460">
+          <div class="eye__lens"><div class="eye__ticks"></div><div class="eye__iris"></div><div class="eye__pupil"></div><div class="eye__glint"></div><div class="eye__lid t"></div><div class="eye__lid b"></div></div>
+        </div>
+      </div>
+      <div class="eye-copy">
+        <span class="kicker">Görünürlük</span>
+        <h2>Operasyon gözü açık kalır.</h2>
+        <p>İris scroll ile döner, pupil imleci takip eder; bölüm arka planı kâğıttan mürekkebe geçer. Uçlarda göz bir kez kırpar.</p>
+        <div class="eye-meta"><span><b>11</b> sektör</span><span><b>6</b> rol</span><span><b>tek</b> bakım kaydı</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 07 · KAPANIŞ + KÜNYE ===================== -->
+<section class="scene sc-out" id="s07" data-scene="07" data-drive="cover" data-effect="künye">
+  <div class="sc-out__bg" aria-hidden="true"><img src="../v61-source/assets/img/end-frame.jpg" alt="" width="1500" height="818" loading="lazy" decoding="async"></div>
+  <div class="rail">
+    <span class="kicker on-dark">Preview</span>
+    <h2>Hangi efekt kalsın?</h2>
+    <p>Yedi efekt tek sayfada. Beğendiklerinizi numarayla söyleyin; sadece onları <code>v6.css</code> + <code>home.html</code> içine, üretim gate'lerine uygun biçimde taşırım.</p>
+    <div class="actions">
+      <a class="btn btn-accent" href="#s01">Baştan izle</a>
+      <button class="btn btn-on-dark" data-menu-open>Tam ekran menü</button>
+    </div>
+    <div class="legend">
+      <div><b>01 · Efekt 16</b><span>3D spatial scroll zoom — hero, beş derinlik düzlemi.</span><i>perspective + translateZ</i></div>
+      <div><b>02 · Efekt 7</b><span>Sticky section layout — sabit sektör rayı + parallax.</span><i>position: sticky</i></div>
+      <div><b>03 · Efekt 29</b><span>Subgrid scroll animation — hizalı satırlar, kart başına timeline.</span><i>grid-template-rows: subgrid</i></div>
+      <div><b>04 · Efekt 27</b><span>Inverted reveal — yön duyarlı açılım.</span><i>clip-path + yön işareti</i></div>
+      <div><b>05 · Efekt 28</b><span>Slider transitions — dikey scroll yatay slaytı sürükler.</span><i>sticky + translateX</i></div>
+      <div><b>06 · Efekt 35</b><span>Eye scroll — dönen iris, geçişli arka plan.</span><i>rotate + color-mix</i></div>
+      <div><b>00 · Efekt 37</b><span>Full-screen nav — yön duyarlı bar, tam ekran menü.</span><i>clip-path + scroll(root)</i></div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div class="hud" aria-hidden="true">
+  <span class="hud__ring" data-drive="root"></span>
+  <span><b data-hud-no>01</b> / 07</span>
+  <span data-hud-name>Efekt 16 · 3D spatial scroll zoom</span>
+</div>
+
+<div class="panel">
+  <button data-toggle="motion" aria-pressed="false">Hareket: açık</button>
+  <button data-toggle="bounds" aria-pressed="false">Sınırlar</button>
+  <button data-toggle="sda" aria-pressed="false" title="Native scroll-driven animation desteği">SDA: —</button>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const body = document.body;
+
+  /* ---------- native scroll-driven animation desteği ---------- */
+  const forceFallback = new URLSearchParams(location.search).get('fallback') === '1';
+  const supportsSDA = !forceFallback
+    && CSS.supports('animation-timeline', 'view()')
+    && CSS.supports('animation-timeline', 'scroll(root block)');
+  if (forceFallback) {
+    const kill = document.createElement('style');
+    kill.textContent = '[data-drive],[data-card],.navover__side,.strip-item{animation:none!important}';
+    document.head.append(kill);
+  }
+  root.dataset.sda = supportsSDA ? 'on' : 'off';
+  const sdaBtn = document.querySelector('[data-toggle="sda"]');
+  sdaBtn.textContent = supportsSDA ? 'SDA: native' : (forceFallback ? 'SDA: JS (zorlandı)' : 'SDA: JS fallback');
+  sdaBtn.title = 'Karşılaştırmak için ?fallback=1 ekleyin';
+  sdaBtn.setAttribute('aria-pressed', String(supportsSDA));
+
+  /* ---------- sürücüler ---------- */
+  const drives = [...document.querySelectorAll('[data-drive]')];
+  const cards = [...document.querySelectorAll('[data-card]')];
+  const clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+
+  function writeProgress() {
+    const vh = window.innerHeight;
+    const docSpan = Math.max(1, document.documentElement.scrollHeight - vh);
+    for (const el of drives) {
+      const mode = el.dataset.drive;
+      let p = 0;
+      if (mode === 'root') {
+        p = window.scrollY / docSpan;
+      } else {
+        const r = el.getBoundingClientRect();
+        if (mode === 'contain' && r.height > vh) p = -r.top / (r.height - vh);
+        else p = (vh - r.top) / (vh + r.height);
+      }
+      el.style.setProperty('--p', clamp01(p).toFixed(4));
+    }
+    for (const el of cards) {
+      const r = el.getBoundingClientRect();
+      const stagger = Number(el.dataset.stagger || 0) * 0.1;
+      const span = vh * (0.42 + stagger) + r.height * 0.25;
+      el.style.setProperty('--c', clamp01((vh - r.top) / span).toFixed(4));
+    }
+  }
+
+  /* strip (yatay) — fallback: kenar çubuğunu sil */
+  const strip = document.querySelector('.navover__strip');
+  const side = document.querySelector('.navover__side');
+  const stripItems = [...document.querySelectorAll('.strip-item')];
+  function writeStrip() {
+    if (!strip) return;
+    const span = Math.max(1, strip.scrollWidth - strip.clientWidth);
+    side.style.setProperty('--p', clamp01(strip.scrollLeft / span).toFixed(4));
+    const box = strip.getBoundingClientRect();
+    for (const item of stripItems) {
+      const r = item.getBoundingClientRect();
+      const c = (box.right - r.left) / (box.width * 0.6 + r.width);
+      item.style.setProperty('--c', clamp01(c).toFixed(4));
+    }
+  }
+
+  /* ---------- yön tespiti (efekt 37 + 27) ---------- */
+  let last = window.scrollY;
+  let dir = 'down';
+  const dirLabel = document.querySelector('[data-dir-label]');
+  function readDirection() {
+    const y = window.scrollY;
+    root.dataset.top = y < 48 ? 'yes' : 'no';
+    if (Math.abs(y - last) > 6) {
+      const next = y > last ? 'down' : 'up';
+      if (next !== dir) {
+        dir = next;
+        root.dataset.dir = dir;
+        if (dirLabel) dirLabel.textContent = dir === 'down' ? 'aşağı' : 'yukarı';
+      }
+      last = y;
+    }
+  }
+
+  /* ---------- imleç takibi (göz + overlay düzlemi) ---------- */
+  let ptr = { x: 0, y: 0, on: false };
+  window.addEventListener('pointermove', (e) => {
+    ptr.x = (e.clientX / window.innerWidth) * 2 - 1;
+    ptr.y = (e.clientY / window.innerHeight) * 2 - 1;
+    ptr.on = true;
+  }, { passive: true });
+
+  /* ---------- tek rAF döngüsü ---------- */
+  let ticking = false;
+  function frame() {
+    readDirection();
+    updateHud();
+    if (!supportsSDA) { writeProgress(); writeStrip(); }
+    if (ptr.on) {
+      root.style.setProperty('--ptr-x', ptr.x.toFixed(3));
+      root.style.setProperty('--ptr-y', ptr.y.toFixed(3));
+      root.style.setProperty('--eye-x', (ptr.x * 9).toFixed(2));
+      root.style.setProperty('--eye-y', (ptr.y * 7).toFixed(2));
+    }
+    ticking = false;
+  }
+  function request() { if (!ticking) { ticking = true; requestAnimationFrame(frame); } }
+  window.addEventListener('scroll', request, { passive: true });
+  window.addEventListener('resize', request, { passive: true });
+  window.addEventListener('pointermove', request, { passive: true });
+  if (strip) strip.addEventListener('scroll', request, { passive: true });
+
+  /* ---------- HUD: viewport merkezindeki sahne ---------- */
+  const hudNo = document.querySelector('[data-hud-no]');
+  const hudName = document.querySelector('[data-hud-name]');
+  const scenes = [...document.querySelectorAll('[data-scene]')];
+  let hudCurrent = null;
+  function updateHud() {
+    const mid = window.innerHeight / 2;
+    const active = scenes.find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.top <= mid && r.bottom >= mid;
+    }) || scenes[0];
+    if (active === hudCurrent) return;
+    hudCurrent = active;
+    hudNo.textContent = active.dataset.scene;
+    hudName.textContent = 'Efekt ' + active.dataset.effect;
+  }
+
+  /* ---------- efekt 7: sticky ray işaretleri ---------- */
+  const items = [...document.querySelectorAll('.st-item')];
+  const ticks = document.querySelector('[data-ticks]');
+  const cur = document.querySelector('[data-count-cur]');
+  items.forEach((item, i) => {
+    const tick = document.createElement('span');
+    tick.className = 'st-tick';
+    tick.dataset.on = i === 0 ? '1' : '0';
+    tick.innerHTML = '<i></i>' + item.dataset.stName;
+    ticks.appendChild(tick);
+  });
+  const tickEls = [...ticks.children];
+  const itemObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const i = items.indexOf(e.target);
+      tickEls.forEach((t, n) => { t.dataset.on = n === i ? '1' : '0'; });
+      cur.textContent = String(i + 1).padStart(2, '0');
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  items.forEach((i) => itemObserver.observe(i));
+
+  /* ---------- efekt 29: subgrid anahtarı ---------- */
+  const wall = document.querySelector('[data-wall]');
+  const sgBtn = document.querySelector('[data-sg-toggle]');
+  const sgState = document.querySelector('[data-sg-state]');
+  sgBtn.addEventListener('click', () => {
+    const on = wall.dataset.subgrid === 'on';
+    wall.dataset.subgrid = on ? 'off' : 'on';
+    sgBtn.setAttribute('aria-pressed', String(!on));
+    sgState.textContent = on ? 'kapalı' : 'açık';
+  });
+  if (!CSS.supports('grid-template-rows', 'subgrid')) {
+    sgState.textContent = 'tarayıcı desteklemiyor';
+    sgBtn.disabled = true;
+  }
+
+  /* ---------- efekt 37: tam ekran menü ---------- */
+  const over = document.querySelector('[data-navover]');
+  const openers = [...document.querySelectorAll('[data-menu-open]')];
+  const closer = document.querySelector('[data-menu-close]');
+  function setNav(open) {
+    body.dataset.nav = open ? 'open' : 'closed';
+    over.setAttribute('aria-hidden', String(!open));
+    openers.forEach((b) => b.setAttribute('aria-expanded', String(open)));
+    if (open) closer.focus({ preventScroll: true });
+  }
+  openers.forEach((b) => b.addEventListener('click', () => setNav(true)));
+  closer.addEventListener('click', () => setNav(false));
+  document.querySelectorAll('[data-nav-link]').forEach((a) => a.addEventListener('click', () => setNav(false)));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && body.dataset.nav === 'open') setNav(false); });
+  setNav(false);
+
+  /* ---------- değerlendirme paneli ---------- */
+  const labels = { motion: ['Hareket: açık', 'Hareket: kapalı'], bounds: ['Sınırlar', 'Sınırlar: açık'] };
+  document.querySelectorAll('[data-toggle]').forEach((btn) => {
+    const key = btn.dataset.toggle;
+    if (key === 'sda') return;
+    btn.addEventListener('click', () => {
+      const off = btn.getAttribute('aria-pressed') === 'true';
+      btn.setAttribute('aria-pressed', String(!off));
+      if (key === 'motion') root.dataset.motion = off ? 'on' : 'off';
+      if (key === 'bounds') root.dataset.bounds = off ? 'off' : 'on';
+      btn.textContent = labels[key][off ? 0 : 1];
+      if (!supportsSDA) writeProgress();
+    });
+  });
+
+  /* ---------- ilk çizim (tüm bağımlılıklar tanımlandıktan sonra) ---------- */
+  frame();
+  if (!supportsSDA) { writeProgress(); writeStrip(); }
+})();
+</script>
+</body>
+</html>
