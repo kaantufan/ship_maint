@@ -129,6 +129,35 @@ async function assertSemanticLinks(page: import('@playwright/test').Page): Promi
     }
 }
 
+const quickActionHrefs = [
+    '/maintenance?create=true',
+    '/facilities?create=true',
+    '/access-management?create=true',
+] as const;
+
+async function assertQuickActionTargetSizes(page: import('@playwright/test').Page, viewportWidth: number): Promise<void> {
+    const main = page.getByRole('main');
+    for (const href of quickActionHrefs) {
+        const routeAnchor = main.locator(`a[href="${href}"]`);
+        const semanticLink = main.getByRole('link').and(routeAnchor);
+        await expect(semanticLink).toHaveCount(1);
+        await expect(semanticLink).toBeVisible();
+        await expect(semanticLink).toHaveAttribute('href', href);
+        await expect(semanticLink).toHaveAccessibleName(/\S/);
+
+        const target = await semanticLink.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            return {
+                width: rect.width,
+                height: rect.height,
+                label: element.getAttribute('aria-label') ?? element.textContent?.trim(),
+            };
+        });
+        expect(target.width, `QuickAction too narrow at ${viewportWidth}px: ${href} (${target.label})`).toBeGreaterThanOrEqual(44);
+        expect(target.height, `QuickAction too short at ${viewportWidth}px: ${href} (${target.label})`).toBeGreaterThanOrEqual(44);
+    }
+}
+
 test.describe('CP4-F hostile browser, authorization and accessibility', () => {
     test.describe.configure({ mode: 'serial' });
 
@@ -485,6 +514,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
                 await page.emulateMedia({ reducedMotion: 'reduce' });
                 await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
                 await assertSemanticLinks(page);
+                await assertQuickActionTargetSizes(page, width);
                 const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {
                     const rect = element.getBoundingClientRect();
                     return { width: rect.width, height: rect.height, label: element.getAttribute('aria-label') ?? element.textContent?.trim() };
