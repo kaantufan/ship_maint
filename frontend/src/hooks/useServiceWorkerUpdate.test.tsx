@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +15,7 @@ import { useServiceWorkerUpdate } from './useServiceWorkerUpdate';
 
 type RegistrationCallbacks = {
     onRegisteredSW: (swUrl: string, registration?: ServiceWorkerRegistration) => void;
+    onOfflineReady: () => void;
 };
 
 describe('useServiceWorkerUpdate', () => {
@@ -37,6 +38,24 @@ describe('useServiceWorkerUpdate', () => {
         expect(viteConfig).toMatch(/serwist\(\{/);
         expect(viteConfig).toMatch(/swDest:\s*'sw-network-only-v4\.js'/);
         expect(promptSource).not.toMatch(/needRefresh|updateServiceWorker|dismissUpdate/);
+    });
+
+    it('persists offline-ready acknowledgement only after explicit dismissal', () => {
+        const { result } = renderHook(() => useServiceWorkerUpdate());
+
+        expect(result.current.offlineReady).toBe(false);
+        expect(localStorage.getItem('neryth-sw-offline-ready-dismissed')).toBeNull();
+
+        act(() => callbacks.onOfflineReady());
+        expect(result.current.offlineReady).toBe(true);
+        expect(localStorage.getItem('neryth-sw-offline-ready-dismissed')).toBeNull();
+
+        act(() => result.current.dismissOfflineReady());
+        expect(result.current.offlineReady).toBe(false);
+        expect(localStorage.getItem('neryth-sw-offline-ready-dismissed')).toBe('1');
+
+        act(() => callbacks.onOfflineReady());
+        expect(result.current.offlineReady).toBe(false);
     });
 
     it('cleans up the periodic registration update when the hook unmounts', () => {

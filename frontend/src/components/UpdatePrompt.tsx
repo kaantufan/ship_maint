@@ -6,7 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { X, CheckCircle as CheckCircle2 } from '@phosphor-icons/react';
 import { useServiceWorkerUpdate } from '../hooks/useServiceWorkerUpdate';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useId, useLayoutEffect, useState } from 'react';
+import { useId, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export default function UpdatePrompt() {
@@ -38,12 +38,6 @@ export default function UpdatePrompt() {
 
         return () => host.remove();
     }, []);
-
-    useEffect(() => {
-        if (!offlineReady) return undefined;
-        const timeout = window.setTimeout(dismissOfflineReady, 8000);
-        return () => window.clearTimeout(timeout);
-    }, [dismissOfflineReady, offlineReady]);
 
     const prompt = (
         <AnimatePresence>

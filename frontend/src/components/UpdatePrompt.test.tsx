@@ -83,13 +83,14 @@ describe('UpdatePrompt mobile safety', () => {
         expect(document.querySelector('[data-update-prompt-host]')).toBeNull();
     });
 
-    it('uses theme-safe colors, a physical 45px close target, and auto-dismisses once', () => {
-        render(
+    it('uses theme-safe colors and hides only after the physical 45px close target is activated', () => {
+        const renderPrompt = () => (
             <>
                 <main />
                 <UpdatePrompt />
-            </>,
+            </>
         );
+        const { rerender } = render(renderPrompt());
         const landmark = screen.getByRole('complementary', { name: 'updatePrompt.offlineTitle' });
         expect(landmark).toHaveClass('bg-n-panel', 'text-n-text');
         expect(landmark).not.toHaveClass('bg-n-ok', 'text-white');
@@ -99,9 +100,28 @@ describe('UpdatePrompt mobile safety', () => {
         fireEvent.click(close);
         expect(mocks.dismissOfflineReady).toHaveBeenCalledTimes(1);
 
-        mocks.dismissOfflineReady.mockClear();
-        act(() => vi.advanceTimersByTime(8000));
-        expect(mocks.dismissOfflineReady).toHaveBeenCalledTimes(1);
+        mocks.offlineReady = false;
+        rerender(renderPrompt());
+        expect(screen.queryByRole('complementary', { name: 'updatePrompt.offlineTitle' })).toBeNull();
+    });
+
+    it('keeps the banner and close-button focus stable as time elapses', () => {
+        render(
+            <>
+                <main />
+                <UpdatePrompt />
+            </>,
+        );
+        const close = screen.getByRole('button', { name: 'common.close' });
+        close.focus();
+
+        expect(vi.getTimerCount()).toBe(0);
+        act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+
+        expect(mocks.dismissOfflineReady).not.toHaveBeenCalled();
+        expect(screen.getByRole('complementary', { name: 'updatePrompt.offlineTitle' })).toBeVisible();
+        expect(close).toHaveFocus();
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it('removes entrance and transition motion when reduced motion is requested', () => {
