@@ -789,16 +789,126 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
 
 test('CP4 onboarding dismissal handles both semantic Joyride dialog roles inside its portal', async () => {
   const source = await readFile(e2eFixtures, 'utf8');
-  const helper = source.slice(
-    source.indexOf('export async function dismissOnboardingTour'),
-    source.indexOf('export async function login'),
+  const sourceFile = ts.createSourceFile(
+    'fixtures.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
   );
+  const helperDeclarations = [];
+  const findHelper = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'dismissOnboardingTour') {
+      helperDeclarations.push(node);
+    }
+    ts.forEachChild(node, findHelper);
+  };
+  findHelper(sourceFile);
+  assert.equal(helperDeclarations.length, 1, 'dismissOnboardingTour must have one function declaration.');
+  const helperDeclaration = helperDeclarations[0];
+  assert.ok(helperDeclaration.body, 'dismissOnboardingTour must have a block body.');
+  const helper = helperDeclaration.getText(sourceFile);
+
   assert.match(helper, /#react-joyride-portal/);
   assert.match(helper, /\[role="dialog"\], \[role="alertdialog"\]/);
   assert.match(helper, /go to dashboard\|panele git/i);
-  assert.match(helper, /assistant[\s\S]*toBeHidden/);
   assert.doesNotMatch(helper, /getByRole\('alertdialog'/);
   assert.doesNotMatch(helper, /waitForTimeout/);
+  assert.doesNotMatch(helper, /document\.fonts\.ready/);
+
+  const assistantDeclaration = helperDeclaration.body.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === 'assistant');
+  assert.ok(assistantDeclaration?.initializer && ts.isCallExpression(assistantDeclaration.initializer));
+  assert.ok(ts.isPropertyAccessExpression(assistantDeclaration.initializer.expression));
+  assert.equal(assistantDeclaration.initializer.expression.expression.getText(sourceFile), 'page');
+  assert.equal(assistantDeclaration.initializer.expression.name.text, 'locator');
+  assert.equal(assistantDeclaration.initializer.arguments.length, 1);
+  assert.ok(ts.isStringLiteral(assistantDeclaration.initializer.arguments[0]));
+  assert.equal(
+    assistantDeclaration.initializer.arguments[0].text,
+    '[role="dialog"][aria-labelledby="personal-assistant-title"]',
+  );
+
+  const assistantLifecycle = helperDeclaration.body.statements.find(
+    (statement) => ts.isIfStatement(statement) && /assistant\.isVisible\(\)/.test(statement.expression.getText(sourceFile)),
+  );
+  assert.ok(assistantLifecycle && ts.isIfStatement(assistantLifecycle));
+  assert.ok(ts.isBlock(assistantLifecycle.thenStatement));
+  const lifecycleCalls = assistantLifecycle.thenStatement.statements.map((statement) => {
+    assert.ok(ts.isExpressionStatement(statement) && ts.isAwaitExpression(statement.expression));
+    assert.ok(ts.isCallExpression(statement.expression.expression));
+    return statement.expression.expression;
+  });
+  const methodName = (call) => {
+    assert.ok(ts.isPropertyAccessExpression(call.expression));
+    return call.expression.name.text;
+  };
+  assert.deepEqual(
+    lifecycleCalls.map(methodName),
+    ['click', 'toBeHidden', 'waitFor', 'waitForFunction', 'evaluate'],
+    'assistant lifecycle must stay visible -> hidden -> detached -> font-ready -> painted',
+  );
+
+  const property = (object, name) => {
+    assert.ok(ts.isObjectLiteralExpression(object));
+    const assignment = object.properties.find(
+      (candidate) => ts.isPropertyAssignment(candidate) && candidate.name.getText(sourceFile) === name,
+    );
+    assert.ok(assignment && ts.isPropertyAssignment(assignment), `missing ${name} property`);
+    return assignment.initializer;
+  };
+  const numericValue = (node) => {
+    assert.ok(ts.isNumericLiteral(node));
+    return Number(node.getText(sourceFile).replaceAll('_', ''));
+  };
+
+  const hiddenCall = lifecycleCalls[1];
+  assert.equal(numericValue(property(hiddenCall.arguments[0], 'timeout')), 3_000);
+
+  const detachedCall = lifecycleCalls[2];
+  assert.equal(detachedCall.expression.expression.getText(sourceFile), 'assistant');
+  assert.ok(ts.isStringLiteral(property(detachedCall.arguments[0], 'state')));
+  assert.equal(property(detachedCall.arguments[0], 'state').text, 'detached');
+  assert.equal(numericValue(property(detachedCall.arguments[0], 'timeout')), 3_000);
+
+  const fontReadyCall = lifecycleCalls[3];
+  assert.equal(fontReadyCall.expression.expression.getText(sourceFile), 'page');
+  assert.equal(fontReadyCall.arguments.length, 3);
+  assert.ok(ts.isArrowFunction(fontReadyCall.arguments[0]));
+  const fontPredicate = fontReadyCall.arguments[0].body;
+  assert.ok(ts.isBinaryExpression(fontPredicate));
+  assert.equal(fontPredicate.left.getText(sourceFile), 'document.fonts.status');
+  assert.equal(fontPredicate.operatorToken.kind, ts.SyntaxKind.EqualsEqualsEqualsToken);
+  assert.ok(ts.isStringLiteral(fontPredicate.right));
+  assert.equal(fontPredicate.right.text, 'loaded');
+  assert.ok(ts.isIdentifier(fontReadyCall.arguments[1]));
+  assert.equal(fontReadyCall.arguments[1].text, 'undefined');
+  assert.equal(numericValue(property(fontReadyCall.arguments[2], 'timeout')), 3_000);
+
+  const paintCall = lifecycleCalls[4];
+  assert.equal(paintCall.expression.expression.getText(sourceFile), 'page');
+  assert.equal(paintCall.arguments.length, 1);
+  assert.ok(ts.isArrowFunction(paintCall.arguments[0]) && ts.isBlock(paintCall.arguments[0].body));
+  const animationFrameCalls = [];
+  const resolveCalls = [];
+  const collectPaintCalls = (node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      if (node.expression.text === 'requestAnimationFrame') animationFrameCalls.push(node);
+      if (node.expression.text === 'resolve') resolveCalls.push(node);
+    }
+    ts.forEachChild(node, collectPaintCalls);
+  };
+  collectPaintCalls(paintCall.arguments[0].body);
+  assert.equal(animationFrameCalls.length, 2, 'paint barrier must retain exactly two animation frames');
+  assert.equal(resolveCalls.length, 1, 'paint barrier must resolve exactly once');
+  assert.ok(ts.isArrowFunction(animationFrameCalls[0].arguments[0]));
+  assert.ok(
+    animationFrameCalls[1].pos >= animationFrameCalls[0].arguments[0].pos
+      && animationFrameCalls[1].end <= animationFrameCalls[0].arguments[0].end,
+    'second animation frame must be nested inside the first',
+  );
 });
 
 test('CP4 manager acceptance exposes bounded semantic phase evidence', async () => {
