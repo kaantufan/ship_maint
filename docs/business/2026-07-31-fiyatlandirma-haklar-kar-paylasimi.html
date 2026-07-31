@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neryth · Fiyatlandırma, Haklar ve Kâr Paylaşımı</title>
+<style>
+:root{--bg:#FBF8F1;--bg2:#F4EFE3;--ink:#1C1914;--m65:rgba(28,25,20,.65);--m45:rgba(28,25,20,.45);
+--m12:rgba(28,25,20,.12);--m07:rgba(28,25,20,.07);--ac:#B26B12;--teal:#0E6E89;--red:#C44D3C;--ok:#1F7A55}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:16px/1.62 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding:56px 26px 96px}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.06;letter-spacing:-.02em}
+h2{font-size:clamp(20px,2.3vw,27px);margin:54px 0 12px;padding-top:16px;border-top:2px solid var(--ink);letter-spacing:-.01em}
+h3{font-size:17.5px;margin:24px 0 8px}
+p{margin:10px 0;max-width:76ch} .lead{font-size:18px;color:var(--m65);max-width:72ch}
+.kick{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--ac)}
+.mut{color:var(--m45);font-size:13px}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+th,td{padding:8px 9px;border-bottom:1px solid var(--m12);text-align:left;vertical-align:top}
+th{font:600 10.5px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--m45);border-bottom:1px solid var(--ink)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,monospace}
+td.c{text-align:center;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+tr:hover td{background:var(--m07)} .neg{color:var(--red)} .pos{color:var(--ok)}
+.card{background:var(--bg2);border:1px solid var(--m12);border-radius:12px;padding:18px 20px;margin:16px 0}
+.card--warn{border-color:var(--red);background:rgba(196,77,60,.06)}
+.card--ok{border-color:var(--ok);background:rgba(31,122,85,.06)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:16px 0}
+.stat{background:var(--bg2);border:1px solid var(--m12);border-radius:12px;padding:14px 16px}
+.stat b{display:block;font-size:24px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat span{font:600 10px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.13em;text-transform:uppercase;color:var(--m45)}
+svg{width:100%;height:auto;display:block;margin:6px 0}
+.grid{stroke:var(--m07)} .zero{stroke:var(--m45);stroke-dasharray:4 4}
+.ax{font:10px ui-monospace,Menlo,monospace;fill:var(--m45)}
+.ln{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+.c1{stroke:var(--red)} .c2{stroke:var(--teal)} .c3{stroke:var(--ac)}
+.legend{font-size:13px;color:var(--m65);display:flex;gap:18px;flex-wrap:wrap}
+.legend span span.key{display:inline-block;width:15px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.key.c1{background:var(--red)} .key.c2{background:var(--teal)} .key.c3{background:var(--ac)}
+ul,ol{margin:10px 0 10px 22px;max-width:76ch} li{margin:5px 0}
+code{font:13px ui-monospace,Menlo,monospace;background:var(--m07);padding:1px 5px;border-radius:4px}
+footer{margin-top:60px;padding-top:18px;border-top:1px solid var(--m12);font-size:13px;color:var(--m45)}
+@media print{body{background:#fff}.wrap{padding:0}h2{page-break-after:avoid}table{page-break-inside:avoid}}
+</style></head><body><div class="wrap">
+
+<p class="kick">Neryth · İç değerlendirme · 31 Temmuz 2026 · sürüm 2</p>
+<h1>Fiyatlandırma, kullanım hakları, sunucu ve kâr paylaşımı</h1>
+<p class="lead">Bu sürümde paketler tesis değil <b>personel sayısı</b> üzerine kuruldu, depolama ve
+özellik hakları tek tek yazıldı, gelir gider tablosundan kurucu maaşı çıkarıldı: kalan kâr
+ikiye bölünüyor. Pazar Türkiye.</p>
+
+<div class="grid2">
+  <div class="stat"><span>Hesap başı ortalama gelir</span><b>11.170 TL</b></div>
+  <div class="stat"><span>Ortalama koltuk / hesap</span><b>48</b></div>
+  <div class="stat"><span>Brüt marj</span><b>%84</b></div>
+  <div class="stat"><span>30 şirket için sunucu</span><b>4.000 TL/ay</b></div>
+</div>
+
+<h2>1. Neden koltuk odaklı</h2>
+<p>Türkiye'deki hedef müşterinin çoğunda <b>tek tesis</b> var. Fiyatı tesis sayısına bağlarsanız
+herkes en alt pakette kalır ve gelir merdiveni çalışmaz. Oysa aynı fabrikada bakım işine dokunan
+kişi sayısı 8 ile 120 arasında değişir; asıl fark orada. Bu yüzden merdiven <b>koltuk sayısına</b>
+kuruldu, tesis hakkı ikincil bir sınır olarak duruyor.</p>
+<p>Talep açan kullanıcılar (üretim operatörü, vardiya amiri, usta) <b>her pakette sınırsız ve
+ücretsiz</b>. Maliyeti yok denecek kadar az, yayılmayı hızlandırır ve rakiplerin tamamı da böyle yapıyor.</p>
+
+<h2>2. Paketler</h2>
+<table><thead><tr><th>Paket</th><th class="n">TL/ay</th><th class="n">USD</th><th class="n">Kullanıcı</th>
+<th class="n">Koltuk başı</th><th class="n">Tesis</th><th class="n">Depolama</th><th class="n">Aylık ödemede</th></tr></thead><tbody>
+<tr><td><b>Starter</b></td><td class="n">2.900</td><td class="n">61</td><td class="n">10</td><td class="n">290</td><td class="n">1</td><td class="n">10 GB</td><td class="n">3.480</td></tr><tr><td><b>Smart</b></td><td class="n">5.900</td><td class="n">124</td><td class="n">25</td><td class="n">236</td><td class="n">1</td><td class="n">25 GB</td><td class="n">7.080</td></tr><tr><td><b>Plus</b></td><td class="n">11.900</td><td class="n">251</td><td class="n">50</td><td class="n">238</td><td class="n">2</td><td class="n">75 GB</td><td class="n">14.280</td></tr><tr><td><b>Pro</b></td><td class="n">23.900</td><td class="n">504</td><td class="n">100</td><td class="n">239</td><td class="n">3</td><td class="n">200 GB</td><td class="n">28.680</td></tr><tr><td><b>Max</b></td><td class="n">44.900</td><td class="n">947</td><td class="n">200</td><td class="n">224</td><td class="n">5</td><td class="n">500 GB</td><td class="n">53.880</td></tr><tr><td><b>Ultra</b></td><td class="n">79.900</td><td class="n">1686</td><td class="n">400</td><td class="n">200</td><td class="n">10</td><td class="n">1024 GB</td><td class="n">95.880</td></tr>
+</tbody></table>
+<p class="mut">Fiyatlar yıllık peşin ödemeye göredir; aylık ödemede %20 fark uygulanır. Koltuk başı
+fiyat pakette büyüdükçe düşer, bu da bir üst pakete geçme kararını kolaylaştırır.</p>
+
+<h2>3. Kullanım ve özellik hakları</h2>
+<table><thead><tr><th>Hak</th><th class="n">Starter</th><th class="n">Smart</th><th class="n">Plus</th><th class="n">Pro</th><th class="n">Max</th><th class="n">Ultra</th></tr></thead><tbody>
+<tr><td>Kullanıcı (koltuk)</td><td class="c">10</td><td class="c">25</td><td class="c">50</td><td class="c">100</td><td class="c">200</td><td class="c">400</td></tr><tr><td>Talep açan kullanıcı</td><td class="c">sınırsız</td><td class="c">sınırsız</td><td class="c">sınırsız</td><td class="c">sınırsız</td><td class="c">sınırsız</td><td class="c">sınırsız</td></tr><tr><td>Tesis</td><td class="c">1</td><td class="c">1</td><td class="c">2</td><td class="c">3</td><td class="c">5</td><td class="c">10</td></tr><tr><td>Varlık kaydı</td><td class="c">250</td><td class="c">1.000</td><td class="c">3.000</td><td class="c">10.000</td><td class="c">30.000</td><td class="c">sınırsız</td></tr><tr><td>Depolama</td><td class="c">10 GB</td><td class="c">25 GB</td><td class="c">75 GB</td><td class="c">200 GB</td><td class="c">500 GB</td><td class="c">1 TB</td></tr><tr><td>Kontrol listesi şablonu</td><td class="c">10</td><td class="c">30</td><td class="c">100</td><td class="c">sınırsız</td><td class="c">sınırsız</td><td class="c">sınırsız</td></tr><tr><td>Kayıt saklama</td><td class="c">1 yıl</td><td class="c">2 yıl</td><td class="c">3 yıl</td><td class="c">5 yıl</td><td class="c">7 yıl</td><td class="c">10 yıl</td></tr><tr><td>Yedek geri dönüş penceresi</td><td class="c">30 gün</td><td class="c">90 gün</td><td class="c">180 gün</td><td class="c">365 gün</td><td class="c">365 gün</td><td class="c">730 gün</td></tr><tr><td>Dışa aktarım</td><td class="c">CSV</td><td class="c">CSV, Excel</td><td class="c">+ PDF rapor</td><td class="c">+ zamanlanmış</td><td class="c">+ arayüz</td><td class="c">+ arayüz</td></tr><tr><td>Uygulama arayüzü (API) çağrısı</td><td class="c">—</td><td class="c">—</td><td class="c">—</td><td class="c">50.000/ay</td><td class="c">250.000/ay</td><td class="c">1.000.000/ay</td></tr><tr><td>Yapay zekâ soru hakkı</td><td class="c">—</td><td class="c">—</td><td class="c">—</td><td class="c">1.000/ay</td><td class="c">5.000/ay</td><td class="c">20.000/ay</td></tr><tr><td>Sektör preseti</td><td class="c">1</td><td class="c">1</td><td class="c">2</td><td class="c">tümü</td><td class="c">tümü</td><td class="c">tümü</td></tr><tr><td>Rol bazlı yetki</td><td class="c">temel</td><td class="c">temel</td><td class="c">tam</td><td class="c">tam</td><td class="c">tam</td><td class="c">tam</td></tr><tr><td>Destek yanıt süresi</td><td class="c">3 iş günü</td><td class="c">2 iş günü</td><td class="c">1 iş günü</td><td class="c">8 saat</td><td class="c">4 saat</td><td class="c">2 saat</td></tr><tr><td>Kurulum ve eğitim</td><td class="c">—</td><td class="c">—</td><td class="c">yarım gün</td><td class="c">1 gün</td><td class="c">2 gün</td><td class="c">4 gün</td></tr><tr><td>Türkiye'de barındırma seçeneği</td><td class="c">—</td><td class="c">—</td><td class="c">—</td><td class="c">ek ücret</td><td class="c">ek ücret</td><td class="c">dahil</td></tr>
+</tbody></table>
+
+<h3>Aşım ve ek haklar</h3>
+<table><thead><tr><th>Kalem</th><th class="n">Fiyat</th><th>Not</th></tr></thead><tbody>
+<tr><td>Ek 10 koltuk</td><td class="n">1.900 TL/ay</td><td>paket koltuk fiyatının altında kalmaz</td></tr>
+<tr><td>Ek tesis</td><td class="n">3.900 TL/ay</td><td>ayrı sektör preseti dahil</td></tr>
+<tr><td>Ek 100 GB depolama</td><td class="n">390 TL/ay</td><td>yedekler dahil</td></tr>
+<tr><td>Ek 1.000 yapay zekâ sorusu</td><td class="n">290 TL/ay</td><td>Pro ve üstünde</td></tr>
+<tr><td>Veri taşıma</td><td class="n">18.000 TL</td><td>tek seferlik, mevcut kayıtların aktarımı</td></tr>
+<tr><td>Yerinde eğitim</td><td class="n">12.000 TL/gün</td><td>yol hariç</td></tr>
+<tr><td>Türkiye'de barındırma</td><td class="n">+%25 abonelik</td><td>ayrı kurulum, Ultra'da dahil</td></tr>
+</tbody></table>
+
+<div class="card">
+<h3>Depolama rakamları nereden geliyor</h3>
+<p>Depolamayı büyüten şey fotoğraftır. Sahada iş emri başına iki fotoğraf, sıkıştırıldıktan sonra
+yaklaşık 350 KB. Günde 15 iş emri kapatan orta ölçekli bir fabrika ayda ~230 MB, yılda <b>~3 GB</b>
+üretir. Kılavuz ve sertifika dosyaları bir kerelik 2 ila 5 GB'dır. Yani 25 GB'lık Smart paketi
+tipik bir fabrikanın 5 yılını taşır; 200 GB'lık Pro, çok tesisli bir kullanımda bile rahat eder.
+Bu haklar cömerttir çünkü depolama sizin en ucuz kaleminizdir; asıl kısıt koltuk ve destektir.</p>
+</div>
+
+<h3>Rakip karşılaştırması (25 kullanıcı, TL/ay)</h3>
+<table><thead><tr><th>Ürün</th><th class="n">TL/ay</th><th class="n">Neryth'e göre</th></tr></thead><tbody>
+<tr><td>Neryth Smart (25 kullanıcı)</td><td class="n">5.900</td><td class="n">—</td></tr><tr><td>MaintainX Essential (25 kul.)</td><td class="n">24.885</td><td class="n">4.2×</td></tr><tr><td>Limble Standard (25 kul.)</td><td class="n">33.180</td><td class="n">5.6×</td></tr><tr><td>UpKeep Starter (25 kul.)</td><td class="n">53.325</td><td class="n">9.0×</td></tr><tr><td>Fiix Professional (25 kul.)</td><td class="n">88.875</td><td class="n">15.1×</td></tr>
+</tbody></table>
+<p>25 kullanıcıda fark açılıyor: yabancı ürünler kullanıcı başı fiyatladığı için personel arttıkça
+pahalılaşıyorlar, siz paket içinde tutuyorsunuz. <b>Satış argümanınız burada.</b></p>
+
+<h2>4. Sunucu: aynı anda 30 şirket</h2>
+<p>Otuz kiracı, ortalama 48 koltuk demek: yaklaşık 1425 tanımlı kullanıcı,
+tepe saatte bunların %15'i aktif, yani <b>~214 eşzamanlı oturum</b>. Bu yük tek bir
+güçlü makinede rahat döner; asıl kısıt işlemci değil, veritabanının bellekte tutabildiği veri
+miktarıdır.</p>
+
+<table><thead><tr><th>Bileşen</th><th>Öneri</th><th class="n">Aylık</th><th>Gerekçe</th></tr></thead><tbody>
+<tr><td><b>Ana sunucu</b></td><td>Ryzen 7 sınıfı, 8 çekirdek / 16 iş parçacığı, <b>64 GB DDR5</b>, 2 × 1 TB NVMe (RAID 1)</td>
+<td class="n">~3.520 TL</td>
+<td>Postgres için 16 GB önbellek, uygulama için 8 GB, Redis için 2 GB, geri kalanı işletim sistemi
+dosya önbelleği. 30 kiracının veritabanı toplamı 200 ila 300 GB bandında kalır ve büyük ölçüde
+bellekten okunur.</td></tr>
+<tr><td><b>Dosya deposu</b></td><td>Ayrı nesne depolama, 5 TB</td><td class="n">~660 TL</td>
+<td>Fotoğraflar uygulama diskinde durmamalı: 30 kiracı × ortalama 75 GB hak = 2,2 TB. Diskten
+ayırmak yedeklemeyi ve büyümeyi ayrı ayrı yönetilebilir kılar.</td></tr>
+<tr><td><b>Yedek</b></td><td>Gecelik tam yedek + sürekli WAL arşivi, ayrı lokasyon</td><td class="n">dahil</td>
+<td>30 gün geri dönüş. Yedeğin aynı makinede durması yedek sayılmaz.</td></tr>
+<tr><td><b>Toplam</b></td><td></td><td class="n"><b>~4.000 TL</b></td><td>hesap başına düşen: 133 TL/ay</td></tr>
+</tbody></table>
+
+<div class="card card--ok">
+<h3>Ne zaman büyütmek gerekir</h3>
+<ul>
+<li><b>40 kiracıyı</b> ya da <b>500 GB veritabanını</b> geçince: Postgres kendi makinesine taşınır.
+Uygulama sunucusu ucuzdur, veritabanı sunucusu belleğe para ister.</li>
+<li>Tepe saatte istek gecikmesi 300 ms'yi aşmaya başlarsa: önce sorgu ve indeks bakılır, donanım
+sonra. Bu ölçekte gecikmenin kaynağı neredeyse her zaman eksik indekstir.</li>
+<li>Yapay zekâ kullanımı artarsa: gömme vektörleri ayrı bir şemada tutulur, gerekirse ayrı
+diske alınır. pgvector 100 bin vektörde bile 1 GB'ı geçmez, korkulacak kalem değildir.</li>
+</ul>
+</div>
+
+<div class="card">
+<h3>Türkiye'de barındırma sorusu</h3>
+<p>KVKK'da genel bir "veri Türkiye'de dursun" zorunluluğu yok; yurt dışına aktarım belirli
+mekanizmalara bağlanmış durumda ve 2024 sonrası standart sözleşme maddeleriyle bu mümkün.
+Buna karşılık sanayi müşterisi bunu <b>sık sık soruyor</b>. Pratik yol: sistem yurt dışında ucuz
+ve hızlı çalışsın, Türkiye'de barındırma <b>ücretli bir seçenek</b> olarak dursun ve ilk talep
+geldiğinde kurulsun. Ultra pakete dahil edin, aşağısında %25 fark alın.</p>
+</div>
+
+<h2>5. Büyüme merdiveni: 10 kiracıdan 60'a</h2>
+<p>İlk on müşteri Starter ve Smart'tan gelirse yük, otuz kiracılık kurulumun çok altındadır.
+Altı Starter ve dört Smart varsayımıyla: <b>160 tanımlı kullanıcı</b>, tepe saatte <b>~24 eş
+zamanlı oturum</b>, saniyede yaklaşık <b>7 istek</b>. Birinci yıl sonunda veritabanı ~12 GB,
+dosyalar ~30 GB. Bu yük için adanmış 64 GB'lık makine almak <b>parayı boşa yakmaktır</b>.</p>
+
+<table><thead><tr><th>Aşama</th><th>Kiracı</th><th>Önerilen makine</th><th class="n">Yaklaşık aylık</th><th>Neden</th></tr></thead><tbody>
+<tr><td><b>1 · Başlangıç</b></td><td>1 ile 15</td>
+<td>4 vCPU (paylaşımsız), <b>16 GB RAM</b>, 160 ile 240 GB NVMe<br><span class="mut">8 GB ile de çalışır, 12. kiracıda sıkışır</span></td>
+<td class="n">1.500 ile 2.500 TL</td>
+<td>Postgres'e 4 GB önbellek, uygulamaya 2 GB, Redis'e 0,5 GB yeter. Bu pakette yapay zekâ hakkı
+olmadığı için vektör yükü de yok.</td></tr>
+<tr><td><b>2 · Oturma</b></td><td>15 ile 30</td>
+<td>8 vCPU, <b>32 GB RAM</b>, 480 GB NVMe</td><td class="n">2.800 ile 4.500 TL</td>
+<td>Veritabanı 60 ile 100 GB'a çıkar, önbellek payı büyümeli. Hâlâ tek makine.</td></tr>
+<tr><td><b>3 · Ayrışma</b></td><td>30 ile 60</td>
+<td>Adanmış sunucu, 8 çekirdek / 16 iş parçacığı, <b>64 GB RAM</b>, 2 × 1 TB NVMe RAID 1<br>
+<span class="mut">artı ayrı uygulama makinesi</span></td><td class="n">4.000 ile 6.500 TL</td>
+<td>Postgres kendi makinesine taşınır. Uygulama sunucusu ucuzdur, veritabanı belleğe para ister.</td></tr>
+<tr><td><b>4 · Dayanıklılık</b></td><td>60+</td>
+<td>Birincil ve okuma kopyası, ayrı iş kuyruğu makinesi</td><td class="n">8.000 TL üzeri</td>
+<td>Kesinti maliyeti sunucu maliyetini geçtiğinde yedeklilik başlar.</td></tr>
+</tbody></table>
+
+<div class="card card--ok">
+<h3>İlk günden yapılacak tek yapısal karar</h3>
+<p><b>Dosyaları uygulama diskinde tutmayın.</b> Fotoğraflar ve kılavuzlar en baştan ayrı bir nesne
+depolamaya yazılsın. Bu tek karar, ikinci ve üçüncü aşamadaki geçişleri "makineyi büyüt, yeniden
+başlat" seviyesinde tutar. Aksi hâlde her büyümede terabaytlarca dosyayı taşımak zorunda kalırsınız.</p>
+<p>Aynı mantıkla yedek de ayrı lokasyonda dursun. Aynı makinedeki yedek, yedek değildir.</p>
+</div>
+
+<h3>Ne zaman bir üst aşamaya geçilir</h3>
+<p>Kiracı sayısına değil, <b>ölçülen değere</b> bakın. Şu eşiklerden biri aşıldığında büyütün:</p>
+<table><thead><tr><th>Gösterge</th><th class="n">Eşik</th><th>Anlamı</th></tr></thead><tbody>
+<tr><td>Yanıt süresi (p95)</td><td class="n">300 ms</td><td>önce sorgu ve indeks bakın, donanım sonra</td></tr>
+<tr><td>Postgres önbellek isabeti</td><td class="n">%98 altı</td><td>bellek yetmiyor, RAM artırın</td></tr>
+<tr><td>İşlemci bekleme payı (steal)</td><td class="n">%5 üstü</td><td>paylaşımlı çekirdek sorunu, adanmışa geçin</td></tr>
+<tr><td>Disk doluluk</td><td class="n">%70</td><td>büyümeden önce taşıyın, dolduktan sonra değil</td></tr>
+<tr><td>Gecelik yedek süresi</td><td class="n">30 dakika</td><td>yedek penceresi bakım penceresini yiyor</td></tr>
+</tbody></table>
+
+<div class="card">
+<h3>Maliyetin gelire oranı</h3>
+<p>Altı Starter ve dört Smart aylık <b>41.000 TL</b> gelir demek. Birinci aşama sunucusu bu gelirin
+<b>%5 ile %6'sı</b>. Kıyas için: bu ölçekte altyapının ciroya oranı %10'un altında kaldığı sürece
+sorun yok. Yani sunucuda cimrilik yapmanın kazandıracağı para, bir müşteri kaybının maliyetinin
+yanında önemsizdir. Darboğaz yaşamaktansa bir kademe yukarısını alın.</p>
+<p class="mut">Not: mevcut kiralık sunucunuz 8 GB RAM ve NVMe diske sahipse ilk on kiracıyı
+büyük olasılıkla zaten taşır. Yeni makine almadan önce mevcut makinenin bellek ve disk durumunu
+ölçün; bu bölümdeki rakamlar sıfırdan alım içindir.</p>
+</div>
+
+<h3>Sağlayıcı seçimi</h3>
+<ul>
+<li><b>Yurt dışı (Almanya, Finlandiya):</b> aynı donanım Türkiye'ye göre belirgin şekilde ucuz.
+Haziran 2026'daki fiyat artışından sonra bile bulut ve adanmış makineler arasında adanmış olan
+daha iyi değer veriyor. Fiyatları güncel liste üzerinden doğrulayın, bu yıl sert değişti.</li>
+<li><b>Türkiye:</b> aynı yapılandırma kabaca 1.000 ile 2.500 TL bandında. Fark, gecikme ve KVKK
+sorusuna verilen cevap. Sanayi müşterisi için satış kolaylığı sağlar.</li>
+<li><b>Öneri:</b> birinci aşamayı yurt dışında kurun, Türkiye'de barındırmayı ücretli seçenek
+olarak tutun ve ilk talep geldiğinde ikinci kurulumu açın.</li>
+</ul>
+
+<h2>6. Supabase mi, kendi Postgres'iniz mi</h2>
+<p>Kod tabanında Supabase istemci kütüphanesi ya da Supabase'e ait bir çağrı <b>yok</b>. Yani
+Supabase yalnızca yönetilen bir Postgres olarak kullanılıyor, veritabanına Prisma üzerinden
+bağlantı dizesiyle gidiliyor. Bu, taşınmayı bir veri taşıma işine indirger: kimlik doğrulama,
+dosya deposu ya da gerçek zamanlı akış gibi Supabase'e özgü hiçbir parçayı yeniden yazmanız
+gerekmez. Taşımanın riski düşük, kazancı yüksektir.</p>
+
+<table><thead><tr><th>Seçenek</th><th>Donanım</th><th class="n">Aylık TL</th><th class="n">10 kiracıda gelirin</th><th>Not</th></tr></thead><tbody>
+<tr><td>Supabase Pro + orta işlem</td><td>4 GB bellek</td><td class="n">~3.555</td><td class="n">%8,7</td>
+<td>8 GB veri dahil, üstü gigabayt başına ayrıca. Yönetim size ait değil.</td></tr>
+<tr><td>Supabase Pro + büyük işlem</td><td>8 GB bellek</td><td class="n">~5.925</td><td class="n">%14,5</td>
+<td>30 kiracıda gerçekçi seviye. Trafik bedeli ayrıca işler.</td></tr>
+<tr><td><b>Hostinger KVM 4</b></td><td>4 vCPU / <b>16 GB</b> / 200 GB NVMe</td><td class="n"><b>711 giriş<br>~1.422 yenileme</b></td>
+<td class="n">%1,7</td><td>İlk aşama için en makul seçenek. Süreyi uzun alın, yenileme fiyatı sert.</td></tr>
+<tr><td>Hostinger KVM 8</td><td>8 vCPU / 32 GB / 400 GB</td><td class="n">~3.507 yenileme</td><td class="n">%8,6</td>
+<td>Yenileme fiyatında adanmış sunucuyla aynı paraya geliyor, almayın.</td></tr>
+<tr><td><b>Hetzner AX52 adanmış</b></td><td>Ryzen 7 7700, <b>64 GB DDR5</b>, 2 × 1 TB NVMe</td><td class="n"><b>~3.520</b></td>
+<td class="n">%8,6</td><td>İkinci aşamanın hedefi. Çekirdekler paylaşımsız, disk aynalı.</td></tr>
+<tr><td>Hetzner CCX23 bulut</td><td>8 vCPU / 32 GB</td><td class="n">~4.729</td><td class="n">%11,5</td>
+<td>Haziran 2026 zammıyla %173 arttı. Fiyat performansı bozuldu, tercih etmeyin.</td></tr>
+</tbody></table>
+
+<div class="card card--ok">
+<h3>Öneri</h3>
+<p><b>Şimdi:</b> Hostinger KVM 4. Postgres, Redis ve uygulama aynı makinede. On kiracıyı rahat
+taşır, yirmi beşe kadar sıkışmaz. Aylık maliyet gelirin %2'si civarında kalır ve Supabase'in orta
+işlem paketine göre yılda yaklaşık <b>34.000 TL</b> tasarruf edersiniz.</p>
+<p><b>15 ile 20 kiracı arasında:</b> Hetzner AX52 adanmış sunucuya geçin. Paylaşımlı çekirdek,
+veritabanı yükünde gecikme sıçramaları üretir; bu noktadan sonra paylaşımsız çekirdek ve aynalı
+disk şart olur.</p>
+<p><b>Almayın:</b> Hetzner bulut sınıfı (CCX), Haziran zammından sonra aynı paraya çok daha az
+donanım veriyor. Hostinger KVM 8'i de yenileme fiyatında almanın anlamı yok, o parayla adanmış
+sunucu alınır.</p>
+</div>
+
+<h3>Taşımadan önce yerine koymanız gerekenler</h3>
+<p>Supabase'in sizden aldığı para, karşılığında dört işi de üstlenmesindendir. Kendi sunucunuza
+geçerken bunları <b>kurmadan</b> geçmeyin:</p>
+<table><thead><tr><th>Supabase'in yaptığı</th><th>Sizin kurmanız gereken</th><th>Neden ertelenemez</th></tr></thead><tbody>
+<tr><td>Otomatik yedek ve zamana dönüş</td><td>Gecelik tam yedek + sürekli WAL arşivi, <b>ayrı makinede</b></td>
+<td>Yedeksiz veritabanı, müşteri verisiyle kumar oynamaktır. Geri yükleme provası da yapın; denenmemiş yedek yedek değildir.</td></tr>
+<tr><td>Bağlantı havuzu</td><td>PgBouncer, işlem kipinde</td>
+<td>Prisma bağlantı açmakta cömerttir; havuz olmadan otuz kiracıda bağlantı sınırına çarparsınız.</td></tr>
+<tr><td>Güvenlik yamaları</td><td>Otomatik güvenlik güncellemesi, güvenlik duvarı, 5432 portu dışarı kapalı</td>
+<td>Açık Postgres portu, internetteki en hızlı taranan hedeflerden biridir.</td></tr>
+<tr><td>İzleme ve uyarı</td><td>pg_stat_statements, disk ve bellek uyarıları</td>
+<td>Doluluk yüzde yüze gelmeden haberiniz olmalı.</td></tr>
+</tbody></table>
+
+<h3>Taşıma sırası</h3>
+<ol>
+<li>Yeni sunucuda Postgres 16 ve eklentiler kurulur: <code>pgvector</code>, <code>pgcrypto</code>,
+<code>uuid-ossp</code>. Sürüm numarasını kaynakla birebir eşleyin.</li>
+<li>Bakım penceresinde <code>pg_dump -Fc</code> alınır, yeni sunucuda <code>pg_restore</code> ile
+yüklenir. Veri büyüklüğü küçük olduğu için bu bir saatin altında biter. Kesintiyi sıfıra indirmek
+isterseniz mantıksal çoğaltma ile de yapılabilir, ama bu ölçekte gerekmez.</li>
+<li>Uygulamada yalnızca bağlantı dizesi değişir. <code>prisma migrate status</code> ile şema
+eşitliği doğrulanır.</li>
+<li>PgBouncer devreye alınır; Prisma bağlantı dizesine havuz parametresi eklenir.</li>
+<li>Yedek düzeni kurulur ve <b>bir geri yükleme provası yapılır</b>. Prova yapılmadan taşıma
+tamamlanmış sayılmaz.</li>
+<li>Supabase aboneliği bir hafta daha açık kalır. Ucuz bir sigortadır; sorun çıkarsa bağlantı
+dizesini geri almak yeterlidir.</li>
+</ol>
+
+<div class="card">
+<p><b>Dürüst olmak gerekirse:</b> aradaki fark on kiracıda ayda yaklaşık 2.800 TL. Bu para, işin
+kaderini değiştirecek bir rakam değil. Asıl soru şudur: veritabanı gece üçte çökerse ayağa kaldıracak
+kişi kim? Supabase'de o kişi onlar, kendi sunucunuzda sizsiniz. Yedek düzenini kurmayı ve provasını
+yapmayı göze alıyorsanız kendi sunucunuz doğru karardır; almıyorsanız Supabase'in aldığı para
+sigorta primidir ve pahalı değildir.</p>
+</div>
+
+<h2>7. Gelir gider ve kâr paylaşımı</h2>
+<p>Bu tabloda <b>kurucu maaşı yok</b>. Kalan kâr doğrudan dağıtılabilir kabul edildi ve ikiye
+bölündü. Sabit gider yalnızca altyapı, araçlar, mali müşavir ve işe alınan personelden oluşuyor.</p>
+
+<table><thead><tr><th>Senaryo</th><th class="n">36. ay hesap</th><th class="n">Kullanıcı</th>
+<th class="n">MRR</th><th class="n">Kâra geçiş</th><th class="n">Nakit dibi</th><th class="n">Dip ayı</th>
+<th class="n">36. ay kişi başı</th><th class="n">2. yıl kişi başı</th><th class="n">3. yıl kişi başı</th></tr></thead><tbody>
+<tr><td><b>A · Sadece kurucu satışı</b><br><span class='mut'>İşe alım yok. Ayda 15 ilk görüşme.</span></td><td class='n'>20</td><td class='n'>955</td><td class='n'>225.331</td><td class='n'>12</td><td class='n neg'>-63.552</td><td class='n'>4</td><td class='n pos'>76.993</td><td class='n'>160.419</td><td class='n'>727.160</td></tr><tr><td><b>B · 12. ayda satışçı</b><br><span class='mut'>12. ayda satışçı, 18. ayda destek uzmanı.</span></td><td class='n'>42</td><td class='n'>1.998</td><td class='n'>608.513</td><td class='n'>12</td><td class='n neg'>-63.552</td><td class='n'>4</td><td class='n pos'>157.971</td><td class='n'>-361.437</td><td class='n'>1.246.256</td></tr><tr><td><b>C · Satışçı + kanal</b><br><span class='mut'>12. ayda satışçı, 18. ayda destek, 20. ayda bayi kanalı.</span></td><td class='n'>55</td><td class='n'>2.634</td><td class='n'>842.287</td><td class='n'>12</td><td class='n neg'>-63.552</td><td class='n'>4</td><td class='n pos'>259.594</td><td class='n'>-361.437</td><td class='n'>1.938.379</td></tr>
+</tbody></table>
+
+<h3>Kişi başı aylık pay</h3>
+<svg viewBox="0 0 760 250" role="img">
+<line class="grid" x1="52" y1="212.0" x2="746" y2="212.0"/>
+<text class="ax" x="45" y="215.0" text-anchor="end">-53k</text>
+<line class="grid" x1="52" y1="164.5" x2="746" y2="164.5"/>
+<text class="ax" x="45" y="167.5" text-anchor="end">30k</text>
+<line class="grid" x1="52" y1="117.0" x2="746" y2="117.0"/>
+<text class="ax" x="45" y="120.0" text-anchor="end">114k</text>
+<line class="grid" x1="52" y1="69.5" x2="746" y2="69.5"/>
+<text class="ax" x="45" y="72.5" text-anchor="end">197k</text>
+<line class="grid" x1="52" y1="22.0" x2="746" y2="22.0"/>
+<text class="ax" x="45" y="25.0" text-anchor="end">280k</text>
+<text class="ax" x="52.0" y="236" text-anchor="middle">1. ay</text>
+<text class="ax" x="270.1" y="236" text-anchor="middle">12. ay</text>
+<text class="ax" x="508.1" y="236" text-anchor="middle">24. ay</text>
+<text class="ax" x="746.0" y="236" text-anchor="middle">36. ay</text>
+<line class="zero" x1="52" y1="181.8" x2="746" y2="181.8"/>
+<polyline class="ln c1" points="52.0,186.1 71.8,186.2 91.7,186.3 111.5,186.4 131.3,186.2 151.1,185.6 171.0,185.0 190.8,184.4 210.6,183.6 230.5,183.0 250.3,182.3 270.1,181.7 289.9,181.0 309.8,180.4 329.6,179.8 349.4,179.3 369.3,178.4 389.1,176.2 408.9,174.0 428.7,172.0 448.6,170.0 468.4,168.0 488.2,166.2 508.1,164.4 527.9,157.8 547.7,155.7 567.5,153.6 587.4,151.5 607.2,149.6 627.0,147.7 646.9,145.9 666.7,144.2 686.5,142.5 706.3,140.9 726.2,139.4 746.0,137.9"/>
+<polyline class="ln c2" points="52.0,186.1 71.8,186.2 91.7,186.3 111.5,186.4 131.3,186.2 151.1,185.6 171.0,185.0 190.8,184.4 210.6,183.6 230.5,183.0 250.3,182.3 270.1,181.7 289.9,208.1 309.8,207.5 329.6,206.9 349.4,206.3 369.3,200.8 389.1,194.0 408.9,209.8 428.7,203.1 448.6,196.7 468.4,190.5 488.2,184.5 508.1,178.7 527.9,157.1 547.7,150.1 567.5,143.3 587.4,136.8 607.2,130.5 627.0,124.4 646.9,118.4 666.7,112.7 686.5,107.2 706.3,101.9 726.2,96.7 746.0,91.7"/>
+<polyline class="ln c3" points="52.0,186.1 71.8,186.2 91.7,186.3 111.5,186.4 131.3,186.2 151.1,185.6 171.0,185.0 190.8,184.4 210.6,183.6 230.5,183.0 250.3,182.3 270.1,181.7 289.9,208.1 309.8,207.5 329.6,206.9 349.4,206.3 369.3,200.8 389.1,194.0 408.9,209.8 428.7,203.1 448.6,196.7 468.4,190.5 488.2,184.5 508.1,178.7 527.9,151.6 547.7,139.3 567.5,127.4 587.4,115.6 607.2,104.1 627.0,93.1 646.9,82.4 666.7,72.0 686.5,62.0 706.3,52.3 726.2,42.9 746.0,33.8"/>
+</svg>
+<p class="legend"><span><span class="key c1"></span>A · Sadece kurucu satışı</span><span><span class="key c2"></span>B · 12. ayda satışçı</span><span><span class="key c3"></span>C · Satışçı + kanal</span></p>
+
+<h3>Kümülatif nakit</h3>
+<svg viewBox="0 0 760 250" role="img">
+<line class="grid" x1="52" y1="212.0" x2="746" y2="212.0"/>
+<text class="ax" x="45" y="215.0" text-anchor="end">-69k</text>
+<line class="grid" x1="52" y1="164.5" x2="746" y2="164.5"/>
+<text class="ax" x="45" y="167.5" text-anchor="end">1.445k</text>
+<line class="grid" x1="52" y1="117.0" x2="746" y2="117.0"/>
+<text class="ax" x="45" y="120.0" text-anchor="end">2.958k</text>
+<line class="grid" x1="52" y1="69.5" x2="746" y2="69.5"/>
+<text class="ax" x="45" y="72.5" text-anchor="end">4.471k</text>
+<line class="grid" x1="52" y1="22.0" x2="746" y2="22.0"/>
+<text class="ax" x="45" y="25.0" text-anchor="end">5.984k</text>
+<text class="ax" x="52.0" y="236" text-anchor="middle">1. ay</text>
+<text class="ax" x="270.1" y="236" text-anchor="middle">12. ay</text>
+<text class="ax" x="508.1" y="236" text-anchor="middle">24. ay</text>
+<text class="ax" x="746.0" y="236" text-anchor="middle">36. ay</text>
+<line class="zero" x1="52" y1="209.8" x2="746" y2="209.8"/>
+<polyline class="ln c1" points="52.0,210.3 71.8,210.8 91.7,211.3 111.5,211.8 131.3,211.4 151.1,209.5 171.0,207.8 190.8,206.0 210.6,204.2 230.5,202.4 250.3,200.6 270.1,198.8 289.9,196.3 309.8,193.9 329.6,191.5 349.4,189.1 369.3,186.7 389.1,184.2 408.9,181.8 428.7,179.4 448.6,176.8 468.4,174.2 488.2,171.6 508.1,168.9 527.9,165.3 547.7,161.8 567.5,157.9 587.4,154.0 607.2,150.1 627.0,146.1 646.9,142.0 666.7,137.9 686.5,133.7 706.3,129.5 726.2,125.2 746.0,120.9"/>
+<polyline class="ln c2" points="52.0,210.3 71.8,210.8 91.7,211.3 111.5,211.8 131.3,211.4 151.1,209.5 171.0,207.8 190.8,206.0 210.6,204.2 230.5,202.4 250.3,200.6 270.1,198.8 289.9,199.3 309.8,199.9 329.6,200.4 349.4,201.0 369.3,197.1 389.1,193.4 408.9,191.9 428.7,190.3 448.6,188.4 468.4,186.2 488.2,183.9 508.1,181.4 527.9,176.8 547.7,172.0 567.5,166.3 587.4,160.4 607.2,154.3 627.0,147.9 646.9,141.3 666.7,134.6 686.5,127.6 706.3,120.4 726.2,113.1 746.0,105.6"/>
+<polyline class="ln c3" points="52.0,210.3 71.8,210.8 91.7,211.3 111.5,211.8 131.3,211.4 151.1,209.5 171.0,207.8 190.8,206.0 210.6,204.2 230.5,202.4 250.3,200.6 270.1,198.8 289.9,199.3 309.8,199.9 329.6,200.4 349.4,201.0 369.3,197.1 389.1,193.4 408.9,191.9 428.7,190.3 448.6,188.4 468.4,186.2 488.2,183.9 508.1,181.4 527.9,171.7 547.7,162.0 567.5,151.2 587.4,139.9 607.2,128.3 627.0,116.2 646.9,103.7 666.7,90.9 686.5,77.6 706.3,64.1 726.2,50.1 746.0,35.9"/>
+</svg>
+<p class="legend"><span><span class="key c1"></span>A · Sadece kurucu satışı</span><span><span class="key c2"></span>B · 12. ayda satışçı</span><span><span class="key c3"></span>C · Satışçı + kanal</span></p>
+
+<h3>B senaryosu, üç aylık kesitler</h3>
+<table><thead><tr><th class="n">Ay</th><th class="n">Hesap</th><th class="n">Kullanıcı</th><th class="n">MRR</th>
+<th class="n">Değişken</th><th class="n">Sabit</th><th class="n">Kâr</th><th class="n">Kişi başı</th>
+<th class="n">Kümülatif nakit</th></tr></thead><tbody>
+<tr><td class='n'>3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>16.048</td><td class='n neg'>-16.048</td><td class='n neg'>-8.024</td><td class='n neg'>-47.169</td></tr><tr><td class='n'>6</td><td class='n'>1</td><td class='n'>65</td><td class='n'>6.676</td><td class='n'>3.124</td><td class='n'>17.072</td><td class='n neg'>-13.521</td><td class='n neg'>-6.760</td><td class='n pos'>9.462</td></tr><tr><td class='n'>9</td><td class='n'>4</td><td class='n'>192</td><td class='n'>19.805</td><td class='n'>8.288</td><td class='n'>18.162</td><td class='n neg'>-6.645</td><td class='n neg'>-3.322</td><td class='n pos'>180.919</td></tr><tr><td class='n'>12</td><td class='n'>6</td><td class='n'>305</td><td class='n'>31.422</td><td class='n'>11.819</td><td class='n'>19.321</td><td class='n pos'>282</td><td class='n pos'>141</td><td class='n pos'>353.336</td></tr><tr><td class='n'>15</td><td class='n'>9</td><td class='n'>414</td><td class='n'>42.718</td><td class='n'>15.388</td><td class='n'>115.554</td><td class='n neg'>-88.223</td><td class='n neg'>-44.112</td><td class='n pos'>299.919</td></tr><tr><td class='n'>18</td><td class='n'>14</td><td class='n'>649</td><td class='n'>100.191</td><td class='n'>26.472</td><td class='n'>116.865</td><td class='n neg'>-43.147</td><td class='n neg'>-21.573</td><td class='n pos'>524.546</td></tr><tr><td class='n'>21</td><td class='n'>20</td><td class='n'>928</td><td class='n'>182.215</td><td class='n'>38.491</td><td class='n'>196.260</td><td class='n neg'>-52.536</td><td class='n neg'>-26.268</td><td class='n pos'>684.565</td></tr><tr><td class='n'>24</td><td class='n'>25</td><td class='n'>1.183</td><td class='n'>257.076</td><td class='n'>48.701</td><td class='n'>197.745</td><td class='n pos'>10.630</td><td class='n pos'>5.315</td><td class='n pos'>907.452</td></tr><tr><td class='n'>27</td><td class='n'>30</td><td class='n'>1.415</td><td class='n'>394.500</td><td class='n'>60.366</td><td class='n'>199.324</td><td class='n pos'>134.810</td><td class='n pos'>67.405</td><td class='n pos'>1.386.743</td></tr><tr><td class='n'>30</td><td class='n'>34</td><td class='n'>1.627</td><td class='n'>472.446</td><td class='n'>69.991</td><td class='n'>201.003</td><td class='n pos'>201.451</td><td class='n pos'>100.726</td><td class='n pos'>1.973.416</td></tr><tr><td class='n'>33</td><td class='n'>38</td><td class='n'>1.821</td><td class='n'>543.586</td><td class='n'>79.144</td><td class='n'>202.790</td><td class='n pos'>261.651</td><td class='n pos'>130.825</td><td class='n pos'>2.620.483</td></tr><tr><td class='n'>36</td><td class='n'>42</td><td class='n'>1.998</td><td class='n'>608.513</td><td class='n'>87.880</td><td class='n'>204.691</td><td class='n pos'>315.941</td><td class='n pos'>157.971</td><td class='n pos'>3.320.744</td></tr>
+</tbody></table>
+
+<div class="card card--warn">
+<h3>Bu tablonun dürüst okunuşu</h3>
+<p>Kurucu maaşını çıkarmak tabloyu güzelleştirir ama gerçeği değiştirmez: ilk yıl kişi başına
+düşen pay, asgari bir yaşam giderinin altındadır. A senaryosunda 12. ayda kişi başı pay
+141 TL, B senaryosunda 141 TL.
+Yani <b>ilk on iki ay boyunca bu işten geçinilmez</b>; başka bir gelir ya da birikim şart.
+Tablodaki iyi rakamlar 24. aydan sonra başlıyor.</p>
+</div>
+
+<h2>8. Kurucu müşteri programı</h2>
+<p>İlk on müşteri: <b>tam erişim, 4.900 TL/ay veya 49.000 TL yıllık peşin</b>, fiyat 24 ay kilitli.
+Tam erişim burada Ultra hakları demek: koltuk ve tesis sınırı pratikte kalkar, depolama 1 TB,
+yapay zekâ ve arayüz hakları açılır.</p>
+<ul>
+<li>Değişken maliyet sonrası müşteri başı katkı yaklaşık <b>3.440 TL/ay</b>.</li>
+<li><b>4.5 kurucu müşteri</b> tüm sabit gideri karşılar.
+Onuncu müşteride şirket kendi ayakları üzerinde durur.</li>
+<li>Yıllık peşin toplanırsa on müşteri <b>490.000 TL</b> nakit demektir. Politika faizi %37
+olduğu için bu para, kendi başına aylık ~15.108 TL getirir.</li>
+</ul>
+<p><b>Karşılığında:</b> logo ve referans hakkı, üç ayda bir kırk beş dakikalık ürün görüşmesi,
+devreye alma öncesi ve altı ay sonrası kendi ölçümleri, bir sektör etkinliğinde referans konuşması.
+Programı on hesapta ve ilan edilmiş bir tarihte kapatın.</p>
+
+<h2>9. Karar listesi</h2>
+<ol>
+<li><b>Fiyatı koltuk üzerinden konuşun.</b> "Kaç tesisiniz var" değil, "bakım işine kaç kişi dokunuyor".</li>
+<li><b>Satış görüşmesinde üç paket gösterin</b> (Smart, Plus, Pro). Diğerleri fiyat listesinde dursun.</li>
+<li><b>Yıllık peşin ödemeyi iki ay bedelsizle zorlayın.</b> Bu faiz ortamında en ucuz finansmanınız.</li>
+<li><b>Kurulumu faturalayın.</b> Hem gelir hem de ciddiyet filtresi; bedava kurulan sistem rafta kalır.</li>
+<li><b>12. ayda satışçı alın.</b> Kurucu satışının doğal tavanı otuz küsur hesaptır; tavanı kaldıran tek şey budur.</li>
+<li><b>Doğrulanmamış özelliği hak tablosuna yazmayın.</b> Tabloya yazmak taahhüttür.</li>
+<li><b>İlk yıl için kendinize maaş planlamayın.</b> Tablo bunu kaldırmıyor.</li>
+</ol>
+
+<h2>10. Kaynaklar ve varsayımlar</h2>
+<table><thead><tr><th>Veri</th><th>Değer</th><th>Tür</th></tr></thead><tbody>
+<tr><td>MaintainX / UpKeep / Limble / Fiix kullanıcı başı</td><td>21 ile 75 USD</td><td>fiyat rehberleri, 2026</td></tr>
+<tr><td>KOBİ aylık kayıp bandı</td><td>%3 ile %7</td><td>B2B SaaS kıyas çalışmaları, 2026</td></tr>
+<tr><td>Kaybın ilk 90 gündeki payı</td><td>%70</td><td>aynı</td></tr>
+<tr><td>Bakım yazılımı proje başarısızlığı</td><td>%40 ile %80</td><td>sektör araştırmaları</td></tr>
+<tr><td>Sanayide satış döngüsü</td><td>~130 gün</td><td>B2B satış kıyasları, 2026</td></tr>
+<tr><td>Politika faizi / yıl sonu TÜFE beklentisi</td><td>%37 / %29,2</td><td>TCMB, Temmuz 2026</td></tr>
+<tr><td>USD/TRY</td><td>47,4</td><td>piyasa, 30 Temmuz 2026</td></tr>
+<tr><td>64 GB RAM sınıfı adanmış sunucu</td><td>~64 EUR/ay</td><td>sağlayıcı fiyat listesi, 2026</td></tr>
+<tr><td>gpt-4o-mini / gömme</td><td>0,15 ve 0,60 / 0,02 USD milyon token</td><td>OpenAI fiyat sayfası</td></tr>
+<tr><td>KVKK yurt içi barındırma</td><td>genel zorunluluk yok</td><td>2024 sonrası aktarım yönetmeliği</td></tr>
+</tbody></table>
+<p class="mut"><b>Benim koyduğum, sizin düzeltmeniz gereken varsayımlar:</b> ayda 15 ilk görüşme,
+pilot dönüşümü %35, ilk 90 gün kaybı %25, destek 2,5 saat/hesap/ay, yıllık TL değer kaybı %20,
+sunucu 4.000 TL/ay. Bu altı sayı sonucun tamamını belirliyor.</p>
+
+<footer>Neryth iç değerlendirme belgesi · sürüm 2 · 31 Temmuz 2026 · Kâr paylaşımı iki kurucu
+arasında eşit varsayılmıştır. Bu belge yatırım tavsiyesi değildir.</footer>
+</div></body></html>
