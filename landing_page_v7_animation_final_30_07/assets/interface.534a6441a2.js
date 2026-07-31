@@ -227,6 +227,16 @@
         source.addEventListener('pointerenter', function () { selectBlueprint(key); });
         source.addEventListener('focus', function () { selectBlueprint(key); });
       });
+      /* idle motion only runs while the panel is on screen */
+      var panels = [].slice.call(document.querySelectorAll('[data-idle]'));
+      if (panels.length && 'IntersectionObserver' in window) {
+        var idleWatcher = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            entry.target.setAttribute('data-idle', entry.isIntersecting ? 'on' : 'off');
+          });
+        }, { rootMargin: '120px' });
+        panels.forEach(function (panel) { idleWatcher.observe(panel); });
+      }
       if ('IntersectionObserver' in window) {
         var walker = new IntersectionObserver(function (entries) {
           entries.forEach(function (entry) {

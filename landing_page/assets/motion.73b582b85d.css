@@ -422,6 +422,45 @@ html:not(.js) .sd-hero__cue { display:none; }
 .bp-stage--morph .bp-sheet { transform:translateZ(-26px) }
 .bp-stage--morph .bp__grid { transform:translateZ(-46px) }
 
+/* yavas salinim: panel kendi kendine hafifce doner, ekran disinda durur */
+.bp-orbit { position:absolute; inset:0; transform-style:preserve-3d; animation:bp-orbit 19s ease-in-out infinite; }
+@keyframes bp-orbit {
+  0%   { transform:rotateY(-6.5deg) rotateX(1.8deg) }
+  50%  { transform:rotateY(6.5deg) rotateX(-1.8deg) }
+  100% { transform:rotateY(-6.5deg) rotateX(1.8deg) }
+}
+.bp-stage--morph[data-idle="off"] .bp-orbit,
+.bp-stage--morph[data-idle="off"] .bp-field,
+.bp-stage--morph[data-idle="off"] .bp-scan { animation-play-state:paused; }
+
+/* en arkada yavas suzulen nokta alani */
+.bp-field {
+  position:absolute; inset:-14%; transform:translateZ(-78px); pointer-events:none; opacity:.5;
+  background-image:
+    radial-gradient(circle, rgba(251,248,241,.5) .7px, rgba(0,0,0,0) 1.4px),
+    radial-gradient(circle, rgba(232,180,104,.42) .6px, rgba(0,0,0,0) 1.3px);
+  background-size:52px 46px, 88px 74px;
+  background-position:0 0, 22px 30px;
+  animation:bp-field 34s linear infinite;
+}
+@keyframes bp-field {
+  from { background-position:0 0, 22px 30px }
+  to   { background-position:52px -46px, 110px -44px }
+}
+
+/* en onde ince tarama dokusu */
+.bp-scan {
+  position:absolute; inset:0; pointer-events:none; border-radius:inherit; overflow:hidden;
+  background:repeating-linear-gradient(180deg, rgba(251,248,241,.05) 0 1px, rgba(0,0,0,0) 1px 4px);
+  mix-blend-mode:screen; opacity:.5;
+  animation:bp-scan 7s linear infinite;
+}
+@keyframes bp-scan { from { background-position:0 0 } to { background-position:0 4px } }
+
+/* cizgi isimasi: koyu panelde kalem parlar */
+.sd-rail__bp .bp-layer--main svg { filter:drop-shadow(0 0 3px rgba(232,180,104,.45)); }
+.sd-rail__bp .bp-layer--detail svg { filter:drop-shadow(0 0 2px rgba(232,180,104,.24)); }
+
 /* cizgi kalemleri */
 .bp-stage [data-draw] {
   fill:none; stroke:var(--bp-ink, var(--accent)); stroke-linecap:round; stroke-linejoin:round;
@@ -499,6 +538,8 @@ html:not(.js) .sd-hero__cue { display:none; }
 
 @media (prefers-reduced-motion: reduce) {
   .bp-3d { transform:none; transition:none; }
+  .bp-orbit, .bp-field, .bp-scan { animation:none; }
+  .bp-field, .bp-scan { display:none; }
   .bp-stage [data-draw] { transition:none; stroke-dashoffset:0; }
   .bp-layer--note { opacity:1; transition:none; }
   .bp-stage--morph .bp { transition:none; }

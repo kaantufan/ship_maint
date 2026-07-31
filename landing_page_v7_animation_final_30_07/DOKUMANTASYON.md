@@ -194,6 +194,11 @@ Her çizim dört katmandan oluşur:
 | `detail` | iç detaylar (0.9 kalınlık, daha koyu ton) | kademeli olarak sonra |
 | `note` | ölçü çizgileri (ok tikli), kesit işareti, eksen, mono etiketler | en son belirir |
 
+- Panel kendi kendine yavaşça salınır (19 saniyelik döngü); nokta alanı 34
+  saniyede süzülür, tarama dokusu 7 saniyede kayar. Üçü de panel ekrandan
+  çıkınca `animation-play-state: paused` ile durur, hareket azaltıldığında
+  hiç çalışmaz.
+- Koyu yüzeyde kalem ışır: ana hat ve detay katmanlarına ölçülü `drop-shadow`.
 - Panel eğimi imleçten gelir: `--ptr-x` / `--ptr-y` kök değişkenleri, hareket
   azaltıldığında eğim tamamen kapanır.
 - Her çizilebilir öge `pathLength="100"` taşır; CSS tek bir
@@ -249,7 +254,7 @@ Bu anlık görüntünün üretildiği kaynak üzerinde `npm run quality:landing`
 test:landing:unit      179 pass / 0 fail
 check:landing-release  yapısal doğrulama geçti
 seo-check              PASS (14 sayfa, 14 sitemap URL)
-performance-budget     PASS (HTML 8.4 KB, CSS 17.9 KB, JS 3.3 KB brotli)
+performance-budget     PASS (HTML 8.4 KB, CSS 18.3 KB, JS 3.4 KB brotli)
 playwright             132 passed
 ```
 
