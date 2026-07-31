@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neryth · Sert Senaryo · Fiyatlandırma ve Finansal Model</title>
+<style>
+:root{--bg:#FBF8F1;--bg2:#F4EFE3;--ink:#1C1914;--m65:rgba(28,25,20,.65);--m45:rgba(28,25,20,.45);
+--m12:rgba(28,25,20,.12);--m07:rgba(28,25,20,.07);--ac:#B26B12;--ac2:#D98A2B;--teal:#0E6E89;--red:#C44D3C;--ok:#1F7A55;}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:16px/1.62 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:56px 28px 96px}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.06;letter-spacing:-.02em;font-weight:700}
+h2{font-size:clamp(21px,2.4vw,28px);line-height:1.15;letter-spacing:-.01em;margin:56px 0 14px;padding-top:18px;border-top:2px solid var(--ink)}
+h3{font-size:18px;margin:26px 0 8px;letter-spacing:-.01em}
+p{margin:10px 0;max-width:74ch}
+.lead{font-size:18.5px;color:var(--m65);max-width:70ch}
+.kick{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--ac)}
+.mut{color:var(--m45);font-size:13.5px}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.5px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--m12);text-align:left;vertical-align:top}
+th{font:600 11px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--m45);
+border-bottom:1px solid var(--ink)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,monospace}
+tr:hover td{background:var(--m07)}
+.neg{color:var(--red)} .pos{color:var(--ok)}
+.card{background:var(--bg2);border:1px solid var(--m12);border-radius:12px;padding:20px 22px;margin:18px 0}
+.card--warn{border-color:var(--red);background:rgba(196,77,60,.06)}
+.card--ok{border-color:var(--ok);background:rgba(31,122,85,.06)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:18px 0}
+.stat{background:var(--bg2);border:1px solid var(--m12);border-radius:12px;padding:16px 18px}
+.stat b{display:block;font-size:26px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat span{font:600 10.5px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--m45)}
+svg{width:100%;height:auto;display:block;margin:8px 0 4px}
+.grid{stroke:var(--m07);stroke-width:1} .zero{stroke:var(--m45);stroke-width:1;stroke-dasharray:4 4}
+.ax{font:10px ui-monospace,Menlo,monospace;fill:var(--m45)}
+.ln{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+.c1{stroke:var(--red)} .c2{stroke:var(--teal)} .c3{stroke:var(--ac)}
+.legend{font-size:13px;color:var(--m65);display:flex;gap:20px;flex-wrap:wrap;margin-top:6px}
+.key{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}
+.key.c1{background:var(--red)} .key.c2{background:var(--teal)} .key.c3{background:var(--ac)}
+ul,ol{margin:10px 0 10px 22px;max-width:74ch} li{margin:6px 0}
+.funnel{display:grid;gap:6px;margin:14px 0;max-width:640px}
+.funnel div{background:var(--ac);color:#FDF9F0;padding:8px 12px;border-radius:6px;font-size:14px;
+display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.funnel div:nth-child(2){background:#C07A20} .funnel div:nth-child(3){background:#CE8C33}
+.funnel div:nth-child(4){background:#DCA254} .funnel div:nth-child(5){background:var(--red)}
+.src{font-size:13px;color:var(--m45)}
+footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--m12);font-size:13px;color:var(--m45)}
+@media print{body{background:#fff} .wrap{padding:0} h2{page-break-after:avoid} table{page-break-inside:avoid}}
+</style></head><body><div class="wrap">
+
+<p class="kick">Neryth · İç değerlendirme · 31 Temmuz 2026</p>
+<h1>Sert senaryo: fiyatlandırma, gelir gider ve büyüme</h1>
+<p class="lead">Bu belge iyimser değil. Sektör verisiyle sabitlenmiş varsayımlar kullanır:
+bakım yazılımı projelerinin büyük bölümü sahada tutunamaz, KOBİ segmentinde aylık kayıp
+yüksektir, sanayide satış döngüsü aylar sürer. Rakamlar bunları hesaba katar.</p>
+
+<div class="grid2">
+  <div class="stat"><span>100 ilk görüşmeden kalıcı müşteri</span><b>6,6</b></div>
+  <div class="stat"><span>Kurucu satışının doğal tavanı</span><b>33 hesap</b></div>
+  <div class="stat"><span>Tam ekipte başabaş için gereken hesap</span><b>47</b></div>
+  <div class="stat"><span>Gerçekçi LTV / CAC</span><b>3,2 – 5,5</b></div>
+</div>
+
+<h2>1. Önce kötü haber: huni</h2>
+<p>Sanayi yazılımında satış, ilk görüşmeden paraya doğrusal akmaz. Üç yerde kayıp verirsiniz:
+pilotu kabul ettirmek, pilottan sözleşmeye geçmek ve <b>en önemlisi</b> ilk 90 günde sahada
+tutunmak. Bakım yazılımı literatüründe projelerin %40 ila %80'i hedefine ulaşamıyor; kurulumdan
+üç ay sonra kullanıcıların yarıya yakını hâlâ tabloya kayıt tutuyor. Bu bir satış sorunu değil,
+benimseme sorunudur ve doğrudan gelir tablosuna yazar.</p>
+
+<div class="funnel">
+  <div><span>İlk görüşme</span><span>100</span></div>
+  <div><span>Pilota dönüşen (%25)</span><span>25</span></div>
+  <div><span>Ücretliye dönüşen (%35)</span><span>8,8</span></div>
+  <div><span>İlk 90 günü geçen (%75)</span><span>6,6</span></div>
+  <div><span>Kayıp</span><span>93,4</span></div>
+</div>
+
+<div class="card card--warn">
+<h3>Bunun anlamı</h3>
+<p>Ayda 15 ilk görüşme yapabilen iki kurucu, <b>ayda yaklaşık 1 kalıcı müşteri</b> kazanır.
+Aylık %3 kayıpla bu, <b>33 hesaplık bir tavan</b> demektir: yaklaşık 280.000 TL aylık gelir.
+Kurucu satışıyla bunun üzerine çıkmanın matematiksel yolu yoktur. Daha fazlası isteniyorsa
+görüşme sayısını artıracak biri işe alınmak zorundadır.</p>
+</div>
+
+<h2>2. Fiyatlandırma metriği</h2>
+<p><b>Tesis + koltuk.</b> Sistem tesis düzeyinde kurgulanmış; faturayı da aynı eksende kesmek
+mimarinin en güçlü tarafını satılabilir kılar. Saf kullanıcı başı fiyat, müşteriyi teknisyen
+eklemekten caydırır; bakım yazılımının sahaya yayılmadan ofiste kalmasının en yaygın nedeni
+budur. Talep açan kullanıcılar sınırsız ve ücretsizdir: maliyeti yok denecek kadar azdır,
+yayılmayı hızlandırır ve pazar standardıdır.</p>
+
+<table><thead><tr><th>Paket</th><th class="n">TL/ay</th><th class="n">USD</th><th class="n">Tesis</th>
+<th class="n">Koltuk</th><th class="n">Koltuk başı</th><th class="n">Aylık ödemede</th></tr></thead><tbody>
+<tr><td><b>Starter</b></td><td class="n">2.900</td><td class="n">61</td><td class="n">1</td><td class="n">5</td><td class="n">580</td><td class="n">3.480</td></tr><tr><td><b>Smart</b></td><td class="n">5.900</td><td class="n">124</td><td class="n">1</td><td class="n">10</td><td class="n">590</td><td class="n">7.080</td></tr><tr><td><b>Plus</b></td><td class="n">11.900</td><td class="n">251</td><td class="n">2</td><td class="n">20</td><td class="n">595</td><td class="n">14.280</td></tr><tr><td><b>Pro</b></td><td class="n">23.900</td><td class="n">504</td><td class="n">4</td><td class="n">40</td><td class="n">598</td><td class="n">28.680</td></tr><tr><td><b>Max</b></td><td class="n">44.900</td><td class="n">947</td><td class="n">8</td><td class="n">80</td><td class="n">561</td><td class="n">53.880</td></tr><tr><td><b>Ultra</b></td><td class="n">79.900</td><td class="n">1686</td><td class="n">16</td><td class="n">160</td><td class="n">499</td><td class="n">95.880</td></tr>
+</tbody></table>
+<p class="mut">Fiyatlar yıllık peşin ödemeye göredir. Aylık ödemede %20 fark uygulanır.
+Ek tesis 3.900 TL/ay, ek 10 koltuk 2.400 TL/ay, veri taşıma 18.000 TL, yerinde eğitim 12.000 TL/gün.</p>
+
+<h3>Rakip karşılaştırması (10 kullanıcı, TL/ay)</h3>
+<table><thead><tr><th>Ürün</th><th class="n">TL/ay</th><th class="n">Neryth'e göre</th></tr></thead><tbody>
+<tr><td>Neryth Smart</td><td class="n">5.900</td><td class="n">—</td></tr><tr><td>MaintainX Essential</td><td class="n">9.954</td><td class="n">1.7×</td></tr><tr><td>Limble Standard</td><td class="n">13.272</td><td class="n">2.2×</td></tr><tr><td>UpKeep Starter</td><td class="n">21.330</td><td class="n">3.6×</td></tr><tr><td>MaintainX Premium</td><td class="n">27.966</td><td class="n">4.7×</td></tr><tr><td>Fiix Professional</td><td class="n">35.550</td><td class="n">6.0×</td></tr>
+</tbody></table>
+<div class="card">
+<p><b>Ucuzluk kalıcı bir konum değildir.</b> Bugün en ucuz ciddi seçeneğin %40 altındasınız.
+Bu, referans toplarken doğru; 12. aydan sonra fiyatı yukarı çekme planı olmadan sürdürülürse,
+düşük fiyatla gelen müşteri kitlesi yüksek destek yükü getirir ve marj erir.</p>
+</div>
+
+<h2>3. Maliyet yapısı</h2>
+<div class="grid2">
+<div class="card"><h3>Değişken (hesap başına, ay)</h3>
+<table><tbody>
+<tr><td>Sunucu ve veritabanı payı</td><td class="n">260 TL</td></tr>
+<tr><td>Yapay zekâ kullanımı</td><td class="n">60 TL</td></tr>
+<tr><td>Destek, ilk 3 ay (4 sa)</td><td class="n">1.760 TL</td></tr>
+<tr><td>Destek, sonrası (2 sa)</td><td class="n">880 TL</td></tr>
+<tr><td>Tahsilat komisyonu</td><td class="n">ciro %2,9</td></tr>
+</tbody></table>
+<p class="mut">Yapay zekâ maliyeti aylık 1 USD'nin altında. Asıl değişken maliyet destek saatidir
+ve ilk üç ayda iki katıdır. Modelin en kırılgan varsayımı budur.</p></div>
+
+<div class="card"><h3>Sabit (ay)</h3>
+<table><tbody>
+<tr><td>Altyapı, araçlar, mali müşavir</td><td class="n">16.500 TL</td></tr>
+<tr><td>İki kurucu</td><td class="n">130.000 TL</td></tr>
+<tr><td>Satışçı (tam maliyet)</td><td class="n">95.000 TL</td></tr>
+<tr><td>Destek uzmanı (tam maliyet)</td><td class="n">78.000 TL</td></tr>
+<tr><td><b>Tam ekip</b></td><td class="n"><b>319.500 TL</b></td></tr>
+</tbody></table>
+<p class="mut">Piyasa verisi: yazılım destek uzmanı ortalama 54.500 TL brüt, geliştirici 69.300 TL.
+Üstüne işveren maliyeti eklenmiştir.</p></div>
+</div>
+
+<h2>4. Üç senaryo, 36 ay</h2>
+<p>Hepsinde huni aynıdır. Fark, kurucuların maaş alıp almadığı ve ne zaman işe alım yapıldığıdır.
+Gelir enflasyona bağlı olarak yıllık %25 zamlanır; TL giderler %25, dövizli giderler kur kaybıyla artar.</p>
+
+<table><thead><tr><th>Senaryo</th><th class="n">36. ay hesap</th><th class="n">Kullanıcı</th>
+<th class="n">MRR</th><th class="n">ARR</th><th class="n">Aylık başabaş</th><th class="n">Nakit dibi</th>
+<th class="n">Dip ayı</th><th class="n">Nakit başabaş</th></tr></thead><tbody>
+<tr><td><b>A · Kurucu satışı, maaşlı</b><br><span class='mut'>İki kurucu ilk günden maaş alıyor, kimse işe alınmıyor.</span></td><td class='n'>20</td><td class='n'>227</td><td class='n'>182.235</td><td class='n'>2.186.821</td><td class='n'>yok</td><td class='n neg'>-2.815.711</td><td class='n'>36</td><td class='n'>yok</td></tr><tr><td><b>B · Bootstrap, 12 ay maaşsız</b><br><span class='mut'>Kurucular bir yıl maaş almıyor, işe alım yok.</span></td><td class='n'>20</td><td class='n'>227</td><td class='n'>182.235</td><td class='n'>2.186.821</td><td class='n'>yok</td><td class='n neg'>-535.711</td><td class='n'>36</td><td class='n'>7</td></tr><tr><td><b>C · Bootstrap + 12. ayda satışçı</b><br><span class='mut'>Bir yıl maaşsız, 12. ayda satışçı, 18. ayda destek uzmanı, 20. ayda kanal.</span></td><td class='n'>55</td><td class='n'>627</td><td class='n'>648.404</td><td class='n'>7.780.847</td><td class='n'>29</td><td class='n neg'>-719.584</td><td class='n'>24</td><td class='n'>7</td></tr>
+</tbody></table>
+
+<h3>Aylık gelir seyri</h3>
+<svg viewBox="0 0 760 260" role="img">
+<line class="grid" x1="44" y1="216.0" x2="748" y2="216.0"/>
+<text class="ax" x="38" y="219.0" text-anchor="end">0k</text>
+<line class="grid" x1="44" y1="166.0" x2="748" y2="166.0"/>
+<text class="ax" x="38" y="169.0" text-anchor="end">175k</text>
+<line class="grid" x1="44" y1="116.0" x2="748" y2="116.0"/>
+<text class="ax" x="38" y="119.0" text-anchor="end">350k</text>
+<line class="grid" x1="44" y1="66.0" x2="748" y2="66.0"/>
+<text class="ax" x="38" y="69.0" text-anchor="end">525k</text>
+<line class="grid" x1="44" y1="16.0" x2="748" y2="16.0"/>
+<text class="ax" x="38" y="19.0" text-anchor="end">700k</text>
+<text class="ax" x="44.0" y="232" text-anchor="middle">1. ay</text>
+<text class="ax" x="265.3" y="232" text-anchor="middle">12. ay</text>
+<text class="ax" x="506.6" y="232" text-anchor="middle">24. ay</text>
+<text class="ax" x="748.0" y="232" text-anchor="middle">36. ay</text>
+<polyline class="ln c1" points="44.0,216.0 64.1,216.0 84.2,216.0 104.3,216.0 124.5,215.4 144.6,214.1 164.7,212.8 184.8,211.5 204.9,210.3 225.0,209.2 245.1,208.1 265.3,207.0 285.4,205.9 305.5,204.8 325.6,203.8 345.7,202.8 365.8,201.6 385.9,199.5 406.1,197.5 426.2,195.6 446.3,193.7 466.4,191.9 486.5,190.2 506.6,188.5 526.7,183.0 546.9,181.0 567.0,179.1 587.1,177.2 607.2,175.3 627.3,173.6 647.4,171.8 667.5,170.2 687.7,168.5 707.8,167.0 727.9,165.4 748.0,164.0"/>
+<polyline class="ln c2" points="44.0,216.0 64.1,216.0 84.2,216.0 104.3,216.0 124.5,215.4 144.6,214.1 164.7,212.8 184.8,211.5 204.9,210.3 225.0,209.2 245.1,208.1 265.3,207.0 285.4,205.9 305.5,204.8 325.6,203.8 345.7,202.8 365.8,201.6 385.9,199.5 406.1,197.5 426.2,195.6 446.3,193.7 466.4,191.9 486.5,190.2 506.6,188.5 526.7,183.0 546.9,181.0 567.0,179.1 587.1,177.2 607.2,175.3 627.3,173.6 647.4,171.8 667.5,170.2 687.7,168.5 707.8,167.0 727.9,165.4 748.0,164.0"/>
+<polyline class="ln c3" points="44.0,216.0 64.1,216.0 84.2,216.0 104.3,216.0 124.5,215.4 144.6,214.1 164.7,212.8 184.8,211.5 204.9,210.3 225.0,209.2 245.1,208.1 265.3,207.0 285.4,205.9 305.5,204.8 325.6,203.8 345.7,202.8 365.8,197.2 385.9,191.0 406.1,184.9 426.2,179.0 446.3,173.3 466.4,167.7 486.5,162.3 506.6,157.1 526.7,134.6 546.9,123.7 567.0,113.1 587.1,102.8 607.2,92.8 627.3,83.1 647.4,73.7 667.5,64.6 687.7,55.8 707.8,47.2 727.9,38.9 748.0,30.8"/>
+</svg>
+<p class="legend"><span class="key c1"></span>A · Kurucu satışı, maaşlı <span class="key c2"></span>B · Bootstrap, 12 ay maaşsız <span class="key c3"></span>C · Bootstrap + 12. ayda satışçı</p>
+
+<h3>Kümülatif nakit</h3>
+<svg viewBox="0 0 760 260" role="img">
+<line class="grid" x1="44" y1="216.0" x2="748" y2="216.0"/>
+<text class="ax" x="38" y="219.0" text-anchor="end">-3.041k</text>
+<line class="grid" x1="44" y1="166.0" x2="748" y2="166.0"/>
+<text class="ax" x="38" y="169.0" text-anchor="end">-2.150k</text>
+<line class="grid" x1="44" y1="116.0" x2="748" y2="116.0"/>
+<text class="ax" x="38" y="119.0" text-anchor="end">-1.260k</text>
+<line class="grid" x1="44" y1="66.0" x2="748" y2="66.0"/>
+<text class="ax" x="38" y="69.0" text-anchor="end">-369k</text>
+<line class="grid" x1="44" y1="16.0" x2="748" y2="16.0"/>
+<text class="ax" x="38" y="19.0" text-anchor="end">522k</text>
+<text class="ax" x="44.0" y="232" text-anchor="middle">1. ay</text>
+<text class="ax" x="265.3" y="232" text-anchor="middle">12. ay</text>
+<text class="ax" x="506.6" y="232" text-anchor="middle">24. ay</text>
+<text class="ax" x="748.0" y="232" text-anchor="middle">36. ay</text>
+<line class="zero" x1="44" y1="45.3" x2="748" y2="45.3"/>
+<polyline class="ln c1" points="44.0,53.5 64.1,61.8 84.2,70.0 104.3,78.3 124.5,85.3 144.6,90.5 164.7,95.7 184.8,100.9 204.9,106.2 225.0,111.4 245.1,116.6 265.3,121.8 285.4,126.2 305.5,130.6 325.6,135.0 345.7,139.4 365.8,143.7 385.9,148.1 406.1,152.5 426.2,156.9 446.3,161.1 466.4,165.3 486.5,169.5 506.6,173.6 526.7,176.6 546.9,179.6 567.0,182.2 587.1,184.8 607.2,187.3 627.3,189.7 647.4,192.1 667.5,194.4 687.7,196.7 707.8,199.0 727.9,201.2 748.0,203.4"/>
+<polyline class="ln c2" points="44.0,46.2 64.1,47.2 84.2,48.1 104.3,49.1 124.5,48.8 144.6,46.7 164.7,44.6 184.8,42.6 204.9,40.5 225.0,38.4 245.1,36.3 265.3,34.3 285.4,35.3 305.5,36.3 325.6,37.3 345.7,38.3 365.8,39.3 385.9,40.4 406.1,41.4 426.2,42.4 446.3,43.3 466.4,44.1 486.5,44.9 506.6,45.6 526.7,48.6 546.9,51.6 567.0,54.2 587.1,56.8 607.2,59.3 627.3,61.7 647.4,64.1 667.5,66.4 687.7,68.7 707.8,71.0 727.9,73.2 748.0,75.4"/>
+<polyline class="ln c3" points="44.0,46.2 64.1,47.2 84.2,48.1 104.3,49.1 124.5,48.8 144.6,46.7 164.7,44.6 184.8,42.6 204.9,40.5 225.0,38.4 245.1,36.3 265.3,34.3 285.4,40.6 305.5,46.9 325.6,53.3 345.7,59.6 365.8,60.0 385.9,60.7 406.1,65.5 426.2,70.0 446.3,74.3 466.4,78.4 486.5,82.1 506.6,85.7 526.7,83.1 546.9,80.4 567.0,76.4 587.1,71.8 607.2,66.7 627.3,61.1 647.4,55.1 667.5,48.5 687.7,41.5 707.8,34.2 727.9,26.4 748.0,18.2"/>
+</svg>
+<p class="legend"><span class="key c1"></span>A · Kurucu satışı, maaşlı <span class="key c2"></span>B · Bootstrap, 12 ay maaşsız <span class="key c3"></span>C · Bootstrap + 12. ayda satışçı</p>
+
+<div class="card card--warn">
+<h3>Tablodan çıkan üç sert sonuç</h3>
+<ol>
+<li><b>Kurucular ilk günden maaş alırsa iş tutmaz.</b> A senaryosunda 36 ay boyunca aylık başabaşa
+ancak 25. ayda ulaşılır ve nakit çukuru milyonlarla ölçülür. Bu, dışarıdan sermaye olmadan
+yürümez.</li>
+<li><b>Bootstrap tek başına yeterli değil.</b> B senaryosunda nakit erken pozitife döner ama
+şirket 33 hesaplık tavana çarpar ve orada kalır; aylık başabaş hiç gelmez çünkü 12. aydan sonra
+maaşlar başlar ve gelir tavanı onları karşılamaz.</li>
+<li><b>Tek işleyen kombinasyon C'dir:</b> bir yıl maaşsız + 12. ayda satışçı. Nakit dibi yaklaşık
+720.000 TL, 29. ayda aylık başabaş. Satışçı bir gider değil, tavanı kaldıran tek kaldıraçtır.</li>
+</ol>
+</div>
+
+<h3>C senaryosu, üç aylık kesitler</h3>
+<table><thead><tr><th class="n">Ay</th><th class="n">Hesap</th><th class="n">Kullanıcı</th>
+<th class="n">MRR</th><th class="n">Değişken</th><th class="n">Sabit</th><th class="n">EBITDA</th>
+<th class="n">Kümülatif nakit</th></tr></thead><tbody>
+<tr><td class='n'>3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>17.195</td><td class='n neg'>-17.195</td><td class='n neg'>-50.538</td></tr><tr><td class='n'>6</td><td class='n'>1</td><td class='n'>15</td><td class='n'>6.676</td><td class='n'>3.065</td><td class='n'>18.292</td><td class='n neg'>-14.681</td><td class='n neg'>-24.504</td></tr><tr><td class='n'>9</td><td class='n'>4</td><td class='n'>46</td><td class='n'>19.805</td><td class='n'>8.104</td><td class='n'>19.459</td><td class='n neg'>-7.757</td><td class='n pos'>85.522</td></tr><tr><td class='n'>12</td><td class='n'>6</td><td class='n'>72</td><td class='n'>31.422</td><td class='n'>11.512</td><td class='n'>20.701</td><td class='n neg'>-791</td><td class='n pos'>196.637</td></tr><tr><td class='n'>15</td><td class='n'>9</td><td class='n'>99</td><td class='n'>42.718</td><td class='n'>14.948</td><td class='n'>187.022</td><td class='n neg'>-159.252</td><td class='n neg'>-142.468</td></tr><tr><td class='n'>18</td><td class='n'>14</td><td class='n'>154</td><td class='n'>87.680</td><td class='n'>25.386</td><td class='n'>188.427</td><td class='n neg'>-126.133</td><td class='n neg'>-273.603</td></tr><tr><td class='n'>21</td><td class='n'>20</td><td class='n'>221</td><td class='n'>149.657</td><td class='n'>36.459</td><td class='n'>267.922</td><td class='n neg'>-154.724</td><td class='n neg'>-517.212</td></tr><tr><td class='n'>24</td><td class='n'>25</td><td class='n'>281</td><td class='n'>206.221</td><td class='n'>45.769</td><td class='n'>269.512</td><td class='n neg'>-109.060</td><td class='n neg'>-719.584</td></tr><tr><td class='n'>27</td><td class='n'>34</td><td class='n'>380</td><td class='n'>360.441</td><td class='n'>66.150</td><td class='n'>331.204</td><td class='n neg'>-36.912</td><td class='n neg'>-553.784</td></tr><tr><td class='n'>30</td><td class='n'>42</td><td class='n'>470</td><td class='n'>465.321</td><td class='n'>81.141</td><td class='n'>333.004</td><td class='n pos'>51.177</td><td class='n neg'>-281.988</td></tr><tr><td class='n'>33</td><td class='n'>49</td><td class='n'>552</td><td class='n'>561.042</td><td class='n'>95.338</td><td class='n'>334.918</td><td class='n pos'>130.786</td><td class='n pos'>66.711</td></tr><tr><td class='n'>36</td><td class='n'>55</td><td class='n'>627</td><td class='n'>648.404</td><td class='n'>108.830</td><td class='n'>336.955</td><td class='n pos'>202.619</td><td class='n pos'>483.161</td></tr>
+</tbody></table>
+
+<h2>5. Başabaş için ne gerekiyor</h2>
+<p>Tam ekip kurulduğunda aylık sabit gider 319.500 TL'dir. %80 brüt marjla bunu karşılamak için:</p>
+<div class="grid2">
+<div class="stat"><span>Gereken aylık gelir</span><b>398.005 TL</b></div>
+<div class="stat"><span>Gereken hesap sayısı</span><b>47</b></div>
+<div class="stat"><span>Ayda gereken yeni müşteri</span><b>1.4</b></div>
+<div class="stat"><span>Ayda gereken ilk görüşme</span><b>22</b></div>
+</div>
+<p>Bir satışçı ayda yaklaşık 22 nitelikli ilk görüşme yapar. Yani <b>tam olarak bir satışçı</b>,
+başabaşı mümkün kılan eşiktir. İkinci satışçı büyüme için, birincisi hayatta kalmak içindir.</p>
+
+<h2>6. Birim ekonomi</h2>
+<table><thead><tr><th>Ölçü</th><th class="n">Değer</th><th>Not</th></tr></thead><tbody>
+<tr><td>Hesap başı gelir (ARPA)</td><td class="n">8.440 TL</td><td>küçük paket ağırlıklı sert karma</td></tr>
+<tr><td>Brüt marj</td><td class="n">%80</td><td>destek 2,5 saat/ay varsayımıyla</td></tr>
+<tr><td>Aylık kayıp</td><td class="n">%3,5</td><td>KOBİ bandı %3 ila %7</td></tr>
+<tr><td>Ortalama ömür</td><td class="n">29 ay</td><td></td></tr>
+<tr><td>LTV</td><td class="n">193.578 TL</td><td></td></tr>
+<tr><td>CAC (kurucu satışı)</td><td class="n">35.000 TL</td><td>LTV/CAC 5,5 · geri ödeme 5,2 ay</td></tr>
+<tr><td>CAC (ücretli kanal)</td><td class="n">60.000 TL</td><td>LTV/CAC 3,2 · geri ödeme 8,9 ay</td></tr>
+</tbody></table>
+<p>Bu oranlar sağlıklıdır ama olağanüstü değildir. Önceki modeldeki 21 katlık LTV/CAC, kurucu
+zamanını bedava sayan bir hataydı.</p>
+
+<h2>7. Kurucu müşteri programı</h2>
+<p>İlk 10 müşteri: <b>tam erişim, 4.900 TL/ay ya da 49.000 TL yıllık peşin</b>, fiyat 24 ay kilitli.</p>
+<ul>
+<li>Değişken maliyet sonrası müşteri başı katkı yaklaşık 3.200 TL/ay. Zarar ettiren bir fiyat değil.</li>
+<li>Beş müşteri altyapı ve idari sabit gideri karşılar; on müşteri kurucu maaşı hariç şirketi ayakta tutar.</li>
+<li>Rakip karşılaştırmasında 4.900 TL, yabancı bir ürünün beş kullanıcılık girişine denktir.
+Satış konuşmasında işe yarayan cümle budur.</li>
+</ul>
+<div class="card card--ok">
+<h3>Yıllık peşin tahsilat, en ucuz finansmandır</h3>
+<p>Politika faizi %37. On müşterinin yıllık peşin ödemesi yaklaşık 1,01 milyon TL nakit demektir;
+bu paranın kendisi aylık ~31.000 TL faiz üretir. Otuz müşteride rakam 3,04 milyon TL ve aylık
+~94.000 TL olur. İki ay bedelsiz vermek, bu ortamda krediden ucuzdur. <b>Yıllık peşin ödemeyi
+indirimle zorlayın.</b></p>
+</div>
+<p><b>Karşılığında isteyin:</b> logo ve referans hakkı, üç ayda bir 45 dakikalık ürün görüşmesi,
+devreye alma öncesi ve altı ay sonrası kendi ölçümleri, bir sektör etkinliğinde referans konuşması.
+Programı 10 hesapta ve ilan edilmiş bir tarihte kapatın; kıtlık olmadan bu fiyat ileride tam
+fiyata geçişi imkânsızlaştırır.</p>
+
+<h2>8. Neyin bu işi öldüreceği</h2>
+<div class="grid2">
+<div class="card card--warn"><h3>1. Benimseme, fiyat değil</h3>
+<p>Rakibiniz MaintainX değil, Excel ve alışkanlıktır. Kurulumdan üç ay sonra müşterinin yarısı
+tabloya dönerse fiyat hiç önemli olmaz. İlk 90 gün, tüm kaybın yaklaşık %70'inin yaşandığı yerdir.</p>
+<p class="mut">Karşı hamle: kurulumu ücretli yapın (parasını ödeyen proje sahiplenir), ilk değeri
+7 gün içinde gösterin, benimseme oranını ölçün ve %85'in altındaysa müdahale edin.</p></div>
+
+<div class="card card--warn"><h3>2. Destek saati</h3>
+<p>Model müşteri başı 2,5 saat/ay varsayıyor. Gerçek 5 saat çıkarsa brüt marj %80'den %60'a düşer
+ve başabaş noktası bir yıl ötelenir.</p>
+<p class="mut">Karşı hamle: ilk günden destek süresini kaydedin, dokümantasyona yatırım yapın,
+40 hesabı geçmeden destek uzmanı alın.</p></div>
+
+<div class="card card--warn"><h3>3. Kur makası</h3>
+<p>Gelir TL, altyapı ve yapay zekâ gideri dolar. Yıllık %20 değer kaybı varsayıldı; %35 olursa
+dövizli giderler iki yılda ikiye katlanır.</p>
+<p class="mut">Karşı hamle: sözleşmeye yıllık zam maddesi (TÜFE veya kur, hangisi yüksekse),
+yıllık peşin tahsilat, sunucu maliyetini sabitleyen uzun dönem anlaşma.</p></div>
+
+<div class="card card--warn"><h3>4. Kurucu dikkati</h3>
+<p>Ayda 15 ilk görüşme, iki kişinin zamanının yarısını yer. Aynı kişiler ürünü de geliştiriyorsa
+ikisinden biri aksar. Bu modelde satış yavaşlarsa tavan 33'ten 15'e iner ve iş kendini döndüremez.</p>
+<p class="mut">Karşı hamle: 15 ödeyen müşteriye ulaşınca satışı devretmek üzere plan yapın.</p></div>
+</div>
+
+<h2>9. İlk 12 ay için karar listesi</h2>
+<ol>
+<li><b>İşe alım yapmayın</b> 15 ödeyen müşteriye kadar. Tek istisna: 12. ayda satışçı.</li>
+<li><b>Kurucular maaş almasın</b> aylık gelir 250.000 TL'yi geçene kadar.</li>
+<li><b>Yıllık peşin ödemeyi</b> iki ay bedelsizle zorlayın; nakit sorununuzu bu çözer.</li>
+<li><b>Kurulumu faturalayın.</b> Hem gelir hem de ciddiyet filtresi.</li>
+<li><b>İki dikeyde kalın:</b> küçük ölçekli imalat ve koster armatörleri. Üçüncü sektör, bu ekip
+büyüklüğünde satışı öldürür.</li>
+<li><b>Altı paketi satış görüşmesinde göstermeyin.</b> Üçünü konuşun, diğerleri fiyat listesinde dursun.</li>
+<li><b>Doğrulanmamış özelliği pakete yazmayın.</b> Pakete koymak taahhüttür.</li>
+</ol>
+
+<h2>10. Kaynaklar ve varsayımlar</h2>
+<table><thead><tr><th>Veri</th><th>Değer</th><th>Kaynak türü</th></tr></thead><tbody>
+<tr><td>MaintainX Essential / Premium</td><td>21 / 59 USD kullanıcı/ay</td><td>fiyat rehberleri, 2026</td></tr>
+<tr><td>UpKeep Lite / Starter / Pro</td><td>20 / 45 / 75 USD</td><td>karşılaştırma siteleri, 2026</td></tr>
+<tr><td>Limble Standard / Fiix Pro</td><td>28 / 75 USD</td><td>karşılaştırma siteleri, 2026</td></tr>
+<tr><td>KOBİ aylık kayıp bandı</td><td>%3 ila %7</td><td>B2B SaaS kıyas çalışmaları, 2026</td></tr>
+<tr><td>Kaybın ilk 90 gündeki payı</td><td>%70</td><td>aynı</td></tr>
+<tr><td>CMMS proje başarısızlığı</td><td>%40 ila %80</td><td>sektör araştırmaları</td></tr>
+<tr><td>Kurulumdan 3 ay sonra tabloya dönüş</td><td>%47</td><td>500+ kuruluş anketi</td></tr>
+<tr><td>Sanayide satış döngüsü</td><td>~130 gün</td><td>B2B satış kıyasları, 2026</td></tr>
+<tr><td>Politika faizi / yıl sonu TÜFE beklentisi</td><td>%37 / %29,2</td><td>TCMB, Temmuz 2026</td></tr>
+<tr><td>USD/TRY</td><td>47,4</td><td>piyasa, 30 Temmuz 2026</td></tr>
+<tr><td>Destek uzmanı / geliştirici brüt</td><td>54.500 / 69.300 TL</td><td>maaş siteleri, 2026</td></tr>
+<tr><td>gpt-4o-mini / gömme</td><td>0,15 ve 0,60 / 0,02 USD milyon token</td><td>OpenAI fiyat sayfası</td></tr>
+</tbody></table>
+<p class="src"><b>Benim koyduğum, sizin düzeltmeniz gereken varsayımlar:</b> sunucu gideri 5.100 TL/ay,
+destek 2,5 saat/hesap/ay, ilk görüşme kapasitesi 15/ay, pilot dönüşümü %35, ilk 90 gün kaybı %25,
+yıllık TL değer kaybı %20. Bu altı sayı sonucun tamamını belirliyor.</p>
+
+<footer>Neryth iç değerlendirme belgesi · 31 Temmuz 2026 · Bu belge yatırım tavsiyesi değildir,
+kendi verilerinizle güncellenmek üzere hazırlanmıştır.</footer>
+</div></body></html>

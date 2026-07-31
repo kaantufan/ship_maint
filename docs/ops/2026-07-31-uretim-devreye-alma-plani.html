@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neryth · Üretim Devreye Alma ve Güvenlik Planı</title>
+<style>
+:root{--bg:#FBF8F1;--bg2:#F4EFE3;--ink:#1C1914;--m65:rgba(28,25,20,.65);--m45:rgba(28,25,20,.45);
+--m12:rgba(28,25,20,.12);--m07:rgba(28,25,20,.07);--ac:#B26B12;--teal:#0E6E89;--red:#C44D3C;--ok:#1F7A55}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:16px/1.62 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1140px;margin:0 auto;padding:52px 26px 90px}
+h1{font-size:clamp(27px,3.8vw,40px);line-height:1.07;letter-spacing:-.02em}
+h2{font-size:clamp(20px,2.3vw,27px);margin:50px 0 12px;padding-top:16px;border-top:2px solid var(--ink);letter-spacing:-.01em}
+h3{font-size:17.5px;margin:26px 0 8px}
+h4{font-size:14.5px;margin:16px 0 6px;font-family:ui-monospace,Menlo,monospace}
+p{margin:10px 0;max-width:78ch}.lead{font-size:18px;color:var(--m65);max-width:72ch}
+.kick{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--ac)}
+.mut{color:var(--m45);font-size:13px}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+th,td{padding:8px 9px;border-bottom:1px solid var(--m12);text-align:left;vertical-align:top}
+th{font:600 10.5px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--m45);border-bottom:1px solid var(--ink)}
+td.c{text-align:center;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+tr:hover td{background:var(--m07)}
+.p0{color:var(--red);font-weight:700}.p1{color:var(--ac);font-weight:700}.p2{color:var(--m45);font-weight:700}
+.yes{color:var(--ok);font-weight:600}.no{color:var(--red);font-weight:600}
+.card{background:var(--bg2);border:1px solid var(--m12);border-radius:12px;padding:18px 20px;margin:16px 0}
+.card--warn{border-color:var(--red);background:rgba(196,77,60,.06)}
+.card--ok{border-color:var(--ok);background:rgba(31,122,85,.06)}
+pre{background:#17140F;color:#E8E2D4;border-radius:10px;padding:14px 16px;overflow-x:auto;margin:10px 0;font:13px/1.65 ui-monospace,Menlo,monospace}
+pre .c{color:#8C8676}
+code{font:13px ui-monospace,Menlo,monospace;background:var(--m07);padding:1px 5px;border-radius:4px}
+ol,ul{margin:10px 0 10px 22px;max-width:78ch}li{margin:6px 0}
+.step{display:grid;grid-template-columns:52px 1fr;gap:14px;margin:20px 0;align-items:start}
+.step .no{font:600 12px/1.5 ui-monospace,Menlo,monospace;color:#FDF9F0;background:var(--ac);border-radius:8px;text-align:center;padding:7px 0}
+.step.done .no{background:var(--ok)}.step.risk .no{background:var(--red)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:16px 0}
+.stat{background:var(--bg2);border:1px solid var(--m12);border-radius:12px;padding:14px 16px}
+.stat b{display:block;font-size:22px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat span{font:600 10px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.13em;text-transform:uppercase;color:var(--m45)}
+footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--m12);font-size:13px;color:var(--m45)}
+@media print{body{background:#fff}.wrap{padding:0}h2{page-break-after:avoid}pre{white-space:pre-wrap}}
+</style></head><body><div class="wrap">
+
+<p class="kick">Neryth · Devreye alma kitabı · 31 Temmuz 2026</p>
+<h1>Yeni sunucuda sıfırdan üretim kurulumu, doğrulama ve geçiş</h1>
+<p class="lead">Mevcut veriler deneme amaçlı olduğu için bu bir <b>veri taşıma</b> değil, temiz bir
+<b>üretim devreye alma</b> işidir. Bu, riski tamamen yer değiştirir: artık veri kaybı riski yok,
+<b>eksik yapılandırma</b> riski var. Plan buna göre kuruldu.</p>
+
+<div class="card card--ok">
+<h3>Bu kararın getirdiği rahatlık</h3>
+<ul>
+<li><b>Kesinti sorunu ortadan kalkıyor.</b> Taşınacak veri olmadığı için yeni sistem tamamen kurulup
+test edildikten sonra Cloudflare'de kaynak adresi değiştirilir. Kullanıcı tarafındaki kesinti
+saniyeler mertebesindedir.</li>
+<li><b>İstediğiniz kadar deneyebilirsiniz.</b> Yeni kurulum canlıya dokunmadan haftalarca ayakta
+kalabilir; yanlış giden bir şey olursa sıfırlayıp baştan kurmak serbesttir.</li>
+<li><b>Depo zaten kaynak.</b> Sürüm kontrolündeki son sürüm dağıtılır, yalnızca sırlar yeniden
+girilir. Sunucudan sunucuya kopyalanan hiçbir şey olmaz; bu, "eski sunucuda elle yapılmış ama
+kimsenin hatırlamadığı ayar" sorununu kökten çözer.</li>
+</ul>
+</div>
+
+<div class="card">
+<h3>Elinizde zaten olanlar</h3>
+<p>Bu plan sıfırdan araç önermiyor; depoda hazır olanı kullanıyor. Doğrulanan işletim altyapısı:</p>
+<table><thead><tr><th>Araç</th><th>Ne yapar</th></tr></thead><tbody>
+<tr><td><code>scripts/deploy.sh</code></td><td>Belirli bir commit'i dağıtır, eski yazıcı süreçleri
+kapatır, geri alma kütüphanesi içerir. Dağıtımı elle yapmayın, bu betiği kullanın.</td></tr>
+<tr><td><code>scripts/backup.sh</code></td><td>Veritabanı ve yüklenen dosyaların yedeği, uzak
+depolamaya kopya ve saklama süresi yönetimi. <b>Yedek altyapısı var</b>, kurulacak olan yalnızca
+zamanlayıcı ve doğrulama.</td></tr>
+<tr><td><code>scripts/restore.sh</code>, <code>restore-offsite.sh</code></td><td>Geri yükleme. Prova
+için kullanılacak.</td></tr>
+<tr><td><code>scripts/monitor.sh</code></td><td>Konteyner sağlığı, arayüz kabuğu ve giriş varlığı
+kontrolü. Beş dakikada bir çalışacak.</td></tr>
+<tr><td><code>stress-test/scripts/</code></td><td>k6 setleri: duman, yük, stres, ani yük, çok
+kiracılı, sürüm öncesi yüz kullanıcı.</td></tr>
+<tr><td><code>tests/e2e/</code></td><td>Dokuz Playwright paketi: giriş, iş emri, hizmet seviyesi,
+kontrol listeleri, <b>kiracı izolasyonu</b>, düşmanca tarayıcı, davet teslimi.</td></tr>
+<tr><td><code>npm run check:*</code></td><td>Ham sorgu kapsamı, upsert kapsamı, arayüz sözleşmesi,
+sayfa kimliği, çeviri sızıntısı denetimleri.</td></tr>
+</tbody></table>
+<p class="mut">Önceki sürümde "yedek servisi yok" demiştim; bu eksik bir tespitti. Yedek betiği var,
+compose servisi olarak değil zamanlayıcıyla çalışacak biçimde yazılmış. Düzeltiyorum.</p>
+</div>
+
+<h2>Aşama 0 · Sır envanteri ve hesaplar</h2>
+<p>Kurulum başlamadan önce her anahtarın kimden alınacağı netleşmeli. <b>Eski anahtarları
+taşımayın</b>, hepsini yeniden üretin: eski sunucuya erişimi olan herkesin eline geçmiş olabilir.</p>
+
+<table><thead><tr><th>Anahtar</th><th>Kaynak</th><th>Not</th></tr></thead><tbody>
+<tr><td><code>POSTGRES_PASSWORD</code>, <code>APP_DB_PASSWORD</code></td><td>Siz üretirsiniz</td>
+<td>Uygulama kullanıcısı ile sahip kullanıcı ayrı şifreler. Uzun ve rastgele.</td></tr>
+<tr><td><code>REDIS_PASSWORD</code></td><td>Siz üretirsiniz</td><td></td></tr>
+<tr><td><code>JWT_SECRET</code>, <code>ADMIN_JWT_SECRET</code>, <code>ADMIN_SESSION_HMAC_SECRET</code></td>
+<td>Siz üretirsiniz</td><td>Üçü <b>farklı</b> olmalı. Aynı sırrı iki yerde kullanmak, bir sızıntıyı
+iki sisteme yayar.</td></tr>
+<tr><td><code>OPENAI_API_KEY</code></td><td>OpenAI paneli</td><td>Yeni anahtar üretin, eskisini iptal
+edin. Harcama sınırı koyun.</td></tr>
+<tr><td><code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>, <code>EMAIL_FROM</code></td>
+<td>Posta sağlayıcısı</td><td>Gönderen alan adı kayıtlarının geçerli olduğunu doğrulayın.</td></tr>
+<tr><td><code>TURNSTILE_SECRET_KEY</code> ve alan adı ayarları</td><td>Cloudflare</td>
+<td>Alan adı listesine yeni kurulumun geçici adresi de eklenmeli, yoksa test girişleri takılır.</td></tr>
+<tr><td><code>ACME_EMAIL</code> ve Cloudflare erişim belirteci</td><td>Cloudflare</td>
+<td>Sertifika alan adı doğrulamasıyla çıkarılıyor; belirteç yalnızca gerekli bölge iznine sahip olsun.</td></tr>
+<tr><td><code>B2_*</code> yedek kimlikleri</td><td>Yedek sağlayıcısı</td>
+<td>Yeni kova, yalnız yazma yetkili anahtar. Silme yetkisi vermeyin.</td></tr>
+<tr><td><code>SENTRY_DSN</code></td><td>Sentry</td><td>Üretim için ayrı proje açın, denemeyle karışmasın.</td></tr>
+<tr><td><code>APP_DOMAIN</code>, <code>ALLOWED_ORIGINS</code>, <code>COOKIE_DOMAIN</code></td>
+<td>Yapılandırma</td><td>Test aşamasında geçici adres, geçişte gerçek alan adı.</td></tr>
+</tbody></table>
+
+<h2>Aşama 1 · Sunucu temeli ve güvenlik duvarı</h2>
+<p><b>Bu aşama veriden ve uygulamadan önce gelir.</b> Yeni bir sunucu, açıldığı ilk saatlerde
+taranmaya başlar; içine bir şey koymadan önce kapıyı kapatın.</p>
+<ol>
+<li>İşletim sistemi kurulur, tüm paketler güncellenir, otomatik güvenlik güncellemesi açılır.</li>
+<li>Yönetim kullanıcısı açılır, kök ile doğrudan giriş kapatılır.</li>
+<li>Uzak erişim yalnız anahtarla; şifreli giriş kapalı. Başarısız deneme engelleyici kurulur.</li>
+<li>Güvenlik duvarı: varsayılan reddet, yalnız uzak erişim, 80 ve 443 açık.
+<b>Docker, yayınladığı portlarda normal kuralları baypas eder</b>; kuralı Docker'ın kendi zincirine
+de yazın, yoksa duvar çalışıyor sanırsınız.</li>
+<li>Saat senkronu ve günlük tutma ayarlanır. Yanlış saat, günlükleri işe yaramaz hâle getirir.</li>
+</ol>
+<h4>Doğrulama</h4>
+<p>Kurulumu <b>dışarıdan</b> sınayın: sunucunun dışından port taraması yapıldığında yalnız üç port
+görünmeli. Kendi makinenizden bakmak yeterli değildir.</p>
+
+<h2>Aşama 2 · Servisler ve dağıtım</h2>
+<ol>
+<li>Depo klonlanır, üretim ortam dosyası aşama 0'daki anahtarlarla oluşturulur, dosya izni
+yalnız sahibine okuma olacak biçimde kısıtlanır.</li>
+<li>Dağıtım <b>elle değil</b>, mevcut betikle ve <b>bilinen bir commit'e sabitlenerek</b> yapılır:
+<pre>./scripts/deploy.sh --expected-sha &lt;tam-commit-sha&gt;</pre>
+Bu, "hangi sürüm yayında" sorusunu ilk günden yanıtlanabilir kılar.</li>
+<li>Şema göçleri uygulanır: <code>npm run db:migrate:deploy</code>. Uygulama kullanıcısının şema
+değiştirme yetkisi olmadığı için bu adım sahip kimliğiyle çalışan tek seferlik kaptadır; mevcut
+kurulum bunu zaten böyle ayırmış.</li>
+<li>Sertifika alan adı doğrulamasıyla çıkarılır. Trafik gerekmez, bu yüzden geçiş anında sertifika
+beklemezsiniz.</li>
+<li>Sistem <b>geçici bir alt alan adı</b> üzerinden erişilebilir yapılır. Gerçek alan adı hâlâ eski
+sunucuya bakmaya devam eder.</li>
+</ol>
+
+<h2>Aşama 3 · Hesaplar ve ilk kurulum</h2>
+<p>Test edebilmek için önce hesap yapısı kurulur. En az <b>iki ayrı kiracı</b> açın; tek kiracıyla
+izolasyon testi yapılamaz.</p>
+<table><thead><tr><th>Hesap</th><th>Amaç</th><th>Doğrulanacak</th></tr></thead><tbody>
+<tr><td>Sistem yöneticisi</td><td>Yönetim paneli</td><td>Cihaz doğrulaması kaydı, ikinci etken zorunlu</td></tr>
+<tr><td>Kiracı A yöneticisi</td><td>Şirket kurulumu</td><td>Tesis, sektör ataması, özellik kapıları</td></tr>
+<tr><td>Kiracı A yönetici, teknisyen, izleyici, talep açan</td><td>Rol testleri</td><td>Her rolün göremeyeceği alanlar</td></tr>
+<tr><td>Kiracı B yöneticisi</td><td>İzolasyon testi</td><td>A'nın kaydına hiçbir yoldan erişememe</td></tr>
+</tbody></table>
+<p class="mut">Test hesaplarının şifrelerini bir kasada tutun ve geçişten sonra <b>silin ya da devre
+dışı bırakın</b>. Canlıya açılan sistemde unutulmuş test hesabı, en sık rastlanan açıklardan biridir.</p>
+
+<h2>Aşama 4 · Fonksiyonel doğrulama</h2>
+<p>Depodaki paketler sırayla çalıştırılır. Hedef: hepsi yeşil, atlanmış paket yok.</p>
+<pre><span class="c"># uçtan uca akışlar (giriş, iş emri, hizmet seviyesi, kontrol listeleri,</span>
+<span class="c"># kiracı izolasyonu, düşmanca tarayıcı, davet teslimi)</span>
+npx playwright test
+
+<span class="c"># sözleşme ve kapsam denetimleri</span>
+npm run check:api-contract
+npm run check:raw-sql
+npm run check:upsert
+npm run check:page-identity
+npm run check:i18n-leak
+
+<span class="c"># sürüm provası ve dağıtım öncesi kabul</span>
+bash scripts/rehearse-release.sh
+bash scripts/run-guarded-predeploy-acceptance.sh</pre>
+<p><b>Elle doğrulanacaklar</b> (otomatik testin göremediği): parola sıfırlama postasının gerçekten
+gelmesi, davet postası, dosya yükleme ve indirme, rapor çıktısı, yapay zekâ yanıtı, çoklu dil
+geçişi, mobil tarayıcıda saha akışı.</p>
+
+<h2>Aşama 5 · Güvenlik doğrulaması</h2>
+<table><thead><tr><th>Test</th><th>Nasıl</th><th>Geçme ölçütü</th></tr></thead><tbody>
+<tr><td>Açık port taraması</td><td>Dışarıdan tarama</td><td>Yalnız uzak erişim, 80, 443</td></tr>
+<tr><td>Aktarım güvenliği</td><td>Genel bir sunucu testi servisi</td><td>Zayıf şifreleme takımı yok,
+güvenli aktarım zorlaması açık</td></tr>
+<tr><td>Yanıt başlıkları</td><td><code>npm run audit:landing-headers</code> ve aynı kontrol uygulama
+adresinde</td><td>İçerik güvenlik politikası, çerçeveleme engeli, içerik türü koklama kapalı</td></tr>
+<tr><td>Kaba kuvvet</td><td>Aynı hesaba art arda hatalı giriş</td><td>Hız sınırı devreye giriyor,
+hesap kilitleniyor, günlüğe düşüyor</td></tr>
+<tr><td>Oturum yönetimi</td><td>Belirteç süresi dolunca istek</td><td>Kısa ömürlü belirteç reddediliyor,
+yenileme dönüyor, çıkış sonrası eski belirteç geçersiz</td></tr>
+<tr><td>Yetki yükseltme</td><td>Düşük yetkili hesapla yönetim ucuna istek</td><td>Reddediliyor ve
+kayda geçiyor</td></tr>
+<tr><td><b>Kiracı izolasyonu</b></td><td>A hesabının belirteciyle B'nin kayıt kimliğine istek</td>
+<td>Hiçbir uçtan veri dönmemeli. Bu testin bir tanesi bile sızarsa <b>geçiş durur</b>.</td></tr>
+<tr><td>Dosya yükleme</td><td>Beklenmeyen tür, çok büyük dosya, yol içeren ad</td><td>Reddediliyor,
+sunucuda çalıştırılabilir hâle gelmiyor</td></tr>
+<tr><td>Bağımlılık zafiyeti</td><td><code>npm audit --omit=dev</code> üç pakette</td>
+<td>Yüksek ve kritik seviyede açık kalmamalı</td></tr>
+<tr><td>Sır sızıntısı</td><td>Depo geçmişinde anahtar araması</td><td>Geçmişte anahtar varsa
+<b>o anahtar iptal edilir</b>, temizlemek yetmez</td></tr>
+<tr><td>Yönetim paneli</td><td>Cihaz doğrulaması olmadan giriş denemesi</td><td>Reddediliyor</td></tr>
+</tbody></table>
+
+<div class="card card--warn">
+<p><b>Kırmızı çizgi:</b> kiracı izolasyonu ve yetki testlerinden herhangi biri başarısız olursa geçiş
+ertelenir. Diğer her şey sonradan düzeltilebilir; başka bir şirketin bakım kaydını gören bir müşteri
+geri kazanılamaz.</p>
+</div>
+
+<h2>Aşama 6 · Yük ve dayanıklılık</h2>
+<p>k6 setleri artan sırayla çalıştırılır. Amaç yalnız "kaldırıyor mu" değil, <b>nerede kırıldığını
+bilmek</b>.</p>
+<pre>k6 run stress-test/scripts/01-smoke.js        <span class="c"># temel doğruluk</span>
+k6 run stress-test/scripts/02-load.js         <span class="c"># beklenen yük</span>
+k6 run stress-test/scripts/03-stress.js       <span class="c"># kırılma noktası</span>
+k6 run stress-test/scripts/04-spike.js        <span class="c"># ani yük</span>
+k6 run stress-test/scripts/06-multi-tenant.js <span class="c"># çok kiracılı karışım</span>
+k6 run stress-test/scripts/07-release-100vu.js</pre>
+<table><thead><tr><th>Ölçü</th><th>Hedef</th><th>Anlamı</th></tr></thead><tbody>
+<tr><td>Yanıt süresi (p95)</td><td>&lt; 400 ms</td><td>Saha kullanıcısı beklemeyi hisseder</td></tr>
+<tr><td>Hata oranı</td><td>&lt; %0,5</td><td>Yükte hata artıyorsa kaynak değil kod sorunu olabilir</td></tr>
+<tr><td>Kırılma noktası</td><td>en az 3 kat beklenen yük</td><td>Otuz kiracıyı kaldıracak sunucu, tepe
+saatte de kaldırmalı</td></tr>
+<tr><td>Bellek davranışı</td><td>Test sonrası eski seviyeye dönüş</td><td>Dönmüyorsa sızıntı vardır</td></tr>
+</tbody></table>
+<p class="mut">Stres testini geçici adres üzerinden yapın ve Cloudflare'in hız sınırının testi
+boğmadığından emin olun; aksi hâlde kendi korumanızı ölçersiniz, uygulamanızı değil.</p>
+
+<h2>Aşama 7 · İzleme, uyarı ve yedek</h2>
+<p>Bu aşama bitmeden geçiş yapılmaz. Sistem canlıya alındıktan sonra kurulan izleme, geç kalmış
+izlemedir.</p>
+<table><thead><tr><th>Ne</th><th>Nasıl</th><th class="c">Sıklık</th></tr></thead><tbody>
+<tr><td>Hata takibi</td><td>Sentry üretim projesi, sürüm etiketiyle</td><td class="c">sürekli</td></tr>
+<tr><td>Sağlık kontrolü</td><td><code>scripts/monitor.sh</code> zamanlayıcıda</td><td class="c">5 dakika</td></tr>
+<tr><td>Yedek</td><td><code>scripts/backup.sh</code> zamanlayıcıda</td><td class="c">gecelik</td></tr>
+<tr><td><b>Geri yükleme provası</b></td><td><code>scripts/restore.sh</code> ile ayrı bir kaba dönüş</td>
+<td class="c">aylık</td></tr>
+<tr><td>Disk, bellek, sertifika süresi</td><td>Eşik uyarısı</td><td class="c">sürekli</td></tr>
+<tr><td>Başarısız giriş ve yetki reddi</td><td>Günlükten uyarı</td><td class="c">sürekli</td></tr>
+<tr><td>Dış erişilebilirlik</td><td>Bağımsız bir servisten adres kontrolü</td><td class="c">1 dakika</td></tr>
+</tbody></table>
+<p>Uyarıların <b>nereye</b> düştüğü de kararlaştırılmalı: gece üçte kimin telefonuna gidecek?
+Kimseye gitmeyen uyarı, uyarı değildir.</p>
+
+<h2>Aşama 8 · Geçiş</h2>
+<p>Veri taşınmadığı için pencere çok kısa. Yaklaşık on beş dakika.</p>
+<ol>
+<li>Ortam dosyasında alan adı ayarları geçici adresten gerçek alan adına çevrilir, servisler yeniden
+başlatılır.</li>
+<li>Sertifikanın gerçek alan adı için hazır olduğu doğrulanır.</li>
+<li>Cloudflare'de kaynak adresi yeni sunucuya çevrilir. Alan adı Cloudflare arkasında olduğu için
+değişiklik kenarda saniyeler içinde geçerli olur; kullanıcı tarafında bekleme yoktur.</li>
+<li>Duman testi: giriş, iş emri açma, dosya yükleme, rapor, yönetici girişi, bir yapay zekâ sorusu.</li>
+<li>Zamanlanmış işlerin kaydolduğu doğrulanır. Kuyruk boş başlar; periyodik bakım tetikleyicileri
+ve bildirim işleri yeniden kaydolmazsa <b>hiçbir zamanlanmış iş çalışmaz</b> ve bunu haftalar sonra
+fark edersiniz.</li>
+<li>Bir saat boyunca hata kaydı ve yanıt süreleri izlenir.</li>
+</ol>
+<p><b>Geri dönüş:</b> Cloudflare adresini eskiye çevirmek. Veri taşınmadığı için bu adım tamamen
+temizdir; yeni sistemde oluşan test kayıtları önemsizdir.</p>
+
+<h2>Aşama 9 · Kapanış</h2>
+<ol>
+<li>Eski sunucu ve Supabase <b>yedi gün</b> daha ayakta kalır, uygulama durdurulmuş hâlde.</li>
+<li>Ertesi sabah ilk gecelik yedeğin gerçekten alındığı <b>gözle</b> doğrulanır: dosya var mı,
+boyutu makul mü.</li>
+<li>Yedi gün sonra: Supabase şifresi döndürülür ve proje kapatılır, eski sunucu sonlandırılır.</li>
+<li>Kullanılmayan ortam dosyası (<code>backend/.env.supabase.bak</code>) silinir.</li>
+<li>Test hesapları devre dışı bırakılır.</li>
+<li>Çalışma kitabı güncellenir: yeni adres, yedek konumu, geri yükleme adımları, kimin neye erişimi var.</li>
+</ol>
+
+<h2>Zaman çizelgesi</h2>
+<table><thead><tr><th>Gün</th><th>İş</th><th>Biterken elde olan</th></tr></thead><tbody>
+<tr><td><b>1</b></td><td>Aşama 0 ve 1</td><td>Sertleştirilmiş boş sunucu, dışarıdan taranmış</td></tr>
+<tr><td><b>2</b></td><td>Aşama 2 ve 3</td><td>Geçici adreste çalışan sistem, hesap yapısı kurulu</td></tr>
+<tr><td><b>3 ile 4</b></td><td>Aşama 4</td><td>Tüm otomatik testler yeşil, elle akışlar denenmiş</td></tr>
+<tr><td><b>5</b></td><td>Aşama 5</td><td>Güvenlik doğrulaması tamam, kırmızı çizgi geçilmiş</td></tr>
+<tr><td><b>6</b></td><td>Aşama 6</td><td>Kırılma noktası bilinen bir sistem</td></tr>
+<tr><td><b>7</b></td><td>Aşama 7</td><td>İzleme, uyarı, yedek ve bir geri yükleme provası</td></tr>
+<tr><td><b>8</b></td><td>Aşama 8</td><td>Canlı</td></tr>
+<tr><td><b>15</b></td><td>Aşama 9</td><td>Eski sistem kapalı, anahtarlar döndürülmüş</td></tr>
+</tbody></table>
+
+<div class="grid2">
+<div class="stat"><span>Kullanıcı tarafı kesinti</span><b>saniyeler</b></div>
+<div class="stat"><span>Toplam süre</span><b>8 gün</b></div>
+<div class="stat"><span>Geri dönüş süresi</span><b>&lt; 1 dakika</b></div>
+<div class="stat"><span>Geçişi durduran tek şey</span><b>izolasyon testi</b></div>
+</div>
+
+<h2>Güvenlik katmanları: durum ve öncelik</h2>
+<table><thead><tr><th>Katman</th><th>Şu an</th><th>Eklenecek</th><th class="c">Öncelik</th></tr></thead><tbody>
+<tr><td>Ağ kenarı</td><td class="yes">Cloudflare, Caddy, güvenilir vekil listesi katı kipte</td>
+<td>Giriş uçlarına hız sınırı, bot kuralı</td><td class="c p1">Aşama 5</td></tr>
+<tr><td>Sunucu duvarı</td><td class="no">Yeni sunucuda yok</td>
+<td>Varsayılan reddet, Docker zinciri dahil</td><td class="c p0">Aşama 1</td></tr>
+<tr><td>Uzak erişim</td><td class="no">Kurulacak</td><td>Yalnız anahtar, kök kapalı, deneme engelleyici</td>
+<td class="c p0">Aşama 1</td></tr>
+<tr><td>Veritabanı</td><td class="yes">İç ağ, sahip olmayan uygulama kullanıcısı</td>
+<td>Sorgu zaman aşımı, bağlantı sınırı, havuz</td><td class="c p1">Aşama 2</td></tr>
+<tr><td>Kimlik</td><td class="yes">Kısa ömürlü belirteç, ikinci etken, cihaz doğrulaması</td>
+<td>Kaba kuvvet ve oturum testleri</td><td class="c p1">Aşama 5</td></tr>
+<tr><td>Kiracı izolasyonu</td><td class="yes">Ara katman ve e2e paketi mevcut</td>
+<td>Savunma derinliği için satır düzeyi güvenlik</td><td class="c p2">Geçiş sonrası</td></tr>
+<tr><td>Yedek</td><td class="yes">Betikler hazır, uzak kopya destekli</td>
+<td>Zamanlayıcı ve <b>prova</b></td><td class="c p0">Aşama 7</td></tr>
+<tr><td>İzleme</td><td class="yes">Sağlık betiği ve hata takibi mevcut</td>
+<td>Zamanlayıcı, eşikler, uyarı kanalı</td><td class="c p0">Aşama 7</td></tr>
+<tr><td>Sırlar</td><td class="no">Yeniden üretilecek</td><td>Dosya izni, rotasyon takvimi, eski dosyanın silinmesi</td>
+<td class="c p0">Aşama 0 ve 9</td></tr>
+</tbody></table>
+
+<div class="card card--warn">
+<h3>İki dürüst uyarı</h3>
+<p><b>Bu bir hafta gerçekten bir hafta sürer.</b> Sekiz günün altına indirmeye çalışırsanız kesilen
+ilk şey beşinci ve altıncı aşama olur; yani güvenlik doğrulaması ve yük testi. Onlar kesilirse geriye
+"kurdum, açtım" kalır ve ilk müşteri hatayı sizden önce görür.</p>
+<p><b>Nöbet farkı kapanmaz.</b> Bu planın tamamı uygulandığında altyapı olgunluğunuz yönetilen bir
+servise yaklaşır, ama gece üçte diski dolan veritabanıyla ilgilenecek kişi hâlâ sizsiniz. Uyarıların
+kimin telefonuna gideceğini ve ilk on beş dakikada ne yapılacağını <b>şimdi</b> yazın.</p>
+</div>
+
+<footer>Neryth devreye alma kitabı · 31 Temmuz 2026 · Depodaki mevcut işletim betikleri ve test
+paketleri incelenerek hazırlanmıştır. Komut örnekleri şablondur; uygulamadan önce kendi ortamınızda
+prova edin.</footer>
+</div></body></html>
