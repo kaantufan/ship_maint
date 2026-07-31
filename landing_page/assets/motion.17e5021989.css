@@ -158,7 +158,15 @@ html:not(.js) .sd-hero__cue { display:none; }
 /* sabit ray, kayit sutunu boyunca asili kalabilsin diye satir ritmi genisler */
 .sd-sticky .idx-row { padding-block:clamp(24px, 3.6vh, 42px); }
 .sd-rail__note { color:var(--ink-65); font-size:15px; max-width:32ch; margin-top:14px; }
-.sd-rail__bp { position:relative; margin-top:clamp(18px, 2.6vh, 30px); border:1px solid var(--ink-12); border-radius:12px; padding:16px; background:var(--bg-2); }
+.sd-rail__bp {
+  position:relative; margin-top:clamp(18px, 2.6vh, 30px); padding:16px; border-radius:14px;
+  border:1px solid rgba(251,248,241,.14);
+  background:linear-gradient(180deg, #191510, #100E0A);
+  box-shadow:0 24px 60px -34px rgba(20,18,14,.75), inset 0 1px 0 rgba(251,248,241,.06);
+  --bp-ink:#E8B468; --bp-ink-soft:rgba(232,180,104,.6);
+  --bp-frame:rgba(251,248,241,.24); --bp-note:rgba(251,248,241,.46);
+  --bp-grid:rgba(251,248,241,.07);
+}
 .sd-ticks { list-style:none; display:flex; flex-direction:column; gap:6px; margin-top:26px; padding-inline-start:16px; border-inline-start:1px solid var(--ink-12); }
 .sd-tick { display:flex; align-items:center; gap:10px; font-family:var(--mono); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-25); transition:color .35s var(--ease), transform .35s var(--ease); }
 .sd-tick i { display:block; width:12px; height:1px; background:currentColor; transition:width .35s var(--ease); }
@@ -393,76 +401,66 @@ html:not(.js) .sd-hero__cue { display:none; }
 @media (max-width:860px) { .dash-duo { grid-template-columns:1fr; } }
 
 /* ============================================================
-   SEKTOR BLUEPRINT — katmanli teknik cizim
-   frame: registrasyon + merkez arti + olcek · main: ana hat
-   detail: ic detay · note: olcu ve etiket · sweep: tarama cizgisi
-   Cizim asamali ilerler: once govde, sonra detay, en son notlar.
+   SEKTOR BLUEPRINT — 3B teknik cizim paneli
+   Katmanlar ayri SVG'lerde durur ve farkli derinliklere yerlesir:
+   main one, detail arkasinda, notlar ve pafta daha geride, izgara en dipte.
+   Panel imlece gore egilir; sektor degisince model 3B donusle kurulur.
    ============================================================ */
 .bp-stage { position:relative; aspect-ratio:4/3; width:100%; }
-.bp { position:absolute; inset:0; display:grid; place-items:center; opacity:0; transition:opacity .4s var(--ease); }
-.bp[data-on="1"] { opacity:1; }
-.bp svg { width:100%; height:100%; overflow:visible; }
+.bp-stage--morph { perspective:900px; perspective-origin:50% 46%; }
+.bp-3d {
+  position:absolute; inset:0; transform-style:preserve-3d;
+  transform:rotateX(calc(var(--ptr-y, 0) * -7deg)) rotateY(calc(var(--ptr-x, 0) * 13deg));
+  transition:transform .55s var(--ease-out);
+}
+.bp { position:absolute; inset:0; transform-style:preserve-3d; }
+.bp-layer { position:absolute; inset:0; display:block; }
+.bp-layer svg { width:100%; height:100%; overflow:visible; display:block; }
+.bp-stage--morph .bp-layer--main { transform:translateZ(26px) }
+.bp-stage--morph .bp-layer--detail { transform:translateZ(10px) }
+.bp-stage--morph .bp-layer--note { transform:translateZ(-12px) }
+.bp-stage--morph .bp-sheet { transform:translateZ(-26px) }
+.bp-stage--morph .bp__grid { transform:translateZ(-46px) }
 
-.bp svg [data-draw] {
-  fill:none; stroke:var(--accent); stroke-linecap:round; stroke-linejoin:round;
+/* cizgi kalemleri */
+.bp-stage [data-draw] {
+  fill:none; stroke:var(--bp-ink, var(--accent)); stroke-linecap:round; stroke-linejoin:round;
   stroke-dasharray:100; stroke-dashoffset:100;
   transition:stroke-dashoffset .85s var(--ease-out);
 }
-.bp svg [data-layer="main"] [data-draw] { stroke-width:1.6; }
-.bp svg [data-layer="detail"] [data-draw] { stroke-width:.9; stroke:color-mix(in oklab, var(--accent) 100%, var(--ink) 26%); }
-.bp[data-on="1"] svg [data-draw] { stroke-dashoffset:0; }
+.bp-stage [data-layer="main"] [data-draw] { stroke-width:1.6; }
+.bp-stage [data-layer="detail"] [data-draw] { stroke-width:.9; stroke:var(--bp-ink-soft, color-mix(in oklab, var(--accent) 100%, var(--ink) 26%)); }
+.bp[data-on="1"] [data-draw] { stroke-dashoffset:0; }
+.bp-stage [data-layer="main"] > *:nth-child(2) { transition-delay:.07s }
+.bp-stage [data-layer="main"] > *:nth-child(3) { transition-delay:.14s }
+.bp-stage [data-layer="detail"] > * { transition-delay:.22s }
+.bp-stage [data-layer="detail"] > *:nth-child(n+4) { transition-delay:.3s }
+.bp-stage [data-layer="detail"] > *:nth-child(n+7) { transition-delay:.38s }
 
-/* kademe: ana hat once, detay sonra */
-.bp svg [data-layer="main"] > *:nth-child(2) { transition-delay:.07s }
-.bp svg [data-layer="main"] > *:nth-child(3) { transition-delay:.14s }
-.bp svg [data-layer="detail"] > * { transition-delay:.24s }
-.bp svg [data-layer="detail"] > *:nth-child(n+3) { transition-delay:.32s }
-.bp svg [data-layer="detail"] > *:nth-child(n+6) { transition-delay:.4s }
-.bp svg [data-layer="detail"] > *:nth-child(n+9) { transition-delay:.48s }
-
-/* cerceve mobilyasi: registrasyon koseleri, merkez arti, olcek */
-.bp-stage [data-frame] { fill:none; stroke:var(--ink-25); stroke-width:.7; }
-.bp-stage [data-hair] { fill:none; stroke:var(--ink-25); stroke-width:.6; stroke-dasharray:3 4; }
-
-/* not katmani: olcu cizgileri ve mono etiketler en son belirir */
-.bp svg [data-layer="note"] { opacity:0; transition:opacity .5s var(--ease) .62s; }
-.bp[data-on="1"] svg [data-layer="note"] { opacity:1; }
-.bp-stage [data-note] { fill:none; stroke:var(--ink-45); stroke-width:.7; }
-.bp-stage [data-note-dash] { fill:none; stroke:var(--ink-45); stroke-width:.7; stroke-dasharray:6 3 1.5 3; }
-.bp-stage [data-note-text] { font-family:var(--mono); font-size:7.5px; letter-spacing:.08em; fill:var(--ink-45); }
-
-/* tarama cizgisi: cizim tamamlanirken bir kez gecer */
-.bp__sweep { fill:var(--accent); opacity:0; }
-.bp[data-on="1"] .bp__sweep { animation:bp-sweep 1.15s var(--ease-out) .1s 1 both; }
-@keyframes bp-sweep {
-  0%   { transform:translateX(-30px); opacity:0 }
-  18%  { opacity:.16 }
-  82%  { opacity:.16 }
-  100% { transform:translateX(250px); opacity:0 }
-}
+/* pafta mobilyasi ve not katmani */
+.bp-stage [data-frame] { fill:none; stroke:var(--bp-frame, var(--ink-25)); stroke-width:.7; }
+.bp-stage [data-hair] { fill:none; stroke:var(--bp-frame, var(--ink-25)); stroke-width:.6; stroke-dasharray:3 4; }
+.bp-stage [data-note] { fill:none; stroke:var(--bp-note, var(--ink-45)); stroke-width:.7; }
+.bp-stage [data-note-dash] { fill:none; stroke:var(--bp-note, var(--ink-45)); stroke-width:.7; stroke-dasharray:6 3 1.5 3; }
+.bp-stage [data-note-text] { font-family:var(--mono); font-size:7.5px; letter-spacing:.08em; fill:var(--bp-note, var(--ink-45)); }
+.bp-layer--note { opacity:0; transition:opacity .5s var(--ease) .58s; }
+.bp[data-on="1"] .bp-layer--note { opacity:1; }
 
 .bp__grid {
   position:absolute; inset:0; pointer-events:none;
-  background-image:linear-gradient(rgba(28,25,20,.055) 1px, rgba(28,25,20,0) 1px), linear-gradient(90deg, rgba(28,25,20,.055) 1px, rgba(28,25,20,0) 1px);
+  background-image:linear-gradient(var(--bp-grid, rgba(28,25,20,.055)) 1px, rgba(0,0,0,0) 1px), linear-gradient(90deg, var(--bp-grid, rgba(28,25,20,.055)) 1px, rgba(0,0,0,0) 1px);
   background-size:16px 16px;
   -webkit-mask:radial-gradient(74% 74% at 50% 50%, #000 0 46%, rgba(0,0,0,0) 88%);
   mask:radial-gradient(74% 74% at 50% 50%, #000 0 46%, rgba(0,0,0,0) 88%);
 }
-.bp__label { position:absolute; inset:auto 0 0; font-family:var(--mono); font-size:9.5px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-45); display:flex; justify-content:space-between; gap:10px; }
-.bp__label b { color:var(--accent); font-weight:600; }
+.bp__label { position:absolute; inset:auto 0 0; font-family:var(--mono); font-size:9.5px; letter-spacing:.18em; text-transform:uppercase; color:var(--bp-note, var(--ink-45)); display:flex; justify-content:space-between; gap:10px; }
+.bp__label b { color:var(--bp-ink, var(--accent)); font-weight:600; }
 
-@media (prefers-reduced-motion: reduce) {
-  .bp { transition:none; }
-  .bp svg [data-draw] { transition:none; stroke-dashoffset:0; }
-  .bp svg [data-layer="note"] { opacity:1; transition:none; }
-  .bp[data-on="1"] .bp__sweep { animation:none; }
-}
-
-/* ---- tek model: pafta sabit kalir, makine parcalarina ayrilip yeniden kurulur ----
-   Cikan makinenin parcalari kendi yonlerine dagilir, gelen makinenin parcalari
-   ayni yonlerden toplanip cizilir. Zamanlayici yok, iki gecis ayni anda akar. */
-.bp-stage--morph .bp-sheet { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
-.bp-stage--morph .bp { opacity:1; transition:none; }
+/* ---- tek model: pafta sabit, makine 3B donusle parcalanip yeniden kurulur ---- */
+.bp-stage--morph .bp { opacity:1; }
+.bp-stage--morph .bp:not([data-on="1"]) { transform:rotateY(-24deg) translateZ(-46px); }
+.bp-stage--morph .bp[data-on="1"] { transform:none; }
+.bp-stage--morph .bp { transition:transform .6s var(--ease-out); }
 .bp-stage--morph .bp [data-layer="main"] > *,
 .bp-stage--morph .bp [data-layer="detail"] > * {
   transform-box:fill-box; transform-origin:center;
@@ -487,11 +485,26 @@ html:not(.js) .sd-hero__cue { display:none; }
 .bp-stage--morph .bp[data-on="1"] [data-layer="main"] > *,
 .bp-stage--morph .bp[data-on="1"] [data-layer="detail"] > * { transform:none; opacity:1; }
 .bp-stage--morph .bp__label { opacity:0; transition:opacity .3s var(--ease); }
-.bp-stage--morph .bp[data-on="1"] .bp__label { opacity:1; transition-delay:.24s; }
+.bp-stage--morph .bp__label[data-on="1"] { opacity:1; transition-delay:.22s; }
+
+/* scroll ile cizilen bolum paftasi (cozumler): donusum yok, asamali cizim */
+.bp--scroll [data-draw] { transition:none; --d:0; --dc:clamp(0, (var(--c) - var(--d)) / .34, 1); stroke-dashoffset:calc((1 - var(--dc)) * 100); }
+.bp--scroll [data-layer="main"] > *:nth-child(2) { --d:.05 }
+.bp--scroll [data-layer="main"] > *:nth-child(3) { --d:.1 }
+.bp--scroll [data-layer="detail"] > * { --d:.16 }
+.bp--scroll [data-layer="detail"] > *:nth-child(n+3) { --d:.22 }
+.bp--scroll [data-layer="detail"] > *:nth-child(n+6) { --d:.28 }
+.bp--scroll [data-layer="detail"] > *:nth-child(n+9) { --d:.34 }
+.bp--scroll .bp-layer--note { transition:none; opacity:clamp(0, (var(--c) - .5) / .18, 1); }
+
 @media (prefers-reduced-motion: reduce) {
+  .bp-3d { transform:none; transition:none; }
+  .bp-stage [data-draw] { transition:none; stroke-dashoffset:0; }
+  .bp-layer--note { opacity:1; transition:none; }
+  .bp-stage--morph .bp { transition:none; }
+  .bp-stage--morph .bp:not([data-on="1"]) { visibility:hidden; }
   .bp-stage--morph .bp [data-layer="main"] > *,
   .bp-stage--morph .bp [data-layer="detail"] > * { transition:none; }
-  .bp-stage--morph .bp:not([data-on="1"]) { visibility:hidden; }
 }
 
 /* sektor satiri: sol rayda blueprint, sagda satirlar */
@@ -596,6 +609,25 @@ html:not(.js) .sd-hero__cue { display:none; }
   .sector .dash { max-width:none; }
 }
 
+/* ============================================================
+   SEKTOR COZUM KOMPOZISYONU (cozumler sayfasi)
+   Ortada blueprint, cevresinde fotograf, altinda pano.
+   ============================================================ */
+.sol-list { list-style:none; display:grid; gap:10px; margin-top:20px; max-width:46ch; }
+.sol-list li { display:grid; grid-template-columns:auto 1fr; gap:10px; align-items:start; font-size:15px; color:var(--ink-65); }
+.sol-list li::before { content:""; width:6px; height:6px; margin-top:7px; border-radius:50%; background:var(--accent); }
+.sol-media { display:grid; gap:12px; }
+.sol-media__row { display:grid; grid-template-columns:1.05fr .95fr; gap:12px; align-items:stretch; }
+.sol-bp { position:relative; border:1px solid var(--ink-12); border-radius:12px; background:var(--bg-2); padding:12px; }
+.sol-bp .bp-stage { aspect-ratio:5/4; }
+.sol-ph { display:grid; overflow:hidden; border-radius:12px; border:1px solid var(--ink-12); }
+.sol-ph img { width:100%; height:100%; object-fit:cover; display:block; }
+.sector .dash { margin-top:22px; max-width:300px; }
+@media (max-width:860px) {
+  .sol-media__row { grid-template-columns:1fr; }
+  .sector .dash { max-width:none; }
+}
+
 /* scroll ile cizilen blueprint: her katman kendi penceresinde tamamlanir */
 .bp--scroll { opacity:1; }
 .bp--scroll svg [data-draw] { transition:none; --d:0; --dc:clamp(0, (var(--c) - var(--d)) / .34, 1); stroke-dashoffset:calc((1 - var(--dc)) * 100); }
@@ -606,10 +638,8 @@ html:not(.js) .sd-hero__cue { display:none; }
 .bp--scroll svg [data-layer="detail"] > *:nth-child(n+6) { --d:.28 }
 .bp--scroll svg [data-layer="detail"] > *:nth-child(n+9) { --d:.34 }
 .bp--scroll svg [data-layer="note"] { transition:none; opacity:clamp(0, (var(--c) - .5) / .18, 1); }
-.bp--scroll .bp__sweep { animation:none; opacity:calc(clamp(0, var(--c) / .12, 1) * (1 - clamp(0, (var(--c) - .62) / .18, 1)) * .16); transform:translateX(calc(var(--c) * 250px - 30px)); }
 @media (prefers-reduced-motion: reduce) {
   .bp--scroll svg [data-draw] { stroke-dashoffset:0; }
   .bp--scroll svg [data-layer="note"] { opacity:1; }
-  .bp--scroll .bp__sweep { opacity:0; }
 }
 }

@@ -178,7 +178,14 @@ kesiti, kamyon, türbin, kule, traktör, vinç, arıtma hattı, modül dolabı.
 Görsel dil mühendislik paftasından alınır (referans: animejs.com'un teknik
 üslubu; çizimler ve kod Neryth için sıfırdan üretilmiştir).
 
-Her çizim beş katmandan oluşur:
+Ana sayfadaki panel **3B bir cihaz ekranıdır**: koyu yüzey, ışıyan ince çizgi
+işi, mono etiketler. Katmanlar ayrı SVG'lerde durur ve farklı derinliklere
+yerleşir (ana hat `+26px`, detay `+10px`, notlar `-12px`, pafta `-26px`,
+ızgara `-46px`), böylece panel imlece göre eğildiğinde katmanlar birbirine
+göre kayar; derinlik gerçektir, gölge taklidi değildir. Sektör değişince gelen
+model `rotateY(-24°)` konumundan dönerek yerine oturur.
+
+Her çizim dört katmandan oluşur:
 
 | Katman | İçerik | Davranış |
 |---|---|---|
@@ -186,8 +193,9 @@ Her çizim beş katmandan oluşur:
 | `main` | ana gövde hattı (1.6 kalınlık) | önce çizilir |
 | `detail` | iç detaylar (0.9 kalınlık, daha koyu ton) | kademeli olarak sonra |
 | `note` | ölçü çizgileri (ok tikli), kesit işareti, eksen, mono etiketler | en son belirir |
-| `sweep` | çizim tamamlanırken bir kez geçen tarama çizgisi | tek atış |
 
+- Panel eğimi imleçten gelir: `--ptr-x` / `--ptr-y` kök değişkenleri, hareket
+  azaltıldığında eğim tamamen kapanır.
 - Her çizilebilir öge `pathLength="100"` taşır; CSS tek bir
   `stroke-dasharray:100` ile her parçayı eşit hızda çizer (satır içi stil yok).
 - **Ana sayfada tek model:** pafta mobilyası (`.bp-sheet`) sahnede kalıcıdır,
@@ -241,7 +249,7 @@ Bu anlık görüntünün üretildiği kaynak üzerinde `npm run quality:landing`
 test:landing:unit      179 pass / 0 fail
 check:landing-release  yapısal doğrulama geçti
 seo-check              PASS (14 sayfa, 14 sitemap URL)
-performance-budget     PASS (HTML 8.4 KB, CSS 17.8 KB, JS 3.3 KB brotli)
+performance-budget     PASS (HTML 8.4 KB, CSS 17.9 KB, JS 3.3 KB brotli)
 playwright             132 passed
 ```
 

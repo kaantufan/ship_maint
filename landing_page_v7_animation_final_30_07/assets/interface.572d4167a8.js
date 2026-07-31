@@ -209,12 +209,16 @@
     var sources = [].slice.call(document.querySelectorAll('[data-bp-src]'));
     if (prints.length && sources.length) {
       var stages = [].slice.call(document.querySelectorAll('.sd-rail'));
+      var labels = [].slice.call(document.querySelectorAll('[data-bp-label]'));
       var selectBlueprint = function (key) {
         prints.forEach(function (print) {
           print.setAttribute('data-on', print.getAttribute('data-bp') === key ? '1' : '0');
         });
         sources.forEach(function (source) {
           source.setAttribute('data-hot', source.getAttribute('data-bp-src') === key ? '1' : '0');
+        });
+        labels.forEach(function (label) {
+          label.setAttribute('data-on', label.getAttribute('data-bp-label') === key ? '1' : '0');
         });
         stages.forEach(function (stage) { stage.setAttribute('data-active', key); });
       };
@@ -233,11 +237,13 @@
       }
     }
 
-    /* aperture pupil follows the pointer, skipped under reduced motion */
-    if (document.querySelector('.sd-eye') && !reduce) {
+    /* pointer position drives the aperture pupil and the blueprint tilt */
+    if (!reduce && (document.querySelector('.sd-eye') || prints.length)) {
       window.addEventListener('pointermove', function (event) {
         var x = (event.clientX / (window.innerWidth || 1)) * 2 - 1;
         var y = (event.clientY / (window.innerHeight || 1)) * 2 - 1;
+        root.style.setProperty('--ptr-x', x.toFixed(3));
+        root.style.setProperty('--ptr-y', y.toFixed(3));
         root.style.setProperty('--eye-x', (x * 10).toFixed(2));
         root.style.setProperty('--eye-y', (y * 8).toFixed(2));
       }, { passive: true });
