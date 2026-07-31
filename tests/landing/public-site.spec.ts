@@ -64,7 +64,7 @@ test('strict CSP, methods, traversal, and cache policy match production boundari
   expect(security.status()).toBe(200);
   expect(security.headers()['content-type']).toContain('text/plain');
   expect(security.headers()['cache-control']).toBe('no-store');
-  expect(await security.text()).toBe('Contact: mailto:sales@neryth.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n');
+  expect(await security.text()).toBe('Contact: mailto:support.neryth@gmail.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n');
 });
 
 test('canonical HTML is compatible with the self-hosted CSP and contains no PII controls', async ({ request }) => {
@@ -145,7 +145,7 @@ test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ 
   const links = page.locator('a[href^="mailto:"]');
   expect(await links.count()).toBeGreaterThan(0);
   for (const href of await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')))) {
-    expect(href).toMatch(/^mailto:sales@neryth\.com(?:\?|$)/);
+    expect(href).toMatch(/^mailto:support\.neryth@gmail\.com(?:\?|$)/);
     expect(href).not.toMatch(/[\r\n <>"']/);
   }
 });

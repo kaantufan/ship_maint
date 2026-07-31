@@ -165,7 +165,7 @@ export const tr = Object.freeze({
     closing: Object.freeze({ title: 'Neryth’in ekibinize uygunluğunu değerlendirin.', primary: 'E-posta oluştur', secondary: 'Neryth’i inceleyin' }),
   }),
   nav: Object.freeze({ product: 'Ürün', sectors: 'Çözümler', pricing: 'Fiyatlandırma', resources: 'Kaynaklar', about: 'Hakkımızda', login: 'Giriş', contact: 'Görüşme isteyin', menu: 'Menüyü aç', close: 'Menüyü kapat', navigationLabel: 'Ana navigasyon', drawerLabel: 'Mobil navigasyon', languageLabel: 'Dil seçimi' }),
-  footer: Object.freeze({ statement: 'Bakım ekipleri için daha net bir çalışma alanı.', emailLabel: 'Ekibe e-posta gönderin', email: 'sales@neryth.com', copyright: 'Neryth | 2026', note: 'Ürünü ve desteklenen sektörleri inceleyin.' }),
+  footer: Object.freeze({ statement: 'Bakım ekipleri için daha net bir çalışma alanı.', emailLabel: 'Ekibe e-posta gönderin', email: 'support.neryth@gmail.com', copyright: 'Neryth | 2026', note: 'Ürünü ve desteklenen sektörleri inceleyin.' }),
   actions: Object.freeze({ learnMore: 'Ürünü incele', contact: 'E-posta oluştur', appLogin: 'Neryth’e giriş yap' }),
   pages: trPages,
 });

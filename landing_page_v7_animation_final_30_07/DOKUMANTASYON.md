@@ -7,7 +7,7 @@ değildir; buradaki HTML/CSS/JS `scripts/landing/build.mjs` tarafından üretili
 | | |
 |---|---|
 | Anlık görüntü tarihi | 2026-07-30 |
-| Son revizyon | 2026-07-31 · katmanlı teknik çizim, ana sayfada tek model dönüşümü, sticky hizalama |
+| Son revizyon | 2026-07-31 · metin turu, iletişim adresi, kâğıt tonlu 3B panel |
 | Dal | `codex/live-critical-fixes-2026-07-28` |
 | Temel commit | `55cade1` (üstüne henüz commit edilmemiş çalışma) |
 | Dosya sayısı | 61 · toplam 3.1 MB |
@@ -178,7 +178,7 @@ kesiti, kamyon, türbin, kule, traktör, vinç, arıtma hattı, modül dolabı.
 Görsel dil mühendislik paftasından alınır (referans: animejs.com'un teknik
 üslubu; çizimler ve kod Neryth için sıfırdan üretilmiştir).
 
-Ana sayfadaki panel **3B bir cihaz ekranıdır**: koyu yüzey, ışıyan ince çizgi
+Ana sayfadaki panel **3B bir çizim tablasıdır**: kâğıt tonlu yüzey, ince çizgi
 işi, mono etiketler. Katmanlar ayrı SVG'lerde durur ve farklı derinliklere
 yerleşir (ana hat `+26px`, detay `+10px`, notlar `-12px`, pafta `-26px`,
 ızgara `-46px`), böylece panel imlece göre eğildiğinde katmanlar birbirine
@@ -198,7 +198,7 @@ Her çizim dört katmandan oluşur:
   saniyede süzülür, tarama dokusu 7 saniyede kayar. Üçü de panel ekrandan
   çıkınca `animation-play-state: paused` ile durur, hareket azaltıldığında
   hiç çalışmaz.
-- Koyu yüzeyde kalem ışır: ana hat ve detay katmanlarına ölçülü `drop-shadow`.
+- Katmanlara ölçülü `drop-shadow`, kalemin kâğıttan hafifçe ayrılması için.
 - Panel eğimi imleçten gelir: `--ptr-x` / `--ptr-y` kök değişkenleri, hareket
   azaltıldığında eğim tamamen kapanır.
 - Her çizilebilir öge `pathLength="100"` taşır; CSS tek bir
@@ -230,6 +230,24 @@ sabit `--nav-h` kullandığı için aralarında boşluk kalıyordu. Artık kayı
 (sektör çubuğu, sabit ray, hero dolgusu, tur dolgusu) onu kullanıyor; geçiş
 barla aynı süreyle yumuşatılıyor.
 
+### Metin kuralları (2026-07-31 turu)
+
+Sayfalarda yalnızca ürünün ne yaptığını anlatan sade cümleler var. Şunlar
+bilinçli olarak yok:
+
+- kaydırma talimatı ve arayüz yönlendirmesi ("kaydırdıkça...", "üzerine gelin"),
+- "ürün görünümü", "saha görünümü" gibi ekran tanıtımı dili,
+- "tek platformda", "ürün deneyimi" gibi büyütülmüş ifadeler,
+- panolarda kayıt taklidi yapan satırlar (takvim panelindeki durum listesi kalktı).
+
+Ana sayfa hero'su tek cümlelik sade bir tanıtımdır; ayrıntı diğer sayfalarda
+verilir. İletişim adresi `support.neryth@gmail.com`; e-posta bağlantısı
+"taslak" değil, doğrudan e-posta olarak adlandırılır.
+
+Çözümler sayfasında her bölüm yalnızca **kendi sektörünün fotoğrafını**
+taşır. Önceki sürümdeki ikinci "bağlam" fotoğrafı, başka bir sektörün
+görselini farklı bir başlıkla gösterdiği için tamamen kaldırıldı.
+
 ## 7. Uyulan üretim kısıtları
 
 Bunlar tercih değil; ihlali build'i ya da testi kırar.
@@ -254,7 +272,7 @@ Bu anlık görüntünün üretildiği kaynak üzerinde `npm run quality:landing`
 test:landing:unit      179 pass / 0 fail
 check:landing-release  yapısal doğrulama geçti
 seo-check              PASS (14 sayfa, 14 sitemap URL)
-performance-budget     PASS (HTML 8.4 KB, CSS 18.3 KB, JS 3.4 KB brotli)
+performance-budget     PASS (HTML 8.2 KB, CSS 18.3 KB, JS 3.4 KB brotli)
 playwright             132 passed
 ```
 

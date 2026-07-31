@@ -160,12 +160,12 @@ html:not(.js) .sd-hero__cue { display:none; }
 .sd-rail__note { color:var(--ink-65); font-size:15px; max-width:32ch; margin-top:14px; }
 .sd-rail__bp {
   position:relative; margin-top:clamp(18px, 2.6vh, 30px); padding:16px; border-radius:14px;
-  border:1px solid rgba(251,248,241,.14);
-  background:linear-gradient(180deg, #191510, #100E0A);
-  box-shadow:0 24px 60px -34px rgba(20,18,14,.75), inset 0 1px 0 rgba(251,248,241,.06);
-  --bp-ink:#E8B468; --bp-ink-soft:rgba(232,180,104,.6);
-  --bp-frame:rgba(251,248,241,.24); --bp-note:rgba(251,248,241,.46);
-  --bp-grid:rgba(251,248,241,.07);
+  border:1px solid var(--ink-12);
+  background:linear-gradient(180deg, var(--bg-2), var(--bg-3));
+  box-shadow:0 22px 54px -40px rgba(28,25,20,.5), inset 0 1px 0 rgba(255,255,255,.5);
+  --bp-ink:var(--accent); --bp-ink-soft:color-mix(in oklab, var(--accent) 100%, var(--ink) 24%);
+  --bp-frame:var(--ink-25); --bp-note:var(--ink-45);
+  --bp-grid:rgba(28,25,20,.07);
 }
 .sd-ticks { list-style:none; display:flex; flex-direction:column; gap:6px; margin-top:26px; padding-inline-start:16px; border-inline-start:1px solid var(--ink-12); }
 .sd-tick { display:flex; align-items:center; gap:10px; font-family:var(--mono); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-25); transition:color .35s var(--ease), transform .35s var(--ease); }
@@ -435,10 +435,10 @@ html:not(.js) .sd-hero__cue { display:none; }
 
 /* en arkada yavas suzulen nokta alani */
 .bp-field {
-  position:absolute; inset:-14%; transform:translateZ(-78px); pointer-events:none; opacity:.5;
+  position:absolute; inset:-14%; transform:translateZ(-78px); pointer-events:none; opacity:.42;
   background-image:
-    radial-gradient(circle, rgba(251,248,241,.5) .7px, rgba(0,0,0,0) 1.4px),
-    radial-gradient(circle, rgba(232,180,104,.42) .6px, rgba(0,0,0,0) 1.3px);
+    radial-gradient(circle, rgba(28,25,20,.26) .7px, rgba(0,0,0,0) 1.4px),
+    radial-gradient(circle, rgba(178,107,18,.3) .6px, rgba(0,0,0,0) 1.3px);
   background-size:52px 46px, 88px 74px;
   background-position:0 0, 22px 30px;
   animation:bp-field 34s linear infinite;
@@ -451,15 +451,15 @@ html:not(.js) .sd-hero__cue { display:none; }
 /* en onde ince tarama dokusu */
 .bp-scan {
   position:absolute; inset:0; pointer-events:none; border-radius:inherit; overflow:hidden;
-  background:repeating-linear-gradient(180deg, rgba(251,248,241,.05) 0 1px, rgba(0,0,0,0) 1px 4px);
-  mix-blend-mode:screen; opacity:.5;
+  background:repeating-linear-gradient(180deg, rgba(28,25,20,.045) 0 1px, rgba(0,0,0,0) 1px 4px);
+  mix-blend-mode:multiply; opacity:.5;
   animation:bp-scan 7s linear infinite;
 }
 @keyframes bp-scan { from { background-position:0 0 } to { background-position:0 4px } }
 
 /* cizgi isimasi: koyu panelde kalem parlar */
-.sd-rail__bp .bp-layer--main svg { filter:drop-shadow(0 0 3px rgba(232,180,104,.45)); }
-.sd-rail__bp .bp-layer--detail svg { filter:drop-shadow(0 0 2px rgba(232,180,104,.24)); }
+.sd-rail__bp .bp-layer--main svg { filter:drop-shadow(0 1px 1px rgba(178,107,18,.28)); }
+.sd-rail__bp .bp-layer--detail svg { filter:drop-shadow(0 1px 1px rgba(178,107,18,.16)); }
 
 /* cizgi kalemleri */
 .bp-stage [data-draw] {
@@ -640,6 +640,7 @@ html:not(.js) .sd-hero__cue { display:none; }
 .sol-list li::before { content:""; width:6px; height:6px; margin-top:7px; border-radius:50%; background:var(--accent); }
 .sol-media { display:grid; gap:12px; }
 .sol-media__row { display:grid; grid-template-columns:1.05fr .95fr; gap:12px; align-items:stretch; }
+.sol-media__row--single { grid-template-columns:1fr; }
 .sol-bp { position:relative; border:1px solid var(--ink-12); border-radius:12px; background:var(--bg-2); padding:12px; }
 .sol-bp .bp-stage { aspect-ratio:5/4; }
 .sol-ph { display:grid; overflow:hidden; border-radius:12px; border:1px solid var(--ink-12); }

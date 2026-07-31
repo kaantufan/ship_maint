@@ -190,7 +190,7 @@ test('release check permits only the standard security contact inside .well-know
   const approvedRoot = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
   await mkdir(path.join(approvedRoot, '.well-known'));
   const approved = '.well-known/security.txt';
-  await writeFile(path.join(approvedRoot, approved), 'Contact: mailto:sales@neryth.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n');
+  await writeFile(path.join(approvedRoot, approved), 'Contact: mailto:support.neryth@gmail.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n');
   await checkRelease(approvedRoot, [approved]);
 
   for (const file of ['.well-known/credentials.txt', '.well-known/.env', '.well-known/nested/security.txt']) {
