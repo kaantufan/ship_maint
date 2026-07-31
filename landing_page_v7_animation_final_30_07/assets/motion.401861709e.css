@@ -8,6 +8,7 @@
 @property --p { syntax:'<number>'; inherits:true; initial-value:0 }
 @property --c { syntax:'<number>'; inherits:true; initial-value:0 }
 @property --sd { syntax:'<number>'; inherits:true; initial-value:0 }
+@property --nav-now { syntax:'<length>'; inherits:true; initial-value:64px }
 
 @supports (animation-timeline: view()) { :root { --sd:1; } }
 html.js { --sd:1; }
@@ -15,7 +16,7 @@ html.js { --sd:1; }
 @keyframes sd-p { from { --p:0 } to { --p:1 } }
 @keyframes sd-c { from { --c:0 } to { --c:1 } }
 
-:root { --dir-sign:1; }
+:root { --dir-sign:1; --nav-now:var(--nav-h); transition:--nav-now .42s var(--ease-out); }
 :root[data-dir="up"] { --dir-sign:-1; }
 
 @supports (animation-timeline: view()) {
@@ -55,6 +56,7 @@ html.js { --sd:1; }
 :root[data-top="yes"] .nav-prog { opacity:0; }
 
 @media (min-width:861px) {
+  :root[data-dir="down"][data-top="no"] { --nav-now:52px; }
   .nav-row { transition:height .42s var(--ease-out); }
   .brand .tag { transition:opacity .3s var(--ease); }
   :root[data-dir="down"][data-top="no"] .nav-row { height:52px; }
@@ -62,6 +64,7 @@ html.js { --sd:1; }
   :root[data-dir="up"] .nav { background:rgba(251,248,241,.94); }
 }
 @media (prefers-reduced-motion: reduce) {
+  :root { transition:none; }
   .nav-row, .brand .tag, .nav-prog { transition:none; }
   .nav-prog i { transform:none; }
 }
@@ -102,7 +105,7 @@ html.js { --sd:1; }
 @media (prefers-reduced-motion: no-preference) {
   html.js .sd-hero { padding:0; min-height:165svh; overflow:clip; }
   html.js .sd-hero .sd-hero__stage { position:sticky; top:0; min-height:100svh; overflow:clip; display:grid; align-content:center; }
-  html.js .sd-hero .sd-hero__stage > .rail { padding-block:calc(var(--nav-h) + clamp(28px, 5vh, 66px)) clamp(36px, 6vh, 78px); }
+  html.js .sd-hero .sd-hero__stage > .rail { padding-block:calc(var(--nav-now) + clamp(28px, 5vh, 66px)) clamp(36px, 6vh, 78px); }
   html.js .sd-hero .sd-depth, html.js .sd-hero .sd-veil { display:block; }
 }
 @media (max-width:860px) {
@@ -151,7 +154,7 @@ html:not(.js) .sd-hero__cue { display:none; }
    ============================================================ */
 .sd-sticky { position:relative; overflow:clip; }
 .sd-sticky > .rail { display:grid; grid-template-columns:minmax(230px, 29%) minmax(0, 1fr); gap:clamp(28px, 5vw, 80px); align-items:start; }
-.sd-rail { position:sticky; top:calc(var(--nav-h) + 26px); align-self:start; }
+.sd-rail { position:sticky; top:calc(var(--nav-now) + 26px); align-self:start; }
 /* sabit ray, kayit sutunu boyunca asili kalabilsin diye satir ritmi genisler */
 .sd-sticky .idx-row { padding-block:clamp(24px, 3.6vh, 42px); }
 .sd-rail__note { color:var(--ink-65); font-size:15px; max-width:32ch; margin-top:14px; }
@@ -260,7 +263,7 @@ html:not(.js) .sd-hero__cue { display:none; }
   html.js .sd-slider .sd-slide {
     width:25%; flex:0 0 25%;
     grid-template-columns:minmax(0, 1fr) minmax(0, .78fr); align-items:center; column-gap:clamp(22px, 4vw, 64px);
-    padding:calc(var(--nav-h) + clamp(40px, 8vh, 90px)) clamp(24px, 6vw, 96px) clamp(70px, 12vh, 130px);
+    padding:calc(var(--nav-now) + clamp(40px, 8vh, 90px)) clamp(24px, 6vw, 96px) clamp(70px, 12vh, 130px);
     --f:clamp(0, 1.85 - 1.85 * max((var(--p) * 3 - var(--i)), (var(--i) - var(--p) * 3)), 1);
     --o:calc(var(--p) * 3 - var(--i));
   }
@@ -418,15 +421,15 @@ html:not(.js) .sd-hero__cue { display:none; }
 .bp svg [data-layer="detail"] > *:nth-child(n+9) { transition-delay:.48s }
 
 /* cerceve mobilyasi: registrasyon koseleri, merkez arti, olcek */
-.bp svg [data-frame] { fill:none; stroke:var(--ink-25); stroke-width:.7; }
-.bp svg [data-hair] { fill:none; stroke:var(--ink-25); stroke-width:.6; stroke-dasharray:3 4; }
+.bp-stage [data-frame] { fill:none; stroke:var(--ink-25); stroke-width:.7; }
+.bp-stage [data-hair] { fill:none; stroke:var(--ink-25); stroke-width:.6; stroke-dasharray:3 4; }
 
 /* not katmani: olcu cizgileri ve mono etiketler en son belirir */
 .bp svg [data-layer="note"] { opacity:0; transition:opacity .5s var(--ease) .62s; }
 .bp[data-on="1"] svg [data-layer="note"] { opacity:1; }
-.bp svg [data-note] { fill:none; stroke:var(--ink-45); stroke-width:.7; }
-.bp svg [data-note-dash] { fill:none; stroke:var(--ink-45); stroke-width:.7; stroke-dasharray:6 3 1.5 3; }
-.bp svg [data-note-text] { font-family:var(--mono); font-size:7.5px; letter-spacing:.08em; fill:var(--ink-45); }
+.bp-stage [data-note] { fill:none; stroke:var(--ink-45); stroke-width:.7; }
+.bp-stage [data-note-dash] { fill:none; stroke:var(--ink-45); stroke-width:.7; stroke-dasharray:6 3 1.5 3; }
+.bp-stage [data-note-text] { font-family:var(--mono); font-size:7.5px; letter-spacing:.08em; fill:var(--ink-45); }
 
 /* tarama cizgisi: cizim tamamlanirken bir kez gecer */
 .bp__sweep { fill:var(--accent); opacity:0; }
@@ -453,6 +456,42 @@ html:not(.js) .sd-hero__cue { display:none; }
   .bp svg [data-draw] { transition:none; stroke-dashoffset:0; }
   .bp svg [data-layer="note"] { opacity:1; transition:none; }
   .bp[data-on="1"] .bp__sweep { animation:none; }
+}
+
+/* ---- tek model: pafta sabit kalir, makine parcalarina ayrilip yeniden kurulur ----
+   Cikan makinenin parcalari kendi yonlerine dagilir, gelen makinenin parcalari
+   ayni yonlerden toplanip cizilir. Zamanlayici yok, iki gecis ayni anda akar. */
+.bp-stage--morph .bp-sheet { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.bp-stage--morph .bp { opacity:1; transition:none; }
+.bp-stage--morph .bp [data-layer="main"] > *,
+.bp-stage--morph .bp [data-layer="detail"] > * {
+  transform-box:fill-box; transform-origin:center;
+  transition:transform .62s var(--ease-out), opacity .34s var(--ease), stroke-dashoffset .8s var(--ease-out);
+}
+.bp-stage--morph .bp:not([data-on="1"]) [data-layer="main"] > *,
+.bp-stage--morph .bp:not([data-on="1"]) [data-layer="detail"] > * {
+  transform:translate(var(--mx, 0), var(--my, 0)) rotate(var(--mr, 0deg)) scale(.82);
+  opacity:0;
+}
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+1) { --mx:-42px; --my:-24px; --mr:-13deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+2) { --mx:38px;  --my:-30px; --mr:11deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+3) { --mx:-34px; --my:28px;  --mr:9deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+4) { --mx:44px;  --my:22px;  --mr:-10deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+5) { --mx:-14px; --my:-42px; --mr:14deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+6) { --mx:18px;  --my:40px;  --mr:-12deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+7) { --mx:-50px; --my:6px;   --mr:7deg }
+.bp-stage--morph .bp [data-layer] > *:nth-child(8n+8) { --mx:48px;  --my:-8px;  --mr:-8deg }
+.bp-stage--morph .bp [data-layer="detail"] > * { transition-delay:.06s }
+.bp-stage--morph .bp [data-layer="detail"] > *:nth-child(n+5) { transition-delay:.12s }
+.bp-stage--morph .bp [data-layer="detail"] > *:nth-child(n+9) { transition-delay:.18s }
+.bp-stage--morph .bp[data-on="1"] [data-layer="main"] > *,
+.bp-stage--morph .bp[data-on="1"] [data-layer="detail"] > * { transform:none; opacity:1; }
+.bp-stage--morph .bp__label { opacity:0; transition:opacity .3s var(--ease); }
+.bp-stage--morph .bp[data-on="1"] .bp__label { opacity:1; transition-delay:.24s; }
+@media (prefers-reduced-motion: reduce) {
+  .bp-stage--morph .bp [data-layer="main"] > *,
+  .bp-stage--morph .bp [data-layer="detail"] > * { transition:none; }
+  .bp-stage--morph .bp:not([data-on="1"]) { visibility:hidden; }
 }
 
 /* sektor satiri: sol rayda blueprint, sagda satirlar */

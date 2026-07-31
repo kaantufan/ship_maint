@@ -7,7 +7,7 @@ değildir; buradaki HTML/CSS/JS `scripts/landing/build.mjs` tarafından üretili
 | | |
 |---|---|
 | Anlık görüntü tarihi | 2026-07-30 |
-| Son revizyon | 2026-07-31 · sektör çizimleri katmanlı teknik çizime yükseltildi |
+| Son revizyon | 2026-07-31 · katmanlı teknik çizim, ana sayfada tek model dönüşümü, sticky hizalama |
 | Dal | `codex/live-critical-fixes-2026-07-28` |
 | Temel commit | `55cade1` (üstüne henüz commit edilmemiş çalışma) |
 | Dosya sayısı | 61 · toplam 3.1 MB |
@@ -182,7 +182,7 @@ Her çizim beş katmandan oluşur:
 
 | Katman | İçerik | Davranış |
 |---|---|---|
-| `frame` | köşe registrasyon işaretleri, merkez artı, ölçek çubuğu | hep görünür, soluk |
+| `frame` | köşe registrasyon işaretleri, merkez artı, ölçek çubuğu | ana sayfada sahnede kalıcı, sektör sayfalarında bölüme ait |
 | `main` | ana gövde hattı (1.6 kalınlık) | önce çizilir |
 | `detail` | iç detaylar (0.9 kalınlık, daha koyu ton) | kademeli olarak sonra |
 | `note` | ölçü çizgileri (ok tikli), kesit işareti, eksen, mono etiketler | en son belirir |
@@ -190,12 +190,24 @@ Her çizim beş katmandan oluşur:
 
 - Her çizilebilir öge `pathLength="100"` taşır; CSS tek bir
   `stroke-dasharray:100` ile her parçayı eşit hızda çizer (satır içi stil yok).
-- Ana sayfada: `data-on` değişince CSS geçişiyle aşamalı çizilir (hover / odak).
-- Çözümler sayfasında: `.bp--scroll` varyantı aynı aşamaları `--c` penceresiyle
-  scroll'a bağlar.
+- **Ana sayfada tek model:** pafta mobilyası (`.bp-sheet`) sahnede kalıcıdır,
+  yalnızca makine değişir. Sektör değişince çıkan makinenin parçaları kendi
+  yönlerine dağılıp söner, gelen makinenin parçaları aynı yönlerden toplanıp
+  çizilir. Zamanlayıcı yoktur; iki geçiş aynı anda akar, bu yüzden tek bir
+  makine yeniden yapılanıyormuş gibi okunur.
+- Çözümler sayfasında her bölüm **kendi paftasını** taşır (dönüşüm yok),
+  çizim scroll ile ilerler.
 - Hareket azaltıldığında çizim tamamlanmış hâlde durur, tarama çizgisi çalışmaz.
 - Etiketlerde uydurma ölçü yoktur: harf eksen adları (A, B, H, L, R, W, U),
   kesit işareti ve tik ölçeği kullanılır.
+
+### Sticky hizalama
+
+Üst bar aşağı kaydırırken 64 pikselden 52 piksele daralıyor. Sticky öğeler
+sabit `--nav-h` kullandığı için aralarında boşluk kalıyordu. Artık kayıtlı bir
+`--nav-now` uzunluğu barın gerçek yüksekliğini izliyor ve tüm sticky ofsetler
+(sektör çubuğu, sabit ray, hero dolgusu, tur dolgusu) onu kullanıyor; geçiş
+barla aynı süreyle yumuşatılıyor.
 
 ## 7. Uyulan üretim kısıtları
 
@@ -221,7 +233,7 @@ Bu anlık görüntünün üretildiği kaynak üzerinde `npm run quality:landing`
 test:landing:unit      179 pass / 0 fail
 check:landing-release  yapısal doğrulama geçti
 seo-check              PASS (14 sayfa, 14 sitemap URL)
-performance-budget     PASS (HTML 8.4 KB, CSS 17.3 KB, JS 3.3 KB brotli)
+performance-budget     PASS (HTML 8.4 KB, CSS 17.8 KB, JS 3.3 KB brotli)
 playwright             132 passed
 ```
 

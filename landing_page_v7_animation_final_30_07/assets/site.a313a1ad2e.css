@@ -530,7 +530,7 @@ li.dd-open .caret { transform:rotate(180deg); }
    COZUMLER — sector nav (chip rail) + sector sections
    ============================================================ */
 .secnav {
-  position:sticky; top:var(--nav-h); z-index:60;
+  position:sticky; top:var(--nav-now, var(--nav-h)); z-index:60;
   background:rgba(251,248,241,.9);
   -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
   border-bottom:1px solid var(--ink-12);
