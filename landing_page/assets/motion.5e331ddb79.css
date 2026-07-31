@@ -154,11 +154,11 @@ html:not(.js) .sd-hero__cue { display:none; }
    ============================================================ */
 .sd-sticky { position:relative; overflow:clip; }
 .sd-sticky > .rail { display:grid; grid-template-columns:minmax(230px, 29%) minmax(0, 1fr); gap:clamp(28px, 5vw, 80px); align-items:start; }
-.sd-rail { position:sticky; top:calc(var(--nav-now) + 26px); align-self:start; }
+.sd-rail { position:sticky; top:max(calc(var(--nav-now) + 24px), calc(50svh - 214px)); align-self:start; }
 /* sabit ray, kayit sutunu boyunca asili kalabilsin diye satir ritmi genisler */
 .sd-sticky .idx-row { padding-block:clamp(24px, 3.6vh, 42px); }
 .sd-rail__note { color:var(--ink-65); font-size:15px; max-width:32ch; margin-top:14px; }
-.sd-rail__bp { position:relative; margin-top:clamp(20px, 3vh, 34px); border:1px solid var(--ink-12); border-radius:12px; padding:14px; background:var(--bg-2); }
+.sd-rail__bp { position:relative; margin-top:clamp(18px, 2.6vh, 30px); border:1px solid var(--ink-12); border-radius:12px; padding:16px; background:var(--bg-2); }
 .sd-ticks { list-style:none; display:flex; flex-direction:column; gap:6px; margin-top:26px; padding-inline-start:16px; border-inline-start:1px solid var(--ink-12); }
 .sd-tick { display:flex; align-items:center; gap:10px; font-family:var(--mono); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-25); transition:color .35s var(--ease), transform .35s var(--ease); }
 .sd-tick i { display:block; width:12px; height:1px; background:currentColor; transition:width .35s var(--ease); }

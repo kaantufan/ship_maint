@@ -201,6 +201,14 @@ Her çizim beş katmandan oluşur:
 - Etiketlerde uydurma ölçü yoktur: harf eksen adları (A, B, H, L, R, W, U),
   kesit işareti ve tik ölçeği kullanılır.
 
+### Sabit ray hizası
+
+Sektör dizininde sol ray artık ekranın üst kenarına yapışmıyor; içeriği
+(başlık, not, model) dikeyde ortalanacak biçimde konumlanıyor, böylece model
+listedeki satırların hizasında, yan yana duruyor. Ofis formülü
+`max(barın altı + 24px, 50svh - 214px)`, yani kısa ekranlarda barın altına
+düşmüyor.
+
 ### Sticky hizalama
 
 Üst bar aşağı kaydırırken 64 pikselden 52 piksele daralıyor. Sticky öğeler
