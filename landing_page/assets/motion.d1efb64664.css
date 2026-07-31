@@ -390,44 +390,69 @@ html:not(.js) .sd-hero__cue { display:none; }
 @media (max-width:860px) { .dash-duo { grid-template-columns:1fr; } }
 
 /* ============================================================
-   SEKTOR BLUEPRINT — cizgi calisma resmi, hover ya da scroll ile cizilir
+   SEKTOR BLUEPRINT — katmanli teknik cizim
+   frame: registrasyon + merkez arti + olcek · main: ana hat
+   detail: ic detay · note: olcu ve etiket · sweep: tarama cizgisi
+   Cizim asamali ilerler: once govde, sonra detay, en son notlar.
    ============================================================ */
 .bp-stage { position:relative; aspect-ratio:4/3; width:100%; }
-.bp {
-  position:absolute; inset:0; display:grid; place-items:center; opacity:0;
-  transition:opacity .45s var(--ease);
-}
+.bp { position:absolute; inset:0; display:grid; place-items:center; opacity:0; transition:opacity .4s var(--ease); }
 .bp[data-on="1"] { opacity:1; }
 .bp svg { width:100%; height:100%; overflow:visible; }
+
 .bp svg [data-draw] {
-  fill:none; stroke:var(--accent); stroke-width:1.25; stroke-linecap:round; stroke-linejoin:round;
-  stroke-dasharray:var(--len, 600); stroke-dashoffset:var(--len, 600);
-  transition:stroke-dashoffset 1.1s var(--ease-out);
+  fill:none; stroke:var(--accent); stroke-linecap:round; stroke-linejoin:round;
+  stroke-dasharray:100; stroke-dashoffset:100;
+  transition:stroke-dashoffset .85s var(--ease-out);
 }
+.bp svg [data-layer="main"] [data-draw] { stroke-width:1.6; }
+.bp svg [data-layer="detail"] [data-draw] { stroke-width:.9; stroke:color-mix(in oklab, var(--accent) 100%, var(--ink) 26%); }
 .bp[data-on="1"] svg [data-draw] { stroke-dashoffset:0; }
-.bp svg [data-draw]:nth-of-type(2) { transition-delay:.08s }
-.bp svg [data-draw]:nth-of-type(3) { transition-delay:.16s }
-.bp svg [data-draw]:nth-of-type(4) { transition-delay:.24s }
-.bp svg [data-draw]:nth-of-type(5) { transition-delay:.32s }
-.bp svg [data-draw]:nth-of-type(6) { transition-delay:.4s }
-.bp svg [data-draw]:nth-of-type(7) { transition-delay:.48s }
-.bp svg [data-draw]:nth-of-type(8) { transition-delay:.56s }
+
+/* kademe: ana hat once, detay sonra */
+.bp svg [data-layer="main"] > *:nth-child(2) { transition-delay:.07s }
+.bp svg [data-layer="main"] > *:nth-child(3) { transition-delay:.14s }
+.bp svg [data-layer="detail"] > * { transition-delay:.24s }
+.bp svg [data-layer="detail"] > *:nth-child(n+3) { transition-delay:.32s }
+.bp svg [data-layer="detail"] > *:nth-child(n+6) { transition-delay:.4s }
+.bp svg [data-layer="detail"] > *:nth-child(n+9) { transition-delay:.48s }
+
+/* cerceve mobilyasi: registrasyon koseleri, merkez arti, olcek */
+.bp svg [data-frame] { fill:none; stroke:var(--ink-25); stroke-width:.7; }
 .bp svg [data-hair] { fill:none; stroke:var(--ink-25); stroke-width:.6; stroke-dasharray:3 4; }
-.bp svg [data-fillsoft] { fill:var(--accent-soft); stroke:none; }
+
+/* not katmani: olcu cizgileri ve mono etiketler en son belirir */
+.bp svg [data-layer="note"] { opacity:0; transition:opacity .5s var(--ease) .62s; }
+.bp[data-on="1"] svg [data-layer="note"] { opacity:1; }
+.bp svg [data-note] { fill:none; stroke:var(--ink-45); stroke-width:.7; }
+.bp svg [data-note-dash] { fill:none; stroke:var(--ink-45); stroke-width:.7; stroke-dasharray:6 3 1.5 3; }
+.bp svg [data-note-text] { font-family:var(--mono); font-size:7.5px; letter-spacing:.08em; fill:var(--ink-45); }
+
+/* tarama cizgisi: cizim tamamlanirken bir kez gecer */
+.bp__sweep { fill:var(--accent); opacity:0; }
+.bp[data-on="1"] .bp__sweep { animation:bp-sweep 1.15s var(--ease-out) .1s 1 both; }
+@keyframes bp-sweep {
+  0%   { transform:translateX(-30px); opacity:0 }
+  18%  { opacity:.16 }
+  82%  { opacity:.16 }
+  100% { transform:translateX(250px); opacity:0 }
+}
+
 .bp__grid {
   position:absolute; inset:0; pointer-events:none;
-  background-image:linear-gradient(rgba(28,25,20,.06) 1px, rgba(28,25,20,0) 1px), linear-gradient(90deg, rgba(28,25,20,.06) 1px, rgba(28,25,20,0) 1px);
-  background-size:26px 26px;
-  -webkit-mask:radial-gradient(70% 70% at 50% 50%, #000 0 40%, rgba(0,0,0,0) 86%);
-  mask:radial-gradient(70% 70% at 50% 50%, #000 0 40%, rgba(0,0,0,0) 86%);
+  background-image:linear-gradient(rgba(28,25,20,.055) 1px, rgba(28,25,20,0) 1px), linear-gradient(90deg, rgba(28,25,20,.055) 1px, rgba(28,25,20,0) 1px);
+  background-size:16px 16px;
+  -webkit-mask:radial-gradient(74% 74% at 50% 50%, #000 0 46%, rgba(0,0,0,0) 88%);
+  mask:radial-gradient(74% 74% at 50% 50%, #000 0 46%, rgba(0,0,0,0) 88%);
 }
 .bp__label { position:absolute; inset:auto 0 0; font-family:var(--mono); font-size:9.5px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-45); display:flex; justify-content:space-between; gap:10px; }
 .bp__label b { color:var(--accent); font-weight:600; }
-.bp-idle { position:absolute; inset:0; display:grid; place-items:center; text-align:center; font-family:var(--mono); font-size:10px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-25); transition:opacity .35s var(--ease); }
-.sd-rail[data-active] .bp-idle { opacity:0; }
+
 @media (prefers-reduced-motion: reduce) {
-  .bp, .bp-idle { transition:none; }
+  .bp { transition:none; }
   .bp svg [data-draw] { transition:none; stroke-dashoffset:0; }
+  .bp svg [data-layer="note"] { opacity:1; transition:none; }
+  .bp[data-on="1"] .bp__sweep { animation:none; }
 }
 
 /* sektor satiri: sol rayda blueprint, sagda satirlar */
@@ -532,16 +557,20 @@ html:not(.js) .sd-hero__cue { display:none; }
   .sector .dash { max-width:none; }
 }
 
-/* scroll ile cizilen blueprint: her oge kendi penceresinde tamamlanir */
+/* scroll ile cizilen blueprint: her katman kendi penceresinde tamamlanir */
 .bp--scroll { opacity:1; }
-.bp--scroll svg [data-draw] { transition:none; --d:0; --dc:clamp(0, (var(--c) - var(--d)) / .42, 1); stroke-dashoffset:calc((1 - var(--dc)) * 100); }
-.bp--scroll svg [data-draw]:nth-of-type(2) { --d:.06 }
-.bp--scroll svg [data-draw]:nth-of-type(3) { --d:.12 }
-.bp--scroll svg [data-draw]:nth-of-type(4) { --d:.18 }
-.bp--scroll svg [data-draw]:nth-of-type(5) { --d:.24 }
-.bp--scroll svg [data-draw]:nth-of-type(6) { --d:.3 }
-.bp--scroll svg [data-draw]:nth-of-type(7) { --d:.36 }
-.bp--scroll svg [data-draw]:nth-of-type(8) { --d:.42 }
+.bp--scroll svg [data-draw] { transition:none; --d:0; --dc:clamp(0, (var(--c) - var(--d)) / .34, 1); stroke-dashoffset:calc((1 - var(--dc)) * 100); }
+.bp--scroll svg [data-layer="main"] > *:nth-child(2) { --d:.05 }
+.bp--scroll svg [data-layer="main"] > *:nth-child(3) { --d:.1 }
+.bp--scroll svg [data-layer="detail"] > * { --d:.16 }
+.bp--scroll svg [data-layer="detail"] > *:nth-child(n+3) { --d:.22 }
+.bp--scroll svg [data-layer="detail"] > *:nth-child(n+6) { --d:.28 }
+.bp--scroll svg [data-layer="detail"] > *:nth-child(n+9) { --d:.34 }
+.bp--scroll svg [data-layer="note"] { transition:none; opacity:clamp(0, (var(--c) - .5) / .18, 1); }
+.bp--scroll .bp__sweep { animation:none; opacity:calc(clamp(0, var(--c) / .12, 1) * (1 - clamp(0, (var(--c) - .62) / .18, 1)) * .16); transform:translateX(calc(var(--c) * 250px - 30px)); }
 @media (prefers-reduced-motion: reduce) {
   .bp--scroll svg [data-draw] { stroke-dashoffset:0; }
+  .bp--scroll svg [data-layer="note"] { opacity:1; }
+  .bp--scroll .bp__sweep { opacity:0; }
+}
 }

@@ -7,6 +7,7 @@ değildir; buradaki HTML/CSS/JS `scripts/landing/build.mjs` tarafından üretili
 | | |
 |---|---|
 | Anlık görüntü tarihi | 2026-07-30 |
+| Son revizyon | 2026-07-31 · sektör çizimleri katmanlı teknik çizime yükseltildi |
 | Dal | `codex/live-critical-fixes-2026-07-28` |
 | Temel commit | `55cade1` (üstüne henüz commit edilmemiş çalışma) |
 | Dosya sayısı | 61 · toplam 3.1 MB |
@@ -52,14 +53,15 @@ Varlık adları içerik hash'i taşır (`motion.40d6f22d89.css`), bu yüzden
 | Dosya | Ham | Brotli | İçerik |
 |---|---|---|---|
 | `site.*.css` | 32.9 KB | 6.6 KB | temel tasarım sistemi (v6.css) |
-| `motion.*.css` | 36.7 KB | 7.6 KB | **scroll efektleri + pano widget'ları + blueprint** |
+| `motion.*.css` | ~38 KB | ~7.8 KB | **scroll efektleri + pano widget'ları + blueprint** |
 | `pages.*.css` | 12.3 KB | 2.4 KB | sayfa bazlı bileşenler |
 | `interface.*.js` | 11.9 KB | 3.0 KB | nav, çekmece, reveal, scroll sürücü yedeği, blueprint kontrolü, pupil takibi |
 | `bootstrap.*.js` | 225 B | 158 B | `html.js` işareti (ilerlemeli iyileştirme anahtarı) |
-| `tr/index.html` | 39.5 KB | 5.9 KB | en ağır sayfa |
+| `tr/index.html` | 56.0 KB | 7.6 KB | ana sayfa (11 teknik çizim gömülü) |
+| `tr/cozumler/index.html` | 66.0 KB | 8.4 KB | en ağır sayfa (11 teknik çizim gömülü) |
 
-Bütçe durumu (kapasite `performance-budget.mjs`): HTML 6.7/30 KB, CSS 16.9/35 KB,
-JS 3.3/50 KB, ana sayfa ilk viewport 553/750 KB. Hepsi limit altında.
+Bütçe durumu (kapasite `performance-budget.mjs`): HTML 8.4/30 KB, CSS 17.3/35 KB,
+JS 3.3/50 KB, ana sayfa ilk viewport 571/750 KB. Hepsi limit altında.
 
 ## 3. Animasyon motoru
 
@@ -171,14 +173,29 @@ ekran dışındayken bedava).
 
 ## 6. Blueprint çizimleri
 
-On bir sektör için satır çizimi: gemi, uçak, CNC, tesis kesiti, kamyon, türbin,
-kule, traktör, vinç, arıtma tankları, modül. Her çizilebilir öge
-`pathLength="100"` taşır; CSS tek bir `stroke-dasharray:100` ile her parçayı
-eşit hızda çizer (satır içi stil kullanılmadan).
+On bir sektör için **katmanlı teknik çizim**: gemi, uçak, işleme merkezi, tesis
+kesiti, kamyon, türbin, kule, traktör, vinç, arıtma hattı, modül dolabı.
+Görsel dil mühendislik paftasından alınır (referans: animejs.com'un teknik
+üslubu; çizimler ve kod Neryth için sıfırdan üretilmiştir).
 
-- Ana sayfada: `data-on` özniteliği değişince CSS geçişiyle çizilir (hover).
-- Çözümler sayfasında: `.bp--scroll` varyantı `--c` ile çizer (scroll).
-- Hareket azaltıldığında çizim tamamlanmış hâlde durur.
+Her çizim beş katmandan oluşur:
+
+| Katman | İçerik | Davranış |
+|---|---|---|
+| `frame` | köşe registrasyon işaretleri, merkez artı, ölçek çubuğu | hep görünür, soluk |
+| `main` | ana gövde hattı (1.6 kalınlık) | önce çizilir |
+| `detail` | iç detaylar (0.9 kalınlık, daha koyu ton) | kademeli olarak sonra |
+| `note` | ölçü çizgileri (ok tikli), kesit işareti, eksen, mono etiketler | en son belirir |
+| `sweep` | çizim tamamlanırken bir kez geçen tarama çizgisi | tek atış |
+
+- Her çizilebilir öge `pathLength="100"` taşır; CSS tek bir
+  `stroke-dasharray:100` ile her parçayı eşit hızda çizer (satır içi stil yok).
+- Ana sayfada: `data-on` değişince CSS geçişiyle aşamalı çizilir (hover / odak).
+- Çözümler sayfasında: `.bp--scroll` varyantı aynı aşamaları `--c` penceresiyle
+  scroll'a bağlar.
+- Hareket azaltıldığında çizim tamamlanmış hâlde durur, tarama çizgisi çalışmaz.
+- Etiketlerde uydurma ölçü yoktur: harf eksen adları (A, B, H, L, R, W, U),
+  kesit işareti ve tik ölçeği kullanılır.
 
 ## 7. Uyulan üretim kısıtları
 
@@ -204,7 +221,7 @@ Bu anlık görüntünün üretildiği kaynak üzerinde `npm run quality:landing`
 test:landing:unit      179 pass / 0 fail
 check:landing-release  yapısal doğrulama geçti
 seo-check              PASS (14 sayfa, 14 sitemap URL)
-performance-budget     PASS (HTML 6.7 KB, CSS 16.9 KB, JS 3.3 KB brotli)
+performance-budget     PASS (HTML 8.4 KB, CSS 17.3 KB, JS 3.3 KB brotli)
 playwright             132 passed
 ```
 
