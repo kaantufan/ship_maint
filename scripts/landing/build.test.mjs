@@ -54,7 +54,7 @@ test('build emits noindex gateways, compatibility redirects, and no legal routes
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
   assert.equal(
     await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
-    'Contact: mailto:sales@neryth.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n',
+    'Contact: mailto:support.neryth@gmail.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n',
   );
 });
 

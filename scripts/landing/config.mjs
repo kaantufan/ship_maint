@@ -1,6 +1,6 @@
 export const SITE_ORIGIN = 'https://neryth.com';
 export const APP_ORIGIN = 'https://app.neryth.com';
-export const SALES_EMAIL = 'sales@neryth.com';
+export const SALES_EMAIL = 'support.neryth@gmail.com';
 
 export const LOCALES = Object.freeze([
   Object.freeze({ id: 'tr', languageName: 'Türkçe', direction: 'ltr', prefix: '/tr/' }),

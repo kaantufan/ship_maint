@@ -118,7 +118,7 @@ test('home hero voyage uses an approved vessel photograph and bilingual static f
     assert.match(html, /data-vessel-hero/);
     assert.match(html, /data-vessel-frame/);
     assert.match(html, /assets\/denizcilik\.[a-f0-9]{10}\.jpg/);
-    assert.match(html, /Gemi ilerler|The vessel advances/);
+    assert.match(html, /bakım kaydı ona bağlı kalır|maintenance record stays attached/i);
   }
 });
 
@@ -175,7 +175,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
   for (const locale of ['tr', 'en']) {
     const route = ROUTES.find(({ id }) => id === 'contact');
     const html = await readFile(path.join(outDir, outputPath(route, locale)), 'utf8');
-    assert.match(html, /href="mailto:sales@neryth\.com\?subject=[^"&]+(?:&amp;body=[^"]+)?"/);
+    assert.match(html, /href="mailto:support\.neryth@gmail\.com\?subject=[^"&]+(?:&amp;body=[^"]+)?"/);
     assert.doesNotMatch(html, /<(?:form|input|select|textarea)\b/i);
   }
   for (const key of ['js/bootstrap.js', 'js/v6.js']) {

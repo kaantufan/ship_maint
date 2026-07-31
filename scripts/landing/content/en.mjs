@@ -165,7 +165,7 @@ export const en = Object.freeze({
     closing: Object.freeze({ title: 'Evaluate how Neryth fits your team.', primary: 'Compose email', secondary: 'Explore Neryth' }),
   }),
   nav: Object.freeze({ product: 'Product', sectors: 'Solutions', pricing: 'Pricing', resources: 'Resources', about: 'About', login: 'Log in', contact: 'Request a conversation', menu: 'Open menu', close: 'Close menu', navigationLabel: 'Main navigation', drawerLabel: 'Mobile navigation', languageLabel: 'Language selection' }),
-  footer: Object.freeze({ statement: 'A clearer workspace for maintenance teams.', emailLabel: 'Email the team', email: 'sales@neryth.com', copyright: 'Neryth | 2026', note: 'Explore the product and supported sectors.' }),
+  footer: Object.freeze({ statement: 'A clearer workspace for maintenance teams.', emailLabel: 'Email the team', email: 'support.neryth@gmail.com', copyright: 'Neryth | 2026', note: 'Explore the product and supported sectors.' }),
   actions: Object.freeze({ learnMore: 'Explore the product', contact: 'Compose email', appLogin: 'Log in to Neryth' }),
   pages: enPages,
 });
