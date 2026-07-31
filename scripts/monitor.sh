@@ -189,7 +189,7 @@ check_landing() {
     security_content_type="${security_metadata#*|}"
     if [ "$security_status" != "200" ] \
         || [[ ! "$security_content_type" =~ text/plain ]] \
-        || ! grep -Fxq 'Contact: mailto:sales@neryth.com' <<<"$security_body" \
+        || ! grep -Fxq 'Contact: mailto:support.neryth@gmail.com' <<<"$security_body" \
         || ! grep -Fxq 'Canonical: https://neryth.com/.well-known/security.txt' <<<"$security_body"; then
         log "❌ Landing security contact: FAILED (HTTP ${security_status:-000}, type=${security_content_type:-missing})"
         return 1
