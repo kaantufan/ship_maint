@@ -30,7 +30,8 @@ const IDS = {
 
 const TIMESTAMP = '2026-08-05T09:30:00.000Z';
 const SHA256 = 'a'.repeat(64);
-const SIGNATURE = 'b'.repeat(86);
+// Canonical unpadded base64url encoding of a deterministic 64-byte Ed25519 fixture.
+const SIGNATURE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 function operation(overrides: Record<string, unknown> = {}) {
   return {
@@ -85,6 +86,12 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation({
       deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcA==',
     })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcHE=',
+    })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      deviceSignature: '////////////////',
+    })).success).toBe(true);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ state: MobileOperationState.ACCEPTED })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse({ ...operation(), dependsOn: [] }).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: '' })).success).toBe(false);
@@ -93,6 +100,18 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}===` })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}=` })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}+_` })).success).toBe(false);
+    for (const nonCanonicalSignature of [
+      'AAAAAAAAAAAAAB==',
+      `${'A'.repeat(85)}B`,
+      'b'.repeat(86),
+    ]) {
+      expect(() => MobileOperationEnvelopeSchema.safeParse(operation({
+        deviceSignature: nonCanonicalSignature,
+      }))).not.toThrow();
+      expect(MobileOperationEnvelopeSchema.safeParse(operation({
+        deviceSignature: nonCanonicalSignature,
+      })).success).toBe(false);
+    }
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'a'.repeat(MOBILE_MAX_SIGNATURE_LENGTH + 1) })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ baseVersion: 'v'.repeat(257) })).success).toBe(false);
   });

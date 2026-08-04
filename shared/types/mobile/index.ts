@@ -16,16 +16,52 @@ const OpaqueCursorSchema = z.string()
   .min(1)
   .max(MOBILE_MAX_CURSOR_LENGTH)
   .regex(/^[\x21-\x7e]+$/, 'Expected an opaque cursor');
-const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function hasCanonicalFinalSextet(value: string, alphabet: string): boolean {
+  const remainder = value.length % 4;
+  if (remainder === 0) return true;
+  if (remainder === 1) return false;
+
+  const finalSextet = alphabet.indexOf(value[value.length - 1]);
+  if (finalSextet < 0) return false;
+  return remainder === 2 ? (finalSextet & 0b1111) === 0 : (finalSextet & 0b11) === 0;
+}
+
+/**
+ * Standard base64 uses canonical padding whenever the final quantum is short;
+ * complete four-character quanta may be unpadded. Base64url is always unpadded.
+ * Both forms must have zero unused bits in the final sextet.
+ */
+function isCanonicalBase64Signature(value: string): boolean {
+  const firstPadding = value.indexOf('=');
+  if (firstPadding >= 0) {
+    const data = value.slice(0, firstPadding);
+    const padding = value.slice(firstPadding);
+    if (!/^[A-Za-z0-9+/]+$/.test(data) || !/^={1,2}$/.test(padding) || value.length % 4 !== 0) {
+      return false;
+    }
+    if ((padding.length === 2 && data.length % 4 !== 2)
+      || (padding.length === 1 && data.length % 4 !== 3)) {
+      return false;
+    }
+    return hasCanonicalFinalSextet(data, BASE64_ALPHABET);
+  }
+
+  if (/^[A-Za-z0-9_-]+$/.test(value)) {
+    return hasCanonicalFinalSextet(value, BASE64URL_ALPHABET);
+  }
+
+  return /^[A-Za-z0-9+/]+$/.test(value)
+    && value.length % 4 === 0
+    && hasCanonicalFinalSextet(value, BASE64_ALPHABET);
+}
+
 const DeviceSignatureSchema = z.string()
   .min(16)
   .max(MOBILE_MAX_SIGNATURE_LENGTH)
-  .refine(
-    (value) => BASE64_PATTERN.test(value)
-      || (BASE64URL_PATTERN.test(value) && value.length % 4 !== 1),
-    'Expected canonical base64 or unpadded base64url signature',
-  );
+  .refine(isCanonicalBase64Signature, 'Expected canonical base64 or unpadded base64url signature');
 const OfflineLeaseTokenSchema = z.string()
   .min(1)
   .max(MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH)

@@ -263,3 +263,61 @@ Legacy @shared/types source-barrel resolution passed without zod resolution.
 $ git diff --check
 PASS
 ```
+
+## Canonical signature pad-bit correction
+
+Date: 2026-08-05
+
+The device-signature validator now performs portable canonical validation with
+alphabet lookup and final-sextet bit masks only; it has no Node `Buffer`, browser
+`atob`, or decode/re-encode dependency.
+
+The accepted policy is explicit:
+
+- standard base64 requires correct padding for short final quanta; complete
+  four-character quanta may be unpadded;
+- base64url is always unpadded;
+- both forms require zero unused final pad bits.
+
+The tests inline the canonical unpadded base64url representation of a
+deterministic 64-byte Ed25519 fixture (86 `A` characters). Canonical standard
+forms with one or two padding characters and a complete unpadded standard
+quantum are also accepted. Noncanonical `...B==`, 85 `A` plus `B`, repeated
+`b` 86-character signatures, impossible length, bad padding, mixed alphabets,
+and invalid characters are rejected without throwing.
+
+RED evidence:
+
+```text
+$ npm --prefix shared test -- --run types/mobile/sync-requests.test.ts types/mobile/contracts.test.ts
+Test Files  1 failed | 1 passed (2)
+Tests       1 failed | 14 passed (15)
+```
+
+Final verification:
+
+```text
+$ npm --prefix shared ci
+added 103 packages, audited 104 packages, 0 vulnerabilities
+
+$ npm --prefix shared run typecheck
+PASS
+
+$ npm --prefix shared test
+Test Files  2 passed (2)
+Tests       15 passed (15)
+
+$ npm --prefix shared run build
+PASS
+
+$ npm --prefix shared run test:legacy-barrel
+Legacy @shared/types source-barrel resolution passed without zod resolution.
+
+$ node --input-type=module --eval "import('@neryth/shared/mobile')..."
+PASS from `shared/`.
+
+$ git diff --check
+PASS
+```
+
+No backend or mobile source was modified or staged.

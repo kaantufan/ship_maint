@@ -29,6 +29,7 @@ const IDS = {
 
 const SHA256 = 'a'.repeat(64);
 const TIMESTAMP = '2026-08-04T12:30:45.123Z';
+const CANONICAL_ED25519_SIGNATURE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 function operation(overrides: Record<string, unknown> = {}) {
   return {
@@ -49,7 +50,7 @@ function operation(overrides: Record<string, unknown> = {}) {
     payloadHash: SHA256,
     dependencyIds: [],
     idempotencyKey: 'mobile-op-77777777',
-    deviceSignature: 'b'.repeat(86),
+    deviceSignature: CANONICAL_ED25519_SIGNATURE,
     payload: { workOrderId: '88888888-8888-4888-8888-888888888888' },
     state: MobileOperationState.QUEUED,
     ...overrides,
