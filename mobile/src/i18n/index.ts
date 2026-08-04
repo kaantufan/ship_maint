@@ -48,10 +48,10 @@ export const getLocaleDirectionStatus = (
 };
 
 export const prepareNativeDirection = (languageTag: string): LocaleDirectionStatus => {
-  I18nManager.allowRTL(true);
-  I18nManager.swapLeftAndRightInRTL(true);
   const status = getLocaleDirectionStatus(languageTag);
-  if (status.requiresRestart) I18nManager.forceRTL(status.requestedRTL);
+  I18nManager.allowRTL(status.requestedRTL);
+  I18nManager.forceRTL(status.requestedRTL);
+  I18nManager.swapLeftAndRightInRTL(true);
   return status;
 };
 
