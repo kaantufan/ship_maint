@@ -18,8 +18,8 @@ Branch: `codex/mobile-app-v1`
 - Added UUID, lowercase SHA-256, RFC 3339 timestamp, positive protocol/schema
   version, non-empty idempotency/dependency, enum-state, strict outer-envelope,
   UTF-8 payload-size, duplicate-op, in-batch dependency, and cycle validation.
-- Re-exported the mobile contracts from `shared/types/index.ts` without changing
-  any existing enum declaration or source alias path.
+- Intentionally isolated runtime contracts behind `@neryth/shared/mobile`; the
+  legacy `@shared/types` source barrel remains unchanged and does not resolve Zod.
 
 ## Files
 
@@ -28,7 +28,8 @@ Branch: `codex/mobile-app-v1`
 - `shared/tsconfig.json` — ESM declaration build configuration.
 - `shared/types/mobile/index.ts` — schemas, constants, states, and inferred types.
 - `shared/types/mobile/contracts.test.ts` — contract and hostile-boundary tests.
-- `shared/types/index.ts` — additive mobile re-export.
+- `shared/types/index.ts` — unchanged legacy source barrel; not part of the
+  final Task 1 diff.
 
 ## TDD evidence
 
