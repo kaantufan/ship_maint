@@ -1,0 +1,136 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const test = require('node:test');
+
+const mobileRoot = path.resolve(__dirname, '../..');
+const app = require(path.join(mobileRoot, 'app.json')).expo;
+const eas = require(path.join(mobileRoot, 'eas.json'));
+const pkg = require(path.join(mobileRoot, 'package.json'));
+
+const pluginOptions = (name) => {
+  const entry = app.plugins.find((plugin) =>
+    Array.isArray(plugin) ? plugin[0] === name : plugin === name
+  );
+  return Array.isArray(entry) ? entry[1] : undefined;
+};
+
+test('pins the Expo 57 store identity and development-build runtime', () => {
+  assert.equal(app.name, 'Neryth CMMS');
+  assert.equal(app.ios.bundleIdentifier, 'com.neryth.cmms');
+  assert.equal(app.android.package, 'com.neryth.cmms');
+  assert.equal(app.ios.deploymentTarget, '16.4');
+  assert.equal(pkg.dependencies.expo, '~57.0.10');
+  assert.equal(pkg.dependencies['expo-router'], '~57.0.10');
+  assert.equal(pkg.dependencies['react-native'], '0.86.2');
+  assert.equal(pkg.dependencies.react, '19.2.3');
+  assert.equal(pkg.main, 'expo-router/entry');
+  assert.ok(app.plugins.includes('expo-dev-client'));
+});
+
+test('enables SQLCipher for both CNG platforms and pins native targets', () => {
+  const sqlite = pluginOptions('expo-sqlite');
+  const build = pluginOptions('expo-build-properties');
+
+  assert.equal(sqlite.useSQLCipher, true);
+  assert.equal(sqlite.android.useSQLCipher, true);
+  assert.equal(sqlite.ios.useSQLCipher, true);
+  assert.deepEqual(build.android, {
+    minSdkVersion: 29,
+    compileSdkVersion: 36,
+    targetSdkVersion: 36,
+    usesCleartextTraffic: false,
+  });
+  assert.equal(build.ios.deploymentTarget, '16.4');
+});
+
+test('disables OTA and carries no project IDs, credentials, or placeholder values', () => {
+  assert.equal(app.updates.enabled, false);
+  assert.equal(app.runtimeVersion, undefined);
+  assert.equal(app.extra?.eas?.projectId, undefined);
+  assert.equal(app.updates.url, undefined);
+
+  const serialized = JSON.stringify({ app, eas }).toLowerCase();
+  assert.doesNotMatch(serialized, /projectid|serviceaccountkeypath|ascapikey|your-|placeholder/);
+  assert.deepEqual(Object.keys(eas.build).sort(), ['development', 'preview', 'production']);
+  assert.equal(eas.build.development.developmentClient, true);
+  assert.equal(eas.build.production.distribution, 'store');
+  assert.equal(eas.submit, undefined);
+});
+
+test('uses HTTPS-only transport and an explicit minimal permission allowlist', () => {
+  const forbidden = [
+    'android.permission.RECORD_AUDIO',
+    'android.permission.READ_MEDIA_IMAGES',
+    'android.permission.READ_MEDIA_VIDEO',
+    'android.permission.READ_EXTERNAL_STORAGE',
+    'android.permission.WRITE_EXTERNAL_STORAGE',
+    'android.permission.ACCESS_FINE_LOCATION',
+    'android.permission.ACCESS_COARSE_LOCATION',
+    'android.permission.READ_CONTACTS',
+    'android.permission.WRITE_CONTACTS',
+    'android.permission.SYSTEM_ALERT_WINDOW',
+    'android.permission.VIBRATE',
+    'com.google.android.gms.permission.AD_ID',
+  ];
+  const permissions = app.android.permissions ?? [];
+
+  assert.deepEqual(permissions, []);
+  for (const permission of forbidden) {
+    assert.ok(app.android.blockedPermissions.includes(permission));
+  }
+  assert.equal(app.ios.infoPlist.NSAppTransportSecurity.NSAllowsArbitraryLoads, false);
+  assert.equal(app.ios.infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking, false);
+  assert.equal(app.ios.infoPlist.NSPhotoLibraryUsageDescription, undefined);
+  assert.equal(app.ios.infoPlist.NSLocationWhenInUseUsageDescription, undefined);
+  assert.equal(app.ios.infoPlist.NSMicrophoneUsageDescription, undefined);
+  assert.equal(app.ios.infoPlist.NSUserTrackingUsageDescription, undefined);
+});
+
+test('removes the legacy prototype dependency surface', () => {
+  const names = Object.keys(pkg.dependencies);
+  for (const dependency of [
+    '@nozbe/watermelondb',
+    '@notifee/react-native',
+    'expo-media-library',
+    'expo-image-picker',
+    '@react-navigation/native',
+  ]) {
+    assert.ok(!names.includes(dependency), `${dependency} must not remain`);
+  }
+});
+
+test('references valid store artwork', () => {
+  const artwork = [
+    app.icon,
+    app.android.adaptiveIcon.foregroundImage,
+    app.android.adaptiveIcon.monochromeImage,
+    pluginOptions('expo-splash-screen').image,
+  ];
+  const expected = new Map([
+    [app.icon, { width: 1024, height: 1024, hasAlpha: false }],
+    [app.android.adaptiveIcon.foregroundImage, { width: 1024, height: 1024, hasAlpha: true }],
+    [app.android.adaptiveIcon.monochromeImage, { width: 432, height: 432, hasAlpha: true }],
+    [pluginOptions('expo-splash-screen').image, { width: 2048, height: 2048, hasAlpha: false }],
+  ]);
+  const hashes = new Set();
+
+  for (const relativePath of artwork) {
+    const absolutePath = path.resolve(mobileRoot, relativePath);
+    const image = fs.readFileSync(absolutePath);
+    assert.ok(image.length > 1024, `${relativePath} is not production artwork`);
+    assert.equal(image.subarray(1, 4).toString(), 'PNG');
+
+    const width = image.readUInt32BE(16);
+    const height = image.readUInt32BE(20);
+    const colorType = image.readUInt8(25);
+    assert.deepEqual(
+      { width, height, hasAlpha: colorType === 4 || colorType === 6 },
+      expected.get(relativePath),
+      `${relativePath} dimensions/alpha`
+    );
+    hashes.add(crypto.createHash('sha256').update(image).digest('hex'));
+  }
+  assert.equal(hashes.size, artwork.length, 'artwork files must be unique');
+});

@@ -1,147 +1,42 @@
 {
-  "common": {
-    "loading": "Loading...",
-    "save": "Save",
-    "cancel": "Cancel",
-    "delete": "Delete",
-    "edit": "Edit",
-    "create": "Create",
-    "close": "Close",
-    "retry": "Retry",
-    "ok": "OK",
-    "success": "Success",
-    "error": "Error",
-    "warning": "Warning",
-    "info": "Info",
-    "confirm": "Confirm",
-    "pending": "Pending",
-    "synced": "Synced",
-    "offline": "Offline",
-    "online": "Online",
-    "later": "Later"
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "My Work", "work": "Work", "assets": "Assets", "inbox": "Inbox", "more": "More" },
+  "accessibility": {
+    "myWorkTab": "Open My Work tab", "workTab": "Open Work tab", "assetsTab": "Open Assets tab",
+    "inboxTab": "Open Inbox tab", "moreTab": "Open More tab", "themeButton": "Change color theme",
+    "openQr": "Open contextual QR scanner", "stateGallery": "Foundation state gallery"
   },
-  "login": {
-    "title": "Sign In",
-    "email": "Email",
-    "password": "Password",
-    "companyDomain": "Company Domain",
-    "signIn": "Sign In",
-    "forgotPassword": "Forgot Password",
-    "rememberMe": "Remember Me",
-    "biometricLogin": "Biometric Login",
-    "biometricPrompt": "Verify your identity",
-    "emailRequired": "Email address is required",
-    "passwordRequired": "Password is required",
-    "invalidCredentials": "Invalid email or password",
-    "tagline": "Facility Management System"
+  "context": {
+    "facility": "Facility", "identity": "Signed in", "connection": "Connection", "online": "Online",
+    "offline": "Offline", "lastSync": "Last successful sync", "lastSyncValue": "Last successful sync: {{time}}",
+    "saveState": "Record status", "heading": "Operational context"
   },
-  "workOrders": {
-    "title": "Work Orders",
-    "create": "New Work Order",
-    "search": "Search work orders...",
-    "empty": "No work orders found",
-    "offlineHint": "You are offline. New work orders will be stored on your device.",
-    "scanQR": "Scan QR",
-    "settings": "Settings",
-    "status": {
-      "ALL": "All",
-      "OPEN": "Open",
-      "IN_PROGRESS": "In Progress",
-      "ON_HOLD": "On Hold",
-      "COMPLETED": "Completed",
-      "CANCELLED": "Cancelled"
-    },
-    "priority": {
-      "LOW": "Low",
-      "MEDIUM": "Medium",
-      "HIGH": "High",
-      "CRITICAL": "Critical"
-    }
+  "screens": {
+    "myWorkTitle": "My Work", "myWorkSubtitle": "Assigned work, ready for the field",
+    "workTitle": "Work", "workSubtitle": "Facility-scoped work overview",
+    "assetsTitle": "Assets", "assetsSubtitle": "Find equipment before taking action",
+    "inboxTitle": "Inbox", "inboxSubtitle": "Operational updates that need attention",
+    "moreTitle": "More", "moreSubtitle": "Preferences and foundation states"
   },
-  "workOrder": {
-    "title": "Work Order",
-    "details": "Details",
-    "comments": "Comments",
-    "photos": "Photos",
-    "description": "Description",
-    "facility": "Facility",
-    "assignedTo": "Assigned To",
-    "unassigned": "Unassigned",
-    "createdAt": "Created At",
-    "updatedAt": "Updated At",
-    "syncError": "Sync Error"
+  "actions": { "openQr": "Scan asset QR", "retry": "Retry", "review": "Review", "continue": "Continue", "switchTheme": "Switch theme" },
+  "workspace": {
+    "heading": "Workspace preview", "domain": "Workspace domain", "domainPlaceholder": "company.neryth.app",
+    "required": "Enter a workspace domain", "invalid": "Use a valid workspace domain", "submit": "Validate locally"
   },
-  "validation": {
-    "titleRequired": "Title is required",
-    "facilityRequired": "Facility selection is required",
-    "descriptionRequired": "Description is required"
+  "states": {
+    "saved": { "label": "Saved" }, "pending": { "label": "Pending" }, "syncing": { "label": "Syncing" },
+    "needsAction": { "label": "Needs action" },
+    "loading": { "title": "Loading", "description": "Preparing the latest local view." },
+    "empty": { "title": "Nothing assigned", "description": "No records are available for this view." },
+    "offlineNoCache": { "title": "Offline, no local copy", "description": "Connect once to make this view available offline." },
+    "stale": { "title": "Local copy may be stale", "description": "You can review it while the app waits to reconnect." },
+    "permissionDenied": { "title": "Access not available", "description": "Your role or facility assignment does not allow this view." },
+    "interruptedDraft": { "title": "Draft recovered", "description": "Unsaved input from the interrupted session is available." },
+    "queued": { "title": "Queued on this device", "description": "Saved locally and not yet received by the server." },
+    "partialUpload": { "title": "Upload incomplete", "description": "Local evidence is safe; the remaining upload needs a connection." },
+    "conflict": { "title": "Review required", "description": "The server changed this record after your local copy." },
+    "rejected": { "title": "Server rejected the change", "description": "Your local evidence remains available for correction." },
+    "recovered": { "title": "Recovered", "description": "The local record is healthy and ready to continue." }
   },
-  "comments": {
-    "placeholder": "Write a comment...",
-    "typing": "typing...",
-    "send": "Send",
-    "empty": "No comments yet",
-    "attachment": "Attach file"
-  },
-  "photos": {
-    "capture": "Take Photo",
-    "empty": "No photos yet",
-    "pending": "Uploading",
-    "uploadError": "Upload failed"
-  },
-  "qr": {
-    "scanHint": "Place QR code within the frame",
-    "scanAgain": "Scan Again",
-    "permissionDenied": "Camera permission denied",
-    "requestingPermission": "Requesting camera permission...",
-    "equipmentFound": "Equipment found. Would you like to create a work order?",
-    "notFound": "Equipment Not Found",
-    "notFoundMessage": "No equipment found with this QR code. You can still create a work order.",
-    "createWorkOrder": "Create Work Order",
-    "offlineTitle": "Offline Mode",
-    "offlineMessage": "No internet connection. Work order will be created offline.",
-    "createOffline": "Create Offline",
-    "error": "Scan Error",
-    "scanError": "An error occurred while scanning the QR code"
-  },
-  "offline": {
-    "offline": "Offline - Changes will sync when connected",
-    "syncing": "Syncing...",
-    "pending": "{{count}} items pending sync"
-  },
-  "settings": {
-    "title": "Settings",
-    "account": "Account",
-    "guest": "Guest",
-    "sync": "Synchronization",
-    "manualSync": "Manual Sync",
-    "allSynced": "All items synced",
-    "pendingItems": "{{count}} items pending",
-    "offlineMode": "Offline Mode",
-    "online": "Online",
-    "offline": "Offline",
-    "offlineSyncError": "Cannot sync while offline",
-    "syncSuccess": "{{count}} items synced",
-    "syncError": "Sync failed",
-    "security": "Security",
-    "biometricAuth": "Biometric Authentication",
-    "biometricDescription": "Login with fingerprint or face recognition",
-    "biometricSetupPrompt": "Set up biometric authentication",
-    "changePassword": "Change Password",
-    "language": "Language",
-    "turkish": "Türkçe",
-    "english": "English",
-    "app": "Application",
-    "version": "Version",
-    "checkUpdate": "Check for Updates",
-    "upToDate": "App is up to date",
-    "updateAvailable": "Update Available",
-    "updatePrompt": "A new update is available. Would you like to restart?",
-    "updateError": "Failed to check for updates",
-    "privacyPolicy": "Privacy Policy",
-    "terms": "Terms of Service",
-    "logout": "Logout",
-    "logoutConfirm": "Are you sure you want to logout?",
-    "logoutMessage": "Your session will be closed and local data will be cleared."
-  }
+  "fixtures": { "facility": "Drydock 2", "identity": "Mara Chen · Technician" }
 }

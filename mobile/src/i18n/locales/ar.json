@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "عملي", "work": "الأعمال", "assets": "الأصول", "inbox": "الوارد", "more": "المزيد" },
+  "accessibility": {
+    "myWorkTab": "فتح علامة تبويب عملي", "workTab": "فتح علامة تبويب الأعمال", "assetsTab": "فتح علامة تبويب الأصول",
+    "inboxTab": "فتح علامة تبويب الوارد", "moreTab": "فتح علامة تبويب المزيد", "themeButton": "تغيير سمة الألوان",
+    "openQr": "فتح ماسح QR السياقي", "stateGallery": "معرض الحالات الأساسية"
+  },
+  "context": {
+    "facility": "المنشأة", "identity": "المستخدم المسجل", "connection": "الاتصال", "online": "متصل",
+    "offline": "غير متصل", "lastSync": "آخر مزامنة ناجحة", "lastSyncValue": "آخر مزامنة ناجحة: {{time}}",
+    "saveState": "حالة السجل", "heading": "السياق التشغيلي"
+  },
+  "screens": {
+    "myWorkTitle": "عملي", "myWorkSubtitle": "أعمال معيّنة وجاهزة للميدان",
+    "workTitle": "الأعمال", "workSubtitle": "نظرة عامة على أعمال المنشأة",
+    "assetsTitle": "الأصول", "assetsSubtitle": "ابحث عن المعدة قبل تنفيذ الإجراء",
+    "inboxTitle": "الوارد", "inboxSubtitle": "تحديثات تشغيلية تحتاج إلى اهتمام",
+    "moreTitle": "المزيد", "moreSubtitle": "التفضيلات والحالات الأساسية"
+  },
+  "actions": { "openQr": "مسح QR للأصل", "retry": "إعادة المحاولة", "review": "مراجعة", "continue": "متابعة", "switchTheme": "تبديل السمة" },
+  "workspace": {
+    "heading": "معاينة مساحة العمل", "domain": "نطاق مساحة العمل", "domainPlaceholder": "company.neryth.app",
+    "required": "أدخل نطاق مساحة العمل", "invalid": "استخدم نطاق مساحة عمل صالحاً", "submit": "تحقق محلياً"
+  },
+  "states": {
+    "saved": { "label": "محفوظ" }, "pending": { "label": "قيد الانتظار" }, "syncing": { "label": "تتم المزامنة" },
+    "needsAction": { "label": "يتطلب إجراءً" },
+    "loading": { "title": "جارٍ التحميل", "description": "يتم تجهيز أحدث عرض محلي." },
+    "empty": { "title": "لا توجد مهام معيّنة", "description": "لا توجد سجلات متاحة لهذا العرض." },
+    "offlineNoCache": { "title": "غير متصل ولا توجد نسخة محلية", "description": "اتصل مرة واحدة لإتاحة هذا العرض دون اتصال." },
+    "stale": { "title": "قد تكون النسخة المحلية قديمة", "description": "يمكنك مراجعتها أثناء انتظار إعادة الاتصال." },
+    "permissionDenied": { "title": "الوصول غير متاح", "description": "دورك أو تعيين منشأتك لا يسمح بهذا العرض." },
+    "interruptedDraft": { "title": "تم استرداد المسودة", "description": "الإدخال غير المحفوظ من الجلسة المنقطعة متاح." },
+    "queued": { "title": "في قائمة الانتظار على هذا الجهاز", "description": "محفوظ محلياً ولم يستلمه الخادم بعد." },
+    "partialUpload": { "title": "الرفع غير مكتمل", "description": "الدليل المحلي آمن؛ ويتطلب الباقي اتصالاً." },
+    "conflict": { "title": "المراجعة مطلوبة", "description": "غيّر الخادم هذا السجل بعد نسختك المحلية." },
+    "rejected": { "title": "رفض الخادم التغيير", "description": "يبقى الدليل المحلي متاحاً للتصحيح." },
+    "recovered": { "title": "تم الاسترداد", "description": "السجل المحلي سليم وجاهز للمتابعة." }
+  },
+  "fixtures": { "facility": "الحوض الجاف 2", "identity": "Mara Chen · فنية صيانة" }
+}

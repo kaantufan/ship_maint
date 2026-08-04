@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "Mon travail", "work": "Travail", "assets": "Équipements", "inbox": "Boîte de réception", "more": "Plus" },
+  "accessibility": {
+    "myWorkTab": "Ouvrir l’onglet Mon travail", "workTab": "Ouvrir l’onglet Travail", "assetsTab": "Ouvrir l’onglet Équipements",
+    "inboxTab": "Ouvrir l’onglet Boîte de réception", "moreTab": "Ouvrir l’onglet Plus", "themeButton": "Changer le thème de couleur",
+    "openQr": "Ouvrir le lecteur QR contextuel", "stateGallery": "Galerie des états de base"
+  },
+  "context": {
+    "facility": "Site", "identity": "Connecté", "connection": "Connexion", "online": "En ligne",
+    "offline": "Hors ligne", "lastSync": "Dernière synchronisation réussie", "lastSyncValue": "Dernière synchronisation réussie : {{time}}",
+    "saveState": "État de l’enregistrement", "heading": "Contexte opérationnel"
+  },
+  "screens": {
+    "myWorkTitle": "Mon travail", "myWorkSubtitle": "Travail attribué, prêt pour le terrain",
+    "workTitle": "Travail", "workSubtitle": "Vue du travail limité au site",
+    "assetsTitle": "Équipements", "assetsSubtitle": "Trouver l’équipement avant d’agir",
+    "inboxTitle": "Boîte de réception", "inboxSubtitle": "Mises à jour opérationnelles à traiter",
+    "moreTitle": "Plus", "moreSubtitle": "Préférences et états de base"
+  },
+  "actions": { "openQr": "Scanner le QR de l’équipement", "retry": "Réessayer", "review": "Examiner", "continue": "Continuer", "switchTheme": "Changer de thème" },
+  "workspace": {
+    "heading": "Aperçu de l’espace", "domain": "Domaine de l’espace", "domainPlaceholder": "societe.neryth.app",
+    "required": "Saisissez un domaine", "invalid": "Utilisez un domaine valide", "submit": "Valider localement"
+  },
+  "states": {
+    "saved": { "label": "Enregistré" }, "pending": { "label": "En attente" }, "syncing": { "label": "Synchronisation" },
+    "needsAction": { "label": "Action requise" },
+    "loading": { "title": "Chargement", "description": "Préparation de la dernière vue locale." },
+    "empty": { "title": "Aucune attribution", "description": "Aucun enregistrement disponible pour cette vue." },
+    "offlineNoCache": { "title": "Hors ligne, aucune copie locale", "description": "Connectez-vous une fois pour rendre cette vue disponible hors ligne." },
+    "stale": { "title": "La copie locale peut être ancienne", "description": "Vous pouvez la consulter en attendant la reconnexion." },
+    "permissionDenied": { "title": "Accès indisponible", "description": "Votre rôle ou affectation de site n’autorise pas cette vue." },
+    "interruptedDraft": { "title": "Brouillon récupéré", "description": "La saisie non enregistrée de la session interrompue est disponible." },
+    "queued": { "title": "En attente sur cet appareil", "description": "Enregistré localement, pas encore reçu par le serveur." },
+    "partialUpload": { "title": "Envoi incomplet", "description": "La preuve locale est sûre ; la suite nécessite une connexion." },
+    "conflict": { "title": "Examen requis", "description": "Le serveur a modifié cet enregistrement après votre copie locale." },
+    "rejected": { "title": "Modification refusée par le serveur", "description": "La preuve locale reste disponible pour correction." },
+    "recovered": { "title": "Récupéré", "description": "L’enregistrement local est sain et prêt à continuer." }
+  },
+  "fixtures": { "facility": "Cale sèche 2", "identity": "Mara Chen · Technicienne" }
+}

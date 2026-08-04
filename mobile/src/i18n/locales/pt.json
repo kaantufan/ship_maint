@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "Meu trabalho", "work": "Trabalho", "assets": "Ativos", "inbox": "Caixa de entrada", "more": "Mais" },
+  "accessibility": {
+    "myWorkTab": "Abrir aba Meu trabalho", "workTab": "Abrir aba Trabalho", "assetsTab": "Abrir aba Ativos",
+    "inboxTab": "Abrir aba Caixa de entrada", "moreTab": "Abrir aba Mais", "themeButton": "Alterar tema de cores",
+    "openQr": "Abrir leitor QR contextual", "stateGallery": "Galeria de estados básicos"
+  },
+  "context": {
+    "facility": "Instalação", "identity": "Sessão iniciada", "connection": "Conexão", "online": "Online",
+    "offline": "Offline", "lastSync": "Última sincronização bem-sucedida", "lastSyncValue": "Última sincronização bem-sucedida: {{time}}",
+    "saveState": "Estado do registro", "heading": "Contexto operacional"
+  },
+  "screens": {
+    "myWorkTitle": "Meu trabalho", "myWorkSubtitle": "Trabalho atribuído pronto para o campo",
+    "workTitle": "Trabalho", "workSubtitle": "Visão do trabalho no escopo da instalação",
+    "assetsTitle": "Ativos", "assetsSubtitle": "Encontre o equipamento antes de agir",
+    "inboxTitle": "Caixa de entrada", "inboxSubtitle": "Atualizações operacionais que exigem atenção",
+    "moreTitle": "Mais", "moreSubtitle": "Preferências e estados básicos"
+  },
+  "actions": { "openQr": "Ler QR do ativo", "retry": "Tentar novamente", "review": "Revisar", "continue": "Continuar", "switchTheme": "Alternar tema" },
+  "workspace": {
+    "heading": "Prévia do espaço de trabalho", "domain": "Domínio do espaço", "domainPlaceholder": "empresa.neryth.app",
+    "required": "Informe um domínio", "invalid": "Use um domínio válido", "submit": "Validar localmente"
+  },
+  "states": {
+    "saved": { "label": "Salvo" }, "pending": { "label": "Pendente" }, "syncing": { "label": "Sincronizando" },
+    "needsAction": { "label": "Requer ação" },
+    "loading": { "title": "Carregando", "description": "Preparando a visualização local mais recente." },
+    "empty": { "title": "Nada atribuído", "description": "Não há registros disponíveis para esta visualização." },
+    "offlineNoCache": { "title": "Offline, sem cópia local", "description": "Conecte uma vez para disponibilizar esta tela offline." },
+    "stale": { "title": "A cópia local pode estar desatualizada", "description": "Você pode revisá-la enquanto o app aguarda conexão." },
+    "permissionDenied": { "title": "Acesso indisponível", "description": "Seu papel ou instalação não permite esta visualização." },
+    "interruptedDraft": { "title": "Rascunho recuperado", "description": "A entrada não salva da sessão interrompida está disponível." },
+    "queued": { "title": "Na fila deste dispositivo", "description": "Salvo localmente e ainda não recebido pelo servidor." },
+    "partialUpload": { "title": "Envio incompleto", "description": "A evidência local está segura; o restante precisa de conexão." },
+    "conflict": { "title": "Revisão necessária", "description": "O servidor alterou o registro após sua cópia local." },
+    "rejected": { "title": "Servidor rejeitou a alteração", "description": "A evidência local continua disponível para correção." },
+    "recovered": { "title": "Recuperado", "description": "O registro local está íntegro e pronto para continuar." }
+  },
+  "fixtures": { "facility": "Doca seca 2", "identity": "Mara Chen · Técnica" }
+}

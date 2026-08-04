@@ -1,0 +1,67 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const mobileRoot = path.resolve(__dirname, '../..');
+const localeRoot = path.join(mobileRoot, 'src/i18n/locales');
+const localeCodes = ['en', 'tr', 'de', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'zh', 'ar'];
+
+const flatten = (value, prefix = '') =>
+  Object.entries(value).flatMap(([key, child]) => {
+    const next = prefix ? `${prefix}.${key}` : key;
+    return child && typeof child === 'object'
+      ? flatten(child, next)
+      : [[next, child]];
+  });
+
+const placeholders = (value) => [...String(value).matchAll(/{{\s*([\w.]+)\s*}}/g)]
+  .map((match) => match[1])
+  .sort();
+
+test('has exact key and placeholder parity across all 11 locales', () => {
+  const resources = Object.fromEntries(localeCodes.map((locale) => [
+    locale,
+    JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8')),
+  ]));
+  const baseEntries = flatten(resources.en);
+  const baseKeys = baseEntries.map(([key]) => key);
+
+  assert.deepEqual(fs.readdirSync(localeRoot).filter((file) => file.endsWith('.json')).sort(),
+    localeCodes.map((locale) => `${locale}.json`).sort());
+
+  for (const locale of localeCodes) {
+    const entries = flatten(resources[locale]);
+    assert.deepEqual(entries.map(([key]) => key), baseKeys, `${locale} key parity`);
+    for (let index = 0; index < entries.length; index += 1) {
+      assert.equal(typeof entries[index][1], 'string');
+      assert.ok(entries[index][1].trim().length > 0, `${locale}:${entries[index][0]} is empty`);
+      assert.deepEqual(placeholders(entries[index][1]), placeholders(baseEntries[index][1]),
+        `${locale}:${entries[index][0]} placeholder parity`);
+    }
+  }
+});
+
+test('declares Arabic RTL and mirrored tab navigation', () => {
+  const i18nSource = fs.readFileSync(path.join(mobileRoot, 'src/i18n/index.ts'), 'utf8');
+  const tabsSource = fs.readFileSync(path.join(mobileRoot, 'src/app/(tabs)/_layout.tsx'), 'utf8');
+
+  assert.match(i18nSource, /RTL_LOCALES\s*=\s*new Set\(\['ar'\]\)/);
+  assert.match(i18nSource, /isRTL/);
+  assert.match(tabsSource, /direction\.isRTL\s*\?\s*\[\.\.\.TAB_ROUTES\]\.reverse\(\)/);
+});
+
+test('resolves every literal translation call and has no literal Text children', () => {
+  const sourceFiles = fs.readdirSync(path.join(mobileRoot, 'src'), { recursive: true })
+    .filter((file) => /\.(ts|tsx)$/.test(file))
+    .map((file) => path.join(mobileRoot, 'src', file));
+  const source = sourceFiles.map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+  const englishKeys = new Set(flatten(JSON.parse(fs.readFileSync(path.join(localeRoot, 'en.json'), 'utf8')))
+    .map(([key]) => key));
+
+  for (const match of source.matchAll(/\bt\(\s*['"]([^'"]+)['"]/g)) {
+    assert.ok(englishKeys.has(match[1]), `missing English key: ${match[1]}`);
+  }
+
+  assert.doesNotMatch(source, /<Text(?:\s[^>]*)?>\s*[A-Za-zÀ-ž][^<{]*<\/Text>/);
+});

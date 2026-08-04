@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "내 작업", "work": "작업", "assets": "자산", "inbox": "받은 편지함", "more": "더보기" },
+  "accessibility": {
+    "myWorkTab": "내 작업 탭 열기", "workTab": "작업 탭 열기", "assetsTab": "자산 탭 열기",
+    "inboxTab": "받은 편지함 탭 열기", "moreTab": "더보기 탭 열기", "themeButton": "색상 테마 변경",
+    "openQr": "상황별 QR 스캐너 열기", "stateGallery": "기본 상태 갤러리"
+  },
+  "context": {
+    "facility": "시설", "identity": "로그인 사용자", "connection": "연결", "online": "온라인",
+    "offline": "오프라인", "lastSync": "마지막 동기화 성공", "lastSyncValue": "마지막 동기화 성공: {{time}}",
+    "saveState": "기록 상태", "heading": "운영 컨텍스트"
+  },
+  "screens": {
+    "myWorkTitle": "내 작업", "myWorkSubtitle": "현장에서 수행할 배정 작업",
+    "workTitle": "작업", "workSubtitle": "시설 범위 작업 개요",
+    "assetsTitle": "자산", "assetsSubtitle": "작업 전에 장비 찾기",
+    "inboxTitle": "받은 편지함", "inboxSubtitle": "확인이 필요한 운영 업데이트",
+    "moreTitle": "더보기", "moreSubtitle": "환경설정 및 기본 상태"
+  },
+  "actions": { "openQr": "자산 QR 스캔", "retry": "다시 시도", "review": "검토", "continue": "계속", "switchTheme": "테마 전환" },
+  "workspace": {
+    "heading": "작업공간 미리보기", "domain": "작업공간 도메인", "domainPlaceholder": "company.neryth.app",
+    "required": "작업공간 도메인을 입력하세요", "invalid": "유효한 도메인을 사용하세요", "submit": "기기에서 검증"
+  },
+  "states": {
+    "saved": { "label": "저장됨" }, "pending": { "label": "대기 중" }, "syncing": { "label": "동기화 중" },
+    "needsAction": { "label": "조치 필요" },
+    "loading": { "title": "불러오는 중", "description": "최신 로컬 보기를 준비하고 있습니다." },
+    "empty": { "title": "배정된 항목 없음", "description": "이 보기에 사용할 기록이 없습니다." },
+    "offlineNoCache": { "title": "오프라인, 로컬 사본 없음", "description": "한 번 연결하면 오프라인에서도 사용할 수 있습니다." },
+    "stale": { "title": "로컬 사본이 오래되었을 수 있음", "description": "재연결을 기다리는 동안 검토할 수 있습니다." },
+    "permissionDenied": { "title": "접근 불가", "description": "역할 또는 시설 배정이 이 보기를 허용하지 않습니다." },
+    "interruptedDraft": { "title": "초안 복구됨", "description": "중단된 세션의 저장되지 않은 입력을 사용할 수 있습니다." },
+    "queued": { "title": "이 기기에서 대기 중", "description": "로컬에 저장되었고 서버는 아직 받지 못했습니다." },
+    "partialUpload": { "title": "업로드 미완료", "description": "로컬 증거는 안전하며 나머지는 연결이 필요합니다." },
+    "conflict": { "title": "검토 필요", "description": "로컬 사본 이후 서버에서 기록이 변경되었습니다." },
+    "rejected": { "title": "서버에서 변경 거부", "description": "로컬 증거는 수정을 위해 계속 보관됩니다." },
+    "recovered": { "title": "복구됨", "description": "로컬 기록이 정상이며 계속할 수 있습니다." }
+  },
+  "fixtures": { "facility": "드라이도크 2", "identity": "Mara Chen · 기술자" }
+}

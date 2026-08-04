@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "Meine Arbeit", "work": "Arbeit", "assets": "Anlagen", "inbox": "Posteingang", "more": "Mehr" },
+  "accessibility": {
+    "myWorkTab": "Register Meine Arbeit öffnen", "workTab": "Register Arbeit öffnen", "assetsTab": "Register Anlagen öffnen",
+    "inboxTab": "Register Posteingang öffnen", "moreTab": "Register Mehr öffnen", "themeButton": "Farbschema ändern",
+    "openQr": "Kontextbezogenen QR-Scanner öffnen", "stateGallery": "Galerie der Grundzustände"
+  },
+  "context": {
+    "facility": "Standort", "identity": "Angemeldet", "connection": "Verbindung", "online": "Online",
+    "offline": "Offline", "lastSync": "Letzte erfolgreiche Synchronisierung", "lastSyncValue": "Letzte erfolgreiche Synchronisierung: {{time}}",
+    "saveState": "Datensatzstatus", "heading": "Betriebskontext"
+  },
+  "screens": {
+    "myWorkTitle": "Meine Arbeit", "myWorkSubtitle": "Zugewiesene Arbeiten, bereit für den Einsatz",
+    "workTitle": "Arbeit", "workSubtitle": "Standortbezogene Arbeitsübersicht",
+    "assetsTitle": "Anlagen", "assetsSubtitle": "Gerät vor einer Aktion finden",
+    "inboxTitle": "Posteingang", "inboxSubtitle": "Betriebliche Aktualisierungen mit Handlungsbedarf",
+    "moreTitle": "Mehr", "moreSubtitle": "Einstellungen und Grundzustände"
+  },
+  "actions": { "openQr": "Anlagen-QR scannen", "retry": "Erneut versuchen", "review": "Prüfen", "continue": "Fortfahren", "switchTheme": "Thema wechseln" },
+  "workspace": {
+    "heading": "Arbeitsbereich-Vorschau", "domain": "Arbeitsbereich-Domain", "domainPlaceholder": "firma.neryth.app",
+    "required": "Arbeitsbereich-Domain eingeben", "invalid": "Gültige Arbeitsbereich-Domain verwenden", "submit": "Lokal prüfen"
+  },
+  "states": {
+    "saved": { "label": "Gespeichert" }, "pending": { "label": "Ausstehend" }, "syncing": { "label": "Wird synchronisiert" },
+    "needsAction": { "label": "Aktion erforderlich" },
+    "loading": { "title": "Wird geladen", "description": "Die neueste lokale Ansicht wird vorbereitet." },
+    "empty": { "title": "Nichts zugewiesen", "description": "Für diese Ansicht sind keine Datensätze verfügbar." },
+    "offlineNoCache": { "title": "Offline, keine lokale Kopie", "description": "Einmal verbinden, damit diese Ansicht offline verfügbar ist." },
+    "stale": { "title": "Lokale Kopie kann veraltet sein", "description": "Sie kann geprüft werden, während die App auf Verbindung wartet." },
+    "permissionDenied": { "title": "Zugriff nicht verfügbar", "description": "Rolle oder Standortzuweisung erlaubt diese Ansicht nicht." },
+    "interruptedDraft": { "title": "Entwurf wiederhergestellt", "description": "Nicht gespeicherte Eingaben der unterbrochenen Sitzung sind verfügbar." },
+    "queued": { "title": "Auf diesem Gerät vorgemerkt", "description": "Lokal gespeichert und noch nicht vom Server empfangen." },
+    "partialUpload": { "title": "Upload unvollständig", "description": "Lokaler Nachweis ist sicher; der Rest benötigt eine Verbindung." },
+    "conflict": { "title": "Prüfung erforderlich", "description": "Der Server hat den Datensatz nach der lokalen Kopie geändert." },
+    "rejected": { "title": "Server hat Änderung abgelehnt", "description": "Der lokale Nachweis bleibt zur Korrektur verfügbar." },
+    "recovered": { "title": "Wiederhergestellt", "description": "Der lokale Datensatz ist intakt und kann fortgesetzt werden." }
+  },
+  "fixtures": { "facility": "Trockendock 2", "identity": "Mara Chen · Technikerin" }
+}

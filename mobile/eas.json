@@ -1,22 +1,17 @@
 {
   "cli": {
-    "version": ">= 7.0.0"
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal",
-      "ios": {
-        "resourceClass": "m-medium"
-      }
+      "distribution": "internal"
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      },
-      "ios": {
-        "resourceClass": "m-medium"
       }
     },
     "production": {
@@ -24,23 +19,6 @@
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
-      },
-      "ios": {
-        "resourceClass": "m-medium"
-      }
-    }
-  },
-  "submit": {
-    "production": {
-      "android": {
-        "serviceAccountKeyPath": "./credentials/android-service-account.json",
-        "track": "production"
-      },
-      "ios": {
-        "ascAppId": "1234567890",
-        "ascApiKeyPath": "./credentials/ios-api-key.p8",
-        "ascApiKeyIssuerId": "your-issuer-id",
-        "ascApiKeyId": "your-key-id"
       }
     }
   }

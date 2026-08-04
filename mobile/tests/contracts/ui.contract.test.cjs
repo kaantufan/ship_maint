@@ -1,0 +1,86 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const mobileRoot = path.resolve(__dirname, '../..');
+const tokens = require(path.join(mobileRoot, 'src/design/tokens.json'));
+const navigation = require(path.join(mobileRoot, 'src/navigation/routes.json'));
+const fixtures = require(path.join(mobileRoot, 'src/fixtures/foundation.json'));
+
+const luminance = (hex) => {
+  const channels = hex.slice(1).match(/.{2}/g).map((value) => Number.parseInt(value, 16) / 255);
+  const linear = channels.map((value) => value <= 0.04045
+    ? value / 12.92
+    : ((value + 0.055) / 1.055) ** 2.4);
+  return (0.2126 * linear[0]) + (0.7152 * linear[1]) + (0.0722 * linear[2]);
+};
+
+const contrast = (foreground, background) => {
+  const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+};
+
+test('enforces operational touch, row, scaling, and breakpoint invariants', () => {
+  assert.ok(tokens.size.minimumTouchTarget >= 48);
+  assert.ok(tokens.size.minimumOperationalRow >= 56);
+  assert.ok(tokens.type.maximumScale >= 2);
+  assert.ok(tokens.breakpoint.tablet >= 768);
+});
+
+test('keeps all required text pairs at WCAG AA contrast', () => {
+  for (const mode of ['light', 'dark']) {
+    const palette = tokens.color[mode];
+    assert.ok(contrast(palette.text, palette.background) >= 4.5, `${mode} primary text`);
+    assert.ok(contrast(palette.mutedText, palette.surface) >= 4.5, `${mode} muted text`);
+    assert.ok(contrast(palette.onAction, palette.action) >= 4.5, `${mode} action label`);
+    assert.ok(contrast(palette.critical, palette.surface) >= 4.5, `${mode} critical text`);
+  }
+});
+
+test('limits the shell to the five approved tabs and keeps QR contextual', () => {
+  assert.equal(navigation.tabs.length, 5);
+  assert.deepEqual(navigation.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);
+  assert.ok(!navigation.tabs.some(({ id }) => id === 'qr'));
+  assert.equal(navigation.contextualActions.qr.parent, 'assets');
+});
+
+test('always models operational context and honest sync states', () => {
+  assert.deepEqual(fixtures.context.requiredFields, [
+    'facility',
+    'identity',
+    'connection',
+    'lastSuccessfulSync',
+    'saveState',
+  ]);
+  assert.deepEqual(fixtures.saveStates, ['saved', 'pending', 'syncing', 'needsAction']);
+  assert.deepEqual(fixtures.galleryStates, [
+    'loading',
+    'empty',
+    'offlineNoCache',
+    'stale',
+    'permissionDenied',
+    'interruptedDraft',
+    'queued',
+    'partialUpload',
+    'conflict',
+    'rejected',
+    'recovered',
+  ]);
+});
+
+test('ships accessible labels and test IDs on foundation controls', () => {
+  const sourceFiles = [
+    'src/components/AppScaffold.tsx',
+    'src/components/OperationalContext.tsx',
+    'src/components/StateGallery.tsx',
+    'src/app/(tabs)/assets.tsx',
+  ].map((file) => fs.readFileSync(path.join(mobileRoot, file), 'utf8')).join('\n');
+
+  for (const testID of ['operational-context', 'facility-context', 'identity-context', 'connection-context',
+    'last-sync-context', 'save-state-context', 'state-gallery', 'contextual-qr-action']) {
+    assert.match(sourceFiles, new RegExp(`testID=[{]?['\"]${testID}`));
+  }
+  assert.match(sourceFiles, /accessibilityLabel=/);
+  assert.match(sourceFiles, /accessibilityRole=/);
+});

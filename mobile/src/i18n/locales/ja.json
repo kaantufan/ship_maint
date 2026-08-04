@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "自分の作業", "work": "作業", "assets": "設備", "inbox": "受信箱", "more": "その他" },
+  "accessibility": {
+    "myWorkTab": "自分の作業タブを開く", "workTab": "作業タブを開く", "assetsTab": "設備タブを開く",
+    "inboxTab": "受信箱タブを開く", "moreTab": "その他タブを開く", "themeButton": "配色テーマを変更",
+    "openQr": "設備用QRスキャナーを開く", "stateGallery": "基本状態ギャラリー"
+  },
+  "context": {
+    "facility": "施設", "identity": "サインイン中", "connection": "接続", "online": "オンライン",
+    "offline": "オフライン", "lastSync": "最終同期成功", "lastSyncValue": "最終同期成功：{{time}}",
+    "saveState": "記録状態", "heading": "運用コンテキスト"
+  },
+  "screens": {
+    "myWorkTitle": "自分の作業", "myWorkSubtitle": "現場で実行できる割り当て済み作業",
+    "workTitle": "作業", "workSubtitle": "施設範囲の作業概要",
+    "assetsTitle": "設備", "assetsSubtitle": "操作前に設備を検索",
+    "inboxTitle": "受信箱", "inboxSubtitle": "対応が必要な運用更新",
+    "moreTitle": "その他", "moreSubtitle": "設定と基本状態"
+  },
+  "actions": { "openQr": "設備QRをスキャン", "retry": "再試行", "review": "確認", "continue": "続行", "switchTheme": "テーマを切り替え" },
+  "workspace": {
+    "heading": "ワークスペースのプレビュー", "domain": "ワークスペースドメイン", "domainPlaceholder": "company.neryth.app",
+    "required": "ワークスペースドメインを入力", "invalid": "有効なドメインを使用", "submit": "端末内で検証"
+  },
+  "states": {
+    "saved": { "label": "保存済み" }, "pending": { "label": "保留中" }, "syncing": { "label": "同期中" },
+    "needsAction": { "label": "対応が必要" },
+    "loading": { "title": "読み込み中", "description": "最新のローカル表示を準備しています。" },
+    "empty": { "title": "割り当てなし", "description": "この表示に利用できる記録はありません。" },
+    "offlineNoCache": { "title": "オフライン、ローカルコピーなし", "description": "一度接続するとオフラインで利用できます。" },
+    "stale": { "title": "ローカルコピーが古い可能性", "description": "再接続を待つ間も確認できます。" },
+    "permissionDenied": { "title": "アクセス不可", "description": "役割または施設割り当てでこの表示は許可されていません。" },
+    "interruptedDraft": { "title": "下書きを復元", "description": "中断されたセッションの未保存入力を利用できます。" },
+    "queued": { "title": "この端末で待機中", "description": "端末に保存済みで、サーバーはまだ受信していません。" },
+    "partialUpload": { "title": "アップロード未完了", "description": "ローカル証拠は安全です。残りには接続が必要です。" },
+    "conflict": { "title": "確認が必要", "description": "ローカルコピー後にサーバー側で変更されました。" },
+    "rejected": { "title": "サーバーが変更を拒否", "description": "ローカル証拠は修正のため保持されています。" },
+    "recovered": { "title": "復旧済み", "description": "ローカル記録は正常で続行できます。" }
+  },
+  "fixtures": { "facility": "乾ドック2", "identity": "Mara Chen・技術者" }
+}

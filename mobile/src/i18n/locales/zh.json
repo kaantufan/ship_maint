@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "我的工作", "work": "工作", "assets": "资产", "inbox": "收件箱", "more": "更多" },
+  "accessibility": {
+    "myWorkTab": "打开我的工作标签", "workTab": "打开工作标签", "assetsTab": "打开资产标签",
+    "inboxTab": "打开收件箱标签", "moreTab": "打开更多标签", "themeButton": "更改颜色主题",
+    "openQr": "打开情境二维码扫描器", "stateGallery": "基础状态图库"
+  },
+  "context": {
+    "facility": "设施", "identity": "当前登录", "connection": "连接", "online": "在线",
+    "offline": "离线", "lastSync": "上次成功同步", "lastSyncValue": "上次成功同步：{{time}}",
+    "saveState": "记录状态", "heading": "操作上下文"
+  },
+  "screens": {
+    "myWorkTitle": "我的工作", "myWorkSubtitle": "已分配且可现场执行的工作",
+    "workTitle": "工作", "workSubtitle": "设施范围内的工作概览",
+    "assetsTitle": "资产", "assetsSubtitle": "操作前先查找设备",
+    "inboxTitle": "收件箱", "inboxSubtitle": "需要处理的运营更新",
+    "moreTitle": "更多", "moreSubtitle": "偏好设置和基础状态"
+  },
+  "actions": { "openQr": "扫描资产二维码", "retry": "重试", "review": "检查", "continue": "继续", "switchTheme": "切换主题" },
+  "workspace": {
+    "heading": "工作空间预览", "domain": "工作空间域名", "domainPlaceholder": "company.neryth.app",
+    "required": "请输入工作空间域名", "invalid": "请使用有效域名", "submit": "在本机验证"
+  },
+  "states": {
+    "saved": { "label": "已保存" }, "pending": { "label": "待处理" }, "syncing": { "label": "同步中" },
+    "needsAction": { "label": "需要操作" },
+    "loading": { "title": "正在加载", "description": "正在准备最新的本地视图。" },
+    "empty": { "title": "暂无分配", "description": "此视图没有可用记录。" },
+    "offlineNoCache": { "title": "离线且无本地副本", "description": "连接一次即可离线使用此视图。" },
+    "stale": { "title": "本地副本可能过期", "description": "等待重新连接时仍可查看。" },
+    "permissionDenied": { "title": "无法访问", "description": "你的角色或设施分配不允许此视图。" },
+    "interruptedDraft": { "title": "草稿已恢复", "description": "中断会话中未保存的输入可继续使用。" },
+    "queued": { "title": "已在此设备排队", "description": "已保存到本机，服务器尚未收到。" },
+    "partialUpload": { "title": "上传未完成", "description": "本地证据安全；其余上传需要连接。" },
+    "conflict": { "title": "需要检查", "description": "服务器在本地副本之后更改了此记录。" },
+    "rejected": { "title": "服务器拒绝了更改", "description": "本地证据仍可用于修正。" },
+    "recovered": { "title": "已恢复", "description": "本地记录正常，可以继续。" }
+  },
+  "fixtures": { "facility": "干船坞 2", "identity": "Mara Chen · 技术员" }
+}

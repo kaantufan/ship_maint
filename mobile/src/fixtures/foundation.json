@@ -1,0 +1,47 @@
+{
+  "context": {
+    "requiredFields": [
+      "facility",
+      "identity",
+      "connection",
+      "lastSuccessfulSync",
+      "saveState"
+    ],
+    "facilityKey": "fixtures.facility",
+    "identityKey": "fixtures.identity",
+    "connection": "online",
+    "lastSuccessfulSync": "14:32",
+    "saveState": "saved"
+  },
+  "saveStates": ["saved", "pending", "syncing", "needsAction"],
+  "galleryStates": [
+    "loading",
+    "empty",
+    "offlineNoCache",
+    "stale",
+    "permissionDenied",
+    "interruptedDraft",
+    "queued",
+    "partialUpload",
+    "conflict",
+    "rejected",
+    "recovered"
+  ],
+  "stateTranslationKeys": {
+    "saved": "states.saved.label",
+    "pending": "states.pending.label",
+    "syncing": "states.syncing.label",
+    "needsAction": "states.needsAction.label",
+    "loading": "states.loading.title",
+    "empty": "states.empty.title",
+    "offlineNoCache": "states.offlineNoCache.title",
+    "stale": "states.stale.title",
+    "permissionDenied": "states.permissionDenied.title",
+    "interruptedDraft": "states.interruptedDraft.title",
+    "queued": "states.queued.title",
+    "partialUpload": "states.partialUpload.title",
+    "conflict": "states.conflict.title",
+    "rejected": "states.rejected.title",
+    "recovered": "states.recovered.title"
+  }
+}

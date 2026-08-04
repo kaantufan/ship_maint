@@ -1,147 +1,42 @@
 {
-  "common": {
-    "loading": "Yükleniyor...",
-    "save": "Kaydet",
-    "cancel": "İptal",
-    "delete": "Sil",
-    "edit": "Düzenle",
-    "create": "Oluştur",
-    "close": "Kapat",
-    "retry": "Tekrar Dene",
-    "ok": "Tamam",
-    "success": "Başarılı",
-    "error": "Hata",
-    "warning": "Uyarı",
-    "info": "Bilgi",
-    "confirm": "Onayla",
-    "pending": "Beklemede",
-    "synced": "Senkronize",
-    "offline": "Çevrimdışı",
-    "online": "Çevrimiçi",
-    "later": "Sonra"
+  "app": { "name": "Neryth CMMS" },
+  "navigation": { "myWork": "İşlerim", "work": "İşler", "assets": "Varlıklar", "inbox": "Gelen Kutusu", "more": "Diğer" },
+  "accessibility": {
+    "myWorkTab": "İşlerim sekmesini aç", "workTab": "İşler sekmesini aç", "assetsTab": "Varlıklar sekmesini aç",
+    "inboxTab": "Gelen Kutusu sekmesini aç", "moreTab": "Diğer sekmesini aç", "themeButton": "Renk temasını değiştir",
+    "openQr": "Bağlamsal QR tarayıcıyı aç", "stateGallery": "Temel durum galerisi"
   },
-  "login": {
-    "title": "Giriş Yap",
-    "email": "E-posta",
-    "password": "Şifre",
-    "companyDomain": "Şirket Alan Adı",
-    "signIn": "Giriş Yap",
-    "forgotPassword": "Şifremi Unuttum",
-    "rememberMe": "Beni Hatırla",
-    "biometricLogin": "Biyometrik ile Giriş",
-    "biometricPrompt": "Kimliğinizi doğrulayın",
-    "emailRequired": "E-posta adresi gereklidir",
-    "passwordRequired": "Şifre gereklidir",
-    "invalidCredentials": "Geçersiz e-posta veya şifre",
-    "tagline": "Tesis Yönetim Sistemi"
+  "context": {
+    "facility": "Tesis", "identity": "Oturum", "connection": "Bağlantı", "online": "Çevrimiçi",
+    "offline": "Çevrimdışı", "lastSync": "Son başarılı eşitleme", "lastSyncValue": "Son başarılı eşitleme: {{time}}",
+    "saveState": "Kayıt durumu", "heading": "Operasyon bağlamı"
   },
-  "workOrders": {
-    "title": "İş Emirleri",
-    "create": "Yeni İş Emri",
-    "search": "İş emri ara...",
-    "empty": "Henüz iş emri bulunmuyor",
-    "offlineHint": "Çevrimdışı moddasınız. Yeni iş emirleri cihazınızda saklanacak.",
-    "scanQR": "QR Tara",
-    "settings": "Ayarlar",
-    "status": {
-      "ALL": "Tümü",
-      "OPEN": "Açık",
-      "IN_PROGRESS": "Devam Ediyor",
-      "ON_HOLD": "Beklemede",
-      "COMPLETED": "Tamamlandı",
-      "CANCELLED": "İptal Edildi"
-    },
-    "priority": {
-      "LOW": "Düşük",
-      "MEDIUM": "Orta",
-      "HIGH": "Yüksek",
-      "CRITICAL": "Kritik"
-    }
+  "screens": {
+    "myWorkTitle": "İşlerim", "myWorkSubtitle": "Sahaya hazır atanmış işler",
+    "workTitle": "İşler", "workSubtitle": "Tesis kapsamındaki işlere genel bakış",
+    "assetsTitle": "Varlıklar", "assetsSubtitle": "İşlemden önce ekipmanı bul",
+    "inboxTitle": "Gelen Kutusu", "inboxSubtitle": "İlgilenilmesi gereken operasyon güncellemeleri",
+    "moreTitle": "Diğer", "moreSubtitle": "Tercihler ve temel durumlar"
   },
-  "workOrder": {
-    "title": "İş Emri",
-    "details": "Detaylar",
-    "comments": "Yorumlar",
-    "photos": "Fotoğraflar",
-    "description": "Açıklama",
-    "facility": "Tesis",
-    "assignedTo": "Atanan",
-    "unassigned": "Atanmamış",
-    "createdAt": "Oluşturulma Tarihi",
-    "updatedAt": "Güncellenme Tarihi",
-    "syncError": "Senkronizasyon Hatası"
+  "actions": { "openQr": "Varlık QR kodunu tara", "retry": "Yeniden dene", "review": "İncele", "continue": "Devam et", "switchTheme": "Temayı değiştir" },
+  "workspace": {
+    "heading": "Çalışma alanı önizlemesi", "domain": "Çalışma alanı adresi", "domainPlaceholder": "sirket.neryth.app",
+    "required": "Bir çalışma alanı adresi gir", "invalid": "Geçerli bir çalışma alanı adresi kullan", "submit": "Yerel olarak doğrula"
   },
-  "validation": {
-    "titleRequired": "Başlık gereklidir",
-    "facilityRequired": "Tesis seçimi gereklidir",
-    "descriptionRequired": "Açıklama gereklidir"
+  "states": {
+    "saved": { "label": "Kaydedildi" }, "pending": { "label": "Bekliyor" }, "syncing": { "label": "Eşitleniyor" },
+    "needsAction": { "label": "İşlem gerekli" },
+    "loading": { "title": "Yükleniyor", "description": "En güncel yerel görünüm hazırlanıyor." },
+    "empty": { "title": "Atanmış iş yok", "description": "Bu görünüm için kullanılabilir kayıt yok." },
+    "offlineNoCache": { "title": "Çevrimdışı, yerel kopya yok", "description": "Bu görünümü çevrimdışı kullanmak için bir kez bağlan." },
+    "stale": { "title": "Yerel kopya eski olabilir", "description": "Uygulama yeniden bağlanmayı beklerken inceleyebilirsin." },
+    "permissionDenied": { "title": "Erişim kullanılamıyor", "description": "Rolün veya tesis ataman bu görünüme izin vermiyor." },
+    "interruptedDraft": { "title": "Taslak kurtarıldı", "description": "Kesilen oturumdaki kaydedilmemiş giriş kullanılabilir." },
+    "queued": { "title": "Bu cihazda sıraya alındı", "description": "Yerel olarak kaydedildi, sunucu henüz teslim almadı." },
+    "partialUpload": { "title": "Yükleme tamamlanmadı", "description": "Yerel kanıt güvende; kalan yükleme için bağlantı gerekli." },
+    "conflict": { "title": "İnceleme gerekli", "description": "Sunucu bu kaydı yerel kopyandan sonra değiştirdi." },
+    "rejected": { "title": "Sunucu değişikliği reddetti", "description": "Yerel kanıtın düzeltme için kullanılabilir durumda." },
+    "recovered": { "title": "Kurtarıldı", "description": "Yerel kayıt sağlam ve devam etmeye hazır." }
   },
-  "comments": {
-    "placeholder": "Yorum yazın...",
-    "typing": "yazıyor...",
-    "send": "Gönder",
-    "empty": "Henüz yorum bulunmuyor",
-    "attachment": "Dosya ekle"
-  },
-  "photos": {
-    "capture": "Fotoğraf Çek",
-    "empty": "Henüz fotoğraf bulunmuyor",
-    "pending": "Yükleniyor",
-    "uploadError": "Yükleme başarısız"
-  },
-  "qr": {
-    "scanHint": "QR kodu tarayıcı çerçevesine yerleştirin",
-    "scanAgain": "Tekrar Tara",
-    "permissionDenied": "Kamera izni reddedildi",
-    "requestingPermission": "Kamera izni isteniyor...",
-    "equipmentFound": "Ekipman bulundu. İş emri oluşturmak ister misiniz?",
-    "notFound": "Ekipman Bulunamadı",
-    "notFoundMessage": "Bu QR kod ile ekipman bulunamadı. Yine de iş emri oluşturabilirsiniz.",
-    "createWorkOrder": "İş Emri Oluştur",
-    "offlineTitle": "Çevrimdışı Mod",
-    "offlineMessage": "İnternet bağlantısı yok. İş emri çevrimdışı olarak oluşturulacak.",
-    "createOffline": "Çevrimdışı Oluştur",
-    "error": "Tarama Hatası",
-    "scanError": "QR kod taranırken bir hata oluştu"
-  },
-  "offline": {
-    "offline": "Çevrimdışı - Değişiklikler senkronize edilecek",
-    "syncing": "Senkronizasyon yapılıyor...",
-    "pending": "{{count}} öğe senkronizasyon bekliyor"
-  },
-  "settings": {
-    "title": "Ayarlar",
-    "account": "Hesap",
-    "guest": "Misafir",
-    "sync": "Senkronizasyon",
-    "manualSync": "Manuel Senkronizasyon",
-    "allSynced": "Tüm öğeler senkronize",
-    "pendingItems": "{{count}} öğe bekliyor",
-    "offlineMode": "Çevrimdışı Modu",
-    "online": "Çevrimiçi",
-    "offline": "Çevrimdışı",
-    "offlineSyncError": "Çevrimdışı modda senkronizasyon yapılamaz",
-    "syncSuccess": "{{count}} öğe senkronize edildi",
-    "syncError": "Senkronizasyon başarısız",
-    "security": "Güvenlik",
-    "biometricAuth": "Biyometrik Kimlik Doğrulama",
-    "biometricDescription": "Parmak izi veya yüz tanıma ile giriş",
-    "biometricSetupPrompt": "Biyometrik kimlik doğrulama ayarlayın",
-    "changePassword": "Şifre Değiştir",
-    "language": "Dil",
-    "turkish": "Türkçe",
-    "english": "English",
-    "app": "Uygulama",
-    "version": "Versiyon",
-    "checkUpdate": "Güncelleme Kontrol Et",
-    "upToDate": "Uygulama güncel",
-    "updateAvailable": "Güncelleme Mevcut",
-    "updatePrompt": "Yeni bir güncelleme mevcut. Yeniden başlatmak ister misiniz?",
-    "updateError": "Güncelleme kontrolü başarısız",
-    "privacyPolicy": "Gizlilik Politikası",
-    "terms": "Kullanım Koşulları",
-    "logout": "Çıkış Yap",
-    "logoutConfirm": "Çıkış yapmak istediğinize emin misiniz?",
-    "logoutMessage": "Oturumunuz kapatılacak ve yerel veriler silinecek."
-  }
+  "fixtures": { "facility": "Kuru Havuz 2", "identity": "Mara Chen · Teknisyen" }
 }

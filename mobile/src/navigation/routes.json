@@ -1,0 +1,40 @@
+{
+  "tabs": [
+    {
+      "id": "my-work",
+      "route": "index",
+      "labelKey": "navigation.myWork",
+      "accessibilityLabelKey": "accessibility.myWorkTab"
+    },
+    {
+      "id": "work",
+      "route": "work",
+      "labelKey": "navigation.work",
+      "accessibilityLabelKey": "accessibility.workTab"
+    },
+    {
+      "id": "assets",
+      "route": "assets",
+      "labelKey": "navigation.assets",
+      "accessibilityLabelKey": "accessibility.assetsTab"
+    },
+    {
+      "id": "inbox",
+      "route": "inbox",
+      "labelKey": "navigation.inbox",
+      "accessibilityLabelKey": "accessibility.inboxTab"
+    },
+    {
+      "id": "more",
+      "route": "more",
+      "labelKey": "navigation.more",
+      "accessibilityLabelKey": "accessibility.moreTab"
+    }
+  ],
+  "contextualActions": {
+    "qr": {
+      "parent": "assets",
+      "labelKey": "actions.openQr"
+    }
+  }
+}
