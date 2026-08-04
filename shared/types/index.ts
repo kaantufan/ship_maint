@@ -1,6 +1,4 @@
 // Facility-level sector assignment (V6)
-export * from './mobile/index.js';
-
 export enum Sector {
   DEFAULT = 'DEFAULT',
   MARITIME = 'MARITIME',

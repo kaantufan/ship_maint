@@ -98,3 +98,49 @@ PASS
 None within Task 1 scope. Downstream backend/mobile tasks must consume these
 schemas rather than duplicate their wire validation, and decide supported
 protocol-version negotiation at their request boundary.
+
+## Fixes after Task 1 review
+
+### 1. Exact aggregate batch payload boundary
+
+`MobileSyncBatchRequestSchema` now sums the UTF-8 byte length of each payload
+object directly. It does not count JSON array brackets or commas. The contract
+test proves an aggregate of exactly `1,048,576` bytes is accepted, while
+`1,048,577` is rejected; the existing exact per-operation boundary remains
+covered.
+
+### 2. Legacy source barrel dependency isolation
+
+The legacy `shared/types/index.ts` barrel no longer re-exports the runtime Zod
+module. The supported runtime contract stays at `@neryth/shared/mobile` through
+the package export map. Added `npm --prefix shared run test:legacy-barrel`, an
+in-memory frontend-style Bundler/`@shared/types` TypeScript resolution check
+that blocks `zod` resolution and verifies an existing legacy type import still
+compiles.
+
+### 3. Batch-only 50-operation limit
+
+Removed the 50-item cap from principal assigned facilities, lease allowed
+operation types, and change pages. `MobileSyncBatchRequest.operations` remains
+the sole collection limited to exactly 50. The regression test validates 51
+valid values in all three non-batch collections.
+
+### Fix verification
+
+```text
+$ npm --prefix shared run typecheck
+PASS (tsc --noEmit -p tsconfig.json)
+
+$ npm --prefix shared test
+Test Files  1 passed (1)
+Tests       7 passed (7)
+
+$ npm --prefix shared run build
+PASS (tsc -p tsconfig.json)
+
+$ npm --prefix shared run test:legacy-barrel
+Legacy @shared/types source-barrel resolution passed without zod resolution.
+
+$ git diff --check
+PASS
+```

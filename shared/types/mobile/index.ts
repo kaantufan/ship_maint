@@ -63,6 +63,10 @@ function addPayloadSizeIssue(value: JsonValue, context: z.RefinementCtx, label: 
   }
 }
 
+function aggregatePayloadUtf8ByteLength(payloads: ReadonlyArray<JsonValue>): number {
+  return payloads.reduce<number>((total, payload) => total + utf8ByteLength(payload), 0);
+}
+
 export const MobileRoleSchema = z.enum([
   'SUPER_ADMIN',
   'ADMIN',
@@ -80,7 +84,7 @@ export const MobilePrincipalSnapshotSchema = z.object({
   email: z.string().email(),
   displayName: NonEmptyStringSchema.max(256),
   role: MobileRoleSchema,
-  assignedFacilityIds: z.array(UUIDSchema).min(1).max(MOBILE_MAX_BATCH_OPERATIONS).superRefine((facilityIds, context) => {
+  assignedFacilityIds: z.array(UUIDSchema).min(1).superRefine((facilityIds, context) => {
     if (new Set(facilityIds).size !== facilityIds.length) {
       context.addIssue({ code: z.ZodIssueCode.custom, message: 'Assigned facilities must be unique' });
     }
@@ -112,7 +116,7 @@ export const OfflineAuthorizationLeaseSchema = z.object({
   authzVersion: VersionSchema,
   issuedAt: IsoTimestampSchema,
   expiresAt: IsoTimestampSchema,
-  allowedOperationTypes: z.array(NonEmptyStringSchema.max(128)).min(1).max(MOBILE_MAX_BATCH_OPERATIONS),
+  allowedOperationTypes: z.array(NonEmptyStringSchema.max(128)).min(1),
 }).strict().superRefine((lease, context) => {
   if (Date.parse(lease.expiresAt) <= Date.parse(lease.issuedAt)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['expiresAt'], message: 'Lease expiry must be after issuance' });
@@ -215,7 +219,13 @@ export const MobileSyncBatchRequestSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Operation dependencies must not contain a cycle' });
   }
 
-  addPayloadSizeIssue(batch.operations.map((operation) => operation.payload), context, 'Batch payloads');
+  if (aggregatePayloadUtf8ByteLength(batch.operations.map((operation) => operation.payload)) > MOBILE_MAX_PAYLOAD_BYTES) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['operations'],
+      message: `Batch payloads must not exceed ${MOBILE_MAX_PAYLOAD_BYTES} UTF-8 bytes`,
+    });
+  }
 });
 
 export const CanonicalApiErrorSchema = z.object({
@@ -258,7 +268,7 @@ export const MobileChangePageSchema = z.object({
   schemaVersion: VersionSchema,
   cursor: NonEmptyStringSchema.max(4_096).nullable(),
   nextCursor: NonEmptyStringSchema.max(4_096).nullable(),
-  changes: z.array(MobileChangeEventSchema).max(MOBILE_MAX_BATCH_OPERATIONS),
+  changes: z.array(MobileChangeEventSchema),
 }).strict();
 
 export enum MobileAttachmentState {
