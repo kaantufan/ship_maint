@@ -10,7 +10,9 @@
     "prebuild": "expo prebuild --clean",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
-    "test": "node --test tests/unit/*.test.cjs",
+    "test": "npm run test:unit && npm run test:component",
+    "test:unit": "node --test tests/unit/*.test.cjs",
+    "test:component": "jest --runInBand tests/components",
     "test:contract": "node --test tests/contracts/*.test.cjs"
   },
   "dependencies": {
@@ -39,10 +41,15 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@testing-library/react-native": "^13.3.3",
+    "@types/jest": "29.5.14",
     "@types/node": "^24.3.0",
     "@types/react": "~19.2.2",
     "eslint": "^9.34.0",
     "eslint-config-expo": "~57.0.1",
+    "jest-expo": "~57.0.3",
+    "pngjs": "^7.0.0",
+    "react-test-renderer": "^19.2.3",
     "typescript": "~6.0.3"
   },
   "engines": {

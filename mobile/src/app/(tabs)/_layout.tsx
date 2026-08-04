@@ -2,16 +2,12 @@ import { Tabs } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
-import { directionForLocale } from '@/i18n';
-import navigation from '@/navigation/routes.json';
-
-const TAB_ROUTES = navigation.tabs;
+import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 
 export default function TabLayout() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
-  const direction = directionForLocale(i18n.language);
-  const orderedTabs = direction.isRTL ? [...TAB_ROUTES].reverse() : TAB_ROUTES;
+  const tabRoutes = getNativeTabRoutes();
 
   return (
     <Tabs
@@ -31,7 +27,7 @@ export default function TabLayout() {
         },
       }}
     >
-      {orderedTabs.map((route) => (
+      {tabRoutes.map((route) => (
         <Tabs.Screen
           key={route.id}
           name={route.route}

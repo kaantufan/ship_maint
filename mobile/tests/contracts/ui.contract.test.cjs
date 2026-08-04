@@ -54,6 +54,22 @@ test('always models operational context and honest sync states', () => {
     'saveState',
   ]);
   assert.deepEqual(fixtures.saveStates, ['saved', 'pending', 'syncing', 'needsAction']);
+  assert.deepEqual(
+    {
+      facility: fixtures.context.facility,
+      identity: fixtures.context.identity,
+      connection: fixtures.context.connection,
+      lastSuccessfulSync: fixtures.context.lastSuccessfulSync,
+      saveState: fixtures.context.saveState,
+    },
+    {
+      facility: null,
+      identity: null,
+      connection: 'unknown',
+      lastSuccessfulSync: null,
+      saveState: null,
+    }
+  );
   assert.deepEqual(fixtures.galleryStates, [
     'loading',
     'empty',

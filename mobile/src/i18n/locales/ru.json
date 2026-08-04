@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "Перезапустите приложение, чтобы применить выбранное направление чтения." },
   "navigation": { "myWork": "Моя работа", "work": "Работы", "assets": "Активы", "inbox": "Входящие", "more": "Ещё" },
   "accessibility": {
     "myWorkTab": "Открыть вкладку Моя работа", "workTab": "Открыть вкладку Работы", "assetsTab": "Открыть вкладку Активы",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "Объект", "identity": "Выполнен вход", "connection": "Соединение", "online": "В сети",
-    "offline": "Не в сети", "lastSync": "Последняя успешная синхронизация", "lastSyncValue": "Последняя успешная синхронизация: {{time}}",
-    "saveState": "Состояние записи", "heading": "Операционный контекст"
+    "offline": "Не в сети", "connectionUnknown": "Состояние соединения неизвестно", "lastSync": "Последняя успешная синхронизация", "lastSyncValue": "Последняя успешная синхронизация: {{time}}",
+    "noActiveFacility": "Нет активного объекта", "notSignedIn": "Вход не выполнен", "neverSynced": "Синхронизации ещё не было",
+    "noActiveRecord": "Нет активной записи", "saveState": "Состояние записи", "heading": "Операционный контекст"
   },
   "screens": {
     "myWorkTitle": "Моя работа", "myWorkSubtitle": "Назначенные работы, готовые к выполнению",
@@ -18,14 +20,20 @@
     "inboxTitle": "Входящие", "inboxSubtitle": "Операционные обновления, требующие внимания",
     "moreTitle": "Ещё", "moreSubtitle": "Настройки и базовые состояния"
   },
-  "actions": { "openQr": "Сканировать QR актива", "retry": "Повторить", "review": "Проверить", "continue": "Продолжить", "switchTheme": "Сменить тему" },
+  "actions": {
+    "openQr": "Сканировать QR актива", "retry": "Повторить", "review": "Проверить", "continue": "Продолжить", "switchTheme": "Сменить тему",
+    "qrPreviewUnavailable": "Предпросмотр QR недоступен", "qrUnavailableExplanation": "Камера и авторизация активов появятся в Задаче 6.",
+    "previewRetry": "Предпросмотр повтора", "previewReview": "Предпросмотр проверки"
+  },
   "workspace": {
     "heading": "Предпросмотр рабочего пространства", "domain": "Домен рабочего пространства", "domainPlaceholder": "company.neryth.app",
-    "required": "Введите домен", "invalid": "Используйте корректный домен", "submit": "Проверить локально"
+    "required": "Введите домен", "invalid": "Используйте корректный домен", "submit": "Проверить локально",
+    "validPreview": "{{domain}} проверен локально. Соединение не устанавливалось."
   },
   "states": {
     "saved": { "label": "Сохранено" }, "pending": { "label": "Ожидает" }, "syncing": { "label": "Синхронизация" },
     "needsAction": { "label": "Требуется действие" },
+    "previewUpdated": "Предпросмотр обновлён локально. Действий на сервере не было.",
     "loading": { "title": "Загрузка", "description": "Подготавливается последняя локальная версия." },
     "empty": { "title": "Нет назначений", "description": "Для этого представления нет доступных записей." },
     "offlineNoCache": { "title": "Нет сети и локальной копии", "description": "Подключитесь один раз для автономного доступа." },

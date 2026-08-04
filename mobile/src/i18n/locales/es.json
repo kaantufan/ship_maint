@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "Reinicia la aplicación para aplicar la dirección de lectura seleccionada." },
   "navigation": { "myWork": "Mi trabajo", "work": "Trabajo", "assets": "Activos", "inbox": "Bandeja", "more": "Más" },
   "accessibility": {
     "myWorkTab": "Abrir pestaña Mi trabajo", "workTab": "Abrir pestaña Trabajo", "assetsTab": "Abrir pestaña Activos",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "Instalación", "identity": "Sesión iniciada", "connection": "Conexión", "online": "En línea",
-    "offline": "Sin conexión", "lastSync": "Última sincronización correcta", "lastSyncValue": "Última sincronización correcta: {{time}}",
-    "saveState": "Estado del registro", "heading": "Contexto operativo"
+    "offline": "Sin conexión", "connectionUnknown": "Conexión desconocida", "lastSync": "Última sincronización correcta", "lastSyncValue": "Última sincronización correcta: {{time}}",
+    "noActiveFacility": "Sin instalación activa", "notSignedIn": "Sesión no iniciada", "neverSynced": "Nunca sincronizado",
+    "noActiveRecord": "Sin registro activo", "saveState": "Estado del registro", "heading": "Contexto operativo"
   },
   "screens": {
     "myWorkTitle": "Mi trabajo", "myWorkSubtitle": "Trabajo asignado listo para campo",
@@ -18,14 +20,20 @@
     "inboxTitle": "Bandeja", "inboxSubtitle": "Actualizaciones operativas que requieren atención",
     "moreTitle": "Más", "moreSubtitle": "Preferencias y estados base"
   },
-  "actions": { "openQr": "Escanear QR del activo", "retry": "Reintentar", "review": "Revisar", "continue": "Continuar", "switchTheme": "Cambiar tema" },
+  "actions": {
+    "openQr": "Escanear QR del activo", "retry": "Reintentar", "review": "Revisar", "continue": "Continuar", "switchTheme": "Cambiar tema",
+    "qrPreviewUnavailable": "Vista previa QR no disponible", "qrUnavailableExplanation": "La cámara y la autorización de activos llegan en la Tarea 6.",
+    "previewRetry": "Previsualizar reintento", "previewReview": "Previsualizar revisión"
+  },
   "workspace": {
     "heading": "Vista previa del espacio", "domain": "Dominio del espacio", "domainPlaceholder": "empresa.neryth.app",
-    "required": "Introduce un dominio", "invalid": "Usa un dominio válido", "submit": "Validar localmente"
+    "required": "Introduce un dominio", "invalid": "Usa un dominio válido", "submit": "Validar localmente",
+    "validPreview": "{{domain}} se validó localmente. No se estableció ninguna conexión."
   },
   "states": {
     "saved": { "label": "Guardado" }, "pending": { "label": "Pendiente" }, "syncing": { "label": "Sincronizando" },
     "needsAction": { "label": "Requiere acción" },
+    "previewUpdated": "La vista previa se actualizó localmente. No hubo ninguna acción del servidor.",
     "loading": { "title": "Cargando", "description": "Preparando la última vista local." },
     "empty": { "title": "Nada asignado", "description": "No hay registros disponibles para esta vista." },
     "offlineNoCache": { "title": "Sin conexión ni copia local", "description": "Conecta una vez para usar esta vista sin conexión." },

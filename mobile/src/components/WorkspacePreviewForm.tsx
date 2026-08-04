@@ -1,11 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { z } from 'zod';
 
 import { useAppTheme } from '@/design/theme';
-import { directionForLocale } from '@/i18n';
 
 const workspaceSchema = z.object({
   domain: z.string().trim().min(1).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i),
@@ -14,20 +14,22 @@ const workspaceSchema = z.object({
 type WorkspaceForm = z.infer<typeof workspaceSchema>;
 
 export function WorkspacePreviewForm() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
-  const direction = directionForLocale(i18n.language);
+  const [validatedDomain, setValidatedDomain] = useState<string | null>(null);
   const { control, formState, handleSubmit } = useForm<WorkspaceForm>({
     defaultValues: { domain: '' },
     resolver: zodResolver(workspaceSchema),
     mode: 'onBlur',
   });
 
-  const validateLocally = () => undefined;
+  const validateLocally = ({ domain }: WorkspaceForm) => {
+    setValidatedDomain(domain.trim().toLowerCase());
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: palette.surface, borderColor: palette.border, borderRadius: tokens.radius.lg }]}>
-      <Text accessibilityRole="header" style={[styles.heading, { color: palette.text, textAlign: direction.textAlign }]}>
+      <Text accessibilityRole="header" style={[styles.heading, { color: palette.text }]}>
         {t('workspace.heading')}
       </Text>
       <Controller
@@ -35,7 +37,7 @@ export function WorkspacePreviewForm() {
         name="domain"
         render={({ field: { onBlur, onChange, value } }) => (
           <View style={styles.field}>
-            <Text style={[styles.label, { color: palette.text, textAlign: direction.textAlign }]}>
+            <Text style={[styles.label, { color: palette.text }]}>
               {t('workspace.domain')}
             </Text>
             <TextInput
@@ -52,10 +54,11 @@ export function WorkspacePreviewForm() {
                   borderColor: formState.errors.domain ? palette.critical : palette.border,
                   color: palette.text,
                   minHeight: tokens.size.minimumTouchTarget,
-                  textAlign: direction.textAlign,
-                  writingDirection: direction.writingDirection,
+                  textAlign: 'auto',
+                  writingDirection: 'auto',
                 },
               ]}
+              testID="workspace-domain-input"
               value={value}
             />
             {formState.errors.domain ? (
@@ -77,9 +80,19 @@ export function WorkspacePreviewForm() {
             minHeight: tokens.size.minimumTouchTarget,
           },
         ]}
+        testID="workspace-preview-submit"
       >
         <Text style={[styles.submitLabel, { color: palette.onAction }]}> {t('workspace.submit')} </Text>
       </Pressable>
+      {validatedDomain ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.result, { color: palette.success }]}
+          testID="workspace-preview-result"
+        >
+          {t('workspace.validPreview', { domain: validatedDomain })}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -100,6 +113,8 @@ const styles = StyleSheet.create({
   heading: {
     fontSize: 18,
     fontWeight: '800',
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
   input: {
     borderRadius: 8,
@@ -110,6 +125,15 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '700',
+    textAlign: 'auto',
+    writingDirection: 'auto',
+  },
+  result: {
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 20,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
   submit: {
     alignItems: 'center',

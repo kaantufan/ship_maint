@@ -3,7 +3,6 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
-import { directionForLocale } from '@/i18n';
 
 interface FoundationPanelProps extends PropsWithChildren {
   titleKey: string;
@@ -12,9 +11,8 @@ interface FoundationPanelProps extends PropsWithChildren {
 }
 
 export function FoundationPanel({ children, descriptionKey, testID, titleKey }: FoundationPanelProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
-  const direction = directionForLocale(i18n.language);
 
   return (
     <View
@@ -33,14 +31,14 @@ export function FoundationPanel({ children, descriptionKey, testID, titleKey }: 
         accessibilityRole="header"
         allowFontScaling
         maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.title, { color: palette.text, textAlign: direction.textAlign, writingDirection: direction.writingDirection }]}
+        style={[styles.title, { color: palette.text }]}
       >
         {t(titleKey)}
       </Text>
       <Text
         allowFontScaling
         maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.description, { color: palette.mutedText, textAlign: direction.textAlign, writingDirection: direction.writingDirection }]}
+        style={[styles.description, { color: palette.mutedText }]}
       >
         {t(descriptionKey)}
       </Text>
@@ -58,10 +56,14 @@ const styles = StyleSheet.create({
   description: {
     fontSize: 16,
     lineHeight: 24,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
   title: {
     fontSize: 18,
     fontWeight: '800',
     lineHeight: 24,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
 });

@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "選択した文字方向を適用するにはアプリを再起動してください。" },
   "navigation": { "myWork": "自分の作業", "work": "作業", "assets": "設備", "inbox": "受信箱", "more": "その他" },
   "accessibility": {
     "myWorkTab": "自分の作業タブを開く", "workTab": "作業タブを開く", "assetsTab": "設備タブを開く",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "施設", "identity": "サインイン中", "connection": "接続", "online": "オンライン",
-    "offline": "オフライン", "lastSync": "最終同期成功", "lastSyncValue": "最終同期成功：{{time}}",
-    "saveState": "記録状態", "heading": "運用コンテキスト"
+    "offline": "オフライン", "connectionUnknown": "接続状態不明", "lastSync": "最終同期成功", "lastSyncValue": "最終同期成功：{{time}}",
+    "noActiveFacility": "有効な施設なし", "notSignedIn": "未サインイン", "neverSynced": "同期履歴なし",
+    "noActiveRecord": "有効な記録なし", "saveState": "記録状態", "heading": "運用コンテキスト"
   },
   "screens": {
     "myWorkTitle": "自分の作業", "myWorkSubtitle": "現場で実行できる割り当て済み作業",
@@ -18,14 +20,20 @@
     "inboxTitle": "受信箱", "inboxSubtitle": "対応が必要な運用更新",
     "moreTitle": "その他", "moreSubtitle": "設定と基本状態"
   },
-  "actions": { "openQr": "設備QRをスキャン", "retry": "再試行", "review": "確認", "continue": "続行", "switchTheme": "テーマを切り替え" },
+  "actions": {
+    "openQr": "設備QRをスキャン", "retry": "再試行", "review": "確認", "continue": "続行", "switchTheme": "テーマを切り替え",
+    "qrPreviewUnavailable": "QRプレビューは利用不可", "qrUnavailableExplanation": "カメラと設備認可はタスク6で追加されます。",
+    "previewRetry": "再試行をプレビュー", "previewReview": "確認をプレビュー"
+  },
   "workspace": {
     "heading": "ワークスペースのプレビュー", "domain": "ワークスペースドメイン", "domainPlaceholder": "company.neryth.app",
-    "required": "ワークスペースドメインを入力", "invalid": "有効なドメインを使用", "submit": "端末内で検証"
+    "required": "ワークスペースドメインを入力", "invalid": "有効なドメインを使用", "submit": "端末内で検証",
+    "validPreview": "{{domain}}を端末内で検証しました。接続は行われていません。"
   },
   "states": {
     "saved": { "label": "保存済み" }, "pending": { "label": "保留中" }, "syncing": { "label": "同期中" },
     "needsAction": { "label": "対応が必要" },
+    "previewUpdated": "プレビューを端末内で更新しました。サーバー操作は行われていません。",
     "loading": { "title": "読み込み中", "description": "最新のローカル表示を準備しています。" },
     "empty": { "title": "割り当てなし", "description": "この表示に利用できる記録はありません。" },
     "offlineNoCache": { "title": "オフライン、ローカルコピーなし", "description": "一度接続するとオフラインで利用できます。" },

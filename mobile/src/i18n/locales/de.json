@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "Starten Sie die App neu, um die gewählte Leserichtung anzuwenden." },
   "navigation": { "myWork": "Meine Arbeit", "work": "Arbeit", "assets": "Anlagen", "inbox": "Posteingang", "more": "Mehr" },
   "accessibility": {
     "myWorkTab": "Register Meine Arbeit öffnen", "workTab": "Register Arbeit öffnen", "assetsTab": "Register Anlagen öffnen",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "Standort", "identity": "Angemeldet", "connection": "Verbindung", "online": "Online",
-    "offline": "Offline", "lastSync": "Letzte erfolgreiche Synchronisierung", "lastSyncValue": "Letzte erfolgreiche Synchronisierung: {{time}}",
-    "saveState": "Datensatzstatus", "heading": "Betriebskontext"
+    "offline": "Offline", "connectionUnknown": "Verbindung unbekannt", "lastSync": "Letzte erfolgreiche Synchronisierung", "lastSyncValue": "Letzte erfolgreiche Synchronisierung: {{time}}",
+    "noActiveFacility": "Kein aktiver Standort", "notSignedIn": "Nicht angemeldet", "neverSynced": "Noch nie synchronisiert",
+    "noActiveRecord": "Kein aktiver Datensatz", "saveState": "Datensatzstatus", "heading": "Betriebskontext"
   },
   "screens": {
     "myWorkTitle": "Meine Arbeit", "myWorkSubtitle": "Zugewiesene Arbeiten, bereit für den Einsatz",
@@ -18,14 +20,20 @@
     "inboxTitle": "Posteingang", "inboxSubtitle": "Betriebliche Aktualisierungen mit Handlungsbedarf",
     "moreTitle": "Mehr", "moreSubtitle": "Einstellungen und Grundzustände"
   },
-  "actions": { "openQr": "Anlagen-QR scannen", "retry": "Erneut versuchen", "review": "Prüfen", "continue": "Fortfahren", "switchTheme": "Thema wechseln" },
+  "actions": {
+    "openQr": "Anlagen-QR scannen", "retry": "Erneut versuchen", "review": "Prüfen", "continue": "Fortfahren", "switchTheme": "Thema wechseln",
+    "qrPreviewUnavailable": "QR-Vorschau nicht verfügbar", "qrUnavailableExplanation": "Kamera- und Anlagenautorisierung folgen in Aufgabe 6.",
+    "previewRetry": "Wiederholung als Vorschau", "previewReview": "Prüfung als Vorschau"
+  },
   "workspace": {
     "heading": "Arbeitsbereich-Vorschau", "domain": "Arbeitsbereich-Domain", "domainPlaceholder": "firma.neryth.app",
-    "required": "Arbeitsbereich-Domain eingeben", "invalid": "Gültige Arbeitsbereich-Domain verwenden", "submit": "Lokal prüfen"
+    "required": "Arbeitsbereich-Domain eingeben", "invalid": "Gültige Arbeitsbereich-Domain verwenden", "submit": "Lokal prüfen",
+    "validPreview": "{{domain}} wurde lokal geprüft. Es wurde keine Verbindung hergestellt."
   },
   "states": {
     "saved": { "label": "Gespeichert" }, "pending": { "label": "Ausstehend" }, "syncing": { "label": "Wird synchronisiert" },
     "needsAction": { "label": "Aktion erforderlich" },
+    "previewUpdated": "Vorschau wurde lokal aktualisiert. Es gab keine Serveraktion.",
     "loading": { "title": "Wird geladen", "description": "Die neueste lokale Ansicht wird vorbereitet." },
     "empty": { "title": "Nichts zugewiesen", "description": "Für diese Ansicht sind keine Datensätze verfügbar." },
     "offlineNoCache": { "title": "Offline, keine lokale Kopie", "description": "Einmal verbinden, damit diese Ansicht offline verfügbar ist." },

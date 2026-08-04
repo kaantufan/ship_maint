@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "선택한 읽기 방향을 적용하려면 앱을 다시 시작하세요." },
   "navigation": { "myWork": "내 작업", "work": "작업", "assets": "자산", "inbox": "받은 편지함", "more": "더보기" },
   "accessibility": {
     "myWorkTab": "내 작업 탭 열기", "workTab": "작업 탭 열기", "assetsTab": "자산 탭 열기",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "시설", "identity": "로그인 사용자", "connection": "연결", "online": "온라인",
-    "offline": "오프라인", "lastSync": "마지막 동기화 성공", "lastSyncValue": "마지막 동기화 성공: {{time}}",
-    "saveState": "기록 상태", "heading": "운영 컨텍스트"
+    "offline": "오프라인", "connectionUnknown": "연결 상태 알 수 없음", "lastSync": "마지막 동기화 성공", "lastSyncValue": "마지막 동기화 성공: {{time}}",
+    "noActiveFacility": "활성 시설 없음", "notSignedIn": "로그인하지 않음", "neverSynced": "동기화한 적 없음",
+    "noActiveRecord": "활성 기록 없음", "saveState": "기록 상태", "heading": "운영 컨텍스트"
   },
   "screens": {
     "myWorkTitle": "내 작업", "myWorkSubtitle": "현장에서 수행할 배정 작업",
@@ -18,14 +20,20 @@
     "inboxTitle": "받은 편지함", "inboxSubtitle": "확인이 필요한 운영 업데이트",
     "moreTitle": "더보기", "moreSubtitle": "환경설정 및 기본 상태"
   },
-  "actions": { "openQr": "자산 QR 스캔", "retry": "다시 시도", "review": "검토", "continue": "계속", "switchTheme": "테마 전환" },
+  "actions": {
+    "openQr": "자산 QR 스캔", "retry": "다시 시도", "review": "검토", "continue": "계속", "switchTheme": "테마 전환",
+    "qrPreviewUnavailable": "QR 미리보기 사용 불가", "qrUnavailableExplanation": "카메라와 자산 권한은 작업 6에서 추가됩니다.",
+    "previewRetry": "재시도 미리보기", "previewReview": "검토 미리보기"
+  },
   "workspace": {
     "heading": "작업공간 미리보기", "domain": "작업공간 도메인", "domainPlaceholder": "company.neryth.app",
-    "required": "작업공간 도메인을 입력하세요", "invalid": "유효한 도메인을 사용하세요", "submit": "기기에서 검증"
+    "required": "작업공간 도메인을 입력하세요", "invalid": "유효한 도메인을 사용하세요", "submit": "기기에서 검증",
+    "validPreview": "{{domain}}을 기기에서 검증했습니다. 연결은 이루어지지 않았습니다."
   },
   "states": {
     "saved": { "label": "저장됨" }, "pending": { "label": "대기 중" }, "syncing": { "label": "동기화 중" },
     "needsAction": { "label": "조치 필요" },
+    "previewUpdated": "미리보기가 기기에서 업데이트되었습니다. 서버 작업은 발생하지 않았습니다.",
     "loading": { "title": "불러오는 중", "description": "최신 로컬 보기를 준비하고 있습니다." },
     "empty": { "title": "배정된 항목 없음", "description": "이 보기에 사용할 기록이 없습니다." },
     "offlineNoCache": { "title": "오프라인, 로컬 사본 없음", "description": "한 번 연결하면 오프라인에서도 사용할 수 있습니다." },

@@ -42,15 +42,6 @@ test('has exact key and placeholder parity across all 11 locales', () => {
   }
 });
 
-test('declares Arabic RTL and mirrored tab navigation', () => {
-  const i18nSource = fs.readFileSync(path.join(mobileRoot, 'src/i18n/index.ts'), 'utf8');
-  const tabsSource = fs.readFileSync(path.join(mobileRoot, 'src/app/(tabs)/_layout.tsx'), 'utf8');
-
-  assert.match(i18nSource, /RTL_LOCALES\s*=\s*new Set\(\['ar'\]\)/);
-  assert.match(i18nSource, /isRTL/);
-  assert.match(tabsSource, /direction\.isRTL\s*\?\s*\[\.\.\.TAB_ROUTES\]\.reverse\(\)/);
-});
-
 test('resolves every literal translation call and has no literal Text children', () => {
   const sourceFiles = fs.readdirSync(path.join(mobileRoot, 'src'), { recursive: true })
     .filter((file) => /\.(ts|tsx)$/.test(file))

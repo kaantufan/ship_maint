@@ -3,22 +3,23 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } fr
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
-import { OperationalContext } from './OperationalContext';
+import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
 import { useAppTheme } from '@/design/theme';
-import { directionForLocale } from '@/i18n';
+import { getLocaleDirectionStatus } from '@/i18n';
 import { useUIStore } from '@/store/uiStore';
 
 interface AppScaffoldProps extends PropsWithChildren {
   titleKey: string;
   subtitleKey: string;
+  operationalContext?: OperationalContextSnapshot;
 }
 
-export function AppScaffold({ children, titleKey, subtitleKey }: AppScaffoldProps) {
+export function AppScaffold({ children, operationalContext, titleKey, subtitleKey }: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
   const { width } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
   const setThemePreference = useUIStore((state) => state.setThemePreference);
-  const direction = directionForLocale(i18n.language);
+  const directionStatus = getLocaleDirectionStatus(i18n.language);
   const horizontalPadding = width >= tokens.breakpoint.tablet ? tokens.space.xxl : tokens.space.lg;
 
   return (
@@ -28,20 +29,20 @@ export function AppScaffold({ children, titleKey, subtitleKey }: AppScaffoldProp
         keyboardShouldPersistTaps="handled"
       >
         <View style={[styles.content, { maxWidth: tokens.size.contentMaximum }]}>
-          <View style={[styles.headingRow, { flexDirection: direction.flexDirection }]}>
+          <View style={styles.headingRow}>
             <View style={styles.headingCopy}>
               <Text
                 accessibilityRole="header"
                 allowFontScaling
                 maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.title, { color: palette.text, textAlign: direction.textAlign, writingDirection: direction.writingDirection }]}
+                style={[styles.title, { color: palette.text }]}
               >
                 {t(titleKey)}
               </Text>
               <Text
                 allowFontScaling
                 maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.subtitle, { color: palette.mutedText, textAlign: direction.textAlign, writingDirection: direction.writingDirection }]}
+                style={[styles.subtitle, { color: palette.mutedText }]}
               >
                 {t(subtitleKey)}
               </Text>
@@ -66,7 +67,17 @@ export function AppScaffold({ children, titleKey, subtitleKey }: AppScaffoldProp
               </Text>
             </Pressable>
           </View>
-          <OperationalContext />
+          {directionStatus.requiresRestart ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              accessibilityRole="alert"
+              style={[styles.directionNotice, { backgroundColor: palette.surface, borderColor: palette.warning, color: palette.text }]}
+              testID="native-direction-restart"
+            >
+              {t('direction.restartRequired')}
+            </Text>
+          ) : null}
+          <OperationalContext context={operationalContext} />
           {children}
         </View>
       </ScrollView>
@@ -87,6 +98,7 @@ const styles = StyleSheet.create({
   },
   headingRow: {
     alignItems: 'flex-start',
+    flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
     justifyContent: 'space-between',
@@ -101,6 +113,17 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 16,
     lineHeight: 24,
+    textAlign: 'auto',
+    writingDirection: 'auto',
+  },
+  directionNotice: {
+    borderRadius: 8,
+    borderWidth: 1,
+    fontSize: 15,
+    lineHeight: 22,
+    padding: 12,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
   themeButton: {
     alignItems: 'center',
@@ -117,5 +140,7 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     lineHeight: 34,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
 });

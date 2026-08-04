@@ -1,6 +1,7 @@
 import { getLocales } from 'expo-localization';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
+import { I18nManager } from 'react-native';
 
 import ar from './locales/ar.json';
 import de from './locales/de.json';
@@ -25,17 +26,45 @@ export const normalizeLocale = (languageTag?: string): SupportedLocale => {
   return SUPPORTED_LOCALES.find((locale) => locale === languageCode) ?? 'en';
 };
 
-export const directionForLocale = (locale: string) => {
-  const isRTL = RTL_LOCALES.has(normalizeLocale(locale));
+export interface LocaleDirectionStatus {
+  locale: SupportedLocale;
+  nativeRTL: boolean;
+  requestedRTL: boolean;
+  requiresRestart: boolean;
+}
+
+export const getLocaleDirectionStatus = (
+  languageTag: string,
+  nativeRTL = I18nManager.isRTL
+): LocaleDirectionStatus => {
+  const locale = normalizeLocale(languageTag);
+  const requestedRTL = RTL_LOCALES.has(locale);
   return {
-    isRTL,
-    flexDirection: isRTL ? 'row-reverse' as const : 'row' as const,
-    textAlign: isRTL ? 'right' as const : 'left' as const,
-    writingDirection: isRTL ? 'rtl' as const : 'ltr' as const,
+    locale,
+    nativeRTL,
+    requestedRTL,
+    requiresRestart: requestedRTL !== nativeRTL,
   };
 };
 
+export const prepareNativeDirection = (languageTag: string): LocaleDirectionStatus => {
+  I18nManager.allowRTL(true);
+  I18nManager.swapLeftAndRightInRTL(true);
+  const status = getLocaleDirectionStatus(languageTag);
+  if (status.requiresRestart) I18nManager.forceRTL(status.requestedRTL);
+  return status;
+};
+
+export const changeAppLocale = async (languageTag: string): Promise<LocaleDirectionStatus> => {
+  const status = prepareNativeDirection(languageTag);
+  // The application-wide instance owns locale changes and reports restart requirements.
+  // eslint-disable-next-line import/no-named-as-default-member
+  await i18n.changeLanguage(status.locale);
+  return status;
+};
+
 const deviceLocale = normalizeLocale(getLocales()[0]?.languageTag);
+prepareNativeDirection(deviceLocale);
 
 // The default i18next instance owns plugin registration for this application.
 // eslint-disable-next-line import/no-named-as-default-member

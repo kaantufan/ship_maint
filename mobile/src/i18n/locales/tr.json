@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "Seçilen okuma yönünü uygulamak için uygulamayı yeniden başlat." },
   "navigation": { "myWork": "İşlerim", "work": "İşler", "assets": "Varlıklar", "inbox": "Gelen Kutusu", "more": "Diğer" },
   "accessibility": {
     "myWorkTab": "İşlerim sekmesini aç", "workTab": "İşler sekmesini aç", "assetsTab": "Varlıklar sekmesini aç",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "Tesis", "identity": "Oturum", "connection": "Bağlantı", "online": "Çevrimiçi",
-    "offline": "Çevrimdışı", "lastSync": "Son başarılı eşitleme", "lastSyncValue": "Son başarılı eşitleme: {{time}}",
-    "saveState": "Kayıt durumu", "heading": "Operasyon bağlamı"
+    "offline": "Çevrimdışı", "connectionUnknown": "Bağlantı bilinmiyor", "lastSync": "Son başarılı eşitleme", "lastSyncValue": "Son başarılı eşitleme: {{time}}",
+    "noActiveFacility": "Etkin tesis yok", "notSignedIn": "Oturum açılmadı", "neverSynced": "Hiç eşitlenmedi",
+    "noActiveRecord": "Etkin kayıt yok", "saveState": "Kayıt durumu", "heading": "Operasyon bağlamı"
   },
   "screens": {
     "myWorkTitle": "İşlerim", "myWorkSubtitle": "Sahaya hazır atanmış işler",
@@ -18,14 +20,20 @@
     "inboxTitle": "Gelen Kutusu", "inboxSubtitle": "İlgilenilmesi gereken operasyon güncellemeleri",
     "moreTitle": "Diğer", "moreSubtitle": "Tercihler ve temel durumlar"
   },
-  "actions": { "openQr": "Varlık QR kodunu tara", "retry": "Yeniden dene", "review": "İncele", "continue": "Devam et", "switchTheme": "Temayı değiştir" },
+  "actions": {
+    "openQr": "Varlık QR kodunu tara", "retry": "Yeniden dene", "review": "İncele", "continue": "Devam et", "switchTheme": "Temayı değiştir",
+    "qrPreviewUnavailable": "QR önizlemesi kullanılamıyor", "qrUnavailableExplanation": "Kamera ve varlık yetkilendirmesi Görev 6'da gelecek.",
+    "previewRetry": "Yeniden denemeyi önizle", "previewReview": "İncelemeyi önizle"
+  },
   "workspace": {
     "heading": "Çalışma alanı önizlemesi", "domain": "Çalışma alanı adresi", "domainPlaceholder": "sirket.neryth.app",
-    "required": "Bir çalışma alanı adresi gir", "invalid": "Geçerli bir çalışma alanı adresi kullan", "submit": "Yerel olarak doğrula"
+    "required": "Bir çalışma alanı adresi gir", "invalid": "Geçerli bir çalışma alanı adresi kullan", "submit": "Yerel olarak doğrula",
+    "validPreview": "{{domain}} yerel olarak doğrulandı. Bağlantı kurulmadı."
   },
   "states": {
     "saved": { "label": "Kaydedildi" }, "pending": { "label": "Bekliyor" }, "syncing": { "label": "Eşitleniyor" },
     "needsAction": { "label": "İşlem gerekli" },
+    "previewUpdated": "Önizleme yerel olarak güncellendi. Sunucu işlemi yapılmadı.",
     "loading": { "title": "Yükleniyor", "description": "En güncel yerel görünüm hazırlanıyor." },
     "empty": { "title": "Atanmış iş yok", "description": "Bu görünüm için kullanılabilir kayıt yok." },
     "offlineNoCache": { "title": "Çevrimdışı, yerel kopya yok", "description": "Bu görünümü çevrimdışı kullanmak için bir kez bağlan." },

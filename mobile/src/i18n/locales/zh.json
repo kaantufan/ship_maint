@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "请重启应用以应用所选阅读方向。" },
   "navigation": { "myWork": "我的工作", "work": "工作", "assets": "资产", "inbox": "收件箱", "more": "更多" },
   "accessibility": {
     "myWorkTab": "打开我的工作标签", "workTab": "打开工作标签", "assetsTab": "打开资产标签",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "设施", "identity": "当前登录", "connection": "连接", "online": "在线",
-    "offline": "离线", "lastSync": "上次成功同步", "lastSyncValue": "上次成功同步：{{time}}",
-    "saveState": "记录状态", "heading": "操作上下文"
+    "offline": "离线", "connectionUnknown": "连接状态未知", "lastSync": "上次成功同步", "lastSyncValue": "上次成功同步：{{time}}",
+    "noActiveFacility": "没有活动设施", "notSignedIn": "未登录", "neverSynced": "从未同步",
+    "noActiveRecord": "没有活动记录", "saveState": "记录状态", "heading": "操作上下文"
   },
   "screens": {
     "myWorkTitle": "我的工作", "myWorkSubtitle": "已分配且可现场执行的工作",
@@ -18,14 +20,20 @@
     "inboxTitle": "收件箱", "inboxSubtitle": "需要处理的运营更新",
     "moreTitle": "更多", "moreSubtitle": "偏好设置和基础状态"
   },
-  "actions": { "openQr": "扫描资产二维码", "retry": "重试", "review": "检查", "continue": "继续", "switchTheme": "切换主题" },
+  "actions": {
+    "openQr": "扫描资产二维码", "retry": "重试", "review": "检查", "continue": "继续", "switchTheme": "切换主题",
+    "qrPreviewUnavailable": "二维码预览不可用", "qrUnavailableExplanation": "相机和资产授权将在任务 6 中提供。",
+    "previewRetry": "预览重试", "previewReview": "预览检查"
+  },
   "workspace": {
     "heading": "工作空间预览", "domain": "工作空间域名", "domainPlaceholder": "company.neryth.app",
-    "required": "请输入工作空间域名", "invalid": "请使用有效域名", "submit": "在本机验证"
+    "required": "请输入工作空间域名", "invalid": "请使用有效域名", "submit": "在本机验证",
+    "validPreview": "{{domain}} 已在本机验证。未建立连接。"
   },
   "states": {
     "saved": { "label": "已保存" }, "pending": { "label": "待处理" }, "syncing": { "label": "同步中" },
     "needsAction": { "label": "需要操作" },
+    "previewUpdated": "预览已在本机更新。未执行服务器操作。",
     "loading": { "title": "正在加载", "description": "正在准备最新的本地视图。" },
     "empty": { "title": "暂无分配", "description": "此视图没有可用记录。" },
     "offlineNoCache": { "title": "离线且无本地副本", "description": "连接一次即可离线使用此视图。" },

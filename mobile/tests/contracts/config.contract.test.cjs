@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const test = require('node:test');
+const { PNG } = require('pngjs');
 
 const mobileRoot = path.resolve(__dirname, '../..');
 const app = require(path.join(mobileRoot, 'app.json')).expo;
@@ -107,12 +108,14 @@ test('references valid store artwork', () => {
     app.android.adaptiveIcon.foregroundImage,
     app.android.adaptiveIcon.monochromeImage,
     pluginOptions('expo-splash-screen').image,
+    pluginOptions('expo-splash-screen').dark.image,
   ];
   const expected = new Map([
     [app.icon, { width: 1024, height: 1024, hasAlpha: false }],
     [app.android.adaptiveIcon.foregroundImage, { width: 1024, height: 1024, hasAlpha: true }],
     [app.android.adaptiveIcon.monochromeImage, { width: 432, height: 432, hasAlpha: true }],
     [pluginOptions('expo-splash-screen').image, { width: 2048, height: 2048, hasAlpha: false }],
+    [pluginOptions('expo-splash-screen').dark.image, { width: 2048, height: 2048, hasAlpha: false }],
   ]);
   const hashes = new Set();
 
@@ -133,4 +136,35 @@ test('references valid store artwork', () => {
     hashes.add(crypto.createHash('sha256').update(image).digest('hex'));
   }
   assert.equal(hashes.size, artwork.length, 'artwork files must be unique');
+});
+
+test('uses genuinely different light and dark splash pixels', () => {
+  const splash = pluginOptions('expo-splash-screen');
+  const light = PNG.sync.read(fs.readFileSync(path.resolve(mobileRoot, splash.image)));
+  const dark = PNG.sync.read(fs.readFileSync(path.resolve(mobileRoot, splash.dark.image)));
+
+  const inspect = (image) => {
+    let luminanceTotal = 0;
+    let alphaMinimum = 255;
+    let samples = 0;
+    for (let pixel = 0; pixel < image.width * image.height; pixel += 257) {
+      const offset = pixel * 4;
+      const red = image.data[offset] / 255;
+      const green = image.data[offset + 1] / 255;
+      const blue = image.data[offset + 2] / 255;
+      const alpha = image.data[offset + 3];
+      luminanceTotal += (0.2126 * red) + (0.7152 * green) + (0.0722 * blue);
+      alphaMinimum = Math.min(alphaMinimum, alpha);
+      samples += 1;
+    }
+    return { averageLuminance: luminanceTotal / samples, alphaMinimum };
+  };
+
+  const lightMetrics = inspect(light);
+  const darkMetrics = inspect(dark);
+  assert.equal(lightMetrics.alphaMinimum, 255);
+  assert.equal(darkMetrics.alphaMinimum, 255);
+  assert.ok(lightMetrics.averageLuminance > 0.7, JSON.stringify(lightMetrics));
+  assert.ok(darkMetrics.averageLuminance < 0.25, JSON.stringify(darkMetrics));
+  assert.ok(lightMetrics.averageLuminance - darkMetrics.averageLuminance > 0.5);
 });

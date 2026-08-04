@@ -1,20 +1,20 @@
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import foundation from '@/fixtures/foundation.json';
-import { directionForLocale } from '@/i18n';
 
 type GalleryState = (typeof foundation.galleryStates)[number];
 
 const actionableStates = new Set<GalleryState>(['offlineNoCache', 'partialUpload', 'conflict', 'rejected']);
 
 export function StateGallery() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { width } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
-  const direction = directionForLocale(i18n.language);
   const isTablet = width >= tokens.breakpoint.tablet;
+  const [previewedStates, setPreviewedStates] = useState<Record<string, boolean>>({});
 
   return (
     <View
@@ -22,11 +22,9 @@ export function StateGallery() {
       style={styles.gallery}
       testID="state-gallery"
     >
-      <View style={[styles.grid, { flexDirection: direction.flexDirection }]}>
+      <View style={styles.grid}>
         {foundation.galleryStates.map((state) => (
           <View
-            accessible
-            accessibilityLabel={`${t(`states.${state}.title`)}. ${t(`states.${state}.description`)}`}
             key={state}
             style={[
               styles.card,
@@ -38,25 +36,28 @@ export function StateGallery() {
                 minHeight: tokens.size.minimumOperationalRow,
               },
             ]}
+            testID={`state-card-${state}`}
           >
             <Text
               allowFontScaling
               maxFontSizeMultiplier={tokens.type.maximumScale}
-              style={[styles.cardTitle, { color: palette.text, textAlign: direction.textAlign, writingDirection: direction.writingDirection }]}
+              style={[styles.cardTitle, { color: palette.text }]}
             >
               {t(`states.${state}.title`)}
             </Text>
             <Text
               allowFontScaling
               maxFontSizeMultiplier={tokens.type.maximumScale}
-              style={[styles.cardDescription, { color: palette.mutedText, textAlign: direction.textAlign, writingDirection: direction.writingDirection }]}
+              style={[styles.cardDescription, { color: palette.mutedText }]}
             >
               {t(`states.${state}.description`)}
             </Text>
             {actionableStates.has(state) ? (
               <Pressable
-                accessibilityLabel={state === 'conflict' ? t('actions.review') : t('actions.retry')}
+                accessibilityLabel={state === 'conflict' ? t('actions.previewReview') : t('actions.previewRetry')}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: false }}
+                onPress={() => setPreviewedStates((current) => ({ ...current, [state]: true }))}
                 style={({ pressed }) => [
                   styles.action,
                   {
@@ -64,11 +65,21 @@ export function StateGallery() {
                     minHeight: tokens.size.minimumTouchTarget,
                   },
                 ]}
+                testID={`state-action-${state}`}
               >
                 <Text style={[styles.actionLabel, { color: palette.onAction }]}>
-                  {state === 'conflict' ? t('actions.review') : t('actions.retry')}
+                  {state === 'conflict' ? t('actions.previewReview') : t('actions.previewRetry')}
                 </Text>
               </Pressable>
+            ) : null}
+            {previewedStates[state] ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[styles.feedback, { color: palette.success }]}
+                testID={`state-feedback-${state}`}
+              >
+                {t('states.previewUpdated')}
+              </Text>
             ) : null}
           </View>
         ))}
@@ -98,15 +109,27 @@ const styles = StyleSheet.create({
   cardDescription: {
     fontSize: 15,
     lineHeight: 22,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
   cardTitle: {
     fontSize: 17,
     fontWeight: '800',
+    textAlign: 'auto',
+    writingDirection: 'auto',
+  },
+  feedback: {
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 20,
+    textAlign: 'auto',
+    writingDirection: 'auto',
   },
   gallery: {
     gap: 12,
   },
   grid: {
+    flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
   },

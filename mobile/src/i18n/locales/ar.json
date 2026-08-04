@@ -1,5 +1,6 @@
 {
   "app": { "name": "Neryth CMMS" },
+  "direction": { "restartRequired": "أعد تشغيل التطبيق لتطبيق اتجاه القراءة المحدد." },
   "navigation": { "myWork": "عملي", "work": "الأعمال", "assets": "الأصول", "inbox": "الوارد", "more": "المزيد" },
   "accessibility": {
     "myWorkTab": "فتح علامة تبويب عملي", "workTab": "فتح علامة تبويب الأعمال", "assetsTab": "فتح علامة تبويب الأصول",
@@ -8,8 +9,9 @@
   },
   "context": {
     "facility": "المنشأة", "identity": "المستخدم المسجل", "connection": "الاتصال", "online": "متصل",
-    "offline": "غير متصل", "lastSync": "آخر مزامنة ناجحة", "lastSyncValue": "آخر مزامنة ناجحة: {{time}}",
-    "saveState": "حالة السجل", "heading": "السياق التشغيلي"
+    "offline": "غير متصل", "connectionUnknown": "حالة الاتصال غير معروفة", "lastSync": "آخر مزامنة ناجحة", "lastSyncValue": "آخر مزامنة ناجحة: {{time}}",
+    "noActiveFacility": "لا توجد منشأة نشطة", "notSignedIn": "لم يتم تسجيل الدخول", "neverSynced": "لم تتم المزامنة من قبل",
+    "noActiveRecord": "لا يوجد سجل نشط", "saveState": "حالة السجل", "heading": "السياق التشغيلي"
   },
   "screens": {
     "myWorkTitle": "عملي", "myWorkSubtitle": "أعمال معيّنة وجاهزة للميدان",
@@ -18,14 +20,20 @@
     "inboxTitle": "الوارد", "inboxSubtitle": "تحديثات تشغيلية تحتاج إلى اهتمام",
     "moreTitle": "المزيد", "moreSubtitle": "التفضيلات والحالات الأساسية"
   },
-  "actions": { "openQr": "مسح QR للأصل", "retry": "إعادة المحاولة", "review": "مراجعة", "continue": "متابعة", "switchTheme": "تبديل السمة" },
+  "actions": {
+    "openQr": "مسح QR للأصل", "retry": "إعادة المحاولة", "review": "مراجعة", "continue": "متابعة", "switchTheme": "تبديل السمة",
+    "qrPreviewUnavailable": "معاينة QR غير متاحة", "qrUnavailableExplanation": "ستتوفر الكاميرا وتفويض الأصول في المهمة 6.",
+    "previewRetry": "معاينة إعادة المحاولة", "previewReview": "معاينة المراجعة"
+  },
   "workspace": {
     "heading": "معاينة مساحة العمل", "domain": "نطاق مساحة العمل", "domainPlaceholder": "company.neryth.app",
-    "required": "أدخل نطاق مساحة العمل", "invalid": "استخدم نطاق مساحة عمل صالحاً", "submit": "تحقق محلياً"
+    "required": "أدخل نطاق مساحة العمل", "invalid": "استخدم نطاق مساحة عمل صالحاً", "submit": "تحقق محلياً",
+    "validPreview": "تم التحقق من {{domain}} محلياً. لم يتم إجراء أي اتصال."
   },
   "states": {
     "saved": { "label": "محفوظ" }, "pending": { "label": "قيد الانتظار" }, "syncing": { "label": "تتم المزامنة" },
     "needsAction": { "label": "يتطلب إجراءً" },
+    "previewUpdated": "تم تحديث المعاينة محلياً. لم يحدث أي إجراء على الخادم.",
     "loading": { "title": "جارٍ التحميل", "description": "يتم تجهيز أحدث عرض محلي." },
     "empty": { "title": "لا توجد مهام معيّنة", "description": "لا توجد سجلات متاحة لهذا العرض." },
     "offlineNoCache": { "title": "غير متصل ولا توجد نسخة محلية", "description": "اتصل مرة واحدة لإتاحة هذا العرض دون اتصال." },
