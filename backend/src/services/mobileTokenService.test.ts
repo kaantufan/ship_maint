@@ -84,7 +84,15 @@ describe('mobile token service', () => {
             identifierHash: 'c'.repeat(64),
             challengeDigest: 'd'.repeat(64),
             eligible: true,
+            installationId: '00000000-0000-4000-8000-000000000007',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            osVersion: '19.0',
+            appVersion: '1.0.0',
+            publicKey: 'device-public-key',
         }, 1_000);
+        expect(challenge).not.toContain('device-public-key');
         expect(() => service.verifyChallengeToken(challenge, 1_120)).toThrow();
+        expect(() => service.verifyChallengeToken('x'.repeat(12_289), 1_001)).toThrow();
     });
 });

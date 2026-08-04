@@ -17,10 +17,16 @@ import {
     MobileAccessClaims,
     MobileTokenError,
 } from './mobileTokenService';
+import {
+    mobileChallengeStore,
+    type MobileChallengeRecord,
+    type MobileChallengeStore,
+} from './mobileChallengeStore';
+
+export type { MobileChallengeRecord, MobileChallengeStore } from './mobileChallengeStore';
 
 const DUMMY_BCRYPT_HASH = '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
 const PUBLIC_MIN_LATENCY_MS = 200;
-const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const GENERIC_AUTH_MESSAGE = 'Unable to complete mobile authentication';
 
@@ -95,6 +101,17 @@ function assertUuid(value: string, label: string): void {
     }
 }
 
+function assertOptionalBoundedString(value: string | undefined, maximum: number, label: string): void {
+    if (value !== undefined && value.length > maximum) {
+        throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', `${label} is invalid`);
+    }
+}
+
+function featureEnabled(user: any, key: string): boolean {
+    const features = user?.company?.features;
+    return Boolean(features && typeof features === 'object' && !Array.isArray(features) && features[key] === true);
+}
+
 function assertIntegritySignals(value: unknown): asserts value is MobileIntegritySignals {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
@@ -137,6 +154,7 @@ const userAuthenticationSelect = {
 type MobileAuthDependencies = {
     globalDb: any;
     tenantDb: (companyId: string) => any;
+    challengeStore?: MobileChallengeStore;
     tokenSecret: string;
     minimumPublicLatencyMs?: number;
     now?: () => Date;
@@ -146,6 +164,7 @@ type MobileAuthDependencies = {
 
 export function createMobileAuthService(dependencies: MobileAuthDependencies) {
     const tokenService = createMobileTokenService(dependencies.tokenSecret);
+    const challenges = dependencies.challengeStore ?? mobileChallengeStore;
     const minimumPublicLatencyMs = dependencies.minimumPublicLatencyMs ?? PUBLIC_MIN_LATENCY_MS;
     const now = dependencies.now ?? (() => new Date());
     const pushEncryptionKey = crypto.createHash('sha256')
@@ -208,6 +227,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
     }
 
+    function assertMobileAccessEnabled(user: any): void {
+        if (featureEnabled(user, 'mobileAccessDisabled')) {
+            throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled');
+        }
+    }
+
     async function discoverWorkspace(workspace: string) {
         const startedAt = Date.now();
         const normalized = workspace.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
@@ -257,6 +282,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const startedAt = Date.now();
         assertUuid(input.installationId, 'installationId');
         const identifier = normalizeIdentifier(input.identifier);
+        if (identifier.length < 2 || identifier.length > 320 || input.deviceName.length < 1 || input.deviceName.length > 160) {
+            throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', 'Mobile challenge request is invalid');
+        }
+        assertOptionalBoundedString(input.osVersion, 80, 'osVersion');
+        assertOptionalBoundedString(input.appVersion, 80, 'appVersion');
+        assertOptionalBoundedString(input.publicKey, 4_096, 'publicKey');
         let workspace;
         try {
             workspace = tokenService.verifyWorkspaceToken(input.workspaceToken, Math.floor(now().getTime() / 1_000));
@@ -268,54 +299,43 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const challenge = crypto.randomBytes(32).toString('base64url');
         const challengeDigest = digest(challenge);
         let userId = crypto.randomUUID();
-        let deviceId = crypto.randomUUID();
+        const deviceId = crypto.randomUUID();
         let eligible = false;
 
-        if (workspace.eligible && identifier.length >= 2 && identifier.length <= 320) {
-            const db = dependencies.tenantDb(workspace.companyId);
-            const user = await db.user.findFirst({
-                where: {
-                    OR: [
-                        { email: identifier },
-                        { username: identifier },
-                    ],
-                },
-                select: userAuthenticationSelect,
-            });
-            if (user) {
-                try {
+        if (workspace.eligible) {
+            try {
+                const db = dependencies.tenantDb(workspace.companyId);
+                const user = await db.user.findFirst({
+                    where: {
+                        OR: [
+                            { email: identifier },
+                            { username: identifier },
+                        ],
+                    },
+                    select: userAuthenticationSelect,
+                });
+                if (user) {
                     assertEligibleUser(user);
                     userId = user.id;
                     eligible = true;
-                    const existing = await db.mobileDevice.findFirst({
-                        where: { userId, installationId: input.installationId },
-                        select: { id: true },
-                    });
-                    const data = {
-                        installationId: input.installationId,
-                        deviceName: input.deviceName.slice(0, 160),
-                        platform: input.platform,
-                        osVersion: input.osVersion?.slice(0, 80) || null,
-                        appVersion: input.appVersion?.slice(0, 80) || null,
-                        publicKey: input.publicKey?.slice(0, 4_096) || null,
-                        challengeDigest,
-                        challengeExpiresAt: new Date(now().getTime() + CHALLENGE_TTL_MS),
-                        challengeUsedAt: null,
-                    };
-                    if (existing) {
-                        await db.mobileDevice.update({ where: { id: existing.id }, data });
-                        deviceId = existing.id;
-                    } else {
-                        const created = await db.mobileDevice.create({
-                            data: { ...data, userId, companyId: workspace.companyId },
-                            select: { id: true },
-                        });
-                        deviceId = created.id;
-                    }
-                } catch (error) {
-                    if (!(error instanceof MobileApiError)) throw error;
                 }
+            } catch {
+                // User eligibility and tenant storage failures use the same
+                // decoy record and public timing as an unknown identifier.
+                userId = crypto.randomUUID();
+                eligible = false;
             }
+        }
+
+        const record: MobileChallengeRecord = {
+            deviceId,
+            challengeDigest,
+        };
+        try {
+            await challenges.store(deviceId, record);
+        } catch {
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            throw new MobileApiError(503, 'MOBILE_AUTH_UNAVAILABLE', 'Mobile authentication is unavailable');
         }
 
         const challengeToken = tokenService.issueChallengeToken({
@@ -325,6 +345,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             identifierHash: digest(identifier),
             challengeDigest,
             eligible,
+            installationId: input.installationId,
+            deviceName: input.deviceName,
+            platform: input.platform,
+            osVersion: input.osVersion || null,
+            appVersion: input.appVersion || null,
+            publicKey: input.publicKey || null,
         }, Math.floor(now().getTime() / 1_000));
         await padPublicResponse(startedAt, minimumPublicLatencyMs);
         return {
@@ -360,20 +386,31 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         let user: any = null;
         let db: any = null;
         let challengeConsumed = false;
-        if (challenge?.eligible && safeEqual(challenge.identifierHash, digest(identifier))) {
-            db = dependencies.tenantDb(challenge.companyId);
-            user = await currentUser(db, challenge.userId);
-            const consumed = await db.mobileDevice.updateMany({
-                where: {
-                    id: challenge.deviceId,
-                    userId: challenge.userId,
-                    challengeDigest: challenge.challengeDigest,
-                    challengeUsedAt: null,
-                    challengeExpiresAt: { gt: now() },
-                },
-                data: { challengeUsedAt: now() },
-            });
-            challengeConsumed = consumed.count === 1;
+        let challengeRecord: MobileChallengeRecord | null = null;
+        if (challenge) {
+            try {
+                challengeRecord = await challenges.consume(challenge.deviceId);
+            } catch {
+                await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
+                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                throw new MobileApiError(503, 'MOBILE_AUTH_UNAVAILABLE', 'Mobile authentication is unavailable');
+            }
+        }
+        if (
+            challenge?.eligible
+            && challengeRecord
+            && challengeRecord.deviceId === challenge.deviceId
+            && safeEqual(challenge.identifierHash, digest(identifier))
+            && safeEqual(challengeRecord.challengeDigest, challenge.challengeDigest)
+        ) {
+            try {
+                db = dependencies.tenantDb(challenge.companyId);
+                user = await currentUser(db, challenge.userId);
+                challengeConsumed = true;
+            } catch {
+                db = null;
+                user = null;
+            }
         }
 
         const passwordMatches = await bcrypt.compare(input.password, user?.passwordHash || DUMMY_BCRYPT_HASH);
@@ -395,38 +432,41 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
 
+        try {
+            assertMobileAccessEnabled(user);
+        } catch (error) {
+            await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            throw error;
+        }
+
         const authzFingerprint = buildUserAuthorizationVersion(user);
         const sessionId = crypto.randomUUID();
         const refreshGeneration = 1;
         const nowSeconds = Math.floor(now().getTime() / 1_000);
-        const accessToken = tokenService.issueAccessToken({
-            companyId: user.companyId,
-            userId: user.id,
-            email: user.email,
-            role: user.role,
-            deviceId: challenge.deviceId,
-            deviceSessionId: sessionId,
-            authzVersion: authzFingerprint,
-        }, nowSeconds);
-        const refreshToken = tokenService.issueRefreshToken({
-            companyId: user.companyId,
-            userId: user.id,
-            deviceId: challenge.deviceId,
-            deviceSessionId: sessionId,
-            authzVersion: authzFingerprint,
-            refreshGeneration,
-        }, nowSeconds);
-
-        await db.$transaction(async (tx: any) => {
-            const activated = await tx.mobileDevice.updateMany({
+        let activated: { deviceId: string; accessToken: string; refreshToken: string };
+        try {
+            activated = await db.$transaction(async (tx: any) => {
+            const device = await tx.mobileDevice.upsert({
                 where: {
-                    id: challenge!.deviceId,
-                    userId: user.id,
-                    challengeUsedAt: { not: null },
+                    companyId_userId_installationId: {
+                        companyId: user.companyId,
+                        userId: user.id,
+                        installationId: challenge!.installationId,
+                    },
                 },
-                data: {
+                create: {
+                    id: challenge!.deviceId,
+                    companyId: user.companyId,
+                    userId: user.id,
+                    installationId: challenge!.installationId,
+                    deviceName: challenge!.deviceName,
+                    platform: challenge!.platform,
+                    osVersion: challenge!.osVersion,
+                    appVersion: challenge!.appVersion,
+                    publicKey: challenge!.publicKey,
                     sessionId,
-                    refreshTokenHash: digest(refreshToken),
+                    refreshTokenHash: null,
                     previousRefreshTokenHash: null,
                     refreshGeneration,
                     refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS),
@@ -439,21 +479,72 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     revokeReason: null,
                     lastSeenAt: now(),
                 },
+                update: {
+                    deviceName: challenge!.deviceName,
+                    platform: challenge!.platform,
+                    osVersion: challenge!.osVersion,
+                    appVersion: challenge!.appVersion,
+                    publicKey: challenge!.publicKey,
+                    sessionId,
+                    refreshTokenHash: null,
+                    previousRefreshTokenHash: null,
+                    refreshGeneration,
+                    refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS),
+                    authzFingerprint,
+                    integritySignals: input.integritySignals as Prisma.InputJsonValue,
+                    integrityVerified: false,
+                    riskLevel: 'UNVERIFIED_METADATA',
+                    isActive: true,
+                    revokedAt: null,
+                    revokeReason: null,
+                    lastSeenAt: now(),
+                },
+                select: { id: true },
             });
-            if (activated.count !== 1) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
-            await writeAudit(tx, user, LogAction.LOGIN, 'MOBILE_LOGIN', 'MobileDevice', challenge!.deviceId, context, {
+            const accessToken = tokenService.issueAccessToken({
+                companyId: user.companyId,
+                userId: user.id,
+                email: user.email,
+                role: user.role,
+                deviceId: device.id,
+                deviceSessionId: sessionId,
+                authzVersion: authzFingerprint,
+            }, nowSeconds);
+            const refreshToken = tokenService.issueRefreshToken({
+                companyId: user.companyId,
+                userId: user.id,
+                deviceId: device.id,
+                deviceSessionId: sessionId,
+                authzVersion: authzFingerprint,
+                refreshGeneration,
+            }, nowSeconds);
+            const storedRefresh = await tx.mobileDevice.updateMany({
+                where: { id: device.id, userId: user.id, sessionId, isActive: true, revokedAt: null },
+                data: { refreshTokenHash: digest(refreshToken) },
+            });
+            if (storedRefresh.count !== 1) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            await writeAudit(tx, user, LogAction.LOGIN, 'MOBILE_LOGIN', 'MobileDevice', device.id, context, {
                 platform: (input.integritySignals as MobileIntegritySignals).provider,
                 integrityVerification: 'METADATA_ONLY',
             });
-        });
+                return { deviceId: device.id, accessToken, refreshToken };
+            });
+        } catch (error) {
+            if ((error as { code?: string })?.code === 'P2002') {
+                await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
+                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
+            throw error;
+        }
         await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
         await padPublicResponse(startedAt, minimumPublicLatencyMs);
         return {
-            accessToken,
-            refreshToken,
+            accessToken: activated.accessToken,
+            refreshToken: activated.refreshToken,
             tokenType: 'Bearer' as const,
             expiresInSeconds: 900,
-            deviceId: challenge.deviceId,
+            deviceId: activated.deviceId,
             deviceSessionId: sessionId,
             integrityVerification: 'METADATA_ONLY' as const,
         };
@@ -472,6 +563,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(claims.companyId);
         const user = await currentUser(db, claims.userId);
         assertEligibleUser(user);
+        assertMobileAccessEnabled(user);
         const authzFingerprint = buildUserAuthorizationVersion(user);
         if (!safeEqual(claims.authzVersion, authzFingerprint)) {
             throw new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again');
@@ -566,6 +658,9 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 });
                 return { error: 'MOBILE_REFRESH_INVALID' as const };
             }
+            if (featureEnabled(user, 'mobileAccessDisabled')) {
+                return { error: 'MOBILE_ACCESS_DISABLED' as const };
+            }
             const authzFingerprint = buildUserAuthorizationVersion(user);
             if (!safeEqual(claims.authzVersion, authzFingerprint) || !safeEqual(device.authzFingerprint || '', authzFingerprint)) {
                 await tx.mobileDevice.updateMany({
@@ -603,13 +698,37 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     lastSeenAt: now(),
                 },
             });
-            if (rotated.count !== 1) return { error: 'MOBILE_REFRESH_INVALID' as const };
+            if (rotated.count !== 1) {
+                // A second request may have passed the valid read before the
+                // winner committed its CAS. Revoke after the failed CAS in the
+                // same transaction so no token issued by either request remains
+                // usable once the loser commits.
+                await tx.mobileDevice.updateMany({
+                    where: { id: device.id, userId: user.id, isActive: true },
+                    data: {
+                        isActive: false,
+                        revokedAt: now(),
+                        revokeReason: 'REFRESH_REPLAY',
+                        refreshTokenHash: null,
+                        previousRefreshTokenHash: null,
+                        refreshExpiresAt: null,
+                    },
+                });
+                await tx.mobilePushToken.updateMany({
+                    where: { deviceId: device.id, userId: user.id, revokedAt: null },
+                    data: { revokedAt: now() },
+                });
+                return { error: 'MOBILE_REFRESH_INVALID' as const };
+            }
             await writeAudit(tx, user, LogAction.UPDATE, 'MOBILE_REFRESH_ROTATED', 'MobileDevice', device.id, context, {
                 refreshGeneration: nextGeneration,
             });
             return { accessToken, refreshToken: nextRefreshToken, tokenType: 'Bearer' as const, expiresInSeconds: 900 };
         });
         if ('error' in outcome) {
+            if (outcome.error === 'MOBILE_ACCESS_DISABLED') {
+                throw new MobileApiError(403, outcome.error, 'Mobile access is disabled');
+            }
             if (outcome.error === 'MOBILE_AUTHORIZATION_CHANGED') {
                 throw new MobileApiError(401, outcome.error, 'Authorization changed; sign in again');
             }
@@ -627,18 +746,25 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
     }, context: RequestContext) {
         if (input.deviceId !== auth.device.id) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
         const db = dependencies.tenantDb(auth.user.companyId);
-        const updated = await db.mobileDevice.updateMany({
-            where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
-            data: {
-                deviceName: input.deviceName.slice(0, 160),
-                osVersion: input.osVersion?.slice(0, 80) || null,
-                appVersion: input.appVersion?.slice(0, 80) || null,
-                publicKey: input.publicKey?.slice(0, 4_096) || null,
-                lastSeenAt: now(),
-            },
+        assertOptionalBoundedString(input.osVersion, 80, 'osVersion');
+        assertOptionalBoundedString(input.appVersion, 80, 'appVersion');
+        assertOptionalBoundedString(input.publicKey, 4_096, 'publicKey');
+        const updated = await db.$transaction(async (tx: any) => {
+            const result = await tx.mobileDevice.updateMany({
+                where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
+                data: {
+                    deviceName: input.deviceName,
+                    osVersion: input.osVersion || null,
+                    appVersion: input.appVersion || null,
+                    publicKey: input.publicKey || null,
+                    lastSeenAt: now(),
+                },
+            });
+            if (result.count !== 1) return false;
+            await writeAudit(tx, auth.user, LogAction.UPDATE, 'MOBILE_DEVICE_REGISTERED', 'MobileDevice', auth.device.id, context);
+            return true;
         });
-        if (updated.count !== 1) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
-        await writeAudit(db, auth.user, LogAction.UPDATE, 'MOBILE_DEVICE_REGISTERED', 'MobileDevice', auth.device.id, context);
+        if (!updated) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
         return { deviceId: auth.device.id, status: 'ACTIVE' as const };
     }
 
@@ -679,6 +805,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(auth.user.companyId);
         try {
             return await db.$transaction(async (tx: any) => {
+                const current = await currentUser(tx, auth.user.id);
+                assertEligibleUser(current);
+                assertMobileAccessEnabled(current);
+                if (featureEnabled(current, 'mobilePushRegistrationDisabled')) {
+                    throw new MobileApiError(403, 'MOBILE_PUSH_DISABLED', 'Mobile push registration is disabled');
+                }
                 const ownedDevice = await tx.mobileDevice.findFirst({
                     where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
                     select: { id: true },

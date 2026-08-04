@@ -77,6 +77,12 @@ export interface ChallengeTokenClaims extends OpaqueEnvelope {
     identifierHash: string;
     challengeDigest: string;
     eligible: boolean;
+    installationId: string;
+    deviceName: string;
+    platform: 'IOS' | 'ANDROID';
+    osVersion: string | null;
+    appVersion: string | null;
+    publicKey: string | null;
 }
 
 type SerializedWorkspaceTokenClaims = OpaqueEnvelope & {
@@ -92,6 +98,12 @@ type SerializedChallengeTokenClaims = OpaqueEnvelope & {
     identifierHash: string;
     challengeDigest: string;
     eligible: 0 | 1;
+    installationId: string;
+    deviceName: string;
+    platform: 'IOS' | 'ANDROID';
+    osVersion: string | null;
+    appVersion: string | null;
+    publicKey: string | null;
 };
 
 export class MobileTokenError extends Error {
@@ -153,6 +165,8 @@ export function createMobileTokenService(secret: string) {
     }
 
     function verifyOpaque<T extends OpaqueEnvelope>(token: string, expectedType: T['type'], nowSeconds: number): T {
+        const maximumLength = expectedType === 'mobile_challenge' ? 12_288 : 4_096;
+        if (typeof token !== 'string' || token.length < 32 || token.length > maximumLength) throw new MobileTokenError();
         const parts = token.split('.');
         if (parts.length !== 6 || parts[0] !== 'v1' || parts[5] !== 'm') throw new MobileTokenError();
         const unsigned = parts.slice(0, 4).join('.');
@@ -240,7 +254,22 @@ export function createMobileTokenService(secret: string) {
         },
         verifyChallengeToken(token: string, nowSeconds = Math.floor(Date.now() / 1_000)): ChallengeTokenClaims {
             const payload = verifyOpaque<SerializedChallengeTokenClaims>(token, 'mobile_challenge', nowSeconds);
-            if (payload.eligible !== 0 && payload.eligible !== 1) throw new MobileTokenError();
+            if (
+                (payload.eligible !== 0 && payload.eligible !== 1)
+                || !/^[0-9a-f-]{36}$/i.test(payload.companyId)
+                || !/^[0-9a-f-]{36}$/i.test(payload.userId)
+                || !/^[0-9a-f-]{36}$/i.test(payload.deviceId)
+                || !/^[a-f0-9]{64}$/.test(payload.identifierHash)
+                || !/^[a-f0-9]{64}$/.test(payload.challengeDigest)
+                || !/^[0-9a-f-]{36}$/i.test(payload.installationId)
+                || typeof payload.deviceName !== 'string'
+                || payload.deviceName.length < 1
+                || payload.deviceName.length > 160
+                || (payload.platform !== 'IOS' && payload.platform !== 'ANDROID')
+                || (payload.osVersion !== null && (typeof payload.osVersion !== 'string' || payload.osVersion.length > 80))
+                || (payload.appVersion !== null && (typeof payload.appVersion !== 'string' || payload.appVersion.length > 80))
+                || (payload.publicKey !== null && (typeof payload.publicKey !== 'string' || payload.publicKey.length > 4_096))
+            ) throw new MobileTokenError();
             return { ...payload, eligible: payload.eligible === 1 };
         },
         issueAccessToken(

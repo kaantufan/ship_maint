@@ -4,7 +4,13 @@ import bcrypt from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
-import { createMobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import {
+    createMobileAuthService,
+    MobileApiError,
+    type MobileAuthContext,
+    type MobileChallengeRecord,
+    type MobileChallengeStore,
+} from './mobileAuthService';
 
 const SECRET = 'mobile-auth-service-test-secret-with-adequate-length';
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
@@ -40,16 +46,46 @@ function user(role: UserRole = UserRole.TECHNICIAN) {
     };
 }
 
-function buildService(db: any, globalDb: any = { company: { findFirst: vi.fn() } }) {
+function atomicChallengeStore(): MobileChallengeStore {
+    const entries = new Map<string, MobileChallengeRecord>();
+    return {
+        store: vi.fn(async (id, value) => {
+            if (entries.has(id)) throw new Error('challenge collision');
+            entries.set(id, structuredClone(value));
+        }),
+        consume: vi.fn(async (id) => {
+            const value = entries.get(id) ?? null;
+            entries.delete(id);
+            return value ? structuredClone(value) : null;
+        }),
+    };
+}
+
+function buildService(
+    db: any,
+    globalDb: any = { company: { findFirst: vi.fn() } },
+    challengeStore: MobileChallengeStore = atomicChallengeStore(),
+) {
     return createMobileAuthService({
         globalDb,
         tenantDb: () => db,
+        challengeStore,
         tokenSecret: SECRET,
         minimumPublicLatencyMs: 0,
         now: () => NOW,
         checkAccountLock: vi.fn().mockResolvedValue({ locked: false }),
         recordLoginAttempt: vi.fn().mockResolvedValue(undefined),
     });
+}
+
+function authContext(current = user()): MobileAuthContext {
+    return {
+        claims: {} as any,
+        accessToken: 'mobile-access-token',
+        authzFingerprint: buildUserAuthorizationVersion(current),
+        device: { id: DEVICE_ID, sessionId: SESSION_ID, userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
+        user: { id: USER_ID, companyId: COMPANY_ID, email: current.email, name: current.name, role: current.role, rank: null },
+    };
 }
 
 function deviceFor(currentUser = user()) {
@@ -85,16 +121,18 @@ describe('mobile auth service boundaries', () => {
         expect(service.tokenService.verifyWorkspaceToken(unknown.workspaceToken, Math.floor(NOW.getTime() / 1_000)).eligible).toBe(false);
     });
 
-    it('keeps challenge responses stable and never exposes a stable device identifier before login', async () => {
+    it('keeps known and unknown challenges shape-compatible without persistent device writes', async () => {
         const current = user();
         const db = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
             mobileDevice: {
                 findFirst: vi.fn().mockResolvedValue(null),
                 create: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
+                update: vi.fn(),
             },
         };
-        const service = buildService(db);
+        const store = atomicChallengeStore();
+        const service = buildService(db, undefined, store);
         const nowSeconds = Math.floor(NOW.getTime() / 1_000);
         const realWorkspace = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, nowSeconds);
         const decoyWorkspace = service.tokenService.issueWorkspaceToken('00000000-0000-4000-8000-000000000099', false, nowSeconds);
@@ -103,6 +141,7 @@ describe('mobile auth service boundaries', () => {
             installationId: '00000000-0000-4000-8000-000000000010',
             deviceName: 'Test iPhone',
             platform: 'IOS' as const,
+            publicKey: 'sensitive-preauth-public-key',
         };
         const real = await service.issueChallenge({ ...input, workspaceToken: realWorkspace });
         const decoy = await service.issueChallenge({ ...input, workspaceToken: decoyWorkspace });
@@ -111,12 +150,106 @@ describe('mobile auth service boundaries', () => {
         expect(real).not.toHaveProperty('deviceId');
         expect(decoy).not.toHaveProperty('deviceId');
         expect(real.challengeToken).toHaveLength(decoy.challengeToken.length);
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(db.mobileDevice.create).not.toHaveBeenCalled();
+        expect(db.mobileDevice.update).not.toHaveBeenCalled();
+        expect(JSON.stringify((store.store as any).mock.calls)).not.toContain('sensitive-preauth-public-key');
+    });
+
+    it('fails closed when the atomic cross-process challenge store is unavailable', async () => {
+        const store: MobileChallengeStore = {
+            store: vi.fn().mockRejectedValue(new Error('redis unavailable')),
+            consume: vi.fn(),
+        };
+        const service = buildService(
+            { user: { findFirst: vi.fn().mockResolvedValue(user()) }, mobileDevice: { create: vi.fn() } },
+            undefined,
+            store,
+        );
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+
+        await expect(service.issueChallenge({
+            workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+        })).rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_AUTH_UNAVAILABLE' });
+    });
+
+    it('issues concurrent same-installation challenges without device uniqueness writes or a 500 oracle', async () => {
+        const current = user();
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
+            mobileDevice: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), upsert: vi.fn() },
+        };
+        const service = buildService(db);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+        const request = {
+            workspaceToken,
+            identifier: current.email,
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Concurrent iPhone',
+            platform: 'IOS' as const,
+        };
+
+        const responses = await Promise.all([
+            service.issueChallenge(request),
+            service.issueChallenge(request),
+        ]);
+        expect(responses).toHaveLength(2);
+        expect(Object.keys(responses[0])).toEqual(Object.keys(responses[1]));
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(db.mobileDevice.create).not.toHaveBeenCalled();
+        expect(db.mobileDevice.update).not.toHaveBeenCalled();
+        expect(db.mobileDevice.upsert).not.toHaveBeenCalled();
+    });
+
+    it('turns a pre-auth tenant lookup failure into the same decoy challenge shape', async () => {
+        const failing = buildService({ user: { findFirst: vi.fn().mockRejectedValue(new Error('database unavailable')) } });
+        const decoy = buildService({ user: { findFirst: vi.fn() } });
+        const nowSeconds = Math.floor(NOW.getTime() / 1_000);
+        const request = {
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS' as const,
+        };
+        const failedLookupResponse = await failing.issueChallenge({
+            ...request,
+            workspaceToken: failing.tokenService.issueWorkspaceToken(COMPANY_ID, true, nowSeconds),
+        });
+        const unknownResponse = await decoy.issueChallenge({
+            ...request,
+            workspaceToken: decoy.tokenService.issueWorkspaceToken('00000000-0000-4000-8000-000000000099', false, nowSeconds),
+        });
+
+        expect(Object.keys(failedLookupResponse)).toEqual(Object.keys(unknownResponse));
+        expect(failedLookupResponse.challengeToken).toHaveLength(unknownResponse.challengeToken.length);
+    });
+
+    it('rejects oversized public keys before user or challenge-store work', async () => {
+        const store = atomicChallengeStore();
+        const db = { user: { findFirst: vi.fn() } };
+        const service = buildService(db, undefined, store);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+
+        await expect(service.issueChallenge({
+            workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            publicKey: 'k'.repeat(4_097),
+        })).rejects.toMatchObject({ statusCode: 400, code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        expect(db.user.findFirst).not.toHaveBeenCalled();
+        expect(store.store).not.toHaveBeenCalled();
     });
 
     it('rejects browser, impersonation, and platform-admin token types before any tenant lookup', async () => {
         const tenantDb = vi.fn();
         const service = createMobileAuthService({
-            globalDb: {}, tenantDb, tokenSecret: SECRET, minimumPublicLatencyMs: 0,
+            globalDb: {}, tenantDb, challengeStore: atomicChallengeStore(), tokenSecret: SECRET, minimumPublicLatencyMs: 0,
             now: () => NOW, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(),
         });
         for (const type of ['user', 'impersonation', 'admin']) {
@@ -155,31 +288,90 @@ describe('mobile auth service boundaries', () => {
         await expect(service.authenticate(currentToken)).rejects.toMatchObject({ code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
     });
 
-    it('rejects expired or replayed one-time challenges with the same canonical outward error', async () => {
-        const service = buildService({
-            user: { findFirst: vi.fn().mockResolvedValue(user()) },
-            mobileDevice: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    it('atomically consumes a challenge once and creates no device before successful credentials', async () => {
+        const current = user();
+        const upsert = vi.fn(async ({ create }: any) => ({ id: create.id }));
+        const tx = {
+            mobileDevice: { upsert, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+        };
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
+            mobileDevice: { create: vi.fn(), update: vi.fn(), upsert },
+            $transaction: (callback: (value: any) => unknown) => callback(tx),
+        };
+        const service = buildService(db);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+        const issued = await service.issueChallenge({
+            workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            publicKey: 'bounded-key',
         });
-        const challenge = service.tokenService.issueChallengeToken({
-            companyId: COMPANY_ID,
-            userId: USER_ID,
-            deviceId: DEVICE_ID,
-            identifierHash: crypto.createHash('sha256').update('crew@example.com').digest('hex'),
-            challengeDigest: 'b'.repeat(64),
-            eligible: true,
-        }, Math.floor(NOW.getTime() / 1_000));
+        expect(db.mobileDevice.create).not.toHaveBeenCalled();
+        expect(db.mobileDevice.update).not.toHaveBeenCalled();
+        expect(upsert).not.toHaveBeenCalled();
         const request = {
-            challengeToken: challenge,
+            challengeToken: issued.challengeToken,
             identifier: 'crew@example.com',
             password: 'correct-horse-battery-staple',
             integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
         };
         const context = { ipAddress: '127.0.0.1', userAgent: 'test' };
-        await expect(service.login(request, context)).rejects.toMatchObject({
-            statusCode: 401,
-            code: 'MOBILE_AUTH_FAILED',
-            message: 'Unable to complete mobile authentication',
+        const results = await Promise.allSettled([
+            service.login(request, context),
+            service.login(request, context),
+        ]);
+
+        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+        expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+        expect((results.find((result) => result.status === 'rejected') as PromiseRejectedResult).reason)
+            .toMatchObject({ statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication' });
+        expect(upsert).toHaveBeenCalledOnce();
+    });
+
+    it('does not expose a post-consume tenant read failure or device uniqueness race as a 500 oracle', async () => {
+        const current = user();
+        const userFind = vi.fn()
+            .mockResolvedValueOnce(current)
+            .mockRejectedValueOnce(new Error('tenant read unavailable'));
+        const readFailureDb = { user: { findFirst: userFind }, mobileDevice: { upsert: vi.fn() } };
+        const readFailureService = buildService(readFailureDb);
+        const nowSeconds = Math.floor(NOW.getTime() / 1_000);
+        const request = {
+            identifier: current.email,
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS' as const,
+        };
+        const issued = await readFailureService.issueChallenge({
+            ...request,
+            workspaceToken: readFailureService.tokenService.issueWorkspaceToken(COMPANY_ID, true, nowSeconds),
         });
+        const login = {
+            challengeToken: issued.challengeToken,
+            identifier: current.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        };
+        await expect(readFailureService.login(login, { ipAddress: '127.0.0.1', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_AUTH_FAILED' });
+
+        const p2002 = Object.assign(new Error('unique race'), { code: 'P2002' });
+        const raceDb = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
+            mobileDevice: { upsert: vi.fn() },
+            $transaction: vi.fn().mockRejectedValue(p2002),
+        };
+        const raceService = buildService(raceDb);
+        const raceChallenge = await raceService.issueChallenge({
+            ...request,
+            workspaceToken: raceService.tokenService.issueWorkspaceToken(COMPANY_ID, true, nowSeconds),
+        });
+        await expect(raceService.login({ ...login, challengeToken: raceChallenge.challengeToken }, { ipAddress: '127.0.0.1', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_AUTH_FAILED' });
     });
 
     it('rotates refresh tokens transactionally and revokes the active device on replay', async () => {
@@ -220,9 +412,128 @@ describe('mobile auth service boundaries', () => {
         expect(mutable.isActive).toBe(false);
     });
 
+    it('revokes device and push state when concurrent refresh CAS loses after a valid read', async () => {
+        const current = user();
+        const mutable = { ...deviceFor(current), refreshTokenHash: '', isActive: true };
+        let readers = 0;
+        let releaseReads!: () => void;
+        const bothRead = new Promise<void>((resolve) => { releaseReads = resolve; });
+        const findFirst = vi.fn(async () => {
+            if (readers < 2) {
+                readers += 1;
+                const snapshot = { ...mutable };
+                if (readers === 2) releaseReads();
+                await bothRead;
+                return snapshot;
+            }
+            return mutable.isActive ? { ...mutable } : null;
+        });
+        let casCalls = 0;
+        const updateMany = vi.fn(async ({ data }: any) => {
+            if (data.refreshTokenHash) {
+                casCalls += 1;
+                if (casCalls === 1) {
+                    Object.assign(mutable, data);
+                    return { count: 1 };
+                }
+                return { count: 0 };
+            }
+            if (data.revokeReason === 'REFRESH_REPLAY') Object.assign(mutable, data);
+            return { count: 1 };
+        });
+        const tx = {
+            mobileDevice: { findFirst, updateMany },
+            mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+        };
+        const db = { mobileDevice: { findFirst }, user: tx.user, $transaction: (callback: (value: any) => unknown) => callback(tx) };
+        const service = buildService(db);
+        const refresh = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID,
+            deviceSessionId: SESSION_ID, authzVersion: buildUserAuthorizationVersion(current), refreshGeneration: 1,
+        }, Math.floor(NOW.getTime() / 1_000));
+        mutable.refreshTokenHash = crypto.createHash('sha256').update(refresh).digest('hex');
+
+        const results = await Promise.allSettled([
+            service.refresh(refresh, { ipAddress: '127.0.0.1', userAgent: 'first' }),
+            service.refresh(refresh, { ipAddress: '127.0.0.1', userAgent: 'second' }),
+        ]);
+        const winner = results.find((result): result is PromiseFulfilledResult<any> => result.status === 'fulfilled');
+        expect(winner).toBeDefined();
+        expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+        expect(mutable).toMatchObject({ isActive: false, revokeReason: 'REFRESH_REPLAY' });
+        expect(tx.mobilePushToken.updateMany).toHaveBeenCalled();
+        await expect(service.authenticate(winner!.value.accessToken))
+            .rejects.toMatchObject({ code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
+    });
+
+    it('enforces the mobile access kill switch for login, refresh, and protected access', async () => {
+        const disabled = user();
+        disabled.company.features = { mobileAccessDisabled: true };
+        const upsert = vi.fn();
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(disabled) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue(deviceFor(disabled)), upsert },
+            mobilePushToken: { updateMany: vi.fn() },
+            activityLog: { create: vi.fn() },
+            $transaction: (callback: (value: any) => unknown) => callback(db),
+        };
+        const service = buildService(db);
+        const nowSeconds = Math.floor(NOW.getTime() / 1_000);
+        const access = service.tokenService.issueAccessToken({
+            companyId: COMPANY_ID, userId: USER_ID, email: disabled.email, role: disabled.role,
+            deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion: buildUserAuthorizationVersion(disabled),
+        }, nowSeconds);
+        await expect(service.authenticate(access)).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCESS_DISABLED' });
+
+        const refresh = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID,
+            deviceSessionId: SESSION_ID, authzVersion: buildUserAuthorizationVersion(disabled), refreshGeneration: 1,
+        }, nowSeconds);
+        (db.mobileDevice.findFirst as any).mockResolvedValue({
+            ...deviceFor(disabled),
+            refreshTokenHash: crypto.createHash('sha256').update(refresh).digest('hex'),
+        });
+        await expect(service.refresh(refresh, { ipAddress: '127.0.0.1', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCESS_DISABLED' });
+        expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it('blocks credential-valid login before creating a device when mobile access is disabled', async () => {
+        const disabled = user();
+        disabled.company.features = { mobileAccessDisabled: true };
+        const upsert = vi.fn();
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(disabled) },
+            mobileDevice: { upsert },
+            activityLog: { create: vi.fn() },
+            $transaction: (callback: (value: any) => unknown) => callback(db),
+        };
+        const service = buildService(db);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+        const challenge = await service.issueChallenge({
+            workspaceToken,
+            identifier: disabled.email,
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Disabled iPhone',
+            platform: 'IOS',
+        });
+
+        await expect(service.login({
+            challengeToken: challenge.challengeToken,
+            identifier: disabled.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCESS_DISABLED' });
+        expect(upsert).not.toHaveBeenCalled();
+    });
+
     it('never transfers a push token owned by another device or principal', async () => {
         const current = user();
         const tx = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
             mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
             mobilePushToken: {
                 findFirst: vi.fn().mockResolvedValue({ id: 'foreign-token', deviceId: '00000000-0000-4000-8000-000000000099', userId: '00000000-0000-4000-8000-000000000098' }),
@@ -231,11 +542,7 @@ describe('mobile auth service boundaries', () => {
             activityLog: { create: vi.fn() },
         };
         const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
-        const auth = {
-            authzFingerprint: buildUserAuthorizationVersion(current),
-            device: { id: DEVICE_ID, sessionId: SESSION_ID, userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
-            user: { id: USER_ID, companyId: COMPANY_ID, email: current.email, name: current.name, role: current.role, rank: null },
-        } as MobileAuthContext;
+        const auth = authContext(current);
         await expect(service.registerPushToken(auth, {
             deviceId: DEVICE_ID, platform: 'APNS', token: 'foreign-sensitive-token', registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
@@ -250,6 +557,7 @@ describe('mobile auth service boundaries', () => {
         const current = user();
         const update = vi.fn().mockResolvedValue({});
         const tx = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
             mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
             mobilePushToken: {
                 findFirst: vi.fn()
@@ -261,11 +569,7 @@ describe('mobile auth service boundaries', () => {
             activityLog: { create: vi.fn().mockResolvedValue({}) },
         };
         const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
-        const auth = {
-            authzFingerprint: buildUserAuthorizationVersion(current),
-            device: { id: DEVICE_ID, sessionId: SESSION_ID, userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
-            user: { id: USER_ID, companyId: COMPANY_ID, email: current.email, name: current.name, role: current.role, rank: null },
-        } as MobileAuthContext;
+        const auth = authContext(current);
         const token = 'owned-sensitive-push-token';
         await service.registerPushToken(auth, {
             deviceId: DEVICE_ID, platform: 'APNS', token, registeredAt: NOW.toISOString(),
@@ -279,5 +583,53 @@ describe('mobile auth service boundaries', () => {
             }),
         });
         expect(JSON.stringify(update.mock.calls)).not.toContain(token);
+    });
+
+    it('blocks push registration server-side when the current company kill switch is enabled', async () => {
+        const current = user();
+        current.company.features = { mobilePushRegistrationDisabled: true };
+        const tx = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
+            mobilePushToken: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
+            activityLog: { create: vi.fn() },
+        };
+        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+
+        await expect(service.registerPushToken(authContext(current), {
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'push-token', registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_PUSH_DISABLED' });
+        expect(tx.mobilePushToken.update).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
+    });
+
+    it('rolls device registration back when the required audit write fails', async () => {
+        const current = user();
+        const committed = { deviceName: 'Before' };
+        const db = {
+            $transaction: async (callback: (tx: any) => Promise<unknown>) => {
+                const draft = { ...committed };
+                const tx = {
+                    mobileDevice: {
+                        updateMany: vi.fn(async ({ data }: any) => {
+                            Object.assign(draft, data);
+                            return { count: 1 };
+                        }),
+                    },
+                    activityLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
+                };
+                const result = await callback(tx);
+                Object.assign(committed, draft);
+                return result;
+            },
+        };
+        const service = buildService(db);
+
+        await expect(service.registerCurrentDevice(authContext(current), {
+            deviceId: DEVICE_ID,
+            deviceName: 'After',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toThrow('audit unavailable');
+        expect(committed.deviceName).toBe('Before');
     });
 });

@@ -2375,9 +2375,6 @@ model MobileDevice {
   appVersion               String?
   publicKey                String?
   sessionId                String?  @unique
-  challengeDigest          String?
-  challengeExpiresAt       DateTime?
-  challengeUsedAt          DateTime?
   refreshTokenHash         String?  @unique
   previousRefreshTokenHash String?
   refreshGeneration        Int      @default(0)
@@ -2397,10 +2394,9 @@ model MobileDevice {
   user       User              @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_devices_user_company_fkey")
   pushTokens MobilePushToken[]
 
-  @@unique([id, companyId])
+  @@unique([id, companyId, userId])
   @@unique([companyId, userId, installationId])
   @@index([companyId, userId, isActive])
-  @@index([companyId, challengeExpiresAt])
   @@map("mobile_devices")
 }
 
@@ -2420,7 +2416,7 @@ model MobilePushToken {
 
   company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user    User         @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_user_company_fkey")
-  device  MobileDevice @relation(fields: [deviceId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_device_company_fkey")
+  device  MobileDevice @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_device_company_user_fkey")
 
   @@unique([deviceId, platform])
   @@index([companyId, userId])

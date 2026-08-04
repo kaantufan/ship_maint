@@ -10,9 +10,6 @@ CREATE TABLE "mobile_devices" (
     "appVersion" TEXT,
     "publicKey" TEXT,
     "sessionId" TEXT,
-    "challengeDigest" TEXT,
-    "challengeExpiresAt" TIMESTAMP(3),
-    "challengeUsedAt" TIMESTAMP(3),
     "refreshTokenHash" TEXT,
     "previousRefreshTokenHash" TEXT,
     "refreshGeneration" INTEGER NOT NULL DEFAULT 0,
@@ -46,12 +43,11 @@ CREATE TABLE "mobile_push_tokens" (
     CONSTRAINT "mobile_push_tokens_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "mobile_devices_id_companyId_key" ON "mobile_devices"("id", "companyId");
+CREATE UNIQUE INDEX "mobile_devices_id_companyId_userId_key" ON "mobile_devices"("id", "companyId", "userId");
 CREATE UNIQUE INDEX "mobile_devices_companyId_userId_installationId_key" ON "mobile_devices"("companyId", "userId", "installationId");
 CREATE UNIQUE INDEX "mobile_devices_sessionId_key" ON "mobile_devices"("sessionId");
 CREATE UNIQUE INDEX "mobile_devices_refreshTokenHash_key" ON "mobile_devices"("refreshTokenHash");
 CREATE INDEX "mobile_devices_companyId_userId_isActive_idx" ON "mobile_devices"("companyId", "userId", "isActive");
-CREATE INDEX "mobile_devices_companyId_challengeExpiresAt_idx" ON "mobile_devices"("companyId", "challengeExpiresAt");
 
 CREATE UNIQUE INDEX "mobile_push_tokens_tokenHash_key" ON "mobile_push_tokens"("tokenHash");
 CREATE UNIQUE INDEX "mobile_push_tokens_deviceId_platform_key" ON "mobile_push_tokens"("deviceId", "platform");
@@ -65,4 +61,4 @@ ALTER TABLE "mobile_devices"
 ALTER TABLE "mobile_push_tokens"
   ADD CONSTRAINT "mobile_push_tokens_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE ON UPDATE CASCADE,
   ADD CONSTRAINT "mobile_push_tokens_user_company_fkey" FOREIGN KEY ("userId", "companyId") REFERENCES "users"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE,
-  ADD CONSTRAINT "mobile_push_tokens_device_company_fkey" FOREIGN KEY ("deviceId", "companyId") REFERENCES "mobile_devices"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE;
+  ADD CONSTRAINT "mobile_push_tokens_device_company_user_fkey" FOREIGN KEY ("deviceId", "companyId", "userId") REFERENCES "mobile_devices"("id", "companyId", "userId") ON DELETE CASCADE ON UPDATE CASCADE;

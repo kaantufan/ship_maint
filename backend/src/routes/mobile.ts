@@ -104,7 +104,7 @@ router.post('/auth/challenge', mobileChallengeLimiter, route(async (req, res) =>
 router.post('/auth/login', mobileLoginLimiter, route(async (req, res) => {
     const body = exactObject(req.body, ['challengeToken', 'identifier', 'password', 'integritySignals']);
     const result = await mobileAuthService.login({
-        challengeToken: requiredString(body, 'challengeToken'),
+        challengeToken: requiredString(body, 'challengeToken', 12_288),
         identifier: requiredString(body, 'identifier', 320),
         password: requiredString(body, 'password', 1_024),
         integritySignals: body.integritySignals,
