@@ -35,21 +35,23 @@ function operation(overrides: Record<string, unknown> = {}) {
     protocolVersion: 1,
     schemaVersion: 1,
     opId: IDS.opId,
-    idempotencyKey: 'mobile-op-77777777',
-    companyId: IDS.companyId,
-    principalId: IDS.principalId,
-    facilityId: IDS.facilityId,
+    batchId: IDS.batchId,
     deviceId: IDS.deviceId,
-    leaseId: IDS.leaseId,
+    principalId: IDS.principalId,
+    companyId: IDS.companyId,
+    facilityId: IDS.facilityId,
     authzVersion: 1,
     operationType: 'WORK_ORDER_START',
     entityType: 'workOrder',
     entityId: '88888888-8888-4888-8888-888888888888',
-    state: MobileOperationState.QUEUED,
-    dependsOn: [],
-    payload: { workOrderId: '88888888-8888-4888-8888-888888888888' },
-    payloadHash: SHA256,
+    baseVersion: null,
     clientTimestamp: TIMESTAMP,
+    payloadHash: SHA256,
+    dependencyIds: [],
+    idempotencyKey: 'mobile-op-77777777',
+    deviceSignature: 'b'.repeat(86),
+    payload: { workOrderId: '88888888-8888-4888-8888-888888888888' },
+    state: MobileOperationState.QUEUED,
     ...overrides,
   };
 }
@@ -60,6 +62,11 @@ function batch(overrides: Record<string, unknown> = {}) {
     schemaVersion: 1,
     batchId: IDS.batchId,
     deviceId: IDS.deviceId,
+    principalId: IDS.principalId,
+    companyId: IDS.companyId,
+    facilityId: IDS.facilityId,
+    authzVersion: 1,
+    offlineLeaseToken: 'lease.v1.opaque-signed-token',
     clientTimestamp: TIMESTAMP,
     operations: [operation()],
     ...overrides,
@@ -124,7 +131,7 @@ describe('mobile runtime contracts', () => {
       cursor: null,
       nextCursor: 'opaque-next-cursor',
       changes: [{
-        sequence: 1,
+        sequence: '1',
         changeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
         companyId: IDS.companyId,
         facilityId: IDS.facilityId,
@@ -200,12 +207,12 @@ describe('mobile runtime contracts', () => {
     const second = operation({
       opId: '88888888-8888-4888-8888-888888888888',
       idempotencyKey: 'mobile-op-88888888',
-      dependsOn: [IDS.opId],
+      dependencyIds: [IDS.opId],
     });
 
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [first, first] })).success).toBe(false);
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [
-      { ...first, dependsOn: [second.opId] },
+      { ...first, dependencyIds: [second.opId] },
       second,
     ] })).success).toBe(false);
   });
@@ -219,7 +226,7 @@ describe('mobile runtime contracts', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ clientTimestamp: '2026-02-31T12:30:45Z' })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ protocolVersion: 0 })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ idempotencyKey: '   ' })).success).toBe(false);
-    expect(MobileOperationEnvelopeSchema.safeParse(operation({ dependsOn: [''] })).success).toBe(false);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({ dependencyIds: [''] })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ state: 'SENT' })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ facilityId: 'not-a-uuid' })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ unexpected: true })).success).toBe(false);
@@ -263,7 +270,7 @@ describe('mobile runtime contracts', () => {
     const facilityIds = Array.from({ length: 51 }, (_, index) => `44444444-4444-4444-8444-${String(index).padStart(12, '0')}`);
     const operationTypes = Array.from({ length: 51 }, (_, index) => `OPERATION_${index}`);
     const changes = Array.from({ length: 51 }, (_, index) => ({
-      sequence: index + 1,
+      sequence: String(index + 1),
       changeId: `bbbbbbbb-bbbb-4bbb-8bbb-${String(index).padStart(12, '0')}`,
       companyId: IDS.companyId,
       facilityId: IDS.facilityId,

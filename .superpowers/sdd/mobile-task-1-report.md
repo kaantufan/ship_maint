@@ -80,6 +80,77 @@ $ git diff --check
 PASS
 ```
 
+## Task 4 sync-ingress amendment
+
+Date: 2026-08-05
+
+The shared runtime contract was amended before Task 4 implementation so the
+wire validator, durable sync ledger, and native client have one exact ingress
+shape:
+
+- `MobileOperationEnvelopeSchema` now carries batch/device/principal/company/
+  facility scope, nullable bounded `baseVersion`, `dependencyIds`, bounded
+  base64/base64url device signature, idempotency key, hash, payload, and only
+  the `QUEUED` ingress state. Legacy `dependsOn` and operation-level `leaseId`
+  are rejected as unknown keys.
+- `MobileSyncBatchRequestSchema` now carries the complete outer authorization
+  assertions and opaque signed offline-lease token. Every operation must match
+  the outer protocol, schema, batch, device, principal, company, facility, and
+  authorization version. The existing exact 50-operation and aggregate 1 MiB
+  payload limits remain enforced.
+- Change sequences are positive decimal strings bounded to PostgreSQL `BIGINT`;
+  values beyond JavaScript's safe integer range round-trip without numeric
+  coercion.
+- Added strict sync status/change query, attachment init/multipart completion,
+  and privacy deletion creation/current-query request schemas and inferred
+  types. Multipart parts are unique and strictly increasing; clients cannot
+  assert scanner-clean state or provide arbitrary URLs.
+- Attachment state now includes honest `PENDING_SCAN` and `QUARANTINED` states.
+  The existing offline lease claim schema remains separate from the opaque
+  signed batch token.
+
+### Amendment TDD evidence
+
+RED was captured before implementation:
+
+```text
+$ npm --prefix shared test -- --run types/mobile/sync-requests.test.ts
+Test Files  1 failed (1)
+Tests       8 failed (8)
+```
+
+The failures covered the legacy envelope shape, numeric change sequence,
+missing strict request exports, and missing honest attachment states.
+
+Final GREEN and package gates:
+
+```text
+$ npm --prefix shared ci
+added 103 packages, audited 104 packages, 0 vulnerabilities
+
+$ npm --prefix shared run typecheck
+PASS (tsc --noEmit -p tsconfig.json)
+
+$ npm --prefix shared test
+Test Files  2 passed (2)
+Tests       15 passed (15)
+
+$ npm --prefix shared run build
+PASS (tsc -p tsconfig.json)
+
+$ npm --prefix shared run test:legacy-barrel
+Legacy @shared/types source-barrel resolution passed without zod resolution.
+
+$ node --input-type=module --eval "import('@neryth/shared/mobile')..."
+PASS from `shared/`; new runtime schemas resolve through the stable subpath.
+
+$ git diff --check
+PASS
+```
+
+No backend, mobile application, protected infrastructure, or legacy shared
+source-barrel file was changed by this amendment.
+
 ## Self-review
 
 - Security-sensitive root envelopes use `.strict()`; arbitrary payload content is

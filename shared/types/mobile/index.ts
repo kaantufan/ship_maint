@@ -2,11 +2,30 @@ import { z } from 'zod';
 
 export const MOBILE_MAX_BATCH_OPERATIONS = 50;
 export const MOBILE_MAX_PAYLOAD_BYTES = 1_048_576;
+export const MOBILE_MAX_SIGNATURE_LENGTH = 512;
+export const MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH = 8_192;
+export const MOBILE_MAX_CURSOR_LENGTH = 4_096;
 
 const UUIDSchema = z.string().uuid();
 const SHA256Schema = z.string().regex(/^[a-f0-9]{64}$/, 'Expected a lowercase SHA-256 hash');
 const NonEmptyStringSchema = z.string().trim().min(1);
 const VersionSchema = z.number().int().min(1).max(2_147_483_647);
+const BaseVersionSchema = NonEmptyStringSchema.max(256).nullable();
+const OpaqueIdentifierSchema = z.string().min(1).max(512).regex(/^[\x21-\x7e]+$/, 'Expected an opaque identifier');
+const OpaqueCursorSchema = z.string()
+  .min(1)
+  .max(MOBILE_MAX_CURSOR_LENGTH)
+  .regex(/^[\x21-\x7e]+$/, 'Expected an opaque cursor');
+const DeviceSignatureSchema = z.string()
+  .min(16)
+  .max(MOBILE_MAX_SIGNATURE_LENGTH)
+  .regex(/^(?:[A-Za-z0-9+/]+={0,2}|[A-Za-z0-9_-]+)$/, 'Expected a base64 or base64url signature');
+const OfflineLeaseTokenSchema = z.string()
+  .min(1)
+  .max(MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH)
+  .regex(/^[\x21-\x7e]+$/, 'Expected an opaque signed lease token');
+const MimeTypeSchema = z.string()
+  .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i, 'Expected a MIME type');
 
 const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -143,33 +162,35 @@ export const MobileOperationEnvelopeSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
   opId: UUIDSchema,
-  idempotencyKey: NonEmptyStringSchema.max(256),
-  companyId: UUIDSchema,
-  principalId: UUIDSchema,
-  facilityId: UUIDSchema,
+  batchId: UUIDSchema,
   deviceId: UUIDSchema,
-  leaseId: UUIDSchema,
+  principalId: UUIDSchema,
+  companyId: UUIDSchema,
+  facilityId: UUIDSchema,
   authzVersion: VersionSchema,
   operationType: NonEmptyStringSchema.max(128),
   entityType: NonEmptyStringSchema.max(128),
   entityId: UUIDSchema,
-  state: MobileOperationStateSchema,
-  dependsOn: z.array(UUIDSchema).max(MOBILE_MAX_BATCH_OPERATIONS),
-  payload: JsonObjectSchema,
-  payloadHash: SHA256Schema,
+  baseVersion: BaseVersionSchema,
   clientTimestamp: IsoTimestampSchema,
+  payloadHash: SHA256Schema,
+  dependencyIds: z.array(UUIDSchema).max(MOBILE_MAX_BATCH_OPERATIONS),
+  idempotencyKey: NonEmptyStringSchema.max(256),
+  deviceSignature: DeviceSignatureSchema,
+  payload: JsonObjectSchema,
+  state: z.literal(MobileOperationState.QUEUED),
 }).strict().superRefine((operation, context) => {
-  if (operation.dependsOn.includes(operation.opId)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependsOn'], message: 'An operation cannot depend on itself' });
+  if (operation.dependencyIds.includes(operation.opId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencyIds'], message: 'An operation cannot depend on itself' });
   }
-  if (new Set(operation.dependsOn).size !== operation.dependsOn.length) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependsOn'], message: 'Operation dependencies must be unique' });
+  if (new Set(operation.dependencyIds).size !== operation.dependencyIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencyIds'], message: 'Operation dependencies must be unique' });
   }
   addPayloadSizeIssue(operation.payload, context, 'Operation payload');
 });
 
 function hasDependencyCycle(operations: ReadonlyArray<MobileOperationEnvelope>): boolean {
-  const dependenciesByOperation = new Map(operations.map((operation) => [operation.opId, operation.dependsOn]));
+  const dependenciesByOperation = new Map(operations.map((operation) => [operation.opId, operation.dependencyIds]));
   const visiting = new Set<string>();
   const visited = new Set<string>();
 
@@ -195,6 +216,11 @@ export const MobileSyncBatchRequestSchema = z.object({
   schemaVersion: VersionSchema,
   batchId: UUIDSchema,
   deviceId: UUIDSchema,
+  principalId: UUIDSchema,
+  companyId: UUIDSchema,
+  facilityId: UUIDSchema,
+  authzVersion: VersionSchema,
+  offlineLeaseToken: OfflineLeaseTokenSchema,
   clientTimestamp: IsoTimestampSchema,
   operations: z.array(MobileOperationEnvelopeSchema).min(1).max(MOBILE_MAX_BATCH_OPERATIONS),
 }).strict().superRefine((batch, context) => {
@@ -204,11 +230,31 @@ export const MobileSyncBatchRequestSchema = z.object({
   }
 
   for (const [index, operation] of batch.operations.entries()) {
-    for (const dependency of operation.dependsOn) {
+    const consistencyFields = [
+      'protocolVersion',
+      'schemaVersion',
+      'batchId',
+      'deviceId',
+      'principalId',
+      'companyId',
+      'facilityId',
+      'authzVersion',
+    ] as const;
+    for (const field of consistencyFields) {
+      if (operation[field] !== batch[field]) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['operations', index, field],
+          message: `Operation ${field} must match the batch`,
+        });
+      }
+    }
+
+    for (const dependency of operation.dependencyIds) {
       if (!operationIds.has(dependency)) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ['operations', index, 'dependsOn'],
+          path: ['operations', index, 'dependencyIds'],
           message: 'Operation dependencies must reference operations in the same batch',
         });
       }
@@ -227,6 +273,20 @@ export const MobileSyncBatchRequestSchema = z.object({
     });
   }
 });
+
+export const MobileSyncBatchStatusRequestSchema = z.object({
+  batchId: UUIDSchema,
+}).strict();
+
+const QueryLimitSchema = z.preprocess(
+  (value) => (typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value),
+  z.number().int().min(1).max(200),
+);
+
+export const MobileSyncChangesRequestSchema = z.object({
+  cursor: OpaqueCursorSchema.optional(),
+  limit: QueryLimitSchema.optional(),
+}).strict();
 
 export const CanonicalApiErrorSchema = z.object({
   error: z.object({
@@ -248,8 +308,13 @@ export const MobileOperationResultSchema = z.object({
   processedAt: IsoTimestampSchema,
 }).strict();
 
+export const MobileChangeSequenceSchema = z.string()
+  .max(19)
+  .regex(/^[1-9][0-9]*$/, 'Expected a positive decimal sequence')
+  .refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n, 'Sequence exceeds PostgreSQL BIGINT');
+
 export const MobileChangeEventSchema = z.object({
-  sequence: z.number().int().min(1),
+  sequence: MobileChangeSequenceSchema,
   changeId: UUIDSchema,
   companyId: UUIDSchema,
   facilityId: UUIDSchema,
@@ -266,8 +331,8 @@ export const MobileChangeEventSchema = z.object({
 export const MobileChangePageSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
-  cursor: NonEmptyStringSchema.max(4_096).nullable(),
-  nextCursor: NonEmptyStringSchema.max(4_096).nullable(),
+  cursor: OpaqueCursorSchema.nullable(),
+  nextCursor: OpaqueCursorSchema.nullable(),
   changes: z.array(MobileChangeEventSchema),
 }).strict();
 
@@ -275,10 +340,54 @@ export enum MobileAttachmentState {
   STAGED = 'STAGED',
   UPLOADING = 'UPLOADING',
   UPLOADED = 'UPLOADED',
+  PENDING_SCAN = 'PENDING_SCAN',
   SCANNING = 'SCANNING',
+  QUARANTINED = 'QUARANTINED',
   AVAILABLE = 'AVAILABLE',
   REJECTED = 'REJECTED',
 }
+
+export const MobileAttachmentInitRequestSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  entityType: NonEmptyStringSchema.max(128),
+  entityId: UUIDSchema,
+  fileName: NonEmptyStringSchema.max(255),
+  mimeType: MimeTypeSchema,
+  byteSize: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  sha256: SHA256Schema,
+}).strict();
+
+const MobileCompletedPartSchema = z.object({
+  partNumber: z.number().int().min(1).max(10_000),
+  etag: NonEmptyStringSchema.max(1_024),
+}).strict();
+
+export const MobileAttachmentCompleteRequestSchema = z.object({
+  attachmentId: OpaqueIdentifierSchema,
+  uploadId: OpaqueIdentifierSchema,
+  parts: z.array(MobileCompletedPartSchema).min(1).max(10_000),
+}).strict().superRefine((request, context) => {
+  for (let index = 1; index < request.parts.length; index += 1) {
+    if (request.parts[index].partNumber <= request.parts[index - 1].partNumber) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['parts', index, 'partNumber'],
+        message: 'Multipart parts must have unique, strictly increasing part numbers',
+      });
+    }
+  }
+});
+
+export const MobileDeletionRequestCreateSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  confirmation: z.literal('DELETE_MY_ACCOUNT'),
+  reason: NonEmptyStringSchema.max(1_000).optional(),
+}).strict();
+
+export const MobileDeletionRequestQuerySchema = z.object({}).strict();
 
 export const MobileAttachmentDescriptorSchema = z.object({
   protocolVersion: VersionSchema,
@@ -289,7 +398,7 @@ export const MobileAttachmentDescriptorSchema = z.object({
   entityType: NonEmptyStringSchema.max(128),
   entityId: UUIDSchema,
   fileName: NonEmptyStringSchema.max(255),
-  mimeType: z.string().regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i, 'Expected a MIME type'),
+  mimeType: MimeTypeSchema,
   byteSize: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sha256: SHA256Schema,
   state: z.nativeEnum(MobileAttachmentState),
@@ -315,8 +424,15 @@ export type FacilityCapabilityManifest = z.infer<typeof FacilityCapabilityManife
 export type OfflineAuthorizationLease = z.infer<typeof OfflineAuthorizationLeaseSchema>;
 export type MobileOperationEnvelope = z.infer<typeof MobileOperationEnvelopeSchema>;
 export type MobileSyncBatchRequest = z.infer<typeof MobileSyncBatchRequestSchema>;
+export type MobileSyncBatchStatusRequest = z.infer<typeof MobileSyncBatchStatusRequestSchema>;
+export type MobileSyncChangesRequest = z.infer<typeof MobileSyncChangesRequestSchema>;
 export type MobileOperationResult = z.infer<typeof MobileOperationResultSchema>;
+export type MobileChangeEvent = z.infer<typeof MobileChangeEventSchema>;
 export type MobileChangePage = z.infer<typeof MobileChangePageSchema>;
+export type MobileAttachmentInitRequest = z.infer<typeof MobileAttachmentInitRequestSchema>;
+export type MobileAttachmentCompleteRequest = z.infer<typeof MobileAttachmentCompleteRequestSchema>;
 export type MobileAttachmentDescriptor = z.infer<typeof MobileAttachmentDescriptorSchema>;
+export type MobileDeletionRequestCreate = z.infer<typeof MobileDeletionRequestCreateSchema>;
+export type MobileDeletionRequestQuery = z.infer<typeof MobileDeletionRequestQuerySchema>;
 export type MobilePushRegistration = z.infer<typeof MobilePushRegistrationSchema>;
 export type CanonicalApiError = z.infer<typeof CanonicalApiErrorSchema>;
