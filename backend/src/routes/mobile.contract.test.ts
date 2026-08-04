@@ -1,0 +1,72 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
+import router, { createMobilePublicLimiter } from './mobile';
+
+const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
+
+afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+});
+
+describe('mobile route contract', () => {
+    it('exposes the exact eleven route/method pairs', () => {
+        const routes = (router as any).stack
+            .filter((entry: any) => entry.route)
+            .map((entry: any) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
+        expect(routes).toEqual([
+            'POST /auth/workspace',
+            'POST /auth/challenge',
+            'POST /auth/login',
+            'POST /auth/refresh',
+            'POST /auth/logout',
+            'GET /me',
+            'POST /devices',
+            'DELETE /devices/:deviceId',
+            'PUT /devices/:deviceId/push-token',
+            'POST /bootstrap',
+            'POST /offline-lease/refresh',
+        ]);
+        const routeIndex = fs.readFileSync(path.resolve(__dirname, 'index.ts'), 'utf8');
+        expect(routeIndex).toContain("router.use('/v1/mobile', mobileRoutes)");
+        expect(routeIndex).not.toContain("v1.use('/mobile', mobileRoutes)");
+    });
+
+    it('loads and executes the real @neryth/shared/mobile runtime schema from the file dependency', () => {
+        const registration = {
+            protocolVersion: 1,
+            schemaVersion: 1,
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            platform: 'APNS',
+            token: 'native-push-token',
+            registeredAt: '2026-08-04T20:00:00.000Z',
+        };
+        expect(MobilePushRegistrationSchema.parse(registration)).toEqual(registration);
+        expect(() => MobilePushRegistrationSchema.parse({ ...registration, companyId: 'client-authority' })).toThrow();
+    });
+
+    it('enforces the dedicated limiter with a canonical error shape', async () => {
+        const app = express();
+        app.set('trust proxy', 1);
+        app.post('/login', createMobilePublicLimiter(2), (_req, res) => res.json({ ok: true }));
+        const server = app.listen(0);
+        servers.push(server);
+        await new Promise<void>((resolve) => server.once('listening', resolve));
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('test server failed');
+        const url = `http://127.0.0.1:${address.port}/login`;
+
+        expect((await fetch(url, { method: 'POST' })).status).toBe(200);
+        expect((await fetch(url, { method: 'POST' })).status).toBe(200);
+        const limited = await fetch(url, { method: 'POST' });
+        expect(limited.status).toBe(429);
+        expect(await limited.json()).toEqual({
+            error: {
+                code: 'MOBILE_AUTH_RATE_LIMITED',
+                message: 'Mobile authentication is temporarily unavailable',
+            },
+        });
+    });
+});

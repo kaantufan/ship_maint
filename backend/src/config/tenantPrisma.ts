@@ -63,6 +63,8 @@ const TENANT_SCOPED_MODELS = new Set([
     'timeEntry',
     'purchaseOrder',
     'deviceSession',
+    'mobileDevice',
+    'mobilePushToken',
     'report',
     'documentTemplate',
     'documentEmbedding',

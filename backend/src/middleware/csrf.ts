@@ -8,6 +8,8 @@
  */
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import { MobileApiError } from '../services/mobileAuthService';
+import { mobileErrorBody, resolveMobileAuth } from './mobileAuth';
 
 const CSRF_COOKIE_NAME = 'csrf-token';
 const CSRF_HEADER_NAME = 'x-csrf-token';
@@ -35,9 +37,19 @@ const CSRF_EXEMPT_ROUTES = new Set([
     'POST /api/register',
     'POST /api/v1/register',
     'POST /api/error-report',
+    'POST /api/v1/mobile/auth/workspace',
+    'POST /api/v1/mobile/auth/challenge',
+    'POST /api/v1/mobile/auth/login',
+    'POST /api/v1/mobile/auth/refresh',
 ]);
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+let mobileMutationAuthorizer: typeof resolveMobileAuth = resolveMobileAuth;
+
+/** @internal Focused middleware tests only. */
+export function _setMobileMutationAuthorizerForTesting(authorizer?: typeof resolveMobileAuth): void {
+    mobileMutationAuthorizer = authorizer ?? resolveMobileAuth;
+}
 
 function normalizePath(value: string): string {
     const normalized = value.toLowerCase().replace(/\/+$/, '');
@@ -65,7 +77,7 @@ export function csrfTokenSetter(req: Request, res: Response, next: NextFunction)
 /**
  * Validate CSRF token on state-changing requests.
  */
-export function csrfProtection(req: Request, res: Response, next: NextFunction): void {
+export async function csrfProtection(req: Request, res: Response, next: NextFunction): Promise<void> {
     const method = req.method.toUpperCase();
 
     // Skip safe methods
@@ -78,6 +90,21 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
     const routeKey = `${method} ${normalizePath(req.path)}`;
     if (CSRF_EXEMPT_ROUTES.has(routeKey)) {
         return next();
+    }
+
+    // Native mutations bypass the browser double-submit cookie only after the
+    // signed token type, full current authorization fingerprint, and active
+    // bound device session have all been validated. Missing Origin, User-Agent,
+    // or a caller-controlled header alone never grants this exemption.
+    if (normalizePath(req.path).startsWith('/api/v1/mobile/')) {
+        try {
+            await mobileMutationAuthorizer(req);
+            return next();
+        } catch (error) {
+            const code = error instanceof MobileApiError ? error.code : 'MOBILE_CSRF_BOUNDARY_REJECTED';
+            res.status(403).json(mobileErrorBody(code, 'Verified mobile device authorization is required'));
+            return;
+        }
     }
 
     // Skip for API key authenticated requests (Bearer gemi_ pattern)

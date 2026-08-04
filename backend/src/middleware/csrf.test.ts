@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
-import { csrfProtection, csrfTokenSetter } from './csrf';
+import { _setMobileMutationAuthorizerForTesting, csrfProtection, csrfTokenSetter } from './csrf';
 
 const PUBLIC_POST_PATHS = [
     '/api/auth/login',
@@ -20,6 +20,10 @@ const PUBLIC_POST_PATHS = [
     '/api/register',
     '/api/v1/register',
     '/api/error-report',
+    '/api/v1/mobile/auth/workspace',
+    '/api/v1/mobile/auth/challenge',
+    '/api/v1/mobile/auth/login',
+    '/api/v1/mobile/auth/refresh',
 ] as const;
 
 describe('csrfTokenSetter', () => {
@@ -197,5 +201,48 @@ describe('csrfProtection', () => {
         csrfProtection(req, res as any, next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('allows a native mutation only after active device-bound mobile authorization', async () => {
+        const authorizer = vi.fn().mockResolvedValue({ accessToken: 'verified-mobile-token' });
+        _setMobileMutationAuthorizerForTesting(authorizer as any);
+        const req = createMockReq({
+            method: 'POST',
+            path: '/api/v1/mobile/bootstrap',
+            cookies: {},
+            headers: { authorization: 'Bearer verified-mobile-token' },
+        });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        await csrfProtection(req, res as any, next);
+
+        expect(authorizer).toHaveBeenCalledWith(req);
+        expect(next).toHaveBeenCalledOnce();
+        _setMobileMutationAuthorizerForTesting();
+    });
+
+    it('rejects browser, impersonation, or unbound bearer shapes at the mobile mutation boundary', async () => {
+        _setMobileMutationAuthorizerForTesting(vi.fn().mockRejectedValue(new Error('not mobile')) as any);
+        const req = createMockReq({
+            method: 'DELETE',
+            path: '/api/v1/mobile/devices/00000000-0000-4000-8000-000000000001',
+            cookies: {},
+            headers: { authorization: 'Bearer browser-or-impersonation-token' },
+        });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        await csrfProtection(req, res as any, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({
+            error: {
+                code: 'MOBILE_CSRF_BOUNDARY_REJECTED',
+                message: 'Verified mobile device authorization is required',
+            },
+        });
+        _setMobileMutationAuthorizerForTesting();
     });
 });

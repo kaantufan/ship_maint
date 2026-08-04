@@ -58,6 +58,7 @@ import adminActivityRoutes from './adminActivity';
 import adminUsageRoutes from './adminUsage';
 import adminAiUsageRoutes from './adminAiUsage';
 import supportRoutes from './support';
+import mobileRoutes from './mobile';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
@@ -238,6 +239,10 @@ router.use('/external', externalApiRoutes);
 
 // Mount v1 at /v1 prefix
 router.use('/v1', v1);
+
+// Native mobile is intentionally versioned-only; keeping it outside `v1`
+// prevents the legacy unversioned compatibility mount from exposing it.
+router.use('/v1/mobile', mobileRoutes);
 
 // Backward compatibility: mount same routes without version prefix
 // This will be deprecated in the future

@@ -12,3 +12,4 @@ export { facilityResolver } from './facilityResolver';
 export { requireAdminPermission, requireAdminStepUp as requireFreshAdminStepUp, requireNonRecoveryAdminSession } from './adminAuthorization';
 export { usageMeteringMiddleware } from './usageMetering';
 export * from './validators';
+export { authenticateMobile } from './mobileAuth';

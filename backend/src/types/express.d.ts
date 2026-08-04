@@ -1,6 +1,7 @@
 export {};
 
 import type { ActivityContext } from '../services/activityEventService';
+import type { MobileAuthContext } from '../services/mobileAuthService';
 
 declare global {
     namespace Express {
@@ -10,6 +11,7 @@ declare global {
             adminStepUpAt?: Date;
             requestId?: string;
             activityContext?: ActivityContext;
+            mobileAuth?: MobileAuthContext;
         }
     }
 }
