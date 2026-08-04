@@ -1,3 +1,18 @@
+# Neryth Mobile V1 implementation progress
+
+- **Base:** `6e1b3c7c734cb05f498f5a1dcf87a24813c8d9b3`
+- **Branch:** `codex/mobile-app-v1`
+- **Plan:** `docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md`
+- [ ] Task 1: shared runtime-valid mobile contracts
+- [ ] Task 2: Expo 57 store and design foundation
+- [ ] Task 3: mobile auth, device trust, bootstrap, authorization snapshot
+- [ ] Task 4: durable sync, change feed, attachments, deletion requests
+- [ ] Task 5: SQLCipher offline kernel and P0 vertical slice
+- [ ] Task 6: remaining field workflows, inbox, push, realtime contracts
+- [ ] Task 7: CI, security, store commissioning artifacts, release evidence
+
+The historical ledger below belongs to earlier branches and is preserved as-is.
+
 # CP2–CP4 maintenance implementation progress
 
 Base branch: `codex/maintenance-inventory-procurement-audit-plan` at `be108fa`.
