@@ -4,7 +4,7 @@
 - **Branch:** `codex/mobile-app-v1`
 - **Plan:** `docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md`
 - [x] Task 1: shared runtime-valid mobile contracts — commits `cede164..b3a55de`; spec and quality review clean with zero Critical/Important/Minor findings
-- [ ] Task 2: Expo 57 store and design foundation
+- [x] Task 2: Expo 57 store and design foundation — commits `6574d41..e9c7665`; Doctor 20/20, native config/Metro proof, independent spec and quality review clean with zero findings
 - [ ] Task 3: mobile auth, device trust, bootstrap, authorization snapshot
 - [ ] Task 4: durable sync, change feed, attachments, deletion requests
 - [ ] Task 5: SQLCipher offline kernel and P0 vertical slice
