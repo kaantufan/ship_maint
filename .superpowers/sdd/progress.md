@@ -3,7 +3,7 @@
 - **Base:** `6e1b3c7c734cb05f498f5a1dcf87a24813c8d9b3`
 - **Branch:** `codex/mobile-app-v1`
 - **Plan:** `docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md`
-- [ ] Task 1: shared runtime-valid mobile contracts
+- [x] Task 1: shared runtime-valid mobile contracts — commits `cede164..b3a55de`; spec and quality review clean with zero Critical/Important/Minor findings
 - [ ] Task 2: Expo 57 store and design foundation
 - [ ] Task 3: mobile auth, device trust, bootstrap, authorization snapshot
 - [ ] Task 4: durable sync, change feed, attachments, deletion requests
