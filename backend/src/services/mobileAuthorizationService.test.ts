@@ -40,6 +40,7 @@ describe('mobile authorization snapshots', () => {
 
         expect(snapshot.principal.role).toBe(role);
         expect(snapshot.principal.assignedFacilityIds).toEqual([FACILITY_ID]);
+        expect(snapshot.protocolSupport).toEqual({ current: 2, minimum: 1, supported: [1, 2] });
         expect(FacilityCapabilityManifestSchema.parse(snapshot.facilities[0].manifest)).toEqual(snapshot.facilities[0].manifest);
         expect(snapshot.facilities[0].manifest.sector).toBe(Sector.MARITIME);
         expect(snapshot.facilities[0].manifest.capabilities['settings.manage']).toBe(false);
@@ -71,7 +72,7 @@ describe('mobile authorization snapshots', () => {
             principalId: USER_ID,
             deviceId: DEVICE_ID,
             facilityId: FACILITY_ID,
-            protocolVersion: 1,
+            protocolVersion: 2,
         });
         expect(Date.parse(result.lease.expiresAt) - Date.parse(result.lease.issuedAt)).toBe(7 * 24 * 60 * 60 * 1000);
         expect(result.authorizationRevision).toBe('a'.repeat(64));

@@ -12,9 +12,14 @@ import { getSectorTerminology } from '../config/sectorPresets';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { mobileAuthService } from './mobileAuthService';
 import { toMobileWireAuthzVersion } from './mobileTokenService';
+import {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION as MOBILE_SYNC_SCHEMA_VERSION,
+} from './mobileSyncProtocol';
 
-export const MOBILE_PROTOCOL_VERSION = 1;
-export const MOBILE_SCHEMA_VERSION = 1;
+export const MOBILE_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION;
+export const MOBILE_SCHEMA_VERSION = MOBILE_SYNC_SCHEMA_VERSION;
 export const MOBILE_DEFAULT_OFFLINE_LEASE_DAYS = 7;
 export const MOBILE_MAX_OFFLINE_LEASE_DAYS = 30;
 
@@ -153,8 +158,8 @@ export function createMobileAuthorizationService(dependencies: {
             authorizationRevision: auth.authzFingerprint,
             protocolSupport: {
                 current: MOBILE_PROTOCOL_VERSION,
-                minimum: MOBILE_PROTOCOL_VERSION,
-                supported: [MOBILE_PROTOCOL_VERSION],
+                minimum: MOBILE_MINIMUM_PROTOCOL_VERSION,
+                supported: [MOBILE_MINIMUM_PROTOCOL_VERSION, MOBILE_PROTOCOL_VERSION],
             },
             killSwitches: {
                 mobileAccessDisabled: state.features.mobileAccessDisabled === true,

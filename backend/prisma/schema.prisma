@@ -406,6 +406,11 @@ model Company {
   purchaseReceiptLines        PurchaseReceiptLine[]
   mobileDevices               MobileDevice[]
   mobilePushTokens            MobilePushToken[]
+  mobileSyncBatches           MobileSyncBatch[]
+  mobileSyncOperations        MobileSyncOperation[]
+  mobileChangeEvents          MobileChangeEvent[]
+  mobileAttachmentUploads     MobileAttachmentUpload[]
+  mobileDeletionRequests      MobileDeletionRequest[]
 
   // V7 Phase 2: Sensor & Prediction
   sensorReadings   SensorReading[]
@@ -537,6 +542,10 @@ model User {
   notificationOutbox        NotificationOutbox[]     @relation("NotificationOutboxRecipient")
   mobileDevices             MobileDevice[]
   mobilePushTokens          MobilePushToken[]
+  mobileSyncBatches         MobileSyncBatch[]        @relation("MobileSyncBatchUser")
+  mobileSyncOperations      MobileSyncOperation[]    @relation("MobileSyncOperationUser")
+  mobileAttachmentUploads   MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
+  mobileDeletionRequests    MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -649,6 +658,10 @@ model Facility {
   purchaseReceipts            PurchaseReceipt[]
   purchaseReceiptLines        PurchaseReceiptLine[]
   documentEmbeddings          DocumentEmbedding[]
+  mobileSyncBatches           MobileSyncBatch[]
+  mobileSyncOperations        MobileSyncOperation[]
+  mobileChangeEvents          MobileChangeEvent[]
+  mobileAttachmentUploads     MobileAttachmentUpload[]
 
   @@unique([identifier, companyId])
   @@unique([id, companyId])
@@ -2365,7 +2378,7 @@ model DeviceSession {
 // Native mobile trust boundary. Browser DeviceSession remains separate so a
 // generic browser refresh token can never become a device-bound mobile session.
 model MobileDevice {
-  id                       String   @id @default(uuid())
+  id                       String    @id @default(uuid())
   companyId                String
   userId                   String
   installationId           String
@@ -2374,25 +2387,29 @@ model MobileDevice {
   osVersion                String?
   appVersion               String?
   publicKey                String?
-  sessionId                String?  @unique
-  refreshTokenHash         String?  @unique
+  sessionId                String?   @unique
+  refreshTokenHash         String?   @unique
   previousRefreshTokenHash String?
-  refreshGeneration        Int      @default(0)
+  refreshGeneration        Int       @default(0)
   refreshExpiresAt         DateTime?
   authzFingerprint         String?
   integritySignals         Json?
-  integrityVerified        Boolean  @default(false)
-  riskLevel                String   @default("UNVERIFIED")
-  isActive                 Boolean  @default(false)
+  integrityVerified        Boolean   @default(false)
+  riskLevel                String    @default("UNVERIFIED")
+  isActive                 Boolean   @default(false)
   revokedAt                DateTime?
   revokeReason             String?
   lastSeenAt               DateTime?
-  createdAt                DateTime @default(now())
-  updatedAt                DateTime @updatedAt
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
-  company    Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user       User              @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_devices_user_company_fkey")
-  pushTokens MobilePushToken[]
+  company           Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user              User                     @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_devices_user_company_fkey")
+  pushTokens        MobilePushToken[]
+  syncBatches       MobileSyncBatch[]
+  syncOperations    MobileSyncOperation[]
+  attachmentUploads MobileAttachmentUpload[]
+  deletionRequests  MobileDeletionRequest[]
 
   @@unique([id, companyId, userId])
   @@unique([companyId, userId, installationId])
@@ -2401,18 +2418,18 @@ model MobileDevice {
 }
 
 model MobilePushToken {
-  id           String    @id @default(uuid())
-  companyId    String
-  userId       String
-  deviceId     String
-  platform     String
+  id              String    @id @default(uuid())
+  companyId       String
+  userId          String
+  deviceId        String
+  platform        String
   tokenCiphertext String
-  tokenHash    String    @unique
-  registeredAt DateTime
-  lastSeenAt   DateTime  @default(now())
-  revokedAt    DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  tokenHash       String    @unique
+  registeredAt    DateTime
+  lastSeenAt      DateTime  @default(now())
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user    User         @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_user_company_fkey")
@@ -2422,6 +2439,194 @@ model MobilePushToken {
   @@index([companyId, userId])
   @@index([companyId, deviceId, revokedAt])
   @@map("mobile_push_tokens")
+}
+
+enum MobileSyncBatchStatus {
+  ACCEPTED
+  PROCESSING
+  COMPLETED
+}
+
+enum MobileSyncOperationStatus {
+  ACCEPTED
+  PROCESSING
+  APPLIED
+  RETRYABLE
+  CONFLICT
+  REJECTED
+  QUARANTINED
+}
+
+enum MobileAttachmentUploadState {
+  STAGED
+  UPLOADING
+  UPLOADED
+  PENDING_SCAN
+  SCANNING
+  QUARANTINED
+  AVAILABLE
+  REJECTED
+}
+
+enum MobileDeletionRequestStatus {
+  PSEUDONYMIZATION_PENDING
+  PROCESSING
+  COMPLETED
+  REJECTED
+}
+
+model MobileSyncBatch {
+  id               String                @id
+  companyId        String
+  userId           String
+  deviceId         String
+  facilityId       String
+  protocolVersion  Int
+  schemaVersion    Int
+  authzFingerprint String
+  leaseId          String
+  payloadHash      String
+  operationOrder   Json
+  status           MobileSyncBatchStatus @default(ACCEPTED)
+  clientTimestamp  DateTime
+  acceptedAt       DateTime              @default(now())
+  completedAt      DateTime?
+  updatedAt        DateTime              @updatedAt
+
+  company    Company               @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility   Facility              @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user       User                  @relation("MobileSyncBatchUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device     MobileDevice          @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+  operations MobileSyncOperation[]
+
+  @@unique([id, companyId, userId, deviceId])
+  @@index([companyId, userId, acceptedAt])
+  @@index([companyId, deviceId, status, acceptedAt])
+  @@map("mobile_sync_batches")
+}
+
+model MobileSyncOperation {
+  id                String                    @id @default(uuid())
+  opId              String                    @unique
+  batchId           String
+  companyId         String
+  facilityId        String
+  userId            String
+  deviceId          String
+  idempotencyKey    String
+  payloadHash       String
+  operationType     String
+  entityType        String
+  entityId          String
+  baseVersion       String?
+  batchOrder        Int
+  dependencyIds     Json
+  payload           Json
+  clientTimestamp   DateTime
+  status            MobileSyncOperationStatus @default(ACCEPTED)
+  attemptCount      Int                       @default(0)
+  availableAt       DateTime                  @default(now())
+  lockedAt          DateTime?
+  processedAt       DateTime?
+  retryAfterSeconds Int?
+  serverVersion     String?
+  errorCode         String?
+  errorMessage      String?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility     Facility            @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user         User                @relation("MobileSyncOperationUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device       MobileDevice        @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+  batch        MobileSyncBatch     @relation(fields: [batchId, companyId, userId, deviceId], references: [id, companyId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+  changeEvents MobileChangeEvent[]
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, status, availableAt])
+  @@index([companyId, batchId, createdAt])
+  @@index([companyId, entityType, entityId, createdAt])
+  @@map("mobile_sync_operations")
+}
+
+model MobileChangeEvent {
+  sequence      BigInt   @id @default(autoincrement())
+  id            String   @unique @default(uuid())
+  companyId     String
+  facilityId    String
+  operationId   String?
+  entityType    String
+  entityId      String
+  serverVersion String
+  tombstone     Boolean  @default(false)
+  payload       Json
+  changedAt     DateTime @default(now())
+
+  company   Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility  Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  operation MobileSyncOperation? @relation(fields: [operationId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([companyId, facilityId, sequence])
+  @@index([companyId, entityType, entityId, sequence])
+  @@map("mobile_change_events")
+}
+
+model MobileAttachmentUpload {
+  id                 String                      @id @default(uuid())
+  companyId          String
+  facilityId         String
+  userId             String
+  deviceId           String
+  entityType         String
+  entityId           String
+  fileName           String
+  declaredMimeType   String
+  detectedMimeType   String?
+  byteSize           BigInt
+  declaredSha256     String
+  observedSha256     String?
+  objectKey          String
+  providerUploadHash String
+  state              MobileAttachmentUploadState @default(STAGED)
+  scannerStatus      String                      @default("UNAVAILABLE")
+  quarantineReason   String?
+  completedAt        DateTime?
+  createdAt          DateTime                    @default(now())
+  updatedAt          DateTime                    @updatedAt
+
+  company  Company      @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility Facility     @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user     User         @relation("MobileAttachmentUploadUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device   MobileDevice @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([id, companyId, userId, deviceId])
+  @@index([companyId, facilityId, state, createdAt])
+  @@index([companyId, userId, createdAt])
+  @@map("mobile_attachment_uploads")
+}
+
+model MobileDeletionRequest {
+  id           String                      @id @default(uuid())
+  companyId    String
+  userId       String
+  deviceId     String
+  status       MobileDeletionRequestStatus @default(PSEUDONYMIZATION_PENDING)
+  reason       String?
+  legalHold    Boolean                     @default(false)
+  requestedAt  DateTime                    @default(now())
+  processingAt DateTime?
+  completedAt  DateTime?
+  updatedAt    DateTime                    @updatedAt
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user    User         @relation("MobileDeletionRequestUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device  MobileDevice @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([companyId, userId])
+  @@unique([id, companyId, userId])
+  @@index([companyId, status, requestedAt])
+  @@map("mobile_deletion_requests")
 }
 
 // ============================================

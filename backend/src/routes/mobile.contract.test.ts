@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 describe('mobile route contract', () => {
-    it('exposes the exact eleven route/method pairs', () => {
+    it('exposes the exact eighteen route/method pairs', () => {
         const routes = (router as any).stack
             .filter((entry: any) => entry.route)
             .map((entry: any) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
@@ -29,6 +29,13 @@ describe('mobile route contract', () => {
             'PUT /devices/:deviceId/push-token',
             'POST /bootstrap',
             'POST /offline-lease/refresh',
+            'POST /sync/batches',
+            'GET /sync/batches/:batchId',
+            'GET /sync/changes',
+            'POST /attachments/init',
+            'POST /attachments/:attachmentId/complete',
+            'POST /privacy/deletion-requests',
+            'GET /privacy/deletion-requests/current',
         ]);
         const routeIndex = fs.readFileSync(path.resolve(__dirname, 'index.ts'), 'utf8');
         expect(routeIndex).toContain("router.use('/v1/mobile', mobileRoutes)");

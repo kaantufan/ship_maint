@@ -1,11 +1,23 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
+import {
+    MobileAttachmentCompleteRequestSchema,
+    MobileAttachmentInitRequestSchema,
+    MobileDeletionRequestCreateSchema,
+    MobileDeletionRequestQuerySchema,
+    MobilePushRegistrationSchema,
+    MobileSyncBatchRequestSchema,
+    MobileSyncBatchStatusRequestSchema,
+    MobileSyncChangesRequestSchema,
+} from '@neryth/shared/mobile';
 import { authenticateMobile, mobileErrorBody } from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 import logger from '../config/logger';
+import { mobileSyncService } from '../services/mobileSyncService';
+import { mobileAttachmentService } from '../services/mobileAttachmentService';
+import { mobileDeletionService } from '../services/mobileDeletionService';
 
 const router = Router();
 
@@ -169,6 +181,55 @@ router.post('/offline-lease/refresh', authenticateMobile, route(async (req, res)
         requestedDays as number | undefined,
         requestContext(req),
     ));
+}));
+
+router.post('/sync/batches', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileSyncBatchRequestSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Mobile sync batch is invalid');
+    const result = await mobileSyncService.acceptBatch(req.mobileAuth!, parsed.data, requestContext(req));
+    res.status(202).json(result);
+}));
+
+router.get('/sync/batches/:batchId', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileSyncBatchStatusRequestSchema.safeParse({ batchId: req.params.batchId });
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Mobile batch ID is invalid');
+    res.json(await mobileSyncService.getBatch(req.mobileAuth!, parsed.data.batchId));
+}));
+
+router.get('/sync/changes', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileSyncChangesRequestSchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_CHANGE_QUERY_INVALID', 'Mobile change query is invalid');
+    const facilityHeader = req.headers['x-neryth-facility-id'];
+    if (typeof facilityHeader !== 'string' || facilityHeader.length < 1 || facilityHeader.length > 64) {
+        throw new MobileApiError(400, 'MOBILE_FACILITY_REQUIRED', 'x-neryth-facility-id header is required');
+    }
+    res.json(await mobileSyncService.getChanges(req.mobileAuth!, facilityHeader, parsed.data));
+}));
+
+router.post('/attachments/init', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileAttachmentInitRequestSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment initialization request is invalid');
+    res.status(201).json(await mobileAttachmentService.init(req.mobileAuth!, parsed.data, requestContext(req)));
+}));
+
+router.post('/attachments/:attachmentId/complete', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileAttachmentCompleteRequestSchema.safeParse(req.body);
+    if (!parsed.success || parsed.data.attachmentId !== req.params.attachmentId) {
+        throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment completion request is invalid');
+    }
+    res.json(await mobileAttachmentService.complete(req.mobileAuth!, req.params.attachmentId, parsed.data, requestContext(req)));
+}));
+
+router.post('/privacy/deletion-requests', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileDeletionRequestCreateSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
+    res.status(202).json(await mobileDeletionService.create(req.mobileAuth!, parsed.data, requestContext(req)));
+}));
+
+router.get('/privacy/deletion-requests/current', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileDeletionRequestQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request query is invalid');
+    res.json({ deletionRequest: await mobileDeletionService.current(req.mobileAuth!) });
 }));
 
 export default router;

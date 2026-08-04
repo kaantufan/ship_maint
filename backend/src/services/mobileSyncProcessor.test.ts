@@ -1,0 +1,238 @@
+import { Prisma, UserRole } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import { applyMobileOperation, createMobileSyncProcessor } from './mobileSyncProcessor';
+
+const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
+const USER_ID = '00000000-0000-4000-8000-000000000002';
+const FACILITY_ID = '00000000-0000-4000-8000-000000000003';
+const ENTITY_ID = '00000000-0000-4000-8000-000000000004';
+const actor = { id: USER_ID, companyId: COMPANY_ID, name: 'Crew', role: UserRole.TECHNICIAN };
+
+function operation(operationType: string, payload: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+    return {
+        id: 'receipt-id',
+        opId: '00000000-0000-4000-8000-000000000010',
+        operationType,
+        entityType: 'WorkOrder',
+        entityId: ENTITY_ID,
+        facilityId: FACILITY_ID,
+        companyId: COMPANY_ID,
+        baseVersion: null,
+        payloadHash: 'a'.repeat(64),
+        clientTimestamp: new Date('2026-08-05T01:00:00.000Z'),
+        payload,
+        ...overrides,
+    };
+}
+
+describe('mobile operation processors', () => {
+    it('uses the server FSM and optimistic version for start/pause instead of client status overwrite', async () => {
+        const tx = {
+            workOrder: {
+                findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, status: 'OPEN', version: 4, facilityId: FACILITY_ID, partId: null }),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
+        };
+        const result = await applyMobileOperation(tx, operation('WORK_ORDER_START', { expectedVersion: 4 }), actor);
+        expect(result).toMatchObject({ serverVersion: '5', payload: { status: 'IN_PROGRESS', version: 5 } });
+        expect(tx.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: 'OPEN', version: 4, facilityId: FACILITY_ID }),
+            data: { status: 'IN_PROGRESS', version: { increment: 1 } },
+        }));
+    });
+
+    it('fails checklist compare-and-set when the server value changed', async () => {
+        const tx = {
+            workOrderChecklist: {
+                findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, isCompleted: true }),
+                updateMany: vi.fn(),
+            },
+        };
+        await expect(applyMobileOperation(tx, operation('CHECKLIST_ITEM_CAS', {
+            workOrderId: '00000000-0000-4000-8000-000000000011',
+            expectedCompleted: false,
+            newCompleted: true,
+        }), actor)).rejects.toMatchObject({ state: 'CONFLICT', code: 'CHECKLIST_CAS_CONFLICT' });
+        expect(tx.workOrderChecklist.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('returns a canonical conflict instead of forcing an invalid work-order FSM transition', async () => {
+        const tx = {
+            workOrder: {
+                findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, status: 'COMPLETED', version: 4, facilityId: FACILITY_ID, partId: null }),
+                updateMany: vi.fn(),
+            },
+        };
+        await expect(applyMobileOperation(tx, operation('WORK_ORDER_START', { expectedVersion: 4 }), actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+        expect(tx.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('never applies a lower meter value or stale part version as last-write-wins', async () => {
+        const tx = {
+            part: {
+                findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, version: 7, currentRunningHours: 900, runningHoursEnabled: true }),
+                updateMany: vi.fn(),
+            },
+            runningHoursLog: { create: vi.fn() },
+        };
+        await expect(applyMobileOperation(tx, operation('MEASUREMENT_APPEND', {
+            reading: 899,
+            expectedVersion: 7,
+        }, { entityType: 'Part' }), actor)).rejects.toMatchObject({ state: 'CONFLICT', code: 'MEASUREMENT_VERSION_CONFLICT' });
+        expect(tx.part.updateMany).not.toHaveBeenCalled();
+        expect(tx.runningHoursLog.create).not.toHaveBeenCalled();
+    });
+
+    it('uses inventory version CAS and an immutable command/movement instead of stock LWW', async () => {
+        const commandId = '00000000-0000-4000-8000-000000000020';
+        const itemId = '00000000-0000-4000-8000-000000000021';
+        const tx = {
+            workOrder: {
+                findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, status: 'IN_PROGRESS', version: 2, facilityId: FACILITY_ID, partId: null }),
+            },
+            inventoryCommand: {
+                create: vi.fn().mockResolvedValue({ id: commandId }),
+                findFirst: vi.fn().mockResolvedValue({ id: commandId, companyId: COMPANY_ID, kind: 'WORK_ORDER_CONSUME', workOrderFacilityId: FACILITY_ID }),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
+            inventoryItem: {
+                findFirst: vi.fn()
+                    .mockResolvedValueOnce({ id: itemId, name: 'Seal', unit: 'pcs', partNumber: 'S-1' })
+                    .mockResolvedValueOnce({ id: itemId, currentStock: new Prisma.Decimal('10'), version: 3, facilityId: FACILITY_ID }),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
+            stockMovement: { create: vi.fn().mockResolvedValue({ id: 'movement-1' }) },
+            workOrderMaterialLine: {
+                findFirst: vi.fn().mockResolvedValue(null),
+                create: vi.fn().mockResolvedValue({ id: 'line-1' }),
+                updateMany: vi.fn(),
+            },
+        };
+        const result = await applyMobileOperation(tx, operation('INVENTORY_CONSUMPTION_APPEND', {
+            items: [{ inventoryItemId: itemId, quantity: '2', expectedVersion: 3 }],
+            reason: 'Pump overhaul',
+        }), actor);
+        expect(result.payload).toMatchObject({ commandId, movementIds: ['movement-1'] });
+        expect(tx.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: itemId,
+                version: { equals: 3, lt: 2_147_483_647 },
+                currentStock: expect.objectContaining({ gte: expect.any(Prisma.Decimal) }),
+            }),
+            data: expect.objectContaining({ currentStock: { decrement: expect.any(Prisma.Decimal) }, version: { increment: 1 } }),
+        }));
+        expect(tx.stockMovement.create).toHaveBeenCalledTimes(1);
+        expect(tx.workOrderMaterialLine.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ inventoryItemId: itemId, issuedQuantity: expect.any(Prisma.Decimal) }),
+        }));
+    });
+
+    it('keeps uncleared evidence quarantined when scanner/provider evidence is absent', async () => {
+        const tx = {
+            workOrder: { findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, status: 'IN_PROGRESS', version: 1, facilityId: FACILITY_ID }) },
+            mobileAttachmentUpload: {
+                findFirst: vi.fn().mockResolvedValue({ id: 'attachment', state: 'PENDING_SCAN', declaredMimeType: 'image/jpeg', declaredSha256: 'a'.repeat(64), fileName: 'evidence.jpg' }),
+            },
+            workOrderComment: { create: vi.fn() },
+        };
+        await expect(applyMobileOperation(tx, operation('EVIDENCE_DESCRIPTOR_APPEND', {
+            attachmentId: 'attachment',
+        }), actor)).rejects.toMatchObject({ state: 'QUARANTINED', code: 'MOBILE_ATTACHMENT_NOT_CLEARED' });
+        expect(tx.workOrderComment.create).not.toHaveBeenCalled();
+    });
+
+    it('rolls back partial domain writes before persisting a terminal conflict receipt', async () => {
+        const timestamp = new Date('2026-08-05T01:00:00.000Z');
+        const deviceId = '00000000-0000-4000-8000-000000000030';
+        const user = {
+            id: USER_ID,
+            companyId: COMPANY_ID,
+            email: 'crew@example.com',
+            passwordHash: 'hash',
+            role: UserRole.TECHNICIAN,
+            invitedById: null,
+            rankId: null,
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+            deletedAt: null,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            rank: null,
+            name: 'Crew',
+        };
+        const authzFingerprint = buildUserAuthorizationVersion(user);
+        const durableOperation = {
+            ...operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 1 }),
+            userId: USER_ID,
+            deviceId,
+            dependencyIds: [],
+            status: 'ACCEPTED',
+            availableAt: timestamp,
+            batch: { authzFingerprint },
+        };
+        const partialMaintenanceRows: Array<{ id: string }> = [];
+        const db: any = {
+            mobileSyncOperation: {
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                findFirst: vi.fn(async (args: any) => args.include
+                    ? durableOperation
+                    : {
+                        id: durableOperation.id,
+                        opId: durableOperation.opId,
+                        userId: USER_ID,
+                        facilityId: FACILITY_ID,
+                        entityType: durableOperation.entityType,
+                        entityId: durableOperation.entityId,
+                        operationType: durableOperation.operationType,
+                    }),
+                findMany: vi.fn().mockResolvedValue([]),
+            },
+            user: { findFirst: vi.fn().mockResolvedValue(user) },
+            company: { findFirst: vi.fn().mockResolvedValue({ features: {} }) },
+            facility: { findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: true }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: deviceId, authzFingerprint }) },
+            facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) },
+            workOrder: {
+                findFirst: vi.fn().mockResolvedValue({
+                    id: ENTITY_ID,
+                    status: 'IN_PROGRESS',
+                    version: 1,
+                    facilityId: FACILITY_ID,
+                    partId: '00000000-0000-4000-8000-000000000031',
+                    title: 'Pump overhaul',
+                    description: null,
+                }),
+                updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+            },
+            maintenanceRecord: {
+                create: vi.fn(async () => {
+                    const row = { id: 'maintenance-record-1' };
+                    partialMaintenanceRows.push(row);
+                    return row;
+                }),
+            },
+            mobileChangeEvent: { create: vi.fn() },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+        };
+        db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
+            const previousLength = partialMaintenanceRows.length;
+            try {
+                return await callback(db);
+            } catch (error) {
+                partialMaintenanceRows.splice(previousLength);
+                throw error;
+            }
+        });
+        const processor = createMobileSyncProcessor({ tenantDb: () => db, now: () => timestamp });
+        await expect(processor.processOperation(COMPANY_ID, durableOperation.id))
+            .resolves.toMatchObject({ state: 'CONFLICT', operationId: durableOperation.id });
+        expect(partialMaintenanceRows).toHaveLength(0);
+        expect(db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'CONFLICT', errorCode: 'WORK_ORDER_STATE_CONFLICT' }),
+        }));
+    });
+});

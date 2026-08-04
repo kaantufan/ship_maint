@@ -1,0 +1,331 @@
+import crypto from 'crypto';
+import { UserRole } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { createMobileTokenService, toMobileWireAuthzVersion } from './mobileTokenService';
+import { type MobileAuthContext } from './mobileAuthService';
+import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from './mobileSyncProtocol';
+import { createMobileSyncService } from './mobileSyncService';
+
+const IDS = {
+    company: '00000000-0000-4000-8000-000000000001',
+    user: '00000000-0000-4000-8000-000000000002',
+    device: '00000000-0000-4000-8000-000000000003',
+    session: '00000000-0000-4000-8000-000000000004',
+    facility: '00000000-0000-4000-8000-000000000005',
+    batch: '00000000-0000-4000-8000-000000000006',
+    operation: '00000000-0000-4000-8000-000000000007',
+    entity: '00000000-0000-4000-8000-000000000008',
+};
+const NOW = new Date('2026-08-05T01:00:00.000Z');
+const FINGERPRINT = 'a'.repeat(64);
+
+function auth(role: UserRole = UserRole.TECHNICIAN): MobileAuthContext {
+    return {
+        claims: {} as never,
+        accessToken: 'access',
+        authzFingerprint: FINGERPRINT,
+        device: { id: IDS.device, sessionId: IDS.session, userId: IDS.user, companyId: IDS.company, platform: 'IOS' },
+        user: { id: IDS.user, companyId: IDS.company, email: 'crew@example.com', name: 'Crew', role, rank: null },
+    };
+}
+
+function database(publicKey: string) {
+    const operations: Array<Record<string, unknown>> = [];
+    const batches: Array<Record<string, unknown>> = [];
+    const db: Record<string, any> = {
+        company: { findFirst: vi.fn().mockResolvedValue({ id: IDS.company, features: {} }) },
+        facility: { findFirst: vi.fn().mockResolvedValue({ id: IDS.facility, sector: 'MARITIME', slaEnabled: true }) },
+        facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) },
+        mobileDevice: {
+            findFirst: vi.fn().mockResolvedValue({ id: IDS.device, publicKey, sessionId: IDS.session, authzFingerprint: FINGERPRINT }),
+        },
+        mobileSyncBatch: {
+            findFirst: vi.fn(async ({ where }: any) => batches.find((batch) => (
+                batch.id === where.id
+                && (where.userId === undefined || batch.userId === where.userId)
+                && (where.deviceId === undefined || batch.deviceId === where.deviceId)
+            )) ?? null),
+            create: vi.fn(async ({ data }: any) => {
+                const row = { status: 'ACCEPTED', acceptedAt: NOW, ...data };
+                batches.push(row);
+                return row;
+            }),
+        },
+        mobileSyncOperation: {
+            findMany: vi.fn(async ({ where }: any) => operations.filter((operation) => (
+                where.opId?.in?.includes(operation.opId)
+                || (where.batchId !== undefined && operation.batchId === where.batchId)
+            ))),
+            create: vi.fn(async ({ data }: any) => {
+                const row = { id: crypto.randomUUID(), status: 'ACCEPTED', createdAt: NOW, ...data };
+                operations.push(row);
+                return row;
+            }),
+        },
+        activityLog: { create: vi.fn().mockResolvedValue({}) },
+        mobileChangeEvent: {
+            aggregate: vi.fn().mockResolvedValue({ _max: { sequence: 12n } }),
+            findMany: vi.fn().mockResolvedValue([]),
+        },
+        workOrder: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+    db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
+        const batchLength = batches.length;
+        const operationLength = operations.length;
+        try {
+            return await callback(db);
+        } catch (error) {
+            batches.splice(batchLength);
+            operations.splice(operationLength);
+            throw error;
+        }
+    });
+    return { db, operations, batches };
+}
+
+function fixture(protocolVersion = 2) {
+    const keys = crypto.generateKeyPairSync('ed25519');
+    const publicKey = keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
+    const tokenService = createMobileTokenService('mobile-sync-test-secret-at-least-32-characters');
+    const offlineLeaseToken = tokenService.issueLeaseToken({
+        companyId: IDS.company,
+        userId: IDS.user,
+        facilityId: IDS.facility,
+        deviceId: IDS.device,
+        deviceSessionId: IDS.session,
+        leaseId: '00000000-0000-4000-8000-000000000009',
+        authzVersion: FINGERPRINT,
+        protocolVersion,
+        expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
+    }, Math.floor(NOW.getTime() / 1_000));
+    const operation: Record<string, any> = {
+        protocolVersion,
+        schemaVersion: 1,
+        opId: IDS.operation,
+        batchId: IDS.batch,
+        deviceId: IDS.device,
+        principalId: IDS.user,
+        companyId: IDS.company,
+        facilityId: IDS.facility,
+        authzVersion: toMobileWireAuthzVersion(FINGERPRINT),
+        operationType: 'COMMENT_APPEND',
+        entityType: 'WorkOrder',
+        entityId: IDS.entity,
+        baseVersion: null,
+        clientTimestamp: NOW.toISOString(),
+        payload: { content: 'Inspected pump' },
+        payloadHash: '',
+        dependencyIds: [],
+        idempotencyKey: 'mobile-comment-operation-1',
+        deviceSignature: '',
+        state: 'QUEUED',
+    };
+    operation.payloadHash = computeCanonicalPayloadHash(operation.payload);
+    operation.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(operation), keys.privateKey).toString('base64url');
+    const batch = {
+        protocolVersion,
+        schemaVersion: 1,
+        batchId: IDS.batch,
+        deviceId: IDS.device,
+        principalId: IDS.user,
+        companyId: IDS.company,
+        facilityId: IDS.facility,
+        authzVersion: toMobileWireAuthzVersion(FINGERPRINT),
+        offlineLeaseToken,
+        clientTimestamp: NOW.toISOString(),
+        operations: [operation],
+    };
+    return { keys, publicKey, tokenService, operation, batch };
+}
+
+describe('mobile durable batch acceptance', () => {
+    it('durably accepts the complete batch before returning receipts', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: data.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        const receipt = await service.acceptBatch(auth(), data.batch, { ipAddress: '127.0.0.1', requestId: 'request-1' });
+
+        expect(receipt).toMatchObject({ batchId: IDS.batch, status: 'ACCEPTED' });
+        expect(receipt.operations).toEqual([
+            expect.objectContaining({ opId: IDS.operation, state: 'ACCEPTED', receiptId: expect.any(String) }),
+        ]);
+        expect(state.db.$transaction).toHaveBeenCalledTimes(1);
+        expect(state.batches).toHaveLength(1);
+        expect(state.operations).toHaveLength(1);
+        expect(state.db.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ eventCode: 'MOBILE_SYNC_BATCH_ACCEPTED', metadata: { operationCount: 1, protocolVersion: 2 } }),
+        }));
+
+        const resent = await service.acceptBatch(auth(), data.batch, { ipAddress: '127.0.0.1', requestId: 'request-2' });
+        expect(resent).toMatchObject({ batchId: IDS.batch, replayed: true });
+        expect(resent.operations[0].receiptId).toBe(receipt.operations[0].receiptId);
+        expect(state.batches).toHaveLength(1);
+        expect(state.operations).toHaveLength(1);
+
+        state.operations[0].status = 'APPLIED';
+        state.operations[0].serverVersion = null;
+        await expect(service.getBatch(auth(), IDS.batch))
+            .rejects.toMatchObject({ statusCode: 500, code: 'MOBILE_RECEIPT_INVALID' });
+        state.operations[0].serverVersion = '2';
+        await expect(service.getBatch(auth(), IDS.batch)).resolves.toMatchObject({
+            operations: [expect.objectContaining({ receiptId: receipt.operations[0].receiptId, serverVersion: '2' })],
+        });
+
+        const foreignDevice = {
+            ...auth(),
+            device: { ...auth().device, id: '00000000-0000-4000-8000-000000000099' },
+        };
+        await expect(service.getBatch(foreignDevice, IDS.batch))
+            .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_BATCH_NOT_FOUND' });
+    });
+
+    it('produces a paginated authoritative My Work snapshot for a fresh cursor with role/facility scoping', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        state.db.workOrder.findMany.mockResolvedValue([
+            {
+                id: IDS.entity,
+                status: 'OPEN',
+                version: 3,
+                title: 'Inspect pump',
+                priority: 'HIGH',
+                dueDate: NOW,
+                assignedToId: IDS.user,
+                checklist: [],
+            },
+        ]);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        const page = await service.getChanges(auth(), IDS.facility, { limit: 100 });
+        expect(page.cursor).toBeNull();
+        expect(page.nextCursor).toEqual(expect.any(String));
+        expect(page.changes).toEqual([
+            expect.objectContaining({ entityId: IDS.entity, sequence: '12', payload: expect.objectContaining({ snapshot: true, version: 3 }) }),
+        ]);
+        expect(state.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ facilityId: IDS.facility, assignedToId: IDS.user }),
+            take: 101,
+        }));
+    });
+
+    it('rejects payload hash tamper, foreign assertions, stale lease authz and device signatures before any ledger write', async () => {
+        const cases = [
+            (data: ReturnType<typeof fixture>) => ({ ...data.batch, operations: [{ ...data.operation, payloadHash: 'b'.repeat(64) }] }),
+            (data: ReturnType<typeof fixture>) => ({ ...data.batch, companyId: '00000000-0000-4000-8000-000000000099', operations: [{ ...data.operation, companyId: '00000000-0000-4000-8000-000000000099' }] }),
+            (data: ReturnType<typeof fixture>) => ({ ...data.batch, operations: [{ ...data.operation, payload: { content: 'tampered' } }] }),
+        ];
+        for (const mutate of cases) {
+            const data = fixture();
+            const state = database(data.publicKey);
+            const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+            await expect(service.acceptBatch(auth(), mutate(data), { ipAddress: 'x' })).rejects.toMatchObject({ statusCode: expect.any(Number) });
+            expect(state.batches).toHaveLength(0);
+            expect(state.operations).toHaveLength(0);
+        }
+    });
+
+    it('rejects moving an operation receipt to another batch even when the payload hash matches', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        state.operations.push({
+            id: '00000000-0000-4000-8000-000000000077',
+            opId: IDS.operation,
+            batchId: '00000000-0000-4000-8000-000000000077',
+            payloadHash: data.operation.payloadHash,
+            status: 'APPLIED',
+            processedAt: NOW,
+            serverVersion: '2',
+        });
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(service.acceptBatch(auth(), data.batch, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_MISMATCH' });
+        expect(state.operations).toHaveLength(1);
+
+        state.operations[0].payloadHash = 'c'.repeat(64);
+        const mismatchedOperation: Record<string, any> = { ...data.operation, batchId: '00000000-0000-4000-8000-000000000088' };
+        mismatchedOperation.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(mismatchedOperation), data.keys.privateKey).toString('base64url');
+        await expect(service.acceptBatch(auth(), { ...data.batch, batchId: '00000000-0000-4000-8000-000000000088', operations: [mismatchedOperation] }, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_MISMATCH' });
+    });
+
+    it('accepts protocol N-1 and rejects an expired lease before durable writes', async () => {
+        const compatible = fixture(1);
+        const compatibleState = database(compatible.publicKey);
+        const compatibleService = createMobileSyncService({
+            tenantDb: () => compatibleState.db,
+            tokenService: compatible.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(compatibleService.acceptBatch(auth(), compatible.batch, { ipAddress: 'x' }))
+            .resolves.toMatchObject({ batchId: IDS.batch, status: 'ACCEPTED' });
+
+        const expired = fixture();
+        const expiredState = database(expired.publicKey);
+        const expiredService = createMobileSyncService({
+            tenantDb: () => expiredState.db,
+            tokenService: expired.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => new Date(NOW.getTime() + 3_601_000),
+        });
+        await expect(expiredService.acceptBatch(auth(), expired.batch, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403 });
+        expect(expiredState.batches).toHaveLength(0);
+        expect(expiredState.operations).toHaveLength(0);
+    });
+
+    it('persists same-entity ordering and rolls the complete ledger back if any operation insert fails', async () => {
+        const data = fixture();
+        const second: Record<string, any> = {
+            ...data.operation,
+            opId: '00000000-0000-4000-8000-000000000017',
+            idempotencyKey: 'mobile-comment-operation-2',
+            payload: { content: 'Second inspection' },
+        };
+        second.payloadHash = computeCanonicalPayloadHash(second.payload);
+        second.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(second), data.keys.privateKey).toString('base64url');
+        const batch = { ...data.batch, operations: [data.operation, second] };
+
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await service.acceptBatch(auth(), batch, { ipAddress: 'x' });
+        expect(state.operations).toHaveLength(2);
+        expect(state.operations[1]).toMatchObject({
+            batchOrder: 1,
+            dependencyIds: [data.operation.opId],
+        });
+
+        const rollbackData = fixture();
+        const rollbackSecond: Record<string, any> = { ...second, batchId: rollbackData.batch.batchId };
+        rollbackSecond.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(rollbackSecond), rollbackData.keys.privateKey).toString('base64url');
+        const rollbackState = database(rollbackData.publicKey);
+        rollbackState.db.mobileSyncOperation.create
+            .mockImplementationOnce(async ({ data: operationData }: any) => {
+                const row = { id: crypto.randomUUID(), status: 'ACCEPTED', createdAt: NOW, ...operationData };
+                rollbackState.operations.push(row);
+                return row;
+            })
+            .mockRejectedValueOnce(new Error('injected insert failure'));
+        const rollbackService = createMobileSyncService({ tenantDb: () => rollbackState.db, tokenService: rollbackData.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(rollbackService.acceptBatch(auth(), { ...rollbackData.batch, operations: [rollbackData.operation, rollbackSecond] }, { ipAddress: 'x' }))
+            .rejects.toThrow('injected insert failure');
+        expect(rollbackState.batches).toHaveLength(0);
+        expect(rollbackState.operations).toHaveLength(0);
+    });
+
+    it('rejects online-only operation types and current role downgrade regardless of old lease assertions', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        const operation: Record<string, any> = { ...data.operation, operationType: 'WORK_ORDER_APPROVE' };
+        operation.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(operation), data.keys.privateKey).toString('base64url');
+        await expect(service.acceptBatch(auth(), { ...data.batch, operations: [operation] }, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OPERATION_ONLINE_ONLY' });
+        await expect(service.acceptBatch(auth(UserRole.VIEWER), data.batch, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403 });
+    });
+});

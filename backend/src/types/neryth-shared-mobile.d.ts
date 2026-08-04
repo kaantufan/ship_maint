@@ -13,4 +13,26 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').OfflineAuthorizationLeaseSchema;
     export const MobilePushRegistrationSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobilePushRegistrationSchema;
+    export const MobileSyncBatchRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequestSchema;
+    export const MobileSyncBatchStatusRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchStatusRequestSchema;
+    export const MobileSyncChangesRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncChangesRequestSchema;
+    export const MobileAttachmentInitRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequestSchema;
+    export const MobileAttachmentCompleteRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequestSchema;
+    export const MobileDeletionRequestCreateSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCreateSchema;
+    export const MobileDeletionRequestQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestQuerySchema;
+    export type MobileSyncBatchRequest =
+        import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
+    export type MobileOperationEnvelope =
+        import('../../../shared/dist/types/mobile/index').MobileOperationEnvelope;
+    export type MobileAttachmentInitRequest =
+        import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequest;
+    export type MobileAttachmentCompleteRequest =
+        import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequest;
 }

@@ -1,0 +1,113 @@
+import { LogAction } from '@prisma/client';
+import { MobileDeletionRequestCreateSchema } from '@neryth/shared/mobile';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import {
+    MOBILE_SCHEMA_VERSION,
+    assertSupportedMobileProtocol,
+} from './mobileSyncProtocol';
+
+type RequestContext = { ipAddress: string; requestId?: string };
+
+function response(row: any) {
+    return {
+        deletionRequestId: row.id,
+        status: row.status,
+        requestedAt: row.requestedAt.toISOString(),
+        pseudonymizationComplete: row.status === 'COMPLETED',
+        legalAuditReferencesPreserved: true,
+    };
+}
+
+export function createMobileDeletionService(dependencies: {
+    tenantDb: (companyId: string) => any;
+    now?: () => Date;
+}) {
+    const now = dependencies.now ?? (() => new Date());
+
+    async function create(auth: MobileAuthContext, input: unknown, context: RequestContext) {
+        const parsed = MobileDeletionRequestCreateSchema.safeParse(input);
+        if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
+        assertSupportedMobileProtocol(parsed.data.protocolVersion);
+        if (parsed.data.schemaVersion !== MOBILE_SCHEMA_VERSION) {
+            throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Deletion request schema is unsupported');
+        }
+        const db = dependencies.tenantDb(auth.user.companyId);
+        const result = await db.$transaction(async (tx: any) => {
+            const existing = await tx.mobileDeletionRequest.findFirst({ where: { userId: auth.user.id } });
+            const requestedAt = now();
+            const row = existing ?? await tx.mobileDeletionRequest.create({
+                data: {
+                    companyId: auth.user.companyId,
+                    userId: auth.user.id,
+                    deviceId: auth.device.id,
+                    status: 'PSEUDONYMIZATION_PENDING',
+                    reason: parsed.data.reason,
+                    requestedAt,
+                },
+            });
+            await tx.refreshToken.updateMany({
+                where: { userId: auth.user.id, revokedAt: null },
+                data: { revokedAt: requestedAt },
+            });
+            await tx.deviceSession.updateMany({
+                where: { userId: auth.user.id, isActive: true },
+                data: { isActive: false, deleteConfirmToken: null, deleteConfirmExpires: null },
+            });
+            await tx.mobileDevice.updateMany({
+                where: { userId: auth.user.id, revokedAt: null },
+                data: {
+                    isActive: false,
+                    revokedAt: requestedAt,
+                    revokeReason: 'ACCOUNT_DELETION_REQUESTED',
+                    refreshTokenHash: null,
+                    previousRefreshTokenHash: null,
+                    refreshExpiresAt: null,
+                },
+            });
+            await tx.mobilePushToken.updateMany({
+                where: { userId: auth.user.id, revokedAt: null },
+                data: { revokedAt: requestedAt },
+            });
+            const userState = await tx.user.findFirst({ where: { id: auth.user.id }, select: { updatedAt: true } });
+            if (!userState) throw new MobileApiError(404, 'MOBILE_DELETION_REQUEST_NOT_FOUND', 'Deletion request principal not found');
+            const authorizationRevokedAt = new Date(Math.max(requestedAt.getTime(), userState.updatedAt.getTime() + 1));
+            const userRevoked = await tx.user.updateMany({
+                where: { id: auth.user.id, updatedAt: userState.updatedAt },
+                data: { updatedAt: authorizationRevokedAt },
+            });
+            if (userRevoked.count !== 1) {
+                throw new MobileApiError(409, 'MOBILE_DELETION_REQUEST_RETRY', 'Authorization changed while the deletion request was being recorded; retry the request');
+            }
+            await tx.activityLog.create({
+                data: {
+                    userId: auth.user.id,
+                    userNameSnapshot: auth.user.name,
+                    action: LogAction.DELETE,
+                    entityType: 'MobileDeletionRequest',
+                    entityId: row.id,
+                    description: 'MOBILE_ACCOUNT_DELETION_REQUESTED',
+                    eventCode: 'MOBILE_ACCOUNT_DELETION_REQUESTED',
+                    category: 'PRIVACY',
+                    companyId: auth.user.companyId,
+                    requestId: context.requestId,
+                    ipAddress: context.ipAddress,
+                    outcome: 'PSEUDONYMIZATION_PENDING',
+                    metadata: { reasonProvided: Boolean(parsed.data.reason), sessionsRevoked: true, replayed: Boolean(existing) },
+                },
+            });
+            return { row, replayed: Boolean(existing) };
+        });
+        return { ...response(result.row), replayed: result.replayed };
+    }
+
+    async function current(auth: MobileAuthContext) {
+        const db = dependencies.tenantDb(auth.user.companyId);
+        const row = await db.mobileDeletionRequest.findFirst({ where: { userId: auth.user.id } });
+        return row ? response(row) : null;
+    }
+
+    return { create, current };
+}
+
+export const mobileDeletionService = createMobileDeletionService({ tenantDb: getTenantPrisma });
