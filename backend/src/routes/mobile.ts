@@ -4,6 +4,7 @@ import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
 import { authenticateMobile, mobileErrorBody } from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
+import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -104,7 +105,7 @@ router.post('/auth/challenge', mobileChallengeLimiter, route(async (req, res) =>
 router.post('/auth/login', mobileLoginLimiter, route(async (req, res) => {
     const body = exactObject(req.body, ['challengeToken', 'identifier', 'password', 'integritySignals']);
     const result = await mobileAuthService.login({
-        challengeToken: requiredString(body, 'challengeToken', 12_288),
+        challengeToken: requiredString(body, 'challengeToken', MOBILE_CHALLENGE_TOKEN_MAX_LENGTH),
         identifier: requiredString(body, 'identifier', 320),
         password: requiredString(body, 'password', 1_024),
         integritySignals: body.integritySignals,

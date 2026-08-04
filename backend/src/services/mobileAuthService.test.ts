@@ -11,6 +11,10 @@ import {
     type MobileChallengeRecord,
     type MobileChallengeStore,
 } from './mobileAuthService';
+import {
+    MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH,
+    MOBILE_CHALLENGE_TOKEN_MAX_LENGTH,
+} from './mobileTokenService';
 
 const SECRET = 'mobile-auth-service-test-secret-with-adequate-length';
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
@@ -101,6 +105,69 @@ function deviceFor(currentUser = user()) {
         refreshGeneration: 1,
         refreshExpiresAt: new Date('2026-09-01T00:00:00.000Z'),
     };
+}
+
+type RefreshRevocationScenario = 'digest-mismatch' | 'account-ineligible' | 'authorization-changed' | 'cas-loss';
+
+function refreshRevocationHarness(scenario: RefreshRevocationScenario, auditFails = false) {
+    const tokenUser = user();
+    const currentUser = scenario === 'account-ineligible'
+        ? { ...tokenUser, isActive: false }
+        : scenario === 'authorization-changed'
+            ? user(UserRole.MANAGER)
+            : tokenUser;
+    const committed = {
+        device: { ...deviceFor(tokenUser), refreshTokenHash: '', previousRefreshTokenHash: null as string | null },
+        push: { revokedAt: null as Date | null },
+        audits: [] as Array<Record<string, unknown>>,
+    };
+    const db = {
+        $transaction: async (callback: (tx: any) => Promise<unknown>) => {
+            const draft = structuredClone(committed);
+            const tx = {
+                mobileDevice: {
+                    findFirst: vi.fn(async () => draft.device.isActive ? { ...draft.device } : null),
+                    updateMany: vi.fn(async ({ where, data }: any) => {
+                        if (where.refreshTokenHash !== undefined && scenario === 'cas-loss') return { count: 0 };
+                        Object.assign(draft.device, data);
+                        return { count: 1 };
+                    }),
+                },
+                mobilePushToken: {
+                    updateMany: vi.fn(async ({ data }: any) => {
+                        Object.assign(draft.push, data);
+                        return { count: 1 };
+                    }),
+                },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                activityLog: {
+                    create: vi.fn(async ({ data }: any) => {
+                        if (auditFails) throw new Error('audit unavailable');
+                        draft.audits.push(structuredClone(data));
+                        return {};
+                    }),
+                },
+            };
+            const result = await callback(tx);
+            Object.assign(committed.device, draft.device);
+            Object.assign(committed.push, draft.push);
+            committed.audits.splice(0, committed.audits.length, ...draft.audits);
+            return result;
+        },
+    };
+    const service = buildService(db);
+    const refreshToken = service.tokenService.issueRefreshToken({
+        companyId: COMPANY_ID,
+        userId: USER_ID,
+        deviceId: DEVICE_ID,
+        deviceSessionId: SESSION_ID,
+        authzVersion: buildUserAuthorizationVersion(tokenUser),
+        refreshGeneration: 1,
+    }, Math.floor(NOW.getTime() / 1_000));
+    committed.device.refreshTokenHash = scenario === 'digest-mismatch'
+        ? crypto.createHash('sha256').update('different-refresh-token').digest('hex')
+        : crypto.createHash('sha256').update(refreshToken).digest('hex');
+    return { committed, refreshToken, service };
 }
 
 describe('mobile auth service boundaries', () => {
@@ -243,6 +310,70 @@ describe('mobile auth service boundaries', () => {
             publicKey: 'k'.repeat(4_097),
         })).rejects.toMatchObject({ statusCode: 400, code: 'MOBILE_AUTH_REQUEST_INVALID' });
         expect(db.user.findFirst).not.toHaveBeenCalled();
+        expect(store.store).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-printable public-key expansion before user or challenge-store work', async () => {
+        const store = atomicChallengeStore();
+        const db = { user: { findFirst: vi.fn() } };
+        const service = buildService(db, undefined, store);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+
+        await expect(service.issueChallenge({
+            workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            publicKey: '\u0000'.repeat(MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH),
+        })).rejects.toMatchObject({ statusCode: 400, code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        expect(db.user.findFirst).not.toHaveBeenCalled();
+        expect(store.store).not.toHaveBeenCalled();
+    });
+
+    it('accepts the maximum printable public key and issues a verifier-compatible bounded token', async () => {
+        const store = atomicChallengeStore();
+        const service = buildService({ user: { findFirst: vi.fn().mockResolvedValue(user()) } }, undefined, store);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+        const publicKey = 'A'.repeat(MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH);
+
+        const issued = await service.issueChallenge({
+            workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            publicKey,
+        });
+
+        expect(issued.challengeToken.length).toBeLessThanOrEqual(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH);
+        expect(service.tokenService.verifyChallengeToken(
+            issued.challengeToken,
+            Math.floor(NOW.getTime() / 1_000),
+        ).publicKey).toBe(publicKey);
+        expect(store.store).toHaveBeenCalledOnce();
+    });
+
+    it('rejects post-seal challenge expansion canonically without storing an unusable challenge', async () => {
+        const store = atomicChallengeStore();
+        const db = { user: { findFirst: vi.fn().mockResolvedValue(user()) } };
+        const service = buildService(db, undefined, store);
+        const workspaceToken = service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000));
+
+        await expect(service.issueChallenge({
+            workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: '\u0000'.repeat(160),
+            platform: 'IOS',
+            osVersion: '\u0000'.repeat(80),
+            appVersion: '\u0000'.repeat(80),
+            publicKey: 'A'.repeat(MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH),
+        })).rejects.toMatchObject({
+            statusCode: 400,
+            code: 'MOBILE_AUTH_REQUEST_INVALID',
+            message: 'Mobile challenge request is invalid',
+        });
         expect(store.store).not.toHaveBeenCalled();
     });
 
@@ -412,6 +543,73 @@ describe('mobile auth service boundaries', () => {
         expect(mutable.isActive).toBe(false);
     });
 
+    it.each([
+        ['digest-mismatch', 'REFRESH_REPLAY', 'MOBILE_REFRESH_REVOKED_REPLAY', 'MOBILE_REFRESH_INVALID'],
+        ['account-ineligible', 'ACCOUNT_NOT_ELIGIBLE', 'MOBILE_REFRESH_REVOKED_ACCOUNT_INELIGIBLE', 'MOBILE_REFRESH_INVALID'],
+        ['authorization-changed', 'AUTHORIZATION_CHANGED', 'MOBILE_REFRESH_REVOKED_AUTHORIZATION_CHANGED', 'MOBILE_AUTHORIZATION_CHANGED'],
+        ['cas-loss', 'REFRESH_CAS_LOSS', 'MOBILE_REFRESH_REVOKED_CAS_LOSS', 'MOBILE_REFRESH_INVALID'],
+    ] as const)(
+        'atomically revokes device and push state with an exact non-PII audit for %s',
+        async (scenario, reason, eventCode, errorCode) => {
+            const { committed, refreshToken, service } = refreshRevocationHarness(scenario);
+
+            await expect(service.refresh(refreshToken, {
+                ipAddress: '127.0.0.1',
+                userAgent: 'sensitive-user-agent',
+                requestId: 'refresh-request-id',
+            })).rejects.toMatchObject({ code: errorCode });
+
+            expect(committed.device).toMatchObject({
+                isActive: false,
+                revokedAt: NOW,
+                revokeReason: reason,
+                refreshTokenHash: null,
+                previousRefreshTokenHash: null,
+                refreshExpiresAt: null,
+            });
+            expect(committed.push.revokedAt).toEqual(NOW);
+            expect(committed.audits).toEqual([{
+                action: 'UPDATE',
+                entityType: 'MobileDevice',
+                entityId: DEVICE_ID,
+                description: eventCode,
+                eventCode,
+                category: 'USER_SESSION',
+                metadata: { reason },
+                companyId: COMPANY_ID,
+                requestId: 'refresh-request-id',
+                outcome: 'REVOKED',
+            }]);
+            expect(JSON.stringify(committed.audits)).not.toContain(refreshToken);
+            expect(JSON.stringify(committed.audits)).not.toContain('sensitive-user-agent');
+            expect(JSON.stringify(committed.audits)).not.toContain('crew@example.com');
+        },
+    );
+
+    it.each([
+        'digest-mismatch',
+        'account-ineligible',
+        'authorization-changed',
+        'cas-loss',
+    ] as const)('rolls back every refresh security revocation when its required audit fails for %s', async (scenario) => {
+        const { committed, refreshToken, service } = refreshRevocationHarness(scenario, true);
+
+        await expect(service.refresh(refreshToken, {
+            ipAddress: '127.0.0.1',
+            userAgent: 'test',
+            requestId: 'refresh-request-id',
+        })).rejects.toThrow('audit unavailable');
+
+        expect(committed.device).toMatchObject({
+            isActive: true,
+            revokedAt: null,
+        });
+        expect(committed.device).not.toHaveProperty('revokeReason');
+        expect(committed.device.refreshTokenHash).not.toBeNull();
+        expect(committed.push.revokedAt).toBeNull();
+        expect(committed.audits).toEqual([]);
+    });
+
     it('revokes device and push state when concurrent refresh CAS loses after a valid read', async () => {
         const current = user();
         const mutable = { ...deviceFor(current), refreshTokenHash: '', isActive: true };
@@ -438,7 +636,7 @@ describe('mobile auth service boundaries', () => {
                 }
                 return { count: 0 };
             }
-            if (data.revokeReason === 'REFRESH_REPLAY') Object.assign(mutable, data);
+            if (data.revokeReason) Object.assign(mutable, data);
             return { count: 1 };
         });
         const tx = {
@@ -462,7 +660,7 @@ describe('mobile auth service boundaries', () => {
         const winner = results.find((result): result is PromiseFulfilledResult<any> => result.status === 'fulfilled');
         expect(winner).toBeDefined();
         expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
-        expect(mutable).toMatchObject({ isActive: false, revokeReason: 'REFRESH_REPLAY' });
+        expect(mutable).toMatchObject({ isActive: false, revokeReason: 'REFRESH_CAS_LOSS' });
         expect(tx.mobilePushToken.updateMany).toHaveBeenCalled();
         await expect(service.authenticate(winner!.value.accessToken))
             .rejects.toMatchObject({ code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });

@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
 import router, { createMobilePublicLimiter } from './mobile';
+import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -45,6 +46,13 @@ describe('mobile route contract', () => {
         };
         expect(MobilePushRegistrationSchema.parse(registration)).toEqual(registration);
         expect(() => MobilePushRegistrationSchema.parse({ ...registration, companyId: 'client-authority' })).toThrow();
+    });
+
+    it('uses the token service challenge ceiling at the login route boundary', () => {
+        const routeSource = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
+        expect(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH).toBeGreaterThan(0);
+        expect(routeSource).toContain("requiredString(body, 'challengeToken', MOBILE_CHALLENGE_TOKEN_MAX_LENGTH)");
+        expect(routeSource).not.toContain("requiredString(body, 'challengeToken', 12_288)");
     });
 
     it('enforces the dedicated limiter with a canonical error shape', async () => {

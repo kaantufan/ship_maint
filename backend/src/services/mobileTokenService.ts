@@ -8,6 +8,10 @@ const CHALLENGE_TTL_SECONDS = 2 * 60;
 const ACCESS_TTL_SECONDS = 15 * 60;
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MOBILE_TENANT_ROLES = new Set(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']);
+export const MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH = 4_096;
+export const MOBILE_CHALLENGE_TOKEN_MAX_LENGTH = 8_192;
+const MOBILE_WORKSPACE_TOKEN_MAX_LENGTH = 4_096;
+const MOBILE_PUBLIC_KEY_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
 type TenantRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
@@ -114,6 +118,19 @@ export class MobileTokenError extends Error {
     }
 }
 
+export function isValidMobileChallengePublicKey(value: unknown): value is string {
+    return typeof value === 'string'
+        && value.length > 0
+        && value.length <= MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH
+        && MOBILE_PUBLIC_KEY_PATTERN.test(value);
+}
+
+export function assertMobileChallengeTokenLength(token: string): void {
+    if (token.length > MOBILE_CHALLENGE_TOKEN_MAX_LENGTH) {
+        throw new MobileTokenError('Mobile challenge token exceeds the supported size');
+    }
+}
+
 /**
  * Shared mobile DTOs require a positive signed 32-bit version. This is a stable
  * cache/mismatch signal only. Authorization always compares the complete
@@ -165,7 +182,9 @@ export function createMobileTokenService(secret: string) {
     }
 
     function verifyOpaque<T extends OpaqueEnvelope>(token: string, expectedType: T['type'], nowSeconds: number): T {
-        const maximumLength = expectedType === 'mobile_challenge' ? 12_288 : 4_096;
+        const maximumLength = expectedType === 'mobile_challenge'
+            ? MOBILE_CHALLENGE_TOKEN_MAX_LENGTH
+            : MOBILE_WORKSPACE_TOKEN_MAX_LENGTH;
         if (typeof token !== 'string' || token.length < 32 || token.length > maximumLength) throw new MobileTokenError();
         const parts = token.split('.');
         if (parts.length !== 6 || parts[0] !== 'v1' || parts[5] !== 'm') throw new MobileTokenError();
@@ -245,12 +264,17 @@ export function createMobileTokenService(secret: string) {
             claims: Omit<ChallengeTokenClaims, 'type' | 'iat' | 'exp' | 'jti'>,
             nowSeconds = Math.floor(Date.now() / 1_000),
         ): string {
-            return issueOpaque({
+            if (claims.publicKey !== null && !isValidMobileChallengePublicKey(claims.publicKey)) {
+                throw new MobileTokenError('Invalid publicKey');
+            }
+            const token = issueOpaque({
                 ...claims,
                 eligible: claims.eligible ? 1 : 0,
                 type: 'mobile_challenge',
                 exp: nowSeconds + CHALLENGE_TTL_SECONDS,
             } as any, nowSeconds);
+            assertMobileChallengeTokenLength(token);
+            return token;
         },
         verifyChallengeToken(token: string, nowSeconds = Math.floor(Date.now() / 1_000)): ChallengeTokenClaims {
             const payload = verifyOpaque<SerializedChallengeTokenClaims>(token, 'mobile_challenge', nowSeconds);
@@ -268,7 +292,7 @@ export function createMobileTokenService(secret: string) {
                 || (payload.platform !== 'IOS' && payload.platform !== 'ANDROID')
                 || (payload.osVersion !== null && (typeof payload.osVersion !== 'string' || payload.osVersion.length > 80))
                 || (payload.appVersion !== null && (typeof payload.appVersion !== 'string' || payload.appVersion.length > 80))
-                || (payload.publicKey !== null && (typeof payload.publicKey !== 'string' || payload.publicKey.length > 4_096))
+                || (payload.publicKey !== null && !isValidMobileChallengePublicKey(payload.publicKey))
             ) throw new MobileTokenError();
             return { ...payload, eligible: payload.eligible === 1 };
         },

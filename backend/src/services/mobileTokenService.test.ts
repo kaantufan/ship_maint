@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import jwt from 'jsonwebtoken';
 import {
+    assertMobileChallengeTokenLength,
     createMobileTokenService,
+    MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH,
+    MOBILE_CHALLENGE_TOKEN_MAX_LENGTH,
     toMobileWireAuthzVersion,
 } from './mobileTokenService';
 
@@ -94,5 +97,48 @@ describe('mobile token service', () => {
         expect(challenge).not.toContain('device-public-key');
         expect(() => service.verifyChallengeToken(challenge, 1_120)).toThrow();
         expect(() => service.verifyChallengeToken('x'.repeat(12_289), 1_001)).toThrow();
+    });
+
+    it('uses one challenge-token ceiling for issue and verify while accepting the maximum valid public key', () => {
+        const service = createMobileTokenService(SECRET);
+        const publicKey = 'A'.repeat(MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH);
+        const challenge = service.issueChallengeToken({
+            companyId: '00000000-0000-4000-8000-000000000001',
+            userId: '00000000-0000-4000-8000-000000000002',
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            identifierHash: 'c'.repeat(64),
+            challengeDigest: 'd'.repeat(64),
+            eligible: true,
+            installationId: '00000000-0000-4000-8000-000000000007',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            osVersion: '19.0',
+            appVersion: '1.0.0',
+            publicKey,
+        }, 1_000);
+
+        expect(challenge.length).toBeLessThanOrEqual(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH);
+        expect(service.verifyChallengeToken(challenge, 1_001).publicKey).toBe(publicKey);
+        expect(() => assertMobileChallengeTokenLength('x'.repeat(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH))).not.toThrow();
+        expect(() => assertMobileChallengeTokenLength('x'.repeat(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH + 1))).toThrow();
+        expect(() => service.verifyChallengeToken('x'.repeat(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH + 1), 1_001)).toThrow();
+    });
+
+    it('rejects non-printable public-key expansion before issuing a challenge token', () => {
+        const service = createMobileTokenService(SECRET);
+        expect(() => service.issueChallengeToken({
+            companyId: '00000000-0000-4000-8000-000000000001',
+            userId: '00000000-0000-4000-8000-000000000002',
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            identifierHash: 'c'.repeat(64),
+            challengeDigest: 'd'.repeat(64),
+            eligible: true,
+            installationId: '00000000-0000-4000-8000-000000000007',
+            deviceName: 'Test iPhone',
+            platform: 'IOS',
+            osVersion: null,
+            appVersion: null,
+            publicKey: '\u0000'.repeat(MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH),
+        }, 1_000)).toThrow();
     });
 });

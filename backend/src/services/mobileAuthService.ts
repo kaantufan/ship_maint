@@ -14,6 +14,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import {
     createMobileTokenService,
+    isValidMobileChallengePublicKey,
     MobileAccessClaims,
     MobileTokenError,
 } from './mobileTokenService';
@@ -29,6 +30,14 @@ const DUMMY_BCRYPT_HASH = '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3p
 const PUBLIC_MIN_LATENCY_MS = 200;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const GENERIC_AUTH_MESSAGE = 'Unable to complete mobile authentication';
+const REFRESH_REVOCATION_EVENTS = {
+    REFRESH_REPLAY: 'MOBILE_REFRESH_REVOKED_REPLAY',
+    ACCOUNT_NOT_ELIGIBLE: 'MOBILE_REFRESH_REVOKED_ACCOUNT_INELIGIBLE',
+    AUTHORIZATION_CHANGED: 'MOBILE_REFRESH_REVOKED_AUTHORIZATION_CHANGED',
+    REFRESH_CAS_LOSS: 'MOBILE_REFRESH_REVOKED_CAS_LOSS',
+} as const;
+
+type RefreshRevocationReason = keyof typeof REFRESH_REVOCATION_EVENTS;
 
 type RequestContext = {
     ipAddress: string;
@@ -104,6 +113,12 @@ function assertUuid(value: string, label: string): void {
 function assertOptionalBoundedString(value: string | undefined, maximum: number, label: string): void {
     if (value !== undefined && value.length > maximum) {
         throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', `${label} is invalid`);
+    }
+}
+
+function assertOptionalMobilePublicKey(value: string | undefined): void {
+    if (value !== undefined && !isValidMobileChallengePublicKey(value)) {
+        throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', 'publicKey is invalid');
     }
 }
 
@@ -207,6 +222,48 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         });
     }
 
+    async function revokeRefreshSecurityState(
+        db: any,
+        claims: { companyId: string; userId: string },
+        deviceId: string,
+        reason: RefreshRevocationReason,
+        context: RequestContext,
+    ): Promise<boolean> {
+        const revokedAt = now();
+        const revoked = await db.mobileDevice.updateMany({
+            where: { id: deviceId, userId: claims.userId, isActive: true, revokedAt: null },
+            data: {
+                isActive: false,
+                revokedAt,
+                revokeReason: reason,
+                refreshTokenHash: null,
+                previousRefreshTokenHash: null,
+                refreshExpiresAt: null,
+            },
+        });
+        if (revoked.count !== 1) return false;
+        await db.mobilePushToken.updateMany({
+            where: { deviceId, userId: claims.userId, revokedAt: null },
+            data: { revokedAt },
+        });
+        const eventCode = REFRESH_REVOCATION_EVENTS[reason];
+        await db.activityLog.create({
+            data: {
+                action: LogAction.UPDATE,
+                entityType: 'MobileDevice',
+                entityId: deviceId,
+                description: eventCode,
+                eventCode,
+                category: 'USER_SESSION',
+                metadata: { reason } as Prisma.InputJsonValue,
+                companyId: claims.companyId,
+                requestId: context.requestId,
+                outcome: 'REVOKED',
+            },
+        });
+        return true;
+    }
+
     async function currentUser(db: any, userId: string) {
         return db.user.findFirst({
             where: { id: userId },
@@ -287,7 +344,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
         assertOptionalBoundedString(input.osVersion, 80, 'osVersion');
         assertOptionalBoundedString(input.appVersion, 80, 'appVersion');
-        assertOptionalBoundedString(input.publicKey, 4_096, 'publicKey');
+        assertOptionalMobilePublicKey(input.publicKey);
         let workspace;
         try {
             workspace = tokenService.verifyWorkspaceToken(input.workspaceToken, Math.floor(now().getTime() / 1_000));
@@ -327,6 +384,30 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             }
         }
 
+        let challengeToken: string;
+        try {
+            challengeToken = tokenService.issueChallengeToken({
+                companyId: workspace.companyId,
+                userId,
+                deviceId,
+                identifierHash: digest(identifier),
+                challengeDigest,
+                eligible,
+                installationId: input.installationId,
+                deviceName: input.deviceName,
+                platform: input.platform,
+                osVersion: input.osVersion || null,
+                appVersion: input.appVersion || null,
+                publicKey: input.publicKey || null,
+            }, Math.floor(now().getTime() / 1_000));
+        } catch (error) {
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            if (error instanceof MobileTokenError) {
+                throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', 'Mobile challenge request is invalid');
+            }
+            throw error;
+        }
+
         const record: MobileChallengeRecord = {
             deviceId,
             challengeDigest,
@@ -337,21 +418,6 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             await padPublicResponse(startedAt, minimumPublicLatencyMs);
             throw new MobileApiError(503, 'MOBILE_AUTH_UNAVAILABLE', 'Mobile authentication is unavailable');
         }
-
-        const challengeToken = tokenService.issueChallengeToken({
-            companyId: workspace.companyId,
-            userId,
-            deviceId,
-            identifierHash: digest(identifier),
-            challengeDigest,
-            eligible,
-            installationId: input.installationId,
-            deviceName: input.deviceName,
-            platform: input.platform,
-            osVersion: input.osVersion || null,
-            appVersion: input.appVersion || null,
-            publicKey: input.publicKey || null,
-        }, Math.floor(now().getTime() / 1_000));
         await padPublicResponse(startedAt, minimumPublicLatencyMs);
         return {
             challenge,
@@ -637,14 +703,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 || device.refreshGeneration !== claims.refreshGeneration
             ) {
                 if (device) {
-                    await tx.mobileDevice.updateMany({
-                        where: { id: device.id, userId: claims.userId, isActive: true },
-                        data: { isActive: false, revokedAt: now(), revokeReason: 'REFRESH_REPLAY' },
-                    });
-                    await tx.mobilePushToken.updateMany({
-                        where: { deviceId: device.id, userId: claims.userId, revokedAt: null },
-                        data: { revokedAt: now() },
-                    });
+                    await revokeRefreshSecurityState(tx, claims, device.id, 'REFRESH_REPLAY', context);
                 }
                 return { error: 'MOBILE_REFRESH_INVALID' as const };
             }
@@ -652,10 +711,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             try {
                 assertEligibleUser(user);
             } catch {
-                await tx.mobileDevice.updateMany({
-                    where: { id: device.id, userId: claims.userId },
-                    data: { isActive: false, revokedAt: now(), revokeReason: 'ACCOUNT_NOT_ELIGIBLE' },
-                });
+                await revokeRefreshSecurityState(tx, claims, device.id, 'ACCOUNT_NOT_ELIGIBLE', context);
                 return { error: 'MOBILE_REFRESH_INVALID' as const };
             }
             if (featureEnabled(user, 'mobileAccessDisabled')) {
@@ -663,10 +719,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             }
             const authzFingerprint = buildUserAuthorizationVersion(user);
             if (!safeEqual(claims.authzVersion, authzFingerprint) || !safeEqual(device.authzFingerprint || '', authzFingerprint)) {
-                await tx.mobileDevice.updateMany({
-                    where: { id: device.id, userId: claims.userId },
-                    data: { isActive: false, revokedAt: now(), revokeReason: 'AUTHORIZATION_CHANGED' },
-                });
+                await revokeRefreshSecurityState(tx, claims, device.id, 'AUTHORIZATION_CHANGED', context);
                 return { error: 'MOBILE_AUTHORIZATION_CHANGED' as const };
             }
             const nextGeneration = claims.refreshGeneration + 1;
@@ -703,21 +756,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 // winner committed its CAS. Revoke after the failed CAS in the
                 // same transaction so no token issued by either request remains
                 // usable once the loser commits.
-                await tx.mobileDevice.updateMany({
-                    where: { id: device.id, userId: user.id, isActive: true },
-                    data: {
-                        isActive: false,
-                        revokedAt: now(),
-                        revokeReason: 'REFRESH_REPLAY',
-                        refreshTokenHash: null,
-                        previousRefreshTokenHash: null,
-                        refreshExpiresAt: null,
-                    },
-                });
-                await tx.mobilePushToken.updateMany({
-                    where: { deviceId: device.id, userId: user.id, revokedAt: null },
-                    data: { revokedAt: now() },
-                });
+                await revokeRefreshSecurityState(tx, claims, device.id, 'REFRESH_CAS_LOSS', context);
                 return { error: 'MOBILE_REFRESH_INVALID' as const };
             }
             await writeAudit(tx, user, LogAction.UPDATE, 'MOBILE_REFRESH_ROTATED', 'MobileDevice', device.id, context, {
@@ -748,7 +787,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(auth.user.companyId);
         assertOptionalBoundedString(input.osVersion, 80, 'osVersion');
         assertOptionalBoundedString(input.appVersion, 80, 'appVersion');
-        assertOptionalBoundedString(input.publicKey, 4_096, 'publicKey');
+        assertOptionalMobilePublicKey(input.publicKey);
         const updated = await db.$transaction(async (tx: any) => {
             const result = await tx.mobileDevice.updateMany({
                 where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
