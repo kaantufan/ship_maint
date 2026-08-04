@@ -80,6 +80,53 @@ $ git diff --check
 PASS
 ```
 
+## Sync-ingress review corrections
+
+Date: 2026-08-05
+
+- `MobileChangeSequenceSchema` now performs its lexical and 19-digit boundary
+  checks before invoking `BigInt`. Full `MobileChangeEventSchema.safeParse`
+  hostile tests prove malformed `abc` and `1x` values return `success: false`
+  without throwing.
+- Device signatures now accept canonical padded standard base64 or canonical
+  unpadded base64url only. Impossible `length % 4 === 1` base64url values,
+  invalid/misplaced padding, mixed alphabets, whitespace, and out-of-bound
+  lengths are rejected before backend cryptographic verification.
+
+RED evidence:
+
+```text
+$ npm --prefix shared test -- --run types/mobile/sync-requests.test.ts
+Test Files  1 failed (1)
+Tests       2 failed | 6 passed (8)
+```
+
+The failures reproduced both the thrown `SyntaxError` and the over-permissive
+signature acceptance. Final verification:
+
+```text
+$ npm --prefix shared run typecheck
+PASS
+
+$ npm --prefix shared test
+Test Files  2 passed (2)
+Tests       15 passed (15)
+
+$ npm --prefix shared run build
+PASS
+
+$ npm --prefix shared run test:legacy-barrel
+Legacy @shared/types source-barrel resolution passed without zod resolution.
+
+$ node --input-type=module --eval "import('@neryth/shared/mobile')..."
+PASS from `shared/`.
+
+$ git diff --check
+PASS
+```
+
+No backend or mobile source was opened, modified, or staged for this correction.
+
 ## Task 4 sync-ingress amendment
 
 Date: 2026-08-05

@@ -82,10 +82,17 @@ describe('mobile Task 4 request contracts', () => {
       baseVersion: 'v'.repeat(256),
       deviceSignature: 'a'.repeat(MOBILE_MAX_SIGNATURE_LENGTH),
     })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcA==',
+    })).success).toBe(true);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ state: MobileOperationState.ACCEPTED })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse({ ...operation(), dependsOn: [] }).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: '' })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'not a base64 signature' })).success).toBe(false);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'a'.repeat(17) })).success).toBe(false);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}===` })).success).toBe(false);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}=` })).success).toBe(false);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}+_` })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'a'.repeat(MOBILE_MAX_SIGNATURE_LENGTH + 1) })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ baseVersion: 'v'.repeat(257) })).success).toBe(false);
   });
@@ -148,6 +155,10 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileChangeEventSchema.safeParse({ ...change, sequence: 9_007_199_254_740_993 }).success).toBe(false);
     expect(MobileChangeEventSchema.safeParse({ ...change, sequence: '0' }).success).toBe(false);
     expect(MobileChangeEventSchema.safeParse({ ...change, sequence: '9223372036854775808' }).success).toBe(false);
+    for (const malformedSequence of ['abc', '1x']) {
+      expect(() => MobileChangeEventSchema.safeParse({ ...change, sequence: malformedSequence })).not.toThrow();
+      expect(MobileChangeEventSchema.safeParse({ ...change, sequence: malformedSequence }).success).toBe(false);
+    }
   });
 
   it('validates strict sync status and changes request inputs', () => {

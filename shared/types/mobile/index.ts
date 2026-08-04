@@ -16,10 +16,16 @@ const OpaqueCursorSchema = z.string()
   .min(1)
   .max(MOBILE_MAX_CURSOR_LENGTH)
   .regex(/^[\x21-\x7e]+$/, 'Expected an opaque cursor');
+const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const DeviceSignatureSchema = z.string()
   .min(16)
   .max(MOBILE_MAX_SIGNATURE_LENGTH)
-  .regex(/^(?:[A-Za-z0-9+/]+={0,2}|[A-Za-z0-9_-]+)$/, 'Expected a base64 or base64url signature');
+  .refine(
+    (value) => BASE64_PATTERN.test(value)
+      || (BASE64URL_PATTERN.test(value) && value.length % 4 !== 1),
+    'Expected canonical base64 or unpadded base64url signature',
+  );
 const OfflineLeaseTokenSchema = z.string()
   .min(1)
   .max(MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH)
@@ -308,10 +314,16 @@ export const MobileOperationResultSchema = z.object({
   processedAt: IsoTimestampSchema,
 }).strict();
 
-export const MobileChangeSequenceSchema = z.string()
-  .max(19)
-  .regex(/^[1-9][0-9]*$/, 'Expected a positive decimal sequence')
-  .refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n, 'Sequence exceeds PostgreSQL BIGINT');
+export const MobileChangeSequenceSchema = z.string().superRefine((value, context) => {
+  if (value.length > 19 || !/^[1-9][0-9]*$/.test(value)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a positive decimal sequence' });
+    return;
+  }
+
+  if (BigInt(value) > 9_223_372_036_854_775_807n) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Sequence exceeds PostgreSQL BIGINT' });
+  }
+});
 
 export const MobileChangeEventSchema = z.object({
   sequence: MobileChangeSequenceSchema,
