@@ -1,6 +1,7 @@
 import logger from '../config/logger';
 import { mobileSyncProcessor } from '../services/mobileSyncProcessor';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { prisma } from '../config/database';
 
 /**
  * PostgreSQL is the durable source of truth. Queue/poller integrations may call
@@ -22,6 +23,7 @@ export async function processDurableMobileBatch(companyId: string, batchId: stri
  */
 export async function pollDurableMobileBatches(companyId: string, limit = 25) {
     const db = getTenantPrisma(companyId);
+    await db.mobileSyncSnapshot.deleteMany({ where: { expiresAt: { lte: new Date() } } });
     const batches = await db.mobileSyncBatch.findMany({
         where: {
             status: { in: ['ACCEPTED', 'PROCESSING'] },
@@ -38,4 +40,121 @@ export async function pollDurableMobileBatches(companyId: string, limit = 25) {
     });
     for (const batch of batches) await processDurableMobileBatch(companyId, batch.id);
     return { discovered: batches.length };
+}
+
+export async function reclaimStaleMobileOperations(companyId: string, staleBefore: Date, currentTime = new Date()) {
+    const db = getTenantPrisma(companyId);
+    const reclaimed = await db.mobileSyncOperation.updateMany({
+        where: {
+            status: 'PROCESSING',
+            lockedAt: { lte: staleBefore },
+        },
+        data: {
+            status: 'RETRYABLE',
+            availableAt: currentTime,
+            lockedAt: null,
+            lockToken: null,
+            retryAfterSeconds: 0,
+            errorCode: 'MOBILE_PROCESSING_LEASE_EXPIRED',
+            errorMessage: 'Processing lease expired and was recovered from PostgreSQL',
+        },
+    });
+    return { reclaimed: reclaimed.count };
+}
+
+type TimerHandle = ReturnType<typeof setInterval> & { unref?: () => void };
+
+export function createMobileSyncRecoveryRuntime(dependencies: {
+    discoverCompanyIds: (limit: number) => Promise<string[]>;
+    reclaim: (companyId: string, staleBefore: Date, currentTime: Date) => Promise<unknown>;
+    poll: (companyId: string, limit: number) => Promise<unknown>;
+    now?: () => Date;
+    intervalMs?: number;
+    staleAfterMs?: number;
+    maximumCompaniesPerSweep?: number;
+    batchLimit?: number;
+    schedule?: (callback: () => void, intervalMs: number) => TimerHandle;
+    clear?: (timer: TimerHandle) => void;
+}) {
+    const now = dependencies.now ?? (() => new Date());
+    const intervalMs = Math.max(1_000, dependencies.intervalMs ?? 15_000);
+    const staleAfterMs = Math.max(30_000, dependencies.staleAfterMs ?? 5 * 60_000);
+    const maximumCompaniesPerSweep = Math.max(1, Math.min(1_000, dependencies.maximumCompaniesPerSweep ?? 250));
+    const batchLimit = Math.max(1, Math.min(100, dependencies.batchLimit ?? 25));
+    const schedule = dependencies.schedule ?? ((callback, delay) => setInterval(callback, delay) as TimerHandle);
+    const clear = dependencies.clear ?? ((timer) => clearInterval(timer));
+    let timer: TimerHandle | null = null;
+    let inFlight: Promise<{ companies: number }> | null = null;
+
+    async function runOnce() {
+        if (inFlight) return inFlight;
+        inFlight = (async () => {
+            const currentTime = now();
+            const companyIds = (await dependencies.discoverCompanyIds(maximumCompaniesPerSweep)).slice(0, maximumCompaniesPerSweep);
+            for (const companyId of companyIds) {
+                try {
+                    await dependencies.reclaim(companyId, new Date(currentTime.getTime() - staleAfterMs), currentTime);
+                    await dependencies.poll(companyId, batchLimit);
+                } catch (error) {
+                    logger.error('Mobile sync recovery sweep failed for tenant', { companyId, error });
+                }
+            }
+            return { companies: companyIds.length };
+        })().finally(() => { inFlight = null; });
+        return inFlight;
+    }
+
+    function start() {
+        if (timer) return;
+        timer = schedule(() => { void runOnce(); }, intervalMs);
+        timer.unref?.();
+        void runOnce();
+    }
+
+    async function stop() {
+        if (timer) clear(timer);
+        timer = null;
+        await inFlight;
+    }
+
+    return { runOnce, start, stop, isStarted: () => timer !== null };
+}
+
+export function createRotatingCompanyDiscovery(
+    query: (cursor: string | null, limit: number) => Promise<Array<{ id: string }>>,
+) {
+    let cursor: string | null = null;
+    return async (limit: number): Promise<string[]> => {
+        let companies = await query(cursor, limit);
+        if (companies.length === 0 && cursor) {
+            cursor = null;
+            companies = await query(null, limit);
+        }
+        cursor = companies.length < limit ? null : companies.at(-1)?.id ?? null;
+        return companies.map((company) => company.id);
+    };
+}
+
+const discoverActiveMobileCompanies = createRotatingCompanyDiscovery((cursor, limit) => prisma.company.findMany({
+    where: {
+        isActive: true,
+        ...(cursor ? { id: { gt: cursor } } : {}),
+    },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+    take: limit,
+}));
+
+const mobileSyncRecoveryRuntime = createMobileSyncRecoveryRuntime({
+    discoverCompanyIds: discoverActiveMobileCompanies,
+    reclaim: reclaimStaleMobileOperations,
+    poll: pollDurableMobileBatches,
+});
+
+export function startMobileSyncRecoveryRuntime() {
+    mobileSyncRecoveryRuntime.start();
+}
+
+export async function stopMobileSyncRecoveryRuntime() {
+    await mobileSyncRecoveryRuntime.stop();
 }

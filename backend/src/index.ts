@@ -32,6 +32,7 @@ import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
 import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
 import { getTenantPrisma } from './config/tenantPrisma';
 import { releaseLoadProfile } from './config/releaseLoadProfile';
+import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
 
 // Validate configuration
 validateConfig();
@@ -579,6 +580,7 @@ const startServer = async () => {
         // Initialize pg-boss job queue for recurring background jobs
         // Replaces node-cron with persistent, reliable job scheduling
         await initJobQueue();
+        startMobileSyncRecoveryRuntime();
 
         // Check Redis availability before initializing BullMQ
         const redisOk = await checkRedisAvailability();
@@ -653,6 +655,7 @@ const shutdownServer = async (signal: 'SIGTERM' | 'SIGINT'): Promise<void> => {
 
     try {
         await shutdownWorkers();
+        await stopMobileSyncRecoveryRuntime();
         await closeQueues();
         await stopJobQueue();
         await closeCacheInvalidator();

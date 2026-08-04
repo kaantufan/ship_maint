@@ -1,13 +1,26 @@
-import { LogAction, UserRole } from '@prisma/client';
+import crypto from 'crypto';
+import { LogAction, Prisma, UserRole } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { parseQuantityDecimalString, toPrismaDecimal } from '../lib/decimalString';
-import { buildUserAuthorizationVersion, USER_AUTHORIZATION_STATE_SELECT } from '../utils/userAuthorizationVersion';
+import {
+    buildUserAuthorizationVersion,
+    COMPANY_AUTHENTICATION_STATE_SELECT,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import { fullJitterRetryDelayMs, parseRetryAfterSeconds } from './mobileSyncProtocol';
 
 type OperationState = 'CONFLICT' | 'REJECTED' | 'QUARANTINED';
+const DATABASE_CDC_OPERATION_TYPES = new Set([
+    'WORK_ORDER_START',
+    'WORK_ORDER_PAUSE',
+    'WORK_ORDER_COMPLETION_SUBMIT',
+    'CHECKLIST_ITEM_CAS',
+]);
 
 export class MobileOperationOutcomeError extends Error {
     constructor(
@@ -75,9 +88,18 @@ function expectedVersion(operation: any, payload: Record<string, unknown>): numb
     return normalized;
 }
 
-async function loadWorkOrder(tx: any, operation: any) {
+function technicianEntityScope(actor: any) {
+    return actor.role === UserRole.TECHNICIAN ? { assignedToId: actor.id } : {};
+}
+
+async function loadWorkOrder(tx: any, operation: any, actor: any) {
     const workOrder = await tx.workOrder.findFirst({
-        where: { id: operation.entityId, facilityId: operation.facilityId, deletedAt: null },
+        where: {
+            id: operation.entityId,
+            facilityId: operation.facilityId,
+            deletedAt: null,
+            ...technicianEntityScope(actor),
+        },
         select: {
             id: true,
             status: true,
@@ -95,7 +117,7 @@ async function loadWorkOrder(tx: any, operation: any) {
 async function applyWorkOrderTransition(tx: any, operation: any, actor: any, target: 'IN_PROGRESS' | 'OPEN') {
     const payload = exactPayload(operation.payload, ['expectedVersion']);
     const version = expectedVersion(operation, payload);
-    const workOrder = await loadWorkOrder(tx, operation);
+    const workOrder = await loadWorkOrder(tx, operation, actor);
     const expectedStatus = target === 'IN_PROGRESS' ? 'OPEN' : 'IN_PROGRESS';
     if (workOrder.status !== expectedStatus || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order state or version changed');
@@ -111,7 +133,7 @@ async function applyWorkOrderTransition(tx: any, operation: any, actor: any, tar
 async function applyCompletion(tx: any, operation: any, actor: any) {
     const payload = exactPayload(operation.payload, ['expectedVersion', 'workDescription', 'actualHours', 'notes']);
     const version = expectedVersion(operation, payload);
-    const workOrder = await loadWorkOrder(tx, operation);
+    const workOrder = await loadWorkOrder(tx, operation, actor);
     if (workOrder.status !== 'IN_PROGRESS' || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order must still be IN_PROGRESS at the expected version');
     }
@@ -164,7 +186,11 @@ async function applyChecklistCas(tx: any, operation: any, actor: any) {
         where: {
             id: operation.entityId,
             workOrderId,
-            workOrder: { facilityId: operation.facilityId, deletedAt: null },
+            workOrder: {
+                facilityId: operation.facilityId,
+                deletedAt: null,
+                ...technicianEntityScope(actor),
+            },
         },
         select: { id: true, isCompleted: true },
     });
@@ -193,7 +219,21 @@ async function applyMeasurement(tx: any, operation: any, actor: any) {
         fail('REJECTED', 'MOBILE_OPERATION_PAYLOAD_INVALID', 'Measurement reading is invalid');
     }
     const part = await tx.part.findFirst({
-        where: { id: operation.entityId, deletedAt: null, system: { facilityId: operation.facilityId, deletedAt: null } },
+        where: {
+            id: operation.entityId,
+            deletedAt: null,
+            system: { facilityId: operation.facilityId, deletedAt: null },
+            ...(actor.role === UserRole.TECHNICIAN ? {
+                workOrders: {
+                    some: {
+                        facilityId: operation.facilityId,
+                        assignedToId: actor.id,
+                        deletedAt: null,
+                        status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    },
+                },
+            } : {}),
+        },
         select: { id: true, version: true, currentRunningHours: true, runningHoursEnabled: true },
     });
     if (!part || !part.runningHoursEnabled) fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'Metered part was not found in the authorized facility');
@@ -221,7 +261,7 @@ async function applyMeasurement(tx: any, operation: any, actor: any) {
 
 async function applyComment(tx: any, operation: any, actor: any) {
     const payload = exactPayload(operation.payload, ['content']);
-    const workOrder = await loadWorkOrder(tx, operation);
+    const workOrder = await loadWorkOrder(tx, operation, actor);
     const comment = await tx.workOrderComment.create({
         data: {
             workOrderId: workOrder.id,
@@ -236,7 +276,7 @@ async function applyComment(tx: any, operation: any, actor: any) {
 
 async function applyTimeEntry(tx: any, operation: any, actor: any) {
     const payload = exactPayload(operation.payload, ['startTime', 'endTime']);
-    const workOrder = await loadWorkOrder(tx, operation);
+    const workOrder = await loadWorkOrder(tx, operation, actor);
     if (workOrder.status === 'COMPLETED' || workOrder.status === 'CANCELLED') {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Time cannot be appended to a terminal work order');
     }
@@ -266,7 +306,7 @@ async function applyTimeEntry(tx: any, operation: any, actor: any) {
 
 async function applyEvidence(tx: any, operation: any, actor: any) {
     const payload = exactPayload(operation.payload, ['attachmentId', 'caption']);
-    const workOrder = await loadWorkOrder(tx, operation);
+    const workOrder = await loadWorkOrder(tx, operation, actor);
     const attachmentId = boundedString(payload.attachmentId, 'attachmentId', 512)!;
     const attachment = await tx.mobileAttachmentUpload.findFirst({
         where: {
@@ -303,7 +343,7 @@ async function applyEvidence(tx: any, operation: any, actor: any) {
 
 async function applyInventoryConsumption(tx: any, operation: any, actor: any) {
     const payload = exactPayload(operation.payload, ['items', 'reason']);
-    const workOrder = await loadWorkOrder(tx, operation);
+    const workOrder = await loadWorkOrder(tx, operation, actor);
     if (!['OPEN', 'IN_PROGRESS'].includes(workOrder.status)) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Inventory can be consumed only for an active work order');
     }
@@ -413,7 +453,63 @@ function expectedOutcome(error: unknown): MobileOperationOutcomeError | null {
         const state: OperationState = error.status === 409 ? 'CONFLICT' : error.status >= 400 && error.status < 500 ? 'REJECTED' : 'QUARANTINED';
         return new MobileOperationOutcomeError(state, error.code, error.message);
     }
+    const databaseCode = error && typeof error === 'object'
+        ? String((error as any).meta?.code ?? (error as any).code ?? '')
+        : '';
+    if (databaseCode === '23P01') {
+        return new MobileOperationOutcomeError('CONFLICT', 'TIME_ENTRY_OVERLAP', 'Time entry overlaps an existing interval');
+    }
     return null;
+}
+
+function entitySerializationKey(operation: any): string {
+    const payload = operation.payload && typeof operation.payload === 'object' && !Array.isArray(operation.payload)
+        ? operation.payload as Record<string, unknown>
+        : {};
+    const parentId = operation.operationType === 'CHECKLIST_ITEM_CAS' && typeof payload.workOrderId === 'string'
+        ? payload.workOrderId
+        : operation.entityId;
+    const parentType = operation.operationType === 'CHECKLIST_ITEM_CAS' ? 'WorkOrder' : operation.entityType;
+    return `${operation.companyId}\u0000${operation.facilityId}\u0000${parentType}\u0000${parentId}`;
+}
+
+function withoutPersonnelFields(payload: unknown): unknown {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+    const sanitized = { ...(payload as Record<string, unknown>) };
+    for (const key of ['assignedToId', 'assignedToName', 'assignedToNameSnapshot', 'completedById', 'completedByNameSnapshot']) {
+        delete sanitized[key];
+    }
+    return sanitized;
+}
+
+async function writeOperationChangeEvents(tx: any, operation: any, actor: any, result: any) {
+    const audiences: Array<{ audienceType: string; audienceUserId: string | null; payload: unknown }> = [
+        { audienceType: 'FACILITY', audienceUserId: null, payload: result.payload },
+    ];
+    if (actor.role === UserRole.TECHNICIAN) {
+        audiences.push({ audienceType: 'ASSIGNEE', audienceUserId: actor.id, payload: result.payload });
+    } else if (actor.role === UserRole.REQUESTER) {
+        audiences.push({ audienceType: 'REQUESTER', audienceUserId: actor.id, payload: withoutPersonnelFields(result.payload) });
+    }
+    const ids = audiences.map(() => crypto.randomUUID());
+    for (let index = 0; index < audiences.length; index += 1) {
+        await tx.mobileChangeEvent.create({
+            data: {
+                id: ids[index],
+                companyId: operation.companyId,
+                facilityId: operation.facilityId,
+                operationId: operation.id,
+                audienceType: audiences[index].audienceType,
+                audienceUserId: audiences[index].audienceUserId,
+                entityType: operation.entityType,
+                entityId: operation.entityId,
+                serverVersion: result.serverVersion,
+                tombstone: false,
+                payload: audiences[index].payload,
+            },
+        });
+    }
+    return ids[0];
 }
 
 export function createMobileSyncProcessor(dependencies: {
@@ -428,44 +524,78 @@ export function createMobileSyncProcessor(dependencies: {
 
     async function processOperation(companyId: string, operationId: string) {
         const db = dependencies.tenantDb(companyId);
+        const claimAt = now();
+        const claimToken = crypto.randomUUID();
+        const claimed = await db.mobileSyncOperation.updateMany({
+            where: {
+                id: operationId,
+                companyId,
+                status: { in: ['ACCEPTED', 'RETRYABLE'] },
+                availableAt: { lte: claimAt },
+            },
+            data: { status: 'PROCESSING', lockedAt: claimAt, lockToken: claimToken, attemptCount: { increment: 1 } },
+        });
+        if (claimed.count !== 1) return null;
+
         try {
             return await db.$transaction(async (tx: any) => {
-                const claimed = await tx.mobileSyncOperation.updateMany({
-                    where: { id: operationId, status: { in: ['ACCEPTED', 'RETRYABLE'] }, availableAt: { lte: now() } },
-                    data: { status: 'PROCESSING', lockedAt: now(), attemptCount: { increment: 1 } },
-                });
-                if (claimed.count !== 1) return null;
                 const operation = await tx.mobileSyncOperation.findFirst({
-                    where: { id: operationId },
+                    where: { id: operationId, companyId, status: 'PROCESSING', lockToken: claimToken },
                     include: { batch: true },
                 });
-                if (!operation) return null;
+                if (!operation) throw new Error('Claimed mobile operation disappeared before processing');
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT pg_advisory_xact_lock(
+                        hashtextextended(${entitySerializationKey(operation)}, 0)
+                    )
+                    WHERE ${companyId} = ${operation.companyId}
+                `);
                 const dependencyIds = Array.isArray(operation.dependencyIds) ? operation.dependencyIds : [];
                 if (dependencyIds.length > 0) {
-                    const dependenciesFound = await tx.mobileSyncOperation.findMany({ where: { opId: { in: dependencyIds } }, select: { opId: true, status: true } });
+                    const dependenciesFound = await tx.mobileSyncOperation.findMany({
+                        where: { batchId: operation.batchId, companyId, opId: { in: dependencyIds } },
+                        select: { opId: true, status: true },
+                    });
                     if (dependenciesFound.length !== dependencyIds.length || dependenciesFound.some((dependency: any) => dependency.status !== 'APPLIED')) {
                         throw new MobileOperationOutcomeError('REJECTED', 'MOBILE_DEPENDENCY_FAILED', 'An operation dependency did not apply');
                     }
                 }
                 const user = await tx.user.findFirst({
-                    where: { id: operation.userId },
+                    where: { id: operation.userId, companyId },
                     select: { ...USER_AUTHORIZATION_STATE_SELECT, name: true },
                 });
                 const company = await tx.company.findFirst({
                     where: { id: companyId },
-                    select: { features: true },
+                    select: { ...COMPANY_AUTHENTICATION_STATE_SELECT, features: true },
                 });
-                const facility = await tx.facility.findFirst({ where: { id: operation.facilityId, isActive: true, deletedAt: null }, select: { id: true, sector: true, slaEnabled: true } });
+                const facility = await tx.facility.findFirst({
+                    where: { id: operation.facilityId, companyId, isActive: true, deletedAt: null },
+                    select: { id: true, sector: true, slaEnabled: true },
+                });
                 const device = await tx.mobileDevice.findFirst({
-                    where: { id: operation.deviceId, userId: operation.userId, isActive: true, revokedAt: null },
-                    select: { id: true, authzFingerprint: true },
+                    where: {
+                        id: operation.deviceId,
+                        companyId,
+                        userId: operation.userId,
+                        sessionId: operation.batch.deviceSessionId,
+                        isActive: true,
+                        revokedAt: null,
+                        refreshExpiresAt: { gt: now() },
+                    },
+                    select: { id: true, sessionId: true, authzFingerprint: true },
                 });
                 if (!company || !user || !facility || !device
+                    || !user.isActive
+                    || user.deletedAt !== null
+                    || user.mobileDeletionRequestedAt !== null
+                    || !isUserAuthenticationEligible(user)
+                    || !isCompanyAuthenticationEligible(company, now())
                     || buildUserAuthorizationVersion(user as any) !== operation.batch.authzFingerprint
                     || device.authzFingerprint !== operation.batch.authzFingerprint) {
                     throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Authorization changed after batch acceptance');
                 }
-                if (featureRecord(company.features).mobileOfflineWritesDisabled === true) {
+                const features = featureRecord(company.features);
+                if (features.mobileAccessDisabled === true || features.mobileOfflineWritesDisabled === true) {
                     throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Offline writes were disabled after batch acceptance');
                 }
                 const assigned = user.role === UserRole.ADMIN || user.role === UserRole.SUPER_ADMIN
@@ -476,18 +606,9 @@ export function createMobileSyncProcessor(dependencies: {
                 }
                 const actor = { id: user.id, companyId, name: user.name ?? 'Mobile principal', role: user.role };
                 const result = await applyMobileOperation(tx, operation, actor);
-                const change = await tx.mobileChangeEvent.create({
-                    data: {
-                        companyId,
-                        facilityId: operation.facilityId,
-                        operationId: operation.id,
-                        entityType: operation.entityType,
-                        entityId: operation.entityId,
-                        serverVersion: result.serverVersion,
-                        tombstone: false,
-                        payload: result.payload,
-                    },
-                });
+                const changeId = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType)
+                    ? null
+                    : await writeOperationChangeEvents(tx, operation, actor, result);
                 await tx.activityLog.create({
                     data: {
                         userId: user.id,
@@ -501,13 +622,14 @@ export function createMobileSyncProcessor(dependencies: {
                         companyId,
                         facilityId: operation.facilityId,
                         outcome: 'APPLIED',
-                        metadata: { opId: operation.opId, operationType: operation.operationType, changeId: change.id },
+                        metadata: { opId: operation.opId, operationType: operation.operationType, changeId },
                     },
                 });
-                await tx.mobileSyncOperation.updateMany({
-                    where: { id: operation.id, status: 'PROCESSING' },
-                    data: { status: 'APPLIED', serverVersion: result.serverVersion, processedAt: now(), lockedAt: null, errorCode: null, errorMessage: null },
+                const finalized = await tx.mobileSyncOperation.updateMany({
+                    where: { id: operation.id, status: 'PROCESSING', lockToken: claimToken },
+                    data: { status: 'APPLIED', serverVersion: result.serverVersion, processedAt: now(), lockedAt: null, lockToken: null, errorCode: null, errorMessage: null },
                 });
+                if (finalized.count !== 1) throw new Error('Mobile operation processing lease was lost');
                 return { state: 'APPLIED', opId: operation.opId };
             });
         } catch (error) {
@@ -520,10 +642,11 @@ export function createMobileSyncProcessor(dependencies: {
                 });
                 if (operation) {
                     await dbForOutcome.$transaction(async (tx: any) => {
-                        await tx.mobileSyncOperation.updateMany({
-                            where: { id: operationId, status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
-                            data: { status: terminal.state, processedAt: now(), lockedAt: null, errorCode: terminal.code, errorMessage: terminal.message.slice(0, 1_000) },
+                        const finalized = await tx.mobileSyncOperation.updateMany({
+                            where: { id: operationId, companyId, status: 'PROCESSING', lockToken: claimToken },
+                            data: { status: terminal.state, processedAt: now(), lockedAt: null, lockToken: null, errorCode: terminal.code, errorMessage: terminal.message.slice(0, 1_000) },
                         });
+                        if (finalized.count !== 1) return;
                         await tx.activityLog.create({
                             data: {
                                 userId: operation.userId,
@@ -545,17 +668,22 @@ export function createMobileSyncProcessor(dependencies: {
             }
             const retryAfterSeconds = parseRetryAfterSeconds((error as { retryAfter?: string })?.retryAfter, now());
             const dbForRetry = dependencies.tenantDb(companyId);
-            const current = await dbForRetry.mobileSyncOperation.findFirst({ where: { id: operationId }, select: { attemptCount: true } });
+            const current = await dbForRetry.mobileSyncOperation.findFirst({
+                where: { id: operationId, companyId, status: 'PROCESSING', lockToken: claimToken },
+                select: { attemptCount: true },
+            });
+            if (!current) return null;
             const delayMs = retryAfterSeconds === null
-                ? fullJitterRetryDelayMs(current?.attemptCount ?? 0, random)
+                ? fullJitterRetryDelayMs(Math.max(0, current.attemptCount - 1), random)
                 : retryAfterSeconds * 1_000;
             await dbForRetry.mobileSyncOperation.updateMany({
-                where: { id: operationId, status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
+                where: { id: operationId, companyId, status: 'PROCESSING', lockToken: claimToken },
                 data: {
                     status: 'RETRYABLE',
                     availableAt: new Date(now().getTime() + delayMs),
                     retryAfterSeconds: Math.ceil(delayMs / 1_000),
                     lockedAt: null,
+                    lockToken: null,
                     errorCode: 'MOBILE_OPERATION_RETRYABLE',
                     errorMessage: 'Mobile operation will be retried',
                 },

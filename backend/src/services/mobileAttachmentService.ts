@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import net from 'net';
 import { LogAction, Prisma, UserRole } from '@prisma/client';
 import {
     MobileAttachmentCompleteRequestSchema,
@@ -42,6 +43,8 @@ export type MobileMultipartProvider = {
         detectedMimeType: string;
         magicBytesVerified: boolean;
     }>;
+    abort(input: { attachmentId: string; objectKey: string; uploadId: string }): Promise<void>;
+    delete(input: { attachmentId: string; objectKey: string }): Promise<void>;
 };
 
 export type MobileMalwareScanner = {
@@ -52,6 +55,29 @@ const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf'
 
 function uploadDigest(secret: string, attachmentId: string, uploadId: string): string {
     return crypto.createHmac('sha256', secret).update(`${attachmentId}\u0000${uploadId}`).digest('hex');
+}
+
+function encryptUploadId(secret: string, attachmentId: string, uploadId: string): string {
+    const key = crypto.createHash('sha256').update(`mobile-upload-id:${secret}`).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.from(attachmentId));
+    const ciphertext = Buffer.concat([cipher.update(uploadId, 'utf8'), cipher.final()]);
+    return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString('base64url')).join('.');
+}
+
+function decryptUploadId(secret: string, attachmentId: string, encoded: string): string {
+    try {
+        const [ivEncoded, tagEncoded, ciphertextEncoded, extra] = encoded.split('.');
+        if (extra !== undefined) throw new Error('invalid');
+        const key = crypto.createHash('sha256').update(`mobile-upload-id:${secret}`).digest();
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivEncoded, 'base64url'));
+        decipher.setAAD(Buffer.from(attachmentId));
+        decipher.setAuthTag(Buffer.from(tagEncoded, 'base64url'));
+        return Buffer.concat([decipher.update(Buffer.from(ciphertextEncoded, 'base64url')), decipher.final()]).toString('utf8');
+    } catch {
+        throw new MobileApiError(503, 'MOBILE_ATTACHMENT_CLEANUP_INVALID', 'Attachment upload cleanup metadata is invalid');
+    }
 }
 
 function safeEqual(left: string, right: string): boolean {
@@ -92,13 +118,17 @@ function assertProviderIntent(
     initialized: Awaited<ReturnType<MobileMultipartProvider['initialize']>>,
     auth: MobileAuthContext,
     attachmentId: string,
+    objectKey: string,
+    mimeType: string,
+    allowedUploadHosts: ReadonlySet<string>,
     currentTime: Date,
 ): void {
     const expiresAt = initialized.expiresAt instanceof Date ? initialized.expiresAt : new Date(NaN);
     const partNumbers = initialized.parts.map((part) => part.partNumber);
-    const sensitiveHeader = /^(authorization|cookie|proxy-authorization|x-amz-security-token|x-goog-security-token)$/i;
+    const allowedHeaders = new Set(['content-type', 'content-md5', 'x-amz-checksum-sha256', 'x-amz-content-sha256']);
     const invalidHeaders = initialized.parts.some((part) => Object.entries(part.headers ?? {}).some(([name, value]) => (
-        sensitiveHeader.test(name)
+        !allowedHeaders.has(name.toLowerCase())
+        || (name.toLowerCase() === 'content-type' && value !== mimeType)
         || name.length > 256
         || value.length > 8_192
         || /[\r\n]/.test(name)
@@ -113,13 +143,25 @@ function assertProviderIntent(
         || initialized.parts.length < 1 || initialized.parts.length > 10_000
         || new Set(partNumbers).size !== partNumbers.length
         || invalidHeaders
-        || initialized.parts.some((part) => !Number.isInteger(part.partNumber)
-            || part.partNumber < 1
-            || part.partNumber > 10_000
-            || !part.url.startsWith('https://')
-            || part.url.length > 8_192
-            || part.url.includes(auth.user.companyId)
-            || part.url.includes(attachmentId))) {
+        || initialized.parts.some((part) => {
+            if (!Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > 10_000 || part.url.length > 8_192) return true;
+            try {
+                const url = new URL(part.url);
+                const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+                const decodedPath = decodeURIComponent(url.pathname);
+                return url.protocol !== 'https:'
+                    || Boolean(url.username || url.password)
+                    || net.isIP(hostname) !== 0
+                    || hostname === 'localhost'
+                    || hostname.endsWith('.localhost')
+                    || !allowedUploadHosts.has(hostname)
+                    || !decodedPath.includes(`/${objectKey}`)
+                    || part.url.includes(auth.user.companyId)
+                    || part.url.includes(attachmentId);
+            } catch {
+                return true;
+            }
+        })) {
         throw new MobileApiError(503, 'MOBILE_ATTACHMENT_PROVIDER_INVALID', 'Private multipart provider returned an invalid upload intent');
     }
 }
@@ -132,10 +174,66 @@ export function createMobileAttachmentService(dependencies: {
     now?: () => Date;
     maximumFileBytes?: number;
     facilityQuotaBytes?: number;
+    allowedUploadHosts?: string[];
 }) {
     const now = dependencies.now ?? (() => new Date());
     const maximumFileBytes = dependencies.maximumFileBytes ?? 25 * 1024 * 1024;
     const facilityQuotaBytes = dependencies.facilityQuotaBytes ?? 250 * 1024 * 1024;
+    const allowedUploadHosts = new Set((dependencies.allowedUploadHosts ?? [])
+        .map((hostname) => hostname.trim().toLowerCase().replace(/\.$/, ''))
+        .filter((hostname) => hostname.length > 0 && net.isIP(hostname) === 0 && hostname !== 'localhost' && !hostname.endsWith('.localhost')));
+
+    function requireProvider(): MobileMultipartProvider {
+        if (!dependencies.provider || allowedUploadHosts.size === 0) {
+            throw new MobileApiError(503, 'MOBILE_ATTACHMENT_PROVIDER_UNAVAILABLE', 'Private multipart upload provider is unavailable or not allowlisted');
+        }
+        return dependencies.provider;
+    }
+
+    async function cleanupStoredRow(db: any, row: any): Promise<boolean> {
+        const provider = requireProvider();
+        try {
+            if (row.state === 'UPLOADING') {
+                await provider.abort({
+                    attachmentId: row.id,
+                    objectKey: row.objectKey,
+                    uploadId: decryptUploadId(dependencies.secret, row.id, row.providerUploadIdCiphertext),
+                });
+            } else {
+                await provider.delete({ attachmentId: row.id, objectKey: row.objectKey });
+            }
+            await db.mobileAttachmentUpload.updateMany({
+                where: { id: row.id, storageDeletedAt: null },
+                data: { state: 'REJECTED', cleanupAttemptedAt: now(), storageDeletedAt: now() },
+            });
+            return true;
+        } catch {
+            await db.mobileAttachmentUpload.updateMany({
+                where: { id: row.id, storageDeletedAt: null },
+                data: { cleanupAttemptedAt: now() },
+            });
+            return false;
+        }
+    }
+
+    async function cleanupExpired(companyId: string, limit = 100) {
+        requireProvider();
+        const db = dependencies.tenantDb(companyId);
+        const rows = await db.mobileAttachmentUpload.findMany({
+            where: {
+                storageDeletedAt: null,
+                OR: [
+                    { state: 'UPLOADING', uploadExpiresAt: { lte: now() } },
+                    { state: 'REJECTED' },
+                ],
+            },
+            orderBy: { createdAt: 'asc' },
+            take: Math.max(1, Math.min(500, limit)),
+        });
+        let cleaned = 0;
+        for (const row of rows) if (await cleanupStoredRow(db, row)) cleaned += 1;
+        return { discovered: rows.length, cleaned };
+    }
 
     async function init(auth: MobileAuthContext, input: unknown, context: RequestContext) {
         const parsed = MobileAttachmentInitRequestSchema.safeParse(input);
@@ -151,10 +249,9 @@ export function createMobileAttachmentService(dependencies: {
         if (request.byteSize > maximumFileBytes) {
             throw new MobileApiError(413, 'MOBILE_ATTACHMENT_TOO_LARGE', 'Attachment exceeds the per-file quota');
         }
-        if (!dependencies.provider) {
-            throw new MobileApiError(503, 'MOBILE_ATTACHMENT_PROVIDER_UNAVAILABLE', 'Private multipart upload provider is unavailable');
-        }
+        const provider = requireProvider();
         const db = dependencies.tenantDb(auth.user.companyId);
+        await cleanupExpired(auth.user.companyId);
         const attachmentId = crypto.randomUUID();
         const objectKey = `mobile-private/${crypto.randomBytes(32).toString('hex')}`;
         await db.$transaction(async (tx: any) => {
@@ -170,7 +267,7 @@ export function createMobileAttachmentService(dependencies: {
             }
             await assertEntityScope(tx, auth, request.facilityId, request.entityType, request.entityId);
             const quota = await tx.mobileAttachmentUpload.aggregate({
-                where: { facilityId: request.facilityId, state: { not: 'REJECTED' } },
+                where: { facilityId: request.facilityId, storageDeletedAt: null },
                 _sum: { byteSize: true },
             });
             const used = BigInt(quota._sum.byteSize?.toString?.() ?? '0');
@@ -178,14 +275,14 @@ export function createMobileAttachmentService(dependencies: {
                 throw new MobileApiError(413, 'MOBILE_ATTACHMENT_QUOTA_EXCEEDED', 'Facility attachment quota would be exceeded');
             }
         });
-        const initialized = await dependencies.provider.initialize({
+        const initialized = await provider.initialize({
             attachmentId,
             objectKey,
             mimeType: request.mimeType,
             byteSize: request.byteSize,
             partSize: 5 * 1024 * 1024,
         });
-        assertProviderIntent(initialized, auth, attachmentId, now());
+        assertProviderIntent(initialized, auth, attachmentId, objectKey, request.mimeType, allowedUploadHosts, now());
         const row = await db.$transaction(async (tx: any) => {
             const facility = await tx.facility.findFirst({
                 where: { id: request.facilityId, isActive: true, deletedAt: null },
@@ -211,7 +308,7 @@ export function createMobileAttachmentService(dependencies: {
             }
             await assertEntityScope(tx, auth, request.facilityId, request.entityType, request.entityId);
             const quota = await tx.mobileAttachmentUpload.aggregate({
-                where: { facilityId: request.facilityId, state: { not: 'REJECTED' } },
+                where: { facilityId: request.facilityId, storageDeletedAt: null },
                 _sum: { byteSize: true },
             });
             const used = BigInt(quota._sum.byteSize?.toString?.() ?? '0');
@@ -233,6 +330,8 @@ export function createMobileAttachmentService(dependencies: {
                     declaredSha256: request.sha256,
                     objectKey,
                     providerUploadHash: uploadDigest(dependencies.secret, attachmentId, initialized.uploadId),
+                    providerUploadIdCiphertext: encryptUploadId(dependencies.secret, attachmentId, initialized.uploadId),
+                    uploadExpiresAt: initialized.expiresAt,
                     state: 'UPLOADING',
                 },
             });
@@ -293,19 +392,21 @@ export function createMobileAttachmentService(dependencies: {
         if (!parsed.success || parsed.data.attachmentId !== attachmentId) {
             throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment completion request is invalid');
         }
-        if (!dependencies.provider) {
-            throw new MobileApiError(503, 'MOBILE_ATTACHMENT_PROVIDER_UNAVAILABLE', 'Private multipart upload provider is unavailable');
-        }
+        const provider = requireProvider();
         const request = parsed.data as MobileAttachmentCompleteRequest;
         const db = dependencies.tenantDb(auth.user.companyId);
         const staged = await db.mobileAttachmentUpload.findFirst({
             where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id, state: 'UPLOADING' },
         });
         if (!staged) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+        if (staged.uploadExpiresAt <= now()) {
+            await cleanupStoredRow(db, staged);
+            throw new MobileApiError(410, 'MOBILE_ATTACHMENT_UPLOAD_EXPIRED', 'Attachment upload expired and was aborted');
+        }
         if (!safeEqual(staged.providerUploadHash, uploadDigest(dependencies.secret, attachmentId, request.uploadId))) {
             throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
         }
-        const observed = await dependencies.provider.complete({
+        const observed = await provider.complete({
             attachmentId,
             objectKey: staged.objectKey,
             uploadId: request.uploadId,
@@ -397,6 +498,7 @@ export function createMobileAttachmentService(dependencies: {
             });
             return updated;
         });
+        if (result.state === 'REJECTED') await cleanupStoredRow(db, result);
         return {
             attachmentId: result.id,
             state: result.state,
@@ -405,10 +507,39 @@ export function createMobileAttachmentService(dependencies: {
         };
     }
 
-    return { init, complete };
+    async function cancel(auth: MobileAuthContext, attachmentId: string) {
+        requireProvider();
+        const db = dependencies.tenantDb(auth.user.companyId);
+        const row = await db.mobileAttachmentUpload.findFirst({
+            where: {
+                id: attachmentId,
+                userId: auth.user.id,
+                deviceId: auth.device.id,
+                storageDeletedAt: null,
+                state: { in: ['UPLOADING', 'UPLOADED', 'PENDING_SCAN', 'QUARANTINED', 'REJECTED'] },
+            },
+        });
+        if (!row) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+        if (!await cleanupStoredRow(db, row)) {
+            throw new MobileApiError(503, 'MOBILE_ATTACHMENT_CLEANUP_FAILED', 'Attachment storage cleanup failed');
+        }
+        return { attachmentId, state: 'REJECTED', storageDeleted: true };
+    }
+
+    return { init, complete, cancel, cleanupExpired };
 }
 
 export const mobileAttachmentService = createMobileAttachmentService({
     tenantDb: getTenantPrisma,
     secret: config.jwtSecret || 'unconfigured-mobile-attachment-secret-do-not-use',
+    allowedUploadHosts: (() => {
+        try {
+            return [
+                ...config.mobileAttachmentUploadHosts,
+                ...(config.s3.endpoint ? [new URL(config.s3.endpoint).hostname] : []),
+            ];
+        } catch {
+            return config.mobileAttachmentUploadHosts;
+        }
+    })(),
 });

@@ -2,6 +2,7 @@ import { UserRole } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { type MobileAuthContext } from './mobileAuthService';
 import { createMobileDeletionService } from './mobileDeletionService';
+import { createMobileTokenService } from './mobileTokenService';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
@@ -21,6 +22,7 @@ function auth(): MobileAuthContext {
 function database() {
     let row: any = null;
     const db: any = {
+        $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
         mobileDeletionRequest: {
             findFirst: vi.fn().mockImplementation(async () => row),
             create: vi.fn().mockImplementation(async ({ data }: any) => {
@@ -60,6 +62,9 @@ describe('mobile deletion workflow', () => {
         expect(state.db.mobileDevice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ isActive: false, refreshTokenHash: null }) }));
         expect(state.db.mobilePushToken.updateMany).toHaveBeenCalled();
         expect(state.db.user.updateMany).toHaveBeenCalled();
+        expect(state.db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ mobileDeletionRequestedAt: NOW }),
+        }));
         expect(state.db.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ eventCode: 'MOBILE_ACCOUNT_DELETION_REQUESTED', outcome: 'PSEUDONYMIZATION_PENDING', metadata: { reasonProvided: true, sessionsRevoked: true, replayed: false } }),
         }));
@@ -95,5 +100,22 @@ describe('mobile deletion workflow', () => {
         };
         await expect(service.current(foreign)).resolves.toBeNull();
         expect(foreignDb.mobileDeletionRequest.findFirst).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+    });
+
+    it('recovers only the bound deletion status with the restricted credential after revocation', async () => {
+        const state = database();
+        const tokenService = createMobileTokenService('privacy-status-test-secret-at-least-32-characters');
+        const service = createMobileDeletionService({ tenantDb: () => state.db, tokenService, now: () => NOW });
+        const created = await service.create(auth(), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            confirmation: 'DELETE_MY_ACCOUNT',
+        }, { ipAddress: 'x' });
+        await expect(service.currentWithPrivacyToken(created.privacyStatusToken!))
+            .resolves.toMatchObject({ deletionRequestId: state.row.id, status: 'PSEUDONYMIZATION_PENDING' });
+        await expect(service.currentWithPrivacyToken(`${created.privacyStatusToken!.slice(0, -1)}x`))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_TOKEN_INVALID' });
+        expect(() => tokenService.verifyAccessToken(created.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();
+        expect(() => tokenService.verifyRefreshToken(created.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();
     });
 });

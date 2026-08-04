@@ -6,6 +6,7 @@ const MOBILE_AUDIENCE = 'neryth-mobile';
 const WORKSPACE_TTL_SECONDS = 5 * 60;
 const CHALLENGE_TTL_SECONDS = 2 * 60;
 const ACCESS_TTL_SECONDS = 15 * 60;
+const PRIVACY_STATUS_TTL_SECONDS = 15 * 60;
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MOBILE_TENANT_ROLES = new Set(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']);
 export const MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH = 4_096;
@@ -16,7 +17,7 @@ const MOBILE_PUBLIC_KEY_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
 type TenantRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
 type OpaqueEnvelope = {
-    type: 'mobile_workspace' | 'mobile_challenge';
+    type: 'mobile_workspace' | 'mobile_challenge' | 'mobile_privacy_status';
     exp: number;
     iat: number;
     jti: string;
@@ -87,6 +88,13 @@ export interface ChallengeTokenClaims extends OpaqueEnvelope {
     osVersion: string | null;
     appVersion: string | null;
     publicKey: string | null;
+}
+
+export interface MobilePrivacyStatusClaims extends OpaqueEnvelope {
+    type: 'mobile_privacy_status';
+    companyId: string;
+    userId: string;
+    deletionRequestId: string;
 }
 
 type SerializedWorkspaceTokenClaims = OpaqueEnvelope & {
@@ -295,6 +303,26 @@ export function createMobileTokenService(secret: string) {
                 || (payload.publicKey !== null && !isValidMobileChallengePublicKey(payload.publicKey))
             ) throw new MobileTokenError();
             return { ...payload, eligible: payload.eligible === 1 };
+        },
+        issuePrivacyStatusToken(
+            claims: Omit<MobilePrivacyStatusClaims, 'type' | 'iat' | 'exp' | 'jti'>,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): string {
+            return issueOpaque({
+                ...claims,
+                type: 'mobile_privacy_status',
+                exp: nowSeconds + PRIVACY_STATUS_TTL_SECONDS,
+            }, nowSeconds);
+        },
+        verifyPrivacyStatusToken(
+            token: string,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): MobilePrivacyStatusClaims {
+            const payload = verifyOpaque<MobilePrivacyStatusClaims>(token, 'mobile_privacy_status', nowSeconds);
+            assertString(payload.companyId, 'companyId');
+            assertString(payload.userId, 'userId');
+            assertString(payload.deletionRequestId, 'deletionRequestId');
+            return payload;
         },
         issueAccessToken(
             claims: Omit<MobileAccessClaims, 'type' | 'clientType' | 'authzWireVersion' | 'iat' | 'exp'>,

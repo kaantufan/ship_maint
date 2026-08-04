@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 describe('mobile route contract', () => {
-    it('exposes the exact eighteen route/method pairs', () => {
+    it('exposes the exact nineteen route/method pairs', () => {
         const routes = (router as any).stack
             .filter((entry: any) => entry.route)
             .map((entry: any) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
@@ -34,12 +34,23 @@ describe('mobile route contract', () => {
             'GET /sync/changes',
             'POST /attachments/init',
             'POST /attachments/:attachmentId/complete',
+            'DELETE /attachments/:attachmentId',
             'POST /privacy/deletion-requests',
             'GET /privacy/deletion-requests/current',
         ]);
         const routeIndex = fs.readFileSync(path.resolve(__dirname, 'index.ts'), 'utf8');
         expect(routeIndex).toContain("router.use('/v1/mobile', mobileRoutes)");
         expect(routeIndex).not.toContain("v1.use('/mobile', mobileRoutes)");
+    });
+
+    it('keeps the privacy-status credential route-isolated from ordinary mobile authorization', () => {
+        const routeSource = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
+        expect(routeSource).toContain("router.get('/privacy/deletion-requests/current', route(");
+        expect(routeSource).not.toContain("router.get('/privacy/deletion-requests/current', authenticateMobile");
+        for (const routePath of ['/me', '/sync/batches/:batchId', '/sync/changes']) {
+            expect(routeSource).toContain(`router.get('${routePath}', authenticateMobile`);
+        }
+        expect(routeSource).toContain("router.post('/auth/refresh', mobileRefreshLimiter");
     });
 
     it('loads and executes the real @neryth/shared/mobile runtime schema from the file dependency', () => {

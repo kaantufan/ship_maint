@@ -68,6 +68,8 @@ const TENANT_SCOPED_MODELS = new Set([
     'mobileSyncBatch',
     'mobileSyncOperation',
     'mobileChangeEvent',
+    'mobileSyncSnapshot',
+    'mobileSyncSnapshotItem',
     'mobileAttachmentUpload',
     'mobileDeletionRequest',
     'report',

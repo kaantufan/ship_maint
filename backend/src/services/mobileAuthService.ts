@@ -271,10 +271,11 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         });
     }
 
-    function assertEligibleUser(user: any): void {
+    function assertEligibleUser(user: any, allowDeletionPending = false): void {
         if (
             !user
             || user.deletedAt !== null
+            || (!allowDeletionPending && user.mobileDeletionRequestedAt !== null && user.mobileDeletionRequestedAt !== undefined)
             || !user.isActive
             || !isUserAuthenticationEligible(user)
             || !user.company
@@ -282,6 +283,16 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         ) {
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
+    }
+
+    async function lockMobilePrincipal(tx: any, companyId: string, userId: string): Promise<void> {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id"
+            FROM "users"
+            WHERE "companyId" = ${companyId}
+              AND "id" = ${userId}
+            FOR UPDATE
+        `);
     }
 
     function assertMobileAccessEnabled(user: any): void {
@@ -372,7 +383,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     select: userAuthenticationSelect,
                 });
                 if (user) {
-                    assertEligibleUser(user);
+                    assertEligibleUser(user, true);
                     userId = user.id;
                     eligible = true;
                 }
@@ -487,7 +498,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             integrityValid = false;
         }
         try {
-            assertEligibleUser(user);
+            assertEligibleUser(user, true);
         } catch {
             user = null;
         }
@@ -498,6 +509,39 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
 
+        if (user.mobileDeletionRequestedAt) {
+            const privacy = await db.$transaction(async (tx: any) => {
+                await lockMobilePrincipal(tx, user.companyId, user.id);
+                const current = await currentUser(tx, user.id);
+                assertEligibleUser(current, true);
+                if (!current.mobileDeletionRequestedAt) {
+                    throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+                }
+                const deletionRequest = await tx.mobileDeletionRequest.findFirst({
+                    where: { userId: current.id },
+                    select: { id: true, status: true },
+                });
+                if (!deletionRequest) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+                const privacyStatusToken = tokenService.issuePrivacyStatusToken({
+                    companyId: current.companyId,
+                    userId: current.id,
+                    deletionRequestId: deletionRequest.id,
+                }, Math.floor(now().getTime() / 1_000));
+                await writeAudit(tx, current, LogAction.LOGIN, 'MOBILE_PRIVACY_STATUS_AUTHENTICATED', 'MobileDeletionRequest', deletionRequest.id, context, {
+                    restricted: true,
+                });
+                return privacyStatusToken;
+            });
+            await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            return {
+                privacyStatusToken: privacy,
+                tokenType: 'Bearer' as const,
+                expiresInSeconds: 900,
+                access: 'PRIVACY_STATUS_ONLY' as const,
+            };
+        }
+
         try {
             assertMobileAccessEnabled(user);
         } catch (error) {
@@ -506,13 +550,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             throw error;
         }
 
-        const authzFingerprint = buildUserAuthorizationVersion(user);
         const sessionId = crypto.randomUUID();
         const refreshGeneration = 1;
         const nowSeconds = Math.floor(now().getTime() / 1_000);
         let activated: { deviceId: string; accessToken: string; refreshToken: string };
         try {
             activated = await db.$transaction(async (tx: any) => {
+            await lockMobilePrincipal(tx, user.companyId, user.id);
+            const transactionUser = await currentUser(tx, user.id);
+            assertEligibleUser(transactionUser);
+            assertMobileAccessEnabled(transactionUser);
+            const transactionAuthzFingerprint = buildUserAuthorizationVersion(transactionUser);
             const device = await tx.mobileDevice.upsert({
                 where: {
                     companyId_userId_installationId: {
@@ -523,8 +571,8 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 },
                 create: {
                     id: challenge!.deviceId,
-                    companyId: user.companyId,
-                    userId: user.id,
+                    companyId: transactionUser.companyId,
+                    userId: transactionUser.id,
                     installationId: challenge!.installationId,
                     deviceName: challenge!.deviceName,
                     platform: challenge!.platform,
@@ -536,7 +584,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     previousRefreshTokenHash: null,
                     refreshGeneration,
                     refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS),
-                    authzFingerprint,
+                    authzFingerprint: transactionAuthzFingerprint,
                     integritySignals: input.integritySignals as Prisma.InputJsonValue,
                     integrityVerified: false,
                     riskLevel: 'UNVERIFIED_METADATA',
@@ -556,7 +604,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     previousRefreshTokenHash: null,
                     refreshGeneration,
                     refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS),
-                    authzFingerprint,
+                    authzFingerprint: transactionAuthzFingerprint,
                     integritySignals: input.integritySignals as Prisma.InputJsonValue,
                     integrityVerified: false,
                     riskLevel: 'UNVERIFIED_METADATA',
@@ -568,28 +616,28 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 select: { id: true },
             });
             const accessToken = tokenService.issueAccessToken({
-                companyId: user.companyId,
-                userId: user.id,
-                email: user.email,
-                role: user.role,
+                companyId: transactionUser.companyId,
+                userId: transactionUser.id,
+                email: transactionUser.email,
+                role: transactionUser.role,
                 deviceId: device.id,
                 deviceSessionId: sessionId,
-                authzVersion: authzFingerprint,
+                authzVersion: transactionAuthzFingerprint,
             }, nowSeconds);
             const refreshToken = tokenService.issueRefreshToken({
-                companyId: user.companyId,
-                userId: user.id,
+                companyId: transactionUser.companyId,
+                userId: transactionUser.id,
                 deviceId: device.id,
                 deviceSessionId: sessionId,
-                authzVersion: authzFingerprint,
+                authzVersion: transactionAuthzFingerprint,
                 refreshGeneration,
             }, nowSeconds);
             const storedRefresh = await tx.mobileDevice.updateMany({
-                where: { id: device.id, userId: user.id, sessionId, isActive: true, revokedAt: null },
+                where: { id: device.id, userId: transactionUser.id, sessionId, isActive: true, revokedAt: null },
                 data: { refreshTokenHash: digest(refreshToken) },
             });
             if (storedRefresh.count !== 1) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
-            await writeAudit(tx, user, LogAction.LOGIN, 'MOBILE_LOGIN', 'MobileDevice', device.id, context, {
+            await writeAudit(tx, transactionUser, LogAction.LOGIN, 'MOBILE_LOGIN', 'MobileDevice', device.id, context, {
                 platform: (input.integritySignals as MobileIntegritySignals).provider,
                 integrityVerification: 'METADATA_ONLY',
             });

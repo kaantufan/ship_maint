@@ -10,7 +10,7 @@ import {
     MobileSyncBatchStatusRequestSchema,
     MobileSyncChangesRequestSchema,
 } from '@neryth/shared/mobile';
-import { authenticateMobile, mobileErrorBody } from '../middleware/mobileAuth';
+import { authenticateMobile, getMobileBearerToken, mobileErrorBody } from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
@@ -220,16 +220,31 @@ router.post('/attachments/:attachmentId/complete', authenticateMobile, route(asy
     res.json(await mobileAttachmentService.complete(req.mobileAuth!, req.params.attachmentId, parsed.data, requestContext(req)));
 }));
 
+router.delete('/attachments/:attachmentId', authenticateMobile, route(async (req, res) => {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.attachmentId)) {
+        throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment ID is invalid');
+    }
+    res.json(await mobileAttachmentService.cancel(req.mobileAuth!, req.params.attachmentId));
+}));
+
 router.post('/privacy/deletion-requests', authenticateMobile, route(async (req, res) => {
     const parsed = MobileDeletionRequestCreateSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
     res.status(202).json(await mobileDeletionService.create(req.mobileAuth!, parsed.data, requestContext(req)));
 }));
 
-router.get('/privacy/deletion-requests/current', authenticateMobile, route(async (req, res) => {
+router.get('/privacy/deletion-requests/current', route(async (req, res) => {
     const parsed = MobileDeletionRequestQuerySchema.safeParse(req.query);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request query is invalid');
-    res.json({ deletionRequest: await mobileDeletionService.current(req.mobileAuth!) });
+    const token = getMobileBearerToken(req);
+    if (!token) throw new MobileApiError(401, 'MOBILE_TOKEN_REQUIRED', 'Mobile access token is required');
+    try {
+        const auth = await mobileAuthService.authenticate(token);
+        res.json({ deletionRequest: await mobileDeletionService.current(auth) });
+    } catch (error) {
+        if (!(error instanceof MobileApiError) || error.statusCode >= 500) throw error;
+        res.json({ deletionRequest: await mobileDeletionService.currentWithPrivacyToken(token) });
+    }
 }));
 
 export default router;

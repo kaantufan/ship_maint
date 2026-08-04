@@ -73,9 +73,20 @@ describe('mobile sync protocol primitives', () => {
 
     it('keeps initial snapshot pagination state inside the signed scoped cursor', () => {
         const codec = createMobileCursorCodec('cursor-secret-at-least-32-characters');
-        const cursor = codec.issue({ companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID, sequence: 25n, snapshotOffset: 200 });
+        const cursor = codec.issue({
+            companyId: COMPANY_ID,
+            principalId: USER_ID,
+            facilityId: FACILITY_ID,
+            sequence: 25n,
+            snapshotId: '00000000-0000-4000-8000-000000000099',
+            lastKey: 'WorkOrder:200',
+        });
         expect(codec.verify(cursor, { companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID }))
-            .toEqual({ sequence: 25n, snapshotOffset: 200 });
+            .toEqual({
+                sequence: 25n,
+                snapshotId: '00000000-0000-4000-8000-000000000099',
+                lastKey: 'WorkOrder:200',
+            });
     });
 
     it('calculates bounded full jitter and propagates Retry-After seconds or HTTP dates', () => {

@@ -15,6 +15,7 @@ const IDS = {
     batch: '00000000-0000-4000-8000-000000000006',
     operation: '00000000-0000-4000-8000-000000000007',
     entity: '00000000-0000-4000-8000-000000000008',
+    entityTwo: '00000000-0000-4000-8000-000000000018',
 };
 const NOW = new Date('2026-08-05T01:00:00.000Z');
 const FINGERPRINT = 'a'.repeat(64);
@@ -32,6 +33,8 @@ function auth(role: UserRole = UserRole.TECHNICIAN): MobileAuthContext {
 function database(publicKey: string) {
     const operations: Array<Record<string, unknown>> = [];
     const batches: Array<Record<string, unknown>> = [];
+    const snapshots: Array<Record<string, any>> = [];
+    const snapshotItems: Array<Record<string, any>> = [];
     const db: Record<string, any> = {
         company: { findFirst: vi.fn().mockResolvedValue({ id: IDS.company, features: {} }) },
         facility: { findFirst: vi.fn().mockResolvedValue({ id: IDS.facility, sector: 'MARITIME', slaEnabled: true }) },
@@ -66,6 +69,25 @@ function database(publicKey: string) {
         mobileChangeEvent: {
             aggregate: vi.fn().mockResolvedValue({ _max: { sequence: 12n } }),
             findMany: vi.fn().mockResolvedValue([]),
+        },
+        mobileSyncSnapshot: {
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+            findFirst: vi.fn(async ({ where }: any) => snapshots.find((snapshot) => snapshot.id === where.id) ?? null),
+            create: vi.fn(async ({ data }: any) => {
+                const row = { createdAt: NOW, ...data };
+                snapshots.push(row);
+                return row;
+            }),
+        },
+        mobileSyncSnapshotItem: {
+            createMany: vi.fn(async ({ data }: any) => {
+                snapshotItems.push(...data.map((item: any) => ({ id: crypto.randomUUID(), ...item })));
+                return { count: data.length };
+            }),
+            findMany: vi.fn(async ({ where, take }: any) => snapshotItems
+                .filter((item) => item.snapshotId === where.snapshotId && item.sortKey > where.sortKey.gt)
+                .sort((left, right) => left.sortKey.localeCompare(right.sortKey))
+                .slice(0, take)),
         },
         workOrder: { findMany: vi.fn().mockResolvedValue([]) },
     };
@@ -208,8 +230,78 @@ describe('mobile durable batch acceptance', () => {
         ]);
         expect(state.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ facilityId: IDS.facility, assignedToId: IDS.user }),
-            take: 101,
+            orderBy: { id: 'asc' },
         }));
+        expect(state.db.mobileSyncSnapshotItem.createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps snapshot pagination stable across live inserts/deletes and returns a stable empty incremental cursor', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const firstRows = [IDS.entity, IDS.entityTwo].map((id, index) => ({
+            id,
+            status: 'OPEN',
+            version: index + 1,
+            title: `Work ${index + 1}`,
+            priority: 'HIGH',
+            dueDate: NOW,
+            assignedToId: IDS.user,
+            checklist: [],
+        }));
+        state.db.workOrder.findMany.mockResolvedValue(firstRows);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+
+        const first = await service.getChanges(auth(), IDS.facility, { limit: 1 });
+        expect(first.changes.map((change: any) => change.entityId)).toEqual([IDS.entity]);
+        state.db.workOrder.findMany.mockResolvedValue([{
+            ...firstRows[0],
+            id: '00000000-0000-4000-8000-000000000099',
+            title: 'Inserted after snapshot',
+        }]);
+        const second = await service.getChanges(auth(), IDS.facility, { cursor: first.nextCursor, limit: 1 });
+        expect(second.changes.map((change: any) => change.entityId)).toEqual([IDS.entityTwo]);
+        expect(state.db.workOrder.findMany).toHaveBeenCalledTimes(1);
+
+        const emptyIncremental = await service.getChanges(auth(), IDS.facility, { cursor: second.nextCursor, limit: 10 });
+        expect(emptyIncremental.changes).toEqual([]);
+        expect(emptyIncremental.nextCursor).toBe(second.nextCursor);
+    });
+
+    it('uses role audiences rather than operation authors and never exposes assignee identity to requester snapshots', async () => {
+        const audienceCases: Array<[UserRole, Record<string, unknown>]> = [
+            [UserRole.SUPER_ADMIN, { audienceType: 'FACILITY' }],
+            [UserRole.ADMIN, { audienceType: 'FACILITY' }],
+            [UserRole.MANAGER, { audienceType: 'FACILITY' }],
+            [UserRole.VIEWER, { audienceType: 'FACILITY' }],
+            [UserRole.TECHNICIAN, { audienceType: 'ASSIGNEE', audienceUserId: IDS.user }],
+            [UserRole.REQUESTER, { audienceType: 'REQUESTER', audienceUserId: IDS.user }],
+        ];
+        for (const [role, expectedAudience] of audienceCases) {
+            const data = fixture();
+            const state = database(data.publicKey);
+            const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+            const initial = await service.getChanges(auth(role), IDS.facility, { limit: 10 });
+            await service.getChanges(auth(role), IDS.facility, { cursor: initial.nextCursor, limit: 10 });
+            expect(state.db.mobileChangeEvent.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+                where: expect.objectContaining(expectedAudience),
+            }));
+        }
+
+        const data = fixture();
+        const state = database(data.publicKey);
+        state.db.workOrder.findMany.mockResolvedValue([{
+            id: IDS.entity,
+            status: 'OPEN',
+            version: 3,
+            title: 'Requester work',
+            priority: 'MEDIUM',
+            dueDate: NOW,
+            assignedToId: '00000000-0000-4000-8000-000000000055',
+            checklist: [],
+        }]);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        const page = await service.getChanges(auth(UserRole.REQUESTER), IDS.facility, { limit: 10 });
+        expect(page.changes[0].payload).not.toHaveProperty('assignedToId');
     });
 
     it('rejects payload hash tamper, foreign assertions, stale lease authz and device signatures before any ledger write', async () => {
@@ -315,6 +407,28 @@ describe('mobile durable batch acceptance', () => {
             .rejects.toThrow('injected insert failure');
         expect(rollbackState.batches).toHaveLength(0);
         expect(rollbackState.operations).toHaveLength(0);
+    });
+
+    it('derives same-entity order only from signed fields and is invariant to outer array reorder', async () => {
+        const data = fixture();
+        const later: Record<string, any> = {
+            ...data.operation,
+            opId: '00000000-0000-4000-8000-000000000027',
+            idempotencyKey: 'mobile-comment-operation-later',
+            clientTimestamp: new Date(NOW.getTime() + 1_000).toISOString(),
+            payload: { content: 'Later signed operation' },
+        };
+        later.payloadHash = computeCanonicalPayloadHash(later.payload);
+        later.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(later), data.keys.privateKey).toString('base64url');
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+
+        await service.acceptBatch(auth(), { ...data.batch, operations: [later, data.operation] }, { ipAddress: 'x' });
+
+        const earlierStored = state.operations.find((item) => item.opId === data.operation.opId);
+        const laterStored = state.operations.find((item) => item.opId === later.opId);
+        expect(earlierStored).toMatchObject({ batchOrder: 0, dependencyIds: [] });
+        expect(laterStored).toMatchObject({ batchOrder: 1, dependencyIds: [data.operation.opId] });
     });
 
     it('rejects online-only operation types and current role downgrade regardless of old lease assertions', async () => {

@@ -40,6 +40,9 @@ describe('mobile operation processors', () => {
             where: expect.objectContaining({ status: 'OPEN', version: 4, facilityId: FACILITY_ID }),
             data: { status: 'IN_PROGRESS', version: { increment: 1 } },
         }));
+        expect(tx.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ assignedToId: USER_ID, facilityId: FACILITY_ID }),
+        }));
     });
 
     it('fails checklist compare-and-set when the server value changed', async () => {
@@ -55,6 +58,11 @@ describe('mobile operation processors', () => {
             newCompleted: true,
         }), actor)).rejects.toMatchObject({ state: 'CONFLICT', code: 'CHECKLIST_CAS_CONFLICT' });
         expect(tx.workOrderChecklist.updateMany).not.toHaveBeenCalled();
+        expect(tx.workOrderChecklist.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                workOrder: expect.objectContaining({ assignedToId: USER_ID, facilityId: FACILITY_ID }),
+            }),
+        }));
     });
 
     it('returns a canonical conflict instead of forcing an invalid work-order FSM transition', async () => {
@@ -158,6 +166,7 @@ describe('mobile operation processors', () => {
             isActive: true,
             emailVerified: true,
             deletedAt: null,
+            mobileDeletionRequestedAt: null,
             createdAt: timestamp,
             updatedAt: timestamp,
             rank: null,
@@ -171,7 +180,7 @@ describe('mobile operation processors', () => {
             dependencyIds: [],
             status: 'ACCEPTED',
             availableAt: timestamp,
-            batch: { authzFingerprint },
+            batch: { authzFingerprint, deviceSessionId: 'mobile-session-1' },
         };
         const partialMaintenanceRows: Array<{ id: string }> = [];
         const db: any = {
@@ -191,9 +200,23 @@ describe('mobile operation processors', () => {
                 findMany: vi.fn().mockResolvedValue([]),
             },
             user: { findFirst: vi.fn().mockResolvedValue(user) },
-            company: { findFirst: vi.fn().mockResolvedValue({ features: {} }) },
+            company: {
+                findFirst: vi.fn().mockResolvedValue({
+                    features: {},
+                    isActive: true,
+                    status: 'active',
+                    subscriptionEndDate: null,
+                    trialEndsAt: null,
+                }),
+            },
             facility: { findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: true }) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: deviceId, authzFingerprint }) },
+            mobileDevice: {
+                findFirst: vi.fn().mockResolvedValue({
+                    id: deviceId,
+                    sessionId: 'mobile-session-1',
+                    authzFingerprint,
+                }),
+            },
             facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) },
             workOrder: {
                 findFirst: vi.fn().mockResolvedValue({
@@ -216,6 +239,7 @@ describe('mobile operation processors', () => {
             },
             mobileChangeEvent: { create: vi.fn() },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
+            $queryRaw: vi.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
         };
         db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
             const previousLength = partialMaintenanceRows.length;
@@ -234,5 +258,136 @@ describe('mobile operation processors', () => {
         expect(db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'CONFLICT', errorCode: 'WORK_ORDER_STATE_CONFLICT' }),
         }));
+        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('commits each claim attempt outside the rolled-back domain transaction and escalates bounded retry backoff', async () => {
+        let attemptCount = 0;
+        let status = 'ACCEPTED';
+        const retrySeconds: number[] = [];
+        const operationUpdates = vi.fn(async ({ data }: any) => {
+            if (data.status === 'PROCESSING') {
+                status = 'PROCESSING';
+                attemptCount += 1;
+            } else if (data.status === 'RETRYABLE') {
+                status = 'RETRYABLE';
+                retrySeconds.push(data.retryAfterSeconds);
+            }
+            return { count: 1 };
+        });
+        const db: any = {
+            mobileSyncOperation: {
+                updateMany: operationUpdates,
+                findFirst: vi.fn().mockImplementation(async () => ({ attemptCount })),
+            },
+            $transaction: vi.fn().mockRejectedValue(new Error('simulated rolled-back domain transaction')),
+        };
+        const retryNow = new Date('2026-08-05T01:00:00.000Z');
+        const processor = createMobileSyncProcessor({ tenantDb: () => db, now: () => retryNow, random: () => 1 });
+
+        for (let index = 0; index < 10; index += 1) {
+            await expect(processor.processOperation(COMPANY_ID, 'retry-operation'))
+                .resolves.toMatchObject({ state: 'RETRYABLE' });
+            expect(status).toBe('RETRYABLE');
+        }
+        expect(attemptCount).toBe(10);
+        expect(retrySeconds.slice(0, 3)).toEqual([2, 4, 8]);
+        expect(retrySeconds.at(-1)).toBe(300);
+        expect(db.$transaction).toHaveBeenCalledTimes(10);
+        for (let index = 0; index < operationUpdates.mock.calls.length; index += 2) {
+            const claim = operationUpdates.mock.calls[index][0];
+            const retry = operationUpdates.mock.calls[index + 1][0];
+            expect(claim.data.lockToken).toMatch(/^[0-9a-f-]{36}$/i);
+            expect(retry.where.lockToken).toBe(claim.data.lockToken);
+            expect(retry.data.lockToken).toBeNull();
+        }
+    });
+
+    it('rechecks every worker-time lifecycle and authorization boundary before touching the entity', async () => {
+        const timestamp = new Date('2026-08-05T01:00:00.000Z');
+        const baseUser = {
+            id: USER_ID,
+            companyId: COMPANY_ID,
+            email: 'crew@example.com',
+            passwordHash: 'hash',
+            role: UserRole.TECHNICIAN,
+            invitedById: null,
+            rankId: null,
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+            deletedAt: null,
+            mobileDeletionRequestedAt: null,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            rank: null,
+            name: 'Crew',
+        };
+        const cases = [
+            { label: 'company suspended', company: { status: 'suspended' } },
+            { label: 'mobile kill switch', company: { features: { mobileAccessDisabled: true } } },
+            { label: 'deletion pending', user: { mobileDeletionRequestedAt: timestamp } },
+            { label: 'device session revoked', device: null },
+            { label: 'facility assignment removed', assignment: null },
+        ];
+        for (const hostile of cases) {
+            const currentUser = { ...baseUser, ...(hostile.user ?? {}) };
+            const authzFingerprint = buildUserAuthorizationVersion(currentUser);
+            const durableOperation = {
+                ...operation('COMMENT_APPEND', { content: 'Inspection complete' }),
+                userId: USER_ID,
+                deviceId: '00000000-0000-4000-8000-000000000030',
+                dependencyIds: [],
+                status: 'PROCESSING',
+                availableAt: timestamp,
+                batchId: '00000000-0000-4000-8000-000000000040',
+                batch: { authzFingerprint, deviceSessionId: 'mobile-session-1' },
+            };
+            const workOrderFind = vi.fn();
+            const db: any = {
+                mobileSyncOperation: {
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                    findFirst: vi.fn(async (args: any) => args.include ? durableOperation : durableOperation),
+                    findMany: vi.fn().mockResolvedValue([]),
+                },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                company: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        features: {},
+                        isActive: true,
+                        status: 'active',
+                        subscriptionEndDate: null,
+                        trialEndsAt: null,
+                        ...(hostile.company ?? {}),
+                    }),
+                },
+                facility: { findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: true }) },
+                mobileDevice: {
+                    findFirst: vi.fn().mockResolvedValue(hostile.device === null ? null : {
+                        id: durableOperation.deviceId,
+                        sessionId: 'mobile-session-1',
+                        authzFingerprint,
+                    }),
+                },
+                facilityAssignment: {
+                    findFirst: vi.fn().mockResolvedValue(hostile.assignment === null ? null : { id: 'assignment' }),
+                },
+                workOrder: { findFirst: workOrderFind },
+                activityLog: { create: vi.fn().mockResolvedValue({}) },
+                $queryRaw: vi.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+            };
+            db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(db));
+            const processor = createMobileSyncProcessor({ tenantDb: () => db, now: () => timestamp });
+            await expect(processor.processOperation(COMPANY_ID, durableOperation.id), hostile.label)
+                .resolves.toMatchObject({ state: 'QUARANTINED' });
+            expect(workOrderFind, hostile.label).not.toHaveBeenCalled();
+            expect(db.mobileDevice.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    sessionId: 'mobile-session-1',
+                    refreshExpiresAt: { gt: timestamp },
+                    revokedAt: null,
+                }),
+            }));
+        }
     });
 });

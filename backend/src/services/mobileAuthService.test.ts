@@ -37,6 +37,7 @@ function user(role: UserRole = UserRole.TECHNICIAN) {
         isActive: true,
         emailVerified: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
         updatedAt: new Date('2026-08-04T19:00:00.000Z'),
         rank: null,
@@ -172,6 +173,65 @@ function refreshRevocationHarness(scenario: RefreshRevocationScenario, auditFail
 
 describe('mobile auth service boundaries', () => {
     beforeEach(() => vi.clearAllMocks());
+
+    it('never resurrects a deletion-pending principal and issues only a restricted privacy-status credential', async () => {
+        const deletionPending = { ...user(), mobileDeletionRequestedAt: NOW };
+        const upsert = vi.fn();
+        const tx = {
+            user: { findFirst: vi.fn().mockResolvedValue(deletionPending) },
+            mobileDeletionRequest: {
+                findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090', status: 'PSEUDONYMIZATION_PENDING' }),
+            },
+            mobileDevice: { upsert, updateMany: vi.fn() },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+            $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
+        };
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(deletionPending) },
+            $transaction: (callback: (value: any) => unknown) => callback(tx),
+        };
+        const service = buildService(db);
+        const issued = await service.issueChallenge({
+            workspaceToken: service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000)),
+            identifier: deletionPending.email,
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Deleted Account iPhone',
+            platform: 'IOS',
+        });
+        const result = await service.login({
+            challengeToken: issued.challengeToken,
+            identifier: deletionPending.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' });
+
+        expect(result).toMatchObject({
+            access: 'PRIVACY_STATUS_ONLY',
+            privacyStatusToken: expect.any(String),
+            expiresInSeconds: 900,
+        });
+        expect(result).not.toHaveProperty('accessToken');
+        expect(result).not.toHaveProperty('refreshToken');
+        expect(upsert).not.toHaveBeenCalled();
+        expect(() => service.tokenService.verifyAccessToken(result.privacyStatusToken, Math.floor(NOW.getTime() / 1_000)))
+            .toThrow();
+        expect(() => service.tokenService.verifyRefreshToken(result.privacyStatusToken, Math.floor(NOW.getTime() / 1_000)))
+            .toThrow();
+
+        const unknownService = buildService({
+            user: { findFirst: vi.fn().mockResolvedValue(null) },
+        });
+        const unknown = await unknownService.issueChallenge({
+            workspaceToken: unknownService.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000)),
+            identifier: 'unknown@example.com',
+            installationId: '00000000-0000-4000-8000-000000000011',
+            deviceName: 'Deleted Account iPhone',
+            platform: 'IOS',
+        });
+        expect(Object.keys(issued)).toEqual(Object.keys(unknown));
+        expect(issued.challenge).toHaveLength(unknown.challenge.length);
+        expect(issued.challengeToken).toHaveLength(unknown.challengeToken.length);
+    });
 
     it('returns the same public workspace response shape for known and unknown workspaces without exposing tenant IDs', async () => {
         const companyFind = vi.fn()
@@ -423,6 +483,8 @@ describe('mobile auth service boundaries', () => {
         const current = user();
         const upsert = vi.fn(async ({ create }: any) => ({ id: create.id }));
         const tx = {
+            $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
             mobileDevice: { upsert, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
         };

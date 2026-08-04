@@ -17,15 +17,31 @@ describe('mobile durable sync migration contract', () => {
             'mobile_change_events',
             'mobile_attachment_uploads',
             'mobile_deletion_requests',
+            'mobile_sync_snapshots',
+            'mobile_sync_snapshot_items',
         ]) expect(sql).toContain(`CREATE TABLE "${table}"`);
         expect(sql).toContain('"sequence" BIGSERIAL NOT NULL');
         expect(sql).toContain('UNIQUE INDEX "mobile_sync_operations_opId_key"');
         expect(sql).toContain('FOREIGN KEY ("facilityId", "companyId")');
         expect(sql).toContain('FOREIGN KEY ("deviceId", "companyId", "userId")');
+        expect(sql).toContain('FOREIGN KEY ("batchId", "companyId", "facilityId", "userId", "deviceId")');
+        expect(sql).toContain('FOREIGN KEY ("operationId", "companyId", "facilityId")');
         expect(sql).toContain('CREATE TRIGGER "mobile_sync_operation_immutable_trigger"');
         expect(sql).toContain('OLD."payloadHash" IS DISTINCT FROM NEW."payloadHash"');
         expect(sql).toContain('OLD."operationType" IS DISTINCT FROM NEW."operationType"');
         expect(sql).toContain('OLD."dependencyIds" IS DISTINCT FROM NEW."dependencyIds"');
+        expect(sql).toContain('mobile sync operation lifecycle transition is invalid');
+        expect(sql).toContain('mobile sync processing lock token is required');
+        expect(sql).toContain('mobile sync processing lock token changed outside a lifecycle transition');
+        expect(sql).toContain('mobile sync batch lifecycle transition is invalid');
+        expect(sql).toContain('CREATE TRIGGER "mobile_sync_snapshot_item_immutable_trigger"');
+        expect(sql).toContain('CONSTRAINT "time_entries_no_user_overlap" EXCLUDE USING gist');
+        expect(sql).toContain('CREATE TRIGGER "mobile_work_order_change_feed_trigger"');
+        expect(sql).toContain('CREATE TRIGGER "mobile_checklist_change_feed_trigger"');
+        expect(sql).toContain("'VISIBILITY_REVOKED'");
+        expect(sql).toContain("'ASSIGNEE'");
+        expect(sql).toContain("'REQUESTER'");
+        expect(sql).toContain("requester_payload := facility_payload - 'assignedToId'");
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

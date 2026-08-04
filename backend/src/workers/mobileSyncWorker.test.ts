@@ -1,0 +1,81 @@
+import fs from 'fs';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
+import { createMobileSyncRecoveryRuntime, createRotatingCompanyDiscovery } from './mobileSyncWorker';
+
+describe('mobile sync PostgreSQL recovery runtime', () => {
+    it('starts immediately, is singleflight, unrefs its timer, and drains before stop', async () => {
+        let scheduled: (() => void) | null = null;
+        let resolveDiscovery!: (ids: string[]) => void;
+        const discovery = new Promise<string[]>((resolve) => { resolveDiscovery = resolve; });
+        const timer = { unref: vi.fn() } as any;
+        const discoverCompanyIds = vi.fn().mockReturnValue(discovery);
+        const reclaim = vi.fn().mockResolvedValue({ reclaimed: 1 });
+        const poll = vi.fn().mockResolvedValue({ discovered: 1 });
+        const clear = vi.fn();
+        const runtime = createMobileSyncRecoveryRuntime({
+            discoverCompanyIds,
+            reclaim,
+            poll,
+            now: () => new Date('2026-08-05T03:00:00.000Z'),
+            schedule: (callback) => { scheduled = callback; return timer; },
+            clear,
+        });
+
+        runtime.start();
+        expect(runtime.isStarted()).toBe(true);
+        expect(timer.unref).toHaveBeenCalledTimes(1);
+        expect(discoverCompanyIds).toHaveBeenCalledTimes(1);
+        scheduled!();
+        await Promise.resolve();
+        expect(discoverCompanyIds).toHaveBeenCalledTimes(1);
+
+        resolveDiscovery(['company-1', 'company-2']);
+        await runtime.stop();
+        expect(clear).toHaveBeenCalledWith(timer);
+        expect(runtime.isStarted()).toBe(false);
+        expect(reclaim).toHaveBeenCalledTimes(2);
+        expect(reclaim).toHaveBeenCalledWith(
+            'company-1',
+            new Date('2026-08-05T02:55:00.000Z'),
+            new Date('2026-08-05T03:00:00.000Z'),
+        );
+        expect(poll).toHaveBeenCalledTimes(2);
+    });
+
+    it('bounds tenant discovery and continues after one tenant fails', async () => {
+        const reclaim = vi.fn()
+            .mockRejectedValueOnce(new Error('tenant unavailable'))
+            .mockResolvedValue({ reclaimed: 0 });
+        const poll = vi.fn().mockResolvedValue({ discovered: 0 });
+        const runtime = createMobileSyncRecoveryRuntime({
+            discoverCompanyIds: vi.fn().mockResolvedValue(['company-1', 'company-2', 'company-3']),
+            reclaim,
+            poll,
+            maximumCompaniesPerSweep: 2,
+        });
+        await expect(runtime.runOnce()).resolves.toEqual({ companies: 2 });
+        expect(reclaim).toHaveBeenCalledTimes(2);
+        expect(poll).toHaveBeenCalledTimes(1);
+        expect(poll).toHaveBeenCalledWith('company-2', 25);
+    });
+
+    it('rotates the company keyset instead of starving tenants beyond one sweep limit', async () => {
+        const all = ['company-1', 'company-2', 'company-3'];
+        const query = vi.fn(async (cursor: string | null, limit: number) => all
+            .filter((id) => cursor === null || id > cursor)
+            .slice(0, limit)
+            .map((id) => ({ id })));
+        const discover = createRotatingCompanyDiscovery(query);
+        await expect(discover(2)).resolves.toEqual(['company-1', 'company-2']);
+        await expect(discover(2)).resolves.toEqual(['company-3']);
+        await expect(discover(2)).resolves.toEqual(['company-1', 'company-2']);
+        expect(query).toHaveBeenNthCalledWith(2, 'company-2', 2);
+    });
+
+    it('is registered in API startup and coordinated shutdown', () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
+        expect(source).toContain('startMobileSyncRecoveryRuntime();');
+        expect(source).toContain('await stopMobileSyncRecoveryRuntime();');
+    });
+});

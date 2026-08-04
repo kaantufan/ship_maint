@@ -113,18 +113,24 @@ function assertionMismatch(batch: MobileSyncBatchRequest, auth: MobileAuthContex
 }
 
 function materializeOperationDependencies(operations: readonly MobileOperationEnvelope[]) {
-    const lastByEntity = new Map<string, string>();
-    return operations.map((operation) => {
+    const materialized = operations.map((operation) => ({
+        ...operation,
+        dependencyIds: [...operation.dependencyIds],
+    }));
+    const groups = new Map<string, typeof materialized>();
+    for (const operation of materialized) {
         const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
-        const previous = lastByEntity.get(entityKey);
-        lastByEntity.set(entityKey, operation.opId);
-        return {
-            ...operation,
-            dependencyIds: previous
-                ? [...new Set([...operation.dependencyIds, previous])]
-                : operation.dependencyIds,
-        };
-    });
+        const group = groups.get(entityKey) ?? [];
+        group.push(operation);
+        groups.set(entityKey, group);
+    }
+    for (const group of groups.values()) {
+        group.sort((left, right) => left.clientTimestamp.localeCompare(right.clientTimestamp) || left.opId.localeCompare(right.opId));
+        for (let index = 1; index < group.length; index += 1) {
+            group[index].dependencyIds = [...new Set([...group[index].dependencyIds, group[index - 1].opId])];
+        }
+    }
+    return materialized;
 }
 
 function assertLeaseScope(claims: ReturnType<MobileTokenService['verifyLeaseToken']>, batch: MobileSyncBatchRequest, auth: MobileAuthContext): void {
@@ -266,6 +272,7 @@ export function createMobileSyncService(dependencies: {
                         companyId: auth.user.companyId,
                         userId: auth.user.id,
                         deviceId: auth.device.id,
+                        deviceSessionId: auth.device.sessionId,
                         facilityId: batch.facilityId,
                         protocolVersion: batch.protocolVersion,
                         schemaVersion: batch.schemaVersion,
@@ -370,106 +377,175 @@ export function createMobileSyncService(dependencies: {
             ? cursorCodec.verify(input.cursor, { companyId: auth.user.companyId, principalId: auth.user.id, facilityId })
             : null;
         const limit = Math.max(1, Math.min(200, input.limit ?? 100));
-        if (!cursorState || cursorState.snapshotOffset !== undefined) {
-            const watermark = cursorState?.sequence ?? ((await db.mobileChangeEvent.aggregate({
-                where: { facilityId },
-                _max: { sequence: true },
-            }))._max.sequence ?? 0n);
-            const snapshotOffset = cursorState?.snapshotOffset ?? 0;
-            const allFacilityWork = auth.user.role === UserRole.ADMIN
-                || auth.user.role === UserRole.SUPER_ADMIN
-                || auth.user.role === UserRole.MANAGER;
-            const visibility = allFacilityWork
-                ? {}
-                : auth.user.role === UserRole.REQUESTER
-                    ? { createdById: auth.user.id }
-                    : { assignedToId: auth.user.id };
-            const workOrders = await db.workOrder.findMany({
+        await db.mobileSyncSnapshot.deleteMany({ where: { userId: auth.user.id, expiresAt: { lte: now() } } });
+
+        let snapshot = cursorState?.snapshotId
+            ? await db.mobileSyncSnapshot.findFirst({
                 where: {
+                    id: cursorState.snapshotId,
                     facilityId,
-                    deletedAt: null,
-                    status: { not: 'CANCELLED' },
-                    ...visibility,
+                    userId: auth.user.id,
+                    authzFingerprint: auth.authzFingerprint,
+                    expiresAt: { gt: now() },
                 },
-                select: {
-                    id: true,
-                    status: true,
-                    version: true,
-                    title: true,
-                    priority: true,
-                    dueDate: true,
-                    assignedToId: true,
-                    checklist: {
-                        select: { id: true, description: true, isCompleted: true, sortOrder: true },
-                        orderBy: { sortOrder: 'asc' },
+            })
+            : null;
+        if (cursorState?.snapshotId && !snapshot) {
+            throw new MobileApiError(410, 'MOBILE_SNAPSHOT_EXPIRED', 'Mobile snapshot expired; start a new synchronization');
+        }
+        if (!cursorState) {
+            snapshot = await db.$transaction(async (tx: any) => {
+                const watermark = (await tx.mobileChangeEvent.aggregate({
+                    where: { facilityId },
+                    _max: { sequence: true },
+                }))._max.sequence ?? 0n;
+                const allFacilityWork = new Set<UserRole>([
+                    UserRole.ADMIN,
+                    UserRole.SUPER_ADMIN,
+                    UserRole.MANAGER,
+                    UserRole.VIEWER,
+                ]).has(auth.user.role);
+                const visibility = allFacilityWork
+                    ? {}
+                    : auth.user.role === UserRole.REQUESTER
+                        ? { createdById: auth.user.id }
+                        : { assignedToId: auth.user.id };
+                const workOrders = await tx.workOrder.findMany({
+                    where: {
+                        facilityId,
+                        deletedAt: null,
+                        status: { not: 'CANCELLED' },
+                        ...visibility,
                     },
-                },
-                orderBy: { id: 'asc' },
-                skip: snapshotOffset,
+                    select: {
+                        id: true,
+                        status: true,
+                        version: true,
+                        title: true,
+                        priority: true,
+                        dueDate: true,
+                        ...(auth.user.role === UserRole.REQUESTER ? {} : { assignedToId: true }),
+                        checklist: {
+                            select: { id: true, description: true, isCompleted: true, sortOrder: true },
+                            orderBy: { sortOrder: 'asc' },
+                        },
+                    },
+                    orderBy: { id: 'asc' },
+                });
+                const snapshotId = crypto.randomUUID();
+                const createdAt = now();
+                const created = await tx.mobileSyncSnapshot.create({
+                    data: {
+                        id: snapshotId,
+                        companyId: auth.user.companyId,
+                        facilityId,
+                        userId: auth.user.id,
+                        authzFingerprint: auth.authzFingerprint,
+                        watermark,
+                        expiresAt: new Date(createdAt.getTime() + 30 * 60 * 1_000),
+                    },
+                });
+                if (workOrders.length > 0) {
+                    await tx.mobileSyncSnapshotItem.createMany({
+                        data: workOrders.map((workOrder: any) => {
+                            const requesterWorkOrder = { ...workOrder };
+                            delete requesterWorkOrder.assignedToId;
+                            const visibleWorkOrder = auth.user.role === UserRole.REQUESTER ? requesterWorkOrder : workOrder;
+                            return {
+                                companyId: auth.user.companyId,
+                                facilityId,
+                                userId: auth.user.id,
+                                snapshotId,
+                                entityType: 'WorkOrder',
+                                entityId: workOrder.id,
+                                sortKey: `WorkOrder:${workOrder.id}`,
+                                payload: {
+                                    sequence: (watermark > 0n ? watermark : 1n).toString(),
+                                    changeId: deterministicSnapshotId(`${auth.user.companyId}:${auth.user.id}:${facilityId}:WorkOrder:${workOrder.id}:${watermark}`),
+                                    serverVersion: String(workOrder.version),
+                                    changedAt: createdAt.toISOString(),
+                                    data: {
+                                        ...visibleWorkOrder,
+                                        dueDate: workOrder.dueDate?.toISOString() ?? null,
+                                        snapshot: true,
+                                    },
+                                },
+                            };
+                        }),
+                    });
+                }
+                return created;
+            }, { isolationLevel: 'RepeatableRead' });
+        }
+
+        if (snapshot) {
+            const lastKey = cursorState?.lastKey ?? '';
+            const items = await db.mobileSyncSnapshotItem.findMany({
+                where: { snapshotId: snapshot.id, sortKey: { gt: lastKey } },
+                orderBy: { sortKey: 'asc' },
                 take: limit + 1,
             });
-            const hasMore = workOrders.length > limit;
-            const page = workOrders.slice(0, limit);
+            const page = items.slice(0, limit);
+            const hasMore = items.length > limit;
             const nextCursor = hasMore
                 ? cursorCodec.issue({
                     companyId: auth.user.companyId,
                     principalId: auth.user.id,
                     facilityId,
-                    sequence: watermark,
-                    snapshotOffset: snapshotOffset + page.length,
+                    sequence: snapshot.watermark,
+                    snapshotId: snapshot.id,
+                    lastKey: page[page.length - 1].sortKey,
                 })
                 : cursorCodec.issue({
                     companyId: auth.user.companyId,
                     principalId: auth.user.id,
                     facilityId,
-                    sequence: watermark,
+                    sequence: snapshot.watermark,
                 });
-            const snapshotSequence = watermark > 0n ? watermark.toString() : '1';
             return {
                 protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
                 schemaVersion: MOBILE_SCHEMA_VERSION,
                 cursor: input.cursor ?? null,
                 nextCursor,
-                changes: page.map((workOrder: any) => ({
-                    sequence: snapshotSequence,
-                    changeId: deterministicSnapshotId(`${auth.user.companyId}:${auth.user.id}:${facilityId}:WorkOrder:${workOrder.id}:${watermark}`),
+                changes: page.map((item: any) => ({
+                    sequence: item.payload.sequence,
+                    changeId: item.payload.changeId,
                     companyId: auth.user.companyId,
                     facilityId,
-                    entityType: 'WorkOrder',
-                    entityId: workOrder.id,
-                    serverVersion: String(workOrder.version),
+                    entityType: item.entityType,
+                    entityId: item.entityId,
+                    serverVersion: item.payload.serverVersion,
                     tombstone: false,
-                    payload: {
-                        id: workOrder.id,
-                        status: workOrder.status,
-                        version: workOrder.version,
-                        title: workOrder.title,
-                        priority: workOrder.priority,
-                        dueDate: workOrder.dueDate?.toISOString() ?? null,
-                        assignedToId: workOrder.assignedToId,
-                        checklist: workOrder.checklist,
-                        snapshot: true,
-                    },
-                    changedAt: now().toISOString(),
+                    payload: item.payload.data,
+                    changedAt: item.payload.changedAt,
                 })),
             };
         }
+        if (!cursorState) throw new MobileApiError(500, 'MOBILE_CURSOR_STATE_INVALID', 'Mobile cursor state is unavailable');
         const sequence = cursorState.sequence;
-        const allFacilityChanges = auth.user.role === UserRole.ADMIN
-            || auth.user.role === UserRole.SUPER_ADMIN
-            || auth.user.role === UserRole.MANAGER;
+        const allFacilityChanges = new Set<UserRole>([
+            UserRole.ADMIN,
+            UserRole.SUPER_ADMIN,
+            UserRole.MANAGER,
+            UserRole.VIEWER,
+        ]).has(auth.user.role);
+        const audienceVisibility = allFacilityChanges
+            ? { audienceType: 'FACILITY' }
+            : auth.user.role === UserRole.REQUESTER
+                ? { audienceType: 'REQUESTER', audienceUserId: auth.user.id }
+                : { audienceType: 'ASSIGNEE', audienceUserId: auth.user.id };
         const changes = await db.mobileChangeEvent.findMany({
             where: {
                 facilityId,
                 sequence: { gt: sequence },
-                ...(allFacilityChanges ? {} : { operation: { is: { userId: auth.user.id } } }),
+                ...audienceVisibility,
             },
             orderBy: { sequence: 'asc' },
             take: limit,
         });
         const nextCursor = changes.length > 0
             ? cursorCodec.issue({ companyId: auth.user.companyId, principalId: auth.user.id, facilityId, sequence: changes[changes.length - 1].sequence })
-            : null;
+            : input.cursor!;
         return {
             protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
             schemaVersion: MOBILE_SCHEMA_VERSION,

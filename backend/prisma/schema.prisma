@@ -409,6 +409,7 @@ model Company {
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
   mobileChangeEvents          MobileChangeEvent[]
+  mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
   mobileDeletionRequests      MobileDeletionRequest[]
 
@@ -506,7 +507,8 @@ model User {
   onboardingCompleted Boolean @default(false)
 
   // Soft delete
-  deletedAt DateTime?
+  deletedAt                 DateTime?
+  mobileDeletionRequestedAt DateTime?
 
   facilityAssignments       FacilityAssignment[]
   partAssignments           PartAssignment[]
@@ -546,6 +548,8 @@ model User {
   mobileSyncOperations      MobileSyncOperation[]    @relation("MobileSyncOperationUser")
   mobileAttachmentUploads   MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
   mobileDeletionRequests    MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
+  mobileChangeAudienceEvents MobileChangeEvent[]     @relation("MobileChangeAudienceUser")
+  mobileSyncSnapshots        MobileSyncSnapshot[]
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -661,6 +665,7 @@ model Facility {
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
   mobileChangeEvents          MobileChangeEvent[]
+  mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
 
   @@unique([identifier, companyId])
@@ -2480,6 +2485,7 @@ model MobileSyncBatch {
   companyId        String
   userId           String
   deviceId         String
+  deviceSessionId  String
   facilityId       String
   protocolVersion  Int
   schemaVersion    Int
@@ -2499,7 +2505,7 @@ model MobileSyncBatch {
   device     MobileDevice          @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
   operations MobileSyncOperation[]
 
-  @@unique([id, companyId, userId, deviceId])
+  @@unique([id, companyId, facilityId, userId, deviceId])
   @@index([companyId, userId, acceptedAt])
   @@index([companyId, deviceId, status, acceptedAt])
   @@map("mobile_sync_batches")
@@ -2527,6 +2533,7 @@ model MobileSyncOperation {
   attemptCount      Int                       @default(0)
   availableAt       DateTime                  @default(now())
   lockedAt          DateTime?
+  lockToken         String?
   processedAt       DateTime?
   retryAfterSeconds Int?
   serverVersion     String?
@@ -2539,11 +2546,11 @@ model MobileSyncOperation {
   facility     Facility            @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   user         User                @relation("MobileSyncOperationUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   device       MobileDevice        @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
-  batch        MobileSyncBatch     @relation(fields: [batchId, companyId, userId, deviceId], references: [id, companyId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+  batch        MobileSyncBatch     @relation(fields: [batchId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
   changeEvents MobileChangeEvent[]
 
   @@unique([companyId, idempotencyKey])
-  @@unique([id, companyId])
+  @@unique([id, companyId, facilityId])
   @@index([companyId, facilityId, status, availableAt])
   @@index([companyId, batchId, createdAt])
   @@index([companyId, entityType, entityId, createdAt])
@@ -2556,6 +2563,8 @@ model MobileChangeEvent {
   companyId     String
   facilityId    String
   operationId   String?
+  audienceType  String
+  audienceUserId String?
   entityType    String
   entityId      String
   serverVersion String
@@ -2565,11 +2574,51 @@ model MobileChangeEvent {
 
   company   Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   facility  Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  operation MobileSyncOperation? @relation(fields: [operationId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  operation MobileSyncOperation? @relation(fields: [operationId, companyId, facilityId], references: [id, companyId, facilityId], onDelete: Restrict, onUpdate: NoAction)
+  audienceUser User? @relation("MobileChangeAudienceUser", fields: [audienceUserId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([companyId, facilityId, sequence])
+  @@index([companyId, facilityId, audienceType, audienceUserId, sequence])
   @@index([companyId, entityType, entityId, sequence])
   @@map("mobile_change_events")
+}
+
+model MobileSyncSnapshot {
+  id               String   @id @default(uuid())
+  companyId        String
+  facilityId       String
+  userId           String
+  authzFingerprint String
+  watermark        BigInt
+  expiresAt        DateTime
+  createdAt        DateTime @default(now())
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  facility Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+  user     User     @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+  items    MobileSyncSnapshotItem[]
+
+  @@unique([id, companyId, facilityId, userId])
+  @@index([companyId, userId, expiresAt])
+  @@map("mobile_sync_snapshots")
+}
+
+model MobileSyncSnapshotItem {
+  id         String @id @default(uuid())
+  snapshotId String
+  companyId  String
+  facilityId String
+  userId     String
+  entityType String
+  entityId   String
+  sortKey    String
+  payload    Json
+
+  snapshot MobileSyncSnapshot @relation(fields: [snapshotId, companyId, facilityId, userId], references: [id, companyId, facilityId, userId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([snapshotId, sortKey])
+  @@index([companyId, snapshotId, sortKey])
+  @@map("mobile_sync_snapshot_items")
 }
 
 model MobileAttachmentUpload {
@@ -2588,10 +2637,14 @@ model MobileAttachmentUpload {
   observedSha256     String?
   objectKey          String
   providerUploadHash String
+  providerUploadIdCiphertext String
+  uploadExpiresAt    DateTime
   state              MobileAttachmentUploadState @default(STAGED)
   scannerStatus      String                      @default("UNAVAILABLE")
   quarantineReason   String?
   completedAt        DateTime?
+  cleanupAttemptedAt DateTime?
+  storageDeletedAt   DateTime?
   createdAt          DateTime                    @default(now())
   updatedAt          DateTime                    @updatedAt
 

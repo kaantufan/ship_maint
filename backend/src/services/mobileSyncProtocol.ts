@@ -48,17 +48,12 @@ export function sortMobileOperations<T extends OrderableOperation>(operations: r
     if (byId.size !== operations.length) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Operation IDs must be unique');
     const dependencies = new Map<string, Set<string>>();
     const dependents = new Map<string, string[]>();
-    const lastByEntity = new Map<string, string>();
 
     for (const operation of operations) {
         const required = new Set(operation.dependencyIds);
         for (const dependency of required) {
             if (!byId.has(dependency)) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Operation dependency is outside the batch');
         }
-        const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
-        const previous = lastByEntity.get(entityKey);
-        if (previous) required.add(previous);
-        lastByEntity.set(entityKey, operation.opId);
         dependencies.set(operation.opId, required);
         for (const dependency of required) {
             const list = dependents.get(dependency) ?? [];
@@ -149,17 +144,23 @@ type CursorPayload = CursorScope & {
     sequence: string;
     version: 1;
     mode: 'changes' | 'snapshot';
-    snapshotOffset?: number;
+    snapshotId?: string;
+    lastKey?: string;
 };
 
 export function createMobileCursorCodec(secret: string) {
     if (secret.length < 32) throw new Error('Mobile cursor secret must contain at least 32 characters');
     const key = crypto.createHash('sha256').update(`neryth-mobile-cursor:${secret}`).digest();
 
-    function issue(input: CursorScope & { sequence: bigint; snapshotOffset?: number }): string {
+    function issue(input: CursorScope & { sequence: bigint; snapshotId?: string; lastKey?: string }): string {
         if (input.sequence < 0n) throw new MobileApiError(400, 'MOBILE_CURSOR_INVALID', 'Mobile cursor is invalid');
-        if (input.snapshotOffset !== undefined
-            && (!Number.isSafeInteger(input.snapshotOffset) || input.snapshotOffset < 0)) {
+        const snapshotMode = input.snapshotId !== undefined || input.lastKey !== undefined;
+        if (snapshotMode && (
+            typeof input.snapshotId !== 'string'
+            || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.snapshotId)
+            || typeof input.lastKey !== 'string'
+            || input.lastKey.length > 512
+        )) {
             throw new MobileApiError(400, 'MOBILE_CURSOR_INVALID', 'Mobile cursor is invalid');
         }
         const encoded = Buffer.from(JSON.stringify({
@@ -168,14 +169,14 @@ export function createMobileCursorCodec(secret: string) {
             principalId: input.principalId,
             facilityId: input.facilityId,
             sequence: input.sequence.toString(),
-            mode: input.snapshotOffset === undefined ? 'changes' : 'snapshot',
-            ...(input.snapshotOffset === undefined ? {} : { snapshotOffset: input.snapshotOffset }),
+            mode: snapshotMode ? 'snapshot' : 'changes',
+            ...(snapshotMode ? { snapshotId: input.snapshotId, lastKey: input.lastKey } : {}),
         } satisfies CursorPayload), 'utf8').toString('base64url');
         const signature = crypto.createHmac('sha256', key).update(encoded).digest('base64url');
         return `v1.${encoded}.${signature}`;
     }
 
-    function verify(cursor: string, scope: CursorScope): { sequence: bigint; snapshotOffset?: number } {
+    function verify(cursor: string, scope: CursorScope): { sequence: bigint; snapshotId?: string; lastKey?: string } {
         try {
             if (typeof cursor !== 'string' || cursor.length > 4_096) throw new Error('invalid');
             const parts = cursor.split('.');
@@ -189,12 +190,17 @@ export function createMobileCursorCodec(secret: string) {
                 || payload.principalId !== scope.principalId
                 || payload.facilityId !== scope.facilityId
                 || (payload.mode !== 'changes' && payload.mode !== 'snapshot')
-                || (payload.mode === 'snapshot' && (!Number.isSafeInteger(payload.snapshotOffset) || payload.snapshotOffset! < 0))
-                || (payload.mode === 'changes' && payload.snapshotOffset !== undefined)
+                || (payload.mode === 'snapshot' && (
+                    typeof payload.snapshotId !== 'string'
+                    || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.snapshotId)
+                    || typeof payload.lastKey !== 'string'
+                    || payload.lastKey.length > 512
+                ))
+                || (payload.mode === 'changes' && (payload.snapshotId !== undefined || payload.lastKey !== undefined))
                 || !/^(0|[1-9][0-9]*)$/.test(payload.sequence)) throw new Error('invalid');
             return {
                 sequence: BigInt(payload.sequence),
-                ...(payload.mode === 'snapshot' ? { snapshotOffset: payload.snapshotOffset } : {}),
+                ...(payload.mode === 'snapshot' ? { snapshotId: payload.snapshotId, lastKey: payload.lastKey } : {}),
             };
         } catch {
             throw new MobileApiError(400, 'MOBILE_CURSOR_INVALID', 'Mobile cursor is invalid for this authorization scope');

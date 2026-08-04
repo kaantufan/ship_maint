@@ -1,7 +1,8 @@
-import { LogAction } from '@prisma/client';
+import { LogAction, Prisma } from '@prisma/client';
 import { MobileDeletionRequestCreateSchema } from '@neryth/shared/mobile';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import { mobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import type { MobileTokenService } from './mobileTokenService';
 import {
     MOBILE_SCHEMA_VERSION,
     assertSupportedMobileProtocol,
@@ -21,6 +22,7 @@ function response(row: any) {
 
 export function createMobileDeletionService(dependencies: {
     tenantDb: (companyId: string) => any;
+    tokenService?: MobileTokenService;
     now?: () => Date;
 }) {
     const now = dependencies.now ?? (() => new Date());
@@ -34,6 +36,13 @@ export function createMobileDeletionService(dependencies: {
         }
         const db = dependencies.tenantDb(auth.user.companyId);
         const result = await db.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${auth.user.companyId}
+                  AND "id" = ${auth.user.id}
+                FOR UPDATE
+            `);
             const existing = await tx.mobileDeletionRequest.findFirst({ where: { userId: auth.user.id } });
             const requestedAt = now();
             const row = existing ?? await tx.mobileDeletionRequest.create({
@@ -74,7 +83,7 @@ export function createMobileDeletionService(dependencies: {
             const authorizationRevokedAt = new Date(Math.max(requestedAt.getTime(), userState.updatedAt.getTime() + 1));
             const userRevoked = await tx.user.updateMany({
                 where: { id: auth.user.id, updatedAt: userState.updatedAt },
-                data: { updatedAt: authorizationRevokedAt },
+                data: { updatedAt: authorizationRevokedAt, mobileDeletionRequestedAt: row.requestedAt },
             });
             if (userRevoked.count !== 1) {
                 throw new MobileApiError(409, 'MOBILE_DELETION_REQUEST_RETRY', 'Authorization changed while the deletion request was being recorded; retry the request');
@@ -98,7 +107,21 @@ export function createMobileDeletionService(dependencies: {
             });
             return { row, replayed: Boolean(existing) };
         });
-        return { ...response(result.row), replayed: result.replayed };
+        const privacyStatusToken = dependencies.tokenService?.issuePrivacyStatusToken({
+            companyId: auth.user.companyId,
+            userId: auth.user.id,
+            deletionRequestId: result.row.id,
+        }, Math.floor(now().getTime() / 1_000));
+        return {
+            ...response(result.row),
+            replayed: result.replayed,
+            ...(privacyStatusToken ? {
+                privacyStatusToken,
+                tokenType: 'Bearer' as const,
+                expiresInSeconds: 900,
+                access: 'PRIVACY_STATUS_ONLY' as const,
+            } : {}),
+        };
     }
 
     async function current(auth: MobileAuthContext) {
@@ -107,7 +130,34 @@ export function createMobileDeletionService(dependencies: {
         return row ? response(row) : null;
     }
 
-    return { create, current };
+    async function currentWithPrivacyToken(token: string) {
+        if (!dependencies.tokenService) {
+            throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile privacy status token is invalid or expired');
+        }
+        let claims;
+        try {
+            claims = dependencies.tokenService.verifyPrivacyStatusToken(token, Math.floor(now().getTime() / 1_000));
+        } catch {
+            throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile privacy status token is invalid or expired');
+        }
+        const db = dependencies.tenantDb(claims.companyId);
+        const row = await db.mobileDeletionRequest.findFirst({
+            where: { id: claims.deletionRequestId, userId: claims.userId },
+        });
+        const user = await db.user.findFirst({
+            where: { id: claims.userId, mobileDeletionRequestedAt: { not: null } },
+            select: { id: true },
+        });
+        if (!row || !user) {
+            throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile privacy status token is invalid or expired');
+        }
+        return response(row);
+    }
+
+    return { create, current, currentWithPrivacyToken };
 }
 
-export const mobileDeletionService = createMobileDeletionService({ tenantDb: getTenantPrisma });
+export const mobileDeletionService = createMobileDeletionService({
+    tenantDb: getTenantPrisma,
+    tokenService: mobileAuthService.tokenService,
+});

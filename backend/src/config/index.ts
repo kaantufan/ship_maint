@@ -88,6 +88,10 @@ export const config = {
         accessKeyId: process.env.S3_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY || '',
         secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || process.env.S3_SECRET_KEY || '',
     },
+    mobileAttachmentUploadHosts: (process.env.MOBILE_ATTACHMENT_UPLOAD_HOSTS || '')
+        .split(',')
+        .map((hostname) => hostname.trim())
+        .filter(Boolean),
 
     // Sentry
     sentryDsn: process.env.SENTRY_DSN || '',
