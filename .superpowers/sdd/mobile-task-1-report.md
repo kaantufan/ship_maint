@@ -1,0 +1,100 @@
+# Mobile Task 1 — Shared Runtime-Valid Mobile Contracts
+
+Date: 2026-08-04
+Worktree: `/Users/kaantufan/Desktop/neryth-mobile-v1`
+Branch: `codex/mobile-app-v1`
+
+## Implementation
+
+- Created the buildable `@neryth/shared` ESM runtime package with deterministic
+  `package-lock.json`, TypeScript build/typecheck scripts, Vitest, Zod, and stable
+  `@neryth/shared/mobile` exports.
+- Added strict runtime schemas and inferred types under `shared/types/mobile/`:
+  `MobilePrincipalSnapshot`, `FacilityCapabilityManifest`,
+  `OfflineAuthorizationLease`, `MobileOperationEnvelope`,
+  `MobileSyncBatchRequest`, `MobileOperationResult`, `MobileChangePage`,
+  `MobileAttachmentDescriptor`, `MobilePushRegistration`, and
+  `CanonicalApiError`.
+- Added UUID, lowercase SHA-256, RFC 3339 timestamp, positive protocol/schema
+  version, non-empty idempotency/dependency, enum-state, strict outer-envelope,
+  UTF-8 payload-size, duplicate-op, in-batch dependency, and cycle validation.
+- Re-exported the mobile contracts from `shared/types/index.ts` without changing
+  any existing enum declaration or source alias path.
+
+## Files
+
+- `shared/package.json` — runtime export map and reproducible package scripts.
+- `shared/package-lock.json` — npm lockfile.
+- `shared/tsconfig.json` — ESM declaration build configuration.
+- `shared/types/mobile/index.ts` — schemas, constants, states, and inferred types.
+- `shared/types/mobile/contracts.test.ts` — contract and hostile-boundary tests.
+- `shared/types/index.ts` — additive mobile re-export.
+
+## TDD evidence
+
+### RED
+
+```text
+$ npm test
+FAIL  types/mobile/contracts.test.ts
+Error: Cannot find module './index.js'
+Test Files  1 failed
+```
+
+The test was introduced before `shared/types/mobile/index.ts` existed.
+
+### GREEN
+
+```text
+$ npm --prefix shared test
+Test Files  1 passed (1)
+Tests       6 passed (6)
+```
+
+The suite covers valid round trips for every schema, 50/51-operation limits,
+exact/over UTF-8 payload boundaries, aggregate batch payload limit, duplicate and
+cyclic dependencies, malformed UUID/hash/timestamp/version/idempotency/state,
+strict-envelope rejection, canonical error shape, and attachment descriptor
+boundaries.
+
+## Verification
+
+```text
+$ npm --prefix shared ci
+added 103 packages, audited 104 packages, 0 vulnerabilities
+
+$ npm --prefix shared run typecheck
+PASS (tsc --noEmit -p tsconfig.json)
+
+$ npm --prefix shared test
+PASS (1 file, 6 tests)
+
+$ npm --prefix shared run build
+PASS (tsc -p tsconfig.json)
+
+$ node --input-type=module --eval "import('@neryth/shared/mobile')..."
+PASS when executed from shared/; verifies the built package self-reference export.
+
+$ git diff --check
+PASS
+```
+
+## Self-review
+
+- Security-sensitive root envelopes use `.strict()`; arbitrary payload content is
+  allowed only as JSON data, bounded by UTF-8 encoded size.
+- The dependency check rejects self references, duplicate dependencies, missing
+  in-batch references, duplicate operation IDs, and graph cycles.
+- Timestamps require an explicit-offset RFC 3339 date-time with a real calendar
+  date; locale strings and normalized impossible dates are rejected.
+- The 1 MiB protocol payload cap applies to operation and aggregate batch payloads,
+  not attachment file bytes: a descriptor may describe a larger private upload.
+- `@neryth/shared/mobile` resolves after the package build. A root-level Node
+  import was intentionally not used as a validity assertion because the root is
+  not an npm workspace and does not install `@neryth/shared` as a dependency.
+
+## Concerns
+
+None within Task 1 scope. Downstream backend/mobile tasks must consume these
+schemas rather than duplicate their wire validation, and decide supported
+protocol-version negotiation at their request boundary.
