@@ -8,6 +8,7 @@ import type { SqlDatabase } from '@/db/types';
 import { applyChangePageAtomically } from './changeFeed';
 import {
   applyReceiptsAtomically,
+  DurableBatchIntegrityError,
   loadDurableBatch,
   quarantineDurableBatch,
   type DurableBatch,
@@ -20,7 +21,8 @@ import {
 const MAX_CHANGE_PAGES_PER_KICK = 10;
 
 export function fullJitterDelay(attempt: number, random = Math.random): number {
-  return Math.floor(random() * Math.min(300_000, 2_000 * (2 ** Math.max(0, Math.min(30, attempt)))));
+  const exponent = Math.max(0, Math.min(30, attempt - 1));
+  return Math.floor(random() * Math.min(300_000, 2_000 * (2 ** exponent)));
 }
 
 export function retryDelay(error: MobileApiError, attempt: number, now = Date.now(), random = Math.random): number {
@@ -50,6 +52,9 @@ function failureCode(error: unknown): string {
 
 export class MobileSyncEngine {
   private readonly flights = new Map<string, Promise<void>>();
+  private readonly blockedCorruptBatches = new Set<string>();
+  private readonly localRecovery = new Map<string, { attempt: number; retryAt: number }>();
+  private readonly pendingReceipts = new Map<string, Awaited<ReturnType<MobileApiClient['pollBatch']>>>();
 
   constructor(
     private readonly database: SqlDatabase,
@@ -84,7 +89,18 @@ export class MobileSyncEngine {
   }
 
   private async execute(batchId: string): Promise<void> {
-    const durable = await loadDurableBatch(this.database, batchId);
+    if (this.blockedCorruptBatches.has(batchId)) return;
+    const recovery = this.localRecovery.get(batchId);
+    if (recovery && recovery.retryAt > this.now()) return;
+
+    let durable: DurableBatch;
+    try {
+      durable = await loadDurableBatch(this.database, batchId);
+      this.localRecovery.delete(batchId);
+    } catch (error) {
+      await this.handleDurableLoadFailure(batchId, error);
+      throw error;
+    }
     if (durable.runtimeState === 'QUARANTINED' || durable.runtimeState === 'FROZEN') return;
     if (durable.runtimeState === 'TERMINAL') {
       if (durable.changeState === 'PENDING'
@@ -95,7 +111,8 @@ export class MobileSyncEngine {
     }
     if (durable.retryAt && Date.parse(durable.retryAt) > this.now()) return;
 
-    if (durable.runtimeState !== 'ACCEPTED') {
+    let receipt = this.pendingReceipts.get(batchId);
+    if (durable.runtimeState !== 'ACCEPTED' && !receipt) {
       try {
         const authorization = await this.authorizationProvider(durable.batch);
         if (authorization.leaseToken !== durable.batch.offlineLeaseToken) {
@@ -119,23 +136,90 @@ export class MobileSyncEngine {
       }
     }
 
-    let receipt: Awaited<ReturnType<MobileApiClient['submitBatchWire']>>;
-    try {
-      receipt = durable.runtimeState === 'ACCEPTED'
-        ? await this.api.pollBatch(batchId)
-        : await this.api.submitBatchWire(durable.wireBatchJson);
-    } catch (error) {
-      await this.recordMutationFailure(durable, error);
-      throw error;
+    if (!receipt) {
+      try {
+        receipt = durable.runtimeState === 'ACCEPTED'
+          ? await this.api.pollBatch(batchId)
+          : await this.api.submitBatchWire(durable.wireBatchJson);
+        // Keep an acknowledged server receipt in memory until its entire
+        // SQLite transaction commits. A temporary SQLITE_FULL must never
+        // cause this runtime to re-submit the mutation body.
+        this.pendingReceipts.set(batchId, receipt);
+      } catch (error) {
+        try {
+          await this.recordMutationFailure(durable, error);
+        } catch {
+          this.scheduleLocalRecovery(batchId);
+        }
+        throw error;
+      }
     }
 
-    const outcome = await applyReceiptsAtomically({
-      database: this.database,
-      batchId,
-      expectedOperationIds: durable.batch.operations.map((operation) => operation.opId),
-      results: receipt.operations,
-    });
+    let outcome: Awaited<ReturnType<typeof applyReceiptsAtomically>>;
+    try {
+      outcome = await applyReceiptsAtomically({
+        database: this.database,
+        batchId,
+        expectedOperationIds: durable.batch.operations.map((operation) => operation.opId),
+        results: receipt.operations,
+      });
+      this.pendingReceipts.delete(batchId);
+      this.localRecovery.delete(batchId);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('RECEIPT_')) {
+        this.pendingReceipts.delete(batchId);
+      } else {
+        await this.recordReceiptPersistenceFailure(durable);
+      }
+      throw error;
+    }
     if (outcome.terminal) await this.convergeChanges({ ...durable, changeState: 'PENDING' });
+  }
+
+  private async handleDurableLoadFailure(batchId: string, error: unknown): Promise<void> {
+    if (error instanceof DurableBatchIntegrityError) {
+      try {
+        await quarantineDurableBatch(this.database, batchId, error.code);
+        this.blockedCorruptBatches.add(batchId);
+        this.localRecovery.delete(batchId);
+        return;
+      } catch {
+        // The database may itself be unavailable/full. Fall through to an
+        // in-memory bounded retry so one bad row cannot create a hot loop.
+      }
+    }
+    const { retryAt } = this.scheduleLocalRecovery(batchId);
+    try {
+      await this.database.runAsync(
+        `UPDATE sync_batch_runtime SET attempt_count=attempt_count+1,retry_at=?,last_error_code=?,updated_at=? WHERE batch_id=?`,
+        new Date(retryAt).toISOString(),
+        error instanceof DurableBatchIntegrityError ? error.code : 'MOBILE_LOCAL_DURABLE_LOAD_RETRY',
+        new Date(this.now()).toISOString(), batchId,
+      );
+    } catch {
+      // The in-memory deadline remains authoritative for this process.
+    }
+  }
+
+  private async recordReceiptPersistenceFailure(durable: DurableBatch): Promise<void> {
+    const { attempt, retryAt } = this.scheduleLocalRecovery(durable.batch.batchId);
+    try {
+      await this.database.runAsync(
+        `UPDATE sync_batch_runtime SET state='ACCEPTED',attempt_count=?,retry_at=?,last_error_code='MOBILE_RECEIPT_PERSIST_RETRY',updated_at=? WHERE batch_id=?`,
+        Math.max(durable.attemptCount + 1, attempt), new Date(retryAt).toISOString(),
+        new Date(this.now()).toISOString(), durable.batch.batchId,
+      );
+    } catch {
+      // Preserve the receipt in memory and honor the bounded retry deadline.
+    }
+  }
+
+  private scheduleLocalRecovery(batchId: string): { attempt: number; retryAt: number } {
+    const attempt = (this.localRecovery.get(batchId)?.attempt ?? 0) + 1;
+    const retryAt = this.now() + fullJitterDelay(attempt, this.random);
+    const recovery = { attempt, retryAt };
+    this.localRecovery.set(batchId, recovery);
+    return recovery;
   }
 
   private async convergeChanges(durable: DurableBatch): Promise<void> {

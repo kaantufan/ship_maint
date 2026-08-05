@@ -175,6 +175,13 @@ export type DurableBatch = {
   changeRetryAt: string | null;
 };
 
+export class DurableBatchIntegrityError extends Error {
+  constructor(public readonly code: string, cause?: unknown) {
+    super(code, cause === undefined ? undefined : { cause });
+    this.name = 'DurableBatchIntegrityError';
+  }
+}
+
 export async function loadDurableBatch(database: SqlDatabase, batchId: string): Promise<DurableBatch> {
   const row = await database.getFirstAsync<{
     wire_batch_json: string;
@@ -196,22 +203,29 @@ export async function loadDurableBatch(database: SqlDatabase, batchId: string): 
      WHERE w.batch_id=?`,
     batchId,
   );
-  if (!row) throw new Error('DURABLE_BATCH_NOT_FOUND');
-  if (computeUtf8Sha256(row.wire_batch_json) !== row.wire_sha256) throw new Error('DURABLE_BATCH_HASH_MISMATCH');
+  if (!row) throw new DurableBatchIntegrityError('DURABLE_BATCH_NOT_FOUND');
+  if (computeUtf8Sha256(row.wire_batch_json) !== row.wire_sha256) {
+    throw new DurableBatchIntegrityError('DURABLE_BATCH_HASH_MISMATCH');
+  }
   let decoded: unknown;
   let operationOrder: unknown;
   try {
     decoded = JSON.parse(row.wire_batch_json);
     operationOrder = JSON.parse(row.operation_order_json);
   } catch {
-    throw new Error('DURABLE_BATCH_INVALID');
+    throw new DurableBatchIntegrityError('DURABLE_BATCH_INVALID');
   }
-  const batch = MobileSyncBatchRequestSchema.parse(decoded);
+  let batch: MobileSyncBatchRequest;
+  try {
+    batch = MobileSyncBatchRequestSchema.parse(decoded);
+  } catch (cause) {
+    throw new DurableBatchIntegrityError('DURABLE_BATCH_INVALID', cause);
+  }
   if (batch.batchId !== batchId
     || batch.clientTimestamp !== row.client_timestamp
     || !Array.isArray(operationOrder)
     || JSON.stringify(operationOrder) !== JSON.stringify(batch.operations.map((operation) => operation.opId))) {
-    throw new Error('DURABLE_BATCH_INTEGRITY_MISMATCH');
+    throw new DurableBatchIntegrityError('DURABLE_BATCH_INTEGRITY_MISMATCH');
   }
   return {
     batch,

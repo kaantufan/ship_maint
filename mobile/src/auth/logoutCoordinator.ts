@@ -89,34 +89,50 @@ export class MobileLogoutCoordinator {
       localErrorCode = 'PENDING_QUEUE_FREEZE_FAILED';
     }
 
-    let claimed = false;
-    let localClosed = true;
-    try {
-      claimed = await this.dependencies.session.logoutIfGeneration(generation);
-    } catch {
-      claimed = true;
-      localClosed = false;
-      localErrorCode = localErrorCode ?? 'REFRESH_TOKEN_REMOVE_FAILED';
-    }
-    if (!claimed) {
+    if (!this.dependencies.session.isGenerationCurrent(generation)) {
       const server = await serverOutcome;
       return {
         serverRevoked: server.revoked, localClosed: false, pendingPreserved,
         errorCode: 'SESSION_GENERATION_CHANGED',
       };
     }
+
+    let claimed = false;
+    let localClosed = true;
+    const logoutAttempt = this.dependencies.session.logoutIfGeneration(generation);
+    const logoutGeneration = this.dependencies.session.captureGeneration();
+    try {
+      claimed = await logoutAttempt;
+    } catch {
+      claimed = logoutGeneration !== generation
+        && this.dependencies.session.isGenerationCurrent(logoutGeneration);
+      localClosed = false;
+      localErrorCode = localErrorCode ?? 'REFRESH_TOKEN_REMOVE_FAILED';
+    }
+    if (!claimed || !this.dependencies.session.isGenerationCurrent(logoutGeneration)) {
+      const server = await serverOutcome;
+      return {
+        serverRevoked: server.revoked, localClosed: false, pendingPreserved,
+        errorCode: 'SESSION_GENERATION_CHANGED',
+      };
+    }
+
+    if (!this.dependencies.session.isGenerationCurrent(logoutGeneration)) return this.sessionChanged(pendingPreserved, serverOutcome);
     try { this.dependencies.signingKey.destroy(); } catch {
       localClosed = false;
       localErrorCode = localErrorCode ?? 'SIGNING_KEY_LOCK_FAILED';
     }
+    if (!this.dependencies.session.isGenerationCurrent(logoutGeneration)) return this.sessionChanged(pendingPreserved, serverOutcome);
     try { await this.dependencies.clearQueryScope(); } catch {
       localClosed = false;
       localErrorCode = localErrorCode ?? 'QUERY_SCOPE_CLEAR_FAILED';
     }
+    if (!this.dependencies.session.isGenerationCurrent(logoutGeneration)) return this.sessionChanged(pendingPreserved, serverOutcome);
     try { await this.dependencies.lockVault(); } catch {
       localClosed = false;
       localErrorCode = localErrorCode ?? 'VAULT_LOCK_FAILED';
     }
+    if (!this.dependencies.session.isGenerationCurrent(logoutGeneration)) return this.sessionChanged(pendingPreserved, serverOutcome);
 
     const server = await serverOutcome;
     return {
@@ -124,6 +140,19 @@ export class MobileLogoutCoordinator {
       localClosed,
       pendingPreserved,
       errorCode: localErrorCode ?? server.errorCode,
+    };
+  }
+
+  private async sessionChanged(
+    pendingPreserved: boolean,
+    serverOutcome: Promise<ServerLogoutOutcome>,
+  ): Promise<MobileLogoutResult> {
+    const server = await serverOutcome;
+    return {
+      serverRevoked: server.revoked,
+      localClosed: false,
+      pendingPreserved,
+      errorCode: 'SESSION_GENERATION_CHANGED',
     };
   }
 }

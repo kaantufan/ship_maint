@@ -3,7 +3,7 @@ import { applyChangePageAtomically } from '@/sync/changeFeed';
 import { applyReceiptsAtomically, sealQueuedBatch } from '@/sync/journal';
 import { TrustedClock } from '@/sync/trustedClock';
 import { assertOfflineAuthorized, type MobileOfflineAuthorizationContext } from '@/sync/authorization';
-import { MobileSyncEngine } from '@/sync/engine';
+import { MobileSyncEngine, fullJitterDelay } from '@/sync/engine';
 import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
 import type { SqlDatabase } from '@/db/types';
 
@@ -90,6 +90,9 @@ const authorization = (overrides: Partial<MobileOfflineAuthorizationContext> = {
 });
 
 describe('offline authorization and durable sync', () => {
+  it('caps the first full-jitter retry window at two seconds', () => {
+    expect(fullJitterDelay(1, () => 0.999)).toBe(1_998);
+  });
   it('fails closed after reboot, clock skew, expiry and for VIEWER', () => {
     const good = new TrustedClock(Date.parse('2026-08-05T00:00:00Z'), 100, () => 200, () => Date.parse('2026-08-05T00:00:00.100Z'));
     expect(() => assertOfflineAuthorized({ principal, lease, clock: good, facilityId: ids.facilityId, operationType: 'WORK_ORDER_START' })).not.toThrow();
@@ -207,7 +210,7 @@ describe('offline authorization and durable sync', () => {
   it('rejects a foreign-scope page before cursor advancement', async () => {
     const database = new RecordingDatabase();
     const page: MobileChangePage = {
-      protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: 'next', hasMore: false,
+      protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: 'next',
       changes: [{ sequence: '1', changeId: ids.opId, companyId: '00000000-0000-4000-8000-000000000099', facilityId: ids.facilityId, entityType: 'WorkOrder', entityId: ids.entityId, serverVersion: '1', tombstone: false, payload: {}, changedAt: '2026-08-05T00:00:00.000Z' }],
     };
     await expect(applyChangePageAtomically({ database, ...ids, page })).rejects.toThrow('FOREIGN_SCOPE_CHANGE');
@@ -216,7 +219,7 @@ describe('offline authorization and durable sync', () => {
 
   it('does not advance a cursor when SQLITE_FULL interrupts the whole-page transaction', async () => {
     const database = new RecordingDatabase();
-    const page: MobileChangePage = { protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: 'next', hasMore: false, changes: [] };
+    const page: MobileChangePage = { protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: 'next', changes: [] };
     await expect(applyChangePageAtomically({ database, ...ids, page, checkpoint: async () => { throw new Error('SQLITE_FULL'); } })).rejects.toThrow('SQLITE_FULL');
     expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO change_cursor'))).toBe(false);
   });
@@ -334,6 +337,95 @@ describe('offline authorization and durable sync', () => {
     expect(runtime?.params.slice(0, 4)).toEqual(['QUARANTINED', 1, null, 'MOBILE_PROTOCOL_INVALID']);
   });
 
+  it('quarantines a corrupt durable wire row instead of tight-looping it', async () => {
+    const database = new RecordingDatabase();
+    database.first = (sql) => sql.includes('FROM sync_batch_wire') ? {
+      wire_batch_json: '{"hostile":true}', wire_sha256: 'not-the-real-hash', operation_order_json: '[]',
+      client_timestamp: '2026-08-05T00:00:00.000Z', state: 'QUEUED', attempt_count: 0, retry_at: null,
+      change_state: null, change_attempt_count: null, change_retry_at: null,
+    } : null;
+    await expect(new MobileSyncEngine(database, {} as never, () => authorization()).kick(ids.opId))
+      .rejects.toThrow('DURABLE_BATCH_HASH_MISMATCH');
+    expect(database.runs.some(({ sql }) => sql.includes("state='QUARANTINED'"))).toBe(true);
+  });
+
+  it('lets a healthy ready batch progress when a neighboring durable row is corrupt', async () => {
+    const database = new RecordingDatabase();
+    const healthy = await sealQueuedBatch({
+      database, signer: { signOperation: () => 'A'.repeat(86) } as never,
+      protocolVersion: 2, schemaVersion: 1, ...ids, authzVersion: 7, offlineLeaseToken: 'signed-lease',
+      authorization: authorization(),
+      operations: [{ opId: ids.opId, operationType: 'WORK_ORDER_START', entityType: 'WorkOrder', entityId: ids.entityId, baseVersion: '1', payload: {}, dependencyIds: [], clientTimestamp: '2026-08-05T00:00:00.000Z' }],
+    });
+    const corruptBatchId = '00000000-0000-4000-8000-000000000099';
+    const wire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!;
+    database.first = (sql, params) => {
+      if (!sql.includes('FROM sync_batch_wire')) return null;
+      if (params[0] === corruptBatchId) return {
+        wire_batch_json: '{"hostile":true}', wire_sha256: 'bad', operation_order_json: '[]',
+        client_timestamp: '2026-08-05T00:00:00.000Z', state: 'QUEUED', attempt_count: 0, retry_at: null,
+      };
+      return {
+        wire_batch_json: wire.params[3], wire_sha256: wire.params[4], operation_order_json: wire.params[2],
+        client_timestamp: wire.params[1], state: 'QUEUED', attempt_count: 0, retry_at: null,
+      };
+    };
+    database.all = (sql) => sql.includes('SELECT batch_id FROM')
+      ? [{ batch_id: corruptBatchId }, { batch_id: healthy.batchId }]
+      : [];
+    const transportLoss = new MobileTransportError();
+    const api = { submitBatchWire: jest.fn().mockRejectedValue(transportLoss) };
+    const settled = await new MobileSyncEngine(database, api as never, () => authorization()).drainReady();
+    expect(settled.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(api.submitBatchWire).toHaveBeenCalledTimes(1);
+    expect(database.runs.some(({ sql, params }) => sql.includes("state='QUARANTINED'") && params.includes(corruptBatchId))).toBe(true);
+    expect(database.runs.some(({ sql, params }) => sql.includes('UPDATE sync_batch_runtime SET state=?')
+      && params[0] === 'RETRYABLE' && params.includes(healthy.batchId))).toBe(true);
+  });
+
+  it('keeps an acknowledged receipt across SQLITE_FULL and retries local persistence without resubmission', async () => {
+    const database = new RecordingDatabase();
+    const batch = await sealQueuedBatch({
+      database, signer: { signOperation: () => 'A'.repeat(86) } as never,
+      protocolVersion: 2, schemaVersion: 1, ...ids, authzVersion: 7, offlineLeaseToken: 'signed-lease',
+      authorization: authorization(),
+      operations: [{ opId: ids.opId, operationType: 'WORK_ORDER_START', entityType: 'WorkOrder', entityId: ids.entityId, baseVersion: '1', payload: {}, dependencyIds: [], clientTimestamp: '2026-08-05T00:00:00.000Z' }],
+    });
+    const wire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!;
+    database.first = (sql) => sql.includes('FROM sync_batch_wire') ? {
+      wire_batch_json: wire.params[3], wire_sha256: wire.params[4], operation_order_json: wire.params[2],
+      client_timestamp: wire.params[1], state: 'QUEUED', attempt_count: 0, retry_at: null,
+    } : null;
+    database.all = (sql) => sql.includes('SELECT s.state FROM operation_status') ? [{ state: 'ACCEPTED' }] : [];
+    const originalTransaction = database.withExclusiveTransactionAsync.bind(database);
+    let storageFull = true;
+    database.withExclusiveTransactionAsync = async (task) => {
+      if (storageFull) {
+        storageFull = false;
+        throw new Error('SQLITE_FULL');
+      }
+      await originalTransaction(task);
+    };
+    const receipt = {
+      protocolVersion: 2, schemaVersion: 1, batchId: batch.batchId, status: 'ACCEPTED',
+      operations: [{
+        protocolVersion: 2, schemaVersion: 1, opId: ids.opId,
+        state: MobileOperationState.ACCEPTED, processedAt: '2026-08-05T00:00:00.000Z',
+      }],
+    };
+    let now = 1_000;
+    const api = { submitBatchWire: jest.fn().mockResolvedValue(receipt), pollBatch: jest.fn() };
+    const engine = new MobileSyncEngine(database, api as never, () => authorization(), () => now, () => 0.5);
+    await expect(engine.kick(batch.batchId)).rejects.toThrow('SQLITE_FULL');
+    expect(database.runs.some(({ sql }) => sql.includes("state='ACCEPTED'")
+      && sql.includes('MOBILE_RECEIPT_PERSIST_RETRY'))).toBe(true);
+    now = 2_001;
+    await expect(engine.kick(batch.batchId)).resolves.toBeUndefined();
+    expect(api.submitBatchWire).toHaveBeenCalledTimes(1);
+    expect(api.pollBatch).not.toHaveBeenCalled();
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO operation_receipt'))).toBe(true);
+  });
+
   it('restarts terminal change convergence and follows every cursor page until hasMore is false', async () => {
     const database = new RecordingDatabase();
     const batch = await sealQueuedBatch({
@@ -358,10 +450,10 @@ describe('offline authorization and durable sync', () => {
       if (sql.includes('INSERT INTO change_cursor')) cursor = params[3];
       return originalRun(sql, ...params);
     };
-    const firstPage: MobileChangePage = {
+    const firstPage = {
       protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: 'cursor-1', hasMore: true, changes: [],
     };
-    const finalPage: MobileChangePage = {
+    const finalPage = {
       protocolVersion: 2, schemaVersion: 1, cursor: 'cursor-1', nextCursor: 'cursor-2', hasMore: false, changes: [],
     };
     const api = { changes: jest.fn().mockResolvedValueOnce(firstPage).mockResolvedValueOnce(finalPage) };

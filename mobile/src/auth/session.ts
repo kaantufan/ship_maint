@@ -108,9 +108,12 @@ export class MemoryAccessSession {
     const removed = await this.mutateSecret(async () => {
       if (logoutGeneration !== this.generation) return false;
       await this.secretStore.remove(name);
-      return true;
+      // A login may begin while the native secret deletion is in flight. Its
+      // serialized refresh-token commit owns the new generation, so the old
+      // logout must relinquish the claim instead of closing the new session.
+      return logoutGeneration === this.generation;
     });
     if (removed && logoutGeneration === this.generation) this.state = 'ANONYMOUS';
-    return removed;
+    return removed && logoutGeneration === this.generation;
   }
 }

@@ -521,7 +521,6 @@ export function createMobileSyncService(dependencies: {
                 schemaVersion: MOBILE_SCHEMA_VERSION,
                 cursor: input.cursor ?? null,
                 nextCursor,
-                hasMore,
                 changes: page.map((item: any) => ({
                     sequence: item.payload.sequence,
                     changeId: item.payload.changeId,
@@ -558,7 +557,6 @@ export function createMobileSyncService(dependencies: {
             orderBy: { sequence: 'asc' },
             take: limit + 1,
         });
-        const hasMore = changeRows.length > limit;
         const changes = changeRows.slice(0, limit);
         const nextCursor = changes.length > 0
             ? cursorCodec.issue({ companyId: auth.user.companyId, principalId: auth.user.id, facilityId, sequence: changes[changes.length - 1].sequence })
@@ -568,7 +566,6 @@ export function createMobileSyncService(dependencies: {
             schemaVersion: MOBILE_SCHEMA_VERSION,
             cursor: input.cursor ?? null,
             nextCursor,
-            hasMore,
             changes: changes.map((change: any) => ({
                 sequence: change.sequence.toString(),
                 changeId: change.id,

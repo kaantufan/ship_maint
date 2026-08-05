@@ -131,7 +131,6 @@ describe('mobile runtime contracts', () => {
       schemaVersion: 1,
       cursor: null,
       nextCursor: 'opaque-next-cursor',
-      hasMore: false,
       changes: [{
         sequence: '1',
         changeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
@@ -314,8 +313,19 @@ describe('mobile runtime contracts', () => {
       schemaVersion: 1,
       cursor: null,
       nextCursor: 'opaque-next-cursor',
-      hasMore: false,
       changes,
     }).success).toBe(true);
+  });
+
+  it('keeps the N-1 strict change-page wire free of newly invented fields', () => {
+    const nMinusOne = {
+      protocolVersion: 1,
+      schemaVersion: 1,
+      cursor: null,
+      nextCursor: 'opaque-next-cursor',
+      changes: [],
+    };
+    expect(MobileChangePageSchema.safeParse(nMinusOne).success).toBe(true);
+    expect(MobileChangePageSchema.safeParse({ ...nMinusOne, hasMore: false }).success).toBe(false);
   });
 });

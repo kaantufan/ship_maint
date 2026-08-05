@@ -105,6 +105,73 @@ describe('mobile token session', () => {
     digest.mockRestore();
   });
 
+  it('relinquishes an old logout claim when a new login starts during native token removal', async () => {
+    let releaseRemove!: () => void;
+    const removeGate = new Promise<void>((resolve) => { releaseRemove = resolve; });
+    let removeStarted!: () => void;
+    const removeStart = new Promise<void>((resolve) => { removeStarted = resolve; });
+    let stored = 'refresh-old';
+    const store = {
+      get: jest.fn(async () => stored),
+      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+      remove: jest.fn(async () => {
+        removeStarted();
+        await removeGate;
+        stored = '';
+      }),
+    };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin(tokens('old'));
+    const oldGeneration = session.captureGeneration();
+    const staleLogout = session.logoutIfGeneration(oldGeneration);
+    await removeStart;
+    const newLogin = session.publishLogin(tokens('new'));
+    releaseRemove();
+    await expect(staleLogout).resolves.toBe(false);
+    await newLogin;
+    expect(stored).toBe('refresh-new');
+    expect(session.currentAccessToken()).toBe('access-new');
+    expect(session.currentState()).toBe('AUTHENTICATED');
+  });
+
+  it('never destroys or locks a new login that starts while coordinated token removal is in flight', async () => {
+    let releaseRemove!: () => void;
+    const removeGate = new Promise<void>((resolve) => { releaseRemove = resolve; });
+    let removeStarted!: () => void;
+    const removeStart = new Promise<void>((resolve) => { removeStarted = resolve; });
+    const database = {
+      execAsync: async () => undefined, runAsync: async () => ({ changes: 1, lastInsertRowId: 0 }),
+      getFirstAsync: async () => null, getAllAsync: async () => [],
+      withExclusiveTransactionAsync: async (task: (db: SqlDatabase) => Promise<void>) => task(database as SqlDatabase),
+      closeAsync: async () => undefined,
+    } as SqlDatabase;
+    const store = {
+      get: jest.fn(), set: jest.fn(),
+      remove: jest.fn(async () => { removeStarted(); await removeGate; }),
+    };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin(tokens('old'));
+    const signingKey = { destroy: jest.fn() };
+    const clearQueryScope = jest.fn();
+    const lockVault = jest.fn();
+    const coordinator = new MobileLogoutCoordinator({
+      ...scope, database, session, signingKey: signingKey as never,
+      serverLogout: jest.fn(), clearQueryScope, lockVault,
+    });
+    const staleLogout = coordinator.logout();
+    await removeStart;
+    const newLogin = session.publishLogin(tokens('new'));
+    releaseRemove();
+    await expect(staleLogout).resolves.toMatchObject({
+      localClosed: false, errorCode: 'SESSION_GENERATION_CHANGED',
+    });
+    await newLogin;
+    expect(session.currentAccessToken()).toBe('access-new');
+    expect(signingKey.destroy).not.toHaveBeenCalled();
+    expect(clearQueryScope).not.toHaveBeenCalled();
+    expect(lockVault).not.toHaveBeenCalled();
+  });
+
   it('logs out locally when server revoke is unconfirmed and preserves the pending queue', async () => {
     const runs: { sql: string; params: unknown[] }[] = [];
     const database: SqlDatabase = {

@@ -797,7 +797,10 @@ describe('mobile auth service boundaries', () => {
             sessionId: reEnrolledSessionId,
             refreshTokenHash: 'new-session-refresh-hash',
         };
-        const updateMany = vi.fn(async ({ where, data }: any) => {
+        const updateMany = vi.fn(async ({ where, data }: {
+            where: Record<string, unknown>;
+            data: Record<string, unknown>;
+        }) => {
             if (
                 where.id !== committed.id
                 || where.userId !== committed.userId
@@ -817,7 +820,7 @@ describe('mobile auth service boundaries', () => {
             mobilePushToken: { updateMany: pushUpdate },
             activityLog: { create: audit },
         };
-        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+        const service = buildService({ $transaction: (callback: (value: typeof tx) => unknown) => callback(tx) });
 
         await expect(service.revokeDevice(
             authContext(),
@@ -847,7 +850,7 @@ describe('mobile auth service boundaries', () => {
             mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
         };
-        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+        const service = buildService({ $transaction: (callback: (value: typeof tx) => unknown) => callback(tx) });
 
         await expect(service.revokeDevice(
             authContext(),
