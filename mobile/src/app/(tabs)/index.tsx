@@ -1,8 +1,6 @@
-import { useState } from 'react';
 import { Text } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { AppScaffold } from '@/components/AppScaffold';
-import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { WorkExecutionRunner } from '@/components/WorkExecutionRunner';
 import type { EvidenceRecord } from '@/evidence';
 import type { CachedAssignedWork, WorkExecutionDraft } from '@/features/work-execution';
@@ -25,7 +23,6 @@ const IDS = {
 export default function MyWorkRoute() {
   const { t } = useTranslation();
   const { palette } = useAppTheme();
-  const [unlocked, setUnlocked] = useState(false);
   const previewWork: CachedAssignedWork = {
     ...IDS,
     checklistItemIds: IDS.checklist,
@@ -39,7 +36,7 @@ export default function MyWorkRoute() {
 
   return (
     <AppScaffold
-      {...(__DEV__ && unlocked ? { operationalContext: {
+      {...(__DEV__ ? { operationalContext: {
         facilityName: t('workExecution.preview.facility'),
         identityName: t('workExecution.preview.identity'),
         connection: 'offline',
@@ -54,11 +51,12 @@ export default function MyWorkRoute() {
           <Text accessibilityRole="alert" style={{ color: palette.warning }} testID="development-preview-label">
             {t('workExecution.preview.disclaimer')}
           </Text>
-          <SecureUnlockGate onUnlock={() => setUnlocked(true)} state={unlocked ? 'UNLOCKED' : 'LOCKED'}>
-            <WorkExecutionRunner
-              cachedWork={previewWork}
-              onDraftChange={() => undefined}
-              onProtectPhoto={async (): Promise<EvidenceRecord> => ({
+          <WorkExecutionRunner
+            cachedWork={previewWork}
+            onCaptureCleanupFailure={async () => { throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED'); }}
+            onDiscardEvidence={async () => undefined}
+            onDraftChange={() => undefined}
+            onProtectPhoto={async (): Promise<EvidenceRecord> => ({
                 ...IDS,
                 clientEvidenceId: IDS.localId,
                 idempotencyKey: IDS.localId,
@@ -70,14 +68,15 @@ export default function MyWorkRoute() {
                 state: 'READY',
                 createdAt: new Date().toISOString(),
               })}
-              onQueue={async (draft: WorkExecutionDraft) => ({ ...draft, status: 'PENDING_EVIDENCE', updatedAt: new Date().toISOString() })}
-              role="TECHNICIAN"
-            />
-          </SecureUnlockGate>
+            onQueue={async (draft: WorkExecutionDraft) => ({ ...draft, status: 'PENDING_EVIDENCE', updatedAt: new Date().toISOString() })}
+            role="TECHNICIAN"
+          />
         </>
       ) : (
         <WorkExecutionRunner
           cachedWork={null}
+          onCaptureCleanupFailure={async () => { throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED'); }}
+          onDiscardEvidence={async () => { throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED'); }}
           onDraftChange={() => undefined}
           onProtectPhoto={async () => { throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED'); }}
           onQueue={async () => { throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED'); }}

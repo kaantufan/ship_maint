@@ -20,6 +20,8 @@ export function WorkExecutionRunner({
   initialDraft = null,
   role,
   onDraftChange,
+  onDiscardEvidence,
+  onCaptureCleanupFailure,
   onProtectPhoto,
   onQueue,
 }: {
@@ -27,6 +29,8 @@ export function WorkExecutionRunner({
   initialDraft?: WorkExecutionDraft | null;
   role: WorkExecutionRole;
   onDraftChange(draft: WorkExecutionDraft): Promise<void> | void;
+  onDiscardEvidence(evidence: EvidenceRecord): Promise<void>;
+  onCaptureCleanupFailure(uri: string): Promise<void> | void;
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
 }) {
@@ -42,8 +46,14 @@ export function WorkExecutionRunner({
   const denied = role === 'VIEWER' || role === 'REQUESTER';
 
   const updateDraft = async (next: WorkExecutionDraft) => {
+    const previous = draft;
     setDraft(next);
-    await onDraftChange(next);
+    try {
+      await onDraftChange(next);
+    } catch (error) {
+      setDraft((current) => current === next ? previous : current);
+      throw error;
+    }
   };
   const begin = async () => {
     if (!cachedWork || denied) return;
@@ -96,12 +106,20 @@ export function WorkExecutionRunner({
   if (cameraOpen) {
     return <EvidenceCamera
       onCancel={() => setCameraOpen(false)}
+      onPlaintextCleanupFailure={onCaptureCleanupFailure}
       onUsePhoto={async (picture) => {
         setBusy(true);
         try {
+          const replaced = draft.evidence;
           const evidence = await onProtectPhoto(picture.uri);
-          await updateDraft({ ...draft, evidence, updatedAt: new Date().toISOString() });
+          try {
+            await updateDraft({ ...draft, evidence, updatedAt: new Date().toISOString() });
+          } catch (error) {
+            await onDiscardEvidence(evidence);
+            throw error;
+          }
           setCameraOpen(false);
+          if (replaced && replaced.localId !== evidence.localId) await onDiscardEvidence(replaced);
         } finally {
           setBusy(false);
         }

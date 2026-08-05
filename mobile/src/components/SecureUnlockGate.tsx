@@ -1,18 +1,73 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
+import type { PrincipalVaultSession } from '@/db/vault';
 
 export type UnlockState = 'LOCKED' | 'UNLOCKING' | 'UNLOCKED' | 'REVOKED' | 'KEY_UNAVAILABLE';
 
 export function SecureUnlockGate({
   children,
-  onUnlock,
-  state,
-}: React.PropsWithChildren<{ state: UnlockState; onUnlock(): void }>) {
+  initialState = 'LOCKED',
+  unlock,
+}: React.PropsWithChildren<{
+  initialState?: Extract<UnlockState, 'LOCKED' | 'REVOKED' | 'KEY_UNAVAILABLE'>;
+  unlock(): Promise<PrincipalVaultSession>;
+}>) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
-  if (state === 'UNLOCKED') return <>{children}</>;
-  const unavailable = state === 'REVOKED' || state === 'KEY_UNAVAILABLE';
+  const [gate, setGate] = useState<{ observedInitialState: typeof initialState; state: UnlockState }>({
+    observedInitialState: initialState,
+    state: initialState,
+  });
+  const session = useRef<PrincipalVaultSession | null>(null);
+  const mounted = useRef(true);
+  const unlockGuard = useMemo(() => ({ cancelled: false, initialState }), [initialState]);
+  if (gate.observedInitialState !== initialState) {
+    setGate({ observedInitialState: initialState, state: initialState });
+  }
+  const effectiveState = initialState !== 'LOCKED'
+    ? initialState
+    : gate.observedInitialState === initialState ? gate.state : 'LOCKED';
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const current = session.current;
+      session.current = null;
+      if (current) void Promise.resolve(current.lock()).catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => () => { unlockGuard.cancelled = true; }, [unlockGuard]);
+
+  useEffect(() => {
+    if (initialState === 'LOCKED') return;
+    const current = session.current;
+    session.current = null;
+    if (current) void Promise.resolve(current.lock()).catch(() => undefined);
+  }, [initialState]);
+
+  const unlockVault = async () => {
+    if (effectiveState !== 'LOCKED') return;
+    setGate({ observedInitialState: initialState, state: 'UNLOCKING' });
+    try {
+      const opened = await unlock();
+      if (!mounted.current || unlockGuard.cancelled || unlockGuard.initialState !== 'LOCKED') {
+        await opened.lock();
+        return;
+      }
+      session.current = opened;
+      setGate({ observedInitialState: initialState, state: 'UNLOCKED' });
+    } catch {
+      if (mounted.current && !unlockGuard.cancelled) {
+        setGate({ observedInitialState: initialState, state: 'KEY_UNAVAILABLE' });
+      }
+    }
+  };
+  if (effectiveState === 'UNLOCKED') return <>{children}</>;
+  const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE';
   return (
     <View
       accessibilityRole="summary"
@@ -20,17 +75,17 @@ export function SecureUnlockGate({
       testID="secure-unlock-gate"
     >
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
-        {t(unavailable ? `workExecution.unlock.${state === 'REVOKED' ? 'revokedTitle' : 'keyUnavailableTitle'}` : 'workExecution.unlock.title')}
+        {t(unavailable ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedTitle' : 'keyUnavailableTitle'}` : 'workExecution.unlock.title')}
       </Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
-        {t(unavailable ? `workExecution.unlock.${state === 'REVOKED' ? 'revokedBody' : 'keyUnavailableBody'}` : 'workExecution.unlock.body')}
+        {t(unavailable ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedBody' : 'keyUnavailableBody'}` : 'workExecution.unlock.body')}
       </Text>
       {!unavailable ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ busy: state === 'UNLOCKING', disabled: state === 'UNLOCKING' }}
-          disabled={state === 'UNLOCKING'}
-          onPress={onUnlock}
+          accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}
+          disabled={effectiveState === 'UNLOCKING'}
+          onPress={unlockVault}
           style={({ pressed }) => [styles.action, {
             backgroundColor: pressed ? palette.focus : palette.action,
             minHeight: tokens.size.minimumTouchTarget,
@@ -38,7 +93,7 @@ export function SecureUnlockGate({
           testID="secure-unlock-action"
         >
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-            {t(state === 'UNLOCKING' ? 'workExecution.unlock.unlocking' : 'workExecution.unlock.action')}
+            {t(effectiveState === 'UNLOCKING' ? 'workExecution.unlock.unlocking' : 'workExecution.unlock.action')}
           </Text>
         </Pressable>
       ) : null}

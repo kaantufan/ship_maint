@@ -3,9 +3,15 @@ import type { MobileOfflineAuthorizationContext } from '@/sync/authorization';
 import { sealQueuedBatch, type OperationDraft } from '@/sync/journal';
 import type { SqlDatabase } from '@/db/types';
 import type { DeviceSigningKey } from '@/security/deviceSigning';
+import {
+  isAvailableAttachmentReceipt,
+  parseAttachmentCompletionReceipt,
+  type AvailableAttachmentReceipt,
+} from '@/evidence/upload';
 import { persistWorkDraft } from './repository';
 import {
   canExecuteAssignedWork,
+  activeElapsedSecondsAt,
   validateCompletionDraft,
   type WorkExecutionDraft,
   type WorkExecutionRole,
@@ -44,11 +50,15 @@ function operation(
 export async function queueWorkDraftOffline(
   database: SqlDatabase,
   draft: WorkExecutionDraft,
+  now: Date = new Date(),
 ): Promise<WorkExecutionDraft> {
   validateCompletionDraft(draft);
+  const queuedAt = now.toISOString();
   const queued: WorkExecutionDraft = {
     ...draft, batchId: null, submissionOperationIds: null, remoteAttachmentId: null,
-    status: 'PENDING_EVIDENCE', updatedAt: new Date().toISOString(),
+    activeSegmentStartedAt: null,
+    elapsedSeconds: activeElapsedSecondsAt(draft, queuedAt),
+    status: 'PENDING_EVIDENCE', updatedAt: queuedAt,
   };
   await database.withExclusiveTransactionAsync(async (transaction) => {
     await persistWorkDraft(transaction, queued);
@@ -59,7 +69,7 @@ export async function queueWorkDraftOffline(
 export async function sealQueuedWorkForSync(
   context: WorkSubmissionContext,
   draft: WorkExecutionDraft,
-  availableAttachmentId: string,
+  availableAttachment: AvailableAttachmentReceipt,
 ): Promise<WorkExecutionDraft> {
   if (!canExecuteAssignedWork(context.role)) throw new Error('WORK_EXECUTION_FORBIDDEN');
   if (draft.companyId !== context.authorization.principal.companyId
@@ -68,7 +78,48 @@ export async function sealQueuedWorkForSync(
     throw new Error('WORK_EXECUTION_SCOPE_MISMATCH');
   }
   if (draft.status !== 'PENDING_EVIDENCE' || draft.batchId) throw new Error('WORK_DRAFT_NOT_READY_TO_SEAL');
+  if (!isAvailableAttachmentReceipt(availableAttachment)) throw new Error('WORK_ATTACHMENT_NOT_AVAILABLE');
+  const availableAttachmentId = availableAttachment.attachmentId;
   validateCompletionDraft(draft);
+  if (!draft.evidence) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  const durableEvidence = await context.database.getFirstAsync<{
+    server_id: string | null;
+    sync_state: string;
+    payload_json: string;
+  }>(
+    `SELECT server_id,sync_state,payload_json FROM evidence_metadata
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+    draft.companyId, draft.principalId, draft.facilityId, draft.evidence.localId,
+  );
+  let durableReceipt: ReturnType<typeof parseAttachmentCompletionReceipt> | null = null;
+  let durablePayloadScopeMatches = false;
+  try {
+    const payload = JSON.parse(durableEvidence?.payload_json ?? '{}') as {
+      attachmentReceipt?: unknown;
+      companyId?: unknown;
+      principalId?: unknown;
+      facilityId?: unknown;
+      workOrderId?: unknown;
+      localId?: unknown;
+    };
+    durableReceipt = parseAttachmentCompletionReceipt(payload.attachmentReceipt);
+    durablePayloadScopeMatches = payload.companyId === draft.companyId
+      && payload.principalId === draft.principalId
+      && payload.facilityId === draft.facilityId
+      && payload.workOrderId === draft.workOrderId
+      && payload.localId === draft.evidence.localId;
+  } catch {
+    durableReceipt = null;
+  }
+  if (!durableEvidence
+    || durableEvidence.server_id !== availableAttachmentId
+    || durableEvidence.sync_state !== 'REMOTE_AVAILABLE'
+    || !durablePayloadScopeMatches
+    || !durableReceipt
+    || !isAvailableAttachmentReceipt(durableReceipt)
+    || durableReceipt.attachmentId !== availableAttachmentId) {
+    throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  }
   const randomId = context.randomId ?? Crypto.randomUUID;
   const now = (context.now?.() ?? new Date()).toISOString();
   const operationIds = draft.submissionOperationIds ?? Array.from({ length: 7 }, () => randomId());
@@ -156,7 +207,7 @@ export async function submitConflictCorrection(
   context: WorkSubmissionContext,
   draft: WorkExecutionDraft,
   conflictedOpId: string,
-  availableAttachmentId: string,
+  availableAttachment: AvailableAttachmentReceipt,
 ): Promise<WorkExecutionDraft> {
   if (draft.status !== 'CONFLICT') throw new Error('CORRECTION_NOT_REQUIRED');
   const queued = await queueWorkDraftOffline(context.database, {
@@ -168,5 +219,5 @@ export async function submitConflictCorrection(
     status: 'LOCAL_DRAFT',
     updatedAt: (context.now?.() ?? new Date()).toISOString(),
   });
-  return sealQueuedWorkForSync(context, queued, availableAttachmentId);
+  return sealQueuedWorkForSync(context, queued, availableAttachment);
 }

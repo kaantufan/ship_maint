@@ -9,6 +9,13 @@ export type MobileLogoutResult = {
   errorCode: string | null;
 };
 
+export type EvidenceLogoutLifecycle = {
+  prepareForCredentialPurge(
+    reason: 'LOGOUT',
+    isGenerationCurrent: () => boolean,
+  ): Promise<{ keyPurged: boolean; pendingPreserved: boolean }>;
+};
+
 export async function freezePendingOperationsForLogout(input: {
   database: SqlDatabase;
   companyId: string;
@@ -62,6 +69,7 @@ export class MobileLogoutCoordinator {
     serverLogout: () => Promise<unknown>;
     lockVault: () => Promise<void>;
     clearQueryScope: () => Promise<void> | void;
+    evidenceLifecycle: EvidenceLogoutLifecycle;
     serverLogoutTimeoutMs?: number;
   }) {}
 
@@ -87,6 +95,19 @@ export class MobileLogoutCoordinator {
     } catch {
       pendingPreserved = false;
       localErrorCode = 'PENDING_QUEUE_FREEZE_FAILED';
+    }
+    try {
+      if (!this.dependencies.session.isGenerationCurrent(generation)) {
+        return this.sessionChanged(pendingPreserved, serverOutcome);
+      }
+      const evidence = await this.dependencies.evidenceLifecycle.prepareForCredentialPurge(
+        'LOGOUT',
+        () => this.dependencies.session.isGenerationCurrent(generation),
+      );
+      pendingPreserved &&= evidence.pendingPreserved;
+    } catch {
+      pendingPreserved = false;
+      localErrorCode = localErrorCode ?? 'EVIDENCE_LIFECYCLE_FREEZE_FAILED';
     }
 
     if (!this.dependencies.session.isGenerationCurrent(generation)) {

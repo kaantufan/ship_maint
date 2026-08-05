@@ -28,11 +28,15 @@ test('captures only after ready and disables EXIF and processing shortcuts', () 
 
 test('uses random-nonce native AES-GCM and ThisDeviceOnly evidence keys', () => {
   const native = read('src/evidence/native.ts');
+  const secureStore = read('src/security/secureStore.ts');
   const pipeline = read('src/evidence/pipeline.ts');
   assert.match(native, /Crypto\.aesEncryptAsync/);
   assert.match(native, /nonce: \{ bytes: nonce \}/);
   assert.match(native, /tagLength: 16/);
-  assert.match(native, /WHEN_UNLOCKED_THIS_DEVICE_ONLY/);
+  assert.match(native, /expoSecureSecretStore\.get\(name, 'VAULT_KEY'\)/);
+  assert.match(native, /expoSecureSecretStore\.set\(name, value, 'VAULT_KEY'\)/);
+  assert.match(secureStore, /WHEN_UNLOCKED_THIS_DEVICE_ONLY/);
+  assert.match(secureStore, /requireAuthentication: secretClass === 'VAULT_KEY'/);
   assert.match(pipeline, /randomBytes\(12\)/);
   assert.match(pipeline, /inspectSanitizedJpeg\(plaintext\)/);
   assert.match(pipeline, /plaintextSha256: inspected\.sha256/);
@@ -48,9 +52,14 @@ test('keeps upload intents ephemeral and v2 init retries stable', () => {
 
 test('does not claim a server queue before evidence is remotely available', () => {
   const source = read('src/features/work-execution/coordinator.ts');
+  const upload = read('src/evidence/upload.ts');
   assert.match(source, /status: 'PENDING_EVIDENCE'/);
   assert.match(source, /draft\.status !== 'PENDING_EVIDENCE'/);
   assert.match(source, /sealQueuedBatch/);
+  assert.match(source, /isAvailableAttachmentReceipt\(availableAttachment\)/);
+  assert.match(upload, /AvailableAttachmentReceipt/);
+  assert.match(upload, /ATTACHMENT_RECEIPT_PERSISTENCE_FAILED/);
+  assert.match(upload, /receipt\.state === 'AVAILABLE'/);
   assert.ok(source.indexOf("draft.status !== 'PENDING_EVIDENCE'") < source.indexOf('await sealQueuedBatch({'));
 });
 

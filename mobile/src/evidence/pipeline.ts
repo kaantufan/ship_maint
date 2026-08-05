@@ -8,13 +8,16 @@ import {
   type EvidenceRecord,
   type EvidenceScope,
 } from './types';
-import { evidenceScopeId, loadOrCreateEvidenceKey } from './vault';
+import { withEvidenceScopeMutex } from './scopeMutex';
+import { evidenceScopeId, loadOrCreateEvidenceKey, loadOrCreateEvidenceKeyWithinScopeLock } from './vault';
 
-function safeDelete(file: { exists: boolean; delete(): void }): void {
+function deleteOwnedFile(file: { exists: boolean; delete(): void }): { absent: boolean; removed: boolean } {
   try {
-    if (file.exists) file.delete();
+    const existed = file.exists;
+    if (existed) file.delete();
+    return { absent: !file.exists, removed: existed && !file.exists };
   } catch {
-    // Cleanup is retried from the owned staging manifest. Never mask the primary failure.
+    return { absent: false, removed: false };
   }
 }
 
@@ -45,32 +48,78 @@ export async function protectCapturedEvidence(input: EvidenceDependencies & {
   sourceUri: string;
   scope: EvidenceScope;
 }): Promise<EvidenceRecord> {
-  const source = input.files.source(input.sourceUri);
-  if (!source.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
-  if (source.size < 1 || source.size > MAX_EVIDENCE_BYTES * 2) {
-    throw new EvidenceError(source.size > MAX_EVIDENCE_BYTES * 2 ? 'EVIDENCE_OVERSIZE' : 'EVIDENCE_FORMAT_INVALID');
-  }
-  if (input.files.availableDiskSpace() < MIN_FREE_STORAGE_RESERVE_BYTES + source.size * 3) {
-    throw new EvidenceError('EVIDENCE_LOW_STORAGE');
-  }
+  return withEvidenceScopeMutex(
+    evidenceScopeId(input.scope),
+    () => protectCapturedEvidenceWithinScopeLock(input),
+  );
+}
 
-  const reencodedUri = await input.reencodeJpeg(input.sourceUri);
-  const reencoded = input.files.source(reencodedUri);
-  if (!reencoded.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
-  const scopeId = evidenceScopeId(input.scope);
+async function persistPlaintextCleanupRetry(input: {
+  database: EvidenceDependencies['database'];
+  scope: EvidenceScope;
+  localId: string;
+  cleanupUris: readonly string[];
+  protectedRecord: EvidenceRecord | null;
+  now: Date;
+}): Promise<void> {
+  const payload = {
+    ...(input.protectedRecord ?? { ...input.scope, localId: input.localId, state: 'PLAINTEXT_CLEANUP' }),
+    cleanupKind: 'PLAINTEXT',
+    cleanupState: 'RETRYABLE',
+    cleanupUris: input.cleanupUris,
+    cleanupDueAt: new Date(input.now.getTime() + 2_000).toISOString(),
+    restoreSyncState: input.protectedRecord ? 'LOCAL_DRAFT' : 'DELETED',
+  };
+  const persisted = await input.database.runAsync(
+    `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,server_id,base_version,
+       server_version,tombstone,sync_state,payload_json,updated_at)
+     VALUES (?,?,?,?,NULL,NULL,NULL,0,'RETRYABLE',?,?)
+     ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
+       sync_state='RETRYABLE',payload_json=excluded.payload_json,updated_at=excluded.updated_at
+     WHERE evidence_metadata.tombstone=0`,
+    input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.localId,
+    JSON.stringify(payload), input.now.toISOString(),
+  );
+  if (persisted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+}
+
+async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencies & {
+  sourceUri: string;
+  scope: EvidenceScope;
+}): Promise<EvidenceRecord> {
   const localId = input.randomId?.() ?? Crypto.randomUUID();
-  const opaqueFileName = `${localId}.bin`;
-  const temporaryName = `${localId}.tmp`;
-  input.files.ensurePrivateDirectories(scopeId);
-  const staging = input.files.staging(scopeId, temporaryName);
-  const committed = input.files.committed(scopeId, opaqueFileName);
-  const createdAt = (input.now?.() ?? new Date()).toISOString();
+  if (!input.files.isOwnedCaptureUri(input.sourceUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  const source = input.files.source(input.sourceUri);
+  let reencoded: ReturnType<EvidenceDependencies['files']['source']> | null = null;
+  let reencodedUri: string | null = null;
+  let staging: ReturnType<EvidenceDependencies['files']['staging']> | null = null;
+  let committed: ReturnType<EvidenceDependencies['files']['committed']> | null = null;
+  let protectedRecord: EvidenceRecord | null = null;
   let manifestPersisted = false;
 
   try {
+    if (!source.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
+    if (source.size < 1 || source.size > MAX_EVIDENCE_BYTES * 2) {
+      throw new EvidenceError(source.size > MAX_EVIDENCE_BYTES * 2 ? 'EVIDENCE_OVERSIZE' : 'EVIDENCE_FORMAT_INVALID');
+    }
+    if (input.files.availableDiskSpace() < MIN_FREE_STORAGE_RESERVE_BYTES + source.size * 3) {
+      throw new EvidenceError('EVIDENCE_LOW_STORAGE');
+    }
+
+    reencodedUri = await input.reencodeJpeg(input.sourceUri);
+    if (!input.files.isOwnedCaptureUri(reencodedUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    reencoded = input.files.source(reencodedUri);
+    if (!reencoded.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
+    const scopeId = evidenceScopeId(input.scope);
+    const opaqueFileName = `${localId}.bin`;
+    const temporaryName = `${localId}.tmp`;
+    input.files.ensurePrivateDirectories(scopeId);
+    staging = input.files.staging(scopeId, temporaryName);
+    committed = input.files.committed(scopeId, opaqueFileName);
+    const createdAt = (input.now?.() ?? new Date()).toISOString();
     const plaintext = await reencoded.bytes();
     const inspected = inspectSanitizedJpeg(plaintext);
-    const key = await loadOrCreateEvidenceKey({
+    const key = await loadOrCreateEvidenceKeyWithinScopeLock({
       database: input.database, keys: input.keys, crypto: input.crypto, scope: input.scope,
     });
     const nonce = await input.crypto.randomBytes(12);
@@ -118,30 +167,43 @@ export async function protectCapturedEvidence(input: EvidenceDependencies & {
     await input.checkpoint?.('evidence-staging-durable');
 
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
-      await staging.move(committed);
-      if (!committed.exists || committed.size !== ciphertext.byteLength) {
+      await staging!.move(committed!);
+      if (!committed!.exists || committed!.size !== ciphertext.byteLength) {
         throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
       }
       await input.checkpoint?.('evidence-ciphertext-promoted');
-      await transaction.runAsync(
+      const promoted = await transaction.runAsync(
         `UPDATE evidence_metadata SET sync_state='LOCAL_DRAFT',payload_json=?,updated_at=?
          WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
         JSON.stringify(record), createdAt, input.scope.companyId, input.scope.principalId,
         input.scope.facilityId, localId,
       );
+      if (promoted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
     });
+    protectedRecord = record;
     return record;
   } catch (error) {
-    safeDelete(staging);
-    safeDelete(committed);
+    const stagingCleanup = staging ? deleteOwnedFile(staging) : { absent: true, removed: false };
+    const committedCleanup = committed ? deleteOwnedFile(committed) : { absent: true, removed: false };
     if (manifestPersisted) {
       try {
-        await input.database.runAsync(
-          `UPDATE evidence_metadata SET sync_state='QUARANTINED',updated_at=?
-           WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
-          new Date().toISOString(), input.scope.companyId, input.scope.principalId,
-          input.scope.facilityId, localId,
-        );
+        const cleanupComplete = stagingCleanup.absent && committedCleanup.absent;
+        const now = new Date();
+        if (cleanupComplete) {
+          await input.database.runAsync(
+            `UPDATE evidence_metadata SET sync_state='QUARANTINED',updated_at=?
+             WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
+            now.toISOString(), input.scope.companyId, input.scope.principalId, input.scope.facilityId, localId,
+          );
+        } else {
+          await input.database.runAsync(
+            `UPDATE evidence_metadata SET sync_state='RETRYABLE',
+               payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
+             WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
+            new Date(now.getTime() + 2_000).toISOString(), now.toISOString(), input.scope.companyId,
+            input.scope.principalId, input.scope.facilityId, localId,
+          );
+        }
       } catch {
         // A later scoped recovery pass handles the still-durable STAGING manifest.
       }
@@ -149,8 +211,24 @@ export async function protectCapturedEvidence(input: EvidenceDependencies & {
     if (error instanceof EvidenceError) throw error;
     throw persistenceError(error);
   } finally {
-    safeDelete(reencoded);
-    if (reencodedUri !== input.sourceUri) safeDelete(source);
+    const encodedCleanup = reencoded && reencodedUri !== input.sourceUri
+      ? deleteOwnedFile(reencoded) : { absent: true, removed: false };
+    const sourceCleanup = deleteOwnedFile(source);
+    if (!encodedCleanup.absent || !sourceCleanup.absent) {
+      const cleanupUris = [
+        ...(!sourceCleanup.absent ? [input.sourceUri] : []),
+        ...(!encodedCleanup.absent && reencodedUri ? [reencodedUri] : []),
+      ];
+      try {
+        await persistPlaintextCleanupRetry({
+          database: input.database, scope: input.scope, localId, cleanupUris,
+          protectedRecord, now: input.now?.() ?? new Date(),
+        });
+      } catch (error) {
+        throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED', error);
+      }
+      throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+    }
   }
 }
 
@@ -189,47 +267,141 @@ export async function readProtectedEvidence(input: Pick<EvidenceDependencies, 'd
 
 export async function cleanupOwnedEvidenceStaging(input: Pick<EvidenceDependencies, 'database' | 'files'> & {
   scope: EvidenceScope;
-}): Promise<{ removed: number; quarantined: number }> {
+  now?: () => Date;
+}): Promise<{ removed: number; quarantined: number; retryable: number }> {
   const scopeId = evidenceScopeId(input.scope);
   const owned = await input.database.getAllAsync<{ local_id: string; payload_json: string }>(
     `SELECT local_id,payload_json FROM evidence_metadata
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND sync_state='STAGING'`,
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
     input.scope.companyId, input.scope.principalId, input.scope.facilityId,
   );
   let quarantined = 0;
+  let retryable = 0;
   let removed = 0;
   for (const row of owned) {
+    let cleanupComplete = true;
+    let terminalState: 'DELETED' | 'QUARANTINED' | 'LOCAL_DRAFT' = 'QUARANTINED';
     try {
-      const payload = JSON.parse(row.payload_json) as { temporaryName?: unknown; opaqueFileName?: unknown };
+      const payload = JSON.parse(row.payload_json) as {
+        cleanupKind?: unknown;
+        cleanupUris?: unknown;
+        temporaryName?: unknown;
+        opaqueFileName?: unknown;
+        restoreSyncState?: unknown;
+      };
       const expectedTemporaryName = `${row.local_id}.tmp`;
       const expectedCommittedName = `${row.local_id}.bin`;
-      if (typeof payload.temporaryName === 'string'
-        && payload.temporaryName === expectedTemporaryName
-        && TEMPORARY_NAME.test(payload.temporaryName)) {
-        const file = input.files.staging(scopeId, payload.temporaryName);
-        if (file.exists) {
-          safeDelete(file);
-          removed += 1;
+      if (payload.cleanupKind === 'PLAINTEXT') {
+        if (!Array.isArray(payload.cleanupUris) || payload.cleanupUris.length < 1
+          || payload.cleanupUris.some((uri) => typeof uri !== 'string' || !input.files.isOwnedCaptureUri(uri))) {
+          cleanupComplete = false;
+        } else {
+          for (const uri of payload.cleanupUris) {
+            const outcome = deleteOwnedFile(input.files.source(uri as string));
+            cleanupComplete &&= outcome.absent;
+            if (outcome.removed) removed += 1;
+          }
         }
-      }
-      if (typeof payload.opaqueFileName === 'string'
-        && payload.opaqueFileName === expectedCommittedName
-        && COMMITTED_NAME.test(payload.opaqueFileName)) {
-        const file = input.files.committed(scopeId, payload.opaqueFileName);
-        if (file.exists) {
-          safeDelete(file);
-          removed += 1;
+        terminalState = payload.restoreSyncState === 'LOCAL_DRAFT' ? 'LOCAL_DRAFT' : 'DELETED';
+      } else if (payload.cleanupKind === 'READY_DELETE') {
+        if (typeof payload.opaqueFileName !== 'string'
+          || payload.opaqueFileName !== expectedCommittedName
+          || !COMMITTED_NAME.test(payload.opaqueFileName)) {
+          cleanupComplete = false;
+        } else {
+          const outcome = deleteOwnedFile(input.files.committed(scopeId, payload.opaqueFileName));
+          cleanupComplete &&= outcome.absent;
+          if (outcome.removed) removed += 1;
         }
+        terminalState = 'DELETED';
+      } else {
+        let temporaryRecognized = false;
+        let committedRecognized = false;
+        if (typeof payload.temporaryName === 'string'
+          && payload.temporaryName === expectedTemporaryName
+          && TEMPORARY_NAME.test(payload.temporaryName)) {
+          temporaryRecognized = true;
+          const file = input.files.staging(scopeId, payload.temporaryName);
+          const outcome = deleteOwnedFile(file);
+          cleanupComplete &&= outcome.absent;
+          if (outcome.removed) removed += 1;
+        }
+        if (typeof payload.opaqueFileName === 'string'
+          && payload.opaqueFileName === expectedCommittedName
+          && COMMITTED_NAME.test(payload.opaqueFileName)) {
+          committedRecognized = true;
+          const file = input.files.committed(scopeId, payload.opaqueFileName);
+          const outcome = deleteOwnedFile(file);
+          cleanupComplete &&= outcome.absent;
+          if (outcome.removed) removed += 1;
+        }
+        cleanupComplete &&= temporaryRecognized && committedRecognized;
       }
     } catch {
-      // The row is quarantined below; arbitrary file paths are never accepted.
+      cleanupComplete = false;
     }
-    await input.database.runAsync(
-      `UPDATE evidence_metadata SET sync_state='QUARANTINED',updated_at=?
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
-      new Date().toISOString(), input.scope.companyId, input.scope.principalId, input.scope.facilityId, row.local_id,
-    );
-    quarantined += 1;
+    const now = (input.now?.() ?? new Date());
+    if (cleanupComplete) {
+      const tombstone = terminalState === 'DELETED' ? 1 : 0;
+      const finalized = await input.database.runAsync(
+        `UPDATE evidence_metadata SET tombstone=?,sync_state=?,
+           payload_json=json_remove(payload_json,'$.cleanupKind','$.cleanupState','$.cleanupDueAt','$.cleanupUris','$.restoreSyncState'),updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
+        tombstone, terminalState, now.toISOString(), input.scope.companyId,
+        input.scope.principalId, input.scope.facilityId, row.local_id,
+      );
+      if (finalized.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      quarantined += 1;
+    } else {
+      await input.database.runAsync(
+        `UPDATE evidence_metadata SET sync_state='RETRYABLE',
+           payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
+        new Date(now.getTime() + 2_000).toISOString(), now.toISOString(), input.scope.companyId,
+        input.scope.principalId, input.scope.facilityId, row.local_id,
+      );
+      retryable += 1;
+    }
   }
-  return { removed, quarantined };
+  return { removed, quarantined, retryable };
+}
+
+export async function discardOwnedReadyEvidence(input: Pick<EvidenceDependencies, 'database' | 'files'> & {
+  scope: EvidenceScope;
+  record: EvidenceRecord;
+  reason: 'REPLACED' | 'CANCELLED';
+  now?: () => Date;
+}): Promise<{ state: 'DELETED' | 'RETRYABLE' }> {
+  if (input.record.companyId !== input.scope.companyId
+    || input.record.principalId !== input.scope.principalId
+    || input.record.facilityId !== input.scope.facilityId
+    || input.record.workOrderId !== input.scope.workOrderId
+    || input.record.opaqueFileName !== `${input.record.localId}.bin`
+    || !COMMITTED_NAME.test(input.record.opaqueFileName)) {
+    throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  }
+  const now = input.now?.() ?? new Date();
+  const file = input.files.committed(evidenceScopeId(input.scope), input.record.opaqueFileName);
+  const outcome = deleteOwnedFile(file);
+  if (!outcome.absent) {
+    await input.database.runAsync(
+      `UPDATE evidence_metadata SET sync_state='RETRYABLE',
+         payload_json=json_set(payload_json,'$.cleanupKind','READY_DELETE','$.opaqueFileName',?,
+           '$.cleanupState','RETRYABLE','$.cleanupDueAt',?,'$.cleanupReason',?),updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+      input.record.opaqueFileName, new Date(now.getTime() + 2_000).toISOString(),
+      `EVIDENCE_DELETE_${input.reason}`, now.toISOString(),
+      input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.record.localId,
+    );
+    return { state: 'RETRYABLE' };
+  }
+  const deleted = await input.database.runAsync(
+    `UPDATE evidence_metadata SET tombstone=1,sync_state='DELETED',
+       payload_json=json_set(payload_json,'$.cleanupState','DELETED','$.cleanupReason',?),updated_at=?
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+    `EVIDENCE_DELETE_${input.reason}`, now.toISOString(), input.scope.companyId,
+    input.scope.principalId, input.scope.facilityId, input.record.localId,
+  );
+  if (deleted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  return { state: 'DELETED' };
 }

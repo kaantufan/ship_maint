@@ -1,7 +1,8 @@
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
 import { Directory, File, Paths } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { expoSecureSecretStore } from '@/security/secureStore';
+import { isOwnedNativeCaptureUri } from './captureOwnership';
 import type { EvidenceCrypto, EvidenceFile, EvidenceFileStore, EvidenceKeyStore } from './types';
 
 function asEvidenceFile(file: File): EvidenceFile {
@@ -22,6 +23,7 @@ function scopeRoot(scopeId: string): Directory {
 
 export const nativeEvidenceFiles: EvidenceFileStore = {
   availableDiskSpace: () => Paths.availableDiskSpace,
+  isOwnedCaptureUri: isOwnedNativeCaptureUri,
   ensurePrivateDirectories: (scopeId) => {
     new Directory(scopeRoot(scopeId), 'staging').create({ idempotent: true, intermediates: true });
     new Directory(scopeRoot(scopeId), 'committed').create({ idempotent: true, intermediates: true });
@@ -37,13 +39,18 @@ export const nativeEvidenceFiles: EvidenceFileStore = {
 };
 
 export const nativeEvidenceKeys: EvidenceKeyStore = {
-  get: (name) => SecureStore.getItemAsync(name, {
-    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-  }),
-  set: (name, value) => SecureStore.setItemAsync(name, value, {
-    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-  }),
+  // Evidence keys use the same biometric-gated, ThisDeviceOnly secret class as
+  // the SQLCipher vault key. Biometrics unlock local ciphertext, never server auth.
+  get: (name) => expoSecureSecretStore.get(name, 'VAULT_KEY'),
+  set: (name, value) => expoSecureSecretStore.set(name, value, 'VAULT_KEY'),
+  remove: (name) => expoSecureSecretStore.remove(name),
 };
+
+export function deleteCapturedPlaintext(uri: string): void {
+  const file = new File(uri);
+  if (file.exists) file.delete();
+  if (file.exists) throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED');
+}
 
 export const nativeEvidenceCrypto: EvidenceCrypto = {
   randomBytes: (length) => Crypto.getRandomBytesAsync(length),

@@ -31,6 +31,7 @@ export type WorkExecutionDraft = {
   meter: { partId: string; expectedVersion: number; value: string };
   evidence: EvidenceRecord | null;
   startedAt: string | null;
+  activeSegmentStartedAt: string | null;
   pausedAt: string | null;
   elapsedSeconds: number;
   status: WorkExecutionReceiptState;
@@ -68,6 +69,7 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' },
     evidence: null,
     startedAt: now,
+    activeSegmentStartedAt: now,
     pausedAt: null,
     elapsedSeconds: 0,
     status: 'LOCAL_DRAFT',
@@ -81,10 +83,22 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
 
 export function pauseOrResumeDraft(draft: WorkExecutionDraft, now: string): WorkExecutionDraft {
   if (draft.pausedAt) {
-    const added = Math.max(0, Math.floor((Date.parse(now) - Date.parse(draft.pausedAt)) / 1000));
-    return { ...draft, pausedAt: null, elapsedSeconds: draft.elapsedSeconds + added, updatedAt: now };
+    return { ...draft, pausedAt: null, activeSegmentStartedAt: now, updatedAt: now };
   }
-  return { ...draft, pausedAt: now, updatedAt: now };
+  return {
+    ...draft,
+    pausedAt: now,
+    activeSegmentStartedAt: null,
+    elapsedSeconds: activeElapsedSecondsAt(draft, now),
+    updatedAt: now,
+  };
+}
+
+export function activeElapsedSecondsAt(draft: WorkExecutionDraft, now: string): number {
+  if (!draft.activeSegmentStartedAt || draft.pausedAt) return draft.elapsedSeconds;
+  const segmentMilliseconds = Date.parse(now) - Date.parse(draft.activeSegmentStartedAt);
+  if (!Number.isFinite(segmentMilliseconds) || segmentMilliseconds <= 0) return draft.elapsedSeconds;
+  return draft.elapsedSeconds + Math.floor(segmentMilliseconds / 1000);
 }
 
 export function validateCompletionDraft(draft: WorkExecutionDraft): void {

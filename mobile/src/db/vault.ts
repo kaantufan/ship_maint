@@ -96,6 +96,13 @@ export type OpenVaultInput = {
   checkpoint?: (name: string) => Promise<void>;
 };
 
+export type PrincipalVaultSession = {
+  database: SqlDatabase;
+  databaseName: string;
+  vaultId: string;
+  lock: () => Promise<void>;
+};
+
 const vaultGenerations = new Map<string, number>();
 type ActiveVault = { database: SqlDatabase; generation: number; closeState: 'OPEN' | 'CLOSE_FAILED' };
 const activeVaults = new Map<string, ActiveVault>();
@@ -160,12 +167,7 @@ function guardedDatabase(database: SqlDatabase, vaultId: string, generation: num
   };
 }
 
-export async function openPrincipalVault(input: OpenVaultInput): Promise<{
-  database: SqlDatabase;
-  databaseName: string;
-  vaultId: string;
-  lock: () => Promise<void>;
-}> {
+export async function openPrincipalVault(input: OpenVaultInput): Promise<PrincipalVaultSession> {
   const secretStore = input.secretStore ?? expoSecureSecretStore;
   const databaseOpener = input.databaseOpener ?? expoSqlDatabaseOpener;
   const vaultId = await vaultIdentity(input.companyId, input.principalId);

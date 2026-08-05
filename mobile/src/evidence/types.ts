@@ -16,6 +16,8 @@ export type EvidenceState =
   | 'LOW_STORAGE'
   | 'PARTIAL'
   | 'KEY_UNAVAILABLE'
+  | 'DELETE_RETRYABLE'
+  | 'DELETED'
   | 'QUARANTINED';
 
 export type EvidenceRecord = EvidenceScope & {
@@ -44,6 +46,7 @@ export type EvidenceFile = {
 export type EvidenceFileStore = {
   availableDiskSpace(): number;
   ensurePrivateDirectories(scopeId: string): void;
+  isOwnedCaptureUri(uri: string): boolean;
   source(uri: string): EvidenceFile;
   staging(scopeId: string, opaqueFileName: string): EvidenceFile;
   committed(scopeId: string, opaqueFileName: string): EvidenceFile;
@@ -53,6 +56,7 @@ export type EvidenceFileStore = {
 export type EvidenceKeyStore = {
   get(name: string): Promise<string | null>;
   set(name: string, value: string): Promise<void>;
+  remove?(name: string): Promise<void>;
 };
 
 export type EvidenceCrypto = {
@@ -92,6 +96,7 @@ export class EvidenceError extends Error {
       | 'EVIDENCE_KEY_MISSING'
       | 'EVIDENCE_KEY_INVALID'
       | 'EVIDENCE_ENCRYPTION_FAILED'
+      | 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED'
       | 'EVIDENCE_PERSISTENCE_FAILED',
     cause?: unknown,
   ) {

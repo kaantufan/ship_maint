@@ -1,15 +1,20 @@
 import { CameraView, useCameraPermissions, type CameraCapturedPicture } from 'expo-camera';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
+import { deleteCapturedPlaintext } from '@/evidence/native';
 
 export function EvidenceCamera({
   onCancel,
   onUsePhoto,
+  onPlaintextCleanupFailure,
+  deleteCapturedFile = deleteCapturedPlaintext,
 }: {
   onCancel(): void;
   onUsePhoto(picture: CameraCapturedPicture): Promise<void> | void;
+  onPlaintextCleanupFailure(uri: string): Promise<void> | void;
+  deleteCapturedFile?(uri: string): Promise<void> | void;
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
@@ -18,6 +23,35 @@ export function EvidenceCamera({
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [picture, setPicture] = useState<CameraCapturedPicture | null>(null);
+  const ownedPictureUri = useRef<string | null>(null);
+  const mounted = useRef(true);
+
+  const deleteOwnedPicture = async () => {
+    const uri = ownedPictureUri.current;
+    if (!uri) return;
+    try {
+      await deleteCapturedFile(uri);
+      if (ownedPictureUri.current === uri) ownedPictureUri.current = null;
+      if (mounted.current) setPicture(null);
+    } catch (error) {
+      await onPlaintextCleanupFailure(uri);
+      throw error;
+    }
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const uri = ownedPictureUri.current;
+      if (uri) {
+        void Promise.resolve(deleteCapturedFile(uri)).then(
+          () => { if (ownedPictureUri.current === uri) ownedPictureUri.current = null; },
+          () => onPlaintextCleanupFailure(uri),
+        );
+      }
+    };
+  }, [deleteCapturedFile, onPlaintextCleanupFailure]);
 
   const capture = async () => {
     if (!ready || busy || !camera.current) return;
@@ -29,6 +63,15 @@ export function EvidenceCamera({
         exif: false,
         skipProcessing: false,
       });
+      if (!mounted.current) {
+        try { await deleteCapturedFile(result.uri); } catch (error) {
+          await onPlaintextCleanupFailure(result.uri);
+          throw error;
+        }
+        return;
+      }
+      if (ownedPictureUri.current && ownedPictureUri.current !== result.uri) await deleteOwnedPicture();
+      ownedPictureUri.current = result.uri;
       setPicture(result);
     } finally {
       setBusy(false);
@@ -53,8 +96,19 @@ export function EvidenceCamera({
     return (
       <View style={styles.stack} testID="camera-review">
         <Image accessible accessibilityLabel={t('workExecution.camera.previewLabel')} source={{ uri: picture.uri }} style={styles.preview} />
-        <Action label={t('workExecution.camera.usePhoto')} onPress={() => onUsePhoto(picture)} testID="camera-use-photo" />
-        <Action label={t('workExecution.camera.retake')} onPress={() => setPicture(null)} secondary testID="camera-retake" />
+        <Action
+          disabled={busy}
+          label={t('workExecution.camera.usePhoto')}
+          onPress={async () => {
+            setBusy(true);
+            try { await onUsePhoto(picture); } finally {
+              try { await deleteOwnedPicture(); } finally { setBusy(false); }
+            }
+          }}
+          testID="camera-use-photo"
+        />
+        <Action label={t('workExecution.camera.retake')} onPress={deleteOwnedPicture} secondary testID="camera-retake" />
+        <Action label={t('actions.cancel')} onPress={async () => { await deleteOwnedPicture(); onCancel(); }} secondary testID="camera-cancel" />
       </View>
     );
   }

@@ -1,23 +1,7 @@
 import { sha256 } from '@noble/hashes/sha256';
 import type { SqlDatabase } from '@/db/types';
 import { EvidenceError, type EvidenceCrypto, type EvidenceKeyStore, type EvidenceScope } from './types';
-
-const evidenceKeyLocks = new Map<string, Promise<void>>();
-
-async function withEvidenceKeyLock<T>(scopeId: string, task: () => Promise<T>): Promise<T> {
-  const previous = evidenceKeyLocks.get(scopeId) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => { release = resolve; });
-  const queued = previous.catch(() => undefined).then(() => current);
-  evidenceKeyLocks.set(scopeId, queued);
-  await previous.catch(() => undefined);
-  try {
-    return await task();
-  } finally {
-    release();
-    if (evidenceKeyLocks.get(scopeId) === queued) evidenceKeyLocks.delete(scopeId);
-  }
-}
+import { withEvidenceScopeMutex } from './scopeMutex';
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -29,6 +13,10 @@ export function evidenceScopeId(scope: Pick<EvidenceScope, 'companyId' | 'princi
   ))).slice(0, 32);
 }
 
+export function evidenceKeyName(scope: Pick<EvidenceScope, 'companyId' | 'principalId'>): string {
+  return `neryth.evidence.key.v1.${evidenceScopeId(scope)}`;
+}
+
 export async function loadOrCreateEvidenceKey(input: {
   database: SqlDatabase;
   keys: EvidenceKeyStore;
@@ -36,8 +24,16 @@ export async function loadOrCreateEvidenceKey(input: {
   scope: EvidenceScope;
 }): Promise<Uint8Array> {
   const scopeId = evidenceScopeId(input.scope);
-  return withEvidenceKeyLock(scopeId, async () => {
-    const keyName = `neryth.evidence.key.v1.${scopeId}`;
+  return withEvidenceScopeMutex(scopeId, () => loadOrCreateEvidenceKeyWithinScopeLock(input));
+}
+
+export async function loadOrCreateEvidenceKeyWithinScopeLock(input: {
+  database: SqlDatabase;
+  keys: EvidenceKeyStore;
+  crypto: EvidenceCrypto;
+  scope: EvidenceScope;
+}): Promise<Uint8Array> {
+    const keyName = evidenceKeyName(input.scope);
     let encoded = await input.keys.get(keyName);
     if (!encoded) {
       const existing = await input.database.getFirstAsync<{ count: number }>(
@@ -53,5 +49,4 @@ export async function loadOrCreateEvidenceKey(input: {
     }
     if (!/^[a-f0-9]{64}$/.test(encoded)) throw new EvidenceError('EVIDENCE_KEY_INVALID');
     return Uint8Array.from(encoded.match(/../g)!, (value) => Number.parseInt(value, 16));
-  });
 }

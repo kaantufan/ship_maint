@@ -8,6 +8,9 @@ const scope = {
   principalId: '00000000-0000-4000-8000-000000000002',
 };
 const tokens = (suffix: string) => ({ accessToken: `access-${suffix}`, refreshToken: `refresh-${suffix}`, tokenType: 'Bearer', expiresInSeconds: 900 });
+const evidenceLifecycle = () => ({
+  prepareForCredentialPurge: jest.fn(async () => ({ keyPurged: false, pendingPreserved: true })),
+});
 
 describe('mobile token session', () => {
   it('single-flights 100 parallel unauthorized responses and never retries an old token', async () => {
@@ -156,7 +159,7 @@ describe('mobile token session', () => {
     const lockVault = jest.fn();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: signingKey as never,
-      serverLogout: jest.fn(), clearQueryScope, lockVault,
+      serverLogout: jest.fn(), clearQueryScope, lockVault, evidenceLifecycle: evidenceLifecycle(),
     });
     const staleLogout = coordinator.logout();
     await removeStart;
@@ -188,9 +191,11 @@ describe('mobile token session', () => {
     const signingKey = { destroy: jest.fn() };
     const lockVault = jest.fn();
     const clearQueryScope = jest.fn();
+    const pendingEvidenceLifecycle = evidenceLifecycle();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: signingKey as never,
       serverLogout: async () => { throw new Error('offline'); }, lockVault, clearQueryScope,
+      evidenceLifecycle: pendingEvidenceLifecycle,
     });
     await expect(coordinator.logout()).resolves.toEqual({
       serverRevoked: false, localClosed: true, pendingPreserved: true, errorCode: 'SERVER_LOGOUT_UNCONFIRMED',
@@ -201,6 +206,7 @@ describe('mobile token session', () => {
     expect(lockVault).toHaveBeenCalledTimes(1);
     expect(runs.some(({ sql }) => sql.includes("state='FROZEN'"))).toBe(true);
     expect(runs.some(({ sql }) => sql.includes("LOGOUT_PENDING_PRESERVED"))).toBe(true);
+    expect(pendingEvidenceLifecycle.prepareForCredentialPurge).toHaveBeenCalledWith('LOGOUT', expect.any(Function));
     expect(store.remove).toHaveBeenCalledTimes(1);
   });
 
@@ -216,7 +222,7 @@ describe('mobile token session', () => {
     const lockVault = jest.fn();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
-      serverLogout: jest.fn(), clearQueryScope: async () => { throw new Error('query cache failed'); }, lockVault,
+      serverLogout: jest.fn(), clearQueryScope: async () => { throw new Error('query cache failed'); }, lockVault, evidenceLifecycle: evidenceLifecycle(),
     });
     await expect(coordinator.logout()).resolves.toMatchObject({
       serverRevoked: true, localClosed: false, pendingPreserved: true, errorCode: 'QUERY_SCOPE_CLEAR_FAILED',
@@ -239,7 +245,7 @@ describe('mobile token session', () => {
     const lockVault = jest.fn();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
-      serverLogout: () => hangingServer, clearQueryScope: jest.fn(), lockVault,
+      serverLogout: () => hangingServer, clearQueryScope: jest.fn(), lockVault, evidenceLifecycle: evidenceLifecycle(),
     });
     const result = coordinator.logout();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -262,6 +268,7 @@ describe('mobile token session', () => {
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
       serverLogout: () => new Promise(() => undefined), clearQueryScope: jest.fn(), lockVault,
+      evidenceLifecycle: evidenceLifecycle(),
       serverLogoutTimeoutMs: 5,
     });
     await expect(coordinator.logout()).resolves.toEqual({
@@ -283,7 +290,7 @@ describe('mobile token session', () => {
     const signingKey = { destroy: jest.fn() };
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: signingKey as never, serverLogout: jest.fn(),
-      clearQueryScope: jest.fn(), lockVault: async () => { throw new Error('native handle alive'); },
+      clearQueryScope: jest.fn(), lockVault: async () => { throw new Error('native handle alive'); }, evidenceLifecycle: evidenceLifecycle(),
     });
     await expect(coordinator.logout()).resolves.toMatchObject({ localClosed: false, errorCode: 'VAULT_LOCK_FAILED' });
     expect(session.currentAccessToken()).toBeNull();
