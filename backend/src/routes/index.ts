@@ -171,7 +171,10 @@ v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
-v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
+// Mount specific admin namespaces before the generic /admin router. Express
+// executes mount-level guards on prefix matches, even when the nested router
+// has no matching handler; keeping /admin first would therefore run the
+// generic bootstrap guard before /admin/god and the other dedicated routers.
 v1.use('/admin/activity', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminActivityRoutes);
 v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminUsageRoutes);
 v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAiUsageRoutes);
@@ -179,6 +182,7 @@ v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, requ
 v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminProviderIncidentRoutes);
 v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, godDashboardRoutes);
+v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
 v1.use('/facilities', facilityRoutes);
 v1.use('/facility-types', facilityTypeRoutes);
 v1.use('/systems', systemRoutes);
