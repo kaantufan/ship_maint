@@ -22,6 +22,7 @@ import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
+    assertMatchingMobileProtocol,
     assertSupportedMobileProtocol,
 } from '../services/mobileSyncProtocol';
 
@@ -208,6 +209,7 @@ router.post('/offline-lease/refresh', authenticateMobile, route(async (req, res)
 router.post('/sync/batches', authenticateMobile, route(async (req, res) => {
     const parsed = MobileSyncBatchRequestSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Mobile sync batch is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
     const result = await mobileSyncService.acceptBatch(req.mobileAuth!, parsed.data, requestContext(req));
     res.status(202).json(result);
 }));
@@ -215,7 +217,11 @@ router.post('/sync/batches', authenticateMobile, route(async (req, res) => {
 router.get('/sync/batches/:batchId', authenticateMobile, route(async (req, res) => {
     const parsed = MobileSyncBatchStatusRequestSchema.safeParse({ batchId: req.params.batchId });
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Mobile batch ID is invalid');
-    res.json(await mobileSyncService.getBatch(req.mobileAuth!, parsed.data.batchId));
+    res.json(await mobileSyncService.getBatch(
+        req.mobileAuth!,
+        parsed.data.batchId,
+        requestedMobileProtocolVersion(req),
+    ));
 }));
 
 router.get('/sync/changes', authenticateMobile, route(async (req, res) => {

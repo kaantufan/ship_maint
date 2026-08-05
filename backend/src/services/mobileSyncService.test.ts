@@ -194,7 +194,7 @@ describe('mobile durable batch acceptance', () => {
 
         state.batches[0].status = 'PROCESSING';
         state.operations[0].status = 'PROCESSING';
-        await expect(service.getBatch(auth(), IDS.batch)).resolves.toMatchObject({
+        await expect(service.getBatch(auth(), IDS.batch, 2)).resolves.toMatchObject({
             protocolVersion: 2,
             status: 'ACCEPTED',
             operations: [expect.objectContaining({ protocolVersion: 2, state: 'ACCEPTED' })],
@@ -457,10 +457,17 @@ describe('mobile durable batch acceptance', () => {
             expect.objectContaining({ protocolVersion: 1, opId: IDS.operation, state: 'ACCEPTED' }),
         ]);
 
-        await expect(compatibleService.getBatch(auth(), IDS.batch)).resolves.toMatchObject({
+        await expect(compatibleService.getBatch(auth(), IDS.batch, 1)).resolves.toMatchObject({
             protocolVersion: 1,
             operations: [expect.objectContaining({ protocolVersion: 1 })],
         });
+
+        compatibleState.db.mobileSyncOperation.findMany.mockClear();
+        await expect(compatibleService.getBatch(auth(), IDS.batch, 2)).rejects.toMatchObject({
+            statusCode: 426,
+            code: 'MOBILE_PROTOCOL_UNSUPPORTED',
+        });
+        expect(compatibleState.db.mobileSyncOperation.findMany).not.toHaveBeenCalled();
 
         const changes = await compatibleService.getChanges(auth(), IDS.facility, { limit: 10 }, 1);
         expect(changes.protocolVersion).toBe(1);

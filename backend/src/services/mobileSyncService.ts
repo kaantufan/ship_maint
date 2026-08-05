@@ -15,6 +15,7 @@ import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_MINIMUM_PROTOCOL_VERSION,
     MOBILE_SCHEMA_VERSION,
+    assertMatchingMobileProtocol,
     assertSupportedMobileProtocol,
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
@@ -362,13 +363,16 @@ export function createMobileSyncService(dependencies: {
         };
     }
 
-    async function getBatch(auth: MobileAuthContext, batchId: string) {
+    async function getBatch(auth: MobileAuthContext, batchId: string, expectedProtocolVersion?: number) {
         const db = dependencies.tenantDb(auth.user.companyId) as any;
         const batch = await db.mobileSyncBatch.findFirst({
             where: { id: batchId, userId: auth.user.id, deviceId: auth.device.id },
         });
         if (!batch) throw new MobileApiError(404, 'MOBILE_BATCH_NOT_FOUND', 'Mobile sync batch not found');
         assertSupportedMobileProtocol(batch.protocolVersion);
+        if (expectedProtocolVersion !== undefined) {
+            assertMatchingMobileProtocol(expectedProtocolVersion, batch.protocolVersion);
+        }
         const stored = await db.mobileSyncOperation.findMany({ where: { batchId }, orderBy: { batchOrder: 'asc' } });
         const byOpId = new Map(stored.map((operation: any) => [operation.opId, operation]));
         const operationOrder = Array.isArray(batch.operationOrder) ? batch.operationOrder : [...byOpId.keys()];

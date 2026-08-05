@@ -39,6 +39,48 @@ function response() {
     return res;
 }
 
+function syncBatchRequest(protocolVersion: 1 | 2) {
+    const batchId = '11111111-1111-4111-8111-111111111111';
+    const companyId = '22222222-2222-4222-8222-222222222222';
+    const principalId = '33333333-3333-4333-8333-333333333333';
+    const facilityId = '44444444-4444-4444-8444-444444444444';
+    const deviceId = '55555555-5555-4555-8555-555555555555';
+    return {
+        protocolVersion,
+        schemaVersion: 1,
+        batchId,
+        deviceId,
+        principalId,
+        companyId,
+        facilityId,
+        authzVersion: 7,
+        offlineLeaseToken: 'lease.v1.opaque-signed-token',
+        clientTimestamp: '2026-08-05T09:30:00.000Z',
+        operations: [{
+            protocolVersion,
+            schemaVersion: 1,
+            opId: '77777777-7777-4777-8777-777777777777',
+            batchId,
+            deviceId,
+            principalId,
+            companyId,
+            facilityId,
+            authzVersion: 7,
+            operationType: 'WORK_ORDER_START',
+            entityType: 'WorkOrder',
+            entityId: '88888888-8888-4888-8888-888888888888',
+            baseVersion: null,
+            clientTimestamp: '2026-08-05T09:30:00.000Z',
+            payloadHash: 'a'.repeat(64),
+            dependencyIds: [],
+            idempotencyKey: 'mobile-op-77777777',
+            deviceSignature: 'A'.repeat(86),
+            payload: { workOrderId: '88888888-8888-4888-8888-888888888888' },
+            state: 'QUEUED',
+        }],
+    };
+}
+
 describe('mobile route contract', () => {
     it('exposes the exact nineteen route/method pairs', () => {
         const routes = (router as any).stack
@@ -166,6 +208,74 @@ describe('mobile route contract', () => {
             });
         }
         expect(snapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it('validates submit protocol headers and rejects header/body ambiguity before the sync service', async () => {
+        const auth = {} as any;
+        const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({ status: 'ACCEPTED' } as any);
+        const handler = getHandler('post', '/sync/batches');
+
+        for (const version of [1, 2] as const) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': String(version) },
+                body: syncBatchRequest(version),
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(202);
+            expect(acceptBatch).toHaveBeenLastCalledWith(auth, expect.objectContaining({ protocolVersion: version }), expect.any(Object));
+        }
+
+        for (const header of ['3', '1.0', ' 1']) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': header },
+                body: syncBatchRequest(2),
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        }
+
+        const mismatch = response();
+        await handler({
+            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            body: syncBatchRequest(2),
+            mobileAuth: auth,
+        }, mismatch);
+        expect(mismatch.statusCode).toBe(426);
+        expect(mismatch.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        expect(acceptBatch).toHaveBeenCalledTimes(2);
+    });
+
+    it('strictly validates poll protocol headers and passes the expected version to the ownership-scoped service read', async () => {
+        const auth = {} as any;
+        const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({ status: 'ACCEPTED' } as any);
+        const handler = getHandler('get', '/sync/batches/:batchId');
+        const batchId = '11111111-1111-4111-8111-111111111111';
+
+        for (const version of [1, 2] as const) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': String(version) },
+                params: { batchId },
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(200);
+            expect(getBatch).toHaveBeenLastCalledWith(auth, batchId, version);
+        }
+
+        for (const header of ['3', '1.0', ' 1']) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': header },
+                params: { batchId },
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        }
+        expect(getBatch).toHaveBeenCalledTimes(2);
     });
 
     it('enforces the dedicated limiter with a canonical error shape', async () => {

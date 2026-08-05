@@ -42,6 +42,18 @@ export function assertSupportedMobileProtocol(version: number): void {
     }
 }
 
+export function assertMatchingMobileProtocol(expectedVersion: number, actualVersion: number): void {
+    assertSupportedMobileProtocol(expectedVersion);
+    assertSupportedMobileProtocol(actualVersion);
+    if (expectedVersion !== actualVersion) {
+        throw new MobileApiError(
+            426,
+            'MOBILE_PROTOCOL_UNSUPPORTED',
+            `Mobile protocol is unsupported; use version ${MOBILE_MINIMUM_PROTOCOL_VERSION} or ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
+        );
+    }
+}
+
 export function computeCanonicalPayloadHash(payload: JsonValue): string {
     return crypto.createHash('sha256').update(canonicalMobileJson(payload), 'utf8').digest('hex');
 }
