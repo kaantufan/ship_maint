@@ -154,17 +154,26 @@ migrasyonu, ilk deploy veya DNS gate’i açılamaz.
 ## 7. Aşama B — Boş host bootstrap ve deploy
 
 1. Host envanteri read-only alınır: OS, CPU/RAM/disk, ağ arayüzleri, DNS, zaman ve mevcut state.
-2. `scripts/bootstrap-production-host.sh --dry-run` çıktısı incelenir.
-3. Açık onaydan sonra aynı exact parametrelerle `--apply` çalışır.
-4. Root SSH, password auth ve forwarding kapatılır; owner yönetim hesabı ve public key doğrulanır.
-5. UFW/nftables default deny; SSH izinli kaynakla sınırlandırılır; 80/443 açık olur.
-6. Docker `DOCKER-USER` zinciri uygulanır; dış port scan yalnız izinli üç portu görür.
-7. Unattended upgrades, chrony/systemd time sync, journald/logrotate ve systemd timer’lar doğrulanır.
-8. Boş host ilk deploy’u yalnız state marker, prod DB ve Neryth container olmadığını kanıtlayan
+2. `scripts/bootstrap-host.sh --dry-run --inventory <owner-only-json>` çıktısı incelenir.
+3. Açık onaydan sonra ilk `--apply` yalnız paketleri, yönetim kullanıcısını ve public key’i kurar;
+   `SSH_ACCESS_CONFIRMATION_REQUIRED` ile exit `10` dönmesi beklenen iki-aşamalı duraktır.
+4. Mevcut ayrıcalıklı oturum açık tutulurken farklı terminalde deploy user ile TTY/public-key SSH
+   oturumu açılır ve `/usr/local/sbin/neryth-confirm-ssh-access` çalıştırılır. Inventory SHA +
+   tek-kullanımlık challenge + exact başarılı `sshd` journal kaydı 30 dakika içinde eşleşmelidir.
+5. Aynı inventory ile `--apply --confirm-ssh-access` ancak bu kanıttan ve yeni action-time onaydan
+   sonra çalışır. Bundan önce Root SSH, password auth, SSH portu ve firewall değiştirilmez.
+6. Root SSH, password auth ve forwarding kapatılır; owner yönetim hesabı ve public key tekrar
+   doğrulanır.
+7. UFW/nftables default deny; SSH izinli kaynakla sınırlandırılır; 80/443 açık olur.
+8. Docker `DOCKER-USER` zinciri uygulanır; dış port scan yalnız izinli üç portu görür.
+9. Unattended upgrades, chrony/systemd time sync, journald/logrotate ve systemd timer’lar doğrulanır.
+10. Boş host ilk deploy’u yalnız state marker, prod DB ve Neryth container olmadığını kanıtlayan
    `deploy.sh --bootstrap-empty-host` ile yapılır.
-9. PostgreSQL 16 rol/bootstrap, migration ve extension doğrulaması owner-only one-off container’da
-   çalışır. Demo seed kesinlikle çalışmaz.
-10. İlk platform admin CLI’si yalnız boş control plane’de, credential’ı stdin/env-file üzerinden
+11. PostgreSQL ve WAL init image’i aynı immutable
+   `pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337`
+   manifestine sabitlenir. Rol/bootstrap, migration, `vector`/`pgcrypto` extension ve 1536-boyutlu
+   vector probe owner-only one-off container’da çalışır; demo seed kesinlikle çalışmaz.
+12. İlk platform admin CLI’si yalnız boş control plane’de, credential’ı stdin/env-file üzerinden
     alarak çalışır. İkinci bootstrap ve concurrent yarış reddedilir. İlk login passkey/recovery
     enrollment tamamlanmadan privileged session açılamaz.
 
@@ -328,6 +337,12 @@ gönderilir. Üretim değeri `support.neryth@gmail.com`dır ancak adres kodda ha
 `ALERT_EMAIL_REQUIRED`, `SENTRY_PROBE_REQUIRED` ve `INDEPENDENT_UPTIME_REQUIRED` production’da
 `true` olmalıdır. Test alarmı gerçek inbox/telefon kanalına ulaşmadan NO-GO’dur.
 
+Production recurring job’larının tek sahibi `NERYTH_SCHEDULE_OWNER=systemd`dır. Monitor, WAL,
+logical backup ve PITR base timer’larının dördü birlikte enabled/active doğrulanmadan legacy Neryth
+cron satırları kaldırılmış sayılmaz; cron ve systemd mixed ownership fail-closed’dur. Geçiş sırası
+installer dry-run → action-time onay → legacy cron kaldırma → installer apply → dört timer read-back
+şeklindedir.
+
 ## 13. Aşama H — Kalite, güvenlik ve yük kapıları
 
 Exact release SHA üzerinde temiz dependency install sonrası:
@@ -452,10 +467,18 @@ yeni origin hiçbir anda eşzamanlı write kabul etmez.
 Tüm gate sahipleri GO vermeden aşağıdaki komut çalışmaz:
 
 ```bash
-./scripts/set-cutover-write-mode.sh --mode enabled --expected-sha <tam-sha>
+./scripts/set-cutover-write-mode.sh --dry-run \
+  --mode enabled --expected-sha <tam-sha>
+
+# Dry-run makbuzu incelenip o anda açık onay verildikten sonra:
+./scripts/set-cutover-write-mode.sh --apply \
+  --mode enabled --expected-sha <tam-sha> \
+  --approval-token <dry-run-tek-kullanimlik-token>
 ```
 
-Backend/worker restart, health ve env atomicity doğrulanır. İlk kontrollü yazma tenant A test iş
+Token yalnız 15 dakika geçerlidir ve SHA, mevcut/hedef kip, `.env`, release manifesti ve runtime
+image ID’lerine bağlıdır; apply hemen önce TOCTOU recheck yapar. Backend/worker restart, health ve
+env atomicity doğrulanır. İlk kontrollü yazma tenant A test iş
 emridir; tenant B’den görünmediği kanıtlanır. Sonra gerçek trafik açılır.
 
 ### 03:00–04:00 — Forward validation

@@ -15,6 +15,10 @@ const {
   migrationOne,
   migrationTwo,
   appliedRows,
+  oldAppImage,
+  oldFrontendImage,
+  newAppImage,
+  newFrontendImage,
 } = require('./deploy-email-quiesce.test.cjs');
 
 function checksum(file) {
@@ -37,14 +41,14 @@ function validManifest(fixture) {
       },
     ],
     old: {
-      backend: { containerId: 'old-backend-id', imageId: 'sha256:old-app', configHash: 'old-backend-config' },
-      worker: { containerId: 'old-worker-id', imageId: 'sha256:old-app', configHash: 'old-worker-config' },
-      frontend: { containerId: 'old-frontend-id', imageId: 'sha256:old-front', configHash: 'old-frontend-config' },
+      backend: { containerId: 'old-backend-id', imageId: oldAppImage, configHash: 'old-backend-config' },
+      worker: { containerId: 'old-worker-id', imageId: oldAppImage, configHash: 'old-worker-config' },
+      frontend: { containerId: 'old-frontend-id', imageId: oldFrontendImage, configHash: 'old-frontend-config' },
     },
     new: {
-      backend: { imageId: 'sha256:new-app' },
-      worker: { imageId: 'sha256:new-app' },
-      frontend: { imageId: 'sha256:new-front' },
+      backend: { imageId: newAppImage },
+      worker: { imageId: newAppImage },
+      frontend: { imageId: newFrontendImage },
     },
   };
 }
@@ -58,6 +62,15 @@ function writeManifest(fixture, manifest = validManifest(fixture)) {
   const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
   runtime.services.backend.running = false;
   runtime.services.worker.running = false;
+  fs.writeFileSync(fixture.runtimeFile, JSON.stringify(runtime));
+}
+
+function setCommittedRuntime(fixture) {
+  const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+  runtime.services.backend = { id: 'new-backend-id', image: newAppImage, configHash: 'new-backend-config', running: true };
+  runtime.services.worker = { id: 'new-worker-id', image: newAppImage, configHash: 'new-worker-config', running: true };
+  runtime.services.frontend = { id: 'new-frontend-id', image: newFrontendImage, configHash: 'new-frontend-config', running: true };
+  runtime.appReplaced = true;
   fs.writeFileSync(fixture.runtimeFile, JSON.stringify(runtime));
 }
 
@@ -163,7 +176,7 @@ for (const [name, migrationRows] of [
 test('resume-forward rejects a missing recorded image', (t) => {
   const fixture = createFixture(t, {
     migrationRows: appliedRows,
-    missingImage: 'sha256:new-app',
+    missingImage: newAppImage,
   });
   writeManifest(fixture);
   const result = runResume(fixture);
@@ -251,6 +264,7 @@ for (const mode of ['normal', 'resume']) {
   test(`${mode} command idempotently removes a matching manifest after committed marker`, (t) => {
     const fixture = createFixture(t, { migrationRows: appliedRows });
     writeManifest(fixture);
+    setCommittedRuntime(fixture);
     fs.writeFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), `${expectedSha}\n`, { mode: 0o600 });
     const result = mode === 'normal' ? runDeploy(fixture) : runResume(fixture);
     assert.equal(result.status, 0, result.stderr || result.stdout);

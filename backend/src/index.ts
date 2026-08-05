@@ -13,7 +13,7 @@ import logger from './config/logger';
 import { initSentry, flushSentry } from './config/sentry';
 import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
-import { errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
+import { cutoverWriteGuard, errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
@@ -142,6 +142,10 @@ app.use((_req, res, next) => {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     next();
 });
+
+// Freeze every HTTP mutation before provider callbacks or body parsing. GET,
+// HEAD and OPTIONS remain available for health and read-only commissioning.
+app.use(cutoverWriteGuard);
 
 // This exact server-to-server endpoint must authenticate raw bytes before CORS
 // can consult tenant-domain storage. Generic security headers above still apply.
@@ -337,7 +341,6 @@ app.use(resolveTenant);
 // middleware only observes the response lifecycle; Redis/DB failures are
 // intentionally isolated from the request path.
 app.use(usageMeteringMiddleware);
-startUsageMeteringFlush();
 
 // CSRF protection — set token cookie and validate on state-changing requests
 app.use(csrfTokenSetter);
@@ -569,22 +572,28 @@ const startServer = async () => {
             }
         });
 
-        // Initialize Socket.io
-        initSocketServer(httpServer);
-
-        // Initialize pg-boss job queue for recurring background jobs
-        // Replaces node-cron with persistent, reliable job scheduling
-        await initJobQueue();
+        const writesEnabled = config.cutoverWriteMode === 'enabled';
+        if (writesEnabled) {
+            startUsageMeteringFlush();
+            // Socket comment writes and recurring schedulers stay completely
+            // absent while the cutover gate is blocked.
+            initSocketServer(httpServer);
+            await initJobQueue();
+        } else {
+            logger.warn('Cutover write mode is blocked; sockets, schedulers, and job consumers are quiesced');
+        }
 
         // Check Redis availability before initializing BullMQ
         const redisOk = await checkRedisAvailability();
         if (redisOk) {
             initializeRedisConnection();
-            initializeQueues();
-            if (process.env.RUN_BULLMQ_WORKERS !== 'false') {
-                await initializeWorkers();
-            } else {
-                logger.info('BullMQ job consumers delegated to the dedicated worker service');
+            if (writesEnabled) {
+                initializeQueues();
+                if (process.env.RUN_BULLMQ_WORKERS !== 'false') {
+                    await initializeWorkers();
+                } else {
+                    logger.info('BullMQ job consumers delegated to the dedicated worker service');
+                }
             }
             // R3 hardening (V7.2): initialize Redis pub/sub for cross-instance
             // user-cache invalidation. Failure is non-fatal — falls back to local
@@ -597,37 +606,41 @@ const startServer = async () => {
 
         // Defer maintenance checks — run 30 seconds after startup so the server
         // is responsive immediately and DB isn't hammered during boot
-        setTimeout(async () => {
-            try {
-                await checkMaintenanceNotifications();
-            } catch (err) {
-                logger.warn('Notification check failed on startup', { error: err });
-            }
-            try {
-                await generatePlannedWorkOrders();
-            } catch (err) {
-                logger.warn('Work order generation failed on startup', { error: err });
-            }
-        }, 30_000);
+        if (writesEnabled) {
+            setTimeout(async () => {
+                try {
+                    await checkMaintenanceNotifications();
+                } catch (err) {
+                    logger.warn('Notification check failed on startup', { error: err });
+                }
+                try {
+                    await generatePlannedWorkOrders();
+                } catch (err) {
+                    logger.warn('Work order generation failed on startup', { error: err });
+                }
+            }, 30_000);
+        }
 
         // Login attempts cleanup: delete rows older than 48h every 30 minutes.
         // P2-04 hardening (12 May 2026): retention extended from 1h → 48h so brute-force
         // evidence survives long enough for Sentry correlation and forensic review.
         // Account lockout windows are short (15min), so older rows don't affect lockout logic
         // — they're only valuable as audit signal.
-        const retentionMs = 48 * 60 * 60 * 1000;
-        setInterval(async () => {
-            try {
-                const result = await prisma.loginAttempt.deleteMany({
-                    where: { createdAt: { lt: new Date(Date.now() - retentionMs) } },
-                });
-                if (result.count > 0) {
-                    logger.info("Cleaned up old login attempts", { deleted: result.count, retentionHours: 48 });
+        if (writesEnabled) {
+            const retentionMs = 48 * 60 * 60 * 1000;
+            setInterval(async () => {
+                try {
+                    const result = await prisma.loginAttempt.deleteMany({
+                        where: { createdAt: { lt: new Date(Date.now() - retentionMs) } },
+                    });
+                    if (result.count > 0) {
+                        logger.info("Cleaned up old login attempts", { deleted: result.count, retentionHours: 48 });
+                    }
+                } catch (err) {
+                    logger.warn("Login attempts cleanup failed", { error: err });
                 }
-            } catch (err) {
-                logger.warn("Login attempts cleanup failed", { error: err });
-            }
-        }, 30 * 60 * 1000); // every 30 minutes
+            }, 30 * 60 * 1000); // every 30 minutes
+        }
 
     } catch (error) {
         logger.error('Failed to start server', { error });

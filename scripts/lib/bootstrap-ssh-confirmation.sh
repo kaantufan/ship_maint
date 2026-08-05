@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Validation helpers for the two-phase host-bootstrap SSH access proof.
+
+bootstrap_stat_uid() {
+    stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1"
+}
+
+bootstrap_stat_mode() {
+    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+
+bootstrap_require_secure_directory() {
+    local directory="$1"
+    local expected_uid="$2"
+    local expected_mode="$3"
+    [ -d "$directory" ] && [ ! -L "$directory" ] || return 1
+    [ "$(bootstrap_stat_uid "$directory")" = "$expected_uid" ] || return 1
+    [ "$(bootstrap_stat_mode "$directory")" = "$expected_mode" ]
+}
+
+bootstrap_require_secure_file() {
+    local file="$1"
+    local expected_uid="$2"
+    local expected_mode="$3"
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    [ "$(bootstrap_stat_uid "$file")" = "$expected_uid" ] || return 1
+    [ "$(bootstrap_stat_mode "$file")" = "$expected_mode" ]
+}
+
+bootstrap_read_ssh_challenge() {
+    local file="$1"
+    local line key value
+    BOOTSTRAP_CHALLENGE_SCHEMA=""
+    BOOTSTRAP_CHALLENGE_INVENTORY_SHA=""
+    BOOTSTRAP_CHALLENGE_DEPLOY_USER=""
+    BOOTSTRAP_CHALLENGE_VALUE=""
+    BOOTSTRAP_CHALLENGE_ISSUED_AT=""
+    BOOTSTRAP_CHALLENGE_EXPIRES_AT=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ ^([a-z_][a-z0-9_]*)=([A-Za-z0-9._:-]+)$ ]] || return 1
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        case "$key" in
+            schema_version) [ -z "$BOOTSTRAP_CHALLENGE_SCHEMA" ] || return 1; BOOTSTRAP_CHALLENGE_SCHEMA="$value" ;;
+            inventory_sha) [ -z "$BOOTSTRAP_CHALLENGE_INVENTORY_SHA" ] || return 1; BOOTSTRAP_CHALLENGE_INVENTORY_SHA="$value" ;;
+            deploy_user) [ -z "$BOOTSTRAP_CHALLENGE_DEPLOY_USER" ] || return 1; BOOTSTRAP_CHALLENGE_DEPLOY_USER="$value" ;;
+            challenge) [ -z "$BOOTSTRAP_CHALLENGE_VALUE" ] || return 1; BOOTSTRAP_CHALLENGE_VALUE="$value" ;;
+            issued_at) [ -z "$BOOTSTRAP_CHALLENGE_ISSUED_AT" ] || return 1; BOOTSTRAP_CHALLENGE_ISSUED_AT="$value" ;;
+            expires_at) [ -z "$BOOTSTRAP_CHALLENGE_EXPIRES_AT" ] || return 1; BOOTSTRAP_CHALLENGE_EXPIRES_AT="$value" ;;
+            *) return 1 ;;
+        esac
+    done < "$file"
+    [ "$BOOTSTRAP_CHALLENGE_SCHEMA" = 1 ] &&
+        [[ "$BOOTSTRAP_CHALLENGE_INVENTORY_SHA" =~ ^[0-9a-f]{64}$ ]] &&
+        [[ "$BOOTSTRAP_CHALLENGE_DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] &&
+        [[ "$BOOTSTRAP_CHALLENGE_VALUE" =~ ^[0-9a-f]{64}$ ]] &&
+        [[ "$BOOTSTRAP_CHALLENGE_ISSUED_AT" =~ ^(0|[1-9][0-9]{0,11})$ ]] &&
+        [[ "$BOOTSTRAP_CHALLENGE_EXPIRES_AT" =~ ^(0|[1-9][0-9]{0,11})$ ]]
+}
+
+bootstrap_read_ssh_confirmation() {
+    local file="$1"
+    local line key value
+    BOOTSTRAP_CONFIRM_SCHEMA=""
+    BOOTSTRAP_CONFIRM_INVENTORY_SHA=""
+    BOOTSTRAP_CONFIRM_DEPLOY_USER=""
+    BOOTSTRAP_CONFIRM_CHALLENGE=""
+    BOOTSTRAP_CONFIRM_CONFIRMED_AT=""
+    BOOTSTRAP_CONFIRM_CONNECTION_SHA=""
+    BOOTSTRAP_CONFIRM_REMOTE_IP=""
+    BOOTSTRAP_CONFIRM_REMOTE_PORT=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ ^([a-z_][a-z0-9_]*)=([A-Za-z0-9._:-]+)$ ]] || return 1
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        case "$key" in
+            schema_version) [ -z "$BOOTSTRAP_CONFIRM_SCHEMA" ] || return 1; BOOTSTRAP_CONFIRM_SCHEMA="$value" ;;
+            inventory_sha) [ -z "$BOOTSTRAP_CONFIRM_INVENTORY_SHA" ] || return 1; BOOTSTRAP_CONFIRM_INVENTORY_SHA="$value" ;;
+            deploy_user) [ -z "$BOOTSTRAP_CONFIRM_DEPLOY_USER" ] || return 1; BOOTSTRAP_CONFIRM_DEPLOY_USER="$value" ;;
+            challenge) [ -z "$BOOTSTRAP_CONFIRM_CHALLENGE" ] || return 1; BOOTSTRAP_CONFIRM_CHALLENGE="$value" ;;
+            confirmed_at) [ -z "$BOOTSTRAP_CONFIRM_CONFIRMED_AT" ] || return 1; BOOTSTRAP_CONFIRM_CONFIRMED_AT="$value" ;;
+            ssh_connection_sha256) [ -z "$BOOTSTRAP_CONFIRM_CONNECTION_SHA" ] || return 1; BOOTSTRAP_CONFIRM_CONNECTION_SHA="$value" ;;
+            remote_ip) [ -z "$BOOTSTRAP_CONFIRM_REMOTE_IP" ] || return 1; BOOTSTRAP_CONFIRM_REMOTE_IP="$value" ;;
+            remote_port) [ -z "$BOOTSTRAP_CONFIRM_REMOTE_PORT" ] || return 1; BOOTSTRAP_CONFIRM_REMOTE_PORT="$value" ;;
+            *) return 1 ;;
+        esac
+    done < "$file"
+    [ "$BOOTSTRAP_CONFIRM_SCHEMA" = 1 ] &&
+        [[ "$BOOTSTRAP_CONFIRM_INVENTORY_SHA" =~ ^[0-9a-f]{64}$ ]] &&
+        [[ "$BOOTSTRAP_CONFIRM_DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] &&
+        [[ "$BOOTSTRAP_CONFIRM_CHALLENGE" =~ ^[0-9a-f]{64}$ ]] &&
+        [[ "$BOOTSTRAP_CONFIRM_CONFIRMED_AT" =~ ^(0|[1-9][0-9]{0,11})$ ]] &&
+        [[ "$BOOTSTRAP_CONFIRM_CONNECTION_SHA" =~ ^[0-9a-f]{64}$ ]] &&
+        [[ "$BOOTSTRAP_CONFIRM_REMOTE_IP" =~ ^[0-9A-Fa-f:.]+$ ]] &&
+        [[ "$BOOTSTRAP_CONFIRM_REMOTE_PORT" =~ ^[1-9][0-9]{0,4}$ ]] &&
+        [ "$BOOTSTRAP_CONFIRM_REMOTE_PORT" -le 65535 ]
+}
+
+bootstrap_validate_ssh_confirmation() {
+    local challenge_file="$1"
+    local confirmation_file="$2"
+    local expected_inventory_sha="$3"
+    local expected_deploy_user="$4"
+    local expected_deploy_uid="$5"
+    local expected_state_uid="$6"
+    local now="$7"
+    local challenge_parent confirmation_parent
+
+    [[ "$expected_inventory_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
+    [[ "$expected_deploy_user" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || return 1
+    [[ "$expected_deploy_uid" =~ ^[0-9]+$ ]] || return 1
+    [[ "$expected_state_uid" =~ ^[0-9]+$ ]] || return 1
+    [[ "$now" =~ ^(0|[1-9][0-9]{0,11})$ ]] || return 1
+
+    challenge_parent="$(dirname "$challenge_file")"
+    confirmation_parent="$(dirname "$confirmation_file")"
+    bootstrap_require_secure_directory "$challenge_parent" "$expected_state_uid" 700 || return 1
+    bootstrap_require_secure_directory "$confirmation_parent" "$expected_deploy_uid" 700 || return 1
+    bootstrap_require_secure_file "$challenge_file" "$expected_state_uid" 600 || return 1
+    bootstrap_require_secure_file "$confirmation_file" "$expected_deploy_uid" 600 || return 1
+    bootstrap_read_ssh_challenge "$challenge_file" || return 1
+    bootstrap_read_ssh_confirmation "$confirmation_file" || return 1
+
+    [ "$BOOTSTRAP_CHALLENGE_INVENTORY_SHA" = "$expected_inventory_sha" ] || return 1
+    [ "$BOOTSTRAP_CONFIRM_INVENTORY_SHA" = "$expected_inventory_sha" ] || return 1
+    [ "$BOOTSTRAP_CHALLENGE_DEPLOY_USER" = "$expected_deploy_user" ] || return 1
+    [ "$BOOTSTRAP_CONFIRM_DEPLOY_USER" = "$expected_deploy_user" ] || return 1
+    [ "$BOOTSTRAP_CONFIRM_CHALLENGE" = "$BOOTSTRAP_CHALLENGE_VALUE" ] || return 1
+    [ $((BOOTSTRAP_CHALLENGE_EXPIRES_AT - BOOTSTRAP_CHALLENGE_ISSUED_AT)) -eq 1800 ] || return 1
+    [ "$BOOTSTRAP_CHALLENGE_ISSUED_AT" -le "$BOOTSTRAP_CONFIRM_CONFIRMED_AT" ] || return 1
+    [ "$BOOTSTRAP_CONFIRM_CONFIRMED_AT" -le "$now" ] || return 1
+    [ "$now" -le "$BOOTSTRAP_CHALLENGE_EXPIRES_AT" ]
+}
