@@ -338,10 +338,12 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
   --capture-source --expected-sha <full-40hex> --apply
 ```
 
-Bu işlem write-block durumunu ve exact running image’ları doğrular, final `predeploy` signed/off-site
-backup ile WAL commitini alır, backup boyunca sayımların değişmediğini kanıtlar ve owner-only signed
-source checkpoint üretir. Checkpoint JSON + `.asc` dosyası güvenli yönetim kanalıyla target hosta
-aktarılır; eski host blocked kalır.
+Bu işlem write-block durumunu ve exact running image’ları doğrular; eski hosttaki legacy manual/photo
+dosyalarını önce private object storage’a idempotent biçimde taşır ve local plaintext’i silmez. Böylece
+eski origin pre-write rollbackte medyayı sunabilir. Ardından final `predeploy` signed/off-site backup
+ile WAL commitini alır, satır sayımlarının değişmediğini kanıtlar ve owner-only signed source checkpoint
+üretir. Checkpoint JSON + `.asc` dosyası güvenli yönetim kanalıyla target hosta aktarılır; eski host
+blocked kalır.
 
 Yeni/target hostta restore dry-run yapılır. Signed checkpoint doğrulanıp exact approval token
 `restore-target:<full-40hex>:<predeploy-set-id>` ayrı onayla secret injection üzerinden verildikten
