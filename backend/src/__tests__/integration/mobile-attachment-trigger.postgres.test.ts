@@ -197,10 +197,14 @@ END $probe$;
 
 -- Caller-settable session state grants no authority: it cannot steal an
 -- unexpired cleanup owner and cannot reopen terminal provider absence.
-SELECT set_config('neryth.mobile_attachment_operation', 'late_initialization_claim', true);
-
+BEGIN;
 DO $probe$
 BEGIN
+  PERFORM set_config('neryth.mobile_attachment_operation', 'late_initialization_claim', true);
+  IF current_setting('neryth.mobile_attachment_operation', true) <> 'late_initialization_claim' THEN
+    RAISE EXCEPTION 'forged GUC was not active during hostile probe';
+  END IF;
+
   BEGIN
     UPDATE attachment_probe SET
       "cleanupLeaseToken" = 'attacker-token',
@@ -209,11 +213,11 @@ BEGIN
     RAISE EXCEPTION 'expected unexpired cleanup preemption rejection';
   EXCEPTION WHEN check_violation THEN
     IF position('cleanup claim is invalid' IN SQLERRM) = 0 THEN RAISE; END IF;
+    IF current_setting('neryth.mobile_attachment_operation', true) <> 'late_initialization_claim' THEN
+      RAISE EXCEPTION 'forged GUC was absent at cleanup rejection';
+    END IF;
   END;
-END $probe$;
 
-DO $probe$
-BEGIN
   BEGIN
     UPDATE attachment_probe SET
       "providerLifecycle" = 'MULTIPART',
@@ -223,7 +227,28 @@ BEGIN
     RAISE EXCEPTION 'expected terminal provider absence rejection';
   EXCEPTION WHEN check_violation THEN
     IF position('terminal provider absence cannot be reversed' IN SQLERRM) = 0 THEN RAISE; END IF;
+    IF current_setting('neryth.mobile_attachment_operation', true) <> 'late_initialization_claim' THEN
+      RAISE EXCEPTION 'forged GUC was absent at terminal rejection';
+    END IF;
   END;
+END $probe$;
+ROLLBACK;
+
+DO $probe$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM attachment_probe
+    WHERE "id" = 'terminal-live'
+      AND "cleanupLeaseToken" = 'sweeper-live-token'
+      AND "cleanupLeaseExpiresAt" > clock_timestamp()
+      AND "providerLifecycle" = 'ABSENT'
+      AND "providerUploadHash" IS NULL
+      AND "providerUploadIdCiphertext" IS NULL
+      AND "providerAbsentConfirmedAt" IS NOT NULL
+      AND "storageDeletedAt" IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'terminal row changed across forged GUC rollback';
+  END IF;
 END $probe$;
 
 -- An expired owner may be replaced only through the ordinary claim path, but
