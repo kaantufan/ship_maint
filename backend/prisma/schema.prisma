@@ -2653,6 +2653,9 @@ model MobileAttachmentUpload {
   cleanupAvailableAt         DateTime?
   cleanupLeaseToken          String?
   cleanupLeaseExpiresAt      DateTime?
+  completionRequestHash      String?
+  completionLeaseToken       String?
+  completionLeaseExpiresAt   DateTime?
   providerAbsentConfirmedAt  DateTime?
   storageDeletedAt           DateTime?
   createdAt                  DateTime                    @default(now())
@@ -2668,6 +2671,7 @@ model MobileAttachmentUpload {
   @@index([companyId, userId, createdAt])
   @@index([companyId, userId, deviceId, state, storageDeletedAt])
   @@index([companyId, storageDeletedAt, cleanupAvailableAt, cleanupLeaseExpiresAt, createdAt, id])
+  @@index([companyId, state, completionLeaseExpiresAt, createdAt, id])
   @@map("mobile_attachment_uploads")
 }
 

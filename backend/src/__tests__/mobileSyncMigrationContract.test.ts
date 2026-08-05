@@ -6,17 +6,19 @@ import { describe, expect, it } from 'vitest';
 const prismaRoot = path.resolve(__dirname, '../../prisma');
 
 describe('mobile durable sync migration contract', () => {
-    it('preserves committed migrations and adds exactly one forward-only attachment recovery migration', () => {
+    it('preserves committed migrations and appends completion fencing forward-only', () => {
         const migrations = fs.readdirSync(path.join(prismaRoot, 'migrations'))
             .filter((entry) => entry.includes('mobile_durable_sync')
                 || entry.includes('mobile_attachment_allocation_recovery')
-                || entry.includes('mobile_attachment_cleanup_fencing'))
+                || entry.includes('mobile_attachment_cleanup_fencing')
+                || entry.includes('mobile_attachment_completion_fencing'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
             '20260805040000_mobile_durable_sync_remediation',
             '20260805050000_mobile_attachment_allocation_recovery',
             '20260805060000_mobile_attachment_cleanup_fencing',
+            '20260805070000_mobile_attachment_completion_fencing',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -75,6 +77,8 @@ describe('mobile durable sync migration contract', () => {
         expect(allocationRecoverySql).toContain('mobile attachment allocation identity is immutable');
         expect(allocationRecoverySql).toContain('mobile attachment finalized phase is immutable');
         const attachmentRecovery = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[3], 'migration.sql'), 'utf8');
+        expect(crypto.createHash('sha256').update(attachmentRecovery).digest('hex'))
+            .toBe('0a382d5aa0d8d37a14c0e1b206c6b98891e9fb62e9ef546099f3d89e931728d5');
         expect(attachmentRecovery).toContain('ADD COLUMN "providerLifecycle"');
         expect(attachmentRecovery).toContain('ADD COLUMN "cleanupAction"');
         expect(attachmentRecovery).toContain('ADD COLUMN "providerAbsentConfirmedAt"');
@@ -83,6 +87,15 @@ describe('mobile durable sync migration contract', () => {
         expect(attachmentRecovery).toContain('mobile attachment provider upload metadata is required');
         expect(attachmentRecovery).toContain('mobile attachment cleanup lease pair is invalid');
         expect(attachmentRecovery).toContain('mobile attachment storage deletion requires provider absence evidence');
+        const completionFencing = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[4], 'migration.sql'), 'utf8');
+        expect(crypto.createHash('sha256').update(completionFencing).digest('hex'))
+            .toBe('3c676f929576727fcf5d4b4457a49ad3684dca70e34ca8a48d6cc79070528a89');
+        expect(completionFencing).toContain('ADD COLUMN "completionRequestHash"');
+        expect(completionFencing).toContain('ADD COLUMN "completionLeaseToken"');
+        expect(completionFencing).toContain('mobile attachment completion request hash is immutable');
+        expect(completionFencing).toContain('mobile attachment completion owner fencing is invalid');
+        expect(completionFencing).toContain('mobile attachment cleanup lease expired or changed');
+        expect(completionFencing).toContain('clock_timestamp()');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {
