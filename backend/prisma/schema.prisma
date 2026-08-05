@@ -2645,11 +2645,15 @@ model MobileAttachmentUpload {
   quarantineReason           String?
   completedAt                DateTime?
   finalizedObjectAt          DateTime?
+  providerLifecycle          String                      @default("ALLOCATING")
+  cleanupAction              String?
+  cleanupReason              String?
   cleanupAttemptedAt         DateTime?
   cleanupAttemptCount        Int                         @default(0)
   cleanupAvailableAt         DateTime?
   cleanupLeaseToken          String?
   cleanupLeaseExpiresAt      DateTime?
+  providerAbsentConfirmedAt  DateTime?
   storageDeletedAt           DateTime?
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @updatedAt

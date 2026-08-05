@@ -6,7 +6,7 @@
 - [x] Task 1: shared runtime-valid mobile contracts — commits `cede164..b3a55de`; spec and quality review clean with zero Critical/Important/Minor findings
 - [x] Task 2: Expo 57 store and design foundation — commits `6574d41..e9c7665`; Doctor 20/20, native config/Metro proof, independent spec and quality review clean with zero findings
 - [x] Task 3: mobile auth, device trust, bootstrap, authorization snapshot — commits `6cd5224..60512c0`; 4,095 backend tests passed, independent cybersec/spec/quality review clean with zero findings
-- [ ] Task 4: durable sync, change feed, attachments, deletion requests — final narrow attachment allocation/recovery remediation complete; focused 23/23 and full backend 4,164/4,164 active tests passed (97 policy/environment skips), lint/typecheck/build/Prisma format+validate+generate/raw-SQL/upsert/i18n/diff gates green; original/remediation migrations preserved byte-for-byte and one forward recovery migration added; independent spec/security re-review pending
+- [ ] Task 4: durable sync, change feed, attachments, deletion requests — attachment lifecycle/cleanup fencing correction locally green; focused 28/28 and full backend 4,169/4,169 active tests passed (97 policy/environment skips), lint/typecheck/build/Prisma format+validate+generate/raw-SQL/upsert/i18n/diff gates green; baseline plus 0200/0400/0500 preserved byte-for-byte and forward-only 0600 fencing migration added; fresh independent spec/security re-review pending
 - [ ] Task 5: SQLCipher offline kernel and P0 vertical slice
 - [ ] Task 6: remaining field workflows, inbox, push, realtime contracts
 - [ ] Task 7: CI, security, store commissioning artifacts, release evidence

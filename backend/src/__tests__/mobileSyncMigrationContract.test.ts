@@ -8,12 +8,15 @@ const prismaRoot = path.resolve(__dirname, '../../prisma');
 describe('mobile durable sync migration contract', () => {
     it('preserves committed migrations and adds exactly one forward-only attachment recovery migration', () => {
         const migrations = fs.readdirSync(path.join(prismaRoot, 'migrations'))
-            .filter((entry) => entry.includes('mobile_durable_sync') || entry.includes('mobile_attachment_allocation_recovery'))
+            .filter((entry) => entry.includes('mobile_durable_sync')
+                || entry.includes('mobile_attachment_allocation_recovery')
+                || entry.includes('mobile_attachment_cleanup_fencing'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
             '20260805040000_mobile_durable_sync_remediation',
             '20260805050000_mobile_attachment_allocation_recovery',
+            '20260805060000_mobile_attachment_cleanup_fencing',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -62,12 +65,24 @@ describe('mobile durable sync migration contract', () => {
         expect(sql).toContain("'ASSIGNEE'");
         expect(sql).toContain("'REQUESTER'");
         expect(sql).toContain("parent_payload := parent_payload - 'assignedToId'");
-        const attachmentRecovery = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[2], 'migration.sql'), 'utf8');
-        expect(attachmentRecovery).toContain('ADD COLUMN "clientAllocationId"');
-        expect(attachmentRecovery).toContain('ALTER COLUMN "providerUploadHash" DROP NOT NULL');
-        expect(attachmentRecovery).toContain('mobile_attachment_uploads_company_cleanup_recovery_idx');
-        expect(attachmentRecovery).toContain('mobile attachment allocation identity is immutable');
-        expect(attachmentRecovery).toContain('mobile attachment finalized phase is immutable');
+        const allocationRecovery = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[2], 'migration.sql'));
+        expect(crypto.createHash('sha256').update(allocationRecovery).digest('hex'))
+            .toBe('3c35101ce14f47322595f8e0648a2aabaa2b47df44fb0895d9ac12b450d48413');
+        const allocationRecoverySql = allocationRecovery.toString('utf8');
+        expect(allocationRecoverySql).toContain('ADD COLUMN "clientAllocationId"');
+        expect(allocationRecoverySql).toContain('ALTER COLUMN "providerUploadHash" DROP NOT NULL');
+        expect(allocationRecoverySql).toContain('mobile_attachment_uploads_company_cleanup_recovery_idx');
+        expect(allocationRecoverySql).toContain('mobile attachment allocation identity is immutable');
+        expect(allocationRecoverySql).toContain('mobile attachment finalized phase is immutable');
+        const attachmentRecovery = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[3], 'migration.sql'), 'utf8');
+        expect(attachmentRecovery).toContain('ADD COLUMN "providerLifecycle"');
+        expect(attachmentRecovery).toContain('ADD COLUMN "cleanupAction"');
+        expect(attachmentRecovery).toContain('ADD COLUMN "providerAbsentConfirmedAt"');
+        expect(attachmentRecovery).toContain('mobile attachment provider lifecycle transition is invalid');
+        expect(attachmentRecovery).toContain('mobile attachment cleanup action transition is invalid');
+        expect(attachmentRecovery).toContain('mobile attachment provider upload metadata is required');
+        expect(attachmentRecovery).toContain('mobile attachment cleanup lease pair is invalid');
+        expect(attachmentRecovery).toContain('mobile attachment storage deletion requires provider absence evidence');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

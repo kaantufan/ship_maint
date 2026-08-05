@@ -61,6 +61,8 @@ export type MobileMalwareScanner = {
 };
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf', 'video/mp4']);
+const ATTACHMENT_RECOVERY_GRACE_MS = 15 * 60_000;
+type MobileAttachmentCleanupAction = 'ABORT' | 'DELETE';
 
 function uploadDigest(secret: string, attachmentId: string, uploadId: string): string {
     return crypto.createHmac('sha256', secret).update(`${attachmentId}\u0000${uploadId}`).digest('hex');
@@ -202,17 +204,29 @@ export function createMobileAttachmentService(dependencies: {
     async function cleanupStoredRow(
         db: any,
         row: any,
-        forcedAction?: 'ABORT' | 'DELETE',
+        leaseToken?: string,
+        transientUploadId?: string,
     ): Promise<boolean> {
         const provider = requireProvider();
-        const action = forcedAction ?? (row.finalizedObjectAt || !['STAGED', 'UPLOADING'].includes(row.state) ? 'DELETE' : 'ABORT');
+        const action = row.cleanupAction as MobileAttachmentCleanupAction | undefined;
+        if (action !== 'ABORT' && action !== 'DELETE') return false;
+        let effectiveAction = action;
         const attemptedAt = now();
+        const fencedWhere = {
+            id: row.id,
+            ...(row.companyId ? { companyId: row.companyId } : {}),
+            storageDeletedAt: null,
+            ...(leaseToken ? {
+                cleanupLeaseToken: leaseToken,
+                cleanupLeaseExpiresAt: { gt: attemptedAt },
+            } : {}),
+        };
         try {
             let status: MobileAttachmentProviderReconciliation;
             if (action === 'ABORT') {
                 const uploadId = row.providerUploadIdCiphertext
                     ? decryptUploadId(dependencies.secret, row.id, row.providerUploadIdCiphertext)
-                    : undefined;
+                    : transientUploadId;
                 status = await provider.abort({
                     attachmentId: row.id,
                     allocationId: row.clientAllocationId,
@@ -222,29 +236,60 @@ export function createMobileAttachmentService(dependencies: {
             } else {
                 status = await provider.delete({ attachmentId: row.id, allocationId: row.clientAllocationId, objectKey: row.objectKey });
             }
-            if (status !== 'ABSENT') status = await provider.reconcile({ attachmentId: row.id, allocationId: row.clientAllocationId, objectKey: row.objectKey });
+            if (status !== 'ABSENT') {
+                status = await provider.reconcile({ attachmentId: row.id, allocationId: row.clientAllocationId, objectKey: row.objectKey });
+            }
+            if (action === 'ABORT' && status === 'OBJECT') {
+                const promoted = await db.mobileAttachmentUpload.updateMany({
+                    where: fencedWhere,
+                    data: {
+                        state: 'REJECTED',
+                        providerLifecycle: 'OBJECT',
+                        cleanupAction: 'DELETE',
+                        cleanupReason: 'PROVIDER_RECONCILED_FINALIZED_OBJECT',
+                        finalizedObjectAt: row.finalizedObjectAt ?? attemptedAt,
+                        cleanupAvailableAt: attemptedAt,
+                    },
+                });
+                if (promoted.count !== 1) return false;
+                effectiveAction = 'DELETE';
+                status = await provider.delete({ attachmentId: row.id, allocationId: row.clientAllocationId, objectKey: row.objectKey });
+                if (status !== 'ABSENT') {
+                    status = await provider.reconcile({ attachmentId: row.id, allocationId: row.clientAllocationId, objectKey: row.objectKey });
+                }
+            }
             if (status !== 'ABSENT') throw new Error('provider did not prove object absence');
-            await db.mobileAttachmentUpload.updateMany({
-                where: { id: row.id, storageDeletedAt: null },
+            const released = await db.mobileAttachmentUpload.updateMany({
+                where: fencedWhere,
                 data: {
-                    state: 'REJECTED', cleanupAttemptedAt: attemptedAt, storageDeletedAt: attemptedAt,
-                    cleanupAvailableAt: null, cleanupLeaseToken: null, cleanupLeaseExpiresAt: null,
+                    state: 'REJECTED',
+                    providerLifecycle: 'ABSENT',
+                    cleanupAttemptedAt: attemptedAt,
+                    providerAbsentConfirmedAt: attemptedAt,
+                    storageDeletedAt: attemptedAt,
+                    cleanupAvailableAt: null,
                 },
             });
-            return true;
+            return released.count === 1;
         } catch {
             const retryAt = new Date(attemptedAt.getTime() + Math.min(60 * 60_000, 1_000 * (2 ** Math.min(10, Number(row.cleanupAttemptCount ?? 0)))));
-            await db.mobileAttachmentUpload.updateMany({
-                where: { id: row.id, storageDeletedAt: null },
-                data: {
-                    ...(action === 'ABORT' ? { uploadExpiresAt: attemptedAt } : { state: 'REJECTED' }),
-                    cleanupAttemptedAt: attemptedAt,
-                    cleanupAttemptCount: { increment: 1 },
-                    cleanupAvailableAt: retryAt,
-                    cleanupLeaseToken: null,
-                    cleanupLeaseExpiresAt: null,
-                },
-            });
+            try {
+                const scheduled = await db.mobileAttachmentUpload.updateMany({
+                    where: fencedWhere,
+                    data: {
+                        state: 'REJECTED',
+                        cleanupAction: effectiveAction,
+                        cleanupReason: effectiveAction === 'ABORT' ? 'MULTIPART_ABORT_RETRY' : 'FINALIZED_OBJECT_DELETE_RETRY',
+                        cleanupAttemptedAt: attemptedAt,
+                        cleanupAttemptCount: { increment: 1 },
+                        cleanupAvailableAt: retryAt,
+                        ...(leaseToken ? { cleanupLeaseToken: leaseToken, cleanupLeaseExpiresAt: retryAt } : {}),
+                    },
+                });
+                if (scheduled.count !== 1) return false;
+            } catch {
+                // The durable allocation remains quota-counted for the next tenant sweep.
+            }
             return false;
         }
     }
@@ -267,9 +312,9 @@ export function createMobileAttachmentService(dependencies: {
                         { OR: [{ cleanupAvailableAt: null }, { cleanupAvailableAt: { lte: currentTime } }] },
                         { OR: [{ cleanupLeaseExpiresAt: null }, { cleanupLeaseExpiresAt: { lte: currentTime } }] },
                         { OR: [
-                            { state: { in: ['STAGED', 'UPLOADING'] }, uploadExpiresAt: { lte: currentTime } },
-                            { finalizedObjectAt: { not: null } },
-                            { state: 'REJECTED' },
+                            { cleanupAction: 'ABORT', state: { in: ['STAGED', 'UPLOADING'] }, uploadExpiresAt: { lte: currentTime } },
+                            { cleanupAction: 'ABORT', state: 'REJECTED' },
+                            { cleanupAction: 'DELETE', state: { in: ['UPLOADED', 'REJECTED'] } },
                         ] },
                     ],
                 },
@@ -284,10 +329,16 @@ export function createMobileAttachmentService(dependencies: {
                 const token = crypto.randomUUID();
                 const leaseUntil = new Date(currentTime.getTime() + 60_000);
                 const claimed = await db.mobileAttachmentUpload.updateMany({
-                    where: { id: row.id, companyId, storageDeletedAt: null, OR: [{ cleanupLeaseExpiresAt: null }, { cleanupLeaseExpiresAt: { lte: currentTime } }] },
+                    where: {
+                        id: row.id,
+                        companyId,
+                        cleanupAction: row.cleanupAction,
+                        storageDeletedAt: null,
+                        OR: [{ cleanupLeaseExpiresAt: null }, { cleanupLeaseExpiresAt: { lte: currentTime } }],
+                    },
                     data: { cleanupLeaseToken: token, cleanupLeaseExpiresAt: leaseUntil },
                 });
-                if (claimed.count === 1 && await cleanupStoredRow(db, { ...row, cleanupLeaseToken: token })) cleaned += 1;
+                if (claimed.count === 1 && await cleanupStoredRow(db, { ...row, cleanupLeaseToken: token }, token)) cleaned += 1;
             }
             if (rows.length < pageSize) break;
         }
@@ -314,6 +365,7 @@ export function createMobileAttachmentService(dependencies: {
         const attachmentId = crypto.randomUUID();
         const allocationId = crypto.randomUUID();
         const objectKey = `mobile-private/${crypto.randomBytes(32).toString('hex')}`;
+        const stagedExpiresAt = new Date(now().getTime() + ATTACHMENT_RECOVERY_GRACE_MS);
         const staged = await db.$transaction(async (tx: any) => {
             // Serializes the cross-facility per-principal/device reservation cap.
             if (typeof tx.$executeRaw === 'function') {
@@ -355,7 +407,12 @@ export function createMobileAttachmentService(dependencies: {
                     entityType: request.entityType, entityId: request.entityId,
                     fileName: request.fileName, declaredMimeType: request.mimeType,
                     byteSize: BigInt(request.byteSize), declaredSha256: request.sha256,
-                    objectKey, uploadExpiresAt: now(), state: 'STAGED',
+                    objectKey,
+                    uploadExpiresAt: stagedExpiresAt,
+                    state: 'STAGED',
+                    providerLifecycle: 'ALLOCATING',
+                    cleanupAction: 'ABORT',
+                    cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING',
                 },
             });
         });
@@ -376,20 +433,32 @@ export function createMobileAttachmentService(dependencies: {
                 data: {
                     providerUploadHash: uploadDigest(dependencies.secret, attachmentId, initialized.uploadId),
                     providerUploadIdCiphertext: encryptUploadId(dependencies.secret, attachmentId, initialized.uploadId),
-                    uploadExpiresAt: initializedExpiresAt, state: 'UPLOADING',
+                    uploadExpiresAt: initializedExpiresAt,
+                    state: 'UPLOADING',
+                    providerLifecycle: 'MULTIPART',
+                    cleanupAction: 'ABORT',
+                    cleanupReason: 'MULTIPART_UPLOAD_EXPIRES',
                 },
             });
             if (persisted.count !== 1) throw new Error('attachment allocation persistence conflict');
         } catch (error) {
-            try {
-                const absence = await provider.abort({ attachmentId, allocationId, objectKey, uploadId: initialized.uploadId });
-                if (absence === 'ABSENT') await db.mobileAttachmentUpload.updateMany({ where: { id: attachmentId, storageDeletedAt: null }, data: { state: 'REJECTED', cleanupAttemptedAt: now(), storageDeletedAt: now() } });
-            } catch {
-                // STAGED is durable and the recovery worker reconciles by allocation ID.
-            }
+            await cleanupStoredRow(db, {
+                ...staged,
+                cleanupAction: 'ABORT',
+                cleanupReason: 'PROVIDER_ID_PERSISTENCE_FAILED',
+            }, undefined, initialized.uploadId);
             throw error;
         }
-        const tracked = { ...staged, providerUploadHash: uploadDigest(dependencies.secret, attachmentId, initialized.uploadId), providerUploadIdCiphertext: encryptUploadId(dependencies.secret, attachmentId, initialized.uploadId), uploadExpiresAt: initializedExpiresAt, state: 'UPLOADING' };
+        const tracked = {
+            ...staged,
+            providerUploadHash: uploadDigest(dependencies.secret, attachmentId, initialized.uploadId),
+            providerUploadIdCiphertext: encryptUploadId(dependencies.secret, attachmentId, initialized.uploadId),
+            uploadExpiresAt: initializedExpiresAt,
+            state: 'UPLOADING',
+            providerLifecycle: 'MULTIPART',
+            cleanupAction: 'ABORT',
+            cleanupReason: 'MULTIPART_UPLOAD_EXPIRES',
+        };
         let row: any;
         try {
             assertProviderIntent(initialized, auth, attachmentId, objectKey, request.mimeType, allowedUploadHosts, now());
@@ -456,7 +525,7 @@ export function createMobileAttachmentService(dependencies: {
                 return current;
             }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         } catch (error) {
-            await cleanupStoredRow(db, tracked, 'ABORT');
+            await cleanupStoredRow(db, tracked);
             throw error;
         }
         return {
@@ -511,7 +580,8 @@ export function createMobileAttachmentService(dependencies: {
             throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
         }
         let result: any;
-        let finalizedObject = false;
+        let providerCompleted = false;
+        let providerCompletedAt: Date | null = null;
         try {
             const observed = await provider.complete({
                 attachmentId,
@@ -520,13 +590,22 @@ export function createMobileAttachmentService(dependencies: {
                 uploadId: request.uploadId,
                 parts: request.parts,
             });
+            providerCompleted = true;
             const finalizedAt = now();
+            providerCompletedAt = finalizedAt;
             const finalized = await db.mobileAttachmentUpload.updateMany({
                 where: { id: staged.id, companyId: auth.user.companyId, state: 'UPLOADING', storageDeletedAt: null },
-                data: { state: 'UPLOADED', finalizedObjectAt: finalizedAt, completedAt: finalizedAt },
+                data: {
+                    state: 'UPLOADED',
+                    providerLifecycle: 'OBJECT',
+                    finalizedObjectAt: finalizedAt,
+                    completedAt: finalizedAt,
+                    cleanupAction: 'DELETE',
+                    cleanupReason: 'FINALIZATION_PIPELINE_PENDING',
+                    cleanupAvailableAt: new Date(finalizedAt.getTime() + ATTACHMENT_RECOVERY_GRACE_MS),
+                },
             });
             if (finalized.count !== 1) throw new MobileApiError(409, 'MOBILE_ATTACHMENT_FINALIZATION_CONFLICT', 'Attachment finalization could not be recorded');
-            finalizedObject = true;
             const stagedMetadataValid = observed.byteSize === Number(staged.byteSize)
                 && observed.sha256 === staged.declaredSha256
                 && observed.detectedMimeType === staged.declaredMimeType
@@ -591,6 +670,9 @@ export function createMobileAttachmentService(dependencies: {
                     scannerStatus,
                     quarantineReason,
                     completedAt: now(),
+                    cleanupAction: state === 'REJECTED' ? 'DELETE' : null,
+                    cleanupReason: state === 'REJECTED' ? 'COMPLETION_VALIDATION_REJECTED' : null,
+                    cleanupAvailableAt: state === 'REJECTED' ? now() : null,
                 },
             });
             await tx.activityLog.create({
@@ -615,22 +697,39 @@ export function createMobileAttachmentService(dependencies: {
             });
         } catch (error) {
             const failedAt = now();
-            const failedRow = { ...staged, state: finalizedObject ? 'UPLOADED' : 'UPLOADING', finalizedObjectAt: finalizedObject ? failedAt : null, cleanupAttemptedAt: failedAt };
+            const cleanupAction: MobileAttachmentCleanupAction = providerCompleted ? 'DELETE' : 'ABORT';
+            const failedRow = {
+                ...staged,
+                state: 'REJECTED',
+                providerLifecycle: providerCompleted ? 'OBJECT' : staged.providerLifecycle,
+                finalizedObjectAt: providerCompleted ? providerCompletedAt : staged.finalizedObjectAt,
+                cleanupAction,
+                cleanupReason: providerCompleted ? 'POST_FINALIZATION_PIPELINE_FAILED' : 'PRE_FINALIZATION_COMPLETION_FAILED',
+                cleanupAttemptedAt: failedAt,
+            };
             try {
                 await db.mobileAttachmentUpload.updateMany({
                     where: { id: staged.id, storageDeletedAt: null },
                     data: {
                         state: 'REJECTED',
+                        ...(providerCompleted ? {
+                            providerLifecycle: 'OBJECT',
+                            finalizedObjectAt: providerCompletedAt,
+                            completedAt: providerCompletedAt,
+                        } : {}),
                         quarantineReason: 'COMPLETION_PIPELINE_FAILED',
+                        cleanupAction,
+                        cleanupReason: failedRow.cleanupReason,
                         cleanupAttemptedAt: failedAt,
+                        cleanupAvailableAt: failedAt,
                     },
                 });
             } finally {
-                await cleanupStoredRow(db, failedRow, finalizedObject ? 'DELETE' : 'ABORT');
+                await cleanupStoredRow(db, failedRow);
             }
             throw error;
         }
-        if (result.state === 'REJECTED') await cleanupStoredRow(db, result, 'DELETE');
+        if (result.state === 'REJECTED') await cleanupStoredRow(db, result);
         return {
             attachmentId: result.id,
             state: result.state,
@@ -648,11 +747,24 @@ export function createMobileAttachmentService(dependencies: {
                 userId: auth.user.id,
                 deviceId: auth.device.id,
                 storageDeletedAt: null,
-                state: { in: ['UPLOADING', 'UPLOADED', 'PENDING_SCAN', 'QUARANTINED', 'REJECTED'] },
+                state: { in: ['STAGED', 'UPLOADING', 'UPLOADED', 'PENDING_SCAN', 'AVAILABLE', 'QUARANTINED', 'REJECTED'] },
             },
         });
         if (!row) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
-        if (!await cleanupStoredRow(db, row)) {
+        const cleanupAction: MobileAttachmentCleanupAction = row.providerLifecycle === 'OBJECT' ? 'DELETE' : 'ABORT';
+        const scheduled = await db.mobileAttachmentUpload.updateMany({
+            where: { id: row.id, companyId: auth.user.companyId, storageDeletedAt: null },
+            data: {
+                state: 'REJECTED',
+                cleanupAction,
+                cleanupReason: 'USER_CANCELLED',
+                cleanupAvailableAt: now(),
+            },
+        });
+        if (scheduled.count !== 1) {
+            throw new MobileApiError(409, 'MOBILE_ATTACHMENT_CLEANUP_CONFLICT', 'Attachment cleanup could not be scheduled');
+        }
+        if (!await cleanupStoredRow(db, { ...row, cleanupAction, cleanupReason: 'USER_CANCELLED' })) {
             throw new MobileApiError(503, 'MOBILE_ATTACHMENT_CLEANUP_FAILED', 'Attachment storage cleanup failed');
         }
         return { attachmentId, state: 'REJECTED', storageDeleted: true };

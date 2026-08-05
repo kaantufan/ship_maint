@@ -107,3 +107,25 @@
 ### Remaining boundary
 
 - No live PostgreSQL, object provider, scanner, Redis/BullMQ, or external service was used. Provider commissioning must demonstrate the required `ABSENT|MULTIPART|OBJECT` reconciliation result before upload enablement; the default service remains fail-closed without an injected allowlisted adapter. Independent review remains the Task 4 close gate.
+
+## Attachment lifecycle and cleanup fencing correction (2026-08-05)
+
+- Result: LOCAL REMEDIATION GREEN — the fresh independent re-review is still pending, so Task 4 remains open.
+- The attachment ledger now records an explicit monotonic provider lifecycle (`ALLOCATING -> MULTIPART -> OBJECT -> ABSENT`), explicit cleanup action (`ABORT` or `DELETE`), cleanup reason, and provider-absence evidence. Healthy `AVAILABLE`, `PENDING_SCAN`, and `QUARANTINED` rows have no cleanup action and are never selected by background recovery.
+- `provider.complete()` changes the in-process phase to `OBJECT` immediately on return. A later finalized-ledger, scanner, authorization, or domain-transaction failure therefore compensates with `DELETE`; failures before that boundary retain `ABORT`. An authoritative provider `OBJECT` reconciliation durably promotes `ABORT` to `DELETE` and never regresses on retry.
+- Every background post-provider mutation is fenced by the exact, still-unexpired cleanup lease token. A stale worker cannot record success, release quota, change action, or schedule failure after another replica owns the row. Provider absence and `storageDeletedAt` are committed together; quota remains counted on provider or ledger failure.
+- User cancellation first writes a durable cleanup action and `REJECTED` state. Crash recovery therefore cannot strand a cancelled healthy object outside the cleanup selector.
+- Committed migration `20260805050000_mobile_attachment_allocation_recovery` remains byte-identical. New forward-only migration `20260805060000_mobile_attachment_cleanup_fencing` backfills the provider phase/action/evidence ledger and adds database guards for provider upload metadata, lifecycle/action monotonicity, lease pairing/ownership, finalized evidence, and absence-before-quota-release.
+
+### Correction TDD and verification
+
+- RED: five targeted failures proved healthy-object over-selection, wrong ABORT after successful provider completion plus ledger failure, loss of the ABORT retry intent, stale-lease mutation, and missing database lifecycle/evidence guards.
+- GREEN: attachment, worker-runtime, and migration-contract suite 28/28; backend TypeScript, lint, and build PASS.
+- Full backend Vitest: 213 files passed / 11 skipped; 4,169 tests passed / 97 existing environment-policy skips; zero failures.
+- Prisma format, parser-only validate with loopback placeholders, and generate PASS. No database connection was made.
+- Raw-SQL scope PASS (427 files, 68 call sites, 10 existing exemptions); upsert scope PASS (427 files, 7 call sites, zero exemptions); strict i18n parity/leak PASS (2,821 keys in each of 11 locales); `git diff --check` PASS.
+- Immutable SHA-256: baseline `f191f0257b3dae587e7fc0d5653e992e886d54440b8e63ae16c97ff337f9abd6`; 0200 `61b5f16b92b72627824c397f32542ea4543b9c4e782c2a9dad3845c973739825`; 0400 `dddcb67fdf0ad4e50e5b3778c53c204d61540df2b53bcc04ce35b83bb0a83372`; 0500 `3c35101ce14f47322595f8e0648a2aabaa2b47df44fb0895d9ac12b450d48413`. New 0600 SHA-256: `0a382d5aa0d8d37a14c0e1b206c6b98891e9fb62e9ef546099f3d89e931728d5`.
+
+### Still not proven
+
+- Live/disposable PostgreSQL migration and trigger execution, a real private multipart adapter, scanner, Redis/BullMQ, production, and deployment were not run by task policy. Static parser/unit evidence cannot replace those commissioning gates.

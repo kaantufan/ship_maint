@@ -144,6 +144,142 @@ describe('mobile private attachment workflow', () => {
         expect(multipart.delete).toHaveBeenCalledTimes(1);
     });
 
+    it('never discovers healthy finalized attachments for background cleanup', async () => {
+        const state = database();
+        const multipart = provider();
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await service.cleanupExpired(IDS.company);
+
+        const where = state.db.mobileAttachmentUpload.findMany.mock.calls[0][0].where;
+        expect(JSON.stringify(where)).not.toContain('finalizedObjectAt');
+        expect(JSON.stringify(where)).not.toMatch(/AVAILABLE|PENDING_SCAN|QUARANTINED/);
+        expect(JSON.stringify(where)).toContain('cleanupAction');
+    });
+
+    it('deletes when provider completion succeeds but the finalized ledger write fails', async () => {
+        const state = database();
+        const multipart = provider();
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        state.db.mobileAttachmentUpload.updateMany.mockRejectedValueOnce(new Error('finalized ledger unavailable'));
+
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: 'opaque-upload-id',
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toThrow('finalized ledger unavailable');
+
+        expect(multipart.delete).toHaveBeenCalledTimes(1);
+        expect(multipart.abort).not.toHaveBeenCalled();
+    });
+
+    it('keeps the explicit ABORT action after a pre-finalization abort failure', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.complete.mockRejectedValueOnce(new Error('complete failed before finalization'));
+        multipart.abort.mockRejectedValueOnce(new Error('abort unavailable'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: 'opaque-upload-id',
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toThrow('complete failed before finalization');
+        expect(state.attachment).toMatchObject({ cleanupAction: 'ABORT' });
+
+        state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([state.attachment]);
+        await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
+        expect(multipart.abort).toHaveBeenCalledTimes(2);
+        expect(multipart.delete).not.toHaveBeenCalled();
+    });
+
+    it('monotonically promotes an authoritative OBJECT reconciliation to DELETE retries', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.initialize.mockImplementation(async (input: any) => ({
+            uploadId: 'opaque-upload-id',
+            expiresAt: new Date(NOW.getTime() + 900_000),
+            parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}-invalid` }],
+        }));
+        multipart.abort.mockResolvedValueOnce('OBJECT');
+        multipart.reconcile.mockResolvedValueOnce('OBJECT');
+        multipart.delete.mockRejectedValueOnce(new Error('delete unavailable'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ code: 'MOBILE_ATTACHMENT_PROVIDER_INVALID' });
+        expect(state.attachment).toMatchObject({
+            state: 'REJECTED',
+            providerLifecycle: 'OBJECT',
+            cleanupAction: 'DELETE',
+            cleanupReason: 'FINALIZED_OBJECT_DELETE_RETRY',
+        });
+
+        state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([state.attachment]);
+        multipart.delete.mockResolvedValueOnce('ABSENT');
+        await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
+        expect(multipart.abort).toHaveBeenCalledTimes(1);
+        expect(multipart.delete).toHaveBeenCalledTimes(2);
+    });
+
+    it('fences every post-provider cleanup mutation with the claimed lease token', async () => {
+        const state = database();
+        const multipart = provider();
+        state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([{
+            id: 'attachment-stale-lease',
+            clientAllocationId: 'allocation-stale-lease',
+            companyId: IDS.company,
+            objectKey: `mobile-private/${'a'.repeat(64)}`,
+            state: 'STAGED',
+            providerLifecycle: 'ALLOCATING',
+            cleanupAction: 'ABORT',
+            uploadExpiresAt: new Date(NOW.getTime() - 1),
+            createdAt: NOW,
+            cleanupAttemptCount: 0,
+        }]);
+        state.db.mobileAttachmentUpload.updateMany
+            .mockResolvedValueOnce({ count: 1 })
+            .mockResolvedValueOnce({ count: 0 });
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 0 });
+        const leaseToken = state.db.mobileAttachmentUpload.updateMany.mock.calls[0][0].data.cleanupLeaseToken;
+        for (const [postProviderMutation] of state.db.mobileAttachmentUpload.updateMany.mock.calls.slice(1)) {
+            expect(postProviderMutation.where).toMatchObject({ cleanupLeaseToken: leaseToken });
+        }
+    });
+
     it('enforces the five active principal/device reservations before calling the provider', async () => {
         const state = database();
         state.db.mobileAttachmentUpload.count.mockResolvedValue(5);
@@ -168,7 +304,8 @@ describe('mobile private attachment workflow', () => {
             clientAllocationId: `allocation-${index}`,
             companyId: IDS.company,
             objectKey: `mobile-private/${String(index).padStart(64, '0')}`,
-            state: 'STAGED', uploadExpiresAt: new Date(NOW.getTime() - 1),
+            state: 'STAGED', providerLifecycle: 'ALLOCATING', cleanupAction: 'ABORT',
+            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', uploadExpiresAt: new Date(NOW.getTime() - 1),
             createdAt: new Date(NOW.getTime() + index), cleanupAttemptCount: 0,
             ...(index === 0 ? { cleanupLeaseExpiresAt: new Date(NOW.getTime() - 1) } : {}),
         }));
@@ -192,7 +329,8 @@ describe('mobile private attachment workflow', () => {
             data: expect.objectContaining({ cleanupLeaseToken: expect.any(String), cleanupLeaseExpiresAt: expect.any(Date) }),
         }));
         expect(state.db.mobileAttachmentUpload.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ cleanupAvailableAt: expect.any(Date), cleanupLeaseToken: null }),
+            where: expect.objectContaining({ cleanupLeaseToken: expect.any(String) }),
+            data: expect.objectContaining({ cleanupAvailableAt: expect.any(Date), cleanupAction: 'ABORT' }),
         }));
     });
 
@@ -211,7 +349,12 @@ describe('mobile private attachment workflow', () => {
         });
 
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow('ledger write unavailable');
-        expect(state.attachment).toMatchObject({ state: 'STAGED', clientAllocationId: expect.any(String) });
+        expect(state.attachment).toMatchObject({
+            state: 'REJECTED',
+            providerLifecycle: 'ALLOCATING',
+            cleanupAction: 'ABORT',
+            clientAllocationId: expect.any(String),
+        });
         state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([state.attachment]);
         await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
         expect(multipart.abort).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -446,9 +589,11 @@ describe('mobile private attachment workflow', () => {
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
             .rejects.toMatchObject({ code: 'MOBILE_ATTACHMENT_PROVIDER_INVALID' });
         expect(state.attachment).toMatchObject({
-            state: 'UPLOADING',
+            state: 'REJECTED',
+            providerLifecycle: 'MULTIPART',
+            cleanupAction: 'ABORT',
             cleanupAttemptedAt: NOW,
-            uploadExpiresAt: NOW,
+            cleanupAvailableAt: expect.any(Date),
         });
         expect(state.attachment.storageDeletedAt).toBeUndefined();
         state.db.mobileAttachmentUpload.findMany.mockResolvedValue([state.attachment]);
