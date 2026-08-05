@@ -4,7 +4,14 @@ import { prisma } from '../config/database';
 
 const INITIAL_ADMIN_LOCK_ID = 7_341_682_511;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+function containsControlCharacters(value: string): boolean {
+    for (const character of value) {
+        const codePoint = character.codePointAt(0)!;
+        if (codePoint <= 31 || codePoint === 127) return true;
+    }
+    return false;
+}
 
 export interface InitialAdminInput {
     email: string;
@@ -30,10 +37,10 @@ type PasswordHasher = (password: string, rounds: number) => Promise<string>;
 function validateInput(input: InitialAdminInput): { email: string; name: string; password: string } {
     const email = input.email.trim().toLowerCase();
     const name = input.name.trim();
-    if (email.length > 254 || !EMAIL_PATTERN.test(email) || CONTROL_CHARACTERS.test(email)) {
+    if (email.length > 254 || !EMAIL_PATTERN.test(email) || containsControlCharacters(email)) {
         throw new Error('INVALID_ADMIN_EMAIL');
     }
-    if (name.length < 2 || name.length > 120 || CONTROL_CHARACTERS.test(name)) {
+    if (name.length < 2 || name.length > 120 || containsControlCharacters(name)) {
         throw new Error('INVALID_ADMIN_NAME');
     }
     if (

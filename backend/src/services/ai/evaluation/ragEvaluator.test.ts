@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import {
+    mkdir,
     mkdtemp,
     readFile,
     readdir,
@@ -706,6 +707,7 @@ describe('ragEvaluator', () => {
     it('offline rescore rejects artifact child and parent symlinks without external writes', async () => {
         const repositoryRoot = path.resolve(__dirname, '../../../../../');
         const artifactRoot = path.join(repositoryRoot, 'tmp', 'rag-eval-artifacts');
+        await mkdir(artifactRoot, { recursive: true, mode: 0o700 });
         const childArtifact = await mkdtemp(path.join(artifactRoot, 'r4-child-'));
         const outside = await mkdtemp(path.join(os.tmpdir(), 'neryth-r4-outside-'));
         const outsideReport = path.join(outside, 'outside-report.json');

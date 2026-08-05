@@ -10,6 +10,8 @@ const auth = vi.hoisted(() => ({
             groupBy: vi.fn().mockResolvedValue([]),
         },
         refreshToken: { count: vi.fn().mockResolvedValue(0) },
+        adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
+        adminRecoveryCode: { count: vi.fn().mockResolvedValue(10) },
         godAuditLog: {
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
@@ -102,10 +104,10 @@ describe('god dashboard mounted authorization boundary', () => {
     it('rejects a request without an admin principal', async () => {
         const response = await requestGodDashboard();
 
-        expect(response.status).toBe(403);
+        expect(response.status).toBe(401);
         expect(response.body.error).toEqual({
-            code: 'FORBIDDEN',
-            message: 'God mode requires PLATFORM_ADMIN role',
+            code: 'ADMIN_AUTH_REQUIRED',
+            message: 'Admin authentication is required.',
         });
         expect(auth.authenticateAdmin).toHaveBeenCalled();
         expect(auth.requireNonRecoveryAdminSession).toHaveBeenCalled();
