@@ -451,16 +451,17 @@ model TenantDomain {
 }
 
 model User {
-  id           String     @id @default(uuid())
-  email        String
-  username     String?
-  passwordHash String
-  name         String
-  role         UserRole   @default(TECHNICIAN)
-  status       UserStatus @default(PENDING)
-  isActive     Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id              String     @id @default(uuid())
+  email           String
+  username        String?
+  passwordHash    String
+  name            String
+  role            UserRole   @default(TECHNICIAN)
+  status          UserStatus @default(PENDING)
+  isActive        Boolean    @default(true)
+  securityVersion Int        @default(1)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)

@@ -76,6 +76,7 @@ function buildAuthDbUser(overrides: Record<string, unknown> = {}) {
         companyId: 'c1',
         status: 'APPROVED',
         isActive: true,
+        securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
@@ -99,6 +100,7 @@ function signUserToken(user = buildAuthDbUser(), overrides: Record<string, unkno
             companyId: user.companyId,
             type: 'user',
             authzVersion: buildUserAuthorizationVersion(user as any),
+            securityVersion: user.securityVersion,
             ...overrides,
         },
         'test-secret-key-at-least-16-chars',
@@ -156,6 +158,59 @@ describe('authenticate middleware', () => {
         await authenticate(req, res as any, next);
 
         expect(next).toHaveBeenCalled();
+    });
+
+    it('accepts a pre-epoch token only while the user remains at the initial security version', async () => {
+        const current = buildAuthDbUser({ securityVersion: 1 });
+        const token = signUserToken(current, { securityVersion: undefined });
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        mockPrisma.user.findFirst.mockResolvedValue(current);
+
+        await authenticate(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ['legacy token', undefined],
+        ['stale explicit epoch', 1],
+    ])('rejects %s after the durable user security version is bumped', async (_label, securityVersion) => {
+        const current = buildAuthDbUser({ securityVersion: 2 });
+        const token = signUserToken(current, { securityVersion });
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        mockPrisma.user.findFirst.mockResolvedValue(current);
+
+        await authenticate(req, res as any, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('SESSION_INVALIDATED');
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    it('accepts a freshly issued token at the bumped user security version', async () => {
+        const current = buildAuthDbUser({ securityVersion: 2 });
+        const token = signUserToken(current);
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        mockPrisma.user.findFirst.mockResolvedValue(current);
+
+        await authenticate(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
     });
 
     it('rejects admin type tokens', async () => {

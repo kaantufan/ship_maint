@@ -12,6 +12,7 @@ import {
 import {
     buildUserAuthorizationVersion,
     isCompanyAuthenticationEligible,
+    isUserSecurityVersionCurrent,
     isUserAuthenticationEligible,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../../utils/userAuthorizationVersion';
@@ -25,6 +26,7 @@ export interface SocketJwtPayload {
     godAdminId?: string;
     isGodSession?: boolean;
     authzVersion?: string;
+    securityVersion?: number;
     exp: number;
 }
 
@@ -63,6 +65,8 @@ export interface SocketAuthData {
     revocationCheckedAt: number;
     /** Exact credential/authorization fingerprint also embedded in the JWT. */
     authzVersion: string;
+    /** Durable per-user epoch also carried in the access JWT. */
+    securityVersion: number;
     /** Wall-clock time after the database authorization snapshot completed. */
     verifiedAt: number;
 }
@@ -118,6 +122,7 @@ function toSocketPrincipal(
         companyId: user.companyId,
         rankId: user.rankId,
         authzVersion: buildUserAuthorizationVersion(user),
+        securityVersion: user.securityVersion,
         verifiedAt: Date.now(),
     };
 }
@@ -221,6 +226,7 @@ export const verifySocketToken = async (
         if (
             !decoded.authzVersion
             || decoded.authzVersion !== user.authzVersion
+            || !isUserSecurityVersionCurrent(decoded.securityVersion, user.securityVersion)
         ) {
             return null;
         }

@@ -12,6 +12,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     buildUserAuthorizationVersion,
     isCompanyAuthenticationEligible,
+    isUserSecurityVersionCurrent,
     isUserAuthenticationEligible,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
@@ -116,6 +117,8 @@ declare global {
                 companyId: string;
                 /** Hash of the authorization state carried by the JWT. */
                 authzVersion?: string;
+                /** Durable per-user epoch used to invalidate every access session. */
+                securityVersion?: number;
             };
             adminUser?: {
                 id: string;
@@ -138,6 +141,7 @@ interface JwtPayload {
     godAdminId?: string;
     isGodSession?: boolean;
     authzVersion?: string;
+    securityVersion?: number;
     iat?: number;
 }
 
@@ -295,6 +299,17 @@ export const authenticate = async (
             res.status(401).json(buildErrorResponse(
                 'ACCOUNT_NOT_ELIGIBLE',
                 'User or tenant account is not eligible for authentication',
+            ));
+            return;
+        }
+
+        if (
+            !isGodImpersonation
+            && !isUserSecurityVersionCurrent(decoded.securityVersion, user.securityVersion)
+        ) {
+            res.status(401).json(buildErrorResponse(
+                'SESSION_INVALIDATED',
+                'Session was invalidated; sign in again',
             ));
             return;
         }

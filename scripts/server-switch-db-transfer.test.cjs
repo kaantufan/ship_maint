@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -8,6 +9,173 @@ const root = path.resolve(__dirname, '..');
 const script = path.join(__dirname, 'server-switch-db-transfer.sh');
 const source = fs.readFileSync(script, 'utf8');
 const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+const harnessSha = '1'.repeat(40);
+const signerFingerprint = 'A'.repeat(40);
+const recipientFingerprint = 'B'.repeat(40);
+const setId = 'predeploy_20260805_170000';
+
+function writeExecutable(file, value) {
+  fs.writeFileSync(file, value, { mode: 0o700 });
+}
+
+function buildCheckpoint() {
+  return {
+    version: 2,
+    kind: 'server-switch-source-checkpoint',
+    release_sha: harnessSha,
+    backup_set_id: setId,
+    backup_manifest_sha256: 'd'.repeat(64),
+    captured_at: '2026-08-05T17:00:00Z',
+    write_mode: 'blocked',
+    source_lsn: '0/1',
+    source_write_counters: { inserted: 0, updated: 0, deleted: 0 },
+    counts: {
+      companies: 0, users: 0, facilities: 0, work_orders: 0,
+      documents: 0, photos: 0, admin_users: 0, migration_rows: 1,
+    },
+    identity_invalidation: {
+      users_security_version_bumped: 0,
+      refresh_tokens_revoked: 0,
+      device_sessions_deactivated: 0,
+      admin_users_security_version_bumped: 0,
+      admin_sessions_revoked: 0,
+      total_users: 0,
+      total_admin_users: 0,
+      user_access_epochs_below_cutover: 0,
+      admin_access_epochs_below_initial: 0,
+      active_refresh_tokens: 0,
+      revoked_refresh_tokens: 0,
+      active_device_sessions: 0,
+      inactive_device_sessions: 0,
+      active_admin_sessions: 0,
+      revoked_admin_sessions: 0,
+      identity_epoch_sha256: 'c'.repeat(64),
+    },
+  };
+}
+
+function createPreflightHarness() {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-server-switch-preflight-'));
+  const scripts = path.join(project, 'scripts');
+  const bin = path.join(project, 'bin');
+  const state = path.join(project, 'state');
+  const log = path.join(project, 'calls.log');
+  fs.mkdirSync(path.join(scripts, 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(project, 'backups'));
+  fs.mkdirSync(bin);
+  fs.mkdirSync(state, { mode: 0o700 });
+  fs.copyFileSync(script, path.join(scripts, 'server-switch-db-transfer.sh'));
+  fs.chmodSync(path.join(scripts, 'server-switch-db-transfer.sh'), 0o700);
+  fs.writeFileSync(path.join(project, 'docker-compose.prod.yml'), 'services: {}\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(project, '.env'), [
+    'CUTOVER_WRITE_MODE=blocked',
+    'APP_DB_USER=neryth_app',
+    'POSTGRES_USER=postgres',
+    'POSTGRES_DB=neryth',
+    `BACKUP_SIGNING_FINGERPRINT=${signerFingerprint}`,
+    `BACKUP_GPG_RECIPIENT=${recipientFingerprint}`,
+    'B2_REMOTE_NAME=b2-backup',
+    'B2_BUCKET=neryth-backup-private',
+    'S3_ACCESS_KEY_ID=application-key-id',
+  ].join('\n') + '\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(state, 'deployed-sha'), `${harnessSha}\n`, { mode: 0o600 });
+  fs.writeFileSync(path.join(state, 'release-image-digests.json'), JSON.stringify({
+    version: 1,
+    sha: harnessSha,
+    images: {
+      backend: `sha256:${'a'.repeat(64)}`,
+      worker: `sha256:${'b'.repeat(64)}`,
+      frontend: `sha256:${'c'.repeat(64)}`,
+    },
+  }), { mode: 0o600 });
+  fs.writeFileSync(path.join(state, 'last-wal-archive.json'), JSON.stringify({
+    completed_epoch: 1,
+    segment: '0'.repeat(24),
+  }), { mode: 0o600 });
+  fs.writeFileSync(path.join(scripts, 'lib', 'backup-manifest.sh'), `
+_backup_manifest_sha256() { sha256sum -- "$1" | awk '{print $1}'; }
+_backup_manifest_has_exact_secret_key() { return 0; }
+resolve_backup_encryption_recipient() { printf '%s\\t%s\\n' '${recipientFingerprint}' '${recipientFingerprint}'; }
+verify_backup_manifest() { return 0; }
+sign_backup_manifest() { return 0; }
+`, { mode: 0o600 });
+  writeExecutable(path.join(scripts, 'backup.sh'), `#!/bin/sh
+printf 'READ:provider\\n' >> "$HARNESS_LOG"
+[ "\${1:-}" = --verify-provider ] || { printf 'MUTATION:backup\\n' >> "$HARNESS_LOG"; exit 90; }
+printf 'provider verified\\n'
+`);
+  writeExecutable(path.join(scripts, 'wal-archive.sh'), `#!/bin/sh
+printf 'READ:wal:%s\\n' "\${1:-}" >> "$HARNESS_LOG"
+[ "\${1:-}" = --status ] || { printf 'MUTATION:wal\\n' >> "$HARNESS_LOG"; exit 91; }
+`);
+  writeExecutable(path.join(bin, 'git'), `#!/bin/sh
+case "$*" in
+  *'rev-parse HEAD'*) printf '%s\\n' '${harnessSha}' ;;
+  *'status --porcelain --untracked-files=no'*) : ;;
+  *) exit 2 ;;
+esac
+`);
+  writeExecutable(path.join(bin, 'gpg'), `#!/bin/sh
+printf 'READ:gpg\\n' >> "$HARNESS_LOG"
+case "$*" in
+  *'--verify'*) printf '[GNUPG:] VALIDSIG ${signerFingerprint} 2026-08-05 0 0 0 0 0 0 0\\n' ;;
+esac
+`);
+  writeExecutable(path.join(bin, 'rclone'), `#!/bin/sh
+printf 'READ:rclone:%s\\n' "$*" >> "$HARNESS_LOG"
+case "$*" in
+  *'/db/'*) printf 'db_${setId}.dump.gpg\\n' ;;
+  *'/uploads/'*) printf 'uploads_${setId}.tar.gz.gpg\\n' ;;
+  *'/manifests/'*) printf 'backup_${setId}.manifest.json\\nbackup_${setId}.manifest.json.asc\\n' ;;
+  *) exit 2 ;;
+esac
+`);
+  writeExecutable(path.join(bin, 'docker'), `#!/bin/sh
+printf 'READ:docker:%s\\n' "$*" >> "$HARNESS_LOG"
+if [ "\${1:-}" = inspect ]; then
+  case "$*" in
+    *Config.Env*) printf 'CUTOVER_WRITE_MODE=blocked\\n' ;;
+    *container-backend*) printf 'sha256:%s\\n' '${'a'.repeat(64)}' ;;
+    *container-worker*) printf 'sha256:%s\\n' '${'b'.repeat(64)}' ;;
+    *container-frontend*) printf 'sha256:%s\\n' '${'c'.repeat(64)}' ;;
+  esac
+  exit 0
+fi
+case "$*" in
+  *' ps -aq backend') printf 'container-backend\\n' ;;
+  *' ps -aq worker') printf 'container-worker\\n' ;;
+  *' ps -aq frontend') printf 'container-frontend\\n' ;;
+  *' exec -T backend node -e '*) printf '503:CUTOVER_WRITES_BLOCKED' ;;
+  *' run --rm --no-deps --entrypoint node backend -e '*) printf 'READ:storage-config\\n' >> "$HARNESS_LOG" ;;
+  *' run --rm --no-deps backend npm run migrate:protected-media -- --dry-run'*)
+    printf 'READ:protected-media\\n' >> "$HARNESS_LOG"
+    printf '%s\\n' '{"mode":"dry-run","companiesScanned":0,"candidates":0,"migrated":0,"alreadyMigrated":0,"sourceDeleted":0,"failures":[]}' ;;
+  *' exec -T db psql '*to_regclass*) printf 'READ:identity-schema\\n' >> "$HARNESS_LOG"; printf 'identity-schema-v2\\n' ;;
+  *' exec -T db psql '*) printf 'READ:target-db-empty\\n' >> "$HARNESS_LOG" ;;
+  *' exec -T backend /bin/sh -ec '*) printf 'READ:target-uploads-empty\\n' >> "$HARNESS_LOG" ;;
+  *' exec -T redis /bin/sh -ec '*) printf 'READ:target-redis-empty\\n' >> "$HARNESS_LOG"; printf '0\\n' ;;
+  *' stop backend worker'*) printf 'MUTATION:stop\\n' >> "$HARNESS_LOG"; exit 92 ;;
+  *' up -d '*|*'pg_restore'*|*'migrate deploy'*) printf 'MUTATION:unexpected\\n' >> "$HARNESS_LOG"; exit 93 ;;
+esac
+`);
+  const checkpoint = path.join(state, `server-switch-source-${setId}.json`);
+  fs.writeFileSync(checkpoint, JSON.stringify(buildCheckpoint()), { mode: 0o600 });
+  fs.writeFileSync(`${checkpoint}.asc`, 'signature\n', { mode: 0o600 });
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    NERYTH_STATE_DIR: state,
+    HARNESS_LOG: log,
+  };
+  return {
+    project,
+    script: path.join(scripts, 'server-switch-db-transfer.sh'),
+    checkpoint,
+    log,
+    env,
+    cleanup: () => fs.rmSync(project, { recursive: true, force: true }),
+  };
+}
 
 test('database transfer contract freezes source and binds restore to signed exact-SHA evidence', () => {
   for (const expected of [
@@ -19,6 +187,10 @@ test('database transfer contract freezes source and binds restore to signed exac
     'Target Redis contains state', 'tup_inserted', 'require_zero_app_sessions',
     '503:CUTOVER_WRITES_BLOCKED', 'docker compose -f "$COMPOSE_FILE" stop backend worker',
     'ACTION_TIME_APPROVAL', 'stale value persisted in',
+    'users_security_version_bumped', 'user_access_epochs_below_cutover',
+    'active_refresh_tokens == 0', 'active_device_sessions == 0',
+    'active_admin_sessions == 0', 'identity_epoch_sha256',
+    'validate_identity_schema_read_only',
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);
@@ -30,6 +202,20 @@ test('database transfer contract freezes source and binds restore to signed exac
   const cleanup = source.match(/cleanup\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
   assert.match(cleanup, /SOURCE_CAPTURE_STARTED[\s\S]*stop backend worker/);
   assert.match(cleanup, /RESTORE_STARTED[\s\S]*stop backend worker/);
+
+  const identityTransaction = source.match(
+    /invalidate_identity_sessions\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  assert.match(identityTransaction, /BEGIN;[\s\S]*LOCK TABLE[\s\S]*COMMIT;/);
+  for (const table of ['users', 'refresh_tokens', 'device_sessions', 'admin_users', 'admin_sessions']) {
+    assert.match(identityTransaction, new RegExp(`UPDATE "${table}"`));
+  }
+
+  const checkpointPayload = source.match(
+    /\{version:2,kind:"server-switch-source-checkpoint"[\s\S]*?identity_invalidation:\$identityProof\}/,
+  )?.[0] ?? '';
+  assert.ok(checkpointPayload);
+  assert.doesNotMatch(checkpointPayload, /token|secret|password|email|ipAddress|userAgent/i);
 });
 
 test('signal handlers terminate destructive execution before later commands run', () => {
@@ -46,13 +232,26 @@ test('signal handlers terminate destructive execution before later commands run'
   }
 });
 
-test('source capture dry-run has no provider or database side effect', () => {
-  const result = spawnSync('bash', [script, '--capture-source', '--expected-sha', sha], {
-    cwd: root, encoding: 'utf8', env: process.env,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /DRY RUN/);
-  assert.match(result.stdout, /capture-source:/);
+test('source dry-run executes the real read-only preflight and emits an attested token', () => {
+  const harness = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
+      cwd: harness.project, encoding: 'utf8', env: harness.env,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /READ-ONLY PREFLIGHT PASSED: [a-f0-9]{64}/, `${result.stderr}\n${fs.readFileSync(harness.log, 'utf8')}`);
+    assert.match(result.stdout, new RegExp(`Approval token: capture-source:${harnessSha}:[a-f0-9]{64}`));
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    for (const expected of [
+      'READ:provider', 'READ:wal:--status', 'READ:storage-config',
+      'READ:protected-media', 'READ:identity-schema',
+    ]) {
+      assert.match(calls, new RegExp(expected));
+    }
+    assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
 });
 
 test('target restore dry-run requires an absolute checkpoint path', () => {
@@ -62,10 +261,51 @@ test('target restore dry-run requires an absolute checkpoint path', () => {
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /absolute path/);
 
-  const valid = spawnSync('bash', [script, '--restore-target', '--expected-sha', sha, '--checkpoint', '/tmp/checkpoint.json'], {
-    cwd: root, encoding: 'utf8', env: process.env,
-  });
-  assert.equal(valid.status, 0, valid.stderr);
-  assert.match(valid.stdout, /DRY RUN/);
-  assert.match(valid.stdout, /restore-target:/);
+});
+
+test('target dry-run verifies checkpoint, remote availability, and empty target without mutation', () => {
+  const harness = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`Approval token: restore-target:${harnessSha}:${setId}:[a-f0-9]{64}`), `${result.stderr}\n${fs.readFileSync(harness.log, 'utf8')}`);
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    for (const expected of [
+      'READ:gpg', 'READ:rclone:', 'READ:target-db-empty',
+      'READ:target-uploads-empty', 'READ:target-redis-empty',
+    ]) assert.match(calls, new RegExp(expected));
+    assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('apply rechecks the attested inputs after approval before the first mutation', () => {
+  const harness = createPreflightHarness();
+  try {
+    const dryRun = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
+      cwd: harness.project, encoding: 'utf8', env: harness.env,
+    });
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    const approval = dryRun.stdout.match(/Approval token: (capture-source:[^\s]+)/)?.[1];
+    assert.ok(approval);
+    fs.writeFileSync(harness.log, '');
+
+    const applied = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha, '--apply'], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      env: { ...harness.env, SERVER_SWITCH_DB_TRANSFER_APPROVAL: approval },
+    });
+    assert.notEqual(applied.status, 0);
+    const calls = fs.readFileSync(harness.log, 'utf8').trim().split('\n');
+    const firstMutation = calls.findIndex((line) => line.startsWith('MUTATION:'));
+    assert.ok(firstMutation > 0);
+    assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:provider').length, 2);
+    assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:protected-media').length, 2);
+  } finally {
+    harness.cleanup();
+  }
 });

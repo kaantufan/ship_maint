@@ -11,6 +11,7 @@ export interface UserAuthorizationState {
     rankId: string | null;
     status: string;
     isActive: boolean;
+    securityVersion: number;
     emailVerified: boolean;
     deletedAt: Date | null;
     createdAt: Date;
@@ -53,6 +54,7 @@ export const USER_AUTHORIZATION_STATE_SELECT = {
     rankId: true,
     status: true,
     isActive: true,
+    securityVersion: true,
     emailVerified: true,
     deletedAt: true,
     createdAt: true,
@@ -71,6 +73,32 @@ export const USER_AUTHORIZATION_STATE_SELECT = {
         },
     },
 } as const;
+
+export const INITIAL_USER_SECURITY_VERSION = 1;
+
+/**
+ * Compare the durable per-user session epoch carried by access JWTs.
+ *
+ * Tokens minted before the epoch claim was introduced are accepted only while
+ * the database row is still at the initial version. The server-switch capture
+ * increments every row after stopping all writers, so both legacy and current
+ * tokens fail closed on the restored target without rotating the global JWT
+ * secret or disrupting sessions before the capture window.
+ */
+export function isUserSecurityVersionCurrent(
+    tokenVersion: unknown,
+    currentVersion: number,
+): boolean {
+    if (!Number.isSafeInteger(currentVersion) || currentVersion < INITIAL_USER_SECURITY_VERSION) {
+        return false;
+    }
+    if (tokenVersion === undefined) {
+        return currentVersion === INITIAL_USER_SECURITY_VERSION;
+    }
+    return Number.isSafeInteger(tokenVersion)
+        && (tokenVersion as number) >= INITIAL_USER_SECURITY_VERSION
+        && tokenVersion === currentVersion;
+}
 
 /**
  * Produce an exact, millisecond-resolution authorization revision without

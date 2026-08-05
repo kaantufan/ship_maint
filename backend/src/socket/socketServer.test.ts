@@ -76,6 +76,7 @@ function authData(
         role: UserRole.TECHNICIAN,
         rankId: null,
         authzVersion: '2026-07-14T00:00:00.000Z',
+        securityVersion: 1,
         verifiedAt: Date.now(),
         sessionType: 'user',
         accessTokenHash: `hash-${userId}`,
