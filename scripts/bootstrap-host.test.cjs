@@ -143,6 +143,11 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.match(source, /X11Forwarding no/);
   assert.match(source, /PermitTunnel no/);
   assert.match(source, /GatewayPorts no/);
+  assert.match(source, /00-neryth-hardening\.conf/);
+  assert.doesNotMatch(source, /install -m 644 -o root -g root "\$TEMP_DIR\/90-neryth-hardening\.conf"/);
+  assert.match(source, /-t -f "\$TEMP_DIR\/00-neryth-hardening\.conf"/);
+  assert.match(source, /verify_effective_sshd_hardening/);
+  assert.match(source, /rm -f -- "\$LEGACY_SSH_HARDENING_FILE"/);
   assert.match(source, /DOCKER-USER/);
   assert.match(source, /iptables/);
   assert.match(source, /ip6tables/);
@@ -150,6 +155,8 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.match(source, /chrony/);
   assert.match(source, /log-opts/);
   assert.match(source, /neryth-host-baseline\.timer/);
+  assert.match(source, /NTPSynchronized --value \| grep -Fx 'yes'/);
+  assert.doesNotMatch(source, /NTPSynchronized --value \| grep -Fx true/);
   assert.match(source, /inventory\.pending\.sha256/);
   assert.match(source, /msmtp-mta/);
   assert.match(source, /bsd-mailx/);
@@ -176,7 +183,7 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.match(source, /trap 'handle_signal 130' INT/);
   assert.match(source, /trap 'handle_signal 143' TERM/);
   const confirmationGate = source.indexOf('if [ "$BOOTSTRAP_FINALIZED" = false ]');
-  const sshHardening = source.indexOf('cat > "$TEMP_DIR/90-neryth-hardening.conf"');
+  const sshHardening = source.indexOf('cat > "$TEMP_DIR/00-neryth-hardening.conf"');
   const firewallMutation = source.indexOf('ufw --force reset');
   const authorizedKeysInstall = source.indexOf('"$DEPLOY_HOME/.ssh/authorized_keys"');
   assert.ok(confirmationGate >= 0 && confirmationGate < sshHardening);
@@ -206,6 +213,11 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.ok(source.indexOf('usermod -aG docker') > confirmationGate);
   assert.ok(source.indexOf('SUDOERS_STAGING="$(mktemp /etc/sudoers.d/') > confirmationGate);
   assert.ok(source.indexOf('DisableForwarding yes') > confirmationGate);
+  const legacyRemoval = source.indexOf('rm -f -- "$LEGACY_SSH_HARDENING_FILE"');
+  const sshReload = source.indexOf('systemctl reload ssh');
+  assert.ok(legacyRemoval >= 0 && legacyRemoval < sshReload);
+  assert.match(source.slice(legacyRemoval, sshReload), /"\$SSHD_BINARY" -t/);
+  assert.match(source.slice(legacyRemoval, sshReload), /verify_effective_sshd_hardening/);
   assert.equal(
     (runbook.match(/sudo \/root\/neryth-bootstrap\/scripts\/bootstrap-host\.sh/g) || []).length,
     3,

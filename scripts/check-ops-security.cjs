@@ -74,7 +74,7 @@ requireMatch(
   'Host bootstrap must retain explicit modes, Docker ingress policy, and baseline timer',
 );
 const sshConfirmationGate = hostBootstrap.indexOf('if [ "$BOOTSTRAP_FINALIZED" = false ]');
-const sshHardeningMutation = hostBootstrap.indexOf('cat > "$TEMP_DIR/90-neryth-hardening.conf"');
+const sshHardeningMutation = hostBootstrap.indexOf('cat > "$TEMP_DIR/00-neryth-hardening.conf"');
 requireMatch(
   hostBootstrap.includes('trap cleanup EXIT') &&
     !hostBootstrap.includes('trap cleanup EXIT INT TERM HUP') &&
