@@ -8,7 +8,7 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
-STATE_DIR="${NERYTH_STATE_DIR:-/var/lib/neryth}"
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 MODE=""
 EXPECTED_SHA=""
 CHECKPOINT=""

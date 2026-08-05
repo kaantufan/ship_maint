@@ -8,10 +8,10 @@ umask 077
 MODE=""
 PROJECT_DIR=""
 RUN_AS=""
-STATE_DIR="/var/lib/neryth"
+STATE_DIR=""
 
 usage() {
-    echo "Usage: $0 --dry-run|--apply --project-dir /absolute/neryth --run-as USER [--state-dir /var/lib/neryth]"
+    echo "Usage: $0 --dry-run|--apply --project-dir /absolute/neryth --run-as USER [--state-dir /home/USER/.local/state/neryth]"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -28,6 +28,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$MODE" ] && [ -n "$PROJECT_DIR" ] && [ -n "$RUN_AS" ] || { usage >&2; exit 2; }
+STATE_DIR="${STATE_DIR:-/home/${RUN_AS}/.local/state/neryth}"
+EXPECTED_STATE_DIR="/home/${RUN_AS}/.local/state/neryth"
+[ "$STATE_DIR" = "$EXPECTED_STATE_DIR" ] || {
+    echo "State directory must match the deploy scripts' canonical per-user state path: ${EXPECTED_STATE_DIR}." >&2
+    exit 2
+}
 [[ "$PROJECT_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$PROJECT_DIR" != *".."* ]] || {
     echo "Project directory must be an absolute whitespace-free safe path." >&2
     exit 2

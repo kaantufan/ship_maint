@@ -295,7 +295,8 @@ Bu kanıtlar green olduktan ve host mutation onayı alındıktan sonra schedule�
 
 ```bash
 sudo ./scripts/install-production-schedules.sh --apply \
-  --project-dir /home/kaan/neryth --run-as kaan --state-dir /var/lib/neryth
+  --project-dir /home/kaan/neryth --run-as kaan \
+  --state-dir /home/kaan/.local/state/neryth
 systemctl list-timers 'neryth-*'
 ```
 
@@ -353,11 +354,11 @@ sonra destructive restore uygulanır:
 ```bash
 ./scripts/server-switch-db-transfer.sh \
   --restore-target --expected-sha <full-40hex> \
-  --checkpoint /var/lib/neryth/server-switch-source-<set-id>.json
+  --checkpoint /home/kaan/.local/state/neryth/server-switch-source-<set-id>.json
 
 ./scripts/server-switch-db-transfer.sh \
   --restore-target --expected-sha <full-40hex> \
-  --checkpoint /var/lib/neryth/server-switch-source-<set-id>.json \
+  --checkpoint /home/kaan/.local/state/neryth/server-switch-source-<set-id>.json \
   --apply
 ```
 
