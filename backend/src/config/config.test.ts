@@ -441,6 +441,8 @@ describe('validateConfig', () => {
         process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
         process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
         process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
+        process.env.SIGNED_URL_SECRET = 'a-dedicated-signed-url-secret-32chars';
+        process.env.SMTP_PASS = 'a-dedicated-production-smtp-password';
         process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
         process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
         process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
@@ -454,6 +456,18 @@ describe('validateConfig', () => {
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).not.toThrow();
+    });
+
+    it('forbids the generic email feedback adapter in production', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED = 'true';
+        process.env.EMAIL_DELIVERY_WEBHOOK_SECRET = 'a-dedicated-email-webhook-secret-32-bytes';
+        process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'a-server-only-correlation-secret-32-bytes';
+
+        const { validateConfig } = await import('./index');
+        expect(() => validateConfig()).toThrow('forbidden in production');
     });
 });
 

@@ -14,11 +14,11 @@ function serviceBlock(name: string): string {
 }
 
 describe('production email delivery webhook Compose wiring', () => {
-    it('forwards email delivery and SendGrid provider configuration only to backend', () => {
+    it('forwards only native SendGrid feedback configuration to backend', () => {
         const backend = serviceBlock('backend');
         const worker = serviceBlock('worker');
-        expect(backend).toContain('EMAIL_DELIVERY_WEBHOOK_ENABLED: ${EMAIL_DELIVERY_WEBHOOK_ENABLED:-false}');
-        expect(backend).toContain('EMAIL_DELIVERY_WEBHOOK_SECRET: ${EMAIL_DELIVERY_WEBHOOK_SECRET:-}');
+        expect(backend).not.toContain('EMAIL_DELIVERY_WEBHOOK_ENABLED');
+        expect(backend).not.toContain('EMAIL_DELIVERY_WEBHOOK_SECRET');
         expect(backend).toContain('EMAIL_DELIVERY_CORRELATION_SECRET: ${EMAIL_DELIVERY_CORRELATION_SECRET:-}');
         expect(backend).toContain('EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS: ${EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS:-}');
         const sendGridForwards = [
@@ -43,8 +43,8 @@ describe('production email delivery webhook Compose wiring', () => {
         expect(worker).not.toContain('EMAIL_DELIVERY_WEBHOOK_SECRET');
         expect(worker).not.toContain('EMAIL_DELIVERY_CORRELATION_SECRET');
         expect(worker).not.toContain('EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS');
-        expect(compose.match(/^      EMAIL_DELIVERY_WEBHOOK_ENABLED:/gm)).toHaveLength(1);
-        expect(compose.match(/^      EMAIL_DELIVERY_WEBHOOK_SECRET:/gm)).toHaveLength(1);
+        expect(compose.match(/^      EMAIL_DELIVERY_WEBHOOK_ENABLED:/gm)).toBeNull();
+        expect(compose.match(/^      EMAIL_DELIVERY_WEBHOOK_SECRET:/gm)).toBeNull();
         expect(compose.match(/^      EMAIL_DELIVERY_CORRELATION_SECRET:/gm)).toHaveLength(1);
         expect(compose.match(/^      EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS:/gm)).toHaveLength(1);
     });
