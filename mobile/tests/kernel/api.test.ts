@@ -13,6 +13,25 @@ const ids = {
   facilityId: '00000000-0000-4000-8000-000000000003',
 };
 
+const v1Batch = {
+  protocolVersion: 1, schemaVersion: 1,
+  batchId: '00000000-0000-4000-8000-000000000009',
+  deviceId: '00000000-0000-4000-8000-000000000005',
+  principalId: ids.principalId, companyId: ids.companyId, facilityId: ids.facilityId,
+  authzVersion: 7, offlineLeaseToken: 'signed-lease', clientTimestamp: '2026-08-05T00:00:00.000Z',
+  operations: [{
+    protocolVersion: 1, schemaVersion: 1,
+    opId: '00000000-0000-4000-8000-000000000010',
+    batchId: '00000000-0000-4000-8000-000000000009',
+    deviceId: '00000000-0000-4000-8000-000000000005',
+    principalId: ids.principalId, companyId: ids.companyId, facilityId: ids.facilityId,
+    authzVersion: 7, operationType: 'WORK_ORDER_START', entityType: 'WorkOrder',
+    entityId: '00000000-0000-4000-8000-000000000011', baseVersion: '1',
+    clientTimestamp: '2026-08-05T00:00:00.000Z', payloadHash: '0'.repeat(64),
+    dependencyIds: [], idempotencyKey: 'v1-op', deviceSignature: 'A'.repeat(86), payload: {}, state: 'QUEUED',
+  }],
+};
+
 describe('mobile API schema boundary', () => {
   const value = {
     principal: {
@@ -40,6 +59,11 @@ describe('mobile API schema boundary', () => {
     expect(() => parseMobileMeResponse({
       ...value, principal: { ...value.principal, protocolVersion: 999 },
     })).toThrow(MobileProtocolError);
+    expect(() => parseMobileMeResponse({
+      ...value,
+      facilities: [{ ...value.facilities[0], manifest: { ...value.facilities[0]!.manifest, protocolVersion: 1 } }],
+    })).toThrow(MobileProtocolError);
+    expect(() => parseMobileMeResponse(value, 1)).toThrow(MobileProtocolError);
   });
 
   it('separates bootstrap leases before applying the strict /me boundary', () => {
@@ -130,6 +154,122 @@ describe('mobile API schema boundary', () => {
     await expect(request).rejects.toBeInstanceOf(MobileRequestAbortedError);
   });
 
+  it('keeps the deadline active when headers resolve but response.json hangs and ignores abort', async () => {
+    jest.useFakeTimers();
+    try {
+      const response = {
+        ok: true, status: 200, headers: { get: () => null }, json: () => new Promise<unknown>(() => undefined),
+      } as unknown as Response;
+      const fetcher = jest.fn(async () => response);
+      const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+      const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch, 5_000);
+      const request = client.pollBatch('00000000-0000-4000-8000-000000000009');
+      const rejection = expect(request).rejects.toBeInstanceOf(MobileTransportError);
+      await jest.advanceTimersByTimeAsync(5_000);
+      await rejection;
+    } finally {
+      jest.useRealTimers();
+    }
+  }, 1_000);
+
+  it('keeps caller cancellation active while a resolved response body hangs', async () => {
+    const caller = new AbortController();
+    const response = {
+      ok: true, status: 200, headers: { get: () => null }, json: () => new Promise<unknown>(() => undefined),
+    } as unknown as Response;
+    const fetcher = jest.fn(async () => response);
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+    const request = client.pollBatch('00000000-0000-4000-8000-000000000009', caller.signal);
+    caller.abort();
+    await expect(request).rejects.toBeInstanceOf(MobileRequestAbortedError);
+  }, 1_000);
+
+  it('keeps one deadline across a 401 refresh chain instead of resetting the budget', async () => {
+    jest.useFakeTimers();
+    try {
+      const unauthorized = {
+        ok: false, status: 401, headers: { get: () => null }, json: async () => ({}),
+      } as unknown as Response;
+      const session = {
+        currentAccessToken: () => 'expired-access',
+        accessTokenAfterUnauthorized: jest.fn(() => new Promise<string>(() => undefined)),
+      };
+      const client = new MobileApiClient(
+        'https://api.neryth.test', session as never, jest.fn(async () => unauthorized), 5_000,
+      );
+      const request = client.pollBatch('00000000-0000-4000-8000-000000000009');
+      const rejection = expect(request).rejects.toBeInstanceOf(MobileTransportError);
+      await jest.advanceTimersByTimeAsync(5_000);
+      await rejection;
+      expect(session.accessTokenAfterUnauthorized).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  }, 1_000);
+
+  it('uses the exact replacement token for its one 401 retry without protocol ambiguity', async () => {
+    const responses = [{
+      ok: false, status: 401, headers: { get: () => null }, json: async () => ({}),
+    }, {
+      ok: true, status: 200, headers: { get: () => null }, json: async () => ({
+        protocolVersion: 1, schemaVersion: 1, batchId: v1Batch.batchId, status: 'ACCEPTED', operations: [],
+      }),
+    }] as unknown as Response[];
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => responses.shift()!);
+    const session = {
+      currentAccessToken: () => 'expired-access',
+      accessTokenAfterUnauthorized: jest.fn(async () => 'replacement-access'),
+    };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch, 15_000, 1);
+    await expect(client.pollBatch(v1Batch.batchId, undefined, 1)).resolves.toMatchObject({ protocolVersion: 1 });
+    expect(fetcher.mock.calls.map(([, init]) => ({
+      authorization: new Headers(init?.headers).get('authorization'),
+      protocol: new Headers(init?.headers).get('x-neryth-mobile-protocol-version'),
+    }))).toEqual([
+      { authorization: 'Bearer expired-access', protocol: '1' },
+      { authorization: 'Bearer replacement-access', protocol: '1' },
+    ]);
+  });
+
+  it('keeps timer and caller listener installed through body consumption, then cleans both', async () => {
+    jest.useFakeTimers();
+    const caller = new AbortController();
+    const removeListener = jest.spyOn(caller.signal, 'removeEventListener');
+    try {
+      let resolveBody!: (body: unknown) => void;
+      const body = new Promise<unknown>((resolve) => { resolveBody = resolve; });
+      const response = {
+        ok: true, status: 200, headers: { get: () => null }, json: () => body,
+      } as unknown as Response;
+      const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+      const client = new MobileApiClient('https://api.neryth.test', session as never, jest.fn(async () => response));
+      const request = client.pollBatch(v1Batch.batchId, caller.signal, 1);
+      await Promise.resolve();
+      expect(jest.getTimerCount()).toBe(1);
+      resolveBody({ protocolVersion: 1, schemaVersion: 1, batchId: v1Batch.batchId, status: 'ACCEPTED', operations: [] });
+      await expect(request).resolves.toMatchObject({ protocolVersion: 1 });
+      expect(jest.getTimerCount()).toBe(0);
+      expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    } finally {
+      removeListener.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('negotiates a protocol-1 batch without conflicting header or response versions', async () => {
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
+      ok: true, status: 202, headers: { get: () => null },
+      json: async () => ({
+        protocolVersion: 1, schemaVersion: 1, batchId: v1Batch.batchId, status: 'ACCEPTED', operations: [],
+      }),
+    } as unknown as Response));
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+    await expect(client.submitBatchWire(JSON.stringify(v1Batch))).resolves.toMatchObject({ protocolVersion: 1 });
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('x-neryth-mobile-protocol-version')).toBe('1');
+  });
+
   it('keeps the N-1 wire strict and infers one final empty change page locally', async () => {
     const pages = [{
       protocolVersion: 1, schemaVersion: 1, cursor: null, nextCursor: 'opaque-next',
@@ -142,15 +282,17 @@ describe('mobile API schema boundary', () => {
     }, {
       protocolVersion: 1, schemaVersion: 1, cursor: 'opaque-next', nextCursor: 'opaque-next', changes: [],
     }];
-    const fetcher = jest.fn(async () => ({
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
       ok: true, status: 200, headers: { get: () => null }, json: async () => pages.shift(),
     } as unknown as Response));
     const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
-    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch, 15_000, 1);
     const full = await client.changes(ids.facilityId, null, 1);
     expect(full.hasMore).toBe(true);
     const empty = await client.changes(ids.facilityId, full.nextCursor, 1);
     expect(empty.hasMore).toBe(false);
     expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-neryth-mobile-protocol-version')))
+      .toEqual(['1', '1']);
   });
 });

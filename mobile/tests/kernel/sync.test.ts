@@ -310,7 +310,7 @@ describe('offline authorization and durable sync', () => {
     const api = { pollBatch: jest.fn().mockRejectedValue(error), submitBatchWire: jest.fn() };
     await expect(new MobileSyncEngine(database, api as never, () => authorization(), () => 1_000, () => 0.5)
       .kick(batch.batchId)).rejects.toBe(error);
-    expect(api.pollBatch).toHaveBeenCalledWith(batch.batchId);
+    expect(api.pollBatch).toHaveBeenCalledWith(batch.batchId, undefined, 2);
     expect(api.submitBatchWire).not.toHaveBeenCalled();
     const runtime = database.runs.find(({ sql }) => sql.includes('UPDATE sync_batch_runtime SET state=?,attempt_count=?'));
     expect(runtime?.params.slice(0, 2)).toEqual(['ACCEPTED', 2]);

@@ -139,7 +139,7 @@ export class MobileSyncEngine {
     if (!receipt) {
       try {
         receipt = durable.runtimeState === 'ACCEPTED'
-          ? await this.api.pollBatch(batchId)
+          ? await this.api.pollBatch(batchId, undefined, durable.batch.protocolVersion)
           : await this.api.submitBatchWire(durable.wireBatchJson);
         // Keep an acknowledged server receipt in memory until its entire
         // SQLite transaction commits. A temporary SQLITE_FULL must never

@@ -147,10 +147,19 @@ device proof, pilot readiness, or store readiness.
   A differing supplied key returns HTTP 409
   `MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT`; an identical key is a
   metadata-only no-op guarded by the active device session predicate.
-- Every mobile API call now has a 15-second default cancellation boundary that
-  settles even if a hostile fetch implementation ignores AbortSignal. Caller
-  cancellation remains distinct from retryable transport loss, while response
-  protocol N/N-1 and schema versions are enforced before any success is used.
+- Every mobile API call now has one 15-second end-to-end cancellation boundary
+  spanning fetch, body consumption, parsing, and the single 401 refresh/retry.
+  It settles even if a hostile fetch or response body ignores AbortSignal,
+  keeps caller cancellation distinct from retryable transport loss, and cleans
+  timers/listeners only after the whole lifecycle ends. The retry uses the
+  exact replacement token returned by the session instead of rereading a
+  potentially stale token.
+- Protocol negotiation is real rather than parser-only: mobile sends a strict
+  protocol header on snapshot/bootstrap/lease/change requests and keeps batch
+  body, retry header, poll expectation, and response version unambiguous.
+  Backend v1 submit/replay/poll uses the persisted batch version; changes,
+  principal, manifest, and lease responses mirror validated request version 1
+  or 2. Unsupported versions fail canonically and public v1 pages add no field.
 - Full-jitter backoff now starts with the specified 2-second cap. Durable-load
   corruption is quarantined without starving adjacent ready batches; database
   load failures use bounded recovery. An acknowledged receipt survives local
@@ -184,12 +193,12 @@ god-dashboard file was changed.
 ## Verification evidence
 
 - Shared: typecheck PASS; build PASS; legacy barrel PASS; **19/19 tests PASS**.
-- Backend focused mobile protocol/sync: **23/23 PASS**.
+- Backend focused mobile protocol/sync/auth/route negotiation: **33/33 PASS**.
 - Backend typecheck, ESLint, build: PASS.
-- Full backend: **213 files / 4,187 tests PASS**, 98 existing environment-policy
+- Full backend: **213 files / 4,193 tests PASS**, 98 existing environment-policy
   skips, 0 failures.
 - Mobile typecheck and ESLint: PASS.
-- Mobile: **2 unit + 59 hostile kernel + 15 component = 76/76 PASS**.
+- Mobile: **2 unit + 65 hostile kernel + 15 component = 82/82 PASS**.
 - Mobile contract: **27/27 PASS**.
 - Expo Doctor: **20/20 PASS**.
 - Frontend ESLint/build and **123 files / 2,537 tests PASS**.
@@ -206,10 +215,9 @@ god-dashboard file was changed.
 - Diff whitespace check: PASS.
 
 The optional branch-wide `check:no-new-any` diagnostic does not pass against
-the immutable pre-mobile base: it reports 253 explicit-any occurrences across
-the larger Mobile V1 backend implementation. This final remediation wave adds
-none of those reported occurrences; eliminating that broader debt remains a
-separate typed-backend hardening task.
+the immutable pre-mobile base: it reports 263 explicit-any occurrences across
+the larger Mobile V1 backend implementation and its test harnesses. Eliminating
+that broader debt remains a separate typed-backend hardening task.
 
 ## Explicit limits and remaining Task 5B work
 
