@@ -330,6 +330,47 @@ systemctl list-timers 'neryth-*'
 Monitor 5 dakikada, WAL saatte, logical backup gecelik ve physical PITR base haftalık çalışır.
 Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back edilir.
 
+## 10.1 Dış aday 100 VU / 30 dakika gate
+
+Bu gate, beş dakikalık `07-release-100vu.js` yerel backend/DB regresyon zarfının yerine geçmez; onu
+tamamlayan pre-DNS dış-origin soak’tır. Owner-only (`0600`) manifest şu exact alanları içerir:
+
+- release SHA; `https://app.neryth.com`, aday IP ve pinned `neryth-candidate` SSH alias’ı;
+- canonical repo/state yolları ve backend/worker/frontend `sha256:<64hex>` runtime image ID’leri;
+- immutable workload: 100 VU, 1.800 saniye, `/` + `/login`, tek VU’dan her 10 iterasyonda DB
+  readiness;
+- taze VIEWER token’larıyla foreign-tenant work-order ID, same-tenant foreign-facility work-order ID
+  ve VIEWER RBAC probe’u. Token ve resource sample ayrıntıları receipt’e yazılmaz.
+
+Önce local/SSH target sözleşmesi:
+
+```bash
+./scripts/run-server-switch-candidate-gate.sh --dry-run \
+  --expected-sha <full-40hex> \
+  --manifest /absolute/private/candidate-manifest.json \
+  --result-dir /absolute/private/candidate-evidence
+```
+
+Load testi dış sistem trafiğidir. Tam bu SHA için action-time owner onayı
+`RUN_SERVER_SWITCH_CANDIDATE_LOAD:<full-40hex>` güvenli secret injection ile verildikten sonra aynı
+komut `--apply` ile çalıştırılır. `RELEASE_EVIDENCE_SIGNING_FINGERPRINT` tam 40-hex pinned private-key
+fingerprint’idir. Runner Host override kullanır, strict SSH ile 15 saniyede bir target resource sample
+alır, threshold ihlalinde non-zero çıkar ve receipt’i detached GPG imzasıyla hemen read-back eder.
+
+DNS onayından hemen önce fresh receipt tekrar tüketilir:
+
+```bash
+./scripts/verify-server-switch-candidate-receipt.sh \
+  --expected-sha <full-40hex> \
+  --target-ip <candidate-ip> \
+  --receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
+  --signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc
+```
+
+Receipt 24 saatten eskiyse; p95 `>=400 ms`; hata `>=%0,5`; herhangi bir 429/drop/hostile failure;
+CPU load/core `>=0,85`; host memory `>=%85`; disk/container sınırı ihlali; SHA/IP/image veya imza
+fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
+
 ## 11. T-24 saat freeze
 
 - Release SHA ve image digest dondurulur.
@@ -338,6 +379,7 @@ Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back e
 - Open incident, stale backup/WAL veya queue backlog yok.
 - GO authority ve pre/post-write rollback kararı imzalanır.
 - `CUTOVER_WRITE_MODE=blocked` test edilir.
+- Signed dış-aday receipt exact SHA/IP/image ID’leriyle tekrar doğrulanır.
 
 ## 12. Pazar 02:00–04:00 cutover
 
@@ -409,7 +451,8 @@ stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu ad
 ### 02:00
 
 Signed target restore evidence ve source checkpoint birlikte GO almadan bu faz başlamaz. Owner’ın
-Cloudflare mutation onayından sonra origin exact yeni IP’ye çevrilir. Cache purge yalnız
+Cloudflare mutation onayından hemen önce `verify-server-switch-candidate-receipt.sh` fresh PASS
+vermelidir. Bundan sonra origin exact yeni IP’ye çevrilir. Cache purge yalnız
 scope’u doğrulanmış token ve gereken URL/zone için yapılır. Farklı ağlardan DNS, certificate,
 landing, SPA, API ve blocked-write kontrol edilir.
 

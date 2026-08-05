@@ -19,6 +19,7 @@ test('authoritative plan contains every approved cutover decision and honest rol
     'Yedi günlük', 'NO-GO', 'support.neryth@gmail.com',
     'listBuckets', 'readFiles', 'readBucketRetentions', 'readBucketEncryption',
     'verify-app-storage.sh --verify', 'allPrivate', 'SSE-B2 AES-256',
+    '08-server-switch-candidate-100vu.js', 'verify-server-switch-candidate-receipt.sh',
   ]) assert.match(markdown, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.doesNotMatch(markdown, /her an tamamen temiz|yalnız yazma yetkili|kullanıcı tarafı kesinti \| saniyeler/i);
 });
@@ -48,6 +49,7 @@ test('operator runbook uses implemented commands and explicit external approval 
     'pitr-base-backup.sh', 'pitr-drill.sh', 'commission-identity-email.mjs',
     'install-production-schedules.sh', 'record-monitor-alert-evidence.sh',
     'verify-app-storage.sh --dry-run', 'verify-app-storage.sh --verify',
+    'run-server-switch-candidate-gate.sh --dry-run', 'verify-server-switch-candidate-receipt.sh',
     'CONFIRM_MONITOR_ALERT_DELIVERED', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
