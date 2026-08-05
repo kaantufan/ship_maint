@@ -4,9 +4,20 @@
 CREATE OR REPLACE FUNCTION "mobile_attachment_upload_immutable_guard"() RETURNS trigger AS $$
 DECLARE
   current_clock TIMESTAMP(3);
+  late_initialization_reopen_disallowed_changed BOOLEAN;
   late_initialization_reopen BOOLEAN;
 BEGIN
   current_clock := clock_timestamp();
+  late_initialization_reopen_disallowed_changed :=
+    (to_jsonb(OLD) - ARRAY[
+      'providerLifecycle', 'providerUploadHash', 'providerUploadIdCiphertext',
+      'uploadExpiresAt', 'providerAbsentConfirmedAt', 'storageDeletedAt', 'updatedAt'
+    ]::text[])
+      IS DISTINCT FROM
+    (to_jsonb(NEW) - ARRAY[
+      'providerLifecycle', 'providerUploadHash', 'providerUploadIdCiphertext',
+      'uploadExpiresAt', 'providerAbsentConfirmedAt', 'storageDeletedAt', 'updatedAt'
+    ]::text[]);
   late_initialization_reopen :=
     OLD."state" = 'REJECTED' AND NEW."state" = 'REJECTED'
     AND OLD."providerLifecycle" = 'ABSENT' AND NEW."providerLifecycle" = 'MULTIPART'
@@ -19,7 +30,8 @@ BEGIN
     AND NEW."cleanupLeaseExpiresAt" = OLD."cleanupLeaseExpiresAt"
     AND NEW."cleanupAction" = 'ABORT'
     AND NEW."cleanupReason" = 'LATE_INITIALIZATION_RECOVERY'
-    AND NEW."cleanupAvailableAt" IS NOT NULL;
+    AND NEW."cleanupAvailableAt" IS NOT NULL
+    AND NOT late_initialization_reopen_disallowed_changed;
 
   IF OLD."id" IS DISTINCT FROM NEW."id"
      OR OLD."companyId" IS DISTINCT FROM NEW."companyId"

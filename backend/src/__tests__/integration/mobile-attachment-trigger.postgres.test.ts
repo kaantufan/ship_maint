@@ -460,6 +460,22 @@ UPDATE attachment_probe SET
   "cleanupAvailableAt" = clock_timestamp()
 WHERE "id" = 'terminal-expired';
 
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "providerLifecycle" = 'MULTIPART',
+      "providerUploadHash" = repeat('e', 64), "providerUploadIdCiphertext" = 'late-ciphertext',
+      "uploadExpiresAt" = clock_timestamp() + interval '15 minutes',
+      "providerAbsentConfirmedAt" = NULL, "storageDeletedAt" = NULL,
+      "cleanupAttemptCount" = "cleanupAttemptCount" + 1
+    WHERE "id" = 'terminal-expired';
+    RAISE EXCEPTION 'expected exact-delta terminal late reopen rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('terminal provider absence cannot be reversed' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
 UPDATE attachment_probe SET
   "providerLifecycle" = 'MULTIPART',
   "providerUploadHash" = repeat('e', 64), "providerUploadIdCiphertext" = 'late-ciphertext',

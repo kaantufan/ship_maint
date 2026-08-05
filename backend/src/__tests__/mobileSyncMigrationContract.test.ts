@@ -147,7 +147,8 @@ describe('mobile durable sync migration contract', () => {
         expect(evidenceIdempotency).toContain('mobile attachment provider allocation requires a live initialization owner');
         const lateRecoveryFencing = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[9], 'migration.sql'), 'utf8');
         expect(crypto.createHash('sha256').update(lateRecoveryFencing).digest('hex'))
-            .toBe('408b12b3ed8c3ede1025cd312404d856f1e11f52ad05cfd8caa4a3931274ee8f');
+            .toBe('22f566c08c43a63e97fe65082d1aa7a4b525d4af096f2cf15f1bc40ed7cbab4a');
+        expect(lateRecoveryFencing).toContain('late_initialization_reopen_disallowed_changed');
         expect(lateRecoveryFencing).toContain('late_initialization_reopen');
         expect(lateRecoveryFencing).toContain("NEW.\"cleanupReason\" = 'LATE_INITIALIZATION_RECOVERY'");
         expect(lateRecoveryFencing).toContain('AND NOT late_initialization_reopen');
