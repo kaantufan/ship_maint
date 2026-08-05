@@ -410,6 +410,12 @@ jobs:
           npx --yes expo-doctor@1.20.1
           npx expo config --type public >/dev/null
 
+      - name: Generate native projects and verify Apple privacy manifest
+        working-directory: mobile
+        run: |
+          npx expo prebuild --clean --no-install
+          bash ../scripts/mobile-security/privacy-diff.sh
+
       - name: Audit mobile production dependencies (high+)
         working-directory: mobile
         run: npm audit --audit-level=high --omit=dev

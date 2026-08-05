@@ -69,7 +69,8 @@ Review notes must explain invite-only access, the demo workflow, offline/server 
 
 ## Submission blockers
 
-- Native iOS Privacy Manifest does not yet match the expected collected-data inventory.
+- Source-configured and clean-prebuild iOS Privacy Manifests match; the signed
+  archive privacy report and embedded SDK manifests have not been reconciled.
 - Apple Privacy Nutrition Label and Google Data Safety forms have not been reconciled against the signed binary and backend behavior.
 - App Review/Play review demo tenant and deletion web URL have not been commissioned.
 - EN/TR/AR copy has not completed human/legal review; eight additional locale packs are absent.

@@ -6,27 +6,39 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 EXPECTED="${1:-$REPO_ROOT/docs/mobile-v1/privacy/PrivacyInfo.expected.xcprivacy}"
 ACTUAL="${2:-$REPO_ROOT/mobile/ios/NerythCMMS/PrivacyInfo.xcprivacy}"
 
-for path in "$EXPECTED" "$ACTUAL"; do
-  if [[ ! -f "$path" ]]; then
-    echo "FAIL: privacy manifest missing: $path" >&2
+for manifest_path in "$EXPECTED" "$ACTUAL"; do
+  if [[ ! -f "$manifest_path" ]]; then
+    echo "FAIL: privacy manifest missing: $manifest_path" >&2
     exit 1
   fi
-  plutil -lint "$path" >/dev/null
 done
 
-PRIVACY_TEMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$PRIVACY_TEMP_DIR"' EXIT
-plutil -convert json -o "$PRIVACY_TEMP_DIR/expected.json" "$EXPECTED"
-plutil -convert json -o "$PRIVACY_TEMP_DIR/actual.json" "$ACTUAL"
+if command -v plutil >/dev/null 2>&1; then
+  plutil -lint "$EXPECTED" >/dev/null
+  plutil -lint "$ACTUAL" >/dev/null
+fi
 
-export PRIVACY_EXPECTED_JSON="$PRIVACY_TEMP_DIR/expected.json"
-export PRIVACY_ACTUAL_JSON="$PRIVACY_TEMP_DIR/actual.json"
+export PRIVACY_EXPECTED_PLIST="$EXPECTED"
+export PRIVACY_ACTUAL_PLIST="$ACTUAL"
+export PRIVACY_MOBILE_PACKAGE="$REPO_ROOT/mobile/package.json"
 node <<'NODE'
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
+const { createRequire } = require('node:module');
 
-const expected = JSON.parse(readFileSync(process.env.PRIVACY_EXPECTED_JSON, 'utf8'));
-const actual = JSON.parse(readFileSync(process.env.PRIVACY_ACTUAL_JSON, 'utf8'));
+const requireFromMobile = createRequire(process.env.PRIVACY_MOBILE_PACKAGE);
+const plistModule = requireFromMobile('@expo/plist');
+const plist = plistModule.default ?? plistModule;
+const parseManifest = (file) => {
+  try {
+    return plist.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    console.error(`FAIL: invalid privacy manifest ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+};
+const expected = parseManifest(process.env.PRIVACY_EXPECTED_PLIST);
+const actual = parseManifest(process.env.PRIVACY_ACTUAL_PLIST);
 const canonical = (value) => {
   if (Array.isArray(value)) return value.map(canonical).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));

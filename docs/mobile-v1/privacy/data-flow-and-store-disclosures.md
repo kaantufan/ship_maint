@@ -45,11 +45,12 @@ contracts—not only this TypeScript source review.
 
 ## Apple Privacy Manifest draft
 
-The generated file currently at `mobile/ios/NerythCMMS/PrivacyInfo.xcprivacy`
-declares three required-reason API categories and an empty
-`NSPrivacyCollectedDataTypes` array. That empty array is **not accepted as proof
-that the app collects no data**: the mobile client transmits identifiers and
-user-generated maintenance content to Neryth.
+The Expo app configuration now declares three required-reason API categories
+and the reviewed collected-data inventory. A clean CNG prebuild produces
+`mobile/ios/NerythCMMS/PrivacyInfo.xcprivacy` with the same canonical content.
+This source/generated match is not signed-binary proof: the mobile client
+transmits identifiers and user-generated maintenance content to Neryth, and the
+archive privacy report still has to reconcile every embedded SDK.
 
 The proposed source-controlled target for review is
 [`PrivacyInfo.expected.xcprivacy`](PrivacyInfo.expected.xcprivacy). It keeps the

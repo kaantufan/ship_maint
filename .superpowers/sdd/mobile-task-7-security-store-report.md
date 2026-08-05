@@ -17,7 +17,7 @@ Overall state: **ARTIFACTS IMPLEMENTED; RELEASE NOT READY**
 - Added an evidence-bounded OWASP MASVS 2.1 / MASTG 2.0 control map. It distinguishes source/test evidence from physical-device evidence and makes no compliance claim.
 - Added a threat model covering cross-company and cross-facility access, offline lease abuse, lost/stolen devices, SQLCipher key loss, attachment poisoning/privacy, deep links, push, reconnect/DoS, replica inconsistency, privacy drift, and supply-chain compromise.
 - Added data-flow, Apple Privacy Manifest/Nutrition Label, and Google Data Safety drafts with explicit retention/deletion/processor decisions still blocking release.
-- Added a fail-closed expected iOS privacy manifest and diff helper. The helper intentionally fails while the generated native manifest has an empty collected-data inventory.
+- Added a fail-closed expected iOS privacy manifest and cross-platform diff helper. A follow-up Expo app-config change now produces the reviewed collected-data inventory during clean CNG prebuild.
 - Added incident/kill-switch/recovery and lost-device/RPO runbooks. They preserve the distinction between device-saved, syncing, server-accepted, and server-applied work and document that locally pending work can be unrecoverable after device/key loss.
 
 ### Store and rollout
@@ -72,7 +72,7 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 | `bash -n scripts/mobile-security/*.sh stress-test/mobile-v1/run.sh` | PASS | Shell syntax |
 | `npx eslint scripts/mobile-security/*.mjs --config scripts/eslint.config.cjs --max-warnings 0` | PASS | Owned Node validator lint; stress-test tooling is intentionally excluded by repository lint config and covered by its contract/k6 parse gates |
 | `plutil -lint docs/mobile-v1/privacy/PrivacyInfo.expected.xcprivacy` | PASS | Expected privacy plist syntax |
-| `scripts/mobile-security/privacy-diff.sh` | **KNOWN RELEASE BLOCKER**, exit 1 | Native manifest collected-data array is empty; expected/native canonical hashes differ |
+| `npx expo prebuild --clean --no-install && scripts/mobile-security/privacy-diff.sh` | PASS — canonical SHA-256 `b9773a0c19e36bfc9de604451678aed2dd095dd0cc6f9f6ee2a64c002c1e99db` | Source-configured native manifest matches the reviewed inventory; signed-archive reconciliation remains external |
 | `scripts/mobile-security/scan-secrets.sh` | PASS — 2,339 tracked/unignored files; values suppressed | No high-signal live secret; one exact existing synthetic AI-test fixture is hash-allowlisted rather than skipping files |
 | `scripts/mobile-security/generate-sbom.sh <temp>` | PASS — CycloneDX, 1,034 components | Helper creates and validates a non-empty mobile SBOM |
 | Attestation generator + verifier against a temporary test subject | PASS as `UNSIGNED_DRAFT`, 6 input digests | Shape/digest helper works and does not claim signed provenance |
@@ -88,7 +88,7 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 - **NOT RUN:** App Store Connect/Play Console privacy/data-safety forms, TestFlight/Play pilot, screenshots, review demo tenant, deletion URL, listing submission, review, phased/staged rollout, or halt.
 - **NOT RUN:** signed `.ipa`/`.aab`, Apple/Google signing, GitHub artifact attestation generation/verification, notarization/store processing, SBOM retention, or immutable artifact upload. Only an unsigned helper contract test ran.
 - **NOT RUN:** Redis adapter, redundant replicas, PgBouncer, HA Redis, object storage/scanner, worker failover, DB/Redis/object restore, or infrastructure deployment. The output is a reviewed plan only.
-- **BLOCKED:** privacy manifest reconciliation. The generated native manifest still declares an empty collected-data inventory.
+- **NOT RUN:** signed-archive privacy reconciliation. The clean source prebuild matches the expected manifest, but the signed IPA privacy report and embedded SDK manifests remain external evidence.
 - **OPEN MODERATE RISK:** all high/critical dependency gates are clean. Frontend retains two moderate React Router findings requiring a planned major v7 migration; mobile retains 11 moderate Expo/xcode→uuid findings requiring a reviewed breaking upgrade. Task 7 does not own these package migrations.
 - **BLOCKED:** exact data retention periods, APNs/FCM processor classification, public account-deletion URL, fleet-wide kill switch/operator UI, production RPO/RTO/SLOs, provider/topology, and human/legal review.
 
@@ -105,11 +105,11 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 - Rechecked scope: only the four owned path groups are included; shared dirty work remains untouched.
 - Rechecked claims: local parse/static/helper evidence is labeled separately from device, store, distributed, signing, infrastructure, and production proof.
 - Rechecked destructive/credential behavior: no secrets are committed or printed; distributed credentials must remain outside the repo; known production hosts are denied; no deploy/submission/migration occurred.
-- Rechecked failure semantics: high/critical dependency audits now pass on fresh HEAD; privacy drift remains nonzero and release-blocking and was not weakened for a green report.
+- Rechecked failure semantics: high/critical dependency audits pass; privacy diff still fails on empty or divergent generated manifests and now passes only because app config declares the reviewed inventory.
 
 ## Required next steps
 
-1. Reconcile `app.json`/generated native Privacy Manifest with the reviewed inventory, then rerun the fail-closed privacy diff.
+1. Export the signed IPA privacy report and reconcile embedded SDK manifests, App Privacy answers, packet-capture domains and this reviewed inventory.
 2. Plan the frontend React Router v7 migration and assess the mobile Expo/xcode→uuid moderate chain through a reviewed SDK upgrade; do not apply breaking force fixes blindly.
 3. Refresh hardening evidence hashes/diffs at the implementation commit, approve Option 2 assumptions, and implement through separately approved source/infrastructure changes.
 4. Commission ephemeral synthetic tenants/credentials and a production-like isolated topology; run credentialed dry, distributed, fairness, failover, and recovery gates.

@@ -4,11 +4,29 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const test = require('node:test');
 const { PNG } = require('pngjs');
+const plistModule = require('@expo/plist');
 
 const mobileRoot = path.resolve(__dirname, '../..');
 const app = require(path.join(mobileRoot, 'app.json')).expo;
 const eas = require(path.join(mobileRoot, 'eas.json'));
 const pkg = require(path.join(mobileRoot, 'package.json'));
+const plist = plistModule.default ?? plistModule;
+
+const canonicalize = (value) => {
+  if (Array.isArray(value)) {
+    return value
+      .map(canonicalize)
+      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonicalize(value[key])])
+    );
+  }
+  return value;
+};
 
 const pluginOptions = (name) => {
   const entry = app.plugins.find((plugin) =>
@@ -93,6 +111,25 @@ test('uses HTTPS-only transport and an explicit minimal permission allowlist', (
   assert.equal(app.ios.infoPlist.NSMicrophoneUsageDescription, undefined);
   assert.equal(app.ios.infoPlist.NSUserTrackingUsageDescription, undefined);
   assert.match(app.ios.infoPlist.NSCameraUsageDescription, /private maintenance evidence/i);
+});
+
+test('keeps the reviewed Apple privacy inventory authoritative in Expo config', () => {
+  const expectedManifestPath = path.resolve(
+    mobileRoot,
+    '../docs/mobile-v1/privacy/PrivacyInfo.expected.xcprivacy'
+  );
+  const expectedManifest = plist.parse(fs.readFileSync(expectedManifestPath, 'utf8'));
+  const build = pluginOptions('expo-build-properties');
+
+  assert.equal(app.ios.privacyManifests.NSPrivacyTracking, false);
+  assert.deepEqual(app.ios.privacyManifests.NSPrivacyTrackingDomains, []);
+  assert.ok(app.ios.privacyManifests.NSPrivacyCollectedDataTypes.length > 0);
+  assert.deepEqual(
+    canonicalize(app.ios.privacyManifests),
+    canonicalize(expectedManifest),
+    'Expo privacy config must match the reviewed store inventory'
+  );
+  assert.equal(build.ios.privacyManifestAggregationEnabled, true);
 });
 
 test('removes the legacy prototype dependency surface', () => {
