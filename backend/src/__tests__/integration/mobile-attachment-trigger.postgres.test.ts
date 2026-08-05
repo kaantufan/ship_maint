@@ -97,12 +97,16 @@ INSERT INTO "companies" ("id", "name", "subdomain", "updatedAt") VALUES
 INSERT INTO "facilities" ("id", "name", "sector", "companyId", "updatedAt") VALUES
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Fixture Facility', 'MARITIME', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', clock_timestamp());
 INSERT INTO "users" ("id", "email", "passwordHash", "name", "role", "status", "companyId", "updatedAt") VALUES
-  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'mobile-concurrency@example.invalid', 'fixture-only', 'Fixture User', 'TECHNICIAN', 'APPROVED', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', clock_timestamp());
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'mobile-concurrency@example.invalid', 'fixture-only', 'Fixture User', 'TECHNICIAN', 'APPROVED', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', clock_timestamp()),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccd', 'mobile-concurrency-2@example.invalid', 'fixture-only', 'Fixture User 2', 'TECHNICIAN', 'APPROVED', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', clock_timestamp());
 INSERT INTO "mobile_devices" (
   "id", "companyId", "userId", "installationId", "deviceName", "platform", "isActive", "updatedAt"
 ) VALUES (
   'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'fixture-installation', 'Fixture Device', 'IOS', true, clock_timestamp()
+), (
+  'dddddddd-dddd-4ddd-8ddd-ddddddddddde', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  'cccccccc-cccc-4ccc-8ccc-cccccccccccd', 'fixture-installation-2', 'Fixture Device 2', 'ANDROID', true, clock_timestamp()
 );
 `;
 
@@ -112,6 +116,8 @@ function actualAttachmentInsert(input: {
     idempotencyKey: string;
     allocationId: string;
     byteSize?: number;
+    userId?: string;
+    deviceId?: string;
 }): string {
     return String.raw`
 INSERT INTO "mobile_attachment_uploads" (
@@ -122,7 +128,7 @@ INSERT INTO "mobile_attachment_uploads" (
   "cleanupAction", "cleanupReason", "updatedAt"
 ) VALUES (
   '${input.id}', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-  'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  '${input.userId ?? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}', '${input.deviceId ?? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}',
   '${input.evidenceId}', '${input.idempotencyKey}', repeat('a', 64), 'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   'evidence.jpg', 'image/jpeg', ${input.byteSize ?? 128}, repeat('b', 64), 'mobile-private/${input.id}',
   '${input.allocationId}', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
@@ -431,6 +437,50 @@ BEGIN
   END;
 END $probe$;
 
+-- A terminal ABSENT row may be reopened only under a live cleanup owner and
+-- the exact late-initialization recovery shape.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "providerLifecycle" = 'MULTIPART',
+      "providerUploadHash" = repeat('e', 64), "providerUploadIdCiphertext" = 'late-ciphertext',
+      "providerAbsentConfirmedAt" = NULL, "storageDeletedAt" = NULL,
+      "cleanupReason" = 'WRONG_RECOVERY_REASON', "cleanupAvailableAt" = clock_timestamp()
+    WHERE "id" = 'terminal-live';
+    RAISE EXCEPTION 'expected over-broad terminal late reopen rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('terminal provider absence cannot be reversed' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+UPDATE attachment_probe SET
+  "cleanupAction" = 'ABORT',
+  "cleanupReason" = 'LATE_INITIALIZATION_RECOVERY',
+  "cleanupAvailableAt" = clock_timestamp()
+WHERE "id" = 'terminal-expired';
+
+UPDATE attachment_probe SET
+  "providerLifecycle" = 'MULTIPART',
+  "providerUploadHash" = repeat('e', 64), "providerUploadIdCiphertext" = 'late-ciphertext',
+  "uploadExpiresAt" = clock_timestamp() + interval '15 minutes',
+  "providerAbsentConfirmedAt" = NULL, "storageDeletedAt" = NULL
+WHERE "id" = 'terminal-expired';
+
+DO $probe$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM attachment_probe
+    WHERE "id" = 'terminal-expired'
+      AND "providerLifecycle" = 'MULTIPART'
+      AND "storageDeletedAt" IS NULL
+      AND "providerAbsentConfirmedAt" IS NULL
+      AND "cleanupReason" = 'LATE_INITIALIZATION_RECOVERY'
+  ) THEN
+    RAISE EXCEPTION 'expected exact terminal late reopen to retain quota';
+  END IF;
+END $probe$;
+
 SELECT 'HOSTILE_ATTACHMENT_TRIGGER_PROBE_PASS';
 `;
 
@@ -560,9 +610,18 @@ ${actualAttachmentInsert({
             timeout: 30_000,
         });
 
-        const quotaTransaction = (suffix: '1' | '2', sleep: boolean) => String.raw`
+        const quotaTransaction = (suffix: '1' | '2', sleep: boolean) => {
+            const userId = suffix === '1'
+                ? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+                : 'cccccccc-cccc-4ccc-8ccc-cccccccccccd';
+            const deviceId = suffix === '1'
+                ? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+                : 'dddddddd-dddd-4ddd-8ddd-ddddddddddde';
+            return String.raw`
 BEGIN;
-SELECT pg_advisory_xact_lock(hashtextextended('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:cccccccc-cccc-4ccc-8ccc-cccccccccccc:dddddddd-dddd-4ddd-8ddd-dddddddddddd', 0));
+SELECT pg_advisory_xact_lock(hashtextextended('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:${deviceId}:40000000-0000-4000-8000-00000000000${suffix}', 0));
+SELECT pg_advisory_xact_lock(hashtextextended('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:${userId}:${deviceId}', 0));
+SELECT pg_advisory_xact_lock(hashtextextended('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:mobile-attachment-facility-quota', 0));
 ${sleep ? 'SELECT pg_sleep(0.15);' : ''}
 INSERT INTO "mobile_attachment_uploads" (
   "id", "companyId", "facilityId", "userId", "deviceId",
@@ -574,7 +633,7 @@ INSERT INTO "mobile_attachment_uploads" (
 SELECT
   '44000000-0000-4000-8000-00000000000${suffix}',
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-  'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  '${userId}', '${deviceId}',
   '40000000-0000-4000-8000-00000000000${suffix}', 'quota-concurrent-reservation-000${suffix}', repeat('c', 64),
   'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'quota.jpg', 'image/jpeg', 100,
   repeat('d', 64), 'mobile-private/quota-${suffix}', 'allocation-quota-${suffix}',
@@ -589,6 +648,7 @@ WHERE (
 ) <= 1000;
 COMMIT;
 `;
+        };
         await Promise.all([
             runConcurrentPsql(parsed, quotaTransaction('1', true)),
             runConcurrentPsql(parsed, quotaTransaction('2', false)),

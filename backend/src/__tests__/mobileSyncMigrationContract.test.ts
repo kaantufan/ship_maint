@@ -15,7 +15,8 @@ describe('mobile durable sync migration contract', () => {
                 || entry.includes('mobile_attachment_provider_deadline_fencing')
                 || entry.includes('mobile_attachment_claim_phase_fencing')
                 || entry.includes('mobile_attachment_guc_removal_fencing')
-                || entry.includes('mobile_attachment_client_evidence_idempotency'))
+                || entry.includes('mobile_attachment_client_evidence_idempotency')
+                || entry.includes('mobile_attachment_late_recovery_fencing'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
@@ -27,6 +28,7 @@ describe('mobile durable sync migration contract', () => {
             '20260805090000_mobile_attachment_claim_phase_fencing',
             '20260805100000_mobile_attachment_guc_removal_fencing',
             '20260805110000_mobile_attachment_client_evidence_idempotency',
+            '20260805120000_mobile_attachment_late_recovery_fencing',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -143,6 +145,12 @@ describe('mobile durable sync migration contract', () => {
         expect(evidenceIdempotency).toContain('mobile attachment client upload token requires a live initialization owner');
         expect(evidenceIdempotency).toContain('mobile attachment initialization claim is invalid');
         expect(evidenceIdempotency).toContain('mobile attachment provider allocation requires a live initialization owner');
+        const lateRecoveryFencing = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[9], 'migration.sql'), 'utf8');
+        expect(crypto.createHash('sha256').update(lateRecoveryFencing).digest('hex'))
+            .toBe('408b12b3ed8c3ede1025cd312404d856f1e11f52ad05cfd8caa4a3931274ee8f');
+        expect(lateRecoveryFencing).toContain('late_initialization_reopen');
+        expect(lateRecoveryFencing).toContain("NEW.\"cleanupReason\" = 'LATE_INITIALIZATION_RECOVERY'");
+        expect(lateRecoveryFencing).toContain('AND NOT late_initialization_reopen');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

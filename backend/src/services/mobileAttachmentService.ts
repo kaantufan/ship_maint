@@ -703,6 +703,7 @@ export function createMobileAttachmentService(dependencies: {
             if (typeof tx.$executeRaw === 'function') {
                 await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${auth.user.companyId}:${auth.device.id}:${request.clientEvidenceId}`}, 0)) /* companyId device client evidence */`);
                 await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${auth.user.companyId}:${auth.user.id}:${auth.device.id}`}, 0)) /* companyId principal device */`);
+                await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${auth.user.companyId}:${request.facilityId}:mobile-attachment-facility-quota`}, 0)) /* companyId facility attachment quota */`);
             }
             const existing = await tx.mobileAttachmentUpload.findFirst({
                 where: {
@@ -860,38 +861,112 @@ export function createMobileAttachmentService(dependencies: {
                 if (!current || current.state !== 'REJECTED') return;
                 if (current.providerLifecycle === 'ABSENT'
                     && current.storageDeletedAt && current.providerAbsentConfirmedAt) {
-                    const deadlineAt = Date.now() + providerPipelineTimeoutMs;
-                    let status = await boundedProviderCall((signal) => provider.abort({
-                        attachmentId: row.id,
-                        allocationId: row.clientAllocationId,
-                        objectKey: row.objectKey,
-                        ...(lateUploadId ? { uploadId: lateUploadId } : {}),
-                        signal,
-                    }), deadlineAt);
-                    if (status !== 'ABSENT') {
-                        status = await boundedProviderCall((signal) => provider.reconcile({
-                            attachmentId: row.id,
-                            allocationId: row.clientAllocationId,
-                            objectKey: row.objectKey,
-                            signal,
-                        }), deadlineAt);
-                    }
-                    if (status === 'OBJECT') {
-                        status = await boundedProviderCall((signal) => provider.delete({
-                            attachmentId: row.id,
-                            allocationId: row.clientAllocationId,
-                            objectKey: row.objectKey,
-                            signal,
-                        }), deadlineAt);
-                        if (status !== 'ABSENT') {
-                            await boundedProviderCall((signal) => provider.reconcile({
-                                attachmentId: row.id,
-                                allocationId: row.clientAllocationId,
+                    if (!lateUploadId || !lateUploadHash || !lateUploadCiphertext) return;
+                    const reopened = await db.$transaction(async (tx: any) => {
+                        const recoveryTime = await databaseNow(tx);
+                        const latest = await tx.mobileAttachmentUpload.findFirst({
+                            where: {
+                                id: row.id,
+                                companyId: auth.user.companyId,
+                                userId: auth.user.id,
+                                deviceId: auth.device.id,
+                                clientAllocationId: row.clientAllocationId,
+                                clientEvidenceId: request.clientEvidenceId,
+                                initIdempotencyKey: request.idempotencyKey,
+                                initRequestHash: requestHash,
                                 objectKey: row.objectKey,
-                                signal,
-                            }), deadlineAt);
-                        }
-                    }
+                                state: 'REJECTED',
+                                providerLifecycle: 'ABSENT',
+                                storageDeletedAt: { not: null },
+                                providerAbsentConfirmedAt: { not: null },
+                            },
+                        });
+                        if (!latest) return null;
+                        const reuseLiveToken = latest.cleanupLeaseToken
+                            && latest.cleanupLeaseExpiresAt
+                            && latest.cleanupLeaseExpiresAt > recoveryTime;
+                        const recoveryLeaseToken = reuseLiveToken ? latest.cleanupLeaseToken : crypto.randomUUID();
+                        const recoveryLeaseExpiresAt = reuseLiveToken
+                            ? latest.cleanupLeaseExpiresAt
+                            : new Date(recoveryTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
+                        const claimed = await tx.mobileAttachmentUpload.updateMany({
+                            where: {
+                                id: latest.id,
+                                companyId: auth.user.companyId,
+                                clientAllocationId: row.clientAllocationId,
+                                clientEvidenceId: request.clientEvidenceId,
+                                initIdempotencyKey: request.idempotencyKey,
+                                initRequestHash: requestHash,
+                                state: 'REJECTED',
+                                providerLifecycle: 'ABSENT',
+                                storageDeletedAt: latest.storageDeletedAt,
+                                providerAbsentConfirmedAt: latest.providerAbsentConfirmedAt,
+                                ...(reuseLiveToken
+                                    ? {
+                                        cleanupLeaseToken: latest.cleanupLeaseToken,
+                                        cleanupLeaseExpiresAt: { gt: recoveryTime },
+                                    }
+                                    : {
+                                        AND: [{ OR: [
+                                            { cleanupLeaseExpiresAt: null },
+                                            { cleanupLeaseExpiresAt: { lte: recoveryTime } },
+                                        ] }],
+                                    }),
+                            },
+                            data: {
+                                cleanupLeaseToken: recoveryLeaseToken,
+                                cleanupLeaseExpiresAt: recoveryLeaseExpiresAt,
+                                cleanupAction: 'ABORT',
+                                cleanupReason: 'LATE_INITIALIZATION_RECOVERY',
+                                cleanupAvailableAt: recoveryTime,
+                            },
+                        });
+                        if (claimed.count !== 1) return null;
+                        const restored = await tx.mobileAttachmentUpload.updateMany({
+                            where: {
+                                id: latest.id,
+                                companyId: auth.user.companyId,
+                                userId: auth.user.id,
+                                deviceId: auth.device.id,
+                                clientAllocationId: row.clientAllocationId,
+                                clientEvidenceId: request.clientEvidenceId,
+                                initIdempotencyKey: request.idempotencyKey,
+                                initRequestHash: requestHash,
+                                objectKey: row.objectKey,
+                                state: 'REJECTED',
+                                providerLifecycle: 'ABSENT',
+                                storageDeletedAt: latest.storageDeletedAt,
+                                providerAbsentConfirmedAt: latest.providerAbsentConfirmedAt,
+                                cleanupLeaseToken: recoveryLeaseToken,
+                                cleanupLeaseExpiresAt: { gt: recoveryTime },
+                            },
+                            data: {
+                                providerLifecycle: 'MULTIPART',
+                                providerUploadHash: lateUploadHash,
+                                providerUploadIdCiphertext: lateUploadCiphertext,
+                                uploadExpiresAt: late.expiresAt,
+                                providerAbsentConfirmedAt: null,
+                                storageDeletedAt: null,
+                            },
+                        });
+                        return restored.count === 1
+                            ? {
+                                ...latest,
+                                providerLifecycle: 'MULTIPART',
+                                providerUploadHash: lateUploadHash,
+                                providerUploadIdCiphertext: lateUploadCiphertext,
+                                uploadExpiresAt: late.expiresAt,
+                                providerAbsentConfirmedAt: null,
+                                storageDeletedAt: null,
+                                cleanupLeaseToken: recoveryLeaseToken,
+                                cleanupLeaseExpiresAt: recoveryLeaseExpiresAt,
+                                cleanupAction: 'ABORT',
+                                cleanupReason: 'LATE_INITIALIZATION_RECOVERY',
+                                cleanupAvailableAt: recoveryTime,
+                            }
+                            : null;
+                    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+                    if (reopened) await cleanupStoredRow(db, reopened, reopened.cleanupLeaseToken, lateUploadId);
                     return;
                 }
                 if (current.storageDeletedAt || current.providerLifecycle === 'ABSENT') return;
