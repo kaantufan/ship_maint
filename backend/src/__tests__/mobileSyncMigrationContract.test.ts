@@ -6,17 +6,21 @@ import { describe, expect, it } from 'vitest';
 const prismaRoot = path.resolve(__dirname, '../../prisma');
 
 describe('mobile durable sync migration contract', () => {
-    it('preserves the committed Task 4 migration and adds one forward-only remediation migration', () => {
+    it('preserves committed migrations and adds exactly one forward-only attachment recovery migration', () => {
         const migrations = fs.readdirSync(path.join(prismaRoot, 'migrations'))
-            .filter((entry) => entry.includes('mobile_durable_sync'))
+            .filter((entry) => entry.includes('mobile_durable_sync') || entry.includes('mobile_attachment_allocation_recovery'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
             '20260805040000_mobile_durable_sync_remediation',
+            '20260805050000_mobile_attachment_allocation_recovery',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
             .toBe('61b5f16b92b72627824c397f32542ea4543b9c4e782c2a9dad3845c973739825');
+        const remediation = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[1], 'migration.sql'));
+        expect(crypto.createHash('sha256').update(remediation).digest('hex'))
+            .toBe('dddcb67fdf0ad4e50e5b3778c53c204d61540df2b53bcc04ce35b83bb0a83372');
         const sql = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[1], 'migration.sql'), 'utf8');
         for (const table of [
             'mobile_sync_snapshots',
@@ -58,6 +62,12 @@ describe('mobile durable sync migration contract', () => {
         expect(sql).toContain("'ASSIGNEE'");
         expect(sql).toContain("'REQUESTER'");
         expect(sql).toContain("parent_payload := parent_payload - 'assignedToId'");
+        const attachmentRecovery = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[2], 'migration.sql'), 'utf8');
+        expect(attachmentRecovery).toContain('ADD COLUMN "clientAllocationId"');
+        expect(attachmentRecovery).toContain('ALTER COLUMN "providerUploadHash" DROP NOT NULL');
+        expect(attachmentRecovery).toContain('mobile_attachment_uploads_company_cleanup_recovery_idx');
+        expect(attachmentRecovery).toContain('mobile attachment allocation identity is immutable');
+        expect(attachmentRecovery).toContain('mobile attachment finalized phase is immutable');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

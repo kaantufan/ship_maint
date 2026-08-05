@@ -60,6 +60,24 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
         expect(poll).toHaveBeenCalledWith('company-2', 25);
     });
 
+    it('runs bounded attachment recovery independently and continues after tenant cleanup failure', async () => {
+        const cleanupAttachments = vi.fn()
+            .mockRejectedValueOnce(new Error('attachment provider unavailable'))
+            .mockResolvedValue({ discovered: 200, cleaned: 199 });
+        const runtime = createMobileSyncRecoveryRuntime({
+            discoverCompanyIds: vi.fn().mockResolvedValue(['company-1', 'company-2']),
+            reclaim: vi.fn().mockResolvedValue({ reclaimed: 0 }),
+            poll: vi.fn().mockRejectedValueOnce(new Error('sync poll unavailable')).mockResolvedValue({ discovered: 0 }),
+            cleanupAttachments,
+            attachmentCleanupLimit: 999,
+        });
+
+        await expect(runtime.runOnce()).resolves.toEqual({ companies: 2 });
+        expect(cleanupAttachments).toHaveBeenCalledTimes(2);
+        expect(cleanupAttachments).toHaveBeenNthCalledWith(1, 'company-1', 500);
+        expect(cleanupAttachments).toHaveBeenNthCalledWith(2, 'company-2', 500);
+    });
+
     it('rotates the company keyset instead of starving tenants beyond one sweep limit', async () => {
         const all = ['company-1', 'company-2', 'company-3'];
         const query = vi.fn(async (cursor: string | null, limit: number) => all

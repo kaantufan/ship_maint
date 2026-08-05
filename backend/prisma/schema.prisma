@@ -2636,14 +2636,20 @@ model MobileAttachmentUpload {
   declaredSha256             String
   observedSha256             String?
   objectKey                  String
-  providerUploadHash         String
-  providerUploadIdCiphertext String
+  clientAllocationId         String                      @unique
+  providerUploadHash         String?
+  providerUploadIdCiphertext String?
   uploadExpiresAt            DateTime
   state                      MobileAttachmentUploadState @default(STAGED)
   scannerStatus              String                      @default("UNAVAILABLE")
   quarantineReason           String?
   completedAt                DateTime?
+  finalizedObjectAt          DateTime?
   cleanupAttemptedAt         DateTime?
+  cleanupAttemptCount        Int                         @default(0)
+  cleanupAvailableAt         DateTime?
+  cleanupLeaseToken          String?
+  cleanupLeaseExpiresAt      DateTime?
   storageDeletedAt           DateTime?
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @updatedAt
@@ -2656,6 +2662,8 @@ model MobileAttachmentUpload {
   @@unique([id, companyId, userId, deviceId])
   @@index([companyId, facilityId, state, createdAt])
   @@index([companyId, userId, createdAt])
+  @@index([companyId, userId, deviceId, state, storageDeletedAt])
+  @@index([companyId, storageDeletedAt, cleanupAvailableAt, cleanupLeaseExpiresAt, createdAt, id])
   @@map("mobile_attachment_uploads")
 }
 

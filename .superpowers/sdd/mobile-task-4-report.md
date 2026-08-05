@@ -88,3 +88,22 @@
 2. Rehearse the forward migration, backfills, FK ownership, terminal triggers, nullable facility CDC, snapshot cursors, exclusion constraint, and terminal-batch recovery on isolated PostgreSQL.
 3. Commission the private multipart provider and scanner with real exact-key, expiry, abort/delete failure, cleanup retry, and quota fixtures.
 4. Continue to Task 5 only after Task 4 approval and immutable remediation commit evidence.
+
+## Final narrow attachment allocation and recovery remediation (2026-08-05)
+
+- A quota-counted immutable `STAGED` reservation and client allocation ID are committed before `provider.initialize`. The transaction serializes the principal/device cap with a PostgreSQL advisory lock and rejects a sixth active cross-facility reservation with canonical `429 MOBILE_ATTACHMENT_ACTIVE_RESERVATION_LIMIT`, before any provider call.
+- Provider initialize, abort, delete, and reconcile contracts carry the allocation ID. Cleanup only records `storageDeletedAt` after `ABSENT`; non-absence or provider failures retain the reservation, persist attempts/backoff, and clear the lease. No real adapter is asserted to satisfy this contract.
+- Completion failures before provider finalization use multipart abort only. Successful completion records `UPLOADED` plus immutable `finalizedObjectAt` before scanner, authorization, or domain work; subsequent failure uses delete.
+- Recovery is invoked by the mobile sync runtime independently of new initialization. It uses tenant-scoped keyset traversal (100-row pages, 500-row bounded maximum), conditional cleanup leases, expired `STAGED`/`UPLOADING` recovery, finalized-object cleanup, failed cleanup retries, and per-tenant continuation.
+- Added only `20260805050000_mobile_attachment_allocation_recovery`; prior Task 4 remediation and baseline hashes remain unchanged. New migration SHA-256: `3c35101ce14f47322595f8e0648a2aabaa2b47df44fb0895d9ac12b450d48413`.
+
+### Final narrow verification
+
+- RED: 2/12 intentionally hostile failures (missing pre-provider `STAGED` ledger and missing durable finalized phase). GREEN: focused attachment/worker/migration contracts 23/23.
+- Full backend Vitest: 213 files / 4,164 passed; 11 files / 97 existing environment-policy skips.
+- Backend `tsc --noEmit`, lint, build; Prisma format, parser-only validate with loopback placeholders, and generate: PASS.
+- Root raw-SQL, upsert, i18n leak, strict parity (2,821 keys × 11 locales), and `git diff --check`: PASS.
+
+### Remaining boundary
+
+- No live PostgreSQL, object provider, scanner, Redis/BullMQ, or external service was used. Provider commissioning must demonstrate the required `ABSENT|MULTIPART|OBJECT` reconciliation result before upload enablement; the default service remains fail-closed without an injected allowlisted adapter. Independent review remains the Task 4 close gate.

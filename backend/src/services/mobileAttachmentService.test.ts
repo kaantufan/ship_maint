@@ -33,6 +33,7 @@ function database() {
         mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: IDS.device }) },
         mobileAttachmentUpload: {
             aggregate: vi.fn().mockResolvedValue({ _sum: { byteSize: 0n } }),
+            count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn(async ({ data }: any) => {
                 attachment = { state: 'UPLOADING', createdAt: NOW, ...data };
@@ -65,8 +66,9 @@ function provider(): MobileMultipartProvider {
             detectedMimeType: 'image/jpeg',
             magicBytesVerified: true,
         }),
-        abort: vi.fn().mockResolvedValue(undefined),
-        delete: vi.fn().mockResolvedValue(undefined),
+        abort: vi.fn().mockResolvedValue('ABSENT'),
+        delete: vi.fn().mockResolvedValue('ABSENT'),
+        reconcile: vi.fn().mockResolvedValue('ABSENT'),
     };
 }
 
@@ -83,6 +85,141 @@ const initRequest = {
 };
 
 describe('mobile private attachment workflow', () => {
+    it('creates a durable STAGED allocation before provider initialization and aborts-only when completion never finalizes', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        const callOrder: string[] = [];
+        multipart.initialize.mockImplementation(async (input: any) => {
+            callOrder.push('initialize');
+            expect(state.attachment).toMatchObject({ state: 'STAGED' });
+            expect(input.allocationId).toEqual(expect.any(String));
+            return {
+                uploadId: 'opaque-upload-id',
+                expiresAt: new Date(NOW.getTime() + 900_000),
+                parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}?partNumber=1` }],
+            };
+        });
+        multipart.complete.mockRejectedValueOnce(new Error('completion transport failed'));
+        multipart.abort.mockImplementation(async () => { callOrder.push('abort'); return 'ABSENT'; });
+        multipart.delete.mockImplementation(async () => { callOrder.push('delete'); return 'ABSENT'; });
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: 'opaque-upload-id',
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toThrow('completion transport failed');
+
+        expect(callOrder).toEqual(['initialize', 'abort']);
+        expect(state.attachment.storageDeletedAt).toEqual(NOW);
+    });
+
+    it('durably records finalized-object phase before scanner failures and then deletes', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.delete.mockResolvedValue('ABSENT');
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            scanner: { scan: vi.fn().mockRejectedValue(new Error('scanner unavailable')) },
+            now: () => NOW,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: 'opaque-upload-id',
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toThrow('scanner unavailable');
+
+        expect(state.attachment).toMatchObject({ finalizedObjectAt: NOW, storageDeletedAt: NOW });
+        expect(multipart.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('enforces the five active principal/device reservations before calling the provider', async () => {
+        const state = database();
+        state.db.mobileAttachmentUpload.count.mockResolvedValue(5);
+        const multipart = provider();
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 429, code: 'MOBILE_ATTACHMENT_ACTIVE_RESERVATION_LIMIT' });
+        expect(multipart.initialize).not.toHaveBeenCalled();
+    });
+
+    it('claims cleanup rows and keyset-traverses beyond 100 without early failures starving later allocations', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        const rows = Array.from({ length: 101 }, (_, index) => ({
+            id: `attachment-${String(index).padStart(3, '0')}`,
+            clientAllocationId: `allocation-${index}`,
+            companyId: IDS.company,
+            objectKey: `mobile-private/${String(index).padStart(64, '0')}`,
+            state: 'STAGED', uploadExpiresAt: new Date(NOW.getTime() - 1),
+            createdAt: new Date(NOW.getTime() + index), cleanupAttemptCount: 0,
+            ...(index === 0 ? { cleanupLeaseExpiresAt: new Date(NOW.getTime() - 1) } : {}),
+        }));
+        state.db.mobileAttachmentUpload.findMany
+            .mockResolvedValueOnce(rows.slice(0, 100))
+            .mockResolvedValueOnce(rows.slice(100));
+        multipart.abort.mockRejectedValueOnce(new Error('first abort unavailable'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.cleanupExpired(IDS.company, 150)).resolves.toEqual({ discovered: 101, cleaned: 100 });
+        expect(state.db.mobileAttachmentUpload.findMany).toHaveBeenCalledTimes(2);
+        expect(multipart.abort).toHaveBeenCalledTimes(101);
+        expect(state.db.mobileAttachmentUpload.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ companyId: IDS.company }),
+            data: expect.objectContaining({ cleanupLeaseToken: expect.any(String), cleanupLeaseExpiresAt: expect.any(Date) }),
+        }));
+        expect(state.db.mobileAttachmentUpload.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ cleanupAvailableAt: expect.any(Date), cleanupLeaseToken: null }),
+        }));
+    });
+
+    it('keeps a STAGED allocation recoverable when provider-id persistence and immediate abort both fail', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        state.db.mobileAttachmentUpload.updateMany
+            .mockRejectedValueOnce(new Error('ledger write unavailable'));
+        multipart.abort.mockRejectedValueOnce(new Error('provider abort unavailable'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow('ledger write unavailable');
+        expect(state.attachment).toMatchObject({ state: 'STAGED', clientAllocationId: expect.any(String) });
+        state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([state.attachment]);
+        await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
+        expect(multipart.abort).toHaveBeenLastCalledWith(expect.objectContaining({
+            allocationId: state.attachment.clientAllocationId,
+        }));
+        expect(state.attachment.storageDeletedAt).toEqual(NOW);
+    });
+
     it('returns only an opaque ID and private multipart intent without bucket/key/credentials', async () => {
         const state = database();
         const multipart = provider();
