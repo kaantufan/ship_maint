@@ -790,6 +790,81 @@ describe('mobile auth service boundaries', () => {
         expect(upsert).not.toHaveBeenCalled();
     });
 
+    it('does not let a late logout from an old session revoke the same device after re-enrollment', async () => {
+        const reEnrolledSessionId = '00000000-0000-4000-8000-000000000099';
+        const committed = {
+            ...deviceFor(),
+            sessionId: reEnrolledSessionId,
+            refreshTokenHash: 'new-session-refresh-hash',
+        };
+        const updateMany = vi.fn(async ({ where, data }: any) => {
+            if (
+                where.id !== committed.id
+                || where.userId !== committed.userId
+                || where.isActive !== committed.isActive
+                || where.revokedAt !== committed.revokedAt
+                || (where.sessionId !== undefined && where.sessionId !== committed.sessionId)
+            ) {
+                return { count: 0 };
+            }
+            Object.assign(committed, data);
+            return { count: 1 };
+        });
+        const pushUpdate = vi.fn();
+        const audit = vi.fn();
+        const tx = {
+            mobileDevice: { updateMany },
+            mobilePushToken: { updateMany: pushUpdate },
+            activityLog: { create: audit },
+        };
+        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+
+        await expect(service.revokeDevice(
+            authContext(),
+            DEVICE_ID,
+            { ipAddress: '127.0.0.1', userAgent: 'old-session' },
+            'LOGOUT',
+        )).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ sessionId: SESSION_ID }),
+        }));
+        expect(committed).toMatchObject({
+            sessionId: reEnrolledSessionId,
+            isActive: true,
+            revokedAt: null,
+            refreshTokenHash: 'new-session-refresh-hash',
+        });
+        expect(pushUpdate).not.toHaveBeenCalled();
+        expect(audit).not.toHaveBeenCalled();
+    });
+
+    it('preserves explicit revocation of another owned device without binding it to the caller session', async () => {
+        const otherDeviceId = '00000000-0000-4000-8000-000000000010';
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const tx = {
+            mobileDevice: { updateMany },
+            mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+        };
+        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+
+        await expect(service.revokeDevice(
+            authContext(),
+            otherDeviceId,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+        )).resolves.toEqual({ revoked: true });
+
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                id: otherDeviceId,
+                userId: USER_ID,
+                isActive: true,
+                revokedAt: null,
+            },
+        }));
+    });
+
     it('never transfers a push token owned by another device or principal', async () => {
         const current = user();
         const tx = {

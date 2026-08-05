@@ -874,7 +874,13 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(auth.user.companyId);
         const revoked = await db.$transaction(async (tx: any) => {
             const result = await tx.mobileDevice.updateMany({
-                where: { id: deviceId, userId: auth.user.id, isActive: true, revokedAt: null },
+                where: {
+                    id: deviceId,
+                    userId: auth.user.id,
+                    ...(deviceId === auth.device.id ? { sessionId: auth.device.sessionId } : {}),
+                    isActive: true,
+                    revokedAt: null,
+                },
                 data: {
                     isActive: false,
                     revokedAt: now(),
