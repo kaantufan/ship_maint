@@ -134,15 +134,9 @@ Zorunlu release değerleri:
 
 Env izinleri, boş required alanlar ve credential reuse check edilir; içerik loglanmaz.
 
-Production `.env` ve local mail transport yapılandırıldıktan sonra schedule installer dry-run edilir:
-
-```bash
-sudo ./scripts/install-production-schedules.sh --dry-run \
-  --project-dir /home/kaan/neryth --run-as kaan \
-  --state-dir /home/kaan/.local/state/neryth
-```
-
-Apply; deploy, ilk backup/WAL/PITR seti ve monitor green olmadan yapılmaz.
+Schedule installer hem dry-run hem apply sırasında canlı commissioning kanıtlarını tüketir; bu nedenle
+deploy, ilk backup/WAL/PITR, heartbeat ve alarm teslim kanıtı oluşmadan çalıştırılmaz. Komut sırası
+Bölüm 10'dadır.
 
 ## 6. İlk boş-host deploy
 
@@ -292,9 +286,23 @@ backup/WAL, Sentry ve independent heartbeat green olmalıdır. Ardından kontrol
 monitor non-zero çıkmalı ve `ALERT_EMAIL_TO` gerçek kanalına alarm ulaşmalıdır. Check eski haline getirilip
 monitor tekrar green çalıştırılır. Secret URL/loglanmaz.
 
+Gerçek inbox/on-call teslim kaydının içeriği repo dışında owner kasasında tutulur. Yalnız receipt
+SHA-256 değeri exact release'e bağlanır; önce dry-run, sonra action-time onayla marker yazılır:
+
+```bash
+./scripts/record-monitor-alert-evidence.sh --dry-run \
+  --expected-sha <full-40hex> --receipt-sha256 <receipt-sha256>
+./scripts/record-monitor-alert-evidence.sh --apply \
+  --expected-sha <full-40hex> --receipt-sha256 <receipt-sha256> \
+  --approval CONFIRM_MONITOR_ALERT_DELIVERED
+```
+
 Bu kanıtlar green olduktan ve host mutation onayı alındıktan sonra schedule’lar etkinleştirilir:
 
 ```bash
+sudo ./scripts/install-production-schedules.sh --dry-run \
+  --project-dir /home/kaan/neryth --run-as kaan \
+  --state-dir /home/kaan/.local/state/neryth
 sudo ./scripts/install-production-schedules.sh --apply \
   --project-dir /home/kaan/neryth --run-as kaan \
   --state-dir /home/kaan/.local/state/neryth

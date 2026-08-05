@@ -21,6 +21,7 @@ LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"
 SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"
 CHECK_SERVICE_WORKER="${CHECK_SERVICE_WORKER:-true}"
 CHECK_LANDING="${CHECK_LANDING:-true}"
+NODE_ENV="${NODE_ENV:-development}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-93600}"
@@ -31,10 +32,20 @@ QUEUE_OLDEST_MAX_AGE_SECONDS="${QUEUE_OLDEST_MAX_AGE_SECONDS:-900}"
 SENDGRID_MONITOR_MAX_AGE_SECONDS="${SENDGRID_MONITOR_MAX_AGE_SECONDS:-900}"
 TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
-ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-false}"
-SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-false}"
-INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-false}"
+if [ "$NODE_ENV" = production ]; then
+    ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-true}"
+    SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-true}"
+    INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-true}"
+else
+    ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-false}"
+    SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-false}"
+    INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-false}"
+fi
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
+
+command -v flock >/dev/null 2>&1 || { echo 'flock is required for monitor serialization.' >&2; exit 1; }
+exec 9>"${PROJECT_DIR}/logs/.monitor.lock"
+flock -n 9 || { echo 'Another production monitor run is active.' >&2; exit 75; }
 
 log() {
     echo "[${TIMESTAMP}] $1" | tee -a "$LOG_FILE"
@@ -399,6 +410,29 @@ check_numeric_configuration() {
             return 1
         fi
     done
+    if [ "$NODE_ENV" = production ]; then
+        for name in ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED; do
+            if [ "${!name}" != true ]; then
+                log "❌ Monitor configuration: ${name} must be true in production"
+                return 1
+            fi
+        done
+    fi
+}
+
+write_monitor_success_marker() {
+    local deployed_sha completed_epoch completed_at marker_temp
+    deployed_sha=$(tr -d '[:space:]' < "${STATE_DIR}/deployed-sha")
+    [[ "$deployed_sha" =~ ^[a-f0-9]{40}$ ]] || return 1
+    completed_epoch=$(date -u +%s)
+    completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    marker_temp=$(mktemp "${STATE_DIR}/.last-monitor-success.XXXXXX") || return 1
+    jq -cn --arg sha "$deployed_sha" --arg completed_at "$completed_at" \
+        --argjson completed_epoch "$completed_epoch" \
+        '{version:1,status:"passed",sha:$sha,completed_at:$completed_at,completed_epoch:$completed_epoch}' \
+        > "$marker_temp" || { rm -f -- "$marker_temp"; return 1; }
+    chmod 600 "$marker_temp"
+    mv -f -- "$marker_temp" "${STATE_DIR}/last-monitor-success.json"
 }
 
 check_release_identity() {
@@ -626,6 +660,7 @@ send_uptime_heartbeat() {
 
 # Main
 log "=== Health Check ==="
+rm -f -- "${STATE_DIR}/last-monitor-success.json"
 
 errors=0
 check_numeric_configuration || errors=$((errors + 1))
@@ -659,6 +694,11 @@ if [ $errors -gt 0 ]; then
 else
     if ! send_uptime_heartbeat; then
         log "⚠️  Independent uptime handoff failed"
+        send_failure_alert 1 || true
+        exit 1
+    fi
+    if ! write_monitor_success_marker; then
+        log "⚠️  Monitor success evidence could not be committed"
         send_failure_alert 1 || true
         exit 1
     fi

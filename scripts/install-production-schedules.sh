@@ -30,10 +30,10 @@ done
 [ -n "$MODE" ] && [ -n "$PROJECT_DIR" ] && [ -n "$RUN_AS" ] || { usage >&2; exit 2; }
 STATE_DIR="${STATE_DIR:-/home/${RUN_AS}/.local/state/neryth}"
 EXPECTED_STATE_DIR="/home/${RUN_AS}/.local/state/neryth"
-[ "$STATE_DIR" = "$EXPECTED_STATE_DIR" ] || {
+if [ "$MODE" = apply ] && [ "$STATE_DIR" != "$EXPECTED_STATE_DIR" ]; then
     echo "State directory must match the deploy scripts' canonical per-user state path: ${EXPECTED_STATE_DIR}." >&2
     exit 2
-}
+fi
 [[ "$PROJECT_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$PROJECT_DIR" != *".."* ]] || {
     echo "Project directory must be an absolute whitespace-free safe path." >&2
     exit 2
@@ -55,8 +55,62 @@ done
     exit 1
 }
 
+ENV_FILE="${PROJECT_DIR}/.env"
+[ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] || { echo 'Production .env is missing or unsafe.' >&2; exit 1; }
+env_mode=$(stat -c '%a' "$ENV_FILE" 2>/dev/null || stat -f '%Lp' "$ENV_FILE")
+[ "$env_mode" = 600 ] || { echo 'Production .env mode must be 0600.' >&2; exit 1; }
+for required_line in NODE_ENV=production ALERT_EMAIL_REQUIRED=true SENTRY_PROBE_REQUIRED=true INDEPENDENT_UPTIME_REQUIRED=true; do
+    grep -Fxq "$required_line" "$ENV_FILE" || { echo "Production .env is missing a required fail-closed setting." >&2; exit 1; }
+done
+
+marker_epoch() {
+    local path="$1"
+    jq -er '.completed_epoch | select(type == "number" and . > 0 and floor == .)' "$path" 2>/dev/null
+}
+
+require_fresh_marker() {
+    local label="$1" path="$2" max_age="$3" now epoch age
+    [ -f "$path" ] && [ ! -L "$path" ] || { echo "${label} evidence is missing or unsafe." >&2; return 1; }
+    epoch=$(marker_epoch "$path") || { echo "${label} evidence is invalid." >&2; return 1; }
+    now=$(date -u +%s)
+    age=$((now - epoch))
+    [ "$age" -ge 0 ] && [ "$age" -le "$max_age" ] || { echo "${label} evidence is stale." >&2; return 1; }
+}
+
+validate_commissioning_evidence() {
+    local expected_sha
+    command -v jq >/dev/null 2>&1 || { echo 'jq is required for commissioning evidence.' >&2; return 1; }
+    expected_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
+    [[ "$expected_sha" =~ ^[a-f0-9]{40}$ ]] || { echo 'Project HEAD is not a full release SHA.' >&2; return 1; }
+    [ -f "${STATE_DIR}/deployed-sha" ] && [ ! -L "${STATE_DIR}/deployed-sha" ] || return 1
+    [ "$(tr -d '[:space:]' < "${STATE_DIR}/deployed-sha")" = "$expected_sha" ] || {
+        echo 'Deployed SHA evidence does not match project HEAD.' >&2
+        return 1
+    }
+    jq -e --arg sha "$expected_sha" '.sha == $sha' "${STATE_DIR}/release-image-digests.json" >/dev/null 2>&1 || {
+        echo 'Release image evidence is missing or does not match project HEAD.' >&2
+        return 1
+    }
+    require_fresh_marker 'Nightly backup' "${STATE_DIR}/last-backup.json" 93600
+    jq -e '.offsite_committed == true' "${STATE_DIR}/last-backup.json" >/dev/null || {
+        echo 'Nightly backup evidence is not committed off-site.' >&2
+        return 1
+    }
+    require_fresh_marker 'WAL archive' "${STATE_DIR}/last-wal-archive.json" 3900
+    require_fresh_marker 'PITR base' "${STATE_DIR}/last-pitr-base.json" 691200
+    require_fresh_marker 'Monitor success' "${STATE_DIR}/last-monitor-success.json" 600
+    jq -e --arg sha "$expected_sha" '.status == "passed" and .sha == $sha' \
+        "${STATE_DIR}/last-monitor-success.json" >/dev/null || return 1
+    require_fresh_marker 'Alert delivery' "${STATE_DIR}/last-alert-delivery-test.json" 86400
+    jq -e --arg sha "$expected_sha" \
+        '.status == "passed" and .channel_delivery == "operator-confirmed" and .sha == $sha and (.receipt_sha256 | test("^[a-f0-9]{64}$"))' \
+        "${STATE_DIR}/last-alert-delivery-test.json" >/dev/null || return 1
+}
+
+validate_commissioning_evidence
+
 if [ "$MODE" = dry-run ]; then
-    echo "DRY RUN: install monitor every 5m, WAL hourly, backup nightly, PITR base weekly for ${RUN_AS}; state=${STATE_DIR}."
+    echo "DRY RUN: commissioning evidence is green; install monitor every 5m, WAL hourly, backup nightly, PITR base weekly for ${RUN_AS}; state=${STATE_DIR}."
     echo "DRY RUN: require an already configured local mail transport before production alerting."
     exit 0
 fi
@@ -65,6 +119,8 @@ fi
 id "$RUN_AS" >/dev/null 2>&1 || { echo "Run user does not exist." >&2; exit 1; }
 project_owner=$(stat -c '%U' "$PROJECT_DIR" 2>/dev/null || stat -f '%Su' "$PROJECT_DIR")
 [ "$project_owner" = "$RUN_AS" ] || { echo "Project directory must be owned by the run user." >&2; exit 1; }
+env_owner=$(stat -c '%U' "$ENV_FILE" 2>/dev/null || stat -f '%Su' "$ENV_FILE")
+[ "$env_owner" = "$RUN_AS" ] || { echo "Production .env must be owned by the run user." >&2; exit 1; }
 if [ "${ALERT_EMAIL_REQUIRED:-true}" = true ] \
     && ! command -v mail >/dev/null 2>&1 \
     && ! command -v sendmail >/dev/null 2>&1; then
