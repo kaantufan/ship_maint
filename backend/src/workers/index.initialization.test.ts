@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'fs';
 
 const mocks = vi.hoisted(() => ({
     redisAvailable: vi.fn(),
@@ -30,7 +31,13 @@ vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentW
 vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
 vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
 
-import { ACTIVE_WORKER_QUEUE_NAMES, gracefulShutdown, initializeWorkers } from './index';
+import {
+    ACTIVE_WORKER_QUEUE_NAMES,
+    gracefulShutdown,
+    initializeWorkers,
+    markWorkerQuiescedReadiness,
+    WORKER_READY_FILE,
+} from './index';
 
 describe('worker registry initialization', () => {
     beforeEach(() => {
@@ -48,6 +55,25 @@ describe('worker registry initialization', () => {
         expect(mocks.createPredictionWorker).not.toHaveBeenCalled();
         expect(mocks.createPDFWorker).not.toHaveBeenCalled();
         expect(mocks.logger.info).not.toHaveBeenCalled();
+    });
+
+    it('writes the quiesced readiness marker with an owner-only timestamp', () => {
+        const writeReadyFile = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => undefined);
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_725_000_000_000);
+
+        try {
+            markWorkerQuiescedReadiness();
+
+            expect(writeReadyFile).toHaveBeenCalledOnce();
+            expect(writeReadyFile).toHaveBeenCalledWith(
+                WORKER_READY_FILE,
+                '1725000000000',
+                { mode: 0o600 },
+            );
+        } finally {
+            writeReadyFile.mockRestore();
+            now.mockRestore();
+        }
     });
 
     it('starts and stops every active worker exactly once when Redis is available', async () => {
