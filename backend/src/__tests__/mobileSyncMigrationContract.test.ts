@@ -11,7 +11,8 @@ describe('mobile durable sync migration contract', () => {
             .filter((entry) => entry.includes('mobile_durable_sync')
                 || entry.includes('mobile_attachment_allocation_recovery')
                 || entry.includes('mobile_attachment_cleanup_fencing')
-                || entry.includes('mobile_attachment_completion_fencing'))
+                || entry.includes('mobile_attachment_completion_fencing')
+                || entry.includes('mobile_attachment_provider_deadline_fencing'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
@@ -19,6 +20,7 @@ describe('mobile durable sync migration contract', () => {
             '20260805050000_mobile_attachment_allocation_recovery',
             '20260805060000_mobile_attachment_cleanup_fencing',
             '20260805070000_mobile_attachment_completion_fencing',
+            '20260805080000_mobile_attachment_provider_deadline_fencing',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -96,6 +98,15 @@ describe('mobile durable sync migration contract', () => {
         expect(completionFencing).toContain('mobile attachment completion owner fencing is invalid');
         expect(completionFencing).toContain('mobile attachment cleanup lease expired or changed');
         expect(completionFencing).toContain('clock_timestamp()');
+        const deadlineFencing = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[5], 'migration.sql'), 'utf8');
+        expect(crypto.createHash('sha256').update(deadlineFencing).digest('hex'))
+            .toBe('8c0c8943734b18f5ce6bc08dc4606de6f891d2bc88a6a0e01613ac505257c3f5');
+        expect(deadlineFencing).toContain('lease cannot be cleared without an owned transition');
+        expect(deadlineFencing).toContain('expired cleanup lease must be replaced atomically');
+        expect(deadlineFencing).toContain('cleanup claim cannot mutate outside recovery state');
+        expect(deadlineFencing).toContain("NEW.\"cleanupReason\" = 'LATE_INITIALIZATION_RECOVERY'");
+        expect(deadlineFencing).toContain('AND NOT late_initialization_recovery');
+        expect(deadlineFencing).toContain('clock_timestamp()');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {
