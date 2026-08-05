@@ -96,6 +96,10 @@ if [ "${CUTOVER_WRITE_MODE:-}" != blocked ]; then
     echo "CUTOVER_WRITE_MODE must be blocked on this host." >&2
     exit 1
 fi
+[[ "${APP_DB_USER:-neryth_app}" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || {
+    echo "APP_DB_USER is unsafe for database-session verification." >&2
+    exit 1
+}
 for required in curl docker git gpg jq sha256sum tar; do
     command -v "$required" >/dev/null 2>&1 || { echo "${required} is required." >&2; exit 1; }
 done
