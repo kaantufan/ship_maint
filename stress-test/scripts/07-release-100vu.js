@@ -77,7 +77,7 @@ const thresholds = {
   main_scheduler_padding: ['count>=1', 'count<=2'],
   'dropped_iterations{scenario:main}': ['count==0'],
   'http_req_failed{scenario:main}': ['rate<0.001'],
-  main_duration: ['p(95)<500'],
+  main_duration: ['p(95)<400'],
   main_failures: ['rate<0.001'],
   main_429s: ['count==0'],
   main_facilities: ['count==12000'],
