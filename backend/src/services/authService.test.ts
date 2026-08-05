@@ -355,6 +355,16 @@ describe('AuthService', () => {
             expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
             expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
         });
+
+        it('rejects overlong credentials before opening the tenant transaction', async () => {
+            const result = await service.generateLoginSession(
+                'user-1', 'company-1', `Aa1${'x'.repeat(70)}`, request,
+            );
+
+            expect(result).toBeNull();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockBcryptCompare).not.toHaveBeenCalled();
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════

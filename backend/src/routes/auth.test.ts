@@ -472,6 +472,24 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Invalid credentials');
         });
 
+        it('rejects overlong tenant credentials before any bcrypt alias comparison', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: `Aa1${'x'.repeat(70)}` },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('VALIDATION_ERROR');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+        });
+
         it('should return 429 when account is locked due to brute-force', async () => {
             mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000 });
 
@@ -3184,5 +3202,24 @@ describe('Auth Routes', () => {
         expect(mockBcrypt.hash).not.toHaveBeenCalled();
         expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
         expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects an overlong current password before comparing the stored credential', async () => {
+        const req = createMockReq({
+            method: 'POST',
+            user: createMockUser({ id: 'user-1', companyId: 'company-1' }),
+            body: {
+                currentPassword: `Aa1${'x'.repeat(70)}`,
+                newPassword: 'DifferentPassword2',
+            },
+        });
+        const res = buildRes();
+
+        await getHandler('post', '/change-password')(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_PASSWORD_POLICY');
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(mockBcrypt.compare).not.toHaveBeenCalled();
     });
 });

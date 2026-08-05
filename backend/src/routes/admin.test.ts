@@ -36,6 +36,8 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBind
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({})},
+        adminSession: {
+            updateMany: vi.fn().mockResolvedValue({ count: 0 })},
         godAuditLog: {
             create: vi.fn().mockResolvedValue({})},
         rank: {
@@ -626,6 +628,22 @@ describe('Admin Routes', () => {
             expect(invalidRes.body.details).toEqual(expect.arrayContaining([
                 expect.objectContaining({ msg: expect.stringContaining('Admin password must be 12+ chars') })
             ]));
+
+            const overlongReq = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'Overlong Corp',
+                    subdomain: 'overlong',
+                    adminEmail: 'admin@overlong.test',
+                    adminPassword: `Aa1${'x'.repeat(70)}`,
+                },
+            });
+            const overlongRes = createMockRes();
+            await runRoute('post', '/tenants', overlongReq, overlongRes);
+
+            expect(overlongRes.statusCode).toBe(400);
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
         });
 
         it('uses the canonical organization contract for explicit subdomains', async () => {
@@ -1312,6 +1330,7 @@ describe('Admin Routes', () => {
             let committed = false;
             const tx = {
                 adminUser: { update: vi.fn().mockResolvedValue({ id: targetId }) },
+                adminSession: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
                 adminAuditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
             };
             mockPrisma.$transaction.mockImplementationOnce(async (callback: Function) => {
@@ -1329,10 +1348,47 @@ describe('Admin Routes', () => {
             );
 
             expect(tx.adminUser.update).toHaveBeenCalledOnce();
+            expect(tx.adminSession.updateMany).toHaveBeenCalledOnce();
             expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
             expect(committed).toBe(false);
             expect(res.statusCode).toBe(500);
             expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        });
+
+        it('rotates the credential epoch and revokes every live session in the audited reset transaction', async () => {
+            const targetId = '22222222-2222-4222-8222-222222222222';
+            mockPrisma.adminUser.findUnique.mockResolvedValue({
+                id: targetId, email: 'target@neryth.com', role: 'PLATFORM_ADMIN', isActive: true,
+            });
+            mockPrisma.adminSession.updateMany.mockResolvedValue({ count: 3 });
+            const res = createMockRes();
+
+            await getHandler('post', '/users/:id/reset-password')(
+                buildAdminReq({
+                    method: 'POST', params: { id: targetId }, body: { newPassword: 'AnotherSecret123' },
+                }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.adminUser.update).toHaveBeenCalledWith({
+                where: { id: targetId },
+                data: {
+                    passwordHash: 'hashed-password',
+                    passwordChangedAt: expect.any(Date),
+                    securityVersion: { increment: 1 },
+                },
+            });
+            expect(mockPrisma.adminSession.updateMany).toHaveBeenCalledWith({
+                where: { adminUserId: targetId, revokedAt: null },
+                data: {
+                    revokedAt: expect.any(Date),
+                    revokeReason: 'password_reset',
+                },
+            });
+            const passwordChangedAt = mockPrisma.adminUser.update.mock.calls.at(-1)?.[0].data.passwordChangedAt;
+            const revokedAt = mockPrisma.adminSession.updateMany.mock.calls.at(-1)?.[0].data.revokedAt;
+            expect(revokedAt).toBe(passwordChangedAt);
         });
     });
 

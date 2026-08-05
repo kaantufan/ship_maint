@@ -31,6 +31,7 @@ import {
     respondAdminAuditUnavailable as auditUnavailable,
 } from '../services/adminMutationAudit';
 import logger from '../config/logger';
+import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
 
 const router = Router();
 const ACCESS_COOKIE = 'admin_access_token';
@@ -123,11 +124,12 @@ function redactedAuditedStepUp(action: string, safePath: string) {
 
 router.post('/admin/login',
     body('email').isEmail().normalizeEmail(),
-    body('password').isLength({ min: 12 }),
+    body('password').isLength({ min: 12 }).custom(isBcryptCompatiblePassword),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
+            const password = req.body.password;
+            if (!errors.isEmpty() || !isBcryptCompatiblePassword(password)) {
                 res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Email and password are required.' } });
                 return;
             }
@@ -152,7 +154,7 @@ router.post('/admin/login',
             }
 
             const admin = await prisma.adminUser.findUnique({ where: { email } });
-            if (!admin || !admin.isActive || !(await bcrypt.compare(String(req.body.password), admin.passwordHash))) {
+            if (!admin || !admin.isActive || !(await bcrypt.compare(password, admin.passwordHash))) {
                 recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
                 return;
@@ -222,12 +224,13 @@ router.post('/admin/login/passkey/verify', body('loginId').isUUID(), async (req:
 
 router.post('/admin/login/recovery',
     body('email').isEmail().normalizeEmail(),
-    body('password').isLength({ min: 12 }),
+    body('password').isLength({ min: 12 }).custom(isBcryptCompatiblePassword),
     body('recoveryCode').isLength({ min: 8, max: 32 }),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Recovery input is invalid.' } }); return; }
+            const password = req.body.password;
+            if (!errors.isEmpty() || !isBcryptCompatiblePassword(password)) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Recovery input is invalid.' } }); return; }
             const email = String(req.body.email).toLowerCase();
             const ipAddress = requestIp(req);
             const limit = checkAdminLoginLimit(email, ipAddress);
@@ -242,7 +245,7 @@ router.post('/admin/login/recovery',
                 return;
             }
             const admin = await prisma.adminUser.findUnique({ where: { email }, include: { recoveryCodes: { where: { usedAt: null } } } });
-            if (!admin || !admin.isActive || !(await bcrypt.compare(String(req.body.password), admin.passwordHash))) {
+            if (!admin || !admin.isActive || !(await bcrypt.compare(password, admin.passwordHash))) {
                 recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }

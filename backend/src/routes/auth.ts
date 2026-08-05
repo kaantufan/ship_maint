@@ -29,6 +29,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import {
+    isBcryptCompatiblePassword,
     PASSWORD_POLICY_MESSAGE,
     PASSWORD_POLICY_PATTERN,
     satisfiesPasswordPolicy,
@@ -151,7 +152,7 @@ function clearAuthCookies(res: Response) {
 // ============================================
 router.post('/login',
     body('identifier').trim().isLength({ min: 2 }).withMessage('Email or username is required'),
-    body('password').isLength({ min: 8, max: 128 }),
+    body('password').isLength({ min: 8, max: 128 }).custom(isBcryptCompatiblePassword),
     body('organization').optional().isString(),
     async (req: Request, res: Response) => {
         try {
@@ -162,6 +163,10 @@ router.post('/login',
             }
 
             const { password, turnstileToken, organization } = req.body;
+            if (!isBcryptCompatiblePassword(password)) {
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Invalid input'));
+                return;
+            }
             const identifier = req.body.identifier.trim().toLowerCase();
             const isEmail = identifier.includes('@');
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
@@ -851,7 +856,7 @@ router.get('/my-maintenance', authenticate, async (req: Request, res: Response) 
 // ============================================
 router.post('/change-password',
     authenticate,
-    body('currentPassword').isLength({ min: 8, max: 128 }),
+    body('currentPassword').isLength({ min: 8, max: 128 }).custom(isBcryptCompatiblePassword),
     body('newPassword').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
     async (req: Request, res: Response) => {
         try {
@@ -862,7 +867,7 @@ router.post('/change-password',
             }
 
             const { currentPassword, newPassword } = req.body;
-            if (!satisfiesPasswordPolicy(newPassword)) {
+            if (!isBcryptCompatiblePassword(currentPassword) || !satisfiesPasswordPolicy(newPassword)) {
                 res.status(400).json(buildErrorResponse('INVALID_PASSWORD_POLICY', PASSWORD_POLICY_MESSAGE));
                 return;
             }
