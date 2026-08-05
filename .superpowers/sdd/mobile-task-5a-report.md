@@ -27,6 +27,9 @@ device proof, pilot readiness, or store readiness.
 - Device signing-key creation is explicitly gated by `allowCreate`; the API
   adapter contains no device/public-key update endpoint. A key replacement must
   be wired only to a future fresh login/challenge provisioning boundary.
+- A device-only provisioning marker now distinguishes a genuine first install
+  from biometric/key invalidation. Marker + missing key fails closed and never
+  rotates identity; logout zeroes the in-memory signing key.
 
 ### Expo-native security and backup boundary
 
@@ -41,6 +44,9 @@ device proof, pilot readiness, or store readiness.
   before app startup and disables Android cloud/device-transfer backup. The
   stricter Neryth policy owns Android backup configuration, avoiding competing
   Expo SecureStore rules.
+- The plugin targets the exact `AppDelegate` class, fails config generation if
+  launch injection is absent, excludes SQLite DB/WAL/SHM plus the configurable
+  evidence root, and surfaces exclusion failures instead of using `try?`.
 - CNG prebuild generated and was inspected for the Swift exclusion hook,
   Android `allowBackup=false`, and explicit backup-rule resources.
 
@@ -55,8 +61,11 @@ device proof, pilot readiness, or store readiness.
   key invalidation => `KEY_INVALIDATED`; wrong key/integrity/database-missing
   ambiguity => explicit `CORRUPT`. No path auto-creates, resets, deletes, or
   replaces an existing vault.
-- Vault scope metadata stores the full company/principal/vault identity. A
-  generation-guarded handle becomes unusable after lock/reopen.
+- Vault scope metadata stores the full company/principal/vault identity.
+  Same-principal opens are mutex-serialized, the previous native handle closes,
+  and generation guards invalidate both stale outer and transaction handles.
+  Native SQLCipher errors are redacted so a failing PRAGMA cannot expose key
+  material through an error cause.
 - Crash-safe `STARTED`/`APPLIED` migration journal with checksums, exclusive
   transactions, resumable same-checksum STARTED entries, and future-schema
   downgrade blocking. No silent wipe exists.
@@ -68,12 +77,19 @@ device proof, pilot readiness, or store readiness.
 
 - Single-flight refresh withstands 100 parallel 401 responses. The rotated
   refresh token commits before access-token publication, with a generation
-  guard and serialized SecureStore mutations.
+  guard and serialized SecureStore mutations. A stale refresh/logout cannot
+  erase a newer login generation.
+- The logout coordinator attempts online device-session revocation truthfully,
+  then clears access/signing/query memory and locks the vault. Pending batches
+  are preserved as frozen/quarantined records instead of being wiped; an
+  offline server-revoke failure is reported as unconfirmed.
 - Refresh response loss or SecureStore write failure produces
   `SIGN_IN_REQUIRED` while preserving the vault and pending queue.
 - `/mobile/me`, bootstrap, lease, batch, batch-poll, and change-feed adapters
   validate canonical/shared schemas. Zod 3 shared schemas are parsed directly
   instead of being unsafely composed into local Zod 4 objects.
+- Bootstrap leases are removed before applying the strict `/mobile/me` schema,
+  then validated independently.
 - Trusted time fails closed after monotonic-clock reboot, excessive wall-clock
   skew, lease expiry, operation mismatch, stale authz, revoked facility, and
   VIEWER writes.
@@ -81,16 +97,25 @@ device proof, pilot readiness, or store readiness.
   re-enabled only after full scope validation. Role/facility/authz revocation
   quarantines pending operations.
 - Batch sealing is topological and deterministic, limited to 50 operations and
-  1 MiB aggregate payload, and commits immutable QUEUED envelopes and the batch
+  1 MiB aggregate payload, revalidates principal/lease/device/facility/role,
+  kill switches, operation allowlist and operation/entity pairing, and commits
+  immutable QUEUED envelopes plus the exact wire JSON/hash/order/timestamp
   before returning to any HTTP caller.
 - Receipt handling accepts reordered results, quarantines duplicate/missing or
-  conflicting receipts, and is transaction-atomic across process-kill points.
+  conflicting receipts, advances monotonically from ACCEPTED/RETRYABLE to a
+  terminal state, no-ops exact terminal replay, preserves terminal facts on a
+  hostile regression, and is transaction-atomic across process-kill points.
 - Change pages are company/principal/facility cursor-scoped, apply entirely in
   one exclusive transaction, quarantine tombstone-over-pending conflicts, and
   advance the cursor only after the whole page. Foreign scope and `SQLITE_FULL`
   do not advance the cursor.
-- The engine is single-flight and persists RETRYABLE attempt/backoff state in a
-  transaction, including mandatory `Retry-After` handling for 429.
+- The engine accepts only durable batch IDs, reloads and verifies the exact wire
+  body after restart, rechecks authorization immediately before submit, polls
+  durable ACCEPTED batches, and uses keyed flights so independent batches are
+  never dropped. Retry/backoff state is transactional, including mandatory
+  `Retry-After` handling for 429.
+- Backend-internal `PROCESSING` is mapped to public protocol `ACCEPTED` in both
+  batch and operation receipts.
 - Owned kernel source has no console/logger/Sentry surface for tokens, leases,
   PRAGMAs, DB paths, payloads, or principal data.
 
@@ -118,12 +143,14 @@ god-dashboard file was changed.
 - Full backend: **213 files / 4,183 tests PASS**, 98 existing environment-policy
   skips, 0 failures.
 - Mobile typecheck and ESLint: PASS.
-- Mobile: **2 unit + 22 hostile kernel + 15 component = 39/39 PASS**.
-- Mobile contract: **20/20 PASS**.
+- Mobile: **2 unit + 38 hostile kernel + 15 component = 55/55 PASS**.
+- Mobile contract: **27/27 PASS**.
 - Expo Doctor: **20/20 PASS**.
 - Expo public config export: PASS.
 - `expo prebuild --clean --no-install`: PASS; generated iOS/Android backup
-  controls inspected.
+  controls inspected; generated `AppDelegate.swift` parser PASS.
+- Clean-copy mobile install rebuilt absent `shared/node_modules` and ignored
+  `shared/dist`; owned contracts, config export and prebuild PASS.
 - Root raw-SQL scope, upsert scope, i18n leak, and strict 11-locale parity:
   PASS.
 - Mobile dependency audit: 0 critical, 0 high, 11 moderate transitive findings.
@@ -137,9 +164,9 @@ god-dashboard file was changed.
   validates orchestration with test doubles; CNG prebuild validates generated
   configuration only.
 - No live PostgreSQL/Redis/mobile API convergence run was performed here.
-- No automatic background queue enumeration/scheduler, UI state integration,
-  domain-row materialization, photo sandbox pipeline, or P0 task-runner screen
-  is wired yet. Those remain Task 5B.
+- The kernel exposes durable ready-batch enumeration/drain, but no OS background
+  scheduling, UI state integration, domain-row materialization, photo sandbox
+  pipeline, or P0 task-runner screen is wired yet. Those remain Task 5B.
 - Fresh-challenge signing-key provisioning/recovery remains to be connected to
   the login UI; post-login public-key rotation is intentionally unavailable.
 - Offline logout semantics are preserve-and-lock, not wipe. Lost/corrupt key or

@@ -91,6 +91,41 @@ describe('SQLCipher vault', () => {
     expect(database.calls).toContain('close');
   });
 
+  it('redacts native SQLCipher failures even when the native message echoes the key pragma', async () => {
+    const database = new FakeDatabase();
+    database.execAsync = async (sql: string) => { throw new Error(`native failure: ${sql}`); };
+    const key = 'de'.repeat(32);
+    let failure: unknown;
+    try {
+      await openPrincipalVault({
+        ...scope,
+        secretStore: { get: async () => key, set: jest.fn(), remove: jest.fn() },
+        databaseOpener: { exists: async () => true, open: async () => database },
+      });
+    } catch (error) { failure = error; }
+    expect(failure).toMatchObject({ code: 'INVALID_KEY' });
+    expect(JSON.stringify(failure)).not.toContain(key);
+    expect((failure as Error & { cause?: unknown }).cause).toBeUndefined();
+  });
+
+  it('serializes same-principal opens and invalidates both the old vault and transaction handles', async () => {
+    const firstNative = new FakeDatabase();
+    const secondNative = new FakeDatabase();
+    const opener = {
+      exists: jest.fn(async () => true),
+      open: jest.fn().mockResolvedValueOnce(firstNative).mockResolvedValueOnce(secondNative),
+    };
+    const secretStore = { get: async () => 'ac'.repeat(32), set: jest.fn(), remove: jest.fn() };
+    const first = await openPrincipalVault({ ...scope, secretStore, databaseOpener: opener });
+    let oldTransaction: SqlDatabase | null = null;
+    await first.database.withExclusiveTransactionAsync(async (transaction) => { oldTransaction = transaction; });
+    const second = await openPrincipalVault({ ...scope, secretStore, databaseOpener: opener });
+    expect(firstNative.calls).toContain('close');
+    await expect(first.database.getFirstAsync('SELECT 1')).rejects.toThrow('STALE_VAULT_HANDLE');
+    await expect(oldTransaction!.getFirstAsync('SELECT 1')).rejects.toThrow('STALE_VAULT_HANDLE');
+    await second.lock();
+  });
+
   it('resumes a durable STARTED migration after a process-kill checkpoint', async () => {
     const database = new FakeDatabase();
     await expect(migrateVault(database, async (name) => {

@@ -41,16 +41,16 @@ async function loadVaultKey(input: {
   let key: string | null;
   try {
     key = await input.secretStore.get(input.keyName, 'VAULT_KEY');
-  } catch (cause) {
-    throw new VaultError('KEY_INVALIDATED', 'The device vault key is unavailable', { cause });
+  } catch {
+    throw new VaultError('KEY_INVALIDATED', 'The device vault key is unavailable');
   }
   if (key === null) {
     if (input.databaseExists) throw new VaultError('KEY_MISSING', 'The existing vault key is missing');
     key = await createRandomHex(32);
     try {
       await input.secretStore.set(input.keyName, key, 'VAULT_KEY');
-    } catch (cause) {
-      throw new VaultError('KEY_INVALIDATED', 'The device vault key could not be stored', { cause });
+    } catch {
+      throw new VaultError('KEY_INVALIDATED', 'The device vault key could not be stored');
     }
     return { key, created: true };
   }
@@ -62,27 +62,30 @@ async function loadVaultKey(input: {
 }
 
 async function hardenOpenedVault(database: SqlDatabase, key: string): Promise<void> {
-  // key is generated/read as exactly 64 lowercase hex characters above. No
-  // caller-controlled text reaches this first SQL statement.
-  await database.execAsync(`PRAGMA key = "x'${key}'"`);
   try {
+    // key is generated/read as exactly 64 lowercase hex characters above. No
+    // caller-controlled text reaches this first SQL statement.
+    await database.execAsync(`PRAGMA key = "x'${key}'"`);
     await database.getFirstAsync('SELECT count(*) AS table_count FROM sqlite_master');
-  } catch (cause) {
-    throw new VaultError('INVALID_KEY', 'SQLCipher could not unlock the device vault', { cause });
+    const cipher = await database.getFirstAsync<Record<string, SqlValue>>('PRAGMA cipher_version');
+    const cipherVersion = cipher && Object.values(cipher)[0];
+    if (typeof cipherVersion !== 'string' || cipherVersion.trim() === '') {
+      throw new VaultError('SQLCIPHER_UNAVAILABLE', 'SQLCipher is unavailable in this native build');
+    }
+    const integrity = await database.getAllAsync<Record<string, SqlValue>>('PRAGMA cipher_integrity_check');
+    if (integrity.length > 0 && integrity.some((row) => Object.values(row)[0] !== 'ok')) {
+      throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault failed its integrity check');
+    }
+    await database.execAsync('PRAGMA foreign_keys = ON');
+    await database.execAsync('PRAGMA journal_mode = WAL');
+    await database.execAsync('PRAGMA synchronous = FULL');
+    await database.execAsync('PRAGMA busy_timeout = 5000');
+  } catch (error) {
+    if (error instanceof VaultError) throw error;
+    // Never retain the native error as `cause`: SQLCipher errors may echo the
+    // complete PRAGMA key statement.
+    throw new VaultError('INVALID_KEY', 'SQLCipher could not unlock the device vault');
   }
-  const cipher = await database.getFirstAsync<Record<string, SqlValue>>('PRAGMA cipher_version');
-  const cipherVersion = cipher && Object.values(cipher)[0];
-  if (typeof cipherVersion !== 'string' || cipherVersion.trim() === '') {
-    throw new VaultError('SQLCIPHER_UNAVAILABLE', 'SQLCipher is unavailable in this native build');
-  }
-  const integrity = await database.getAllAsync<Record<string, SqlValue>>('PRAGMA cipher_integrity_check');
-  if (integrity.length > 0 && integrity.some((row) => Object.values(row)[0] !== 'ok')) {
-    throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault failed its integrity check');
-  }
-  await database.execAsync('PRAGMA foreign_keys = ON');
-  await database.execAsync('PRAGMA journal_mode = WAL');
-  await database.execAsync('PRAGMA synchronous = FULL');
-  await database.execAsync('PRAGMA busy_timeout = 5000');
 }
 
 export type OpenVaultInput = {
@@ -94,24 +97,51 @@ export type OpenVaultInput = {
 };
 
 const vaultGenerations = new Map<string, number>();
+const activeVaults = new Map<string, { database: SqlDatabase; generation: number }>();
+const vaultMutexTails = new Map<string, Promise<void>>();
 
-function guardedDatabase(database: SqlDatabase, vaultId: string, generation: number): SqlDatabase {
+async function withVaultMutex<T>(vaultId: string, task: () => Promise<T>): Promise<T> {
+  const prior = vaultMutexTails.get(vaultId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => { release = resolve; });
+  const tail = prior.then(() => current);
+  vaultMutexTails.set(vaultId, tail);
+  await prior;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (vaultMutexTails.get(vaultId) === tail) vaultMutexTails.delete(vaultId);
+  }
+}
+
+function guardedDatabase(database: SqlDatabase, vaultId: string, generation: number, closable = true): SqlDatabase {
   const assertCurrent = () => {
     if (vaultGenerations.get(vaultId) !== generation) throw new Error('STALE_VAULT_HANDLE');
   };
+  const guarded = async <T>(task: () => Promise<T>): Promise<T> => {
+    assertCurrent();
+    const result = await task();
+    assertCurrent();
+    return result;
+  };
   return {
-    execAsync: async (sql) => { assertCurrent(); return database.execAsync(sql); },
-    runAsync: async (sql, ...params) => { assertCurrent(); return database.runAsync(sql, ...params); },
-    getFirstAsync: async (sql, ...params) => { assertCurrent(); return database.getFirstAsync(sql, ...params); },
-    getAllAsync: async (sql, ...params) => { assertCurrent(); return database.getAllAsync(sql, ...params); },
+    execAsync: (sql) => guarded(() => database.execAsync(sql)),
+    runAsync: (sql, ...params) => guarded(() => database.runAsync(sql, ...params)),
+    getFirstAsync: (sql, ...params) => guarded(() => database.getFirstAsync(sql, ...params)),
+    getAllAsync: (sql, ...params) => guarded(() => database.getAllAsync(sql, ...params)),
     withExclusiveTransactionAsync: async (task) => {
       assertCurrent();
       return database.withExclusiveTransactionAsync(async (transaction) => {
         assertCurrent();
-        return task(transaction);
+        await task(guardedDatabase(transaction, vaultId, generation, false));
+        assertCurrent();
       });
     },
-    closeAsync: async () => { assertCurrent(); return database.closeAsync(); },
+    closeAsync: async () => {
+      if (!closable) throw new Error('TRANSACTION_HANDLE_CLOSE_FORBIDDEN');
+      return guarded(() => database.closeAsync());
+    },
   };
 }
 
@@ -124,56 +154,68 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<{
   const secretStore = input.secretStore ?? expoSecureSecretStore;
   const databaseOpener = input.databaseOpener ?? expoSqlDatabaseOpener;
   const vaultId = await vaultIdentity(input.companyId, input.principalId);
-  const databaseName = `neryth-${vaultId}.db`;
-  const databaseExists = await databaseOpener.exists(databaseName);
-  const keyName = await scopedSecretName('VAULT_KEY', input.companyId, input.principalId);
-  const { key } = await loadVaultKey({ databaseExists, keyName, secretStore });
-  const database = await databaseOpener.open(databaseName);
-  try {
-    await hardenOpenedVault(database, key);
-    await migrateVault(database, input.checkpoint);
-    const scope = await database.getFirstAsync<{ company_id: string; principal_id: string; vault_id: string; schema_version: number }>(
-      'SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1',
-    );
-    if (scope === null) {
-      const now = new Date().toISOString();
-      await database.runAsync(
-        `INSERT INTO vault_meta(singleton, vault_id, company_id, principal_id, schema_version, created_at, updated_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?)`,
-        vaultId,
-        input.companyId,
-        input.principalId,
-        VAULT_MIGRATIONS.length,
-        now,
-        now,
-      );
-    } else if (scope.vault_id !== vaultId
-      || scope.company_id !== input.companyId
-      || scope.principal_id !== input.principalId) {
-      throw new VaultError('VAULT_SCOPE_MISMATCH', 'The encrypted vault belongs to another principal scope');
-    } else if (scope.schema_version > VAULT_MIGRATIONS.length) {
-      throw new VaultError('MIGRATION_BLOCKED', 'The vault schema is newer than this application');
-    } else if (scope.schema_version < VAULT_MIGRATIONS.length) {
-      await database.runAsync(
-        'UPDATE vault_meta SET schema_version=?, updated_at=? WHERE singleton=1 AND schema_version=?',
-        VAULT_MIGRATIONS.length, new Date().toISOString(), scope.schema_version,
-      );
+  return withVaultMutex(vaultId, async () => {
+    const databaseName = `neryth-${vaultId}.db`;
+    const previous = activeVaults.get(vaultId);
+    if (previous) {
+      vaultGenerations.set(vaultId, previous.generation + 1);
+      activeVaults.delete(vaultId);
+      await previous.database.closeAsync().catch(() => undefined);
     }
-    const generation = (vaultGenerations.get(vaultId) ?? 0) + 1;
-    vaultGenerations.set(vaultId, generation);
-    const guarded = guardedDatabase(database, vaultId, generation);
-    return {
-      database: guarded,
-      databaseName,
-      vaultId,
-      lock: async () => {
-        if (vaultGenerations.get(vaultId) !== generation) return;
-        vaultGenerations.set(vaultId, generation + 1);
-        await database.closeAsync();
-      },
-    };
-  } catch (error) {
-    await database.closeAsync().catch(() => undefined);
-    throw error;
-  }
+    const databaseExists = await databaseOpener.exists(databaseName);
+    const keyName = await scopedSecretName('VAULT_KEY', input.companyId, input.principalId);
+    const { key } = await loadVaultKey({ databaseExists, keyName, secretStore });
+    let database: SqlDatabase;
+    try {
+      database = await databaseOpener.open(databaseName);
+    } catch {
+      throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault could not be opened');
+    }
+    try {
+      await hardenOpenedVault(database, key);
+      await migrateVault(database, input.checkpoint);
+      const scope = await database.getFirstAsync<{ company_id: string; principal_id: string; vault_id: string; schema_version: number }>(
+        'SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1',
+      );
+      if (scope === null) {
+        const now = new Date().toISOString();
+        await database.runAsync(
+          `INSERT INTO vault_meta(singleton, vault_id, company_id, principal_id, schema_version, created_at, updated_at)
+           VALUES (1, ?, ?, ?, ?, ?, ?)`,
+          vaultId, input.companyId, input.principalId, VAULT_MIGRATIONS.length, now, now,
+        );
+      } else if (scope.vault_id !== vaultId
+        || scope.company_id !== input.companyId
+        || scope.principal_id !== input.principalId) {
+        throw new VaultError('VAULT_SCOPE_MISMATCH', 'The encrypted vault belongs to another principal scope');
+      } else if (scope.schema_version > VAULT_MIGRATIONS.length) {
+        throw new VaultError('MIGRATION_BLOCKED', 'The vault schema is newer than this application');
+      } else if (scope.schema_version < VAULT_MIGRATIONS.length) {
+        await database.runAsync(
+          'UPDATE vault_meta SET schema_version=?, updated_at=? WHERE singleton=1 AND schema_version=?',
+          VAULT_MIGRATIONS.length, new Date().toISOString(), scope.schema_version,
+        );
+      }
+      const generation = (vaultGenerations.get(vaultId) ?? 0) + 1;
+      vaultGenerations.set(vaultId, generation);
+      activeVaults.set(vaultId, { database, generation });
+      let closed = false;
+      return {
+        database: guardedDatabase(database, vaultId, generation), databaseName, vaultId,
+        lock: async () => withVaultMutex(vaultId, async () => {
+          if (closed) return;
+          closed = true;
+          const active = activeVaults.get(vaultId);
+          if (active?.database === database) {
+            activeVaults.delete(vaultId);
+            vaultGenerations.set(vaultId, generation + 1);
+          }
+          await database.closeAsync().catch(() => undefined);
+        }),
+      };
+    } catch (error) {
+      await database.closeAsync().catch(() => undefined);
+      throw error;
+    }
+  });
 }

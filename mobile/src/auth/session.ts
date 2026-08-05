@@ -25,6 +25,8 @@ export class MemoryAccessSession {
 
   currentState(): SessionState { return this.state; }
   currentAccessToken(): string | null { return this.accessToken; }
+  captureGeneration(): number { return this.generation; }
+  isGenerationCurrent(generation: number): boolean { return generation === this.generation; }
 
   private mutateSecret(task: () => Promise<void>): Promise<void> {
     const mutation = this.secretMutation.then(task, task);
@@ -34,13 +36,14 @@ export class MemoryAccessSession {
 
   async publishLogin(tokens: unknown): Promise<void> {
     const parsed = TokenResponseSchema.parse(tokens);
-    const generation = this.generation;
+    const generation = ++this.generation;
+    this.accessToken = null;
     const name = await scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
     try {
       if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
       await this.mutateSecret(() => this.secretStore.set(name, parsed.refreshToken, 'REFRESH_TOKEN'));
     } catch (cause) {
-      this.requireSignIn();
+      if (generation === this.generation) this.requireSignIn();
       throw new Error('REFRESH_TOKEN_COMMIT_FAILED', { cause });
     }
     if (generation !== this.generation) return;
@@ -59,7 +62,6 @@ export class MemoryAccessSession {
       try {
         response = await this.refreshRequest(refreshToken);
       } catch (cause) {
-        this.requireSignIn();
         throw new Error('REFRESH_AMBIGUOUS', { cause });
       }
       const parsed = TokenResponseSchema.parse(response);
@@ -67,7 +69,7 @@ export class MemoryAccessSession {
         if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
         await this.mutateSecret(() => this.secretStore.set(name, parsed.refreshToken, 'REFRESH_TOKEN'));
       } catch (cause) {
-        this.requireSignIn();
+        if (generation === this.generation) this.requireSignIn();
         throw new Error('REFRESH_TOKEN_COMMIT_FAILED', { cause });
       }
       if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
@@ -75,7 +77,7 @@ export class MemoryAccessSession {
       this.state = 'AUTHENTICATED';
       return parsed.accessToken;
     })().catch((error) => {
-      this.requireSignIn();
+      if (generation === this.generation) this.requireSignIn();
       throw error;
     }).finally(() => {
       this.refreshFlight = null;
@@ -95,9 +97,16 @@ export class MemoryAccessSession {
   }
 
   async logout(): Promise<void> {
+    await this.logoutIfGeneration(this.generation);
+  }
+
+  async logoutIfGeneration(expectedGeneration: number): Promise<boolean> {
+    if (expectedGeneration !== this.generation) return false;
     this.requireSignIn();
+    const logoutGeneration = this.generation;
     const name = await scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
     await this.mutateSecret(() => this.secretStore.remove(name));
-    this.state = 'ANONYMOUS';
+    if (logoutGeneration === this.generation) this.state = 'ANONYMOUS';
+    return true;
   }
 }

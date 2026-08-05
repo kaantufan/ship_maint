@@ -7,6 +7,27 @@ import {
 import type { SqlDatabase } from '@/db/types';
 import type { TrustedClock } from './trustedClock';
 
+const MOBILE_OPERATION_ENTITY_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  WORK_ORDER_START: 'WorkOrder',
+  WORK_ORDER_PAUSE: 'WorkOrder',
+  WORK_ORDER_COMPLETION_SUBMIT: 'WorkOrder',
+  CHECKLIST_ITEM_CAS: 'WorkOrderChecklist',
+  MEASUREMENT_APPEND: 'Part',
+  COMMENT_APPEND: 'WorkOrder',
+  TIME_ENTRY_APPEND: 'WorkOrder',
+  EVIDENCE_DESCRIPTOR_APPEND: 'WorkOrder',
+  INVENTORY_CONSUMPTION_APPEND: 'WorkOrder',
+});
+
+export type MobileOfflineAuthorizationContext = {
+  principal: MobilePrincipalSnapshot;
+  lease: OfflineAuthorizationLease;
+  leaseToken: string;
+  deviceId: string;
+  clock: TrustedClock;
+  killSwitches: { mobileAccessDisabled: boolean; offlineWritesDisabled: boolean };
+};
+
 export async function persistAuthorization(input: {
   database: SqlDatabase;
   principal: MobilePrincipalSnapshot;
@@ -76,4 +97,39 @@ export function assertOfflineAuthorized(input: {
     || !input.clock.permits(input.lease, input.operationType)) {
     throw new Error('OFFLINE_AUTHORIZATION_STALE');
   }
+}
+
+export function assertMobileOperationAuthorized(input: {
+  authorization: MobileOfflineAuthorizationContext;
+  companyId: string;
+  principalId: string;
+  facilityId: string;
+  deviceId: string;
+  authzVersion: number;
+  operationType: string;
+  entityType: string;
+}): void {
+  const { authorization } = input;
+  if (authorization.killSwitches.mobileAccessDisabled || authorization.killSwitches.offlineWritesDisabled) {
+    throw new Error('MOBILE_OFFLINE_KILL_SWITCH');
+  }
+  if (authorization.principal.companyId !== input.companyId
+    || authorization.principal.principalId !== input.principalId
+    || authorization.principal.authzVersion !== input.authzVersion
+    || authorization.lease.deviceId !== input.deviceId
+    || authorization.deviceId !== input.deviceId
+    || authorization.leaseToken.length < 1) {
+    throw new Error('OFFLINE_AUTHORIZATION_SCOPE_MISMATCH');
+  }
+  const expectedEntityType = MOBILE_OPERATION_ENTITY_TYPES[input.operationType];
+  if (!expectedEntityType || expectedEntityType !== input.entityType) {
+    throw new Error('OFFLINE_OPERATION_ENTITY_MISMATCH');
+  }
+  assertOfflineAuthorized({
+    principal: authorization.principal,
+    lease: authorization.lease,
+    clock: authorization.clock,
+    facilityId: input.facilityId,
+    operationType: input.operationType,
+  });
 }

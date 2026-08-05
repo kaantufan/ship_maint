@@ -13,7 +13,11 @@ import {
 } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
 import type { DeviceSigningKey } from '@/security/deviceSigning';
-import { computeCanonicalPayloadHash } from '@/security/deviceSigning';
+import { computeCanonicalPayloadHash, computeUtf8Sha256 } from '@/security/deviceSigning';
+import {
+  assertMobileOperationAuthorized,
+  type MobileOfflineAuthorizationContext,
+} from './authorization';
 
 export type OperationDraft = {
   opId?: string;
@@ -37,9 +41,11 @@ export async function sealQueuedBatch(input: {
   facilityId: string;
   authzVersion: number;
   offlineLeaseToken: string;
+  authorization: MobileOfflineAuthorizationContext;
   operations: readonly OperationDraft[];
   checkpoint?: (name: string) => Promise<void>;
 }): Promise<MobileSyncBatchRequest> {
+  if (input.offlineLeaseToken !== input.authorization.leaseToken) throw new Error('OFFLINE_LEASE_TOKEN_MISMATCH');
   if (input.operations.length < 1 || input.operations.length > MOBILE_MAX_BATCH_OPERATIONS) throw new Error('BATCH_SIZE_INVALID');
   const batchId = Crypto.randomUUID();
   const operationIds = input.operations.map((operation) => operation.opId ?? Crypto.randomUUID());
@@ -67,6 +73,16 @@ export async function sealQueuedBatch(input: {
   }
 
   const operations = orderedEntries.map(({ draft, opId }): MobileOperationEnvelope => {
+    assertMobileOperationAuthorized({
+      authorization: input.authorization,
+      companyId: input.companyId,
+      principalId: input.principalId,
+      facilityId: input.facilityId,
+      deviceId: input.deviceId,
+      authzVersion: input.authzVersion,
+      operationType: draft.operationType,
+      entityType: draft.entityType,
+    });
     const unsigned = {
       protocolVersion: input.protocolVersion,
       schemaVersion: input.schemaVersion,
@@ -90,13 +106,16 @@ export async function sealQueuedBatch(input: {
     };
     return MobileOperationEnvelopeSchema.parse({ ...unsigned, deviceSignature: input.signer.signOperation(unsigned) });
   });
+  const clientTimestamp = new Date().toISOString();
   const batch = MobileSyncBatchRequestSchema.parse({
     protocolVersion: input.protocolVersion, schemaVersion: input.schemaVersion, batchId,
     deviceId: input.deviceId, principalId: input.principalId, companyId: input.companyId,
     facilityId: input.facilityId, authzVersion: input.authzVersion,
-    offlineLeaseToken: input.offlineLeaseToken, clientTimestamp: new Date().toISOString(), operations,
+    offlineLeaseToken: input.offlineLeaseToken, clientTimestamp, operations,
   });
   const digest = computeCanonicalPayloadHash(batch as unknown as JsonValue);
+  const wireBatchJson = JSON.stringify(batch);
+  const wireSha256 = computeUtf8Sha256(wireBatchJson);
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     for (const operation of operations) {
       await transaction.runAsync(
@@ -130,9 +149,102 @@ export async function sealQueuedBatch(input: {
       batchId, input.companyId, input.principalId, input.facilityId, input.offlineLeaseToken,
       digest, operations.length, new Date().toISOString(),
     );
+    await transaction.runAsync(
+      `INSERT INTO sync_batch_wire(batch_id,client_timestamp,operation_order_json,wire_batch_json,wire_sha256,created_at)
+       VALUES (?,?,?,?,?,?)`,
+      batchId, clientTimestamp, JSON.stringify(operations.map((operation) => operation.opId)),
+      wireBatchJson, wireSha256, new Date().toISOString(),
+    );
+    await transaction.runAsync(
+      `INSERT INTO sync_batch_runtime(batch_id,state,attempt_count,updated_at) VALUES (?,'QUEUED',0,?)`,
+      batchId, new Date().toISOString(),
+    );
   });
   await input.checkpoint?.('journal-batch-durable');
   return batch;
+}
+
+export type DurableBatch = {
+  batch: MobileSyncBatchRequest;
+  wireBatchJson: string;
+  runtimeState: 'QUEUED' | 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL' | 'QUARANTINED' | 'FROZEN';
+  attemptCount: number;
+  retryAt: string | null;
+};
+
+export async function loadDurableBatch(database: SqlDatabase, batchId: string): Promise<DurableBatch> {
+  const row = await database.getFirstAsync<{
+    wire_batch_json: string;
+    wire_sha256: string;
+    operation_order_json: string;
+    client_timestamp: string;
+    state: DurableBatch['runtimeState'];
+    attempt_count: number;
+    retry_at: string | null;
+  }>(
+    `SELECT w.wire_batch_json,w.wire_sha256,w.operation_order_json,w.client_timestamp,
+      r.state,r.attempt_count,r.retry_at
+     FROM sync_batch_wire w JOIN sync_batch_runtime r ON r.batch_id=w.batch_id
+     WHERE w.batch_id=?`,
+    batchId,
+  );
+  if (!row) throw new Error('DURABLE_BATCH_NOT_FOUND');
+  if (computeUtf8Sha256(row.wire_batch_json) !== row.wire_sha256) throw new Error('DURABLE_BATCH_HASH_MISMATCH');
+  let decoded: unknown;
+  let operationOrder: unknown;
+  try {
+    decoded = JSON.parse(row.wire_batch_json);
+    operationOrder = JSON.parse(row.operation_order_json);
+  } catch {
+    throw new Error('DURABLE_BATCH_INVALID');
+  }
+  const batch = MobileSyncBatchRequestSchema.parse(decoded);
+  if (batch.batchId !== batchId
+    || batch.clientTimestamp !== row.client_timestamp
+    || !Array.isArray(operationOrder)
+    || JSON.stringify(operationOrder) !== JSON.stringify(batch.operations.map((operation) => operation.opId))) {
+    throw new Error('DURABLE_BATCH_INTEGRITY_MISMATCH');
+  }
+  return {
+    batch,
+    wireBatchJson: row.wire_batch_json,
+    runtimeState: row.state,
+    attemptCount: row.attempt_count,
+    retryAt: row.retry_at,
+  };
+}
+
+export async function quarantineDurableBatch(
+  database: SqlDatabase,
+  batchId: string,
+  reasonCode: string,
+): Promise<void> {
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const now = new Date().toISOString();
+    await transaction.runAsync(
+      `UPDATE sync_batch_runtime SET state='QUARANTINED',retry_at=NULL,last_error_code=?,updated_at=? WHERE batch_id=?`,
+      reasonCode, now, batchId,
+    );
+    await transaction.runAsync(
+      `UPDATE operation_status SET state='QUARANTINED',retry_at=NULL,last_error_code=?,updated_at=?
+       WHERE op_id IN (SELECT op_id FROM operation_envelope WHERE batch_id=?)
+         AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
+      reasonCode, now, batchId,
+    );
+  });
+}
+
+const TERMINAL_OPERATION_STATES = new Set(['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED']);
+const ACCEPTED_RECEIPT_STATES = new Set(['ACCEPTED', 'RETRYABLE', ...TERMINAL_OPERATION_STATES]);
+
+function receiptFacts(result: MobileOperationResult): string {
+  return canonicalMobileJson({
+    opId: result.opId,
+    state: result.state,
+    receiptId: result.receiptId ?? null,
+    serverVersion: result.serverVersion ?? null,
+    errorCode: result.error?.code ?? null,
+  });
 }
 
 export async function applyReceiptsAtomically(input: {
@@ -141,12 +253,18 @@ export async function applyReceiptsAtomically(input: {
   expectedOperationIds: readonly string[];
   results: readonly MobileOperationResult[];
   checkpoint?: (name: string) => Promise<void>;
-}): Promise<void> {
+}): Promise<{ terminal: boolean; state: 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL' }> {
   const parsed = input.results.map((result) => MobileOperationResultSchema.parse(result));
+  if (parsed.some((result) => !ACCEPTED_RECEIPT_STATES.has(result.state))) {
+    await quarantineDurableBatch(input.database, input.batchId, 'RECEIPT_STATE_INVALID');
+    throw new Error('RECEIPT_STATE_INVALID');
+  }
   const expected = new Set(input.expectedOperationIds);
   const received = new Set(parsed.map((result) => result.opId));
   const integrityFailure = received.size !== parsed.length || received.size !== expected.size
     || [...received].some((opId) => !expected.has(opId));
+  let receiptConflict = false;
+  let finalBatchState: 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL' = 'ACCEPTED';
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     if (integrityFailure) {
       await transaction.runAsync(
@@ -154,25 +272,39 @@ export async function applyReceiptsAtomically(input: {
          WHERE op_id IN (SELECT op_id FROM operation_envelope WHERE batch_id=?)`,
         new Date().toISOString(), input.batchId,
       );
+      await transaction.runAsync(
+        `UPDATE sync_batch_runtime SET state='QUARANTINED',retry_at=NULL,last_error_code='RECEIPT_INTEGRITY_MISMATCH',updated_at=? WHERE batch_id=?`,
+        new Date().toISOString(), input.batchId,
+      );
       return;
     }
     for (const result of parsed) {
       const serialized = canonicalMobileJson(result as unknown as JsonValue);
-      const existing = await transaction.getFirstAsync<{ result_json: string }>(
-        'SELECT result_json FROM operation_receipt WHERE op_id=?', result.opId,
+      const factsHash = computeUtf8Sha256(receiptFacts(result));
+      const existing = await transaction.getFirstAsync<{ state: string; result_json: string; facts_hash: string | null }>(
+        'SELECT state,result_json,facts_hash FROM operation_receipt WHERE op_id=?', result.opId,
       );
-      if (existing && existing.result_json !== serialized) {
+      if (existing && TERMINAL_OPERATION_STATES.has(existing.state)) {
+        if (existing.state === result.state && existing.facts_hash === factsHash) continue;
+        receiptConflict = true;
         await transaction.runAsync(
-          `UPDATE operation_status SET state='QUARANTINED',last_error_code='RECEIPT_CONFLICT',updated_at=? WHERE op_id=?`,
-          new Date().toISOString(), result.opId,
+          `UPDATE sync_batch_runtime SET state='QUARANTINED',retry_at=NULL,last_error_code='RECEIPT_TERMINAL_CONFLICT',updated_at=? WHERE batch_id=?`,
+          new Date().toISOString(), input.batchId,
         );
         continue;
       }
+      if (existing && existing.state === result.state && existing.result_json === serialized) continue;
       if (!existing) {
         await transaction.runAsync(
-          `INSERT INTO operation_receipt(op_id,receipt_id,state,server_version,result_json,received_at) VALUES (?,?,?,?,?,?)`,
+          `INSERT INTO operation_receipt(op_id,receipt_id,state,server_version,result_json,received_at,facts_hash) VALUES (?,?,?,?,?,?,?)`,
           result.opId, result.receiptId ?? null, result.state, result.serverVersion ?? null,
-          serialized, new Date().toISOString(),
+          serialized, new Date().toISOString(), factsHash,
+        );
+      } else {
+        await transaction.runAsync(
+          `UPDATE operation_receipt SET receipt_id=?,state=?,server_version=?,result_json=?,received_at=?,facts_hash=? WHERE op_id=?`,
+          result.receiptId ?? null, result.state, result.serverVersion ?? null,
+          serialized, new Date().toISOString(), factsHash, result.opId,
         );
       }
       await input.checkpoint?.(`receipt-${result.opId}-before-commit`);
@@ -181,6 +313,34 @@ export async function applyReceiptsAtomically(input: {
         result.state, result.error?.code ?? null, new Date().toISOString(), result.opId,
       );
     }
+    if (!receiptConflict) {
+      const statuses = await transaction.getAllAsync<{ state: string }>(
+        `SELECT s.state FROM operation_status s JOIN operation_envelope e ON e.op_id=s.op_id WHERE e.batch_id=?`,
+        input.batchId,
+      );
+      if (statuses.length !== expected.size) {
+        receiptConflict = true;
+        await transaction.runAsync(
+          `UPDATE sync_batch_runtime SET state='QUARANTINED',retry_at=NULL,last_error_code='RECEIPT_STATUS_COUNT_MISMATCH',updated_at=? WHERE batch_id=?`,
+          new Date().toISOString(), input.batchId,
+        );
+      } else {
+        const terminal = statuses.every(({ state }) => TERMINAL_OPERATION_STATES.has(state));
+        finalBatchState = terminal
+          ? 'TERMINAL'
+          : statuses.some(({ state }) => state === 'RETRYABLE') ? 'RETRYABLE' : 'ACCEPTED';
+        await transaction.runAsync(
+          `UPDATE sync_batch_runtime SET state=?,retry_at=?,last_error_code=NULL,updated_at=? WHERE batch_id=?`,
+          finalBatchState,
+          terminal ? null : new Date(Date.now() + 2_000).toISOString(),
+          new Date().toISOString(),
+          input.batchId,
+        );
+      }
+    }
   });
   if (integrityFailure) throw new Error('RECEIPT_INTEGRITY_MISMATCH');
+  if (receiptConflict) throw new Error('RECEIPT_CONFLICT');
+  const committedBatchState = finalBatchState as 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL';
+  return { terminal: committedBatchState === 'TERMINAL', state: committedBatchState };
 }

@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { bytesToHex } from './encoding';
 
-export type SecretClass = 'VAULT_KEY' | 'SIGNING_KEY' | 'REFRESH_TOKEN';
+export type SecretClass = 'VAULT_KEY' | 'SIGNING_KEY' | 'REFRESH_TOKEN' | 'PROVISIONING_MARKER';
 
 export type SecureSecretStore = {
   get(key: string, secretClass: SecretClass): Promise<string | null>;
@@ -13,7 +13,7 @@ export type SecureSecretStore = {
 function optionsFor(secretClass: SecretClass): SecureStore.SecureStoreOptions {
   return {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    requireAuthentication: secretClass !== 'REFRESH_TOKEN',
+    requireAuthentication: secretClass === 'VAULT_KEY' || secretClass === 'SIGNING_KEY',
     authenticationPrompt: secretClass === 'SIGNING_KEY'
       ? 'Unlock Neryth to sign offline work'
       : 'Unlock Neryth offline data',

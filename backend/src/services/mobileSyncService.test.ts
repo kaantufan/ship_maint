@@ -192,6 +192,13 @@ describe('mobile durable batch acceptance', () => {
         expect(state.batches).toHaveLength(1);
         expect(state.operations).toHaveLength(1);
 
+        state.batches[0].status = 'PROCESSING';
+        state.operations[0].status = 'PROCESSING';
+        await expect(service.getBatch(auth(), IDS.batch)).resolves.toMatchObject({
+            status: 'ACCEPTED',
+            operations: [expect.objectContaining({ state: 'ACCEPTED' })],
+        });
+
         state.operations[0].status = 'APPLIED';
         state.operations[0].serverVersion = null;
         await expect(service.getBatch(auth(), IDS.batch))

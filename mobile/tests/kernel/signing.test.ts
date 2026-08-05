@@ -14,7 +14,9 @@ describe('mobile signing parity', () => {
 
   it('emits a raw 64-byte unpadded Ed25519 signature and SPKI public key', async () => {
     const secretStore = {
-      get: jest.fn().mockResolvedValue('01'.repeat(32)), set: jest.fn(), remove: jest.fn(),
+      get: jest.fn(async (_name: string, secretClass: string) =>
+        secretClass === 'SIGNING_KEY' ? '01'.repeat(32) : 'neryth-signing-v1'),
+      set: jest.fn(), remove: jest.fn(),
     };
     const key = await DeviceSigningKey.loadOrCreate({
       companyId: '00000000-0000-4000-8000-000000000001',
@@ -30,6 +32,8 @@ describe('mobile signing parity', () => {
       key: Buffer.from(base64UrlToBytes(key.publicKeySpkiBase64Url())), format: 'der', type: 'spki',
     });
     expect(crypto.verify(null, mobileOperationSigningBytes(operation), publicKey, base64UrlToBytes(signature))).toBe(true);
+    key.destroy();
+    expect(() => key.signOperation(operation)).toThrow('SIGNING_KEY_LOCKED');
   });
 
   it('never creates or rotates a signing key outside an explicit provisioning boundary', async () => {
@@ -40,6 +44,21 @@ describe('mobile signing parity', () => {
       secretStore,
       allowCreate: false,
     })).rejects.toThrow('SIGNING_KEY_MISSING');
+    expect(secretStore.set).not.toHaveBeenCalled();
+  });
+
+  it('treats a missing key after provisioning as invalidation and never rotates it', async () => {
+    const secretStore = {
+      get: jest.fn(async (_name: string, secretClass: string) =>
+        secretClass === 'PROVISIONING_MARKER' ? 'neryth-signing-v1' : null),
+      set: jest.fn(), remove: jest.fn(),
+    };
+    await expect(DeviceSigningKey.loadOrCreate({
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      secretStore,
+      allowCreate: true,
+    })).rejects.toThrow('SIGNING_KEY_INVALIDATED');
     expect(secretStore.set).not.toHaveBeenCalled();
   });
 });

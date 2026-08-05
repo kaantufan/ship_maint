@@ -57,6 +57,10 @@ function deterministicSnapshotId(scope: string): string {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function publicMobileStatus(status: string): string {
+    return status === 'PROCESSING' ? 'ACCEPTED' : status;
+}
+
 function receipt(operation: any, now: Date) {
     if (!operation?.id) {
         throw new MobileApiError(500, 'MOBILE_RECEIPT_INVALID', 'Durable mobile operation receipt is unavailable');
@@ -68,7 +72,7 @@ function receipt(operation: any, now: Date) {
         protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
         schemaVersion: MOBILE_SCHEMA_VERSION,
         opId: operation.opId,
-        state: operation.status,
+        state: publicMobileStatus(operation.status),
         receiptId: operation.id,
         ...(operation.serverVersion ? { serverVersion: operation.serverVersion } : {}),
         ...(operation.retryAfterSeconds !== null && operation.retryAfterSeconds !== undefined
@@ -349,7 +353,7 @@ export function createMobileSyncService(dependencies: {
             protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             batchId: batch.batchId,
-            status: accepted.batch.status,
+            status: publicMobileStatus(accepted.batch.status),
             replayed: accepted.replayed,
             operations: batch.operations.map((operation) => receipt(byOpId.get(operation.opId), now())),
         };
@@ -371,7 +375,7 @@ export function createMobileSyncService(dependencies: {
             protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             batchId,
-            status: batch.status,
+            status: publicMobileStatus(batch.status),
             operations: operationOrder.map((opId: string) => receipt(byOpId.get(opId), now())),
         };
     }

@@ -67,10 +67,11 @@ function parseLeaseResponse(value: unknown) {
   return { ...parsed, lease: OfflineAuthorizationLeaseSchema.parse(parsed.lease) };
 }
 
-function parseBootstrapResponse(value: unknown) {
+export function parseBootstrapResponse(value: unknown) {
   const parsed = BootstrapResponseSchema.parse(value);
-  const me = parseMobileMeResponse(parsed);
-  return { ...me, leases: parsed.leases.map(parseLeaseResponse) };
+  const { leases, ...meWire } = parsed;
+  const me = parseMobileMeResponse(meWire);
+  return { ...me, leases: leases.map(parseLeaseResponse) };
 }
 
 export class MobileApiError extends Error {
@@ -117,9 +118,18 @@ export class MobileApiClient {
       method: 'POST', body: JSON.stringify({ facilityId, ...(requestedDays === undefined ? {} : { requestedDays }) }),
     })).body);
   }
+  async logout() {
+    return (await this.request('/api/v1/mobile/auth/logout', { method: 'POST', body: '{}' }, false)).body;
+  }
   async submitBatch(batch: MobileSyncBatchRequest) {
     MobileSyncBatchRequestSchema.parse(batch);
-    return parseBatchReceipt((await this.request('/api/v1/mobile/sync/batches', { method: 'POST', body: JSON.stringify(batch) })).body);
+    return this.submitBatchWire(JSON.stringify(batch));
+  }
+  async submitBatchWire(wireBatchJson: string) {
+    let decoded: unknown;
+    try { decoded = JSON.parse(wireBatchJson); } catch { throw new Error('DURABLE_BATCH_INVALID'); }
+    MobileSyncBatchRequestSchema.parse(decoded);
+    return parseBatchReceipt((await this.request('/api/v1/mobile/sync/batches', { method: 'POST', body: wireBatchJson })).body);
   }
   async pollBatch(batchId: string) {
     return parseBatchReceipt((await this.request(`/api/v1/mobile/sync/batches/${encodeURIComponent(batchId)}`, { method: 'GET' })).body);

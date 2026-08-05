@@ -149,6 +149,40 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        ON operation_envelope(company_id, principal_id, facility_id, batch_id, client_timestamp)`,
     ],
   },
+  {
+    id: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sync_batch_wire (
+        batch_id TEXT PRIMARY KEY REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        client_timestamp TEXT NOT NULL,
+        operation_order_json TEXT NOT NULL,
+        wire_batch_json TEXT NOT NULL,
+        wire_sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS sync_batch_runtime (
+        batch_id TEXT PRIMARY KEY REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        state TEXT NOT NULL CHECK (state IN ('QUEUED','ACCEPTED','RETRYABLE','TERMINAL','QUARANTINED','FROZEN')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL
+      ) STRICT`,
+      `ALTER TABLE operation_receipt ADD COLUMN facts_hash TEXT`,
+      `CREATE TRIGGER IF NOT EXISTS sync_batch_wire_immutable_update
+       BEFORE UPDATE ON sync_batch_wire
+       BEGIN SELECT RAISE(ABORT, 'sync batch wire is immutable'); END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_batch_wire_immutable_delete
+       BEFORE DELETE ON sync_batch_wire
+       BEGIN SELECT RAISE(ABORT, 'sync batch wire is immutable'); END`,
+      `INSERT OR IGNORE INTO sync_batch_runtime(batch_id,state,attempt_count,last_error_code,updated_at)
+       SELECT batch_id,'QUARANTINED',0,'WIRE_BATCH_UNAVAILABLE',sealed_at FROM sync_batch`,
+      `UPDATE operation_status SET state='QUARANTINED',last_error_code='WIRE_BATCH_UNAVAILABLE',updated_at=CURRENT_TIMESTAMP
+       WHERE state IN ('QUEUED','ACCEPTED','RETRYABLE')
+         AND op_id IN (SELECT op_id FROM operation_envelope WHERE batch_id NOT IN (SELECT batch_id FROM sync_batch_wire))`,
+      `CREATE INDEX IF NOT EXISTS sync_batch_runtime_ready_idx ON sync_batch_runtime(state,retry_at,updated_at)`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

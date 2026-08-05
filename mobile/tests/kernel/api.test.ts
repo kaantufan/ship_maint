@@ -1,4 +1,4 @@
-import { parseMobileMeResponse } from '@/api/client';
+import { parseBootstrapResponse, parseMobileMeResponse } from '@/api/client';
 
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
@@ -30,5 +30,22 @@ describe('mobile API schema boundary', () => {
   it('validates shared Zod 3 contracts without composing them into local Zod 4 schemas', () => {
     expect(parseMobileMeResponse(value).principal.role).toBe('TECHNICIAN');
     expect(() => parseMobileMeResponse({ ...value, principal: { ...value.principal, companyId: 'foreign' } })).toThrow();
+  });
+
+  it('separates bootstrap leases before applying the strict /me boundary', () => {
+    const lease = {
+      protocolVersion: 2, schemaVersion: 1,
+      leaseId: '00000000-0000-4000-8000-000000000004',
+      deviceId: '00000000-0000-4000-8000-000000000005',
+      companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId,
+      authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z', expiresAt: '2026-08-12T00:00:00.000Z',
+      allowedOperationTypes: ['WORK_ORDER_START'],
+    };
+    const parsed = parseBootstrapResponse({
+      ...value,
+      leases: [{ lease, leaseToken: 'signed-lease', authorizationRevision: 'fingerprint' }],
+    });
+    expect(parsed.leases[0]?.lease.deviceId).toBe(lease.deviceId);
+    expect(parseMobileMeResponse(value)).not.toHaveProperty('leases');
   });
 });
