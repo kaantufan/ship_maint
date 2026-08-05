@@ -5,6 +5,7 @@ import { validateAIQueueConfigEnvironment } from './aiConfig';
 import { validateSendGridStartup } from './sendgrid';
 import { loadStorageStartupConfig, validateStorageStartup } from './storage';
 import { validateProductionSecretIsolation } from './secretIsolation';
+import { resolveCutoverWriteMode } from './cutover';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -45,6 +46,7 @@ export const config = {
     // Server
     port: parseInt(process.env.PORT || '3001', 10),
     nodeEnv: process.env.NODE_ENV || 'development',
+    cutoverWriteMode: resolveCutoverWriteMode(process.env.NODE_ENV, process.env.CUTOVER_WRITE_MODE),
 
     // Database
     databaseUrl: process.env.DATABASE_URL || '',

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import authRoutes from './auth';
 import adminAuthRoutes from './adminAuth';
+import adminBootstrapRoutes, { requireAdminBootstrapEnrollment } from './adminBootstrap';
 import adminRoutes, { checkDomainHandler } from './admin';
 import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
@@ -166,17 +167,18 @@ const v1 = Router();
 
 // Keep the public admin login URL stable, but route it through the hardened
 // password -> passkey/recovery flow before the legacy user-auth router.
+v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
-v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, adminRoutes);
-v1.use('/admin/activity', authenticateAdmin, requireNonRecoveryAdminSession, adminActivityRoutes);
-v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, adminUsageRoutes);
-v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, adminAiUsageRoutes);
-v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, adminSupportRoutes);
-v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, adminProviderIncidentRoutes);
-v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, adminAnalyticsRoutes);
-v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, godDashboardRoutes);
+v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
+v1.use('/admin/activity', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminActivityRoutes);
+v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminUsageRoutes);
+v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAiUsageRoutes);
+v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminSupportRoutes);
+v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminProviderIncidentRoutes);
+v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAnalyticsRoutes);
+v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, godDashboardRoutes);
 v1.use('/facilities', facilityRoutes);
 v1.use('/facility-types', facilityTypeRoutes);
 v1.use('/systems', systemRoutes);

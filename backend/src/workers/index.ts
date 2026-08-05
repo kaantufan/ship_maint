@@ -14,10 +14,19 @@ import { createPredictionWorker } from './predictionWorker';
 import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
 import { validateStorageStartup } from '../config/storage';
+import { isCutoverWriteBlocked } from '../config/cutover';
 
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
 export const WORKER_READY_FILE = '/tmp/neryth-worker-ready';
+
+export function markWorkerQuiescedReadiness(
+    writeReadyFile: (path: string, value: string, options: { mode: number }) => void =
+        (path, value, options) => fs.writeFileSync(path, value, options),
+    now: () => number = Date.now,
+): void {
+    writeReadyFile(WORKER_READY_FILE, String(now()), { mode: 0o600 });
+}
 
 interface ActiveWorkerDefinition {
     queueName: QueueName;
@@ -339,8 +348,10 @@ export async function refreshWorkerReadiness(
 
 export interface WorkerProcessDependencies {
     validateStartup: () => void;
+    isWriteBlocked: () => boolean;
     bootstrap: () => Promise<void>;
     refreshReadiness: () => Promise<void>;
+    markQuiescedReadiness: () => void;
     clearReadiness: () => void;
     registerShutdownHandlers: () => void;
     scheduleHeartbeat: (callback: () => Promise<void>, intervalMs: number) => unknown;
@@ -352,8 +363,10 @@ export interface WorkerProcessDependencies {
 
 const defaultProcessDependencies: WorkerProcessDependencies = {
     validateStartup: () => { validateStorageStartup(process.env); },
+    isWriteBlocked: isCutoverWriteBlocked,
     bootstrap: bootstrapWorkerContainer,
     refreshReadiness: refreshWorkerReadiness,
+    markQuiescedReadiness: markWorkerQuiescedReadiness,
     clearReadiness: clearWorkerReadiness,
     registerShutdownHandlers: setupGracefulShutdown,
     scheduleHeartbeat: (callback, intervalMs) => setInterval(() => { void callback(); }, intervalMs),
@@ -386,6 +399,14 @@ export async function startWorkerContainerProcess(
 
     try {
         dependencies.validateStartup();
+        if (dependencies.isWriteBlocked()) {
+            dependencies.markQuiescedReadiness();
+            dependencies.logInfo('Worker container is healthy and quiesced for cutover');
+            dependencies.scheduleHeartbeat(async () => {
+                dependencies.markQuiescedReadiness();
+            }, 30 * 1000);
+            return;
+        }
         await dependencies.bootstrap();
         await dependencies.refreshReadiness();
         dependencies.logInfo('🔧 Worker container bootstrapped — listening on BullMQ queues');

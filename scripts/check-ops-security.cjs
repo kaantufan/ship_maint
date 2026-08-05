@@ -41,9 +41,9 @@ requireMatch(
   'Deploy must source the Caddy runtime environment guard',
 );
 requireMatch(
-  /source \.env\nvalidate_and_export_caddy_env\nPUBLIC_APP_URL=/.test(deploy) &&
+  /load_env_file_safely \.env \|\| exit 1\nvalidate_and_export_caddy_env\nvalidate_postgres_wal_archive_compose_contract/.test(deploy) &&
     deploy.indexOf('validate_and_export_caddy_env') < deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache'),
-  'Deploy must validate and export Caddy environment immediately after .env and before URL derivation or build',
+  'Deploy must safely load .env and validate Caddy values before Compose validation, URL derivation, or build',
 );
 requireMatch(
   caddyEnvGuard.includes('export APP_DOMAIN ACME_EMAIL DNS_PROVIDER DNS_API_TOKEN') &&
@@ -51,10 +51,83 @@ requireMatch(
     !caddyEnvGuard.includes('printf \'%s\' "$effective_dns_token"'),
   'Caddy environment guard must export immutable effective values without printing the DNS token',
 );
+
+const hostBootstrap = read('scripts/bootstrap-host.sh');
+const sshBootstrapConfirmation = read('scripts/lib/bootstrap-ssh-confirmation.sh');
+const cutoverSwitch = read('scripts/set-cutover-write-mode.sh');
 requireMatch(
   productionCompose.includes('--maxmemory-policy noeviction') &&
     !productionCompose.includes('--maxmemory-policy allkeys-lru'),
   'Production Redis must use noeviction so BullMQ job keys cannot be silently evicted',
+);
+requireMatch(
+  (productionCompose.match(/CUTOVER_WRITE_MODE: \$\{CUTOVER_WRITE_MODE:-blocked\}/g) || []).length === 2,
+  'Backend and worker must both receive the fail-closed cutover write mode',
+);
+requireMatch(
+  deploy.includes('--bootstrap-empty-host') &&
+    deploy.includes('require_empty_host_state') &&
+    deploy.includes('provision_app_database_roles') &&
+    deploy.includes('verify_new_runtime_images'),
+  'Deploy must expose only the guarded fresh-host bootstrap path',
+);
+const releaseManifestCommit = deploy.lastIndexOf('write_release_image_manifest \\\n    "$NEW_SHA"');
+const releaseShaCommit = deploy.lastIndexOf('write_deployed_marker "$NEW_SHA"');
+requireMatch(
+  deploy.includes('RELEASE_IMAGE_DIGESTS_FILE="${STATE_DIR}/release-image-digests.json"') &&
+    deploy.includes("'{version: 1, sha: $sha, images: {backend: $backend, worker: $worker, frontend: $frontend}}'") &&
+    deploy.includes('restore_release_image_manifest') &&
+    releaseManifestCommit >= 0 && releaseManifestCommit < releaseShaCommit,
+  'Deploy must atomically commit and rollback the exact release SHA plus runtime image-digest manifest',
+);
+requireMatch(
+  !deploy.includes('source .env') && deploy.includes('load_env_file_safely .env'),
+  'Deploy must parse the owner-only environment without shell evaluation',
+);
+requireMatch(
+  deploy.includes('NERYTH_SCHEDULE_OWNER') &&
+    deploy.includes('systemd_timers') &&
+    deploy.includes('Retired legacy Neryth cron entries') &&
+    deploy.includes('Refusing mixed schedule ownership') &&
+    deploy.includes('schedule ownership is unknown') &&
+    deploy.includes('systemctl is-enabled --quiet') &&
+    deploy.includes('systemctl is-active --quiet'),
+  'Deploy must enforce one recurring schedule owner and retire conflicting legacy cron entries',
+);
+requireMatch(
+  hostBootstrap.includes('--dry-run') && hostBootstrap.includes('--apply') &&
+    hostBootstrap.includes('DOCKER-USER') && hostBootstrap.includes('neryth-host-baseline.timer'),
+  'Host bootstrap must retain explicit modes, Docker ingress policy, and baseline timer',
+);
+const sshConfirmationGate = hostBootstrap.indexOf('if [ "$BOOTSTRAP_FINALIZED" = false ]');
+const sshHardeningMutation = hostBootstrap.indexOf('cat > "$TEMP_DIR/90-neryth-hardening.conf"');
+requireMatch(
+  hostBootstrap.includes('trap cleanup EXIT') &&
+    !hostBootstrap.includes('trap cleanup EXIT INT TERM HUP') &&
+    hostBootstrap.includes("trap 'handle_signal 129' HUP") &&
+    hostBootstrap.includes("trap 'handle_signal 130' INT") &&
+    hostBootstrap.includes("trap 'handle_signal 143' TERM"),
+  'Host bootstrap signals must terminate non-zero and run cleanup only through EXIT',
+);
+requireMatch(
+  hostBootstrap.includes('--confirm-ssh-access') &&
+    sshConfirmationGate >= 0 && sshConfirmationGate < sshHardeningMutation &&
+    hostBootstrap.slice(sshConfirmationGate, sshHardeningMutation).includes('exit 10') &&
+    hostBootstrap.includes('SSH_CONNECTION') && hostBootstrap.includes('SSH_TTY') &&
+    hostBootstrap.includes('_COMM=sshd') && hostBootstrap.includes('Accepted publickey for') &&
+    sshBootstrapConfirmation.includes('bootstrap_validate_ssh_confirmation') &&
+    sshBootstrapConfirmation.includes('BOOTSTRAP_CONFIRM_REMOTE_IP') &&
+    sshBootstrapConfirmation.includes('BOOTSTRAP_CONFIRM_REMOTE_PORT'),
+  'SSH hardening must require a fresh exact-inventory confirmation plus independent successful public-key sshd evidence',
+);
+requireMatch(
+  cutoverSwitch.includes('flock -n') && cutoverSwitch.includes('rollback_env') &&
+    cutoverSwitch.includes('DEPLOYED_SHA_FILE') && !cutoverSwitch.includes('source .env') &&
+    cutoverSwitch.includes('--dry-run') && cutoverSwitch.includes('--apply') &&
+    cutoverSwitch.includes('APPROVAL_TTL_SECONDS=900') &&
+    cutoverSwitch.includes('approval request does not match the exact dry-run state') &&
+    cutoverSwitch.indexOf("rm -f -- \"$APPROVAL_REQUEST_FILE\"") < cutoverSwitch.indexOf('install -m 600 "$ENV_FILE"'),
+  'Cutover write-mode switch must be dry-run approved, single-use, exact-release-bound, rollback-safe, and non-evaluating',
 );
 for (const range of [
   '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
@@ -149,7 +222,7 @@ requireMatch(!/docker\s+volume\s+prune/.test(deploy), 'Deploy cleanup must never
 const buildCachePruneCalls = [...deploy.matchAll(/^\s*prune_unused_build_cache\s*$/gm)].map((match) => match.index);
 const buildIndex = deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache');
 const healthIndex = deploy.indexOf('if ! wait_for_health "Application" 12; then');
-const imageCleanupIndex = deploy.indexOf('\nprune_old_rollback_images\n', healthIndex);
+const imageCleanupIndex = deploy.indexOf('prune_old_rollback_images', healthIndex);
 const deployedMarkerIndex = deploy.indexOf('write_deployed_marker "$NEW_SHA"', healthIndex);
 requireMatch(
   buildCachePruneCalls.length === 2 &&
@@ -262,7 +335,7 @@ requireMatch(
   'Forward recovery must require the existing strict marker before any bootstrap fallback',
 );
 requireMatch(
-  deploy.includes('if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]') &&
+  /if \[ "\$BOOTSTRAP_EMPTY_HOST" = false \] && \[ "\$RUNNING_RELEASE_SHA" = "\$EXPECTED_SHA" \]/.test(deploy) &&
     deploy.includes('remove_recovery_manifest') &&
     deploy.includes('Deployment state is already committed and finalized'),
   'Deploy must idempotently finish marker/manifest state after an interrupted commit',
@@ -542,6 +615,17 @@ requireMatch(
 const compose = read('docker-compose.prod.yml');
 requireMatch((compose.match(/dockerfile:\s*Dockerfile\.backend/g) || []).length === 1, 'Production must build Dockerfile.backend exactly once');
 requireMatch((compose.match(/^\s+image:\s+neryth-app\s*$/gm) || []).length === 2, 'Backend and worker must reuse the same neryth-app image');
+requireMatch(
+  (compose.match(/image:\s*pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337/g) || []).length === 2 &&
+    compose.includes('archive_mode=on') &&
+    compose.includes('archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f') &&
+    compose.includes('archive_timeout=300s') &&
+    compose.includes('install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive') &&
+    (compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length === 2 &&
+    deploy.includes('validate_postgres_wal_archive_compose_contract') &&
+    deploy.includes('validate_postgres_wal_archive_runtime'),
+  'Production must pin PG16 plus pgvector by immutable digest and fail closed on an owner-only shared WAL archive spool contract',
+);
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
 requireMatch(directUrls.every((line) => line.includes('APP_DB_USER') && !line.includes('POSTGRES_USER')), 'Long-running services must not receive the PostgreSQL owner credential');
@@ -552,7 +636,11 @@ requireMatch(!/chown -R node:node[^\n]*node_modules/.test(backendDockerfile), 'B
 const rollbackHelper = read('scripts/lib/deploy-rollback.sh');
 const rollbackPreparation = deploy.slice(deploy.indexOf('prepare_rollback_compose_override()'), deploy.indexOf('\nwait_for_health()'));
 const rollbackFunction = deploy.slice(deploy.indexOf('deployment_failed()'), deploy.indexOf("\ntrap 'deployment_failed"));
-const rollbackSnapshot = deploy.slice(deploy.indexOf('ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"'), deploy.indexOf('\n# Avoid a no-cache build'));
+const rollbackSnapshotStart = deploy.indexOf(
+  'if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then',
+  deploy.indexOf('# Preserve exact old container IDs'),
+);
+const rollbackSnapshot = deploy.slice(rollbackSnapshotStart, deploy.indexOf('\n# Avoid a no-cache build'));
 requireMatch(
   !deploy.includes('select_shared_app_rollback_image') &&
     !deploy.includes('APP_ROLLBACK_IMAGE_ID') &&

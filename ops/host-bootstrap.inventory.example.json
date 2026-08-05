@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "hostname": "neryth-prod-1",
+  "deployUser": "nerythdeploy",
+  "publicInterface": "eth0",
+  "sshPort": 22,
+  "sshAllowedCidrs": [
+    "198.51.100.24/32"
+  ],
+  "deploySshPublicKeys": [
+    "ssh-ed25519 REPLACE_WITH_PRIMARY_PUBLIC_KEY owner-primary",
+    "ssh-ed25519 REPLACE_WITH_BREAK_GLASS_PUBLIC_KEY owner-breakglass"
+  ]
+}

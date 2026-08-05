@@ -11,4 +11,5 @@ export { checkFacilityModule } from './checkFacilityModule';
 export { facilityResolver } from './facilityResolver';
 export { requireAdminPermission, requireAdminStepUp as requireFreshAdminStepUp, requireNonRecoveryAdminSession } from './adminAuthorization';
 export { usageMeteringMiddleware } from './usageMetering';
+export { cutoverWriteGuard, createCutoverWriteGuard } from './cutoverWriteGuard';
 export * from './validators';

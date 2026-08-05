@@ -1,6 +1,7 @@
 #!/bin/bash
 # deploy.sh — Production deployment script for Neryth
 # Usage: ./scripts/deploy.sh --expected-sha <full-sha> [--branch <branch>] [--skip-backup]
+#        ./scripts/deploy.sh --bootstrap-empty-host --expected-sha <full-sha> [--branch <branch>]
 #        ./scripts/deploy.sh --resume-forward --expected-sha <full-sha>
 #   --expected-sha Deploy only this exact, previously tested commit (required)
 #   --branch      Deploy this branch (defaults to the currently checked-out branch)
@@ -17,6 +18,7 @@ source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 source "${SCRIPT_DIR}/lib/caddy-env-guard.sh"
 SKIP_BACKUP=false
 RESUME_FORWARD=false
+BOOTSTRAP_EMPTY_HOST=false
 NORMAL_DEPLOY_OPTION_USED=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
@@ -58,6 +60,11 @@ ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
 RUNNING_RELEASE_SHA="unknown"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 DEPLOYED_SHA_FILE="${STATE_DIR}/deployed-sha"
+RELEASE_IMAGE_DIGESTS_FILE="${STATE_DIR}/release-image-digests.json"
+RELEASE_IMAGE_DIGESTS_STAGING=""
+RELEASE_IMAGE_DIGESTS_ROLLBACK=""
+RELEASE_IMAGE_DIGESTS_CHANGED=false
+RELEASE_IMAGE_DIGESTS_HAD_PREVIOUS=false
 RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"
 RECOVERY_MANIFEST_STAGING=""
 RECOVERY_COMPOSE_OVERRIDE=""
@@ -94,13 +101,75 @@ cleanup_deploy_temp_files() {
         rm -f -- "$RECOVERY_COMPOSE_OVERRIDE"
         RECOVERY_COMPOSE_OVERRIDE=""
     fi
+    if [ -n "$RELEASE_IMAGE_DIGESTS_STAGING" ]; then
+        rm -f -- "$RELEASE_IMAGE_DIGESTS_STAGING"
+        RELEASE_IMAGE_DIGESTS_STAGING=""
+    fi
+    if [ -n "$RELEASE_IMAGE_DIGESTS_ROLLBACK" ]; then
+        rm -f -- "$RELEASE_IMAGE_DIGESTS_ROLLBACK"
+        RELEASE_IMAGE_DIGESTS_ROLLBACK=""
+    fi
+}
+
+load_env_file_safely() {
+    local env_file="$1"
+    local line key value quote
+    local seen_keys=$'\n'
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in ''|'#'*) continue ;; esac
+        [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || {
+            echo "❌ .env contains an unsupported or unsafe line."
+            return 1
+        }
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        case "$key" in
+            SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|CLOUDFLARE_AUTH_FILE|\
+            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
+            DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|\
+            APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
+            RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
+            OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
+            FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
+            RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|COMPOSE_*|DOCKER_*)
+                echo "❌ .env may not override deploy control variable ${key}."
+                return 1
+                ;;
+        esac
+        case "$key" in
+            PATH|HOME|BASH*|ENV|SHELLOPTS|IFS|CDPATH|GLOBIGNORE|LD_PRELOAD|LD_LIBRARY_PATH|\
+            UID|EUID|PPID|PWD|OLDPWD|SHELL|SHLVL|RANDOM|SECONDS|LINENO|FUNCNAME|GROUPS|PIPESTATUS|\
+            DIRSTACK|OPTARG|OPTIND|NERYTH_STATE_DIR)
+                echo "❌ .env may not override shell runtime variable ${key}."
+                return 1
+                ;;
+        esac
+        case "$seen_keys" in
+            *$'\n'"$key"$'\n'*)
+                echo "❌ .env contains a duplicate key: ${key}"
+                return 1
+                ;;
+        esac
+        seen_keys="${seen_keys}${key}"$'\n'
+        if [[ "$value" == \"* ]] || [[ "$value" == \'* ]]; then
+            quote="${value:0:1}"
+            [ "${#value}" -ge 2 ] && [ "${value: -1}" = "$quote" ] || {
+                echo "❌ .env contains an unterminated quoted value for ${key}."
+                return 1
+            }
+            value="${value:1:${#value}-2}"
+        fi
+        printf -v "$key" '%s' "$value"
+        export "$key"
+    done < "$env_file"
 }
 
 trap cleanup_deploy_temp_files EXIT
 
 usage() {
     sed -n '2,9p' "$0" | sed 's/^# //'
-    echo "Environment: PREVIOUS_RELEASE_SHA=<full-sha> is required for the first script-bootstrap deploy."
+    echo "Use --bootstrap-empty-host only for a proved-empty first production deploy."
 }
 
 while [ "$#" -gt 0 ]; do
@@ -133,6 +202,10 @@ while [ "$#" -gt 0 ]; do
             RESUME_FORWARD=true
             shift
             ;;
+        --bootstrap-empty-host)
+            BOOTSTRAP_EMPTY_HOST=true
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -144,6 +217,19 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$RESUME_FORWARD" = true ]; then
+    echo "❌ --bootstrap-empty-host and --resume-forward are mutually exclusive."
+    exit 2
+fi
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$SKIP_BACKUP" = true ]; then
+    echo "❌ --skip-backup is invalid with --bootstrap-empty-host; there is no prior database to back up."
+    exit 2
+fi
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ -n "${PREVIOUS_RELEASE_SHA:-}" ]; then
+    echo "❌ PREVIOUS_RELEASE_SHA is forbidden with --bootstrap-empty-host."
+    exit 2
+fi
 
 current_service_image() {
     local service="$1"
@@ -284,6 +370,168 @@ owner_psql() {
         -v app_user="${APP_DB_USER:-neryth_app}" \
         "$@" \
         -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}"
+}
+
+validate_postgres_wal_archive_compose_contract() {
+    local rendered
+    command -v jq >/dev/null 2>&1 || {
+        echo "❌ jq is required to validate the PostgreSQL WAL archive contract."
+        return 1
+    }
+    rendered="$(docker compose -f "$COMPOSE_FILE" config --format json)" || {
+        echo "❌ Production Compose configuration could not be rendered safely."
+        return 1
+    }
+    jq -e '
+      def wal_mount($service):
+        [.services[$service].volumes[]? |
+          select(.type == "volume" and .target == "/var/lib/postgresql/wal-archive")];
+      .services.db.image == "pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337" and
+      .services["wal-archive-init"].image == .services.db.image and
+      .services["wal-archive-init"].user == "0:0" and
+      .services["wal-archive-init"].restart == "no" and
+      (.services["wal-archive-init"].command == [
+        "install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive"
+      ]) and
+      .services.db.depends_on["wal-archive-init"].condition == "service_completed_successfully" and
+      (.services.db.command | index("archive_mode=on")) != null and
+      (.services.db.command | index(
+        "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
+      )) != null and
+      (.services.db.command | index("archive_timeout=300s")) != null and
+      (wal_mount("db") | length) == 1 and
+      (wal_mount("wal-archive-init") | length) == 1 and
+      (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
+      (.volumes | has("postgres_wal_archive"))
+    ' <<<"$rendered" >/dev/null || {
+        echo "❌ Production Compose is missing the exact PG16 owner-only WAL archive contract."
+        return 1
+    }
+}
+
+validate_postgres_wal_archive_runtime() {
+    local settings
+    settings="$(owner_psql <<'SQL'
+/* neryth:wal-archive-runtime */
+SELECT
+  current_setting('server_version_num')::integer >= 160000
+    AND current_setting('server_version_num')::integer < 170000,
+  current_setting('archive_mode'),
+  current_setting('archive_command'),
+  (SELECT setting FROM pg_settings WHERE name = 'archive_timeout');
+SQL
+)" || return 1
+    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
+        echo "❌ Live PostgreSQL WAL archive settings do not match the PG16 release contract."
+        return 1
+    }
+    docker compose -f "$COMPOSE_FILE" exec -T --user postgres db sh -eu -c '
+      path=/var/lib/postgresql/wal-archive
+      [ -d "$path" ] && [ ! -L "$path" ]
+      [ "$(stat -c "%u" "$path")" = "$(id -u)" ]
+      [ "$(stat -c "%a" "$path")" = 700 ]
+      [ -w "$path" ]
+    ' || {
+        echo "❌ PostgreSQL WAL archive spool is not owner-only and writable by postgres."
+        return 1
+    }
+}
+
+require_empty_host_state() {
+    local compose_project
+    local container_ids
+    local volume_ids
+    local all_volume_names
+    local expected_volume_name
+    local volume_suffix
+
+    if [ -e "$DEPLOYED_SHA_FILE" ] || [ -L "$DEPLOYED_SHA_FILE" ]; then
+        echo "❌ Empty-host bootstrap refuses an existing deployed marker."
+        return 1
+    fi
+    if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
+        echo "❌ Empty-host bootstrap refuses existing forward-recovery state."
+        return 1
+    fi
+    if [ -e "$RELEASE_IMAGE_DIGESTS_FILE" ] || [ -L "$RELEASE_IMAGE_DIGESTS_FILE" ]; then
+        echo "❌ Empty-host bootstrap refuses an existing release-image manifest."
+        return 1
+    fi
+    compose_project="${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]//g')}"
+    [[ "$compose_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || {
+        echo "❌ Compose project identity is unsafe or empty."
+        return 1
+    }
+    container_ids="$(docker container ls -a -q --filter "label=com.docker.compose.project=${compose_project}")" || return 1
+    [ -z "$container_ids" ] || {
+        echo "❌ Empty-host bootstrap refuses existing Neryth containers."
+        return 1
+    }
+    # Refuse all Compose-owned state volumes, not merely pgdata. A leftover
+    # upload or Redis volume is also evidence that this is not an empty host.
+    volume_ids="$(docker volume ls -q --filter "label=com.docker.compose.project=${compose_project}")" || return 1
+    [ -z "$volume_ids" ] || {
+        echo "❌ Empty-host bootstrap refuses existing Neryth volumes or a production DB."
+        return 1
+    }
+    all_volume_names=$'\n'"$(docker volume ls -q)"$'\n' || return 1
+    for volume_suffix in pgdata postgres_wal_archive redis_data uploads caddy_data caddy_config; do
+        expected_volume_name="${compose_project}_${volume_suffix}"
+        case "$all_volume_names" in
+            *$'\n'"$expected_volume_name"$'\n'*)
+                echo "❌ Empty-host bootstrap refuses existing Neryth volume name: ${expected_volume_name}."
+                return 1
+                ;;
+        esac
+    done
+    [ -z "$(docker compose -f "$COMPOSE_FILE" ps -a -q)" ] || {
+        echo "❌ Empty-host bootstrap refuses Compose-visible containers."
+        return 1
+    }
+}
+
+provision_app_database_roles() {
+    local app_user="${APP_DB_USER:-neryth_app}"
+    local app_password="${APP_DB_PASSWORD:-}"
+    [[ "$app_user" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || {
+        echo "❌ APP_DB_USER is invalid."
+        return 1
+    }
+    [ "${#app_password}" -ge 32 ] && [[ "$app_password" != *$'\n'* ]] && [[ "$app_password" != *$'\r'* ]] || {
+        echo "❌ APP_DB_PASSWORD must be at least 32 characters without line breaks."
+        return 1
+    }
+
+    # Values cross the Docker boundary only through environment inheritance.
+    # psql \getenv keeps the password out of host and container process argv.
+    APP_DB_USER="$app_user" APP_DB_PASSWORD="$app_password" \
+        docker compose -f "$COMPOSE_FILE" exec -T \
+        -e APP_DB_USER -e APP_DB_PASSWORD db \
+        psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt \
+        -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" <<'SQL'
+\getenv app_user APP_DB_USER
+\getenv app_password APP_DB_PASSWORD
+SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', 'app_tenant_role')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_tenant_role') \gexec
+SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS', :'app_user')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
+SELECT format('GRANT %I TO %I', 'app_tenant_role', :'app_user') \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'app_user') \gexec
+SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO %I', :'app_user') \gexec
+SQL
+}
+
+verify_new_runtime_images() {
+    [ "$(current_service_image backend)" = "$NEW_BACKEND_IMAGE_ID" ] &&
+        [ "$(current_service_image worker)" = "$NEW_WORKER_IMAGE_ID" ] &&
+        [ "$(current_service_image frontend)" = "$NEW_FRONTEND_IMAGE_ID" ]
 }
 
 classify_email_migrations() {
@@ -511,6 +759,106 @@ write_deployed_marker() {
     [ "$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE")" = "$1" ]
 }
 
+validate_release_image_manifest_file() {
+    local file="$1"
+    local expected_sha="${2:-}"
+    local expected_backend="${3:-}"
+    local expected_worker="${4:-}"
+    local expected_frontend="${5:-}"
+    local mode owner
+
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    owner="$(stat -c '%u' "$file" 2>/dev/null || stat -f '%u' "$file")" || return 1
+    mode="$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file")" || return 1
+    [ "$owner" = "$(id -u)" ] && [ "$mode" = 600 ] || return 1
+    jq -e \
+        --arg sha "$expected_sha" \
+        --arg backend "$expected_backend" \
+        --arg worker "$expected_worker" \
+        --arg frontend "$expected_frontend" '
+          type == "object" and keys == ["images", "sha", "version"] and
+          .version == 1 and
+          (.sha | type == "string" and test("^[0-9a-f]{40}$")) and
+          (.images | type == "object" and keys == ["backend", "frontend", "worker"]) and
+          (.images.backend | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
+          (.images.worker | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
+          (.images.frontend | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
+          ($sha == "" or .sha == $sha) and
+          ($backend == "" or .images.backend == $backend) and
+          ($worker == "" or .images.worker == $worker) and
+          ($frontend == "" or .images.frontend == $frontend)
+        ' "$file" >/dev/null
+}
+
+write_release_image_manifest() {
+    local sha="$1"
+    local backend="$2"
+    local worker="$3"
+    local frontend="$4"
+
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ "$backend" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    [[ "$worker" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    [[ "$frontend" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+
+    if [ -e "$RELEASE_IMAGE_DIGESTS_FILE" ] || [ -L "$RELEASE_IMAGE_DIGESTS_FILE" ]; then
+        validate_release_image_manifest_file "$RELEASE_IMAGE_DIGESTS_FILE" || {
+            echo "❌ Existing release-image manifest is unsafe or malformed."
+            return 1
+        }
+        if validate_release_image_manifest_file \
+            "$RELEASE_IMAGE_DIGESTS_FILE" "$sha" "$backend" "$worker" "$frontend"; then
+            return 0
+        fi
+        RELEASE_IMAGE_DIGESTS_ROLLBACK="${RELEASE_IMAGE_DIGESTS_FILE}.rollback.$$"
+        [ ! -e "$RELEASE_IMAGE_DIGESTS_ROLLBACK" ] && [ ! -L "$RELEASE_IMAGE_DIGESTS_ROLLBACK" ] || return 1
+        install -m 600 "$RELEASE_IMAGE_DIGESTS_FILE" "$RELEASE_IMAGE_DIGESTS_ROLLBACK" || return 1
+        RELEASE_IMAGE_DIGESTS_HAD_PREVIOUS=true
+    else
+        RELEASE_IMAGE_DIGESTS_HAD_PREVIOUS=false
+    fi
+
+    RELEASE_IMAGE_DIGESTS_STAGING="$(mktemp "${RELEASE_IMAGE_DIGESTS_FILE}.tmp.XXXXXX")" || return 1
+    chmod 600 "$RELEASE_IMAGE_DIGESTS_STAGING" || return 1
+    jq -n \
+        --arg sha "$sha" \
+        --arg backend "$backend" \
+        --arg worker "$worker" \
+        --arg frontend "$frontend" \
+        '{version: 1, sha: $sha, images: {backend: $backend, worker: $worker, frontend: $frontend}}' \
+        > "$RELEASE_IMAGE_DIGESTS_STAGING" || return 1
+    validate_release_image_manifest_file \
+        "$RELEASE_IMAGE_DIGESTS_STAGING" "$sha" "$backend" "$worker" "$frontend" || return 1
+
+    RELEASE_IMAGE_DIGESTS_CHANGED=true
+    mv -f -- "$RELEASE_IMAGE_DIGESTS_STAGING" "$RELEASE_IMAGE_DIGESTS_FILE" || return 1
+    RELEASE_IMAGE_DIGESTS_STAGING=""
+    validate_release_image_manifest_file \
+        "$RELEASE_IMAGE_DIGESTS_FILE" "$sha" "$backend" "$worker" "$frontend"
+}
+
+restore_release_image_manifest() {
+    [ "$RELEASE_IMAGE_DIGESTS_CHANGED" = true ] || return 0
+    if [ "$RELEASE_IMAGE_DIGESTS_HAD_PREVIOUS" = true ]; then
+        [ -f "$RELEASE_IMAGE_DIGESTS_ROLLBACK" ] && [ ! -L "$RELEASE_IMAGE_DIGESTS_ROLLBACK" ] || return 1
+        mv -f -- "$RELEASE_IMAGE_DIGESTS_ROLLBACK" "$RELEASE_IMAGE_DIGESTS_FILE" || return 1
+        RELEASE_IMAGE_DIGESTS_ROLLBACK=""
+        validate_release_image_manifest_file "$RELEASE_IMAGE_DIGESTS_FILE" || return 1
+    else
+        rm -f -- "$RELEASE_IMAGE_DIGESTS_FILE" || return 1
+        [ ! -e "$RELEASE_IMAGE_DIGESTS_FILE" ] && [ ! -L "$RELEASE_IMAGE_DIGESTS_FILE" ] || return 1
+    fi
+    RELEASE_IMAGE_DIGESTS_CHANGED=false
+}
+
+finalize_release_image_manifest() {
+    if [ -n "$RELEASE_IMAGE_DIGESTS_ROLLBACK" ]; then
+        rm -f -- "$RELEASE_IMAGE_DIGESTS_ROLLBACK" || return 1
+        RELEASE_IMAGE_DIGESTS_ROLLBACK=""
+    fi
+    RELEASE_IMAGE_DIGESTS_CHANGED=false
+}
+
 remove_recovery_manifest() {
     rm -f -- "$RECOVERY_MANIFEST" || return 1
     [ ! -e "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ]
@@ -581,6 +929,29 @@ wait_for_health() {
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
+        sleep 5
+    done
+    return 1
+}
+
+wait_for_local_application_health() {
+    local attempt service container_id status
+    for attempt in $(seq 1 12); do
+        local all_healthy=true
+        for service in backend worker frontend; do
+            container_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+            if [ -z "$container_id" ]; then
+                all_healthy=false
+                continue
+            fi
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container_id" 2>/dev/null || true)"
+            case "$status" in healthy|running) ;; *) all_healthy=false ;; esac
+        done
+        if [ "$all_healthy" = true ] && docker compose -f "$COMPOSE_FILE" exec -T backend \
+            wget --quiet --tries=1 --spider http://localhost:3001/api/health/live; then
+            return 0
+        fi
+        echo "   Local application health not ready (${attempt}/12)..."
         sleep 5
     done
     return 1
@@ -707,14 +1078,79 @@ purge_cloudflare_service_worker_cache() {
 
 reconcile_cron() {
     local current_crontab
+    local crontab_inventory
     local updated_crontab
     local cron_changed=false
+    local schedule_owner="${NERYTH_SCHEDULE_OWNER:-legacy-cron}"
+    local timer
     local desired_backup_cron="0 3 * * * ${SCRIPT_DIR}/backup.sh >> ${PROJECT_DIR}/logs/backup.log 2>&1"
     local desired_monitor_cron="*/5 * * * * ${SCRIPT_DIR}/monitor.sh >/dev/null 2>&1"
+    local systemd_timers=(
+        neryth-monitor.timer
+        neryth-wal-archive.timer
+        neryth-backup.timer
+        neryth-pitr-base.timer
+    )
 
     mkdir -p "${PROJECT_DIR}/logs"
-    current_crontab="$(crontab -l 2>/dev/null || true)"
+    command -v crontab >/dev/null 2>&1 || {
+        echo "❌ crontab is required to prove and migrate recurring schedule ownership."
+        return 1
+    }
+    if crontab_inventory="$(LC_ALL=C crontab -l 2>&1)"; then
+        current_crontab="$crontab_inventory"
+    else
+        case "$crontab_inventory" in
+            *"no crontab for "*) current_crontab="" ;;
+            *)
+                echo "❌ Existing crontab could not be inventoried safely; schedule ownership is unknown."
+                return 1
+                ;;
+        esac
+    fi
     updated_crontab="$current_crontab"
+
+    case "$schedule_owner" in
+        systemd)
+            # The server-switch release delegates recurring operations to
+            # install-production-schedules.sh. On an existing host, prove all
+            # timers first so a failed migration leaves the legacy schedule
+            # intact instead of creating a monitoring/backup gap.
+            if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+                command -v systemctl >/dev/null 2>&1 || {
+                    echo "❌ systemctl is required when NERYTH_SCHEDULE_OWNER=systemd."
+                    return 1
+                }
+                for timer in "${systemd_timers[@]}"; do
+                    systemctl is-enabled --quiet "$timer" && systemctl is-active --quiet "$timer" || {
+                        echo "❌ Systemd schedule owner is incomplete or inactive: ${timer}"
+                        return 1
+                    }
+                done
+            fi
+            updated_crontab="$(grep -Fv "${SCRIPT_DIR}/backup.sh" <<<"$updated_crontab" || true)"
+            updated_crontab="$(grep -Fv "${SCRIPT_DIR}/monitor.sh" <<<"$updated_crontab" || true)"
+            if [ "$updated_crontab" != "$current_crontab" ]; then
+                printf '%s\n' "$updated_crontab" | sed '/^[[:space:]]*$/d' | crontab -
+                echo "📅 Retired legacy Neryth cron entries; systemd is the sole schedule owner."
+            fi
+            return 0
+            ;;
+        legacy-cron)
+            if command -v systemctl >/dev/null 2>&1; then
+                for timer in neryth-monitor.timer neryth-backup.timer; do
+                    if systemctl is-enabled --quiet "$timer" 2>/dev/null || systemctl is-active --quiet "$timer" 2>/dev/null; then
+                        echo "❌ Refusing mixed schedule ownership: ${timer} conflicts with legacy cron."
+                        return 1
+                    fi
+                done
+            fi
+            ;;
+        *)
+            echo "❌ NERYTH_SCHEDULE_OWNER must be exactly systemd or legacy-cron."
+            return 1
+            ;;
+    esac
 
     if ! grep -Fxq "$desired_backup_cron" <<<"$current_crontab"; then
         echo "📅 Reconciling scheduled operations..."
@@ -891,8 +1327,15 @@ resume_forward_deployment() {
         echo "❌ Forward-recovered services did not become healthy."
         false
     fi
+    verify_new_runtime_images || {
+        echo "❌ Forward-recovered containers do not match the recorded immutable image IDs."
+        false
+    }
+    write_release_image_manifest \
+        "$EXPECTED_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"
     write_deployed_marker "$EXPECTED_SHA"
     DEPLOY_COMMITTED=true
+    finalize_release_image_manifest
     remove_recovery_manifest || {
         echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
         return 1
@@ -928,7 +1371,17 @@ deployment_failed() {
     echo "   Previous release: ${RUNNING_RELEASE_SHA}"
     echo "   Attempted commit: ${NEW_SHA}"
 
-    if [ "$MAINTENANCE_MODE" = true ]; then
+    if ! restore_release_image_manifest; then
+        echo "❌ CRITICAL: previous release-image manifest could not be restored."
+    fi
+
+    if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+        echo "⛔ Empty-host bootstrap failed; stopping application writers and preserving every volume for diagnosis."
+        if ! stop_current_writers_fail_closed; then
+            echo "❌ CRITICAL: bootstrap writer stop state is unresolved."
+        fi
+        docker compose -f "$COMPOSE_FILE" stop frontend >/dev/null 2>&1 || true
+    elif [ "$MAINTENANCE_MODE" = true ]; then
         if [ "$MIGRATION_STARTED" = true ]; then
             echo "⛔ Migration boundary was crossed; old application writers will not be restarted."
             if ! stop_current_writers_fail_closed; then
@@ -995,14 +1448,31 @@ if ! flock -n 9; then
 fi
 
 # Check .env exists
-if [ ! -f ".env" ]; then
+if [ ! -f ".env" ] || [ -L ".env" ]; then
     echo "❌ .env file not found!"
     echo "   Copy .env.production.example to .env and configure it."
     exit 1
 fi
-
-source .env
+if [ "$(stat -c '%u' .env 2>/dev/null || stat -f '%u' .env)" != "$(id -u)" ]; then
+    echo "❌ .env must be owned by the deploy user."
+    exit 1
+fi
+ENV_MODE="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)"
+if [ "$ENV_MODE" != 600 ]; then
+    echo "❌ .env must have mode 0600."
+    exit 1
+fi
+load_env_file_safely .env || exit 1
 validate_and_export_caddy_env
+validate_postgres_wal_archive_compose_contract || exit 1
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "${CUTOVER_WRITE_MODE:-blocked}" != blocked ]; then
+    echo "❌ Empty-host bootstrap requires CUTOVER_WRITE_MODE=blocked."
+    exit 2
+fi
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "${NERYTH_SCHEDULE_OWNER:-}" != systemd ]; then
+    echo "❌ Empty-host bootstrap requires NERYTH_SCHEDULE_OWNER=systemd; legacy cron is not a server-switch schedule owner."
+    exit 2
+fi
 PUBLIC_APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
 PUBLIC_APP_URL="${PUBLIC_APP_URL%/}"
 case "$PUBLIC_APP_URL" in
@@ -1037,7 +1507,10 @@ if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
     exit 2
 fi
 
-if [ "$RESUME_FORWARD" = true ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    require_empty_host_state || exit 2
+    RUNNING_RELEASE_SHA="none"
+elif [ "$RESUME_FORWARD" = true ]; then
     if [ "$NORMAL_DEPLOY_OPTION_USED" = true ] || [ -n "$DEPLOY_BRANCH" ]; then
         echo "❌ --resume-forward accepts only --expected-sha; normal deploy options are forbidden."
         exit 2
@@ -1071,8 +1544,16 @@ if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || stat -f '%u' "$STATE_DIR")" != 
     exit 1
 fi
 chmod 700 "$STATE_DIR"
+if [ -e "$RELEASE_IMAGE_DIGESTS_FILE" ] || [ -L "$RELEASE_IMAGE_DIGESTS_FILE" ]; then
+    validate_release_image_manifest_file "$RELEASE_IMAGE_DIGESTS_FILE" || {
+        echo "❌ Existing release-image manifest is unsafe or malformed."
+        exit 2
+    }
+fi
 
-if [ "$RESUME_FORWARD" = true ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    : # Empty state was proven above; no prior deployed marker may exist.
+elif [ "$RESUME_FORWARD" = true ]; then
     RUNNING_RELEASE_SHA="$(read_deployed_marker true)" || {
         echo "❌ Forward recovery requires an existing owner-only valid deployed marker."
         exit 2
@@ -1090,14 +1571,26 @@ elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]; then
     }
     write_deployed_marker "$RUNNING_RELEASE_SHA"
 else
-    echo "❌ No deployed-release marker exists. Set PREVIOUS_RELEASE_SHA only for a normal bootstrap deploy."
+    echo "❌ No deployed-release marker exists. Use --bootstrap-empty-host only after proving all Neryth state is absent."
     exit 2
+fi
+if [ -e "$RELEASE_IMAGE_DIGESTS_FILE" ] || [ -L "$RELEASE_IMAGE_DIGESTS_FILE" ]; then
+    validate_release_image_manifest_file "$RELEASE_IMAGE_DIGESTS_FILE" "$RUNNING_RELEASE_SHA" || {
+        echo "❌ Release-image manifest does not match the deployed SHA marker."
+        exit 2
+    }
+fi
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    validate_postgres_wal_archive_runtime || {
+        echo "❌ Existing production database does not satisfy the PG16 WAL archive prerequisite; refusing every mutation."
+        exit 1
+    }
 fi
 
 # A durable expected marker is the commit point. If a signal or unlink failure
 # left the matching recovery manifest behind, either command mode may finish
 # that one idempotent cleanup without rebuilding, migrating, or restarting.
-if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then
     [ "$OLD_SHA" = "$EXPECTED_SHA" ] || {
         echo "❌ Deployed marker matches expected SHA but the checkout does not."
         exit 1
@@ -1114,6 +1607,28 @@ if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then
             exit 1
         }
     fi
+    NEW_SHA="$EXPECTED_SHA"
+    NEW_BACKEND_IMAGE_ID="$(current_service_image backend)" || {
+        echo "❌ Could not verify the committed backend image identity."
+        exit 1
+    }
+    NEW_WORKER_IMAGE_ID="$(current_service_image worker)" || {
+        echo "❌ Could not verify the committed worker image identity."
+        exit 1
+    }
+    NEW_FRONTEND_IMAGE_ID="$(current_service_image frontend)" || {
+        echo "❌ Could not verify the committed frontend image identity."
+        exit 1
+    }
+    write_release_image_manifest \
+        "$EXPECTED_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID" || {
+        restore_release_image_manifest || \
+            echo "❌ CRITICAL: prior release-image manifest restoration failed."
+        echo "❌ Could not reconcile the committed release-image manifest."
+        exit 1
+    }
+    DEPLOY_COMMITTED=true
+    finalize_release_image_manifest
     echo "✅ Deployment state is already committed and finalized at ${EXPECTED_SHA}."
     exit 0
 fi
@@ -1148,7 +1663,9 @@ echo "   Expected commit: ${EXPECTED_SHA}"
 echo ""
 
 # Create a recoverable snapshot before changing code or containers.
-if [ "$SKIP_BACKUP" = false ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    echo "ℹ️  Empty-host bootstrap proved no prior database or Neryth volume; pre-deploy backup is not applicable."
+elif [ "$SKIP_BACKUP" = false ]; then
     echo "📦 Creating pre-deploy backup..."
     BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
 else
@@ -1165,13 +1682,15 @@ if [ "$REMOTE_SHA" != "$EXPECTED_SHA" ]; then
     echo "   Remote:   ${REMOTE_SHA}"
     false
 fi
-if ! git cat-file -e "${RUNNING_RELEASE_SHA}^{commit}" 2>/dev/null; then
-    echo "❌ Running release SHA is not present in repository history."
-    false
-fi
-if ! git merge-base --is-ancestor "$RUNNING_RELEASE_SHA" "$EXPECTED_SHA"; then
-    echo "❌ Refusing deploy: running release is not an ancestor of the expected commit."
-    false
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    if ! git cat-file -e "${RUNNING_RELEASE_SHA}^{commit}" 2>/dev/null; then
+        echo "❌ Running release SHA is not present in repository history."
+        false
+    fi
+    if ! git merge-base --is-ancestor "$RUNNING_RELEASE_SHA" "$EXPECTED_SHA"; then
+        echo "❌ Refusing deploy: running release is not an ancestor of the expected commit."
+        false
+    fi
 fi
 git merge --ff-only "origin/${DEPLOY_BRANCH}"
 NEW_SHA="$(git rev-parse HEAD)"
@@ -1191,38 +1710,41 @@ fi
 
 # Reconcile operational schedules before touching application images. A cron
 # failure must never happen after a successful app rollout and trigger rollback.
-reconcile_cron
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    reconcile_cron
+fi
 
 # Preserve exact old container IDs, image IDs, Config.Image references, and
 # Compose config hashes before BuildKit replaces any mutable tag.
-BACKEND_SNAPSHOT="$(snapshot_service_tuple backend || true)"
-WORKER_SNAPSHOT="$(snapshot_service_tuple worker || true)"
-FRONTEND_SNAPSHOT="$(snapshot_service_tuple frontend || true)"
-IFS='|' read -r OLD_BACKEND_CONTAINER_ID BACKEND_IMAGE_ID OLD_BACKEND_CONFIG_HASH BACKEND_RUNNING BACKEND_IMAGE_REF <<<"$BACKEND_SNAPSHOT"
-IFS='|' read -r OLD_WORKER_CONTAINER_ID WORKER_IMAGE_ID OLD_WORKER_CONFIG_HASH WORKER_RUNNING WORKER_IMAGE_REF <<<"$WORKER_SNAPSHOT"
-IFS='|' read -r OLD_FRONTEND_CONTAINER_ID FRONTEND_IMAGE_ID OLD_FRONTEND_CONFIG_HASH FRONTEND_RUNNING FRONTEND_IMAGE_REF <<<"$FRONTEND_SNAPSHOT"
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    BACKEND_SNAPSHOT="$(snapshot_service_tuple backend || true)"
+    WORKER_SNAPSHOT="$(snapshot_service_tuple worker || true)"
+    FRONTEND_SNAPSHOT="$(snapshot_service_tuple frontend || true)"
+    IFS='|' read -r OLD_BACKEND_CONTAINER_ID BACKEND_IMAGE_ID OLD_BACKEND_CONFIG_HASH BACKEND_RUNNING BACKEND_IMAGE_REF <<<"$BACKEND_SNAPSHOT"
+    IFS='|' read -r OLD_WORKER_CONTAINER_ID WORKER_IMAGE_ID OLD_WORKER_CONFIG_HASH WORKER_RUNNING WORKER_IMAGE_REF <<<"$WORKER_SNAPSHOT"
+    IFS='|' read -r OLD_FRONTEND_CONTAINER_ID FRONTEND_IMAGE_ID OLD_FRONTEND_CONFIG_HASH FRONTEND_RUNNING FRONTEND_IMAGE_REF <<<"$FRONTEND_SNAPSHOT"
 
-if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ "$BACKEND_RUNNING" != true ] || \
-   [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ "$WORKER_RUNNING" != true ] || \
-   [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ "$FRONTEND_RUNNING" != true ]; then
-    echo "❌ Could not snapshot every exact running application identity tuple."
-    false
+    if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ "$BACKEND_RUNNING" != true ] || \
+       [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ "$WORKER_RUNNING" != true ] || \
+       [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ "$FRONTEND_RUNNING" != true ]; then
+        echo "❌ Could not snapshot every exact running application identity tuple."
+        false
+    fi
+    ROLLBACK_TAG_SHA="${RUNNING_RELEASE_SHA:0:12}"
+    BACKEND_ROLLBACK_IMAGE_REF="neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
+    WORKER_ROLLBACK_IMAGE_REF="neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
+    FRONTEND_ROLLBACK_IMAGE_REF="neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
+    docker image tag "$BACKEND_IMAGE_ID" "$BACKEND_ROLLBACK_IMAGE_REF"
+    docker image tag "$WORKER_IMAGE_ID" "$WORKER_ROLLBACK_IMAGE_REF"
+    docker image tag "$FRONTEND_IMAGE_ID" "$FRONTEND_ROLLBACK_IMAGE_REF"
+    if ! verify_image_ref_id "$BACKEND_ROLLBACK_IMAGE_REF" "$BACKEND_IMAGE_ID" || \
+       ! verify_image_ref_id "$WORKER_ROLLBACK_IMAGE_REF" "$WORKER_IMAGE_ID" || \
+       ! verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID"; then
+        echo "❌ Immutable rollback tags do not match the running service image IDs."
+        false
+    fi
+    IMAGES_SNAPSHOTTED=true
 fi
-ROLLBACK_TAG_SHA="$RUNNING_RELEASE_SHA"
-ROLLBACK_TAG_SHA="${ROLLBACK_TAG_SHA:0:12}"
-BACKEND_ROLLBACK_IMAGE_REF="neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
-WORKER_ROLLBACK_IMAGE_REF="neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
-FRONTEND_ROLLBACK_IMAGE_REF="neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
-docker image tag "$BACKEND_IMAGE_ID" "$BACKEND_ROLLBACK_IMAGE_REF"
-docker image tag "$WORKER_IMAGE_ID" "$WORKER_ROLLBACK_IMAGE_REF"
-docker image tag "$FRONTEND_IMAGE_ID" "$FRONTEND_ROLLBACK_IMAGE_REF"
-if ! verify_image_ref_id "$BACKEND_ROLLBACK_IMAGE_REF" "$BACKEND_IMAGE_ID" || \
-   ! verify_image_ref_id "$WORKER_ROLLBACK_IMAGE_REF" "$WORKER_IMAGE_ID" || \
-   ! verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID"; then
-    echo "❌ Immutable rollback tags do not match the running service image IDs."
-    false
-fi
-IMAGES_SNAPSHOTTED=true
 
 # Avoid a no-cache build exhausting the host. All unused BuildKit cache is
 # pruned; running images, rollback tags, and named volumes are untouched.
@@ -1269,6 +1791,7 @@ if [ "$db_ready" != true ]; then
     echo "❌ Database did not become ready within 60 seconds."
     false
 fi
+validate_postgres_wal_archive_runtime || false
 
 # Precreate the lexical expression index without blocking existing embedding
 # writers. Pass owner credentials only through named container environment
@@ -1283,22 +1806,34 @@ DATABASE_URL="$MIGRATION_DATABASE_URL" DIRECT_URL="$MIGRATION_DATABASE_URL" \
     -e DIRECT_URL \
     backend node prisma/ensure-document-embedding-fts-index.cjs
 
-# Classify both exact migrations from owner-visible Prisma history. Human prose
-# from `prisma migrate status` is intentionally never parsed.
-if ! classify_email_migrations; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    echo "🔐 Provisioning least-privilege application database roles..."
+    provision_app_database_roles || false
+    echo "🗄️  Applying all migrations to the proved-empty database..."
+    MIGRATION_STARTED=true
+    DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+        -e DIRECT_URL \
+        backend npx prisma migrate deploy
+    # Reapply grants to tables/functions created by migrations and verify the
+    # role password without ever placing it in process argv.
+    provision_app_database_roles || false
+else
+  # Classify both exact migrations from owner-visible Prisma history. Human prose
+  # from `prisma migrate status` is intentionally never parsed.
+  if ! classify_email_migrations; then
     echo "❌ Email-quarantine migration history is malformed or could not be classified."
     false
-fi
-if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ]; then
+  fi
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ]; then
     echo "❌ Email-quarantine migration history is unresolved, duplicated, or checksum-invalid."
     false
-fi
-if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] && [ "$EMAIL_MIGRATION_TWO_STATE" = applied ]; then
+  fi
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] && [ "$EMAIL_MIGRATION_TWO_STATE" = applied ]; then
     echo "❌ Hardening cannot be applied while its prerequisite migration is pending."
     false
-fi
+  fi
 
-if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]; then
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]; then
     MAINTENANCE_MODE=true
     APP_REPLACEMENT_ATTEMPTED=true
     OLD_WRITERS_STOPPED=true
@@ -1367,13 +1902,14 @@ if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" 
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
         backend npx prisma migrate deploy
-else
+  else
     # Both exact migrations are terminal-successful: preserve the established
     # zero-downtime migration/app replacement path and normal image rollback.
     echo "🗄️  Running database migrations..."
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
         backend npx prisma migrate deploy
+  fi
 fi
 
 # Recreate only services whose image or configuration changed. This avoids a
@@ -1384,21 +1920,41 @@ docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 
 # Remove known fixed worker URLs from the edge before the first health probe.
 # This also covers URLs accidentally requested before their release existed.
-purge_cloudflare_service_worker_cache
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    purge_cloudflare_service_worker_cache
+fi
 
 # Health check — never mask a failed deployment.
 echo "🔍 Running health check..."
-if ! wait_for_health "Application" 12; then
-    echo "❌ Application did not become healthy within 60 seconds."
-    false
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    if ! wait_for_local_application_health; then
+        echo "❌ Fresh application did not become locally healthy within 60 seconds."
+        false
+    fi
+else
+    if ! wait_for_health "Application" 12; then
+        echo "❌ Application did not become healthy within 60 seconds."
+        false
+    fi
 fi
+verify_new_runtime_images || {
+    echo "❌ Running application containers do not match the immutable built image IDs."
+    false
+}
 
 # The new release is now the durable runtime state. Keep exactly one complete
 # rollback image set and discard older tags so disk usage cannot grow forever.
 prune_unused_build_cache
-prune_old_rollback_images
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    prune_old_rollback_images
+else
+    reconcile_cron
+fi
+write_release_image_manifest \
+    "$NEW_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"
 write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
+finalize_release_image_manifest
 if [ "$MAINTENANCE_MODE" = true ]; then
     remove_recovery_manifest || {
         echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
@@ -1409,7 +1965,11 @@ trap - ERR INT TERM HUP
 
 echo ""
 echo "✅ Deployment complete!"
-echo "   🌐 Public health checks passed."
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    echo "   🧭 Local commissioning health passed; public edge cutover is still pending."
+else
+    echo "   🌐 Public health checks passed."
+fi
 echo "   🌿 ${DEPLOY_BRANCH} @ ${NEW_SHA}"
 echo "   ↩️  Previous release: ${RUNNING_RELEASE_SHA}"
 echo "   📊 Logs: docker compose -f docker-compose.prod.yml logs -f"
