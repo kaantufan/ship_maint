@@ -6,7 +6,7 @@ Task scope: non-runtime documentation and tooling only
 
 Intake evidence revision: `6f71179960bc596d4813c8be1217688943f249b1`
 
-Base repository HEAD at final review: `f5d790679fb863469a901044fc1c120d30307242`
+Base repository HEAD at dependency follow-up: `d1b0a203291fbd0b75880c7c156355988b79ca1d`
 
 Overall state: **ARTIFACTS IMPLEMENTED; RELEASE NOT READY**
 
@@ -78,7 +78,7 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 | Attestation generator + verifier against a temporary test subject | PASS as `UNSIGNED_DRAFT`, 6 input digests | Shape/digest helper works and does not claim signed provenance |
 | Markdown local-link check | PASS — 14 Markdown files | All relative artifact links resolve |
 | `npm --prefix mobile audit --audit-level=high` | PASS threshold — 0 high/critical; 11 moderate | Mobile high/critical gate clean; Expo/xcode→uuid moderate chain remains |
-| `scripts/mobile-security/dependency-audit.sh` | **BLOCKED**, exit 1 — root/backend 0; frontend 2 high plus 2 moderate | Fresh `f5d7906` audit still reports high `brace-expansion` and `fast-uri`; Task 7 did not edit dependency manifests/lockfiles. Mobile was separately verified at 0 high/critical with 11 moderate |
+| `scripts/mobile-security/dependency-audit.sh` | PASS threshold — root/backend 0 vulnerabilities; frontend 0 high/critical plus 2 moderate; mobile 0 high/critical plus 11 moderate | Fresh `d1b0a20` audit confirms all high/critical dependency gates are clean. Remaining frontend React Router remediation requires a major v7 migration; mobile Expo/xcode→uuid remediation also requires a reviewed breaking upgrade |
 
 ## NOT RUN / BLOCKED
 
@@ -89,7 +89,7 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 - **NOT RUN:** signed `.ipa`/`.aab`, Apple/Google signing, GitHub artifact attestation generation/verification, notarization/store processing, SBOM retention, or immutable artifact upload. Only an unsigned helper contract test ran.
 - **NOT RUN:** Redis adapter, redundant replicas, PgBouncer, HA Redis, object storage/scanner, worker failover, DB/Redis/object restore, or infrastructure deployment. The output is a reviewed plan only.
 - **BLOCKED:** privacy manifest reconciliation. The generated native manifest still declares an empty collected-data inventory.
-- **BLOCKED:** frontend still has two high findings in `brace-expansion` and `fast-uri` plus two moderate React Router findings on fresh HEAD `f5d7906`; mobile has 0 high/critical and 11 moderate Expo/xcode→uuid findings. Task 7 does not own these lockfiles.
+- **OPEN MODERATE RISK:** all high/critical dependency gates are clean. Frontend retains two moderate React Router findings requiring a planned major v7 migration; mobile retains 11 moderate Expo/xcode→uuid findings requiring a reviewed breaking upgrade. Task 7 does not own these package migrations.
 - **BLOCKED:** exact data retention periods, APNs/FCM processor classification, public account-deletion URL, fleet-wide kill switch/operator UI, production RPO/RTO/SLOs, provider/topology, and human/legal review.
 
 ## Risks and limits
@@ -105,12 +105,12 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 - Rechecked scope: only the four owned path groups are included; shared dirty work remains untouched.
 - Rechecked claims: local parse/static/helper evidence is labeled separately from device, store, distributed, signing, infrastructure, and production proof.
 - Rechecked destructive/credential behavior: no secrets are committed or printed; distributed credentials must remain outside the repo; known production hosts are denied; no deploy/submission/migration occurred.
-- Rechecked failure semantics: privacy drift and frontend high dependency audit stay nonzero and release-blocking; neither gate was weakened for a green report.
+- Rechecked failure semantics: high/critical dependency audits now pass on fresh HEAD; privacy drift remains nonzero and release-blocking and was not weakened for a green report.
 
 ## Required next steps
 
 1. Reconcile `app.json`/generated native Privacy Manifest with the reviewed inventory, then rerun the fail-closed privacy diff.
-2. Remediate and re-audit frontend's high `brace-expansion`/`fast-uri` findings, then assess the frontend React Router and mobile Expo/xcode→uuid moderate chains through reviewed upgrades; do not apply breaking force fixes blindly.
+2. Plan the frontend React Router v7 migration and assess the mobile Expo/xcode→uuid moderate chain through a reviewed SDK upgrade; do not apply breaking force fixes blindly.
 3. Refresh hardening evidence hashes/diffs at the implementation commit, approve Option 2 assumptions, and implement through separately approved source/infrastructure changes.
 4. Commission ephemeral synthetic tenants/credentials and a production-like isolated topology; run credentialed dry, distributed, fairness, failover, and recovery gates.
 5. Complete physical-device MASVS/MASTG/privacy/accessibility tests and signed artifact/provenance/SBOM verification.
