@@ -24,6 +24,7 @@
         "audit:document-embedding-scopes": "ts-node scripts/reconcile-document-embedding-scopes.ts",
         "audit:tenant-admins": "ts-node scripts/audit-tenant-admins.ts",
         "recover:tenant-admin": "ts-node --transpile-only scripts/recover-tenant-admin.ts",
+        "bootstrap:platform-admin": "node dist/scripts/bootstrapPlatformAdmin.js",
         "reconcile:procurement": "ts-node --transpile-only scripts/reconcile-procurement.ts",
         "test:fixture:cp4": "ts-node --transpile-only scripts/seed-cp4-hostile-fixture.ts",
         "test:rehearse:cp4-worker": "ts-node --transpile-only scripts/rehearse-cp4-procurement-worker.ts",

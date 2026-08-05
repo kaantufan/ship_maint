@@ -562,11 +562,13 @@ test('SIGTERM during an uncertain provider mutation emits owner-only failure evi
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
 
+  // Node runs the ops test files in parallel; keep startup bounded without
+  // mistaking cross-file CPU/process contention for a signal-contract failure.
   await waitFor(() => {
     if (!fs.existsSync(fixture.statePath)) return false;
     const state = JSON.parse(fs.readFileSync(fixture.statePath, 'utf8'));
     return state.updateCalls === 1;
-  });
+  }, 15000);
   child.kill('SIGTERM');
   const result = await new Promise((resolve) => {
     child.once('close', (code, signal) => resolve({ code, signal }));

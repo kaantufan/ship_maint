@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import { resolveCutoverWriteMode } from './cutover';
+
+describe('resolveCutoverWriteMode', () => {
+    it('fails closed in production when unset', () => {
+        expect(resolveCutoverWriteMode('production', undefined)).toBe('blocked');
+    });
+
+    it('keeps non-production development usable when unset', () => {
+        expect(resolveCutoverWriteMode('development', undefined)).toBe('enabled');
+        expect(resolveCutoverWriteMode('test', undefined)).toBe('enabled');
+    });
+
+    it('accepts only the two explicit modes', () => {
+        expect(resolveCutoverWriteMode('production', 'blocked')).toBe('blocked');
+        expect(resolveCutoverWriteMode('production', 'enabled')).toBe('enabled');
+        expect(() => resolveCutoverWriteMode('production', ' ENABLED ')).toThrow('CUTOVER_WRITE_MODE');
+        expect(() => resolveCutoverWriteMode('production', 'maybe')).toThrow('CUTOVER_WRITE_MODE');
+    });
+});

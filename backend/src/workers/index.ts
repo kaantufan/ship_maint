@@ -13,10 +13,19 @@ import { createDocumentWorker } from './documentWorker';
 import { createPredictionWorker } from './predictionWorker';
 import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
+import { isCutoverWriteBlocked } from '../config/cutover';
 
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
 export const WORKER_READY_FILE = '/tmp/neryth-worker-ready';
+
+export function markWorkerQuiescedReadiness(
+    writeReadyFile: (path: string, value: string, options: { mode: number }) => void =
+        (path, value, options) => fs.writeFileSync(path, value, options),
+    now: () => number = Date.now,
+): void {
+    writeReadyFile(WORKER_READY_FILE, String(now()), { mode: 0o600 });
+}
 
 interface ActiveWorkerDefinition {
     queueName: QueueName;
@@ -337,8 +346,10 @@ export async function refreshWorkerReadiness(
 }
 
 export interface WorkerProcessDependencies {
+    isWriteBlocked: () => boolean;
     bootstrap: () => Promise<void>;
     refreshReadiness: () => Promise<void>;
+    markQuiescedReadiness: () => void;
     clearReadiness: () => void;
     registerShutdownHandlers: () => void;
     scheduleHeartbeat: (callback: () => Promise<void>, intervalMs: number) => unknown;
@@ -349,8 +360,10 @@ export interface WorkerProcessDependencies {
 }
 
 const defaultProcessDependencies: WorkerProcessDependencies = {
+    isWriteBlocked: isCutoverWriteBlocked,
     bootstrap: bootstrapWorkerContainer,
     refreshReadiness: refreshWorkerReadiness,
+    markQuiescedReadiness: markWorkerQuiescedReadiness,
     clearReadiness: clearWorkerReadiness,
     registerShutdownHandlers: setupGracefulShutdown,
     scheduleHeartbeat: (callback, intervalMs) => setInterval(() => { void callback(); }, intervalMs),
@@ -380,6 +393,15 @@ export async function startWorkerContainerProcess(
     // Process-level signal ownership belongs only to the dedicated worker entry
     // point. The API process has its own coordinated shutdown sequence.
     dependencies.registerShutdownHandlers();
+
+    if (dependencies.isWriteBlocked()) {
+        dependencies.markQuiescedReadiness();
+        dependencies.logInfo('Worker container is healthy and quiesced for cutover');
+        dependencies.scheduleHeartbeat(async () => {
+            dependencies.markQuiescedReadiness();
+        }, 30 * 1000);
+        return;
+    }
 
     try {
         await dependencies.bootstrap();

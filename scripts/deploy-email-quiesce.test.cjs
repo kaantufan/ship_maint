@@ -10,6 +10,10 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const expectedSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const runningSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const oldAppImage = `sha256:${'1'.repeat(64)}`;
+const oldFrontendImage = `sha256:${'2'.repeat(64)}`;
+const newAppImage = `sha256:${'3'.repeat(64)}`;
+const newFrontendImage = `sha256:${'4'.repeat(64)}`;
 const migrationOne = '20260719120000_email_submission_quarantine';
 const migrationTwo = '20260719123000_email_submission_quarantine_hardening';
 const migrationOneChecksum = 'a7f658442bea90c4e99c3c883e73fc8a2de1ad8eac84ed37a51dcb4417d55b50';
@@ -48,10 +52,12 @@ function createFixture(t, scenario = {}) {
     'POSTGRES_PASSWORD_URL=test-only-password',
     'POSTGRES_DB=neryth',
     'APP_DB_USER=neryth_app',
+    'APP_DB_PASSWORD=fixture-app-password-with-more-than-32-chars',
+    'CUTOVER_WRITE_MODE=blocked',
     'DNS_PROVIDER=none',
     'CLOUDFLARE_PURGE_REQUIRED=false',
     '',
-  ].join('\n'));
+  ].join('\n'), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'state', 'deployed-sha'), `${runningSha}\n`, { mode: 0o600 });
 
   const scenarioFile = path.join(dir, 'scenario.json');
@@ -67,14 +73,14 @@ function createFixture(t, scenario = {}) {
   }));
   fs.writeFileSync(runtimeFile, JSON.stringify({
     services: {
-      backend: { id: 'old-backend-id', image: 'sha256:old-app', configHash: 'old-backend-config', running: true },
-      worker: { id: 'old-worker-id', image: 'sha256:old-app', configHash: 'old-worker-config', running: true },
-      frontend: { id: 'old-frontend-id', image: 'sha256:old-front', configHash: 'old-frontend-config', running: true },
+      backend: { id: 'old-backend-id', image: oldAppImage, configHash: 'old-backend-config', running: true },
+      worker: { id: 'old-worker-id', image: oldAppImage, configHash: 'old-worker-config', running: true },
+      frontend: { id: 'old-frontend-id', image: oldFrontendImage, configHash: 'old-frontend-config', running: true },
     },
     newImages: {
-      backend: 'sha256:new-app',
-      worker: 'sha256:new-app',
-      frontend: 'sha256:new-front',
+      backend: newAppImage,
+      worker: newAppImage,
+      frontend: newFrontendImage,
     },
     imageTags: {},
     sessionIndex: 0,
@@ -91,7 +97,7 @@ fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['docker', ...args]) +
 const save = () => fs.writeFileSync(runtimePath, JSON.stringify(runtime));
 const serviceForId = (id) => Object.entries(runtime.services).find(([, value]) => value.id === id);
 const actionIndex = args[0] === 'compose'
-  ? args.findIndex((value, index) => index > 0 && ['ps', 'exec', 'run', 'up', 'build', 'images', 'logs'].includes(value))
+  ? args.findIndex((value, index) => index > 0 && ['config', 'ps', 'exec', 'run', 'up', 'build', 'images', 'logs'].includes(value))
   : -1;
 const action = actionIndex >= 0 ? args[actionIndex] : args[0];
 const tail = actionIndex >= 0 ? args.slice(actionIndex + 1) : args.slice(1);
@@ -107,7 +113,9 @@ if (args[0] === 'inspect') {
   }
     if ((scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) ||
         scenario.resumeInspectFail === id) process.exit(1);
-    if (format === '{{.State.Running}}') {
+    if (format.includes('.State.Health')) {
+      process.stdout.write('healthy\n');
+    } else if (format === '{{.State.Running}}') {
       process.stdout.write(String(service.running) + '\n');
     } else if (format.includes('.Id') && format.includes('config-hash') && format.includes('.State.Running')) {
     process.stdout.write([service.id, service.image, service.configHash, String(service.running), service.image].join('|') + '\n');
@@ -126,6 +134,16 @@ if (args[0] === 'container' && args[1] === 'ls') {
   const filter = args[args.indexOf('--filter') + 1] || '';
   const id = filter.replace(/^id=/, '');
   if (serviceForId(id)) process.stdout.write(id + '\n');
+  process.exit(0);
+}
+if (args[0] === 'volume' && args[1] === 'ls') {
+  if (scenario.existingComposeVolume && args.includes('--filter')) process.stdout.write('labelled-volume\n');
+  if (scenario.existingNamedVolume && !args.includes('--filter')) {
+    const volumeName = typeof scenario.existingNamedVolume === 'string'
+      ? scenario.existingNamedVolume
+      : process.cwd().split('/').at(-1).toLowerCase() + '_pgdata';
+    process.stdout.write(volumeName + '\n');
+  }
   process.exit(0);
 }
 if (args[0] === 'stop' || args[0] === 'start') {
@@ -148,6 +166,31 @@ if (args[0] === 'image' && args[1] === 'inspect') {
   process.stdout.write(id + '\n'); process.exit(0);
 }
 if (args[0] === 'image' || args[0] === 'builder') process.exit(0);
+if (action === 'config') {
+  if (scenario.invalidWalConfig) {
+    process.stdout.write('{"services":{},"volumes":{}}\n');
+  } else {
+    process.stdout.write(JSON.stringify({
+      services: {
+        db: {
+          image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
+          command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],
+          depends_on: { 'wal-archive-init': { condition: 'service_completed_successfully' } },
+          volumes: [{ type: 'volume', source: 'fixture_postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
+        },
+        'wal-archive-init': {
+          image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
+          user: '0:0',
+          restart: 'no',
+          command: ['install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive'],
+          volumes: [{ type: 'volume', source: 'fixture_postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
+        },
+      },
+      volumes: { postgres_wal_archive: {} },
+    }) + '\n');
+  }
+  process.exit(0);
+}
 if (action === 'ps') {
   if (runtime.appReplaced) {
     runtime.postBoundaryPsCount += 1;
@@ -168,15 +211,22 @@ if (action === 'images') {
 if (action === 'build') process.exit(scenario.buildFail ? 1 : 0);
 if (action === 'exec') {
   if (tail.includes('pg_isready')) process.exit(0);
+  if (tail.includes('--user') && tail.includes('postgres') && tail.includes('sh')) {
+    process.exit(scenario.invalidWalSpool ? 1 : 0);
+  }
   const input = fs.readFileSync(0, 'utf8');
   if (tail.includes('psql')) {
-    if (scenario.psqlFail) process.exit(1);
-    if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
+    if (scenario.psqlFail && !input.includes('neryth:wal-archive-runtime')) process.exit(1);
+    if (input.includes('neryth:wal-archive-runtime')) {
+      if (scenario.invalidWalRuntime) process.stdout.write('f|off||0\n');
+      else process.stdout.write('t|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300\n');
+    } else if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
     else if (input.includes('neryth:app-sessions')) {
       const values = scenario.sessionCounts || ['0', '0'];
       process.stdout.write(String(values[Math.min(runtime.sessionIndex++, values.length - 1)]) + '\n'); save();
     } else if (input.includes('neryth:active-email-leases')) process.stdout.write(String(scenario.activeLeaseCount) + '\n');
     else if (input.includes('neryth:expired-email-leases')) process.stdout.write(String(scenario.expiredLeaseCount) + '\n');
+    else if (input.includes('CREATE ROLE') && input.includes('ALTER DEFAULT PRIVILEGES')) process.exit(0);
     else process.exit(2);
     process.exit(0);
   }
@@ -237,9 +287,12 @@ exec /usr/bin/stat "$@"
   writeExecutable(path.join(dir, 'bin', 'mv'), String.raw`#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
+const target = args.at(-1) || '';
+if (target.endsWith('/deployed-sha') && process.env.HARNESS_DEPLOYED_MARKER_MV_FAIL === 'true') {
+  process.exit(1);
+}
 const result = spawnSync('/bin/mv', args, { stdio: 'inherit' });
 if (result.status !== 0) process.exit(result.status || 1);
-const target = args.at(-1) || '';
 if (target.endsWith('/deployed-sha') && process.env.HARNESS_SIGNAL_AFTER_MARKER) {
   process.kill(process.ppid, process.env.HARNESS_SIGNAL_AFTER_MARKER);
 }
@@ -444,7 +497,30 @@ function registerTests() {
     const sessionQueries = entries.filter((entry) => entry[0] === 'docker' && entry.includes('psql')).length;
     assert.ok(sessionQueries >= 5, 'history, two session gates, and two lease queries must execute');
     assert.equal(fs.readFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), 'utf8').trim(), expectedSha);
+    const releaseManifestPath = path.join(fixture.dir, 'state', 'release-image-digests.json');
+    assert.deepEqual(JSON.parse(fs.readFileSync(releaseManifestPath, 'utf8')), {
+      version: 1,
+      sha: expectedSha,
+      images: { backend: newAppImage, worker: newAppImage, frontend: newFrontendImage },
+    });
+    assert.equal(fs.statSync(releaseManifestPath).mode & 0o777, 0o600);
     assert.equal(fs.existsSync(path.join(fixture.dir, 'state', 'email-quarantine-forward-recovery.json')), false);
+  });
+
+  test('marker commit failure restores the exact prior release-image manifest', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    const releaseManifestPath = path.join(fixture.dir, 'state', 'release-image-digests.json');
+    const priorManifest = {
+      version: 1,
+      sha: runningSha,
+      images: { backend: oldAppImage, worker: oldAppImage, frontend: oldFrontendImage },
+    };
+    fs.writeFileSync(releaseManifestPath, `${JSON.stringify(priorManifest)}\n`, { mode: 0o600 });
+    const result = runDeploy(fixture, [], { HARNESS_DEPLOYED_MARKER_MV_FAIL: 'true' });
+    assert.notEqual(result.status, 0);
+    assert.equal(fs.readFileSync(path.join(fixture.dir, 'state', 'deployed-sha'), 'utf8').trim(), runningSha);
+    assert.deepEqual(JSON.parse(fs.readFileSync(releaseManifestPath, 'utf8')), priorManifest);
+    assert.equal(fs.statSync(releaseManifestPath).mode & 0o777, 0o600);
   });
 
   test('both applied migrations retain the zero-downtime path', (t) => {
@@ -606,5 +682,18 @@ function registerTests() {
   });
 }
 
-module.exports = { createFixture, runDeploy, commands, expectedSha, runningSha, migrationOne, migrationTwo, appliedRows };
+module.exports = {
+  createFixture,
+  runDeploy,
+  commands,
+  expectedSha,
+  runningSha,
+  migrationOne,
+  migrationTwo,
+  appliedRows,
+  oldAppImage,
+  oldFrontendImage,
+  newAppImage,
+  newFrontendImage,
+};
 if (require.main === module) registerTests();

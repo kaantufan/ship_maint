@@ -2,15 +2,39 @@
 # Usage: docker compose -f docker-compose.prod.yml up -d
 
 services:
+  wal-archive-init:
+    image: pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive
+    volumes:
+      - postgres_wal_archive:/var/lib/postgresql/wal-archive
+    networks:
+      - internal
+
   db:
-    image: ankane/pgvector:v0.5.1
+    image: pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
     restart: always
+    depends_on:
+      wal-archive-init:
+        condition: service_completed_successfully
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f
+      - -c
+      - archive_timeout=300s
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-neryth}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - postgres_wal_archive:/var/lib/postgresql/wal-archive
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 10s
@@ -54,6 +78,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      CUTOVER_WRITE_MODE: ${CUTOVER_WRITE_MODE:-blocked}
       PORT: 3001
       # POSTGRES_PASSWORD_URL must be URL-encoded form of POSTGRES_PASSWORD (=→%3D, /→%2F, +→%2B)
       DATABASE_URL: postgresql://${APP_DB_USER:-neryth_app}:${APP_DB_PASSWORD_URL:-${APP_DB_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
@@ -168,6 +193,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      CUTOVER_WRITE_MODE: ${CUTOVER_WRITE_MODE:-blocked}
       # POSTGRES_PASSWORD_URL must be URL-encoded form of POSTGRES_PASSWORD (=→%3D, /→%2F, +→%2B)
       DATABASE_URL: postgresql://${APP_DB_USER:-neryth_app}:${APP_DB_PASSWORD_URL:-${APP_DB_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
       # Workers use the same least-privilege database role as the API.
@@ -264,6 +290,7 @@ services:
 
 volumes:
   pgdata:
+  postgres_wal_archive:
   redis_data:
   uploads:
   caddy_data:

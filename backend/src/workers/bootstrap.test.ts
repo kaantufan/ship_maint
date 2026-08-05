@@ -46,8 +46,10 @@ function processDependencies(
     overrides: Partial<WorkerProcessDependencies> = {}
 ): WorkerProcessDependencies {
     return {
+        isWriteBlocked: vi.fn().mockReturnValue(false),
         bootstrap: vi.fn().mockResolvedValue(undefined),
         refreshReadiness: vi.fn().mockResolvedValue(undefined),
+        markQuiescedReadiness: vi.fn(),
         clearReadiness: vi.fn(),
         registerShutdownHandlers: vi.fn(),
         scheduleHeartbeat: vi.fn(),
@@ -181,6 +183,26 @@ describe('worker readiness heartbeat', () => {
 });
 
 describe('dedicated worker process lifecycle', () => {
+    it('stays healthy without connecting to Redis or claiming work while cutover writes are blocked', async () => {
+        let heartbeat: (() => Promise<void>) | undefined;
+        const deps = processDependencies({
+            isWriteBlocked: vi.fn().mockReturnValue(true),
+            scheduleHeartbeat: vi.fn((callback: () => Promise<void>) => {
+                heartbeat = callback;
+                return 1;
+            }),
+        });
+
+        await expect(startWorkerContainerProcess(deps)).resolves.toBeUndefined();
+
+        expect(deps.bootstrap).not.toHaveBeenCalled();
+        expect(deps.refreshReadiness).not.toHaveBeenCalled();
+        expect(deps.markQuiescedReadiness).toHaveBeenCalledOnce();
+        expect(deps.logInfo).toHaveBeenCalledWith('Worker container is healthy and quiesced for cutover');
+        await expect(heartbeat?.()).resolves.toBeUndefined();
+        expect(deps.markQuiescedReadiness).toHaveBeenCalledTimes(2);
+    });
+
     it('clears stale readiness, bootstraps, and schedules a successful heartbeat', async () => {
         let heartbeat: (() => Promise<void>) | undefined;
         const deps = processDependencies({

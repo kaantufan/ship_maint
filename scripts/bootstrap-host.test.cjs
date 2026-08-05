@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+const test = require('node:test');
+
+const root = path.resolve(__dirname, '..');
+const script = path.join(root, 'scripts/bootstrap-host.sh');
+
+function inventory(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    hostname: 'neryth-prod-1',
+    deployUser: 'nerythdeploy',
+    publicInterface: 'eth0',
+    sshPort: 22,
+    sshAllowedCidrs: ['198.51.100.24/32'],
+    deploySshPublicKeys: [
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKV8l7LJmArj1BWyGgwhLRhJMnpbdsEe6+va6N2RMF64 owner-primary',
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMz94P8xVp1Fy0J8xMuqziBcfx5jNoAv/eL1Q1c9xG8E owner-breakglass',
+    ],
+    ...overrides,
+  };
+}
+
+test('dry-run validates inventory without requiring root or mutating the host', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-host-bootstrap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'inventory.json');
+  fs.writeFileSync(file, JSON.stringify(inventory()), { mode: 0o600 });
+  const result = spawnSync('bash', [script, '--dry-run', '--inventory', file], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /DRY_RUN_OK/);
+  assert.doesNotMatch(result.stdout, /AAAAC3/);
+});
+
+test('dry-run does not require jq before the host package bootstrap', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-host-bootstrap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'inventory.json');
+  fs.writeFileSync(file, JSON.stringify(inventory()), { mode: 0o600 });
+  const fakeBin = path.join(dir, 'bin');
+  fs.mkdirSync(fakeBin);
+  const python = spawnSync('/bin/sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
+  fs.symlinkSync(python, path.join(fakeBin, 'python3'));
+  const result = spawnSync('/bin/bash', [script, '--dry-run', '--inventory', file], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: fakeBin },
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /DRY_RUN_OK/);
+});
+
+test('hostile inventory and unsafe paths fail before any apply action', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-host-bootstrap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'inventory.json');
+  fs.writeFileSync(file, JSON.stringify(inventory({ deployUser: 'root;touch-pwned' })), { mode: 0o600 });
+  let result = spawnSync('bash', [script, '--dry-run', '--inventory', file], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /deployUser/);
+
+  result = spawnSync('bash', [script, '--dry-run', '--inventory', 'relative.json'], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /absolute/);
+
+  result = spawnSync('bash', [script, '--dry-run', '--inventory', file, '--confirm-ssh-access'], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /valid only with --apply/);
+});
+
+test('inventory requires distinct recovery paths and network sources', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-host-bootstrap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const duplicateKey = inventory().deploySshPublicKeys[0];
+  const file = path.join(dir, 'inventory.json');
+  fs.writeFileSync(file, JSON.stringify(inventory({
+    sshAllowedCidrs: ['198.51.100.24/32', '198.51.100.24/32'],
+    deploySshPublicKeys: [duplicateKey, duplicateKey],
+  })), { mode: 0o600 });
+  const result = spawnSync('bash', [script, '--dry-run', '--inventory', file], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /inventory schema|distinct|duplicate/i);
+});
+
+test('termination exits non-zero after cleanup and never resumes bootstrap execution', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-host-bootstrap-signal-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'inventory.json');
+  const fakeBin = path.join(dir, 'bin');
+  const ready = path.join(dir, 'python-ready');
+  fs.mkdirSync(fakeBin);
+  fs.writeFileSync(file, JSON.stringify(inventory()), { mode: 0o600 });
+  fs.writeFileSync(path.join(fakeBin, 'python3'), '#!/bin/sh\n: > "$SIGNAL_READY_FILE"\nexec /bin/sleep 30\n', { mode: 0o755 });
+  const child = spawn('/bin/bash', [script, '--dry-run', '--inventory', file], {
+    detached: true,
+    env: { ...process.env, PATH: `${fakeBin}:/usr/bin:/bin`, SIGNAL_READY_FILE: ready },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', (chunk) => { stdout += chunk; });
+  child.stderr?.on('data', (chunk) => { stderr += chunk; });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+    }
+  });
+  const deadline = Date.now() + 3000;
+  while (!fs.existsSync(ready) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(fs.existsSync(ready), true, 'bootstrap did not reach the interruptible validator');
+  process.kill(-child.pid, 'SIGTERM');
+  const result = await Promise.race([
+    new Promise((resolve) => child.once('close', (status, signal) => resolve({ status, signal }))),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('bootstrap did not exit after SIGTERM')), 5000)),
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(stdout + stderr, /DRY_RUN_OK|APPLY_OK/);
+});
+
+test('apply path contains fail-closed OS, ownership, firewall and timer contracts', () => {
+  const source = fs.readFileSync(script, 'utf8');
+  assert.match(source, /VERSION_ID.*24\.04/);
+  assert.match(source, /id -u.*-ne 0/);
+  assert.match(source, /PasswordAuthentication no/);
+  assert.match(source, /PermitRootLogin no/);
+  assert.match(source, /DOCKER-USER/);
+  assert.match(source, /iptables/);
+  assert.match(source, /ip6tables/);
+  assert.match(source, /unattended-upgrades/);
+  assert.match(source, /chrony/);
+  assert.match(source, /log-opts/);
+  assert.match(source, /neryth-host-baseline\.timer/);
+  assert.match(source, /inventory\.pending\.sha256/);
+  assert.match(source, /msmtp-mta/);
+  assert.match(source, /bsd-mailx/);
+  assert.match(source, /ca-certificates/);
+  assert.doesNotMatch(source, /passwordeval|smtp_pass|auth_password/i);
+  assert.match(source, /before package installation/);
+  assert.ok(source.indexOf('write_state_marker "$PENDING_STATE_FILE"') < source.indexOf('apt-get update'));
+  assert.ok(source.indexOf('flock -n 9') < source.indexOf('apt-get update'));
+  assert.match(source, /trap cleanup EXIT/);
+  assert.doesNotMatch(source, /trap cleanup EXIT INT TERM HUP/);
+  assert.match(source, /trap 'handle_signal 129' HUP/);
+  assert.match(source, /trap 'handle_signal 130' INT/);
+  assert.match(source, /trap 'handle_signal 143' TERM/);
+  const confirmationGate = source.indexOf('if [ "$BOOTSTRAP_FINALIZED" = false ]');
+  const sshHardening = source.indexOf('cat > "$TEMP_DIR/90-neryth-hardening.conf"');
+  const firewallMutation = source.indexOf('ufw --force reset');
+  const authorizedKeysInstall = source.indexOf('"$DEPLOY_HOME/.ssh/authorized_keys"');
+  assert.ok(confirmationGate >= 0 && confirmationGate < sshHardening);
+  assert.ok(authorizedKeysInstall >= 0 && authorizedKeysInstall < confirmationGate);
+  assert.ok(confirmationGate < firewallMutation);
+  assert.match(source.slice(confirmationGate, sshHardening), /--confirm-ssh-access|CONFIRM_SSH_ACCESS/);
+  assert.match(source.slice(confirmationGate, sshHardening), /exit 10/);
+  assert.match(source, /SSH_CONNECTION/);
+  assert.match(source, /SSH_TTY/);
+  assert.match(source, /sshd_ancestor/);
+  assert.match(source, /journalctl[\s\S]*_COMM=sshd/);
+  assert.match(source, /Accepted publickey for/);
+  assert.ok(source.indexOf('usermod -aG docker') > confirmationGate);
+});

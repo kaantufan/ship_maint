@@ -30,7 +30,10 @@ Bu plan sıfırdan araç önermiyor; depoda hazır olanı kullanıyor.
 
 | Araç | Ne yapar | Planda nerede |
 |---|---|---|
+| `scripts/bootstrap-host.sh` | Ubuntu 24.04 temelini iki aşamada hazırlar; doğrulanmış ikinci SSH oturumundan önce kök girişi veya güvenlik duvarını değiştirmez | Aşama 1 |
 | `scripts/deploy.sh` | Belirli bir commit'i dağıtır, eski yazıcı süreçleri kapatır, geri alma kütüphanesi içerir | Aşama 2 |
+| `scripts/set-cutover-write-mode.sh` | Yazma kapısını önce dry-run ile doğrular; 15 dakikalık exact-state onayı olmadan servis/env mutasyonu yapmaz | Aşama 8 |
+| `scripts/install-production-schedules.sh` | İzleme, yedek, WAL ve PITR işlerinin tek sahibi olan systemd timer'larını kurar | Aşama 7 |
 | `scripts/backup.sh` | Veritabanı + yüklenen dosya yedeği, uzak kopya, saklama süresi yönetimi | Aşama 7 |
 | `scripts/restore.sh`, `scripts/restore-offsite.sh` | Geri yükleme | Aşama 7 provası |
 | `scripts/monitor.sh` | Konteyner sağlığı, arayüz kabuğu ve giriş varlığı kontrolü | Aşama 7 |
@@ -107,11 +110,48 @@ bir şey koymadan önce kapı kapatılır.
 
 ### Adımlar
 
-1. İşletim sistemi kurulur, tüm paketler güncellenir, **otomatik güvenlik güncellemesi** açılır.
-2. Yönetim kullanıcısı açılır; kök kullanıcı ile doğrudan giriş kapatılır.
-3. Uzak erişim yalnız anahtarla. Şifreli giriş kapatılır, başarısız deneme engelleyici kurulur.
-4. Güvenlik duvarı: **varsayılan politika reddet**, yalnız uzak erişim portu, `80` ve `443` açık.
-5. Saat senkronu ve günlük tutma ayarlanır.
+1. `ops/host-bootstrap.inventory.example.json` kopyalanır; gerçek anahtarlar, arayüz ve izin verilen
+   kaynak ağlar yazılır. Dosya `/etc/neryth` altında kök sahipli ve `0600`/`0640` olur.
+2. Değişiklik yapmayan doğrulama çalıştırılır:
+
+   ```bash
+   sudo ./scripts/bootstrap-host.sh --dry-run \
+     --inventory /etc/neryth/host-bootstrap.inventory.json
+   ```
+
+3. İlk uygulama yalnız paketleri, yönetim kullanıcısını ve `authorized_keys` dosyasını hazırlar:
+
+   ```bash
+   sudo ./scripts/bootstrap-host.sh --apply \
+     --inventory /etc/neryth/host-bootstrap.inventory.json
+   ```
+
+   Beklenen sonuç `SSH_ACCESS_CONFIRMATION_REQUIRED` ve çıkış kodu `10`'dur. Bu, hata değil,
+   kurulumun bilerek yarıda durduğunu gösterir. Bu aşamada `PermitRootLogin`, `AllowUsers`, SSH
+   portu ve güvenlik duvarı **değişmemiş olmalıdır**.
+4. Mevcut ayrıcalıklı oturumu kapatmadan, farklı bir terminalden betiğin yazdığı komutla deploy
+   kullanıcısı olarak ve TTY ayırarak bağlanılır:
+
+   ```bash
+   ssh -t <deploy-user>@<yeni-sunucu> /usr/local/sbin/neryth-confirm-ssh-access
+   ```
+
+   Confirmation yalnız 30 dakika geçerlidir. Inventory SHA'sına ve tek kullanımlık challenge'a
+   bağlıdır; deploy kullanıcısı sahipli `0600` dosyanın yanında aynı zaman aralığındaki exact
+   `sshd` başarılı public-key kaydı da ikinci aşamada doğrulanır. Dosyayı elle yazmak geçerli kanıt
+   değildir.
+5. İlk ayrıcalıklı oturumdan açık onay bayrağıyla ikinci uygulama çalıştırılır:
+
+   ```bash
+   sudo ./scripts/bootstrap-host.sh --apply --confirm-ssh-access \
+     --inventory /etc/neryth/host-bootstrap.inventory.json
+   ```
+
+   Farklı inventory, süresi geçmiş challenge, symlink, yanlış sahip/izin veya eşleşmeyen SSH
+   günlüğü fail-closed reddedilir. Yalnız doğrulamadan sonra kök SSH girişi kapatılır, parola girişi
+   devre dışı bırakılır ve UFW + Docker `DOCKER-USER` politikası uygulanır.
+6. İlk ayrıcalıklı oturum ancak `APPLY_OK`, ayrı deploy-user oturumu ve dış port taraması birlikte
+   doğrulandıktan sonra kapatılır.
 
 ### Docker tuzağı
 
@@ -123,6 +163,8 @@ zincirine de yazılması zorunludur.
 
 - [ ] Kök ile doğrudan giriş kapalı
 - [ ] Yalnız anahtarla uzak erişim, şifreli giriş kapalı
+- [ ] Ayrı deploy-user SSH/TTY oturumu exact inventory confirmation'ını üretti
+- [ ] İkinci apply `APPLY_OK` ile tamamlandı; ilk ayrıcalıklı oturum doğrulamaya kadar açık tutuldu
 - [ ] Başarısız deneme engelleyici çalışıyor
 - [ ] Güvenlik duvarı varsayılan reddet, Docker zinciri dahil
 - [ ] Otomatik güvenlik güncellemesi açık
@@ -133,11 +175,15 @@ zincirine de yazılması zorunludur.
 ## AŞAMA 2 · Servisler ve dağıtım
 
 1. Depo klonlanır. Üretim ortam dosyası Aşama 0'daki anahtarlarla oluşturulur, dosya izni yalnız
-   sahibine okuma olacak biçimde kısıtlanır.
+   sahibine okuma olacak biçimde kısıtlanır. Temiz sunucuda `CUTOVER_WRITE_MODE=blocked` ve
+   `NERYTH_SCHEDULE_OWNER=systemd` zorunludur; deploy betiğinin legacy cron oluşturmasına izin
+   verilmez.
 2. Dağıtım **elle değil**, mevcut betikle ve **bilinen bir commit'e sabitlenerek** yapılır:
 
    ```bash
-   ./scripts/deploy.sh --expected-sha <tam-commit-sha>
+   ./scripts/deploy.sh --bootstrap-empty-host \
+     --branch <onaylı-release-branch> \
+     --expected-sha <tam-40-karakter-commit-sha>
    ```
 
    Bu, "hangi sürüm yayında" sorusunu ilk günden yanıtlanabilir kılar.
@@ -153,11 +199,22 @@ zincirine de yazılması zorunludur.
    sertifika beklenmez.
 5. Sistem **geçici bir alt alan adı** üzerinden erişilebilir yapılır. Gerçek alan adı hâlâ eski
    sunucuya bakmaya devam eder.
+6. Render edilmiş Compose içinde hem `db` hem `wal-archive-init` için PostgreSQL 16 + pgvector
+   imajı şu immutable referansla doğrulanır:
+
+   ```text
+   pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
+   ```
+
+   Etiket tek başına kabul edilmez. Digest değiştirilirse yeni digest registry'den bağımsız olarak
+   doğrulanır, Compose sözleşme testi güncellenir ve yeni release SHA için kapılar yeniden koşar.
 
 ### Aşama 2 kontrol listesi
 
 - [ ] Ortam dosyası izinleri kısıtlı, sürüm kontrolünde değil
 - [ ] Dağıtım commit sabitli betikle yapıldı
+- [ ] PostgreSQL/pgvector iki serviste aynı immutable manifest digest'ine sabitli
+- [ ] `NERYTH_SCHEDULE_OWNER=systemd`; temiz sunucuda legacy Neryth cron satırı yok
 - [ ] Şema göçleri uygulandı, `prisma migrate status` temiz
 - [ ] Sertifika gerçek ve geçici alan adı için hazır
 - [ ] Geçici adres üzerinden sisteme girilebiliyor
@@ -290,6 +347,32 @@ doğrulanır. Aksi hâlde kendi korumanızı ölçersiniz, uygulamanızı değil
 | Başarısız giriş ve yetki reddi | Günlükten uyarı | sürekli |
 | Dış erişilebilirlik | Bağımsız bir servisten adres kontrolü | 1 dakika |
 
+### Tek zamanlayıcı sahibi ve legacy cron geçişi
+
+Production recurring job'larının tek sahibi **systemd**'dir. `neryth-monitor.timer`,
+`neryth-wal-archive.timer`, `neryth-backup.timer` ve `neryth-pitr-base.timer` birlikte kurulur;
+`monitor.sh` veya `backup.sh` çağıran kullanıcı crontab satırlarıyla aynı anda çalışmaları yasaktır.
+
+Temiz sunucuda deploy `NERYTH_SCHEDULE_OWNER=systemd` olmadan başlamaz ve cron oluşturmaz. Mevcut
+bir sunucuda legacy cron'dan geçilecekse işlem sırası şudur: installer dry-run, action-time onay,
+legacy Neryth cron satırlarının kaldırılması, systemd installer apply, dört timer için hem
+`is-enabled` hem `is-active` kanıtı. Adımlardan biri başarısızsa yazma kapısı `blocked` kalır ve
+cron ile systemd birlikte açık bırakılmaz.
+
+```bash
+sudo ./scripts/install-production-schedules.sh --dry-run \
+  --project-dir /home/<deploy-user>/neryth --run-as <deploy-user>
+
+# Dry-run çıktısı incelendikten ve taze operasyon onayı alındıktan sonra:
+sudo ./scripts/install-production-schedules.sh --apply \
+  --project-dir /home/<deploy-user>/neryth --run-as <deploy-user>
+
+systemctl is-enabled neryth-monitor.timer neryth-wal-archive.timer \
+  neryth-backup.timer neryth-pitr-base.timer
+systemctl is-active neryth-monitor.timer neryth-wal-archive.timer \
+  neryth-backup.timer neryth-pitr-base.timer
+```
+
 ### Aşama 7 kontrol listesi
 
 - [ ] Zamanlayıcılar kuruldu ve **çalıştığı görüldü** (kurdum demek yetmez, çıktıya bakın)
@@ -302,18 +385,41 @@ doğrulanır. Aksi hâlde kendi korumanızı ölçersiniz, uygulamanızı değil
 
 ## AŞAMA 8 · Geçiş
 
-Veri taşınmadığı için pencere çok kısa: **yaklaşık on beş dakika**.
+Veri taşınmadığı için pencere çok kısa: **yaklaşık on beş dakika**. Hedefte yazma kapısı tüm
+provalar boyunca `blocked` kalır; açma işlemi önce read-only dry-run, sonra tam o anda alınan açık
+sahip onayıyla yapılır. Önceki plan onayı bu production mutasyonuna yetmez.
 
 1. Ortam dosyasında alan adı ayarları geçici adresten gerçek alan adına çevrilir, servisler yeniden
    başlatılır.
 2. Sertifikanın gerçek alan adı için hazır olduğu doğrulanır.
-3. **Cloudflare'de kaynak adresi yeni sunucuya çevrilir.** Alan adı Cloudflare arkasında olduğu için
+3. Exact release ve runtime image kimlikleri için değişiklik yapmayan kontrol çalıştırılır:
+
+   ```bash
+   ./scripts/set-cutover-write-mode.sh --dry-run \
+     --mode enabled --expected-sha <tam-40-karakter-commit-sha>
+   ```
+
+   `DRY_RUN_OK` alınır; `.env`, backend ve worker'ın değişmediği doğrulanır. Çıktıdaki tek kullanımlık
+   token 15 dakika geçerlidir ve SHA, mevcut/hedef kip, `.env` özeti, release manifest özeti ile
+   runtime image kimliklerine bağlıdır.
+4. Dry-run çıktısı ve rollback noktası sahibin önüne konur; **o anda açık onay** alınmadan devam
+   edilmez. Onaydan sonra aynı token tek kez kullanılır:
+
+   ```bash
+   ./scripts/set-cutover-write-mode.sh --apply \
+     --mode enabled --expected-sha <tam-40-karakter-commit-sha> \
+     --approval-token <dry-run-token>
+   ```
+
+   Eski/süresi geçmiş/farklı-state token fail-closed reddedilir. Başarısız restart veya health
+   kontrolünde `.env` ve runtime önceki `blocked` kipine otomatik döner.
+5. **Cloudflare'de kaynak adresi yeni sunucuya çevrilir.** Alan adı Cloudflare arkasında olduğu için
    değişiklik kenarda saniyeler içinde geçerli olur; kullanıcı tarafında yayılma beklemesi yoktur.
-4. Duman testi: giriş, iş emri açma, dosya yükleme, rapor, yönetici girişi, bir yapay zekâ sorusu.
-5. **Zamanlanmış işlerin kaydolduğu doğrulanır.** Kuyruk boş başlar; periyodik bakım tetikleyicileri
+6. Duman testi: giriş, iş emri açma, dosya yükleme, rapor, yönetici girişi, bir yapay zekâ sorusu.
+7. **Zamanlanmış işlerin kaydolduğu doğrulanır.** Kuyruk boş başlar; periyodik bakım tetikleyicileri
    ve bildirim işleri yeniden kaydolmazsa hiçbir zamanlanmış iş çalışmaz ve bu haftalar sonra fark
    edilir.
-6. Bir saat boyunca hata kaydı ve yanıt süreleri izlenir.
+8. Bir saat boyunca hata kaydı ve yanıt süreleri izlenir.
 
 **Geri dönüş:** Cloudflare adresini eskiye çevirmek. Veri taşınmadığı için bu adım **her an
 tamamen temizdir**; yeni sistemde oluşan test kayıtları önemsizdir.
