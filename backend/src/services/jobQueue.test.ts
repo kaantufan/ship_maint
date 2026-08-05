@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
         runSendGridDeliverabilityMonitor: vi.fn().mockResolvedValue({ metrics: { transactionalEvents24h: 3 } }),
         runSendGridDailyEscalation: vi.fn().mockResolvedValue(undefined),
         setSendGridMonitorReady: vi.fn().mockResolvedValue(undefined),
+        drainStorageDeletionOutbox: vi.fn().mockResolvedValue(undefined),
         logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     };
 });
@@ -38,6 +39,9 @@ vi.mock('./sendgridDeliverabilityMonitor', () => ({
     runSendGridDeliverabilityMonitor: mocks.runSendGridDeliverabilityMonitor,
     runSendGridDailyEscalation: mocks.runSendGridDailyEscalation,
     setSendGridMonitorReady: mocks.setSendGridMonitorReady,
+}));
+vi.mock('./storageDeletionOutboxService', () => ({
+    drainStorageDeletionOutbox: mocks.drainStorageDeletionOutbox,
 }));
 
 import { enqueueJob, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
@@ -74,6 +78,7 @@ describe('job queue procurement outbox worker', () => {
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.PROCUREMENT_OUTBOX_DRAIN, '* * * * *', {}, { tz: 'UTC' });
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DELIVERABILITY_MONITOR, '*/5 * * * *', {}, { tz: 'UTC' });
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DAILY_ESCALATION, '0 7 * * *', {}, { tz: 'UTC' });
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.STORAGE_DELETION_RECONCILE, '* * * * *', {}, { tz: 'UTC' });
 
         const monitorCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.SENDGRID_DELIVERABILITY_MONITOR);
         const dailyCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.SENDGRID_DAILY_ESCALATION);
@@ -88,6 +93,12 @@ describe('job queue procurement outbox worker', () => {
             'Job completed: SendGrid deliverability monitor',
             { metrics: { transactionalEvents24h: 3 } },
         );
+
+        const storageDeletionCall = mocks.boss.work.mock.calls.find(
+            (call: any[]) => call[0] === JOBS.STORAGE_DELETION_RECONCILE,
+        );
+        await storageDeletionCall![2]();
+        expect(mocks.drainStorageDeletionOutbox).toHaveBeenCalledOnce();
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();

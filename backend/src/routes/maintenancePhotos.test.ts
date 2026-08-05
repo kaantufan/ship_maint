@@ -9,14 +9,18 @@ const {
     mockProcessImage,
     mockDeletePhoto,
     mockCompressionRatio,
-    mockGetStoredPhotoPath,
+    mockReadPhoto,
+    mockQueueStorageDeletion,
+    mockProcessStorageDeletion,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockValidationResult: vi.fn(),
     mockProcessImage: vi.fn(),
     mockDeletePhoto: vi.fn(),
     mockCompressionRatio: vi.fn(),
-    mockGetStoredPhotoPath: vi.fn(),
+    mockReadPhoto: vi.fn(),
+    mockQueueStorageDeletion: vi.fn(),
+    mockProcessStorageDeletion: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -66,8 +70,12 @@ vi.mock('../services/photoService', () => ({
         processImage: mockProcessImage,
         deletePhoto: mockDeletePhoto,
         getCompressionRatio: mockCompressionRatio,
-        getStoredPhotoPath: mockGetStoredPhotoPath,
+        readPhoto: mockReadPhoto,
     },
+}));
+vi.mock('../services/storageDeletionOutboxService', () => ({
+    queueStorageDeletion: mockQueueStorageDeletion,
+    processStorageDeletion: mockProcessStorageDeletion,
 }));
 
 import maintenanceRouter from './maintenance';
@@ -153,6 +161,10 @@ function makeResponse() {
         res.body = body;
         return res;
     });
+    res.send = vi.fn((body: unknown) => {
+        res.body = body;
+        return res;
+    });
     res.setHeader = vi.fn();
     return res;
 }
@@ -197,7 +209,7 @@ function makeDb() {
             findMany: vi.fn().mockResolvedValue([]),
             findFirst: vi.fn().mockResolvedValue({
                 id: 'photo-1',
-                filePath: '/uploads/photos/photo-1.jpg',
+                filePath: 'company-1/maintenance-photos/photo-1.jpg',
             }),
             count: vi.fn().mockResolvedValue(0),
             create: vi.fn().mockResolvedValue({ id: 'photo-1' }),
@@ -220,13 +232,15 @@ beforeEach(() => {
     mockValidationResult.mockReturnValue({ isEmpty: () => true, array: () => [] });
     mockProcessImage.mockResolvedValue({
         fileName: 'photo-1.jpg',
-        filePath: '/uploads/photos/photo-1.jpg',
+        filePath: 'company-1/maintenance-photos/photo-1.jpg',
         originalSize: 200,
         processedSize: 100,
     });
     mockCompressionRatio.mockReturnValue('50.0%');
     mockDeletePhoto.mockResolvedValue(undefined);
-    mockGetStoredPhotoPath.mockResolvedValue('/private/uploads/photos/photo-1.jpg');
+    mockReadPhoto.mockResolvedValue(Buffer.from('photo-bytes'));
+    mockQueueStorageDeletion.mockResolvedValue({ id: 'deletion-1' });
+    mockProcessStorageDeletion.mockResolvedValue(true);
 });
 
 describe('maintenance photo authorization and compensation', () => {
@@ -236,7 +250,7 @@ describe('maintenance photo authorization and compensation', () => {
             photos: [{
                 id: 'photo-1',
                 fileName: 'photo-1.jpg',
-                filePath: '/uploads/photos/photo-1.jpg',
+                filePath: 'company-1/maintenance-photos/photo-1.jpg',
             }],
             documents: [{
                 id: 'document-1',
@@ -272,7 +286,7 @@ describe('maintenance photo authorization and compensation', () => {
         db.photo.findMany.mockResolvedValue([{
             id: 'photo-1',
             fileName: 'photo-1.jpg',
-            filePath: '/uploads/photos/photo-1.jpg',
+            filePath: 'company-1/maintenance-photos/photo-1.jpg',
             caption: null,
             createdAt: new Date('2026-07-14T10:00:00.000Z'),
         }]);
@@ -295,7 +309,7 @@ describe('maintenance photo authorization and compensation', () => {
         db.photo.findFirst.mockResolvedValue({
             id: 'photo-1',
             fileName: 'photo-1.jpg',
-            filePath: '/uploads/photos/photo-1.jpg',
+            filePath: 'company-1/maintenance-photos/photo-1.jpg',
         });
         const req: any = {
             user: makeUser(),
@@ -304,10 +318,6 @@ describe('maintenance photo authorization and compensation', () => {
         const res: any = makeResponse();
         res.setHeader = vi.fn();
         res.type = vi.fn(() => res);
-        res.sendFile = vi.fn((_file: string, callback: (error?: Error) => void) => {
-            callback();
-            return res;
-        });
 
         await getRouteHandler('get', '/:id/photos/:photoId/download')(req, res);
 
@@ -321,11 +331,11 @@ describe('maintenance photo authorization and compensation', () => {
         });
         expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
         expect(res.setHeader).toHaveBeenCalledWith('Pragma', 'no-cache');
-        expect(res.sendFile).toHaveBeenCalledWith(
-            '/private/uploads/photos/photo-1.jpg',
-            expect.any(Function),
+        expect(mockReadPhoto).toHaveBeenCalledWith(
+            'company-1/maintenance-photos/photo-1.jpg',
+            'company-1',
         );
-        expect(res.body).toBeUndefined();
+        expect(res.body).toEqual(Buffer.from('photo-bytes'));
     });
 
     it('does not query photo metadata when the parent facility is inaccessible', async () => {
@@ -480,7 +490,7 @@ describe('maintenance photo authorization and compensation', () => {
         db.photo.update.mockResolvedValue({
             id: 'photo-1',
             fileName: 'photo-1.jpg',
-            filePath: '/uploads/photos/photo-1.jpg',
+            filePath: 'company-1/maintenance-photos/photo-1.jpg',
             caption: 'caption',
         });
         const res = makeResponse();
@@ -575,7 +585,36 @@ describe('maintenance photo authorization and compensation', () => {
             } as any, res
         );
 
-        expect(mockDeletePhoto).toHaveBeenCalledWith('/uploads/photos/photo-1.jpg');
+        expect(mockDeletePhoto).toHaveBeenCalledWith(
+            'company-1/maintenance-photos/photo-1.jpg',
+            'company-1',
+        );
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('PHOTO_SAVE_FAILED');
+    });
+
+    it('durably queues an orphaned photo when immediate upload compensation fails', async () => {
+        db.photo.create.mockRejectedValueOnce(new Error('database unavailable'));
+        mockDeletePhoto.mockRejectedValueOnce(new Error('object storage unavailable'));
+        const res = makeResponse();
+
+        await runPhotoWriteRoute('post', '/:id/photos',
+            {
+                user: makeUser(),
+                params: { id: 'maintenance-1' },
+                files: [{ buffer: Buffer.from('image'), originalname: 'photo.jpg' }],
+            } as any, res
+        );
+
+        expect(mockDeletePhoto).toHaveBeenCalledWith(
+            'company-1/maintenance-photos/photo-1.jpg',
+            'company-1',
+        );
+        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
+            db,
+            'company-1',
+            'company-1/maintenance-photos/photo-1.jpg',
+        );
         expect(res.statusCode).toBe(500);
         expect(res.body.error.code).toBe('PHOTO_SAVE_FAILED');
     });
@@ -584,13 +623,13 @@ describe('maintenance photo authorization and compensation', () => {
         mockProcessImage
             .mockResolvedValueOnce({
                 fileName: 'photo-1.jpg',
-                filePath: '/uploads/photos/photo-1.jpg',
+                filePath: 'company-1/maintenance-photos/photo-1.jpg',
                 originalSize: 200,
                 processedSize: 100,
             })
             .mockResolvedValueOnce({
                 fileName: 'photo-2.jpg',
-                filePath: '/uploads/photos/photo-2.jpg',
+                filePath: 'company-1/maintenance-photos/photo-2.jpg',
                 originalSize: 200,
                 processedSize: 100,
             });
@@ -610,8 +649,14 @@ describe('maintenance photo authorization and compensation', () => {
             } as any, res
         );
 
-        expect(mockDeletePhoto).toHaveBeenCalledWith('/uploads/photos/photo-1.jpg');
-        expect(mockDeletePhoto).toHaveBeenCalledWith('/uploads/photos/photo-2.jpg');
+        expect(mockDeletePhoto).toHaveBeenCalledWith(
+            'company-1/maintenance-photos/photo-1.jpg',
+            'company-1',
+        );
+        expect(mockDeletePhoto).toHaveBeenCalledWith(
+            'company-1/maintenance-photos/photo-2.jpg',
+            'company-1',
+        );
         expect(db.$transaction).toHaveBeenCalledOnce();
         expect(res.statusCode).toBe(500);
     });
@@ -666,8 +711,8 @@ describe('maintenance photo authorization and compensation', () => {
         expect(rejected.body.error.code).toBe('MAX_PHOTOS_EXCEEDED');
     });
 
-    it('retains the database row and returns retryable error when storage delete fails', async () => {
-        mockDeletePhoto.mockRejectedValue(new Error('storage unavailable'));
+    it('commits the row deletion and reports the durable object retry as pending', async () => {
+        mockProcessStorageDeletion.mockResolvedValue(false);
         const res = makeResponse();
 
         await runPhotoWriteRoute('delete', '/:id/photos/:photoId',
@@ -677,13 +722,40 @@ describe('maintenance photo authorization and compensation', () => {
             } as any, res
         );
 
-        expect(db.photo.delete).not.toHaveBeenCalled();
-        expect(res.statusCode).toBe(503);
+        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
+            db,
+            'company-1',
+            'company-1/maintenance-photos/photo-1.jpg',
+        );
+        expect(db.photo.delete).toHaveBeenCalledWith({ where: { id: 'photo-1' } });
+        expect(res.statusCode).toBe(202);
         expect(res.body).toEqual({
-            error: {
-                code: 'PHOTO_STORAGE_UNAVAILABLE',
-                message: 'Failed to delete photo from storage; please retry',
-            },
+            success: true,
+            message: 'Photo deletion queued',
+            data: { deletionPending: true },
+        });
+    });
+
+    it.each([
+        'outbox read unavailable',
+        'outbox retry update unavailable',
+    ])('keeps committed photo deletion successful when %s', async (failure) => {
+        mockProcessStorageDeletion.mockRejectedValueOnce(new Error(failure));
+        const res = makeResponse();
+
+        await runPhotoWriteRoute('delete', '/:id/photos/:photoId',
+            {
+                user: makeUser(),
+                params: { id: 'maintenance-1', photoId: 'photo-1' },
+            } as any, res
+        );
+
+        expect(db.photo.delete).toHaveBeenCalledWith({ where: { id: 'photo-1' } });
+        expect(res.statusCode).toBe(202);
+        expect(res.body).toEqual({
+            success: true,
+            message: 'Photo deletion queued',
+            data: { deletionPending: true },
         });
     });
 });

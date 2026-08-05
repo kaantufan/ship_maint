@@ -555,6 +555,23 @@ describe('getTenantPrisma', () => {
             expect(args.where).toHaveProperty('companyId', 'tenant-001');
         });
 
+        it('findFirst tenant-scopes storage deletion outbox rows', async () => {
+            const mockQuery = vi.fn(async (args: any) => null);
+            const args = { where: { id: 'deletion-1', companyId: 'attacker-company' } };
+
+            await allModels.findFirst({
+                model: 'StorageDeletionOutbox',
+                args,
+                query: mockQuery,
+            });
+
+            expect(args.where).toEqual({
+                id: 'deletion-1',
+                companyId: 'tenant-001',
+            });
+            expect(mockQuery).toHaveBeenCalledWith(args);
+        });
+
         it('findFirst adds deletedAt:null for soft-delete models', async () => {
             const mockQuery = vi.fn(async (args: any) => null);
             const args = { where: {} };

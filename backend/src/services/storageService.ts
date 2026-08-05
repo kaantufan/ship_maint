@@ -16,9 +16,52 @@ import {
  */
 export interface IStorageService {
     upload(tenantId: string, category: string, filename: string, buffer: Buffer, contentType: string): Promise<string>;
+    write(key: string, buffer: Buffer, contentType: string): Promise<void>;
+    read(key: string, maxBytes: number): Promise<Buffer>;
     getSignedUrl(key: string, expiresInSeconds?: number): Promise<string>;
     delete(key: string): Promise<void>;
     getFileSize(key: string): Promise<number>;
+}
+
+export class StorageObjectTooLargeError extends Error {
+    constructor() {
+        super('Stored object exceeds the allowed size');
+        this.name = 'StorageObjectTooLargeError';
+    }
+}
+
+function assertPositiveMaxBytes(maxBytes: number): void {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+        throw new Error('STORAGE_MAX_BYTES_INVALID');
+    }
+}
+
+const STORAGE_KEY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/;
+
+function assertStorageSegment(value: string): void {
+    if (!STORAGE_KEY_SEGMENT.test(value)) {
+        throw new Error('STORAGE_SEGMENT_INVALID');
+    }
+}
+
+export function assertTenantOwnedStorageKey(
+    tenantId: string,
+    key: string,
+    expectedCategory?: string,
+): void {
+    assertStorageSegment(tenantId);
+    const segments = key.split('/');
+    if (
+        Buffer.byteLength(key, 'utf8') > 1024
+        || segments.length !== 3
+        || segments[0] !== tenantId
+        || segments.some((segment) => !STORAGE_KEY_SEGMENT.test(segment))
+        || (expectedCategory !== undefined && segments[1] !== expectedCategory)
+    ) {
+        const error = new Error('STORAGE_OBJECT_KEY_SCOPE_INVALID');
+        error.name = 'STORAGE_OBJECT_KEY_SCOPE_INVALID';
+        throw error;
+    }
 }
 
 /**
@@ -48,9 +91,19 @@ export class S3StorageService implements IStorageService {
     }
 
     async upload(tenantId: string, category: string, filename: string, buffer: Buffer, contentType: string): Promise<string> {
+        assertStorageSegment(tenantId);
+        assertStorageSegment(category);
         const ext = path.extname(filename);
         const uniqueName = `${crypto.randomUUID()}${ext}`;
         const key = `${tenantId}/${category}/${uniqueName}`;
+
+        await this.write(key, buffer, contentType);
+        return key;
+    }
+
+    async write(key: string, buffer: Buffer, contentType: string): Promise<void> {
+        const [tenantId, category] = key.split('/');
+        assertTenantOwnedStorageKey(tenantId, key, category);
 
         await this.client.send(new PutObjectCommand({
             Bucket: this.bucket,
@@ -66,7 +119,6 @@ export class S3StorageService implements IStorageService {
             // ServerSideEncryption: 'AES256', // Enable if supported
         }));
 
-        return key;
     }
 
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {
@@ -81,6 +133,62 @@ export class S3StorageService implements IStorageService {
         });
 
         return getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
+    }
+
+    async read(key: string, maxBytes: number): Promise<Buffer> {
+        assertPositiveMaxBytes(maxBytes);
+        const result = await this.client.send(new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            // Request one byte beyond the public limit. A compliant S3 service
+            // never sends an unbounded body, and the extra byte proves oversize.
+            Range: `bytes=0-${maxBytes}`,
+        }));
+        const destroyBody = () => {
+            const body = result.Body as (typeof result.Body & { destroy?: () => void }) | undefined;
+            body?.destroy?.();
+        };
+        const totalSizeMatch = result.ContentRange?.match(/\/([0-9]+)$/);
+        const totalSize = totalSizeMatch ? Number(totalSizeMatch[1]) : null;
+        if (totalSize !== null && (!Number.isSafeInteger(totalSize) || totalSize > maxBytes)) {
+            destroyBody();
+            throw new StorageObjectTooLargeError();
+        }
+        if (typeof result.ContentLength === 'number' && result.ContentLength > maxBytes) {
+            destroyBody();
+            throw new StorageObjectTooLargeError();
+        }
+        if (!result.Body) {
+            throw new Error('STORAGE_OBJECT_BODY_UNAVAILABLE');
+        }
+        const body = result.Body as typeof result.Body & {
+            [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array | Buffer | string>;
+            destroy?: () => void;
+        };
+        if (typeof body[Symbol.asyncIterator] === 'function') {
+            const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            for await (const chunk of body as AsyncIterable<Uint8Array | Buffer | string>) {
+                const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                totalBytes += bytes.length;
+                if (totalBytes > maxBytes) {
+                    destroyBody();
+                    throw new StorageObjectTooLargeError();
+                }
+                chunks.push(bytes);
+            }
+            return Buffer.concat(chunks, totalBytes);
+        }
+        if (
+            typeof result.ContentLength === 'number'
+            && result.ContentLength <= maxBytes
+            && typeof result.Body.transformToByteArray === 'function'
+        ) {
+            const bytes = Buffer.from(await result.Body.transformToByteArray());
+            if (bytes.length > maxBytes) throw new StorageObjectTooLargeError();
+            return bytes;
+        }
+        throw new Error('STORAGE_OBJECT_BODY_UNAVAILABLE');
     }
 
     async delete(key: string): Promise<void> {
@@ -118,23 +226,46 @@ export class LocalStorageService implements IStorageService {
         }
     }
 
+    private resolveKeyPath(key: string): string {
+        if (!key || path.isAbsolute(key) || key.includes('\0')) {
+            throw new Error('STORAGE_KEY_INVALID');
+        }
+        const fullPath = path.resolve(this.basePath, key);
+        const baseResolved = path.resolve(this.basePath);
+        if (!fullPath.startsWith(`${baseResolved}${path.sep}`)) {
+            throw new Error('STORAGE_KEY_INVALID');
+        }
+        return fullPath;
+    }
+
     async upload(tenantId: string, category: string, filename: string, buffer: Buffer, _contentType: string): Promise<string> {
+        assertStorageSegment(tenantId);
+        assertStorageSegment(category);
         const ext = path.extname(filename);
         const uniqueName = `${crypto.randomUUID()}${ext}`;
         const key = `${tenantId}/${category}/${uniqueName}`;
 
-        const fullDir = path.join(this.basePath, tenantId, category);
-        if (!fs.existsSync(fullDir)) {
-            fs.mkdirSync(fullDir, { recursive: true });
-        }
-
-        const fullPath = path.join(this.basePath, key);
-        fs.writeFileSync(fullPath, buffer);
-
+        await this.write(key, buffer, _contentType);
         return key;
     }
 
+    async write(key: string, buffer: Buffer, _contentType: string): Promise<void> {
+        const [tenantId, category] = key.split('/');
+        assertTenantOwnedStorageKey(tenantId, key, category);
+
+        const fullPath = this.resolveKeyPath(key);
+        const fullDir = path.dirname(fullPath);
+        if (!fs.existsSync(fullDir)) {
+            fs.mkdirSync(fullDir, { recursive: true });
+        }
+        if (fs.existsSync(fullPath) && fs.lstatSync(fullPath).isSymbolicLink()) {
+            throw new Error('STORAGE_KEY_SYMLINK_REJECTED');
+        }
+        fs.writeFileSync(fullPath, buffer);
+    }
+
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {
+        this.resolveKeyPath(key);
         // Generate a signed token for local download
         const expiry = Date.now() + expiresInSeconds * 1000;
         const payload = `${key}:${expiry}`;
@@ -146,15 +277,41 @@ export class LocalStorageService implements IStorageService {
         return `/api/files/download?key=${encodeURIComponent(key)}&expires=${expiry}&sig=${signature}`;
     }
 
+    async read(key: string, maxBytes: number): Promise<Buffer> {
+        assertPositiveMaxBytes(maxBytes);
+        const fullPath = this.resolveKeyPath(key);
+        const noFollow = (fs.constants as typeof fs.constants & { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+        const descriptor = fs.openSync(fullPath, fs.constants.O_RDONLY | noFollow);
+        try {
+            const before = fs.fstatSync(descriptor);
+            if (!before.isFile()) throw new Error('STORAGE_OBJECT_NOT_FILE');
+            if (before.size > maxBytes) throw new StorageObjectTooLargeError();
+            const value = Buffer.allocUnsafe(before.size);
+            let offset = 0;
+            while (offset < value.length) {
+                const bytesRead = fs.readSync(descriptor, value, offset, value.length - offset, offset);
+                if (bytesRead === 0) break;
+                offset += bytesRead;
+            }
+            const after = fs.fstatSync(descriptor);
+            if (after.size > maxBytes || after.size !== before.size || offset !== before.size) {
+                throw new Error('STORAGE_OBJECT_CHANGED_DURING_READ');
+            }
+            return value;
+        } finally {
+            fs.closeSync(descriptor);
+        }
+    }
+
     async delete(key: string): Promise<void> {
-        const fullPath = path.join(this.basePath, key);
+        const fullPath = this.resolveKeyPath(key);
         if (fs.existsSync(fullPath)) {
             fs.unlinkSync(fullPath);
         }
     }
 
     async getFileSize(key: string): Promise<number> {
-        const fullPath = path.join(this.basePath, key);
+        const fullPath = this.resolveKeyPath(key);
         if (!fs.existsSync(fullPath)) return 0;
         const stats = fs.statSync(fullPath);
         return stats.size;
@@ -199,9 +356,10 @@ export class LocalStorageService implements IStorageService {
         // Path traversal guard — the resolved path must stay inside basePath.
         // Key normally looks like `<tenantId>/<category>/<uuid>.ext`; a key
         // containing `../` could escape basePath if path.join collapses it.
-        const fullPath = path.resolve(path.join(this.basePath, key));
-        const baseResolved = path.resolve(this.basePath);
-        if (!fullPath.startsWith(baseResolved + path.sep) && fullPath !== baseResolved) {
+        let fullPath: string;
+        try {
+            fullPath = this.resolveKeyPath(key);
+        } catch {
             return null;
         }
 

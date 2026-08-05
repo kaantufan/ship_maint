@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
     scheduleDocumentProcessing: vi.fn(),
     unlink: vi.fn(),
     assertDocumentFacilityAccess: vi.fn(),
+    queueStorageDeletion: vi.fn(),
+    processStorageDeletion: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
@@ -44,10 +46,17 @@ vi.mock('../services/facilityScopeService', () => {
                 : { kind: 'organization-wide' },
     };
 });
+vi.mock('../services/storageDeletionOutboxService', () => ({
+    queueStorageDeletion: mocks.queueStorageDeletion,
+    processStorageDeletion: mocks.processStorageDeletion,
+}));
 vi.mock('multer', () => {
     const middleware = (_req: unknown, _res: unknown, next: () => void) => next();
     const multer = () => ({ single: () => middleware });
-    Object.assign(multer, { diskStorage: vi.fn(() => ({})) });
+    Object.assign(multer, {
+        diskStorage: vi.fn(() => ({})),
+        memoryStorage: vi.fn(() => ({})),
+    });
     return { default: multer };
 });
 vi.mock('express-rate-limit', () => ({
@@ -143,7 +152,7 @@ function manual(overrides: Record<string, unknown> = {}) {
         id: 'manual-1',
         title: 'Main engine manual',
         fileName: 'engine.pdf',
-        filePath: 'uploads/manuals/engine.pdf',
+        filePath: 'company-1/manuals/engine.pdf',
         fileType: 'application/pdf',
         fileSize: 1024,
         category: 'TECHNICAL_MANUAL',
@@ -175,7 +184,7 @@ function database() {
     const tx = {
         $queryRaw: vi.fn().mockResolvedValue([{
             id: 'manual-1',
-            filePath: 'uploads/manuals/engine.pdf',
+            filePath: 'company-1/manuals/engine.pdf',
         }]),
         documentEmbedding: {
             deleteMany: vi.fn().mockResolvedValue({ count: 3 }),
@@ -200,6 +209,8 @@ describe('manual RAG durable status routes', () => {
         mocks.assertDocumentFacilityAccess.mockResolvedValue('facility-1');
         mocks.scheduleDocumentProcessing.mockResolvedValue({ id: 'job-1' });
         mocks.unlink.mockResolvedValue(undefined);
+        mocks.queueStorageDeletion.mockResolvedValue({ id: 'deletion-1' });
+        mocks.processStorageDeletion.mockResolvedValue(true);
     });
 
     it('uses the same cost-bearing AI limiter instances as embed-document', () => {
@@ -626,7 +637,7 @@ describe('manual RAG durable status routes', () => {
         expect(errorCode(res.body)).toBe('MANUAL_RAG_RETRY_FAILED');
     });
 
-    it('deletes embeddings and the row before best-effort owned file cleanup', async () => {
+    it('commits embeddings, outbox and row deletion before processing storage cleanup', async () => {
         const { db, tx } = database();
         mocks.getTenantPrisma.mockReturnValue(db);
         const order: string[] = [];
@@ -638,8 +649,13 @@ describe('manual RAG durable status routes', () => {
             order.push('document');
             return { id: 'manual-1' };
         });
-        mocks.unlink.mockImplementation(async () => {
-            order.push('file');
+        mocks.queueStorageDeletion.mockImplementation(async () => {
+            order.push('outbox');
+            return { id: 'deletion-1' };
+        });
+        mocks.processStorageDeletion.mockImplementation(async () => {
+            order.push('storage');
+            return true;
         });
         const res = response();
 
@@ -654,7 +670,17 @@ describe('manual RAG durable status routes', () => {
             'manual-1',
             'company-1',
         ]);
-        expect(order).toEqual(['embeddings', 'document', 'file']);
+        expect(mocks.queueStorageDeletion).toHaveBeenCalledWith(
+            tx,
+            'company-1',
+            'company-1/manuals/engine.pdf',
+        );
+        expect(mocks.processStorageDeletion).toHaveBeenCalledWith(
+            db,
+            'company-1',
+            'deletion-1',
+        );
+        expect(order).toEqual(['embeddings', 'outbox', 'document', 'storage']);
     });
 
     it('never deletes the file when the database transaction fails', async () => {
@@ -675,7 +701,8 @@ describe('manual RAG durable status routes', () => {
                 message: 'Failed to delete document',
             },
         });
-        expect(mocks.unlink).not.toHaveBeenCalled();
+        expect(mocks.queueStorageDeletion).not.toHaveBeenCalled();
+        expect(mocks.processStorageDeletion).not.toHaveBeenCalled();
     });
 
     it('returns not-found when the tenant-scoped delete lock finds no row', async () => {
@@ -698,10 +725,10 @@ describe('manual RAG durable status routes', () => {
     it.each([
         ['already missing file', Object.assign(new Error('missing'), { code: 'ENOENT' })],
         ['storage cleanup failure', new Error('filesystem unavailable')],
-    ])('keeps a committed delete successful after %s', async (_label, unlinkError) => {
+    ])('keeps a committed delete queued after %s', async (_label, cleanupError) => {
         const { db } = database();
         mocks.getTenantPrisma.mockReturnValue(db);
-        mocks.unlink.mockRejectedValueOnce(unlinkError);
+        mocks.processStorageDeletion.mockRejectedValueOnce(cleanupError);
         const res = response();
 
         await routeHandler('delete', '/:id')({
@@ -709,7 +736,11 @@ describe('manual RAG durable status routes', () => {
             params: { id: 'manual-1' },
         }, res);
 
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({ success: true, message: 'Document deleted' });
+        expect(res.statusCode).toBe(202);
+        expect(res.body).toEqual({
+            success: true,
+            message: 'Document deletion queued',
+            data: { deletionPending: true },
+        });
     });
 });

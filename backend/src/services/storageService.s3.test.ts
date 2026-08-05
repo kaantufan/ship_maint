@@ -39,7 +39,31 @@ vi.mock('../config', () => ({
     },
 }));
 
-import { S3StorageService } from './storageService';
+import {
+    assertTenantOwnedStorageKey,
+    S3StorageService,
+} from './storageService';
+
+describe('tenant-owned storage key contract', () => {
+    it('accepts only the exact tenant/category/object shape', () => {
+        expect(() => assertTenantOwnedStorageKey(
+            'tenant-1',
+            'tenant-1/manuals/file.pdf',
+            'manuals',
+        )).not.toThrow();
+
+        for (const key of [
+            'tenant-2/manuals/file.pdf',
+            'tenant-1/photos/file.pdf',
+            'tenant-1/manuals/nested/file.pdf',
+            'tenant-1/manuals/../secret.pdf',
+            '/tenant-1/manuals/file.pdf',
+        ]) {
+            expect(() => assertTenantOwnedStorageKey('tenant-1', key, 'manuals'))
+                .toThrow('STORAGE_OBJECT_KEY_SCOPE_INVALID');
+        }
+    });
+});
 
 describe('S3StorageService protected media cache metadata', () => {
     beforeEach(() => {
@@ -82,6 +106,23 @@ describe('S3StorageService protected media cache metadata', () => {
         expect(mockSend.mock.calls[0][0].input).not.toHaveProperty('CacheControl');
     });
 
+    it('writes a deterministic migration key with protected cache metadata', async () => {
+        const service = new S3StorageService();
+
+        await service.write(
+            'tenant-1/manuals/legacy-document.pdf',
+            Buffer.from('private-bytes'),
+            'application/pdf',
+        );
+
+        expect(mockSend.mock.calls[0][0].input).toMatchObject({
+            Bucket: 'private-bucket',
+            Key: 'tenant-1/manuals/legacy-document.pdf',
+            CacheControl: 'private, no-store',
+            ContentType: 'application/pdf',
+        });
+    });
+
     it.each(['documents', 'manuals', 'photos', 'reports', 'future-category'])(
         'overrides historical %s object downloads with private no-store',
         async (category) => {
@@ -103,5 +144,54 @@ describe('S3StorageService protected media cache metadata', () => {
 
         expect(mockPresign.mock.calls[0][1].input)
             .not.toHaveProperty('ResponseCacheControl');
+    });
+
+    it('reads an object through the S3 client with a hard byte bound', async () => {
+        mockSend.mockResolvedValueOnce({
+            ContentLength: 4,
+            Body: { transformToByteArray: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3, 4])) },
+        });
+        const service = new S3StorageService();
+
+        await expect(service.read('tenant-1/manuals/file.pdf', 4))
+            .resolves.toEqual(Buffer.from([1, 2, 3, 4]));
+    });
+
+    it('rejects an object whose declared length exceeds the bound', async () => {
+        const destroy = vi.fn();
+        mockSend.mockResolvedValueOnce({ ContentLength: 5, Body: { destroy } });
+        const service = new S3StorageService();
+
+        await expect(service.read('tenant-1/manuals/file.pdf', 4))
+            .rejects.toThrow('Stored object exceeds the allowed size');
+        expect(destroy).toHaveBeenCalledOnce();
+    });
+
+    it('stops an undeclared-length stream once the bound is exceeded', async () => {
+        const destroy = vi.fn();
+        const body = {
+            destroy,
+            async *[Symbol.asyncIterator]() {
+                yield Buffer.from([1, 2, 3]);
+                yield Buffer.from([4, 5]);
+            },
+        };
+        mockSend.mockResolvedValueOnce({ Body: body });
+        const service = new S3StorageService();
+
+        await expect(service.read('tenant-1/manuals/file.pdf', 4))
+            .rejects.toThrow('Stored object exceeds the allowed size');
+        expect(destroy).toHaveBeenCalledOnce();
+    });
+
+    it('deletes an object using the configured private bucket', async () => {
+        const service = new S3StorageService();
+
+        await service.delete('tenant-1/manuals/file.pdf');
+
+        expect(mockSend.mock.calls[0][0].input).toEqual({
+            Bucket: 'private-bucket',
+            Key: 'tenant-1/manuals/file.pdf',
+        });
     });
 });

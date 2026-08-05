@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import crypto from 'crypto';
+import fs from 'fs';
 
 // ─────────────────────────────────────────────────────────────────────
 // Hoisted mocks — vi.hoisted() runs before vi.mock factories
@@ -12,6 +13,12 @@ const {
     mockWriteFileSync,
     mockUnlinkSync,
     mockStatSync,
+    mockReadFileSync,
+    mockOpenSync,
+    mockFstatSync,
+    mockReadSync,
+    mockCloseSync,
+    mockLstatSync,
     mockPrisma,
     mockTenantDb,
     mockEnqueueJob,
@@ -28,7 +35,16 @@ const {
     const mockMkdirSync = vi.fn();
     const mockWriteFileSync = vi.fn();
     const mockUnlinkSync = vi.fn();
-    const mockStatSync = vi.fn().mockReturnValue({ size: 1024 });
+    const mockStatSync = vi.fn().mockReturnValue({ size: 1024, isFile: () => true });
+    const mockReadFileSync = vi.fn().mockReturnValue(Buffer.from('stored-file'));
+    const mockOpenSync = vi.fn().mockReturnValue(42);
+    const mockFstatSync = vi.fn().mockReturnValue({ size: 11, isFile: () => true });
+    const mockReadSync = vi.fn((_fd, target: Buffer) => {
+        Buffer.from('stored-file').copy(target);
+        return target.length;
+    });
+    const mockCloseSync = vi.fn();
+    const mockLstatSync = vi.fn().mockReturnValue({ isSymbolicLink: () => false });
     const mockPrisma: any = {
         webhookSubscription: {
             findUnique: vi.fn().mockResolvedValue(null),
@@ -51,6 +67,12 @@ const {
         mockWriteFileSync,
         mockUnlinkSync,
         mockStatSync,
+        mockReadFileSync,
+        mockOpenSync,
+        mockFstatSync,
+        mockReadSync,
+        mockCloseSync,
+        mockLstatSync,
         mockPrisma,
         mockTenantDb,
         mockEnqueueJob,
@@ -84,12 +106,24 @@ vi.mock('fs', async (importOriginal) => {
             writeFileSync: mockWriteFileSync,
             unlinkSync: mockUnlinkSync,
             statSync: mockStatSync,
+            readFileSync: mockReadFileSync,
+            openSync: mockOpenSync,
+            fstatSync: mockFstatSync,
+            readSync: mockReadSync,
+            closeSync: mockCloseSync,
+            lstatSync: mockLstatSync,
         },
         existsSync: mockExistsSync,
         mkdirSync: mockMkdirSync,
         writeFileSync: mockWriteFileSync,
         unlinkSync: mockUnlinkSync,
         statSync: mockStatSync,
+        readFileSync: mockReadFileSync,
+        openSync: mockOpenSync,
+        fstatSync: mockFstatSync,
+        readSync: mockReadSync,
+        closeSync: mockCloseSync,
+        lstatSync: mockLstatSync,
     };
 });
 
@@ -498,9 +532,59 @@ describe('storageService - LocalStorageService', () => {
         mockMkdirSync.mockReset();
         mockWriteFileSync.mockReset();
         mockUnlinkSync.mockReset();
-        mockStatSync.mockReset().mockReturnValue({ size: 2048 });
+        mockStatSync.mockReset().mockReturnValue({ size: 2048, isFile: () => true });
+        mockReadFileSync.mockReset().mockReturnValue(Buffer.from('stored-file'));
+        mockOpenSync.mockReset().mockReturnValue(42);
+        mockFstatSync.mockReset().mockReturnValue({ size: 11, isFile: () => true });
+        mockReadSync.mockReset().mockImplementation((_fd, target: Buffer) => {
+            Buffer.from('stored-file').copy(target);
+            return target.length;
+        });
+        mockCloseSync.mockReset();
+        mockLstatSync.mockReset().mockReturnValue({ isSymbolicLink: () => false });
 
         service = new LocalStorageService();
+    });
+
+    describe('read', () => {
+        it('returns a bounded stored object', async () => {
+            await expect(service.read('tenant-1/manuals/file.pdf', 4096))
+                .resolves.toEqual(Buffer.from('stored-file'));
+            expect(mockOpenSync).toHaveBeenCalledWith(
+                '/tmp/test-uploads/tenant-1/manuals/file.pdf',
+                expect.any(Number),
+            );
+            const openFlags = mockOpenSync.mock.calls[0][1];
+            expect(openFlags & fs.constants.O_RDONLY).toBe(fs.constants.O_RDONLY);
+            if (fs.constants.O_NOFOLLOW !== undefined) {
+                expect(openFlags & fs.constants.O_NOFOLLOW).toBe(fs.constants.O_NOFOLLOW);
+            }
+            expect(mockCloseSync).toHaveBeenCalledWith(42);
+        });
+
+        it('rejects path traversal before filesystem access', async () => {
+            await expect(service.read('../../etc/passwd', 4096))
+                .rejects.toThrow('STORAGE_KEY_INVALID');
+            expect(mockReadFileSync).not.toHaveBeenCalled();
+        });
+
+        it('rejects objects larger than the requested bound', async () => {
+            mockFstatSync.mockReturnValue({ size: 4097, isFile: () => true });
+
+            await expect(service.read('tenant-1/manuals/file.pdf', 4096))
+                .rejects.toThrow('Stored object exceeds the allowed size');
+            expect(mockCloseSync).toHaveBeenCalledWith(42);
+        });
+
+        it('closes the no-follow descriptor when reading fails', async () => {
+            mockReadSync.mockImplementationOnce(() => {
+                throw new Error('read failed');
+            });
+
+            await expect(service.read('tenant-1/manuals/file.pdf', 4096))
+                .rejects.toThrow('read failed');
+            expect(mockCloseSync).toHaveBeenCalledWith(42);
+        });
     });
 
     // ── upload ──────────────────────────────────────────────────
