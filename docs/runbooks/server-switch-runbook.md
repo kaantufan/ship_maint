@@ -138,7 +138,8 @@ Production `.env` ve local mail transport yapılandırıldıktan sonra schedule 
 
 ```bash
 sudo ./scripts/install-production-schedules.sh --dry-run \
-  --project-dir /home/kaan/neryth --run-as kaan --state-dir /var/lib/neryth
+  --project-dir /home/kaan/neryth --run-as kaan \
+  --state-dir /home/kaan/.local/state/neryth
 ```
 
 Apply; deploy, ilk backup/WAL/PITR seti ve monitor green olmadan yapılmaz.
