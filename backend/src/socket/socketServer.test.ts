@@ -45,6 +45,11 @@ vi.mock('../services/cacheInvalidator', () => ({
     onRemoteSocketRevocation: socketMocks.registerRemoteRevocation,
 }));
 
+vi.mock('./mobileRealtime', () => ({
+    registerMobileRealtimeNamespace: vi.fn(),
+    disconnectMobilePrincipalSockets: vi.fn().mockReturnValue(0),
+}));
+
 vi.mock('../config/logger', () => ({
     default: {
         info: vi.fn(),
@@ -61,6 +66,7 @@ import {
     getTotalConnectedSockets,
     initSocketServer,
 } from './socketServer';
+import { disconnectMobilePrincipalSockets } from './mobileRealtime';
 
 const remoteRevocationHandler = socketMocks.registerRemoteRevocation.mock.calls[0][0];
 
@@ -181,6 +187,11 @@ describe('disconnectPersonnelSockets', () => {
             userId: 'user-1',
             reason: 'authorization-changed',
         });
+        expect(disconnectMobilePrincipalSockets).toHaveBeenCalledWith(
+            'company-1',
+            'user-1',
+            'authorization-changed',
+        );
     });
 
     it('applies a remote revocation locally without publishing it again', async () => {
@@ -196,6 +207,11 @@ describe('disconnectPersonnelSockets', () => {
 
         expect(socket.disconnect).toHaveBeenCalledWith(true);
         expect(socketMocks.publish).not.toHaveBeenCalled();
+        expect(disconnectMobilePrincipalSockets).toHaveBeenCalledWith(
+            'company-1',
+            'user-2',
+            'account-deactivated',
+        );
     });
 
     it('closes the middleware-to-connection revocation race with a tombstone', async () => {

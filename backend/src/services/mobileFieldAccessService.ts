@@ -1,0 +1,104 @@
+import { UserRole } from '@prisma/client';
+
+import { CAPABILITY_KEYS, getFacilityCapabilities, type CapabilityMap } from './capabilityService';
+import { getAccessibleFacilityIds } from './facilityScopeService';
+import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
+
+export type MobileAuthorizedFacility = {
+    id: string;
+    name: string;
+    sector: any;
+    slaEnabled: boolean;
+    capabilities: CapabilityMap;
+};
+
+function featureRecord(value: unknown): Record<string, unknown> {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value as Record<string, unknown>
+        : {};
+}
+
+export async function resolveMobileFieldFacility(
+    db: any,
+    auth: MobileAuthContext,
+    facilityId: string,
+): Promise<MobileAuthorizedFacility> {
+    const company = await db.company.findFirst({
+        where: { id: auth.user.companyId },
+        select: { id: true, features: true },
+    });
+    const features = featureRecord(company?.features);
+    if (!company || features.mobileAccessDisabled === true) {
+        throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled');
+    }
+    if (features.mobileFieldOperationsDisabled === true) {
+        throw new MobileApiError(503, 'MOBILE_FIELD_OPERATIONS_DISABLED', 'Mobile field operations are temporarily disabled');
+    }
+
+    const accessible = await getAccessibleFacilityIds(db, auth.user);
+    if (accessible !== null && !accessible.includes(facilityId)) {
+        throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+    }
+    const facility = await db.facility.findFirst({
+        where: { id: facilityId, isActive: true, deletedAt: null },
+        select: { id: true, name: true, sector: true, slaEnabled: true },
+    });
+    if (!facility) throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+
+    return {
+        ...facility,
+        capabilities: getFacilityCapabilities(auth.user as any, facility),
+    };
+}
+
+export function requireMobileCapability(
+    facility: MobileAuthorizedFacility,
+    capability: keyof CapabilityMap,
+): void {
+    if (!facility.capabilities[capability]) {
+        throw new MobileApiError(403, 'MOBILE_CAPABILITY_FORBIDDEN', 'This field operation is not enabled for the current role and facility');
+    }
+}
+
+export function assertMobileMutationRole(auth: MobileAuthContext): void {
+    if (auth.user.role === UserRole.VIEWER) {
+        throw new MobileApiError(403, 'MOBILE_MUTATION_FORBIDDEN', 'Viewer access is read-only');
+    }
+}
+
+export function assertMobileWorkReadRole(auth: MobileAuthContext): void {
+    if (auth.user.role === UserRole.REQUESTER) {
+        throw new MobileApiError(403, 'MOBILE_WORK_FORBIDDEN', 'Requester access is limited to owned requests');
+    }
+}
+
+export function assertMobileAssetReadRole(auth: MobileAuthContext): void {
+    if (auth.user.role === UserRole.REQUESTER) {
+        throw new MobileApiError(403, 'MOBILE_ASSET_FORBIDDEN', 'Requester access is limited to owned requests');
+    }
+}
+
+export function mobileWorkOrderScope(auth: MobileAuthContext, facilityId: string, id?: string) {
+    return {
+        ...(id ? { id } : {}),
+        facilityId,
+        deletedAt: null,
+        ...(auth.user.role === UserRole.TECHNICIAN ? { assignedToId: auth.user.id } : {}),
+    };
+}
+
+export function mobileRequestScope(auth: MobileAuthContext, facilityId: string, id?: string) {
+    return {
+        ...(id ? { id } : {}),
+        facilityId,
+        createdById: auth.user.id,
+        deletedAt: null,
+    };
+}
+
+export const MOBILE_FIELD_CAPABILITIES = {
+    ASSET_READ: CAPABILITY_KEYS.MAINTENANCE_READ,
+    WORK_READ: CAPABILITY_KEYS.WORK_ORDERS_READ,
+    WORK_WRITE: CAPABILITY_KEYS.WORK_ORDERS_WRITE,
+    INVENTORY_READ: CAPABILITY_KEYS.INVENTORY_READ,
+} as const;

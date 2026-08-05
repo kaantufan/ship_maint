@@ -228,7 +228,14 @@ describe('mobile durable batch acceptance', () => {
                 title: 'Inspect pump',
                 priority: 'HIGH',
                 dueDate: NOW,
+                updatedAt: NOW,
                 assignedToId: IDS.user,
+                part: {
+                    id: '00000000-0000-4000-8000-000000000030',
+                    name: 'Pump P-01',
+                    version: 7,
+                    runningHoursEnabled: true,
+                },
                 checklist: [],
             },
         ]);
@@ -239,13 +246,68 @@ describe('mobile durable batch acceptance', () => {
         expect(page.cursor).toBeNull();
         expect(page.nextCursor).toEqual(expect.any(String));
         expect(page.changes).toEqual([
-            expect.objectContaining({ entityId: IDS.entity, sequence: '12', payload: expect.objectContaining({ snapshot: true, version: 3 }) }),
+            expect.objectContaining({
+                entityId: IDS.entity,
+                sequence: '12',
+                tombstone: false,
+                serverVersion: '3',
+                payload: expect.objectContaining({
+                    snapshot: true,
+                    projection: 'ASSIGNED_WORK',
+                    companyId: IDS.company,
+                    principalId: IDS.user,
+                    facilityId: IDS.facility,
+                    workOrderId: IDS.entity,
+                    baseVersion: '3',
+                    title: 'Inspect pump',
+                    assetName: 'Pump P-01',
+                    checklistItems: [],
+                    meteredPartId: '00000000-0000-4000-8000-000000000030',
+                    expectedVersion: 7,
+                    authzVersion: expect.any(Number),
+                }),
+            }),
         ]);
         expect(state.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ facilityId: IDS.facility, assignedToId: IDS.user }),
             orderBy: { id: 'asc' },
         }));
         expect(state.db.mobileSyncSnapshotItem.createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails closed instead of silently truncating a 501-item authoritative checklist', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        state.db.workOrder.findMany.mockResolvedValue([{
+            id: IDS.entity,
+            status: 'OPEN',
+            version: 3,
+            title: 'Oversized work',
+            priority: 'HIGH',
+            dueDate: NOW,
+            updatedAt: NOW,
+            assignedToId: IDS.user,
+            part: null,
+            checklist: Array.from({ length: 501 }, (_, index) => ({
+                id: `00000000-0000-4000-8${String(index).padStart(3, '0')}-${String(index).padStart(12, '0')}`,
+                description: `Step ${index + 1}`,
+                isCompleted: false,
+                sortOrder: index,
+            })),
+        }]);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: data.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.getChanges(auth(), IDS.facility, { limit: 50 }))
+            .rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_WORK_PROJECTION_TOO_LARGE' });
+        expect(state.db.mobileSyncSnapshot.create).not.toHaveBeenCalled();
+        expect(state.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            select: expect.objectContaining({ checklist: expect.objectContaining({ take: 501 }) }),
+        }));
     });
 
     it('keeps snapshot pagination stable across live inserts/deletes and returns a stable empty incremental cursor', async () => {
@@ -394,12 +456,25 @@ describe('mobile durable batch acceptance', () => {
             title: 'Requester work',
             priority: 'MEDIUM',
             dueDate: NOW,
+            updatedAt: NOW,
             assignedToId: '00000000-0000-4000-8000-000000000055',
+            part: null,
             checklist: [],
         }]);
         const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
         const page = await service.getChanges(auth(UserRole.REQUESTER), IDS.facility, { limit: 10 });
         expect(page.changes[0].payload).not.toHaveProperty('assignedToId');
+        expect(page.changes[0].payload).toMatchObject({
+            projection: 'OWN_REQUEST',
+            companyId: IDS.company,
+            principalId: IDS.user,
+            facilityId: IDS.facility,
+            workOrderId: IDS.entity,
+            assetName: null,
+        });
+        expect(state.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ createdById: IDS.user, facilityId: IDS.facility }),
+        }));
     });
 
     it('rejects payload hash tamper, foreign assertions, stale lease authz and device signatures before any ledger write', async () => {

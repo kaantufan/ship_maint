@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { LogAction, UserRole } from '@prisma/client';
 import {
+    MobileMyWorkSnapshotPayloadSchema,
     MobileSyncBatchRequestSchema,
     type MobileOperationEnvelope,
     type MobileSyncBatchRequest,
@@ -452,14 +453,31 @@ export function createMobileSyncService(dependencies: {
                         title: true,
                         priority: true,
                         dueDate: true,
+                        updatedAt: true,
                         ...(auth.user.role === UserRole.REQUESTER ? {} : { assignedToId: true }),
+                        part: {
+                            select: {
+                                id: true,
+                                name: true,
+                                version: true,
+                                runningHoursEnabled: true,
+                            },
+                        },
                         checklist: {
                             select: { id: true, description: true, isCompleted: true, sortOrder: true },
                             orderBy: { sortOrder: 'asc' },
+                            take: 501,
                         },
                     },
                     orderBy: { id: 'asc' },
                 });
+                if (workOrders.some((workOrder: any) => workOrder.checklist.length > 500)) {
+                    throw new MobileApiError(
+                        409,
+                        'MOBILE_WORK_PROJECTION_TOO_LARGE',
+                        'Assigned work has more checklist items than the mobile projection can safely carry',
+                    );
+                }
                 const snapshotId = crypto.randomUUID();
                 const createdAt = now();
                 const created = await tx.mobileSyncSnapshot.create({
@@ -476,9 +494,30 @@ export function createMobileSyncService(dependencies: {
                 if (workOrders.length > 0) {
                     await tx.mobileSyncSnapshotItem.createMany({
                         data: workOrders.map((workOrder: any) => {
-                            const requesterWorkOrder = { ...workOrder };
-                            delete requesterWorkOrder.assignedToId;
-                            const visibleWorkOrder = auth.user.role === UserRole.REQUESTER ? requesterWorkOrder : workOrder;
+                            const projection = MobileMyWorkSnapshotPayloadSchema.parse({
+                                snapshot: true,
+                                projection: auth.user.role === UserRole.REQUESTER
+                                    ? 'OWN_REQUEST'
+                                    : auth.user.role === UserRole.TECHNICIAN
+                                        ? 'ASSIGNED_WORK'
+                                        : 'FACILITY_WORK',
+                                companyId: auth.user.companyId,
+                                principalId: auth.user.id,
+                                facilityId,
+                                workOrderId: workOrder.id,
+                                baseVersion: String(workOrder.version),
+                                title: workOrder.title,
+                                assetName: workOrder.part?.name ?? null,
+                                checklistItems: workOrder.checklist,
+                                meteredPartId: workOrder.part?.runningHoursEnabled === true
+                                    ? workOrder.part.id
+                                    : null,
+                                expectedVersion: workOrder.part?.runningHoursEnabled === true
+                                    ? workOrder.part.version
+                                    : null,
+                                updatedAt: workOrder.updatedAt?.toISOString?.() ?? createdAt.toISOString(),
+                                authzVersion: toMobileWireAuthzVersion(auth.authzFingerprint),
+                            });
                             return {
                                 companyId: auth.user.companyId,
                                 facilityId,
@@ -492,11 +531,7 @@ export function createMobileSyncService(dependencies: {
                                     changeId: deterministicSnapshotId(`${auth.user.companyId}:${auth.user.id}:${facilityId}:WorkOrder:${workOrder.id}:${watermark}`),
                                     serverVersion: String(workOrder.version),
                                     changedAt: createdAt.toISOString(),
-                                    data: {
-                                        ...visibleWorkOrder,
-                                        dueDate: workOrder.dueDate?.toISOString() ?? null,
-                                        snapshot: true,
-                                    },
+                                    data: projection,
                                 },
                             };
                         }),

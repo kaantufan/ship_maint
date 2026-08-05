@@ -5,10 +5,18 @@ import {
     MobileAttachmentInitRequestSchema,
     MobileDeletionRequestCreateSchema,
     MobileDeletionRequestQuerySchema,
+    MobileAssetSearchQuerySchema,
+    MobileContextualQrRequestSchema,
+    MobileDeepLinkAuthorizationRequestSchema,
+    MobileFieldListQuerySchema,
+    MobileFieldRequestCreateSchema,
+    MobileInboxQuerySchema,
+    MobileMyWorkQuerySchema,
     MobilePushRegistrationSchema,
     MobileSyncBatchRequestSchema,
     MobileSyncBatchStatusRequestSchema,
     MobileSyncChangesRequestSchema,
+    MobileWorkOrderCommandSchema,
 } from '@neryth/shared/mobile';
 import { authenticateMobile, getMobileBearerToken, mobileErrorBody } from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
@@ -18,8 +26,10 @@ import logger from '../config/logger';
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileDeletionService } from '../services/mobileDeletionService';
+import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { disconnectMobileDeviceSockets } from '../socket/mobileRealtime';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     assertMatchingMobileProtocol,
@@ -53,6 +63,14 @@ function requiredString(record: Record<string, unknown>, key: string, max = 4_09
         throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', `${key} is invalid`);
     }
     return value.trim();
+}
+
+function requiredUuid(value: unknown, code: string, message: string): string {
+    if (typeof value !== 'string'
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+        throw new MobileApiError(400, code, message);
+    }
+    return value;
 }
 
 function requestedMobileProtocolVersion(req: Request): number {
@@ -160,6 +178,7 @@ router.post('/auth/refresh', mobileRefreshLimiter, route(async (req, res) => {
 
 router.post('/auth/logout', authenticateMobile, route(async (req, res) => {
     const result = await mobileAuthService.revokeDevice(req.mobileAuth!, req.mobileAuth!.device.id, requestContext(req), 'LOGOUT');
+    disconnectMobileDeviceSockets(req.mobileAuth!.user.companyId, req.mobileAuth!.user.id, req.mobileAuth!.device.id, 'logout');
     res.json(result);
 }));
 
@@ -180,7 +199,9 @@ router.post('/devices', authenticateMobile, route(async (req, res) => {
 }));
 
 router.delete('/devices/:deviceId', authenticateMobile, route(async (req, res) => {
-    res.json(await mobileAuthService.revokeDevice(req.mobileAuth!, req.params.deviceId, requestContext(req)));
+    const result = await mobileAuthService.revokeDevice(req.mobileAuth!, req.params.deviceId, requestContext(req));
+    disconnectMobileDeviceSockets(req.mobileAuth!.user.companyId, req.mobileAuth!.user.id, req.params.deviceId, 'device-revoked');
+    res.json(result);
 }));
 
 router.put('/devices/:deviceId/push-token', authenticateMobile, route(async (req, res) => {
@@ -213,6 +234,111 @@ router.post('/offline-lease/refresh', authenticateMobile, route(async (req, res)
         requestContext(req),
         requestedMobileProtocolVersion(req),
     ));
+}));
+
+router.post('/field/requests', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileFieldRequestCreateSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_REQUEST_INVALID', 'Field request is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
+    res.status(201).json(await mobileFieldOperationsService.createRequest(req.mobileAuth!, parsed.data));
+}));
+
+router.get('/field/requests', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileFieldListQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_REQUEST_QUERY_INVALID', 'Field request query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.listRequests(req.mobileAuth!, parsed.data));
+}));
+
+router.get('/field/requests/:requestId', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileFieldListQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_REQUEST_QUERY_INVALID', 'Field request query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.getRequest(
+        req.mobileAuth!,
+        parsed.data.facilityId,
+        requiredUuid(req.params.requestId, 'MOBILE_REQUEST_INVALID', 'Field request ID is invalid'),
+    ));
+}));
+
+router.get('/field/my-work', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileMyWorkQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_MY_WORK_QUERY_INVALID', 'My Work query is invalid');
+    const { facilityId, cursor, limit } = parsed.data;
+    res.json(await mobileSyncService.getChanges(
+        req.mobileAuth!,
+        facilityId,
+        { ...(cursor ? { cursor } : {}), limit },
+        requestedMobileProtocolVersion(req),
+    ));
+}));
+
+router.get('/field/assets', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileAssetSearchQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_ASSET_QUERY_INVALID', 'Asset search query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.searchAssets(req.mobileAuth!, parsed.data));
+}));
+
+router.get('/field/assets/:assetId', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileFieldListQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_ASSET_QUERY_INVALID', 'Asset query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.getAsset(
+        req.mobileAuth!,
+        parsed.data.facilityId,
+        requiredUuid(req.params.assetId, 'MOBILE_ASSET_INVALID', 'Asset ID is invalid'),
+    ));
+}));
+
+router.post('/field/qr/authorize', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileContextualQrRequestSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_QR_INVALID', 'QR authorization request is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
+    res.json(await mobileFieldOperationsService.authorizeQr(req.mobileAuth!, parsed.data));
+}));
+
+router.get('/field/work-orders/:workOrderId', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileFieldListQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_WORK_QUERY_INVALID', 'Work-order query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.getWorkOrder(
+        req.mobileAuth!,
+        parsed.data.facilityId,
+        requiredUuid(req.params.workOrderId, 'MOBILE_WORK_ORDER_INVALID', 'Work-order ID is invalid'),
+    ));
+}));
+
+router.post('/field/work-orders/:workOrderId/commands', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileWorkOrderCommandSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_WORK_COMMAND_INVALID', 'Work-order command is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
+    res.json(await mobileFieldOperationsService.commandWorkOrder(
+        req.mobileAuth!,
+        requiredUuid(req.params.workOrderId, 'MOBILE_WORK_ORDER_INVALID', 'Work-order ID is invalid'),
+        parsed.data,
+    ));
+}));
+
+router.get('/field/inbox', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileInboxQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_INBOX_QUERY_INVALID', 'Inbox query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.getInbox(req.mobileAuth!, parsed.data));
+}));
+
+router.get('/field/operations', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileFieldListQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_OPERATIONAL_QUERY_INVALID', 'Operational query is invalid');
+    requestedMobileProtocolVersion(req);
+    res.json(await mobileFieldOperationsService.getOperationalProjection(req.mobileAuth!, parsed.data));
+}));
+
+router.post('/deep-links/authorize', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileDeepLinkAuthorizationRequestSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DEEP_LINK_INVALID', 'Deep-link authorization request is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
+    res.json(await mobileFieldOperationsService.authorizeDeepLink(req.mobileAuth!, parsed.data));
 }));
 
 router.post('/sync/batches', authenticateMobile, route(async (req, res) => {

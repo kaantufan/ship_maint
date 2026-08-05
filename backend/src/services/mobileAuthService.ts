@@ -909,6 +909,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         registeredAt: string;
     }, context: RequestContext) {
         if (registration.deviceId !== auth.device.id) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
+        if ((registration.platform === 'APNS' && !/^[a-fA-F0-9]{64}$/.test(registration.token))
+            || (registration.platform === 'FCM'
+                && (registration.token.length < 32 || !/^[A-Za-z0-9_:.-]+$/.test(registration.token)))) {
+            throw new MobileApiError(400, 'MOBILE_PUSH_REGISTRATION_INVALID', 'Push registration is invalid');
+        }
+        const registeredAt = new Date(registration.registeredAt);
+        if (!Number.isFinite(registeredAt.getTime())
+            || registeredAt.getTime() > now().getTime() + 5 * 60_000
+            || registeredAt.getTime() < now().getTime() - 30 * 24 * 60 * 60_000) {
+            throw new MobileApiError(400, 'MOBILE_PUSH_REGISTRATION_INVALID', 'Push registration timestamp is invalid');
+        }
         const db = dependencies.tenantDb(auth.user.companyId);
         try {
             return await db.$transaction(async (tx: any) => {
@@ -920,9 +931,15 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 }
                 const ownedDevice = await tx.mobileDevice.findFirst({
                     where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
-                    select: { id: true },
+                    select: { id: true, platform: true },
                 });
                 if (!ownedDevice) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
+                const expectedPlatform = ownedDevice.platform === 'IOS' ? 'APNS'
+                    : ownedDevice.platform === 'ANDROID' ? 'FCM'
+                        : null;
+                if (registration.platform !== expectedPlatform) {
+                    throw new MobileApiError(400, 'MOBILE_PUSH_REGISTRATION_INVALID', 'Push provider does not match the enrolled device platform');
+                }
                 const tokenHash = digest(registration.token);
                 const conflicting = await tx.mobilePushToken.findFirst({
                     where: { tokenHash },
@@ -938,7 +955,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 const data = {
                     tokenCiphertext: encryptPushToken(registration.token),
                     tokenHash,
-                    registeredAt: new Date(registration.registeredAt),
+                    registeredAt,
                     lastSeenAt: now(),
                     revokedAt: null,
                 };

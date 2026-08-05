@@ -872,7 +872,7 @@ describe('mobile auth service boundaries', () => {
         const current = user();
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }) },
             mobilePushToken: {
                 findFirst: vi.fn().mockResolvedValue({ id: 'foreign-token', deviceId: '00000000-0000-4000-8000-000000000099', userId: '00000000-0000-4000-8000-000000000098' }),
                 update: vi.fn(), create: vi.fn(),
@@ -882,7 +882,7 @@ describe('mobile auth service boundaries', () => {
         const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
         const auth = authContext(current);
         await expect(service.registerPushToken(auth, {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'foreign-sensitive-token', registeredAt: NOW.toISOString(),
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'ab'.repeat(32), registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
             statusCode: 404,
             code: 'MOBILE_DEVICE_NOT_FOUND',
@@ -896,7 +896,7 @@ describe('mobile auth service boundaries', () => {
         const update = vi.fn().mockResolvedValue({});
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }) },
             mobilePushToken: {
                 findFirst: vi.fn()
                     .mockResolvedValueOnce(null)
@@ -908,7 +908,7 @@ describe('mobile auth service boundaries', () => {
         };
         const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
         const auth = authContext(current);
-        const token = 'owned-sensitive-push-token';
+        const token = 'cd'.repeat(32);
         await service.registerPushToken(auth, {
             deviceId: DEVICE_ID, platform: 'APNS', token, registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'test' });
@@ -928,14 +928,14 @@ describe('mobile auth service boundaries', () => {
         current.company.features = { mobilePushRegistrationDisabled: true };
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }) },
             mobilePushToken: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
             activityLog: { create: vi.fn() },
         };
         const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
 
         await expect(service.registerPushToken(authContext(current), {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'push-token', registeredAt: NOW.toISOString(),
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'ef'.repeat(32), registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_PUSH_DISABLED' });
         expect(tx.mobilePushToken.update).not.toHaveBeenCalled();

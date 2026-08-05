@@ -72,7 +72,9 @@ function configuredLeaseDays(features: Record<string, unknown>): number {
 
 export function mobileAllowedOperationTypes(role: UserRole, capabilities: CapabilityMap): string[] {
     if (role === UserRole.VIEWER) return [];
-    if (role === UserRole.REQUESTER) return ['WORK_REQUEST_CREATE'];
+    // Request creation is deliberately online-only in protocol v1/v2. Do not
+    // advertise an offline operation that the sync processor cannot apply.
+    if (role === UserRole.REQUESTER) return [];
     const operations: string[] = [];
     if (capabilities[CAPABILITY_KEYS.WORK_ORDERS_WRITE]) {
         operations.push('WORK_ORDER_START', 'WORK_ORDER_PAUSE', 'WORK_ORDER_COMPLETION_SUBMIT', 'CHECKLIST_ITEM_CAS');
@@ -167,6 +169,9 @@ export function createMobileAuthorizationService(dependencies: {
                 mobileAccessDisabled: state.features.mobileAccessDisabled === true,
                 offlineWritesDisabled: state.features.mobileOfflineWritesDisabled === true,
                 pushRegistrationDisabled: state.features.mobilePushRegistrationDisabled === true,
+                pushDeliveryDisabled: state.features.mobilePushDeliveryDisabled === true,
+                fieldOperationsDisabled: state.features.mobileFieldOperationsDisabled === true,
+                realtimeDisabled: state.features.mobileRealtimeDisabled === true,
             },
             deliveryReadiness: {
                 pushProviderVerified: false,

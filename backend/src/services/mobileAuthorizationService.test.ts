@@ -62,6 +62,20 @@ describe('mobile authorization snapshots', () => {
         expect(snapshot.facilities[0].manifest.capabilities['work-orders.write']).toBe(true);
     });
 
+    it.each(Object.values(Sector))('keeps capability/terminology manifests facility-authoritative for sector %s', async (sector) => {
+        const db = database({}, sector);
+        const service = createMobileAuthorizationService({ tenantDb: () => db, now: () => NOW });
+        const snapshot = await service.getSnapshot(auth(UserRole.TECHNICIAN));
+
+        expect(snapshot.facilities[0].manifest.sector).toBe(sector);
+        expect(snapshot.facilities[0].manifest.terminology).toMatchObject({
+            facility: expect.any(String),
+            part: expect.any(String),
+            workOrder: expect.any(String),
+        });
+        expect(FacilityCapabilityManifestSchema.safeParse(snapshot.facilities[0].manifest).success).toBe(true);
+    });
+
     it('binds a seven-day default lease to current tenant, principal, device, facility, protocol and full fingerprint', async () => {
         const db = database();
         const service = createMobileAuthorizationService({ tenantDb: () => db, now: () => NOW });
@@ -105,11 +119,13 @@ describe('mobile authorization snapshots', () => {
         expect(bootstrap.leases[0].lease.protocolVersion).toBe(1);
     });
 
-    it('rejects foreign facilities, viewer writes, and durations beyond the tenant policy', async () => {
+    it('rejects foreign facilities, offline-ineligible roles, and durations beyond the tenant policy', async () => {
         const service = createMobileAuthorizationService({ tenantDb: () => database(), now: () => NOW });
         await expect(service.issueLease(auth(UserRole.TECHNICIAN), '00000000-0000-4000-8000-000000000099', undefined, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
         await expect(service.issueLease(auth(UserRole.VIEWER), FACILITY_ID, undefined, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_WRITE_FORBIDDEN' });
+        await expect(service.issueLease(auth(UserRole.REQUESTER), FACILITY_ID, undefined, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_WRITE_FORBIDDEN' });
         await expect(service.issueLease(auth(UserRole.TECHNICIAN), FACILITY_ID, 8, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 400, code: 'MOBILE_LEASE_DURATION_INVALID' });

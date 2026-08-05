@@ -18,6 +18,7 @@ import {
     publishUserSocketRevocation,
     SocketRevocationEvent,
 } from '../services/cacheInvalidator';
+import { disconnectMobilePrincipalSockets, registerMobileRealtimeNamespace } from './mobileRealtime';
 
 // Socket.io instance
 let io: SocketIOServer | null = null;
@@ -203,9 +204,9 @@ function revokeSocket(socket: Socket, reason: string): void {
 
 function disconnectLocalPersonnelSockets(event: SocketRevocationEvent): number {
     recordRevocation(event);
-    if (!io) return 0;
+    let disconnected = disconnectMobilePrincipalSockets(event.companyId, event.userId, event.reason);
+    if (!io) return disconnected;
 
-    let disconnected = 0;
     for (const socketId of [...(principalSockets.get(
         revocationKey(event.companyId, event.userId),
     ) ?? [])]) {
@@ -237,12 +238,13 @@ export function disconnectPersonnelSockets(
     for (const userId of uniqueUserIds) {
         const event = { companyId, userId, reason };
         recordRevocation(event);
+        disconnected += disconnectMobilePrincipalSockets(companyId, userId, reason);
         publishUserSocketRevocation(event).catch(() => {
             // The publisher logs and degrades to the local disconnect below.
         });
     }
 
-    if (!io) return 0;
+    if (!io) return disconnected;
     for (const userId of uniqueUserIds) {
         for (const socketId of [...(principalSockets.get(
             revocationKey(companyId, userId),
@@ -396,6 +398,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
         pingTimeout: 60000,
         pingInterval: 25000
     });
+    registerMobileRealtimeNamespace(io);
     startLocalSocketExpirySweep();
 
     // Authentication middleware

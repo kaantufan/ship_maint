@@ -491,7 +491,210 @@ export const MobilePushRegistrationSchema = z.object({
   platform: z.nativeEnum(MobilePushPlatform),
   token: NonEmptyStringSchema.max(4_096),
   registeredAt: IsoTimestampSchema,
+}).strict().superRefine((registration, context) => {
+  if (registration.platform === MobilePushPlatform.APNS && !/^[a-fA-F0-9]{64}$/.test(registration.token)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['token'],
+      message: 'Expected a 64-character APNs device token',
+    });
+  }
+  if (registration.platform === MobilePushPlatform.FCM
+    && (registration.token.length < 32 || !/^[A-Za-z0-9_:.-]+$/.test(registration.token))) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['token'],
+      message: 'Expected an opaque FCM registration token',
+    });
+  }
+});
+
+const MobileFieldPrioritySchema = z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+const MobileFieldLimitSchema = z.preprocess(
+  (value) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : value,
+  z.number().int().min(1).max(50),
+);
+
+/** Client assertions accepted by the role-gated maintenance-request boundary. */
+export const MobileFieldRequestCreateSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  requestId: UUIDSchema,
+  facilityId: UUIDSchema,
+  title: NonEmptyStringSchema.max(160),
+  description: NonEmptyStringSchema.max(5_000),
+  priority: MobileFieldPrioritySchema,
+  assetId: UUIDSchema.nullable(),
 }).strict();
+
+export const MobileFieldListQuerySchema = z.object({
+  facilityId: UUIDSchema,
+  limit: MobileFieldLimitSchema.default(20),
+}).strict();
+
+export const MobileAssetSearchQuerySchema = z.object({
+  facilityId: UUIDSchema,
+  query: z.string().trim().max(100).default(''),
+  limit: MobileFieldLimitSchema.default(20),
+}).strict();
+
+export const MobileInboxQuerySchema = MobileFieldListQuerySchema;
+
+export const MobileMyWorkQuerySchema = z.object({
+  facilityId: UUIDSchema,
+  cursor: OpaqueCursorSchema.optional(),
+  limit: MobileFieldLimitSchema.default(20),
+}).strict();
+
+export const MobileMyWorkSnapshotPayloadSchema = z.object({
+  snapshot: z.literal(true),
+  projection: z.enum(['ASSIGNED_WORK', 'OWN_REQUEST', 'FACILITY_WORK']),
+  companyId: UUIDSchema,
+  principalId: UUIDSchema,
+  facilityId: UUIDSchema,
+  workOrderId: UUIDSchema,
+  baseVersion: NonEmptyStringSchema.max(256),
+  title: NonEmptyStringSchema.max(500),
+  assetName: z.string().max(500).nullable(),
+  checklistItems: z.array(z.object({
+    id: UUIDSchema,
+    description: NonEmptyStringSchema.max(5_000),
+    isCompleted: z.boolean(),
+    sortOrder: z.number().int().min(0).max(10_000),
+  }).strict()).max(500),
+  meteredPartId: UUIDSchema.nullable(),
+  expectedVersion: VersionSchema.nullable(),
+  updatedAt: IsoTimestampSchema,
+  authzVersion: VersionSchema,
+}).strict();
+
+export const MobileContextualQrRequestSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  qrValue: NonEmptyStringSchema.max(2_048),
+}).strict();
+
+const MobileDeferCommandSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  command: z.literal('DEFER'),
+  expectedVersion: VersionSchema,
+  reasonCode: z.enum([
+    'WAITING_PART',
+    'WAITING_CUSTOMER_APPROVAL',
+    'WAITING_EXTERNAL_SERVICE',
+    'WAITING_CAPACITY',
+    'WAITING_OTHER',
+  ]),
+  note: z.string().trim().max(1_000).optional(),
+}).strict();
+
+const MobileResumeCommandSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  command: z.literal('RESUME'),
+  expectedVersion: VersionSchema,
+}).strict();
+
+const MobileReviewCommandSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  command: z.enum(['APPROVE', 'REQUEST_CORRECTION']),
+  expectedVersion: VersionSchema,
+  reviewComment: z.string().trim().min(1).max(1_000).optional(),
+}).strict().superRefine((command, context) => {
+  if (command.command === 'REQUEST_CORRECTION' && !command.reviewComment) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['reviewComment'],
+      message: 'Correction requests require a review comment',
+    });
+  }
+});
+
+export const MobileWorkOrderCommandSchema = z.union([
+  MobileDeferCommandSchema,
+  MobileResumeCommandSchema,
+  MobileReviewCommandSchema,
+]);
+
+export const MobileDeepLinkTargetSchema = z.enum(['INBOX', 'WORK_ORDER', 'REQUEST', 'ASSET']);
+export const MobileDeepLinkAuthorizationRequestSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  target: MobileDeepLinkTargetSchema,
+  recordId: UUIDSchema.optional(),
+}).strict().superRefine((value, context) => {
+  if (value.target !== 'INBOX' && !value.recordId) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['recordId'],
+      message: 'The selected deep-link target requires a record ID',
+    });
+  }
+  if (value.target === 'INBOX' && value.recordId !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['recordId'],
+      message: 'Inbox deep links do not accept a record ID',
+    });
+  }
+});
+
+export const MobilePushEventTypeSchema = z.enum([
+  'RECORD_CHANGED',
+  'AUTHORIZATION_CHANGED',
+  'DEVICE_REVOKED',
+  'KILL_SWITCH_CHANGED',
+]);
+
+const MobilePushDeepLinkHintSchema = z.discriminatedUnion('target', [
+  z.object({ target: z.literal('INBOX') }).strict(),
+  z.object({ target: z.literal('WORK_ORDER'), recordId: UUIDSchema }).strict(),
+  z.object({ target: z.literal('REQUEST'), recordId: UUIDSchema }).strict(),
+  z.object({ target: z.literal('ASSET'), recordId: UUIDSchema }).strict(),
+]);
+
+/**
+ * Deliberately opaque notification payload. There is nowhere in this schema
+ * to place a person, facility, defect, cost, or maintenance description.
+ */
+export const MobilePushPayloadSchema = z.object({
+  protocolVersion: VersionSchema,
+  eventId: UUIDSchema,
+  eventType: MobilePushEventTypeSchema,
+  deepLinkHint: MobilePushDeepLinkHintSchema.optional(),
+}).strict();
+
+export const MobileRealtimeAuthRefreshSchema = z.object({
+  accessToken: z.string().min(32).max(16_384).regex(/^\S+$/, 'Access token must not contain whitespace'),
+}).strict();
+
+export const MobileRealtimeSubscriptionSchema = z.object({
+  facilityId: UUIDSchema,
+  topic: z.enum(['INBOX', 'WORK_ORDER']),
+  recordId: UUIDSchema.optional(),
+}).strict().superRefine((value, context) => {
+  if (value.topic === 'WORK_ORDER' && !value.recordId) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['recordId'],
+      message: 'Work-order subscriptions require a record ID',
+    });
+  }
+  if (value.topic === 'INBOX' && value.recordId !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['recordId'],
+      message: 'Inbox subscriptions do not accept a record ID',
+    });
+  }
+});
 
 export type MobilePrincipalSnapshot = z.infer<typeof MobilePrincipalSnapshotSchema>;
 export type FacilityCapabilityManifest = z.infer<typeof FacilityCapabilityManifestSchema>;
@@ -509,4 +712,16 @@ export type MobileAttachmentDescriptor = z.infer<typeof MobileAttachmentDescript
 export type MobileDeletionRequestCreate = z.infer<typeof MobileDeletionRequestCreateSchema>;
 export type MobileDeletionRequestQuery = z.infer<typeof MobileDeletionRequestQuerySchema>;
 export type MobilePushRegistration = z.infer<typeof MobilePushRegistrationSchema>;
+export type MobileFieldRequestCreate = z.infer<typeof MobileFieldRequestCreateSchema>;
+export type MobileFieldListQuery = z.infer<typeof MobileFieldListQuerySchema>;
+export type MobileAssetSearchQuery = z.infer<typeof MobileAssetSearchQuerySchema>;
+export type MobileInboxQuery = z.infer<typeof MobileInboxQuerySchema>;
+export type MobileMyWorkQuery = z.infer<typeof MobileMyWorkQuerySchema>;
+export type MobileMyWorkSnapshotPayload = z.infer<typeof MobileMyWorkSnapshotPayloadSchema>;
+export type MobileContextualQrRequest = z.infer<typeof MobileContextualQrRequestSchema>;
+export type MobileWorkOrderCommand = z.infer<typeof MobileWorkOrderCommandSchema>;
+export type MobileDeepLinkAuthorizationRequest = z.infer<typeof MobileDeepLinkAuthorizationRequestSchema>;
+export type MobilePushPayload = z.infer<typeof MobilePushPayloadSchema>;
+export type MobileRealtimeAuthRefresh = z.infer<typeof MobileRealtimeAuthRefreshSchema>;
+export type MobileRealtimeSubscription = z.infer<typeof MobileRealtimeSubscriptionSchema>;
 export type CanonicalApiError = z.infer<typeof CanonicalApiErrorSchema>;

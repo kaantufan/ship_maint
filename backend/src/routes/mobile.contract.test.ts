@@ -99,7 +99,7 @@ function attachmentInitRequest(protocolVersion = 2) {
 }
 
 describe('mobile route contract', () => {
-    it('exposes the exact nineteen route/method pairs', () => {
+    it('exposes the exact versioned auth, field, sync and privacy route pairs', () => {
         const routes = (router as any).stack
             .filter((entry: any) => entry.route)
             .map((entry: any) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
@@ -115,6 +115,18 @@ describe('mobile route contract', () => {
             'PUT /devices/:deviceId/push-token',
             'POST /bootstrap',
             'POST /offline-lease/refresh',
+            'POST /field/requests',
+            'GET /field/requests',
+            'GET /field/requests/:requestId',
+            'GET /field/my-work',
+            'GET /field/assets',
+            'GET /field/assets/:assetId',
+            'POST /field/qr/authorize',
+            'GET /field/work-orders/:workOrderId',
+            'POST /field/work-orders/:workOrderId/commands',
+            'GET /field/inbox',
+            'GET /field/operations',
+            'POST /deep-links/authorize',
             'POST /sync/batches',
             'GET /sync/batches/:batchId',
             'GET /sync/changes',
@@ -147,7 +159,7 @@ describe('mobile route contract', () => {
             schemaVersion: 1,
             deviceId: '00000000-0000-4000-8000-000000000003',
             platform: 'APNS',
-            token: 'native-push-token',
+            token: 'a'.repeat(64),
             registeredAt: '2026-08-04T20:00:00.000Z',
         };
         expect(MobilePushRegistrationSchema.parse(registration)).toEqual(registration);
@@ -225,6 +237,35 @@ describe('mobile route contract', () => {
             });
         }
         expect(snapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it('adapts the facility-scoped My Work snapshot and opaque cursor to the existing durable change service', async () => {
+        const auth = { user: { id: 'user-1' } } as any;
+        const getChanges = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({
+            protocolVersion: 2,
+            schemaVersion: 1,
+            cursor: 'opaque-cursor',
+            nextCursor: 'opaque-next',
+            changes: [],
+        } as any);
+        const res = response();
+        await getHandler('get', '/field/my-work')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            query: {
+                facilityId: '00000000-0000-4000-8000-000000000005',
+                cursor: 'opaque-cursor',
+                limit: '50',
+            },
+            mobileAuth: auth,
+        }, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(getChanges).toHaveBeenCalledWith(
+            auth,
+            '00000000-0000-4000-8000-000000000005',
+            { cursor: 'opaque-cursor', limit: 50 },
+            2,
+        );
     });
 
     it('validates submit protocol headers and rejects header/body ambiguity before the sync service', async () => {
