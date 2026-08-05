@@ -452,5 +452,149 @@ describe('protected media migration', () => {
             .toEqual({ absolutePath: path.join(root, 'photos', 'a.jpg'), basename: 'a.jpg' });
         expect(() => resolveLegacyProtectedMediaPath(root, 'DOCUMENT', '/etc/passwd'))
             .toThrow('LEGACY_MEDIA_PATH_INVALID');
+        expect(() => resolveLegacyProtectedMediaPath(root, 'DOCUMENT', 'uploads/manuals/.hidden.pdf'))
+            .toThrow('LEGACY_MEDIA_BASENAME_INVALID');
+    });
+
+    it('keeps storage failures redacted and rejects invalid source roots or declarations', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const objectStorage = storage();
+        vi.mocked(objectStorage.write).mockRejectedValue(new Error('storage token leaked: secret-value'));
+
+        const storageFailure = await runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(tenantDb([document(pdf)], []).db),
+            storage: objectStorage,
+        });
+        expect(storageFailure.failures).toEqual([expect.objectContaining({
+            code: 'PROTECTED_MEDIA_MIGRATION_FAILED',
+        })]);
+        expect(JSON.stringify(storageFailure)).not.toContain('secret-value');
+
+        const relativeRoot = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: 'relative/uploads',
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(tenantDb([], []).db),
+            storage: storage(),
+        }).catch((error: Error) => error.name);
+        expect(relativeRoot).toBe('LEGACY_MEDIA_ROOT_MUST_BE_ABSOLUTE');
+
+        const mismatch = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(tenantDb([
+                document(pdf, { fileName: 'manual.txt', fileType: 'text/plain' }),
+            ], []).db),
+            storage: storage(),
+        });
+        expect(mismatch.failures[0].code).toBe('LEGACY_MEDIA_EXTENSION_MISMATCH');
+    });
+
+    it('reports unavailable roots and missing source files without attempting storage access', async () => {
+        const missingRoot = path.join(os.tmpdir(), `neryth-missing-${crypto.randomUUID()}`);
+        const unavailable = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: missingRoot,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(tenantDb([
+                document(Buffer.from('%PDF-1.7\nmanual')),
+            ], []).db),
+            storage: storage(),
+        });
+        expect(unavailable.failures[0].code).toBe('LEGACY_MEDIA_ROOT_UNAVAILABLE');
+
+        const root = sourceRoot();
+        const missing = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(tenantDb([
+                document(Buffer.from('%PDF-1.7\nmanual')),
+            ], []).db),
+            storage: storage(),
+        });
+        expect(missing.failures[0].code).toBe('LEGACY_MEDIA_SOURCE_MISSING');
+    });
+
+    it('migrates valid legacy JPEG photos under the tenant-owned maintenance-photo prefix', async () => {
+        const root = sourceRoot();
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00]);
+        writeSource(root, 'photos/photo-1.jpg', jpeg);
+        const photos = [photo()];
+        const database = tenantDb([], photos);
+        const objectStorage = storage();
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(database.db),
+            storage: objectStorage,
+        });
+
+        expect(summary).toMatchObject({ migrated: 1, failures: [] });
+        expect(photos[0].filePath).toMatch(/^company-1\/maintenance-photos\/legacy-photo-/);
+        expect(objectStorage.write).toHaveBeenCalledWith(
+            photos[0].filePath,
+            jpeg,
+            'image/jpeg',
+        );
+        expect(database.db.photo.updateMany).toHaveBeenCalledOnce();
+    });
+
+    it('fails closed for invalid photo bytes before any object write', async () => {
+        const root = sourceRoot();
+        writeSource(root, 'photos/photo-1.jpg', Buffer.from('not a JPEG'));
+        const objectStorage = storage();
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(tenantDb([], [photo()]).db),
+            storage: objectStorage,
+        });
+
+        expect(summary.failures[0].code).toBe('LEGACY_MEDIA_MAGIC_INVALID');
+        expect(objectStorage.write).not.toHaveBeenCalled();
+    });
+
+    it('records an already-migrated row only when its tenant ledger is present', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const objectKey = `company-1/manuals/legacy-document-${crypto.createHash('sha256').update('document-1').digest('hex').slice(0, 32)}-${crypto.createHash('sha256').update(pdf).digest('hex').slice(0, 24)}.pdf`;
+        const ledger: LedgerRow = {
+            id: 'ledger-existing',
+            companyId: 'company-1',
+            resourceType: 'DOCUMENT',
+            resourceId: 'document-1',
+            legacyPath: 'uploads/manuals/manual.pdf',
+            objectKey,
+            sourceSha256: crypto.createHash('sha256').update(pdf).digest('hex'),
+            sourceSize: pdf.length,
+            sourceDeletedAt: null,
+            createdAt: new Date(),
+        };
+        const database = tenantDb([document(pdf)], [], [ledger]);
+        database.db.$queryRaw.mockResolvedValue([{ id: 'document-1', filePath: objectKey }]);
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(database.db),
+            storage: storage(),
+        });
+
+        expect(summary).toMatchObject({ migrated: 0, alreadyMigrated: 1, failures: [] });
+        expect(database.db.document.updateMany).not.toHaveBeenCalled();
+        expect(database.db.protectedMediaMigration.create).not.toHaveBeenCalled();
     });
 });

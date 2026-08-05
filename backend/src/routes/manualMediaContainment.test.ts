@@ -1,5 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { InvalidManualFileError } from '../services/manualFileValidation';
 
 const {
     mockGetTenantPrisma,
@@ -82,6 +83,12 @@ vi.mock('multer', () => {
     };
     multer.diskStorage = vi.fn(() => ({}));
     multer.memoryStorage = vi.fn(() => ({}));
+    multer.MulterError = class MulterError extends Error {
+        constructor(readonly code: string) {
+            super(code);
+            this.name = 'MulterError';
+        }
+    };
     return { default: multer };
 });
 vi.mock('express-rate-limit', () => ({
@@ -1276,6 +1283,30 @@ describe('manual authenticated media containment', () => {
             params: { id: 'manual-a' },
         }, afterHeaders);
         expect(afterHeaders.body).toBeUndefined();
+    });
+
+    it('formats multipart validation errors before the upload handler runs', () => {
+        const layer = (manualsRouter as any).stack.find(
+            (entry: any) => entry.route?.path === '/' && entry.route.methods.post,
+        );
+        const errorMiddleware = layer.route.stack.find(
+            (entry: any) => entry.handle.name === 'manualUploadErrorMiddleware',
+        )?.handle;
+        const invalidRes = response();
+        const invalidNext = vi.fn();
+
+        errorMiddleware(new InvalidManualFileError('declaration mismatch'), {}, invalidRes, invalidNext);
+
+        expect(invalidRes.statusCode).toBe(415);
+        expect(invalidRes.body).toEqual({
+            error: { code: 'MANUAL_FILE_INVALID', message: 'declaration mismatch' },
+        });
+        expect(invalidNext).not.toHaveBeenCalled();
+
+        const emptyRes = response();
+        const emptyNext = vi.fn();
+        errorMiddleware(undefined, {}, emptyRes, emptyNext);
+        expect(emptyNext).toHaveBeenCalledOnce();
     });
 
     it.each([
