@@ -19,6 +19,9 @@ test('PITR base backup creates an encrypted signed physical recovery point', () 
     assert.match(source, /last-pitr-base\.json/);
     assert.match(source, /start_wal/);
     assert.match(source, /end_wal/);
+    assert.match(source, /trap cleanup EXIT/);
+    assert.match(source, /trap 'exit 143' TERM/);
+    assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
 });
 
 test('PITR base dry-run is provider-safe', () => {

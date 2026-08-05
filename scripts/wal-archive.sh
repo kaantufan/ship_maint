@@ -123,7 +123,10 @@ cleanup() {
     [ -z "$PLAIN_TEMP" ] || rm -f -- "$PLAIN_TEMP"
     rm -f -- "$RCLONE_CONTRACT"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 verify_local_wal_set() {
     local archive_name="$1"

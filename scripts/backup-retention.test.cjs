@@ -12,7 +12,16 @@ const retentionLibrary = path.join(root, 'scripts/lib/backup-retention.sh');
 const b2LifecycleLibrary = path.join(root, 'scripts/lib/b2-lifecycle.sh');
 const backupManifestLibrary = path.join(root, 'scripts/lib/backup-manifest.sh');
 const backupScript = path.join(root, 'scripts/backup.sh');
+const backupSource = fs.readFileSync(backupScript, 'utf8');
 const restoreOffsiteScript = path.join(root, 'scripts/restore-offsite.sh');
+
+test('uploads backup uses a stopped-writer-safe one-off volume reader', () => {
+  assert.match(
+    backupSource,
+    /docker compose -f "\$\{COMPOSE_FILE\}" run --rm --no-deps --entrypoint \/bin\/sh backend/,
+  );
+  assert.doesNotMatch(backupSource, /exec -T backend[\s\\]*\n[\s]*tar czf - \/app\/uploads/);
+});
 
 const policyRelevantB2RcloneContractOverrides = [
   ['TYPE', 's3'],

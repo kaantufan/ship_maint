@@ -22,9 +22,28 @@ test('database transfer contract freezes source and binds restore to signed exac
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);
+  assert.match(source, /trap cleanup EXIT/);
+  assert.match(source, /trap 'exit 129' HUP/);
+  assert.match(source, /trap 'exit 130' INT/);
+  assert.match(source, /trap 'exit 143' TERM/);
+  assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
   const cleanup = source.match(/cleanup\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
   assert.match(cleanup, /SOURCE_CAPTURE_STARTED[\s\S]*stop backend worker/);
   assert.match(cleanup, /RESTORE_STARTED[\s\S]*stop backend worker/);
+});
+
+test('signal handlers terminate destructive execution before later commands run', () => {
+  for (const [signal, expectedStatus] of [['HUP', 129], ['INT', 130], ['TERM', 143]]) {
+    const result = spawnSync('bash', ['-c', [
+      "trap 'exit 129' HUP",
+      "trap 'exit 130' INT",
+      "trap 'exit 143' TERM",
+      `kill -${signal} $$`,
+      "printf 'destructive_flow_continued\\n'",
+    ].join('; ')], { encoding: 'utf8' });
+    assert.equal(result.status, expectedStatus, `${signal}: ${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /destructive_flow_continued/);
+  }
 });
 
 test('source capture dry-run has no provider or database side effect', () => {
