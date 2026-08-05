@@ -62,6 +62,12 @@ module.exports = [
         },
     },
     {
+        files: ['scripts/mobile-security/**/*.mjs'],
+        languageOptions: {
+            sourceType: 'module',
+        },
+    },
+    {
         files: ['scripts/landing/public-src/js/**/*.js'],
         languageOptions: {
             sourceType: 'module',
@@ -76,7 +82,9 @@ module.exports = [
         languageOptions: {
             sourceType: 'script',
             globals: {
+                CSS: 'readonly',
                 document: 'readonly',
+                IntersectionObserver: 'readonly',
                 window: 'readonly',
                 requestAnimationFrame: 'readonly',
             },
