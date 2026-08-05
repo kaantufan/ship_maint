@@ -29,7 +29,7 @@ test('release 100-user profile locks the two scenarios and thresholds', () => {
   assert.match(source, /requestIterations:\s*MAIN_REQUEST_ITERATIONS/);
   assert.match(source, /dropped_iterations\{scenario:main\}[^\n]*count==0/);
   assert.match(source, /http_req_failed\{scenario:main\}[^\n]*rate<0\.001/);
-  assert.match(source, /main_duration[^\n]*p\(95\)<500/);
+  assert.match(source, /main_duration[^\n]*p\(95\)<400/);
   assert.match(source, /main_failures[^\n]*rate<0\.001/);
   assert.match(source, /main_429s[^\n]*count==0/);
   assert.doesNotMatch(source, /__ENV\.(?:LOAD_VUS|LOAD_DURATION|LOAD_RATE|MAX_VUS)/);
@@ -76,7 +76,7 @@ test('owner-injected threshold fault exits through k6 without relaxing the produ
   assert.match(source, /releaseTestForcedThreshold\.add\(1/);
   assert.match(source, /thresholdFault[\s\S]*vus:\s*100[\s\S]*iterations:\s*1/);
   assert.match(source, /main_iterations[^\n]*count==30000/);
-  assert.match(source, /main_duration[^\n]*p\(95\)<500/);
+  assert.match(source, /main_duration[^\n]*p\(95\)<400/);
 });
 
 test('installed k6 accepts the locked profile with an exact external identity set', (t) => {
