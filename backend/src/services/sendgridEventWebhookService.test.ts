@@ -147,7 +147,7 @@ describe('SendGrid batch outcome', () => {
         expect(ingest).toHaveBeenCalledTimes(2);
     });
 
-    it('records spam_report as an immediate aggregate-only signal before ingestion', async () => {
+    it('records spam_report as an immediate aggregate-only signal only after invitation ingestion resolves', async () => {
         const receivedAt = new Date('2026-07-20T12:00:00.000Z');
         const spam = {
             canonical: {
@@ -163,17 +163,49 @@ describe('SendGrid batch outcome', () => {
         };
         const callOrder: string[] = [];
         const recordImmediateSignal = vi.fn(async () => { callOrder.push('signal'); });
-        const ingest = vi.fn(async () => { callOrder.push('ingest'); return { duplicate: false }; });
+        const ingest = vi.fn(async () => {
+            callOrder.push('ingest');
+            return { duplicate: false, outboxEventType: 'TENANT_ACCESS_INVITATION' };
+        });
 
         await expect(processSendGridBatch([spam], ingest, receivedAt, { recordImmediateSignal }))
             .resolves.toMatchObject({ statusCode: 204 });
-        expect(callOrder).toEqual(['signal', 'ingest']);
+        expect(callOrder).toEqual(['ingest', 'signal']);
         expect(recordImmediateSignal).toHaveBeenCalledWith({
             signalType: 'SPAM_REPORT',
             eventIdentityHash: 'x'.repeat(43),
             occurredAt: new Date('2026-07-20T11:59:00.000Z'),
             receivedAt,
         });
+    });
+
+    it('does not emit spam_report for an invitation complaint rejected by the callback horizon', async () => {
+        const complained = {
+            canonical: {
+                version: 1 as const,
+                provider: 'sendgrid', eventId: 'hash', deliveryId: token,
+                status: 'complained' as const, occurredAt: '2026-07-20T11:59:00.000Z',
+            },
+            transportMessageId: `<${token}@mail.example>`,
+            eventIdHash: 'h'.repeat(43),
+        };
+        const ingest = vi.fn().mockResolvedValue({
+            duplicate: false,
+            callbackRejected: true,
+            outboxEventType: 'TENANT_ACCESS_INVITATION',
+        });
+        const recordImmediateSignal = vi.fn().mockResolvedValue(undefined);
+
+        await expect(processSendGridBatch(
+            [complained],
+            ingest,
+            new Date('2026-07-20T12:00:00.000Z'),
+            { recordImmediateSignal },
+        )).resolves.toEqual({
+            statusCode: 204,
+            counts: { applied: 0, duplicate: 0, permanentRejected: 1, transientFailed: 0 },
+        });
+        expect(recordImmediateSignal).not.toHaveBeenCalled();
     });
 
     it('fails the batch transiently when an immediate safety signal cannot be persisted', async () => {
@@ -186,11 +218,40 @@ describe('SendGrid batch outcome', () => {
             transportMessageId: `<${token}@mail.example>`,
             eventIdHash: 'x'.repeat(43),
         };
-        const ingest = vi.fn().mockResolvedValue({ duplicate: false });
+        const ingest = vi.fn().mockResolvedValue({
+            duplicate: false,
+            outboxEventType: 'TENANT_ACCESS_INVITATION',
+        });
         const recordImmediateSignal = vi.fn().mockRejectedValue(new Error('db unavailable'));
         const result = await processSendGridBatch([spam], ingest, new Date('2026-07-20T12:00:00.000Z'), { recordImmediateSignal });
         expect(result).toMatchObject({ statusCode: 503, counts: { transientFailed: 1 } });
-        expect(ingest).not.toHaveBeenCalled();
+        expect(ingest).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        'SECURITY_PASSWORD_RESET',
+        'SECURITY_DEVICE_DELETION_CONFIRMATION',
+        'PURCHASE_ORDER_APPROVAL_REQUIRED',
+    ])('does not let a complained %s event disable the invitation sender', async (outboxEventType) => {
+        const complained = {
+            canonical: {
+                version: 1 as const,
+                provider: 'sendgrid', eventId: 'hash', deliveryId: token,
+                status: 'complained' as const, occurredAt: '2026-07-20T11:59:00.000Z',
+            },
+            transportMessageId: `<${token}@mail.example>`,
+            eventIdHash: 'c'.repeat(43),
+        };
+        const ingest = vi.fn().mockResolvedValue({ duplicate: false, outboxEventType });
+        const recordImmediateSignal = vi.fn().mockResolvedValue(undefined);
+
+        await expect(processSendGridBatch(
+            [complained],
+            ingest,
+            new Date('2026-07-20T12:00:00.000Z'),
+            { recordImmediateSignal },
+        )).resolves.toMatchObject({ statusCode: 204, counts: { applied: 1 } });
+        expect(recordImmediateSignal).not.toHaveBeenCalled();
     });
 
     it('uses the native provider ingress and reports a mixed-stream violation through the shared monitor', async () => {
@@ -227,8 +288,17 @@ describe('SendGrid batch outcome', () => {
             transportMessageId: processed.transportMessageId,
             callbackHorizonMs: 180 * 24 * 60 * 60 * 1000,
             receivedAt,
-            allowedOutboxEventTypes: ['TENANT_ACCESS_INVITATION'],
+            allowedOutboxEventTypes: expect.arrayContaining([
+                'TENANT_ACCESS_INVITATION',
+                'SECURITY_PASSWORD_RESET',
+                'SECURITY_NEW_DEVICE_LOGIN',
+                'SECURITY_DEVICE_DELETION_CONFIRMATION',
+                'MATERIAL_REQUEST_SUBMITTED',
+                'PURCHASE_ORDER_APPROVAL_REQUIRED',
+                'PURCHASE_ORDER_RECEIVED',
+            ]),
             providerSafetyStateId: 'sendgrid:tenant-access-invitation',
+            onResolvedOutboxEventType: expect.any(Function),
             onMixedStreamViolation: expect.any(Function),
         });
         expect(recordImmediateSignal).toHaveBeenCalledWith({

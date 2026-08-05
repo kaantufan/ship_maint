@@ -6,7 +6,10 @@ import {
     type EmailDeliveryIngestionResult,
     type EmailDeliveryWebhookPayload,
 } from './emailDeliveryWebhookService';
-import { TENANT_ACCESS_INVITATION_EVENT } from './tenantAccessInvitationDelivery';
+import {
+    SENDGRID_INVITATION_OUTBOX_EVENT_TYPE,
+    SENDGRID_TRANSACTIONAL_OUTBOX_EVENT_TYPES,
+} from './sendgridTransactionalStreams';
 import {
     recordSendGridImmediateSignal,
     SENDGRID_PROVIDER_STATE_ID,
@@ -56,6 +59,10 @@ export interface SendGridBatchMonitoringDependencies {
         occurredAt: Date;
         receivedAt: Date;
     }): Promise<unknown>;
+}
+
+interface SendGridIngestionResult extends EmailDeliveryIngestionResult {
+    outboxEventType?: string;
 }
 
 export function verifySendGridSignature(
@@ -170,20 +177,22 @@ export function verifyAndNormalizeSendGridBatch(
 
 export async function processSendGridBatch(
     events: readonly SendGridNormalizedEvent[],
-    ingest?: (event: SendGridNormalizedEvent) => Promise<EmailDeliveryIngestionResult>,
+    ingest?: (event: SendGridNormalizedEvent) => Promise<SendGridIngestionResult>,
     receivedAt = new Date(),
     monitoring: SendGridBatchMonitoringDependencies = {
         recordImmediateSignal: (input) => recordSendGridImmediateSignal(input),
     },
 ): Promise<SendGridBatchOutcome> {
-    const ingestEvent = ingest ?? ((event: SendGridNormalizedEvent) => {
+    const ingestEvent = ingest ?? (async (event: SendGridNormalizedEvent): Promise<SendGridIngestionResult> => {
         const occurredAt = new Date(event.canonical.occurredAt);
-        return ingestProviderEmailDeliveryEvent(event.canonical, {
+        let outboxEventType: string | undefined;
+        const result = await ingestProviderEmailDeliveryEvent(event.canonical, {
             transportMessageId: event.transportMessageId,
             callbackHorizonMs: SENDGRID_CALLBACK_HORIZON_MS,
             receivedAt,
-            allowedOutboxEventTypes: [TENANT_ACCESS_INVITATION_EVENT],
+            allowedOutboxEventTypes: SENDGRID_TRANSACTIONAL_OUTBOX_EVENT_TYPES,
             providerSafetyStateId: SENDGRID_PROVIDER_STATE_ID,
+            onResolvedOutboxEventType: (resolved) => { outboxEventType = resolved; },
             onMixedStreamViolation: () => monitoring.recordImmediateSignal({
                 signalType: 'MIXED_STREAM',
                 eventIdentityHash: event.eventIdHash,
@@ -191,11 +200,17 @@ export async function processSendGridBatch(
                 receivedAt,
             }).then(() => undefined),
         });
+        return { ...result, outboxEventType };
     });
     const counts = { applied: 0, duplicate: 0, permanentRejected: 0, transientFailed: 0 };
     for (const event of events) {
         try {
-            if (event.canonical.status === 'complained') {
+            const result = await ingestEvent(event);
+            if (
+                event.canonical.status === 'complained'
+                && result.outboxEventType === SENDGRID_INVITATION_OUTBOX_EVENT_TYPE
+                && !result.callbackRejected
+            ) {
                 await monitoring.recordImmediateSignal({
                     signalType: 'SPAM_REPORT',
                     eventIdentityHash: event.eventIdHash,
@@ -203,7 +218,6 @@ export async function processSendGridBatch(
                     receivedAt,
                 });
             }
-            const result = await ingestEvent(event);
             if (result.callbackRejected) counts.permanentRejected += 1;
             else if (result.duplicate) counts.duplicate += 1;
             else counts.applied += 1;

@@ -18,6 +18,24 @@ import {
 const NOW = new Date('2026-07-20T12:00:00.000Z');
 
 describe('SendGrid deliverability health evaluation', () => {
+    it('observes all recognized transactional streams while invitation thresholds stay isolated', () => {
+        const result = evaluateSendGridHealth(NOW, [
+            { status: 'BOUNCED', eventType: 'SECURITY_PASSWORD_RESET', occurredAt: new Date(NOW.getTime() - 1) },
+            { status: 'DROPPED', eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED', occurredAt: new Date(NOW.getTime() - 2) },
+            { status: 'PROVIDER_DELIVERED', eventType: 'TENANT_ACCESS_INVITATION', occurredAt: new Date(NOW.getTime() - 3) },
+        ]);
+
+        expect(result.triggers).toEqual([]);
+        expect(result.metrics).toMatchObject({
+            transactionalEvents24h: 3,
+            transactionalDelivered24h: 1,
+            transactionalBounced24h: 1,
+            transactionalDropped24h: 1,
+            invitationEvents24h: 1,
+            securityEvents24h: 1,
+            procurementEvents24h: 1,
+        });
+    });
     it('uses exact half-open UTC windows and one frozen run time', () => {
         const result = evaluateSendGridHealth(NOW, [
             { status: 'BOUNCED', occurredAt: new Date(NOW.getTime() - SENDGRID_MONITOR_WINDOWS_MS.HOUR) },
@@ -99,7 +117,7 @@ describe('SendGrid deliverability health evaluation', () => {
     });
 });
 
-function durableHarness(events: Array<{ normalizedStatus: string; occurredAt: Date }> = []) {
+function durableHarness(events: Array<{ normalizedStatus: string; occurredAt: Date; outbox?: { eventType: string } }> = []) {
     let state: any = {
         id: SENDGRID_PROVIDER_STATE_ID,
         senderDisabled: false,
@@ -159,18 +177,24 @@ describe('SendGrid durable provider incident lifecycle', () => {
         const h = durableHarness(Array.from({ length: 3 }, (_, index) => ({
             normalizedStatus: 'BOUNCED',
             occurredAt: new Date(NOW.getTime() - 1_000 - index),
+            outbox: { eventType: 'TENANT_ACCESS_INVITATION' },
         })));
         await runSendGridDeliverabilityMonitor(NOW, h.db);
         expect(h.db.emailDeliveryEvent.findMany).toHaveBeenCalledWith({
             where: {
                 provider: 'sendgrid',
-                outbox: { eventType: 'TENANT_ACCESS_INVITATION' },
+                outbox: { eventType: { in: expect.arrayContaining([
+                    'TENANT_ACCESS_INVITATION',
+                    'SECURITY_PASSWORD_RESET',
+                    'SECURITY_DEVICE_DELETION_CONFIRMATION',
+                    'PURCHASE_ORDER_APPROVAL_REQUIRED',
+                ]) } },
                 occurredAt: {
                     gte: new Date(NOW.getTime() - SENDGRID_MONITOR_WINDOWS_MS.DAY),
                     lt: NOW,
                 },
             },
-            select: { normalizedStatus: true, occurredAt: true },
+            select: { normalizedStatus: true, occurredAt: true, outbox: { select: { eventType: true } } },
         });
         expect(h.tx.platformProviderIncident.create).toHaveBeenCalledOnce();
         expect(h.incident).toMatchObject({

@@ -162,6 +162,7 @@ function assertVerificationKeyIsolation(env: NodeJS.ProcessEnv): void {
         env.EMAIL_DELIVERY_WEBHOOK_SECRET || '',
         env.EMAIL_DELIVERY_CORRELATION_SECRET || '',
         env.EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS || '',
+        env.SMTP_PASS || '',
         env.SENDGRID_INVITATION_SMTP_API_KEY || '',
     ].filter(Boolean);
 
@@ -183,9 +184,27 @@ function assertInvitationApiKeyIsolation(env: NodeJS.ProcessEnv): void {
     }
 }
 
+function assertDefaultSmtpCredentialIsolation(env: NodeJS.ProcessEnv): void {
+    const smtpCredential = env.SMTP_PASS;
+    if (!smtpCredential) return;
+
+    const forbiddenRoles = [
+        'JWT_SECRET',
+        'ADMIN_JWT_SECRET',
+        'ADMIN_SESSION_HMAC_SECRET',
+        'EMAIL_DELIVERY_WEBHOOK_SECRET',
+        'EMAIL_DELIVERY_CORRELATION_SECRET',
+        'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS',
+        'SENDGRID_INVITATION_SMTP_API_KEY',
+    ] as const;
+    const reusedRole = forbiddenRoles.find((role) => Boolean(env[role]) && env[role] === smtpCredential);
+    if (reusedRole) throw new Error(`SMTP_PASS must not reuse ${reusedRole}.`);
+}
+
 export function validateSendGridStartup(env: NodeJS.ProcessEnv = process.env): void {
     const webhook = loadSendGridWebhookConfig(env);
     const smtp = loadSendGridInvitationSmtpConfig(env);
+    assertDefaultSmtpCredentialIsolation(env);
     if (webhook.enabled && !smtp.enabled) throw new Error('SENDGRID_EVENT_WEBHOOK_ENABLED requires SENDGRID_INVITATION_SMTP_ENABLED.');
     if (smtp.enabled && !webhook.enabled) throw new Error('SENDGRID_INVITATION_SMTP_ENABLED requires SENDGRID_EVENT_WEBHOOK_ENABLED.');
     if (webhook.enabled || smtp.enabled) {
