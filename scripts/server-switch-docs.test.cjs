@@ -45,6 +45,7 @@ test('HTML summary preserves branch, window, RPO/RTO, write block, and rollback 
 test('operator runbook uses implemented commands and explicit external approval stops', () => {
   for (const required of [
     'bootstrap-host.sh --dry-run', 'deploy.sh --bootstrap-empty-host',
+    'SSH_ACCESS_CONFIRMATION_REQUIRED', '--confirm-ssh-access',
     'set-cutover-write-mode.sh', 'bootstrap:platform-admin', 'wal-archive.sh',
     'pitr-base-backup.sh', 'pitr-drill.sh', 'commission-identity-email.mjs',
     'install-production-schedules.sh', 'record-monitor-alert-evidence.sh',
@@ -52,6 +53,7 @@ test('operator runbook uses implemented commands and explicit external approval 
     'run-server-switch-candidate-gate.sh --dry-run', 'verify-server-switch-candidate-receipt.sh',
     'CONFIRM_MONITOR_ALERT_DELIVERED', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
+    'set-cutover-write-mode.sh --dry-run', '--approval-token',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.match(runbook, /--state-dir \/home\/kaan\/\.local\/state\/neryth/);
   assert.doesNotMatch(runbook, /--state-dir \/var\/lib\/neryth/);
