@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Neryth Server Switch üretim devreye alma yönetici özeti">
+  <title>Neryth Server Switch · Yönetici Özeti</title>
+  <style>
+    :root { color-scheme: light; --ink:#10231e; --muted:#54645f; --paper:#f4f7f5; --card:#fff; --line:#d8e2de; --accent:#086b55; --warn:#a64b00; --bad:#a52a2a; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:16px/1.6 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:var(--ink); background:var(--paper); }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto 64px; }
+    header,section { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:clamp(20px,4vw,42px); margin-bottom:18px; }
+    h1,h2,h3 { line-height:1.2; margin-top:0; }
+    h1 { font-size:clamp(2rem,5vw,4rem); letter-spacing:-.04em; max-width:14ch; }
+    h2 { font-size:clamp(1.35rem,3vw,2rem); }
+    p { max-width:78ch; }
+    a { color:var(--accent); }
+    .eyebrow { color:var(--accent); font-weight:750; letter-spacing:.08em; text-transform:uppercase; font-size:.78rem; }
+    .lead { font-size:1.15rem; color:var(--muted); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+    .metric { border:1px solid var(--line); border-radius:14px; padding:16px; }
+    .metric strong { display:block; font-size:1.35rem; }
+    .metric span { color:var(--muted); font-size:.9rem; }
+    .flow { display:grid; gap:10px; padding:0; list-style:none; counter-reset:step; }
+    .flow li { border-left:4px solid var(--accent); background:#f7fbf9; padding:12px 16px; }
+    .flow li::before { counter-increment:step; content:counter(step) ". "; font-weight:800; color:var(--accent); }
+    table { width:100%; border-collapse:collapse; font-size:.94rem; }
+    th,td { text-align:left; vertical-align:top; padding:11px; border-bottom:1px solid var(--line); }
+    th { background:#edf5f2; }
+    .no-go { color:var(--bad); font-weight:750; }
+    .warning { border-left:5px solid var(--warn); padding:14px 16px; background:#fff8ef; }
+    code { background:#edf3f1; padding:.12rem .35rem; border-radius:5px; }
+    footer { color:var(--muted); text-align:center; font-size:.88rem; }
+    @media (max-width:700px) { main { width:min(100% - 18px,1120px); margin-top:9px; } header,section { border-radius:12px; padding:18px; } .table-wrap { overflow-x:auto; } }
+    @media print { body { background:#fff; } main { width:100%; margin:0; } header,section { break-inside:avoid; box-shadow:none; } a { color:inherit; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Neryth · Server Switch</p>
+    <h1>Kontrollü üretim geçişi</h1>
+    <p class="lead">Hostinger KVM 4 Almanya / Ubuntu 24.04 / PostgreSQL 16 + pgvector hedefi için, kimlik ve gerçek mail tesliminden PITR ve rollback sınırına kadar uygulanabilir yönetici özeti.</p>
+    <p><strong>Yetkili kaynak:</strong> <a href="neryth_server_switch_plan.md">neryth_server_switch_plan.md</a> · <strong>Operatör runbook:</strong> <a href="docs/runbooks/server-switch-runbook.md">server-switch-runbook.md</a></p>
+    <div class="grid" aria-label="Temel hedefler">
+      <div class="metric"><strong>server_switch</strong><span>Yetkili branch; exact-SHA deploy</span></div>
+      <div class="metric"><strong>Pazar 02:00–04:00</strong><span>Europe/Istanbul cutover penceresi</span></div>
+      <div class="metric"><strong>İlk 60 dk blocked</strong><span>Yeni sistem business write kabul etmez</span></div>
+      <div class="metric"><strong>RPO ≤ 1 saat</strong><span>Encrypted, signed WAL archive</span></div>
+      <div class="metric"><strong>RTO &lt; 4 saat</strong><span>Disposable PG16/pgvector PITR drill</span></div>
+    </div>
+  </header>
+
+  <section>
+    <h2>Geçiş sözleşmesi</h2>
+    <ol class="flow">
+      <li>Kullanıcının kirli çalışma dosyaları korunur; uygulama temiz worktree’de hazırlanır.</li>
+      <li>Canlı SHA doğrulanır; ayrışma varsa canlı baz üzerinde release-overlay oluşturulur.</li>
+      <li>Full test, security, E2E, rehearsal ve 100 VU kapıları exact SHA’da geçer.</li>
+      <li>Yeni origin 60 dakika <code>CUTOVER_WRITE_MODE=blocked</code> gözlenir.</li>
+      <li>Kimlik, mail, isolation, storage, monitor ve recovery gate’leri GO verirse writes açılır.</li>
+      <li>İlk write sonrası DNS-only rollback yasaktır; forward-fix/PITR/uzlaştırma seçilir.</li>
+      <li>Eski sistem yedi günlük gözlemden ve ayrı onaydan sonra emekli edilir.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Kimlik ve mail release gate’i</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Kontrol</th><th>Geçme ölçütü</th></tr></thead>
+      <tbody>
+        <tr><td>Login</td><td>Shared host organization zorunlu; tenant host inference; cross-tenant duplicate ambiguity yok.</td></tr>
+        <tr><td>Kayıt/kullanıcı/personel</td><td><code>/register</code> 403 ve side-effect sıfır; create yalnız <code>/tenant-access</code>; legacy personnel create 400.</td></tr>
+        <tr><td>Email doğrulama</td><td>Invitation token tek kullanım; expiry ve replay reddi; ilk parola policy uyumlu.</td></tr>
+        <tr><td>Parola</td><td>8–128 + büyük/küçük/rakam; current doğrulama; reuse reddi; refresh/device revocation.</td></tr>
+        <tr><td>Forgot/reset</td><td>Anti-enumeration aynı 200 ve ≥800 ms; gerçek inbox reset; expired/replay reddi.</td></tr>
+        <tr><td>SendGrid feedback</td><td>ECDSA/timestamp/correlation; delivery aileleri; complaint suppression; invalid callback sender’ı kapatamaz.</td></tr>
+        <tr><td>Gerçek teslim</td><td>Inbox, spam dışı görünüm, SPF, DKIM, DMARC ve feedback assertion’larının tümü PASS.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Veri ve kurtarma</h2>
+    <div class="grid">
+      <div class="metric"><strong>Ayrı app bucket</strong><span>Private manual/photo object storage; key API’den çıkmaz</span></div>
+      <div class="metric"><strong>Ayrı backup bucket</strong><span>SSE-B2 + Object Lock + lifecycle read-back</span></div>
+      <div class="metric"><strong>Nightly signed set</strong><span>Encrypted DB/uploads + signature-last commit</span></div>
+      <div class="metric"><strong>Hourly WAL</strong><span>Remote commit olmadan plaintext spool silinmez</span></div>
+    </div>
+    <p>Delete işlemleri resource row ve durable outbox’ı aynı transaction’da yazar. Provider arızası client’a yanlış 500 üretmez; 202 pending ve bounded retry kullanılır. PITR drill migration, extension, kritik sayımlar, vector query ve release-image application smoke çalıştırır.</p>
+  </section>
+
+  <section>
+    <h2>NO-GO özeti</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Gate</th><th>NO-GO koşulu</th></tr></thead>
+      <tbody>
+        <tr><td>Release</td><td class="no-go">SHA veya image digest uyuşmazlığı</td></tr>
+        <tr><td>Isolation/RBAC</td><td class="no-go">Herhangi bir cross-tenant/facility leak veya yetki yükseltme</td></tr>
+        <tr><td>Identity/mail</td><td class="no-go">Kayıt yan etkisi, replay, gerçek teslim veya signed feedback hatası</td></tr>
+        <tr><td>Recovery</td><td class="no-go">Backup/WAL stale, imza/provenance hatası veya PITR ≥4 saat</td></tr>
+        <tr><td>Monitoring</td><td class="no-go">Failure alert ya da bağımsız uptime teslim edilemiyor</td></tr>
+        <tr><td>Blocked hour</td><td class="no-go">Kritik hata, write sızıntısı veya callback retry sözleşmesi bozuk</td></tr>
+      </tbody>
+    </table></div>
+    <p class="warning"><strong>Rollback sınırı:</strong> İlk yeni-sistem write’ından önce eski origin’e kontrollü DNS dönüşü mümkündür. İlk write’dan sonra eski origin stale olur; DNS’i tek başına geri çevirmek split-brain ve veri kaybı riski taşır.</p>
+  </section>
+
+  <section>
+    <h2>External onay sınırı</h2>
+    <p>Hostinger provision, production secret, SendGrid/Cloudflare/B2/Sentry mutation, DNS cutover, veri reset ve eski sunucu retirement işlemleri kod uygulamasına dahil değildir. Her birinin ilk mutation’ından hemen önce ürün sahibinin açık onayı alınır.</p>
+  </section>
+
+  <footer>Özet belge · Çelişkide Markdown master plan yetkilidir.</footer>
+</main>
+</body>
+</html>
