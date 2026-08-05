@@ -12,6 +12,7 @@ test('production monitor covers release, dependencies, queues, delivery, recover
     'release-image-digests.json', 'deployed-sha', 'check_containers', 'check_tls_certificate',
     'check_queue_lag', 'platform_provider_states', 'last-backup.json', 'last-wal-archive.json',
     'check_sentry_probe', 'send_failure_alert', 'send_uptime_heartbeat',
+    'last-monitor-success.json', 'write_monitor_success_marker',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
@@ -27,6 +28,13 @@ test('independent uptime heartbeat only runs on the success path', () => {
   assert.ok(errorBranch > 0 && heartbeat > errorBranch);
 });
 
+test('monitor serializes runs and production required flags cannot be disabled', () => {
+  assert.match(source, /flock -n 9/);
+  assert.match(source, /Another production monitor run is active/);
+  assert.match(source, /ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
+  assert.match(source, /must be true in production/);
+});
+
 test('secret probe URLs use an owner-only curl config instead of process arguments', () => {
   assert.match(source, /curl_secret_url/);
   assert.match(source, /chmod 600 "\$config_file"/);
@@ -37,6 +45,7 @@ test('secret probe URLs use an owner-only curl config instead of process argumen
 test('production template enables fail-closed alert and recovery monitoring', () => {
   for (const required of [
     'NERYTH_STATE_DIR=/home/kaan/.local/state/neryth',
+    'NODE_ENV=production',
     'WAL_ARCHIVE_MAX_AGE_SECONDS=3900',
     'PITR_RTO_MAX_SECONDS=14400',
     'ALERT_EMAIL_TO=support.neryth@gmail.com',
