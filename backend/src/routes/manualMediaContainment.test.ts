@@ -901,12 +901,27 @@ describe('manual authenticated media containment', () => {
     });
 
     it('formats multipart validation errors before the upload handler runs', () => {
-        const layer = (manualsRouter as any).stack.find(
-            (entry: any) => entry.route?.path === '/' && entry.route.methods.post,
+        type ErrorMiddleware = (
+            error: unknown,
+            req: unknown,
+            res: ReturnType<typeof response>,
+            next: () => void,
+        ) => void;
+        type RouterLayer = {
+            route?: {
+                path: string;
+                methods: Record<string, boolean>;
+                stack: Array<{ handle: ErrorMiddleware & { name: string } }>;
+            };
+        };
+        const layer = (manualsRouter as unknown as { stack: RouterLayer[] }).stack.find(
+            (entry) => entry.route?.path === '/' && entry.route.methods.post,
         );
+        if (!layer?.route) throw new Error('POST / route not found');
         const errorMiddleware = layer.route.stack.find(
-            (entry: any) => entry.handle.name === 'manualUploadErrorMiddleware',
+            (entry) => entry.handle.name === 'manualUploadErrorMiddleware',
         )?.handle;
+        if (!errorMiddleware) throw new Error('manual upload error middleware not found');
         const invalidRes = response();
         const invalidNext = vi.fn();
 
