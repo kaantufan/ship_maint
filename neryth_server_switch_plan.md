@@ -358,9 +358,22 @@ node scripts/check-ops-security.cjs
 npm run test:e2e
 ```
 
-Release rehearsal ve `stress-test/scripts/07-release-100vu.js` gerçek aday runtime’a karşı koşar.
-Hedef p95 `<400 ms`, hata oranı `<%0,5`; tenant/facility isolation veya RBAC hatası için tolerans
-sıfırdır. DB-backed opt-in testler gerçek PostgreSQL 16/pgvector disposable DB’de çalışır.
+`stress-test/scripts/07-release-100vu.js` production-built backend/DB’ye karşı beş dakikalık guarded
+yerel regresyon zarfıdır; kapasite veya SLA kanıtı diye sunulmaz. Ayrı
+`stress-test/scripts/08-server-switch-candidate-100vu.js` profili DNS değişmeden exact aday IP’ye
+HTTPS hostname/Host override ile tam 100 VU ve 30 dakika koşar. Bu dış soak Caddy/static teslimi ve
+global rate-limit’i delmeden seyrek DB-readiness yolunu ölçer; aynı koşuda üç taze VIEWER token’ıyla
+cross-tenant work-order `404`, same-tenant foreign-facility work-order `403` ve admin API-key yolu
+`403` negatif probe’ları yapılır. Böylece dış soak business-transaction kapasitesi diye abartılmaz;
+authenticated iş yükü kanıtı guarded yerel profil, E2E ve commissioning ile birlikte değerlendirilir.
+
+Dış aday gate’inde p95 `<400 ms`, HTTP/uygulama hata oranı `<%0,5`, `429=0`, dropped iteration `=0`
+ve isolation/RBAC hata toleransı `0`dır. Yük boyunca en az 118 read-only host örneği toplanır; CPU
+load/core `<0,85`, host memory `<%85`, disk `<%80`, container memory `<%80` kalır. Exact release SHA,
+backend/worker/frontend image ID’leri, target IP, Host override, süre, metrikler ve sanitized hostile
+sonuçları pinned GPG fingerprint ile imzalı receipt’e girer. Taze receipt ve imzası
+`verify-server-switch-candidate-receipt.sh` ile tekrar doğrulanmadan DNS fazı **NO-GO**dur.
+DB-backed opt-in testler gerçek PostgreSQL 16/pgvector disposable DB’de çalışır.
 
 Her task bağımsız spec ve code review alır. Critical/Important bulgu kapanmadan entegrasyon olmaz.
 Final branch security review ve hardened quality gate de ayrıca geçer.
@@ -414,6 +427,8 @@ parola ve tam email adresi içermez.
   kanıtı tamamlanır. Her iki modun dry-run’ı ortak read-only preflight’i gerçekten çalıştırır; üretilen
   input-digest token’ı apply sırasında mutation’dan hemen önce aynı girdilerle yeniden doğrulanır.
 - Signed target restore evidence oluşmadan DNS fazı NO-GO’dur; target write mode blocked kalır.
+- Son 24 saat içinde üretilmiş signed external-candidate receipt exact target IP/SHA ve üç runtime
+  image ID’si için yeniden doğrulanmadan Cloudflare mutation onayı istenmez.
 
 ### 02:00–02:15 — DNS origin değişimi
 
