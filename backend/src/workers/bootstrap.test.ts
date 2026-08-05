@@ -46,6 +46,7 @@ function processDependencies(
     overrides: Partial<WorkerProcessDependencies> = {}
 ): WorkerProcessDependencies {
     return {
+        validateStartup: vi.fn(),
         bootstrap: vi.fn().mockResolvedValue(undefined),
         refreshReadiness: vi.fn().mockResolvedValue(undefined),
         clearReadiness: vi.fn(),
@@ -194,7 +195,11 @@ describe('dedicated worker process lifecycle', () => {
 
         expect(deps.clearReadiness).toHaveBeenCalledOnce();
         expect(deps.registerShutdownHandlers).toHaveBeenCalledOnce();
+        expect(deps.validateStartup).toHaveBeenCalledOnce();
         expect(deps.bootstrap).toHaveBeenCalledOnce();
+        expect(deps.validateStartup).toHaveBeenCalledBefore(
+            deps.bootstrap as ReturnType<typeof vi.fn>
+        );
         expect(deps.refreshReadiness).toHaveBeenCalledOnce();
         expect(deps.logInfo).toHaveBeenCalledWith(
             '🔧 Worker container bootstrapped — listening on BullMQ queues'
@@ -205,6 +210,22 @@ describe('dedicated worker process lifecycle', () => {
         await expect(heartbeat?.()).resolves.toBeUndefined();
         expect(deps.refreshReadiness).toHaveBeenCalledTimes(2);
         expect(deps.logDebug).toHaveBeenCalledWith('Worker heartbeat', { initialized: true });
+    });
+
+    it('fails before queue bootstrap when production storage validation rejects startup', async () => {
+        const storageError = new Error('Production storage requires STORAGE_PROVIDER=s3');
+        const deps = processDependencies({
+            validateStartup: vi.fn(() => { throw storageError; }),
+        });
+
+        await expect(startWorkerContainerProcess(deps)).rejects.toThrow('process-exit:1');
+
+        expect(deps.bootstrap).not.toHaveBeenCalled();
+        expect(deps.refreshReadiness).not.toHaveBeenCalled();
+        expect(deps.clearReadiness).toHaveBeenCalledTimes(2);
+        expect(deps.logError).toHaveBeenCalledWith('💥 Worker bootstrap failed', {
+            error: storageError,
+        });
     });
 
     it('clears readiness and exits non-zero when initial bootstrap fails', async () => {

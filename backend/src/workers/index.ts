@@ -13,6 +13,7 @@ import { createDocumentWorker } from './documentWorker';
 import { createPredictionWorker } from './predictionWorker';
 import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
+import { validateStorageStartup } from '../config/storage';
 
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
@@ -337,6 +338,7 @@ export async function refreshWorkerReadiness(
 }
 
 export interface WorkerProcessDependencies {
+    validateStartup: () => void;
     bootstrap: () => Promise<void>;
     refreshReadiness: () => Promise<void>;
     clearReadiness: () => void;
@@ -349,6 +351,7 @@ export interface WorkerProcessDependencies {
 }
 
 const defaultProcessDependencies: WorkerProcessDependencies = {
+    validateStartup: () => { validateStorageStartup(process.env); },
     bootstrap: bootstrapWorkerContainer,
     refreshReadiness: refreshWorkerReadiness,
     clearReadiness: clearWorkerReadiness,
@@ -382,6 +385,7 @@ export async function startWorkerContainerProcess(
     dependencies.registerShutdownHandlers();
 
     try {
+        dependencies.validateStartup();
         await dependencies.bootstrap();
         await dependencies.refreshReadiness();
         dependencies.logInfo('🔧 Worker container bootstrapped — listening on BullMQ queues');
