@@ -1,0 +1,427 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import crypto from 'crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { IStorageService } from './storageService';
+import {
+    PROTECTED_MEDIA_SOURCE_CLEANUP_APPROVAL,
+    resolveLegacyProtectedMediaPath,
+    runProtectedMediaMigration,
+} from './protectedMediaMigrationService';
+
+type DocumentRow = {
+    id: string;
+    companyId: string;
+    filePath: string;
+    fileName: string;
+    fileType: string;
+    fileSize: number;
+};
+
+type PhotoRow = {
+    id: string;
+    companyId: string;
+    filePath: string;
+    fileName: string;
+};
+
+type LedgerRow = {
+    id: string;
+    companyId: string;
+    resourceType: 'DOCUMENT' | 'PHOTO';
+    resourceId: string;
+    legacyPath: string;
+    objectKey: string;
+    sourceSha256: string;
+    sourceSize: number;
+    sourceDeletedAt: Date | null;
+    createdAt: Date;
+};
+
+const temporaryRoots: string[] = [];
+
+afterEach(() => {
+    for (const root of temporaryRoots.splice(0)) {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+function sourceRoot(): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-protected-media-'));
+    fs.mkdirSync(path.join(root, 'manuals'));
+    fs.mkdirSync(path.join(root, 'photos'));
+    temporaryRoots.push(root);
+    return root;
+}
+
+function writeSource(root: string, relative: string, bytes: Buffer): void {
+    fs.writeFileSync(path.join(root, relative), bytes, { mode: 0o600 });
+}
+
+function document(bytes: Buffer, overrides: Partial<DocumentRow> = {}): DocumentRow {
+    return {
+        id: 'document-1',
+        companyId: 'company-1',
+        filePath: 'uploads/manuals/manual.pdf',
+        fileName: 'manual.pdf',
+        fileType: 'application/pdf',
+        fileSize: bytes.length,
+        ...overrides,
+    };
+}
+
+function photo(overrides: Partial<PhotoRow> = {}): PhotoRow {
+    return {
+        id: 'photo-1',
+        companyId: 'company-1',
+        filePath: '/uploads/photos/photo-1.jpg',
+        fileName: 'photo-1.jpg',
+        ...overrides,
+    };
+}
+
+function storage(): IStorageService & { objects: Map<string, Buffer> } {
+    const objects = new Map<string, Buffer>();
+    return {
+        objects,
+        upload: vi.fn(),
+        write: vi.fn(async (key: string, bytes: Buffer) => {
+            objects.set(key, Buffer.from(bytes));
+        }),
+        read: vi.fn(async (key: string) => {
+            const value = objects.get(key);
+            if (!value) throw Object.assign(new Error('missing'), { code: 'NoSuchKey' });
+            return Buffer.from(value);
+        }),
+        getSignedUrl: vi.fn(),
+        delete: vi.fn(async (key: string) => { objects.delete(key); }),
+        getFileSize: vi.fn(async (key: string) => objects.get(key)?.length || 0),
+    };
+}
+
+function tenantDb(
+    documents: DocumentRow[],
+    photos: PhotoRow[],
+    ledgers: LedgerRow[] = [],
+) {
+    let nextLedgerId = ledgers.length + 1;
+    const findByQuery = (query: any) => {
+        const [resourceId, companyId] = query.values as string[];
+        const row = [...documents, ...photos].find(
+            (candidate) => candidate.id === resourceId && candidate.companyId === companyId,
+        );
+        return row ? [{ id: row.id, filePath: row.filePath }] : [];
+    };
+    const matchesLegacy = (filePath: string) =>
+        filePath.startsWith('uploads/') || filePath.startsWith('/uploads/');
+    const db: any = {
+        document: {
+            findMany: vi.fn(async () => documents.filter((row) => matchesLegacy(row.filePath))),
+            findFirst: vi.fn(async ({ where }: any) => documents.find(
+                (row) => row.id === where.id && row.companyId === where.companyId,
+            ) || null),
+            updateMany: vi.fn(async ({ where, data }: any) => {
+                const row = documents.find((candidate) => (
+                    candidate.id === where.id
+                    && candidate.companyId === where.companyId
+                    && candidate.filePath === where.filePath
+                ));
+                if (!row) return { count: 0 };
+                row.filePath = data.filePath;
+                return { count: 1 };
+            }),
+            count: vi.fn(async ({ where }: any) => documents.filter(
+                (row) => row.companyId === where.companyId && row.filePath === where.filePath,
+            ).length),
+        },
+        photo: {
+            findMany: vi.fn(async () => photos.filter((row) => matchesLegacy(row.filePath))),
+            findFirst: vi.fn(async ({ where }: any) => photos.find(
+                (row) => row.id === where.id && row.companyId === where.companyId,
+            ) || null),
+            updateMany: vi.fn(async ({ where, data }: any) => {
+                const row = photos.find((candidate) => (
+                    candidate.id === where.id
+                    && candidate.companyId === where.companyId
+                    && candidate.filePath === where.filePath
+                ));
+                if (!row) return { count: 0 };
+                row.filePath = data.filePath;
+                return { count: 1 };
+            }),
+            count: vi.fn(async ({ where }: any) => photos.filter(
+                (row) => row.companyId === where.companyId && row.filePath === where.filePath,
+            ).length),
+        },
+        protectedMediaMigration: {
+            create: vi.fn(async ({ data }: any) => {
+                const row: LedgerRow = {
+                    id: `ledger-${nextLedgerId++}`,
+                    sourceDeletedAt: null,
+                    createdAt: new Date(),
+                    ...data,
+                };
+                ledgers.push(row);
+                return row;
+            }),
+            findFirst: vi.fn(async ({ where }: any) => ledgers.find((row) => (
+                row.companyId === where.companyId
+                && row.resourceType === where.resourceType
+                && row.resourceId === where.resourceId
+                && row.objectKey === where.objectKey
+            )) || null),
+            findMany: vi.fn(async () => ledgers.filter((row) => row.sourceDeletedAt === null)),
+            updateMany: vi.fn(async ({ where, data }: any) => {
+                const row = ledgers.find((candidate) => (
+                    candidate.id === where.id
+                    && candidate.companyId === where.companyId
+                    && candidate.sourceDeletedAt === null
+                ));
+                if (!row) return { count: 0 };
+                row.sourceDeletedAt = data.sourceDeletedAt;
+                return { count: 1 };
+            }),
+        },
+        $queryRaw: vi.fn(findByQuery),
+        $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(db)),
+    };
+    return { db, ledgers };
+}
+
+function platform(companyIds = ['company-1']) {
+    return {
+        company: {
+            findMany: vi.fn(async () => companyIds.map((id) => ({ id }))),
+        },
+    };
+}
+
+describe('protected media migration', () => {
+    it('dry-runs legacy manuals and photos without object or database mutation', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00]);
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        writeSource(root, 'photos/photo-1.jpg', jpeg);
+        const documents = [document(pdf)];
+        const photos = [photo()];
+        const database = tenantDb(documents, photos);
+        const objectStorage = storage();
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => database.db,
+            storage: objectStorage,
+        });
+
+        expect(summary).toMatchObject({ candidates: 2, migrated: 0, failures: [] });
+        expect(objectStorage.write).not.toHaveBeenCalled();
+        expect(database.db.$transaction).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);
+    });
+
+    it('applies a deterministic verified object key and commits CAS plus ledger atomically', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const documents = [document(pdf)];
+        const database = tenantDb(documents, []);
+        const objectStorage = storage();
+        const options = {
+            mode: 'apply' as const,
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => database.db,
+            storage: objectStorage,
+        };
+
+        const first = await runProtectedMediaMigration(options);
+        const migratedKey = documents[0].filePath;
+        const second = await runProtectedMediaMigration(options);
+
+        expect(first).toMatchObject({ candidates: 1, migrated: 1, failures: [] });
+        expect(second).toMatchObject({ candidates: 0, migrated: 0, failures: [] });
+        expect(migratedKey).toMatch(/^company-1\/manuals\/legacy-document-[a-f0-9]{32}-[a-f0-9]{24}\.pdf$/);
+        expect(objectStorage.objects.get(migratedKey)).toEqual(pdf);
+        expect(database.ledgers).toHaveLength(1);
+        expect(database.ledgers[0]).toMatchObject({
+            companyId: 'company-1',
+            resourceType: 'DOCUMENT',
+            resourceId: 'document-1',
+            legacyPath: 'uploads/manuals/manual.pdf',
+            objectKey: migratedKey,
+        });
+        expect(database.db.document.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: 'document-1',
+                companyId: 'company-1',
+                filePath: 'uploads/manuals/manual.pdf',
+            },
+            data: { filePath: migratedKey },
+        });
+        expect(database.db.$queryRaw).toHaveBeenCalledOnce();
+        expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);
+    });
+
+    it('keeps the legacy row and source when target verification fails', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const documents = [document(pdf)];
+        const database = tenantDb(documents, []);
+        const objectStorage = storage();
+        vi.mocked(objectStorage.read).mockResolvedValue(Buffer.from('corrupt'));
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => database.db,
+            storage: objectStorage,
+        });
+
+        expect(summary.failures).toEqual([expect.objectContaining({
+            resourceId: 'document-1',
+            code: 'PROTECTED_MEDIA_TARGET_MISMATCH',
+        })]);
+        expect(documents[0].filePath).toBe('uploads/manuals/manual.pdf');
+        expect(database.ledgers).toHaveLength(0);
+        expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);
+    });
+
+    it.each([
+        ['traversal', 'uploads/manuals/../secret.pdf', 'LEGACY_MEDIA_PATH_INVALID'],
+        ['wrong category', '/uploads/photos/manual.pdf', 'LEGACY_MEDIA_PATH_INVALID'],
+    ])('fails closed on %s source paths', async (_label, legacyPath, code) => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const database = tenantDb([document(pdf, { filePath: legacyPath })], []);
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => database.db,
+            storage: storage(),
+        });
+
+        expect(summary.failures[0].code).toBe(code);
+    });
+
+    it('rejects symlink sources, content confusion, and recorded-size drift', async () => {
+        const root = sourceRoot();
+        const outside = path.join(root, 'outside.pdf');
+        fs.writeFileSync(outside, '%PDF-1.7\noutside');
+        fs.symlinkSync(outside, path.join(root, 'manuals', 'manual.pdf'));
+        const bytes = Buffer.from('%PDF-1.7\noutside');
+        const symlinkDb = tenantDb([document(bytes)], []);
+
+        const symlink = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => symlinkDb.db,
+            storage: storage(),
+        });
+        expect(symlink.failures[0].code).toBe('LEGACY_MEDIA_SOURCE_UNSAFE');
+
+        fs.unlinkSync(path.join(root, 'manuals', 'manual.pdf'));
+        writeSource(root, 'manuals/manual.pdf', Buffer.from('MZ executable'));
+        const magicDb = tenantDb([document(Buffer.from('MZ executable'))], []);
+        const magic = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => magicDb.db,
+            storage: storage(),
+        });
+        expect(magic.failures[0].code).toBe('LEGACY_MEDIA_MAGIC_INVALID');
+
+        const sizeDb = tenantDb([document(Buffer.from('MZ executable'), { fileSize: 999 })], []);
+        const size = await runProtectedMediaMigration({
+            mode: 'dry-run',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => sizeDb.db,
+            storage: storage(),
+        });
+        expect(size.failures[0].code).toBe('LEGACY_MEDIA_SIZE_MISMATCH');
+    });
+
+    it('rejects a tenant-mismatched row before any storage write', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const database = tenantDb([document(pdf, { companyId: 'company-2' })], []);
+        const objectStorage = storage();
+
+        const summary = await runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => database.db,
+            storage: objectStorage,
+        });
+
+        expect(summary.failures[0].code).toBe('LEGACY_MEDIA_TENANT_MISMATCH');
+        expect(objectStorage.write).not.toHaveBeenCalled();
+    });
+
+    it('requires exact cleanup approval and only deletes after DB and target verification', async () => {
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const documents = [document(pdf, {
+            filePath: 'company-1/manuals/migrated.pdf',
+        })];
+        const objectStorage = storage();
+        objectStorage.objects.set('company-1/manuals/migrated.pdf', pdf);
+        const ledger: LedgerRow = {
+            id: 'ledger-1',
+            companyId: 'company-1',
+            resourceType: 'DOCUMENT',
+            resourceId: 'document-1',
+            legacyPath: 'uploads/manuals/manual.pdf',
+            objectKey: 'company-1/manuals/migrated.pdf',
+            sourceSha256: crypto.createHash('sha256').update(pdf).digest('hex'),
+            sourceSize: pdf.length,
+            sourceDeletedAt: null,
+            createdAt: new Date(),
+        };
+        const database = tenantDb(documents, [], [ledger]);
+        const base = {
+            mode: 'cleanup-source' as const,
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => database.db,
+            storage: objectStorage,
+        };
+
+        await expect(runProtectedMediaMigration(base))
+            .rejects.toThrow('PROTECTED_MEDIA_SOURCE_CLEANUP_NOT_APPROVED');
+        expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);
+
+        const summary = await runProtectedMediaMigration({
+            ...base,
+            cleanupApproval: PROTECTED_MEDIA_SOURCE_CLEANUP_APPROVAL,
+        });
+
+        expect(summary).toMatchObject({ candidates: 1, sourceDeleted: 1, failures: [] });
+        expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(false);
+        expect(ledger.sourceDeletedAt).toBeInstanceOf(Date);
+    });
+
+    it('normalizes only the two exact legacy path families', () => {
+        const root = sourceRoot();
+        expect(resolveLegacyProtectedMediaPath(root, 'DOCUMENT', 'uploads/manuals/a.pdf'))
+            .toEqual({ absolutePath: path.join(root, 'manuals', 'a.pdf'), basename: 'a.pdf' });
+        expect(resolveLegacyProtectedMediaPath(root, 'PHOTO', '/uploads/photos/a.jpg'))
+            .toEqual({ absolutePath: path.join(root, 'photos', 'a.jpg'), basename: 'a.jpg' });
+        expect(() => resolveLegacyProtectedMediaPath(root, 'DOCUMENT', '/etc/passwd'))
+            .toThrow('LEGACY_MEDIA_PATH_INVALID');
+    });
+});

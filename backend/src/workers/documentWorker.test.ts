@@ -4,14 +4,14 @@ const {
     mockGetTenantPrisma,
     mockProcessDocument,
     mockEmbedChunks,
-    mockGetSignedUrl,
+    mockReadStorage,
     mockAssertAiQuotaAvailable,
     mockLogAiCost,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockProcessDocument: vi.fn(),
     mockEmbedChunks: vi.fn(),
-    mockGetSignedUrl: vi.fn().mockResolvedValue('https://storage.example/signed'),
+    mockReadStorage: vi.fn().mockResolvedValue(Buffer.from('document bytes')),
     mockAssertAiQuotaAvailable: vi.fn().mockResolvedValue(null),
     mockLogAiCost: vi.fn().mockResolvedValue(undefined),
 }));
@@ -62,7 +62,10 @@ vi.mock('../config/aiConfig', () => ({
     }),
 }));
 vi.mock('../services/storageService', () => ({
-    getStorageService: () => ({ getSignedUrl: mockGetSignedUrl }),
+    getStorageService: () => ({ read: mockReadStorage }),
+    assertTenantOwnedStorageKey: (companyId: string, key: string) => {
+        if (!key.startsWith(`${companyId}/`)) throw new Error('STORAGE_OBJECT_KEY_SCOPE_INVALID');
+    },
 }));
 vi.mock('../config/logger', () => ({
     default: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
@@ -194,9 +197,9 @@ describe('document worker facility containment', () => {
         const result = await processDocumentJob(job());
 
         expect(result.embeddingsCreated).toBe(1);
-        expect(mockGetSignedUrl).toHaveBeenCalledWith(
+        expect(mockReadStorage).toHaveBeenCalledWith(
             'company-1/documents/canonical.txt',
-            300,
+            10 * 1024 * 1024,
         );
         expect(mockProcessDocument).toHaveBeenCalledWith(
             expect.any(Buffer),
@@ -519,7 +522,7 @@ describe('document worker facility containment', () => {
         const result = await processDocumentJob(job());
 
         expect(result.embeddingsCreated).toBe(0);
-        expect(mockGetSignedUrl).not.toHaveBeenCalled();
+        expect(mockReadStorage).not.toHaveBeenCalled();
         expect(mockEmbedChunks).not.toHaveBeenCalled();
         expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
     });
@@ -566,7 +569,7 @@ describe('document worker facility containment', () => {
             'has no verifiable facility scope',
         );
 
-        expect(mockGetSignedUrl).not.toHaveBeenCalled();
+        expect(mockReadStorage).not.toHaveBeenCalled();
         expect(db.$executeRaw).not.toHaveBeenCalled();
     });
 
@@ -580,7 +583,7 @@ describe('document worker facility containment', () => {
             'has no verifiable facility scope',
         );
 
-        expect(mockGetSignedUrl).not.toHaveBeenCalled();
+        expect(mockReadStorage).not.toHaveBeenCalled();
         expect(db.$executeRaw).not.toHaveBeenCalled();
     });
 
@@ -617,7 +620,7 @@ describe('document worker facility containment', () => {
                 ragIndexedAt: null,
             }),
         });
-        expect(mockGetSignedUrl).not.toHaveBeenCalled();
+        expect(mockReadStorage).not.toHaveBeenCalled();
         expect(db.$executeRaw).not.toHaveBeenCalled();
     });
 });

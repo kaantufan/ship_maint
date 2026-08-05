@@ -5,9 +5,21 @@ import { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
-import fs from 'fs';
-import crypto from 'crypto';
 import logger from '../config/logger';
+import {
+    assertTenantOwnedStorageKey,
+    getStorageService,
+    StorageObjectTooLargeError,
+} from '../services/storageService';
+import {
+    assertValidManualFile,
+    InvalidManualFileError,
+    isAllowedManualDeclaration,
+} from '../services/manualFileValidation';
+import {
+    processStorageDeletion,
+    queueStorageDeletion,
+} from '../services/storageDeletionOutboxService';
 import {
     DOCUMENT_FACILITY_INCLUDE,
     DocumentFacilityLinks,
@@ -31,50 +43,20 @@ import {
     aiRateLimitDaily,
 } from '../middleware/aiRateLimits';
 
-const MANUAL_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/manuals');
 const MANUAL_MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MANUAL_STORAGE_CATEGORY = 'manuals';
 
 const MANUAL_SCOPE_INCLUDE = DOCUMENT_FACILITY_INCLUDE;
 
-class InvalidManualStoragePathError extends Error {
-    constructor() {
-        super('Invalid manual storage path');
-        this.name = 'InvalidManualStoragePathError';
-    }
-}
-
-function resolveManualStoragePath(filePath: string): string {
-    const candidate = path.resolve(
-        path.isAbsolute(filePath) ? filePath : path.join(__dirname, '../../', filePath)
-    );
-    if (candidate !== MANUAL_UPLOAD_DIR && !candidate.startsWith(`${MANUAL_UPLOAD_DIR}${path.sep}`)) {
-        throw new InvalidManualStoragePathError();
-    }
-    return candidate;
-}
-
 // Multer config for manual uploads
-const storage = multer.diskStorage({
-    destination: (_req, _file, cb) => {
-        const dir = MANUAL_UPLOAD_DIR;
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        cb(null, dir);
-    },
-    filename: (_req, file, cb) => {
-        const uniqueSuffix = Date.now() + '-' + crypto.randomUUID();
-        cb(null, uniqueSuffix + path.extname(file.originalname));
-    }
-});
 const upload = multer({
-    storage,
+    storage: multer.memoryStorage(),
     limits: { fileSize: MANUAL_MAX_FILE_SIZE },
     fileFilter: (_req, file, cb) => {
-        const allowed = ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.jpg', '.jpeg', '.png'];
-        const ext = path.extname(file.originalname).toLowerCase();
-        if (allowed.includes(ext)) {
+        if (isAllowedManualDeclaration(file.originalname, file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error('File type not allowed'));
+            cb(new InvalidManualFileError('Manual filename and MIME type are not allowed'));
         }
     }
 });
@@ -371,6 +353,27 @@ const sendManualError = (res: Response, status: number, code: string, message: s
     res.status(status).json({ error: { code, message } });
 };
 
+function manualUploadErrorMiddleware(
+    error: unknown,
+    _req: Request,
+    res: Response,
+    next: (error?: unknown) => void,
+): void {
+    if (!error) {
+        next();
+        return;
+    }
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+        sendManualError(res, 413, 'MANUAL_FILE_TOO_LARGE', 'File must be 10 MB or smaller');
+        return;
+    }
+    if (error instanceof InvalidManualFileError) {
+        sendManualError(res, 415, 'MANUAL_FILE_INVALID', error.message);
+        return;
+    }
+    sendManualError(res, 400, 'MANUAL_UPLOAD_INVALID', 'Invalid manual upload');
+}
+
 const router = Router();
 
 // List manuals/documents with optional filters
@@ -503,13 +506,33 @@ router.post(
     hasPermission('DOCUMENT_MANAGE'),
     manualUploadLimiter,
     upload.single('file'),
+    manualUploadErrorMiddleware,
     async (req: Request, res: Response) => {
         let docCreated = false;
+        let storedKey: string | null = null;
         const cleanupUpload = async () => {
-            // Synchronous unlink keeps parity with the rest of this file's fs usage and
-            // runs only on the cold error/rejection path, so it never blocks the hot path.
-            if (req.file?.path) {
-                try { fs.unlinkSync(req.file.path); } catch { /* best-effort */ }
+            if (!storedKey) return;
+            try {
+                await getStorageService().delete(storedKey);
+            } catch (error) {
+                logger.warn('Manual upload compensation failed', {
+                    companyId: req.user!.companyId,
+                    errorCode: error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN',
+                });
+                try {
+                    await queueStorageDeletion(
+                        getTenantPrisma(req.user!.companyId),
+                        req.user!.companyId,
+                        storedKey,
+                    );
+                } catch (queueError) {
+                    logger.error('Manual upload compensation outbox persistence failed', {
+                        companyId: req.user!.companyId,
+                        errorCode: queueError instanceof Error
+                            ? queueError.name.slice(0, 80)
+                            : 'UNKNOWN',
+                    });
+                }
             }
         };
         try {
@@ -520,15 +543,9 @@ router.post(
             const db = getTenantPrisma(req.user!.companyId);
             const { title, description, category, facilityId, systemId, partId } = req.body;
 
-            // H4/M1 fix — facility isolation + orphaned-file cleanup.
-            // Multer writes the file to disk before this handler runs, so the access
-            // check must live here: req.body (and thus facilityId) is only populated
-            // after multer parses the multipart body — reordering checkFacilityAccess
-            // before multer would read an undefined facilityId and silently pass.
-            // On any rejection we unlink the just-written file so a denied/invalid
-            // upload cannot leave an orphan on disk (disk-exhaustion DoS).
+            // Validate all tenant/facility and metadata constraints before writing
+            // the object. Multer keeps the bounded upload in memory until this point.
             if (!title || !category) {
-                await cleanupUpload();
                 sendManualError(res, 400, 'MANUAL_FIELDS_REQUIRED', 'Title and category are required');
                 return;
             }
@@ -542,13 +559,19 @@ router.post(
             });
 
             if (!Object.values(DocumentCategory).includes(category as DocumentCategory)) {
-                await cleanupUpload();
                 sendManualError(res, 400, 'INVALID_DOCUMENT_CATEGORY', 'Invalid document category');
                 return;
             }
 
-            // Store relative path instead of absolute for portability
-            const relativePath = path.relative(path.join(__dirname, '../../'), req.file.path);
+            assertValidManualFile(req.file.originalname, req.file.mimetype, req.file.buffer);
+
+            storedKey = await getStorageService().upload(
+                req.user!.companyId,
+                MANUAL_STORAGE_CATEGORY,
+                req.file.originalname,
+                req.file.buffer,
+                req.file.mimetype,
+            );
 
             const ragEligible = isDocumentRagEligible(req.file.originalname, req.file.mimetype);
             const doc = await db.document.create({
@@ -556,7 +579,7 @@ router.post(
                     title,
                     description,
                     fileName: req.file.originalname,
-                    filePath: relativePath,
+                    filePath: storedKey,
                     fileType: req.file.mimetype,
                     fileSize: req.file.size,
                     category: category as DocumentCategory,
@@ -636,13 +659,17 @@ router.post(
                 data: toManualResponse(responseDocument),
             });
         } catch (error) {
-            // If the upload failed before the DB row was created, remove the orphaned file.
+            // If persistence failed after object storage succeeded, remove the orphan.
             if (!docCreated) await cleanupUpload();
             if (error instanceof ManualRequestError || error instanceof FacilityScopeError) {
                 const code = error instanceof ManualRequestError
                     ? error.code
                     : 'FACILITY_ACCESS_DENIED';
                 sendManualError(res, error.statusCode, code, error.message);
+                return;
+            }
+            if (error instanceof InvalidManualFileError) {
+                sendManualError(res, 415, 'MANUAL_FILE_INVALID', error.message);
                 return;
             }
             logger.error('Manual upload error', { error });
@@ -905,7 +932,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
-            const deletedFilePath = await db.$transaction(async (tx) => {
+            const deletion = await db.$transaction(async (tx) => {
                 const locked = await tx.$queryRaw(Prisma.sql`
                     SELECT "id", "filePath"
                     FROM "documents"
@@ -923,23 +950,35 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                         companyId: req.user!.companyId,
                     },
                 });
+                const queued = await queueStorageDeletion(
+                    tx,
+                    req.user!.companyId,
+                    locked[0].filePath,
+                );
                 await tx.document.delete({ where: { id: req.params.id } });
-                return locked[0].filePath;
+                return queued;
             });
-
+            let storageDeleted = false;
             try {
-                const absolutePath = resolveManualStoragePath(deletedFilePath);
-                await fs.promises.unlink(absolutePath);
+                storageDeleted = await processStorageDeletion(
+                    db,
+                    req.user!.companyId,
+                    deletion.id,
+                );
             } catch (error) {
-                const errorCode = (error as NodeJS.ErrnoException).code;
-                if (errorCode !== 'ENOENT') {
-                    logger.warn('Manual row deleted but owned file cleanup failed', {
-                        documentId: req.params.id,
-                        error: error instanceof Error ? error.message : String(error),
-                    });
-                }
+                // The document row and durable deletion intent have committed.
+                // Keep immediate cleanup advisory so the outbox can retry it.
+                logger.warn('Manual storage deletion deferred after database commit', {
+                    documentId: req.params.id,
+                    companyId: req.user!.companyId,
+                    errorCode: error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN',
+                });
             }
-            res.json({ success: true, message: 'Document deleted' });
+            res.status(storageDeleted ? 200 : 202).json({
+                success: true,
+                message: storageDeleted ? 'Document deleted' : 'Document deletion queued',
+                data: { deletionPending: !storageDeleted },
+            });
         } catch (error) {
             if (error instanceof ManualRequestError) {
                 sendManualError(res, error.statusCode, error.code, error.message);
@@ -973,27 +1012,25 @@ router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Req
             sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
             return;
         }
-        // Resolve relative path to absolute for download
-        const absolutePath = resolveManualStoragePath(doc.filePath);
-        if (!fs.existsSync(absolutePath)) {
+        assertTenantOwnedStorageKey(req.user!.companyId, doc.filePath, MANUAL_STORAGE_CATEGORY);
+        const file = await getStorageService().read(doc.filePath, MANUAL_MAX_FILE_SIZE);
+        res.attachment(path.basename(doc.fileName));
+        res.type(doc.fileType || 'application/octet-stream');
+        res.send(file);
+    } catch (error) {
+        const storageCode = (error as NodeJS.ErrnoException).code;
+        if (storageCode === 'ENOENT' || storageCode === 'NoSuchKey') {
             sendManualError(res, 404, 'MANUAL_FILE_NOT_FOUND', 'File not found on server');
             return;
         }
-        // L1 fix — pass the completion callback so a mid-stream file error (after
-        // headers are flushed) is logged instead of silently destroying the socket,
-        // and guard against a secondary ERR_HTTP_HEADERS_SENT.
-        res.download(absolutePath, doc.fileName, (err) => {
-            if (!err) return;
-            if (res.headersSent) {
-                logger.warn('Manual download stream error', { docId: doc.id, error: err.message });
-            } else {
-                sendManualError(res, 500, 'MANUAL_DOWNLOAD_FAILED', 'Failed to download document');
-            }
-        });
-    } catch (error) {
-        if (error instanceof InvalidManualStoragePathError) {
-            logger.warn('Rejected manual download outside storage root', {
+        if (error instanceof StorageObjectTooLargeError) {
+            sendManualError(res, 413, 'MANUAL_FILE_TOO_LARGE', 'Stored file exceeds the download limit');
+            return;
+        }
+        if (error instanceof Error && error.name === 'STORAGE_OBJECT_KEY_SCOPE_INVALID') {
+            logger.warn('Rejected manual download with an invalid tenant storage key', {
                 documentId: req.params.id,
+                companyId: req.user!.companyId,
             });
             sendManualError(res, 404, 'MANUAL_FILE_NOT_FOUND', 'File not found on server');
             return;

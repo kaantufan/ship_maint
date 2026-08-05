@@ -8,6 +8,11 @@ const {
     capturedMulterOptions,
     capturedRateLimitOptions,
     mockScheduleDocumentProcessing,
+    mockStorageUpload,
+    mockStorageRead,
+    mockStorageDelete,
+    mockQueueStorageDeletion,
+    mockProcessStorageDeletion,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockExistsSync: vi.fn().mockReturnValue(true),
@@ -23,6 +28,11 @@ const {
     capturedMulterOptions: { current: null as any },
     capturedRateLimitOptions: { current: null as any },
     mockScheduleDocumentProcessing: vi.fn(),
+    mockStorageUpload: vi.fn().mockResolvedValue('company-1/manuals/stored.pdf'),
+    mockStorageRead: vi.fn().mockResolvedValue(Buffer.from('manual-bytes')),
+    mockStorageDelete: vi.fn().mockResolvedValue(undefined),
+    mockQueueStorageDeletion: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
+    mockProcessStorageDeletion: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -38,6 +48,26 @@ vi.mock('../queues', () => ({
         'text/markdown',
     ].includes(fileType),
 }));
+vi.mock('../services/storageService', () => ({
+    assertTenantOwnedStorageKey: (companyId: string, key: string, category?: string) => {
+        const segments = key.split('/');
+        if (segments.length !== 3 || segments[0] !== companyId || (category && segments[1] !== category)) {
+            const error = new Error('STORAGE_OBJECT_KEY_SCOPE_INVALID');
+            error.name = 'STORAGE_OBJECT_KEY_SCOPE_INVALID';
+            throw error;
+        }
+    },
+    getStorageService: () => ({
+        upload: mockStorageUpload,
+        read: mockStorageRead,
+        delete: mockStorageDelete,
+    }),
+    StorageObjectTooLargeError: class StorageObjectTooLargeError extends Error {},
+}));
+vi.mock('../services/storageDeletionOutboxService', () => ({
+    queueStorageDeletion: mockQueueStorageDeletion,
+    processStorageDeletion: mockProcessStorageDeletion,
+}));
 vi.mock('../middleware', () => ({
     authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
     requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -51,6 +81,7 @@ vi.mock('multer', () => {
         return { single: () => middleware };
     };
     multer.diskStorage = vi.fn(() => ({}));
+    multer.memoryStorage = vi.fn(() => ({}));
     return { default: multer };
 });
 vi.mock('express-rate-limit', () => ({
@@ -92,6 +123,12 @@ function response() {
         return res;
     });
     res.setHeader = vi.fn();
+    res.attachment = vi.fn(() => res);
+    res.type = vi.fn(() => res);
+    res.send = vi.fn((body: unknown) => {
+        res.body = body;
+        return res;
+    });
     res.download = vi.fn((_path: string, _name: string, callback: (error?: Error) => void) => {
         callback();
         return res;
@@ -117,6 +154,7 @@ function database() {
             create: vi.fn(),
             update: vi.fn(),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            delete: vi.fn().mockResolvedValue({ id: 'manual-1' }),
         },
         system: { findFirst: vi.fn().mockResolvedValue(null) },
         part: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -150,7 +188,7 @@ describe('manual authenticated media containment', () => {
             id: 'manual-1',
             title: 'Pump manual',
             fileName: 'pump.pdf',
-            filePath: 'uploads/manuals/private-pump.pdf',
+            filePath: 'company-1/manuals/private-pump.pdf',
             facilityId: null,
         };
         db.document.findMany.mockResolvedValue([manual]);
@@ -176,7 +214,7 @@ describe('manual authenticated media containment', () => {
         db.document.findFirst.mockResolvedValue({
             id: 'manual-1',
             fileName: 'pump.pdf',
-            filePath: 'uploads/manuals/private-pump.pdf',
+            filePath: 'company-1/manuals/private-pump.pdf',
             facilityId: null,
         });
         const res = response();
@@ -188,12 +226,12 @@ describe('manual authenticated media containment', () => {
 
         expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
         expect(res.setHeader).toHaveBeenCalledWith('Pragma', 'no-cache');
-        expect(res.download).toHaveBeenCalledWith(
-            expect.stringContaining('uploads/manuals/private-pump.pdf'),
-            'pump.pdf',
-            expect.any(Function),
+        expect(mockStorageRead).toHaveBeenCalledWith(
+            'company-1/manuals/private-pump.pdf',
+            10 * 1024 * 1024,
         );
-        expect(res.body).toBeUndefined();
+        expect(res.attachment).toHaveBeenCalledWith('pump.pdf');
+        expect(res.body).toEqual(Buffer.from('manual-bytes'));
     });
 
     it('does not expose another tenant manual metadata', async () => {
@@ -220,6 +258,9 @@ describe('manual authenticated media containment', () => {
             facilityId: null,
         });
         const res = response();
+        mockStorageRead.mockRejectedValueOnce(
+            Object.assign(new Error('invalid key'), { code: 'ENOENT' }),
+        );
 
         await routeHandler('get', '/:id/download')(
             { user: user(), params: { id: 'manual-1' } } as any,
@@ -227,7 +268,7 @@ describe('manual authenticated media containment', () => {
         );
 
         expect(res.statusCode).toBe(404);
-        expect(res.download).not.toHaveBeenCalled();
+        expect(res.send).not.toHaveBeenCalled();
         expect(JSON.stringify(res.body)).not.toContain('passwd');
     });
 
@@ -254,6 +295,31 @@ describe('manual authenticated media containment', () => {
             code: 'MANUAL_ACCESS_DENIED',
             message: 'No access to this document',
         });
+    });
+
+    it('denies a cross-facility manual download before reading object storage', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-b' }]);
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-a',
+            fileName: 'engine.pdf',
+            fileType: 'application/pdf',
+            filePath: 'company-1/manuals/engine.pdf',
+            facilityId: null,
+            systemId: 'system-a',
+            system: { id: 'system-a', name: 'System A', facilityId: 'facility-a' },
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        });
+        const res = response();
+
+        await routeHandler('get', '/:id/download')(
+            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(mockStorageRead).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -547,6 +613,7 @@ describe('manual authenticated media containment', () => {
                 originalname: 'system.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/system.pdf',
             },
         }, res);
@@ -559,6 +626,54 @@ describe('manual authenticated media containment', () => {
             }),
             { jobId: expect.stringMatching(/^doc-attempt-[0-9a-f-]{36}$/) },
         );
+    });
+
+    it('rejects content confusion before object storage or database persistence', async () => {
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(UserRole.ADMIN),
+            body: { title: 'Disguised payload', category: 'GENERAL' },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 13,
+                buffer: Buffer.from('MZ executable'),
+            },
+        }, res);
+
+        expect(res.statusCode).toBe(415);
+        expect(res.body.error.code).toBe('MANUAL_FILE_INVALID');
+        expect(mockStorageUpload).not.toHaveBeenCalled();
+        expect(db.document.create).not.toHaveBeenCalled();
+    });
+
+    it('durably queues an orphaned manual when database persistence and immediate cleanup fail', async () => {
+        db.document.create.mockRejectedValueOnce(new Error('database unavailable'));
+        mockStorageDelete.mockRejectedValueOnce(new Error('object storage unavailable'));
+        const res = response();
+
+        await routeHandler('post', '/')({
+            user: user(UserRole.ADMIN),
+            body: { title: 'Pump manual', category: 'GENERAL' },
+            file: {
+                originalname: 'manual.pdf',
+                mimetype: 'application/pdf',
+                size: 8,
+                buffer: Buffer.from('%PDF-1.7'),
+            },
+        }, res);
+
+        expect(mockStorageDelete).toHaveBeenCalledWith(
+            'company-1/manuals/stored.pdf',
+        );
+        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
+            db,
+            'company-1',
+            'company-1/manuals/stored.pdf',
+        );
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('MANUAL_UPLOAD_FAILED');
     });
 
     it('does not enqueue a truly organization-wide manual for RAG', async () => {
@@ -581,6 +696,7 @@ describe('manual authenticated media containment', () => {
                 originalname: 'policy.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/policy.pdf',
             },
         }, res);
@@ -629,6 +745,7 @@ describe('manual authenticated media containment', () => {
                 originalname: 'stored.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/stored.pdf',
             },
         }, res);
@@ -681,6 +798,7 @@ describe('manual authenticated media containment', () => {
                 originalname: 'queued.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/queued.pdf',
             },
         }, res);
@@ -773,5 +891,30 @@ describe('manual authenticated media containment', () => {
         expect(middlewareNames.indexOf('manualUploadRateLimiter')).toBeLessThan(
             middlewareNames.indexOf('middleware'),
         );
+    });
+
+    it.each([
+        'outbox read unavailable',
+        'outbox retry update unavailable',
+    ])('keeps committed manual deletion successful when %s', async (failure) => {
+        db.$queryRaw = vi.fn().mockResolvedValue([{
+            id: 'manual-1',
+            filePath: 'company-1/manuals/manual.pdf',
+        }]);
+        mockProcessStorageDeletion.mockRejectedValueOnce(new Error(failure));
+        const res = response();
+
+        await routeHandler('delete', '/:id')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-1' },
+        } as any, res);
+
+        expect(db.document.delete).toHaveBeenCalledWith({ where: { id: 'manual-1' } });
+        expect(res.statusCode).toBe(202);
+        expect(res.body).toEqual({
+            success: true,
+            message: 'Document deletion queued',
+            data: { deletionPending: true },
+        });
     });
 });

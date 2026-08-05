@@ -24,6 +24,10 @@ import {
 } from '../services/facilityScopeService';
 import type { AuthorizedMaintenanceRecord } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
+import {
+    processStorageDeletion,
+    queueStorageDeletion,
+} from '../services/storageDeletionOutboxService';
 
 const router = Router();
 
@@ -570,20 +574,39 @@ function photoUploadErrorMiddleware(
 
 async function compensateProcessedPhotos(
     photos: Array<{ filePath: string }>,
-    maintenanceRecordId: string
+    maintenanceRecordId: string,
+    companyId: string,
 ): Promise<void> {
     const results = await Promise.allSettled(
-        photos.map((photo) => photoService.deletePhoto(photo.filePath))
+        photos.map((photo) => photoService.deletePhoto(photo.filePath, companyId))
     );
+    const db = getTenantPrisma(companyId);
     results.forEach((result, index) => {
         if (result.status === 'rejected') {
             logger.error('Photo compensation failed', {
-                cleanupError: result.reason,
-                filePath: photos[index].filePath,
+                errorCode: result.reason instanceof Error
+                    ? result.reason.name.slice(0, 80)
+                    : 'UNKNOWN',
+                photoIndex: index,
                 maintenanceId: maintenanceRecordId,
             });
         }
     });
+    await Promise.all(results.map(async (result, index) => {
+        if (result.status !== 'rejected') return;
+        try {
+            await queueStorageDeletion(db, companyId, photos[index].filePath);
+        } catch (queueError) {
+            logger.error('Photo compensation outbox persistence failed', {
+                errorCode: queueError instanceof Error
+                    ? queueError.name.slice(0, 80)
+                    : 'UNKNOWN',
+                photoIndex: index,
+                maintenanceId: maintenanceRecordId,
+                companyId,
+            });
+        }
+    }));
 }
 
 const photoDownloadUrl = (maintenanceRecordId: string, photoId: string): string =>
@@ -688,11 +711,17 @@ router.get(
             return;
         }
 
-        let storedPath: string;
+        let photoBytes: Buffer;
         try {
-            storedPath = await photoService.getStoredPhotoPath(photo.filePath);
+            photoBytes = await photoService.readPhoto(photo.filePath, user.companyId);
         } catch (storageError) {
-            if ((storageError as NodeJS.ErrnoException).code === 'ENOENT') {
+            const storageCode = (storageError as NodeJS.ErrnoException).code;
+            if (storageCode === 'ENOENT' || storageCode === 'NoSuchKey') {
+                sendPhotoError(res, 404, 'PHOTO_FILE_NOT_FOUND', 'Photo file not found');
+                return;
+            }
+            if (storageError instanceof Error
+                && storageError.name === 'STORAGE_OBJECT_KEY_SCOPE_INVALID') {
                 sendPhotoError(res, 404, 'PHOTO_FILE_NOT_FOUND', 'Photo file not found');
                 return;
             }
@@ -701,18 +730,7 @@ router.get(
 
         res.setHeader('Content-Disposition', `inline; filename="${photo.id}.jpg"`);
         res.type('image/jpeg');
-        res.sendFile(storedPath, (streamError) => {
-            if (!streamError) return;
-            if (res.headersSent) {
-                logger.warn('Photo download stream error', {
-                    photoId: photo.id,
-                    maintenanceId: id,
-                    error: streamError.message,
-                });
-                return;
-            }
-            sendPhotoError(res, 500, 'PHOTO_DOWNLOAD_FAILED', 'Failed to download photo');
-        });
+        res.send(photoBytes);
     } catch (error) {
         if (sendFacilityScopeError(res, error)) return;
         logger.error('Photo download error', { error, photoId: req.params.photoId });
@@ -757,7 +775,11 @@ router.post('/:id/photos',
             // Store all objects first. Any later processing/DB failure compensates
             // the complete request, not only the last file.
             for (const file of files) {
-                const processed = await photoService.processImage(file.buffer, file.originalname);
+                const processed = await photoService.processImage(
+                    file.buffer,
+                    file.originalname,
+                    user.companyId,
+                );
                 processedPhotos.push(processed);
             }
 
@@ -831,7 +853,11 @@ router.post('/:id/photos',
             });
         } catch (error: unknown) {
             if (!persistenceCommitted && processedPhotos.length > 0) {
-                await compensateProcessedPhotos(processedPhotos, req.params.id);
+                await compensateProcessedPhotos(
+                    processedPhotos,
+                    req.params.id,
+                    req.user!.companyId,
+                );
             }
             if (sendFacilityScopeError(res, error)) return;
             if (error instanceof PhotoRouteError) {
@@ -868,29 +894,35 @@ router.delete(
                 return;
             }
 
-            // Keep the database row when object deletion fails so the operation is
-            // retryable and the UI does not claim a deletion that never happened.
+            const deletion = await db.$transaction(async (tx: any) => {
+                const queued = await queueStorageDeletion(tx, user.companyId, photo.filePath);
+                await tx.photo.delete({ where: { id: photoId } });
+                return queued;
+            });
+            let storageDeleted = false;
             try {
-                await photoService.deletePhoto(photo.filePath);
-            } catch (storageError) {
-                logger.warn('Photo storage delete failed', {
-                    storageError,
+                storageDeleted = await processStorageDeletion(
+                    db,
+                    user.companyId,
+                    deletion.id,
+                );
+            } catch (error) {
+                // The photo row and durable deletion intent have committed. Any
+                // immediate cleanup failure is advisory and must stay retryable.
+                logger.warn('Photo storage deletion deferred after database commit', {
                     photoId,
                     maintenanceId: id,
+                    companyId: user.companyId,
+                    errorCode: error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN',
                 });
-                sendPhotoError(
-                    res,
-                    503,
-                    'PHOTO_STORAGE_UNAVAILABLE',
-                    'Failed to delete photo from storage; please retry'
-                );
-                return;
             }
 
-            await db.photo.delete({ where: { id: photoId } });
-
             logger.info('Photo deleted', { photoId, maintenanceId: id });
-            res.json({ success: true, message: 'Photo deleted' });
+            res.status(storageDeleted ? 200 : 202).json({
+                success: true,
+                message: storageDeleted ? 'Photo deleted' : 'Photo deletion queued',
+                data: { deletionPending: !storageDeleted },
+            });
         } catch (error) {
             if (sendFacilityScopeError(res, error)) return;
             logger.error('Photo delete error', { error });

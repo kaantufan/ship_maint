@@ -412,19 +412,21 @@ model Company {
   predictionLogs   PredictionLog[]
 
   // V7.2 Phase 2.5: P1 companyId FK additions
-  ragConversations        RagConversation[]
-  purchaseOrders          PurchaseOrder[]
-  notificationPreferences NotificationPreference[]
-  workOrderAudits         WorkOrderAudit[]
-  externalIntegrations    ExternalIntegration[]
-  documentEmbeddings      DocumentEmbedding[]
-  timeEntries             TimeEntry[]
-  usageMeteringBuckets    UsageMeteringBucket[]
-  usageThresholds         UsageThreshold[]
-  usageAlerts             UsageAlert[]
-  aiUsageQuotas           AiUsageQuota[]
-  supportThreads          SupportThread[]
-  supportMessages         SupportMessage[]
+  ragConversations         RagConversation[]
+  purchaseOrders           PurchaseOrder[]
+  notificationPreferences  NotificationPreference[]
+  workOrderAudits          WorkOrderAudit[]
+  externalIntegrations     ExternalIntegration[]
+  documentEmbeddings       DocumentEmbedding[]
+  timeEntries              TimeEntry[]
+  usageMeteringBuckets     UsageMeteringBucket[]
+  usageThresholds          UsageThreshold[]
+  usageAlerts              UsageAlert[]
+  aiUsageQuotas            AiUsageQuota[]
+  supportThreads           SupportThread[]
+  supportMessages          SupportMessage[]
+  storageDeletionOutbox    StorageDeletionOutbox[]
+  protectedMediaMigrations ProtectedMediaMigration[]
 
   @@map("companies")
 }
@@ -1412,6 +1414,50 @@ model Photo {
 
   @@index([companyId])
   @@map("photos")
+}
+
+// Durable bridge between tenant-row deletion and external object deletion.
+// The tenant resource and this record commit together; a minute scheduler
+// retries object deletion until the storage provider acknowledges it.
+model StorageDeletionOutbox {
+  id            String   @id @default(uuid())
+  companyId     String
+  objectKey     String
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  lastErrorCode String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, objectKey])
+  @@index([companyId, nextAttemptAt, createdAt])
+  @@map("storage_deletion_outbox")
+}
+
+// Tenant-scoped evidence for the one-time local-filesystem to object-storage
+// migration. Source files are retained by default and can only be removed by
+// the separately approved cleanup mode after the target object is reverified.
+model ProtectedMediaMigration {
+  id              String    @id @default(uuid())
+  companyId       String
+  resourceType    String
+  resourceId      String
+  legacyPath      String
+  objectKey       String
+  sourceSha256    String
+  sourceSize      Int
+  sourceDeletedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, resourceType, resourceId])
+  @@unique([companyId, objectKey])
+  @@index([companyId, sourceDeletedAt, createdAt])
+  @@map("protected_media_migrations")
 }
 
 // ============================================

@@ -9,8 +9,13 @@ const deviceAuthMocks = vi.hoisted(() => ({
 }));
 const storageMocks = vi.hoisted(() => ({
     upload: vi.fn().mockResolvedValue('tenant/documents/abc-123.pdf'),
+    read: vi.fn().mockResolvedValue(Buffer.from('stored-document')),
     delete: vi.fn().mockResolvedValue(undefined),
     getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.com/file'),
+}));
+const storageDeletionMocks = vi.hoisted(() => ({
+    queue: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
+    process: vi.fn().mockResolvedValue(true),
 }));
 const routeSecurityMocks = vi.hoisted(() => ({
     rateLimitOptions: [] as any[],
@@ -103,6 +108,10 @@ vi.mock('@prisma/client', () => ({
 vi.mock('../services/storageService', () => ({
     getStorageService: vi.fn().mockReturnValue(storageMocks),
     LocalStorageService: vi.fn()}));
+vi.mock('../services/storageDeletionOutboxService', () => ({
+    queueStorageDeletion: storageDeletionMocks.queue,
+    processStorageDeletion: storageDeletionMocks.process,
+}));
 
 vi.mock('../config/database', () => {
     const mockDeviceSession = {
@@ -1263,6 +1272,7 @@ describe('Manuals Routes', () => {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
@@ -1301,6 +1311,7 @@ describe('Manuals Routes', () => {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
@@ -1323,6 +1334,7 @@ describe('Manuals Routes', () => {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
@@ -1347,6 +1359,7 @@ describe('Manuals Routes', () => {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
+                buffer: Buffer.from('%PDF-1.7'),
                 path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
@@ -1357,6 +1370,7 @@ describe('Manuals Routes', () => {
                 code: 'MANUAL_UPLOAD_FAILED',
                 message: 'Failed to upload document',
             });
+            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
         });
     });
 

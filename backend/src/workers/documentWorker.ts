@@ -1,6 +1,5 @@
 import { Worker, Job } from 'bullmq';
 import { Prisma } from '@prisma/client';
-import fs from 'fs';
 import {
     queueConnection,
     DocumentJobData,
@@ -16,7 +15,7 @@ import { embedChunks } from '../services/ai/embeddingService';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
 import { estimateCost, logAiCost } from '../services/ai/costTracker';
 import { getModelInfo } from '../config/aiConfig';
-import { getStorageService } from '../services/storageService';
+import { assertTenantOwnedStorageKey, getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
 import {
@@ -37,6 +36,7 @@ const WORKER_CONFIG = {
         duration: parseInt(process.env.DOCUMENT_WORKER_RATE_DURATION || '60000', 10), // per minute
     },
 };
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
 class DocumentProcessingError extends Error {
     constructor(readonly publicCode: string, message: string) {
@@ -62,27 +62,16 @@ interface DocumentProcessingResult {
 }
 
 /**
- * Download file from storage to local temp directory for processing
+ * Read the canonical object-storage key into a bounded processing buffer.
  */
-async function downloadFile(filePath: string): Promise<Buffer> {
+async function downloadFile(filePath: string, companyId: string): Promise<Buffer> {
     const storage = getStorageService();
 
-    // Check if it's a local file path or storage key
-    if (fs.existsSync(filePath)) {
-        return fs.readFileSync(filePath);
-    }
-
-    // Try to get from storage service
     try {
-        // For S3 storage, generate signed URL and download
-        const signedUrl = await storage.getSignedUrl(filePath, 300);
-        const response = await fetch(signedUrl);
-        if (!response.ok) {
-            throw new Error(`Failed to download: ${response.statusText}`);
-        }
-        return Buffer.from(await response.arrayBuffer());
+        assertTenantOwnedStorageKey(companyId, filePath);
+        return await storage.read(filePath, MAX_DOCUMENT_BYTES);
     } catch (error) {
-        logger.error('Failed to download file from storage', { filePath, error });
+        logger.error('Failed to download file from storage', { error });
         throw new Error(`Failed to download file: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
 }
@@ -324,7 +313,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
 
         // Download file content
         await job.updateProgress(10);
-        const fileContent = await downloadFile(filePath);
+        const fileContent = await downloadFile(filePath, companyId);
 
         // Extract and chunk with physical-page provenance. Provider work is
         // deliberately kept outside the replacement transaction below.
