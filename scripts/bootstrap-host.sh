@@ -212,7 +212,7 @@ emit_root_dry_run_preflight() {
         fail 'inventory sshPort is not an effective sshd port'
     actual_hostname="$(hostnamectl --static 2>/dev/null || hostname)"
     cpu_cores="$(nproc)"
-    memory_bytes="$(awk '/^MemTotal:/ { printf "%.0f\\n", $2 * 1024; exit }' /proc/meminfo)"
+    memory_bytes="$(awk '/^MemTotal:/ { printf "%.0f\n", $2 * 1024; exit }' /proc/meminfo)"
     root_disk_bytes="$(df -B1 --output=size / | awk 'NR == 2 { print $1 }')"
     root_disk_available_bytes="$(df -B1 --output=avail / | awk 'NR == 2 { print $1 }')"
     [[ "$cpu_cores" =~ ^[1-9][0-9]*$ ]] || fail 'could not determine CPU core count'

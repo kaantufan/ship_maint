@@ -196,6 +196,8 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.match(source, /local_port=%s/);
   assert.match(source, /ssh -p %s -t %s@<host> %s/);
   assert.match(source, /ROOT_DRY_RUN_PREFLIGHT/);
+  assert.ok(source.includes('printf "%.0f\\n", $2 * 1024'), 'root dry-run must emit an awk newline');
+  assert.ok(!source.includes('printf "%.0f\\\\n", $2 * 1024'), 'root dry-run must not emit a literal backslash-n');
   assert.match(source, /root_disk_available_bytes/);
   assert.match(source, /effective_ssh_ports/);
   assert.match(source, /root dry-run inventory must be root-owned/);
