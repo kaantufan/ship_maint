@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Archive completed PostgreSQL WAL segments to the immutable backup bucket.
 # The database container must mount its archive directory at WAL_CONTAINER_DIR
-# and use archive_command to copy completed segments there.
+# and use archive_command to copy completed segments there. The spool is read
+# only through `docker compose exec db`; it never has to be host-mounted.
 
 set -euo pipefail
 umask 077
@@ -124,6 +125,58 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
+verify_local_wal_set() {
+    local archive_name="$1"
+    local plaintext_path="$2"
+    local cipher_path="$3"
+    local manifest_path="$4"
+    local signature_path="$5"
+    local status valid_count valid_fingerprint expected_source_hash expected_cipher_hash
+    local expected_source_bytes expected_cipher_bytes actual_source_hash actual_cipher_hash
+    local actual_source_bytes actual_cipher_bytes expected_remote_path
+
+    status=$(gpg --batch --status-fd=1 --verify "$signature_path" "$manifest_path" 2>/dev/null) || {
+        echo "Existing local WAL signature is invalid." >&2
+        return 1
+    }
+    valid_count=$(awk '$2 == "VALIDSIG" { count += 1 } END { print count + 0 }' <<< "$status")
+    valid_fingerprint=$(awk '$2 == "VALIDSIG" { print toupper($3) }' <<< "$status")
+    if [ "$valid_count" -ne 1 ] || [ "$valid_fingerprint" != "${BACKUP_SIGNING_FINGERPRINT^^}" ]; then
+        echo "Existing local WAL signature does not match the pinned signer." >&2
+        return 1
+    fi
+
+    expected_remote_path="db/wal/${archive_name}.gpg"
+    jq -e \
+        --arg segment "$archive_name" \
+        --arg path "$expected_remote_path" \
+        '.version == 1 and .kind == "postgresql-wal" and .segment == $segment
+         and .artifact.path == $path
+         and (.artifact.sha256 | type == "string" and test("^[a-f0-9]{64}$"))
+         and (.artifact.bytes | type == "number" and . > 0 and floor == .)
+         and (.source.sha256 | type == "string" and test("^[a-f0-9]{64}$"))
+         and (.source.bytes | type == "number" and . > 0 and floor == .)' \
+        "$manifest_path" >/dev/null || {
+            echo "Existing local WAL manifest is invalid." >&2
+            return 1
+        }
+    expected_source_hash=$(jq -er '.source.sha256' "$manifest_path")
+    expected_source_bytes=$(jq -er '.source.bytes' "$manifest_path")
+    expected_cipher_hash=$(jq -er '.artifact.sha256' "$manifest_path")
+    expected_cipher_bytes=$(jq -er '.artifact.bytes' "$manifest_path")
+    actual_source_hash=$(_backup_manifest_sha256 "$plaintext_path")
+    actual_source_bytes=$(wc -c < "$plaintext_path" | tr -d '[:space:]')
+    actual_cipher_hash=$(_backup_manifest_sha256 "$cipher_path")
+    actual_cipher_bytes=$(wc -c < "$cipher_path" | tr -d '[:space:]')
+    if [ "$actual_source_hash" != "$expected_source_hash" ] \
+        || [ "$actual_source_bytes" != "$expected_source_bytes" ] \
+        || [ "$actual_cipher_hash" != "$expected_cipher_hash" ] \
+        || [ "$actual_cipher_bytes" != "$expected_cipher_bytes" ]; then
+        echo "Existing local WAL artifact does not match its signed manifest or current spool source." >&2
+        return 1
+    fi
+}
+
 if [[ ! "${BACKUP_GPG_RECIPIENT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
     echo "BACKUP_GPG_RECIPIENT must be a pinned full fingerprint." >&2
     exit 2
@@ -187,32 +240,44 @@ while IFS= read -r archive_name; do
     cipher_path="${WAL_LOCAL_DIR}/${archive_name}.gpg"
     manifest_path="${WAL_LOCAL_DIR}/${archive_name}.manifest.json"
     signature_path="${manifest_path}.asc"
-    if [ -e "$cipher_path" ] || [ -e "$manifest_path" ] || [ -e "$signature_path" ]; then
-        echo "Refusing to overwrite an existing local WAL artifact." >&2
-        exit 1
-    fi
     docker compose -f "$COMPOSE_FILE" exec -T db \
         cat "${WAL_CONTAINER_DIR}/${archive_name}" > "$PLAIN_TEMP"
     [ -s "$PLAIN_TEMP" ] || { echo "Archived PostgreSQL recovery file is empty." >&2; exit 1; }
-    gpg --batch --yes --trust-model always --encrypt -r "${encryption_fingerprint}!" \
-        -o "$cipher_path" "$PLAIN_TEMP"
+    local_artifact_count=0
+    for local_artifact in "$cipher_path" "$manifest_path" "$signature_path"; do
+        [ ! -e "$local_artifact" ] || local_artifact_count=$((local_artifact_count + 1))
+    done
+    if [ "$local_artifact_count" -ne 0 ] && [ "$local_artifact_count" -ne 3 ]; then
+        echo "Incomplete local WAL retry set requires operator review." >&2
+        exit 1
+    fi
+    if [ "$local_artifact_count" -eq 3 ]; then
+        verify_local_wal_set \
+            "$archive_name" "$PLAIN_TEMP" "$cipher_path" "$manifest_path" "$signature_path"
+    else
+        source_hash=$(_backup_manifest_sha256 "$PLAIN_TEMP")
+        source_bytes=$(wc -c < "$PLAIN_TEMP" | tr -d '[:space:]')
+        gpg --batch --yes --trust-model always --encrypt -r "${encryption_fingerprint}!" \
+            -o "$cipher_path" "$PLAIN_TEMP"
+        cipher_hash=$(_backup_manifest_sha256 "$cipher_path")
+        cipher_bytes=$(wc -c < "$cipher_path" | tr -d '[:space:]')
+        created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        printf '%s\n' \
+            "{\"version\":1,\"kind\":\"postgresql-wal\",\"segment\":\"${archive_name}\",\"created_at\":\"${created_at}\",\"source\":{\"sha256\":\"${source_hash}\",\"bytes\":${source_bytes}},\"artifact\":{\"path\":\"db/wal/${archive_name}.gpg\",\"sha256\":\"${cipher_hash}\",\"bytes\":${cipher_bytes}}}" \
+            > "$manifest_path"
+        chmod 600 "$cipher_path" "$manifest_path"
+        sign_backup_manifest "$manifest_path" "$signature_path" "$BACKUP_SIGNING_FINGERPRINT"
+    fi
     rm -f -- "$PLAIN_TEMP"
     PLAIN_TEMP=""
     cipher_hash=$(_backup_manifest_sha256 "$cipher_path")
-    cipher_bytes=$(wc -c < "$cipher_path" | tr -d '[:space:]')
-    created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    printf '%s\n' \
-        "{\"version\":1,\"kind\":\"postgresql-wal\",\"segment\":\"${archive_name}\",\"created_at\":\"${created_at}\",\"artifact\":{\"path\":\"db/wal/${archive_name}.gpg\",\"sha256\":\"${cipher_hash}\",\"bytes\":${cipher_bytes}}}" \
-        > "$manifest_path"
-    chmod 600 "$cipher_path" "$manifest_path"
-    sign_backup_manifest "$manifest_path" "$signature_path" "$BACKUP_SIGNING_FINGERPRINT"
 
     rclone --config "$RCLONE_CONTRACT" copyto "$cipher_path" \
-        "${B2_REMOTE_NAME}:${B2_BUCKET}/db/wal/${archive_name}.gpg" --immutable
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/db/wal/${archive_name}.gpg" --checksum --immutable
     rclone --config "$RCLONE_CONTRACT" copyto "$manifest_path" \
-        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${archive_name}.manifest.json" --immutable
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${archive_name}.manifest.json" --checksum --immutable
     rclone --config "$RCLONE_CONTRACT" copyto "$signature_path" \
-        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${archive_name}.manifest.json.asc" --immutable
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${archive_name}.manifest.json.asc" --checksum --immutable
     docker compose -f "$COMPOSE_FILE" exec -T db \
         rm -f -- "${WAL_CONTAINER_DIR}/${archive_name}"
     if is_safe_wal_name "$archive_name"; then

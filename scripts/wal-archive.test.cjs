@@ -19,6 +19,10 @@ test('WAL archive contract is bounded, immutable, encrypted, and signature-commi
     assert.match(source, /copyto[\s\S]*manifests\/wal/);
     assert.match(source, /--immutable/);
     assert.match(source, /manifest\.json\.asc[\s\S]*--immutable/);
+    assert.match(source, /verify_local_wal_set/);
+    assert.match(source, /current spool source/);
+    assert.match(source, /--checksum --immutable/);
+    assert.match(source, /\.source\.sha256/);
     assert.doesNotMatch(source, /rclone[^\n]*(delete|purge)/);
     assert.match(source, /WAL_ARCHIVE_MAX_AGE_SECONDS:-3900/);
 });

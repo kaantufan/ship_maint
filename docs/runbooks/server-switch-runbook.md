@@ -170,7 +170,7 @@ docker compose -f docker-compose.prod.yml exec -T db \
 
 SHA ve backend/worker/frontend running image ID’leri marker ile exact eşleşmezse NO-GO.
 
-## 7. İlk platform admin
+## 7. İlk platform admin — yalnız greenfield prova/kurulum
 
 Control plane boşluğu ve bootstrap-policy endpoint’i doğrulandıktan sonra production backend TTY’de:
 
@@ -184,6 +184,11 @@ docker compose -f docker-compose.prod.yml exec backend \
 Parola komut argümanı/env/stdin flag’i yoktur; iki gizli TTY prompt kullanılır. İkinci çalıştırma ve
 concurrent yarış reddedilmelidir. İlk login’de passkey ve recovery enrollment tamamlanmadan privileged
 session kabul edilmez.
+
+Gerçek server switch sırasında bu komut **final kaynak DB restore edilmeden önce çalıştırılmaz**.
+Kaynak DB’deki platform admin/passkey/recovery kayıtları restore ile korunur. Restore sonrasında
+control plane gerçekten boşsa bu beklenmeyen durum NO-GO’dur; yeni admin üretmek yerine kaynak
+checkpoint/backup araştırılır. CLI yalnız greenfield prova veya ayrıca onaylanmış yeni kurulum içindir.
 
 ## 8. Backup, WAL ve PITR commissioning
 
@@ -228,6 +233,13 @@ Evidence `status=passed`, signature/hash/vector/migration/data/application check
 Secret/token değerleri yalnız process environment veya güvenli secret injection ile sağlanır.
 Komut history’ye inline assignment yazılmaz.
 
+Her login denemesi ayrı ve henüz kullanılmamış bir Turnstile token’ı tüketir. Gerçek tarayıcıdan
+faz başlamadan hemen önce üretilen token’lar, her satırda tek token olacak şekilde mutlak yoldaki
+owner-only (`0600`) dosyaya yazılır; dosya yolu `COMMISSION_TURNSTILE_TOKENS_FILE` ile verilir.
+`COMMISSION_TURNSTILE_TOKEN` canlı modda özellikle reddedilir. Gerekli asgari token sayısı provision
+için 1, activate için 3, reset için 2’dir; token’lar tek kullanımlık ve kısa ömürlü olduğundan fazlar
+arasında aynı dosya tekrar kullanılmaz.
+
 ### Faz 1 — provision
 
 ```bash
@@ -265,6 +277,8 @@ node scripts/commission-identity-email.mjs \
 
 Evidence yalnız SHA, event hash, status/süre ve redacted domain içerir. Token, parola, bearer header,
 CSRF değeri ve tam email görürsen kanıt geçersizdir ve ilgili secret döndürülür.
+Canlı `reset` fazı manual flag eksikse veya tek bir assertion bile `pass` değilse ağ isteği yapmadan
+durur; pending sonuçla başarılı final evidence üretmez.
 
 ## 10. Monitor ve alarm testi
 
@@ -301,17 +315,60 @@ Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back e
 
 ### 01:45
 
+Önce **eski/source origin** exact release üzerinde yazmaya kapatılır; yeni/target zaten blocked’dur:
+
 ```bash
 ./scripts/set-cutover-write-mode.sh \
   --mode blocked --expected-sha <full-40hex>
 ```
 
-Yeni origin POST/PUT/PATCH/DELETE ve provider callback’lerinde canonical 503 döndürmelidir. Eski origin
-source of truth’tür. Final signed backup alınır.
+Komut iki hostta ayrı çalıştırılır. Eski origin’in POST/PUT/PATCH/DELETE ve provider callback’lerinde
+canonical 503 döndürdüğü dışarıdan kanıtlanır; old backend read-only kalır, worker yeni iş tüketmez.
+Eski origin hâlâ tek source of truth’tür ancak bu andan itibaren iki DB de write kabul etmez.
+
+Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından sonra final capture:
+
+```bash
+./scripts/server-switch-db-transfer.sh \
+  --capture-source --expected-sha <full-40hex>
+
+# Onay secret injection ile SERVER_SWITCH_DB_TRANSFER_APPROVAL değeri
+# capture-source:<full-40hex> sağlandıktan sonra:
+./scripts/server-switch-db-transfer.sh \
+  --capture-source --expected-sha <full-40hex> --apply
+```
+
+Bu işlem write-block durumunu ve exact running image’ları doğrular, final `predeploy` signed/off-site
+backup ile WAL commitini alır, backup boyunca sayımların değişmediğini kanıtlar ve owner-only signed
+source checkpoint üretir. Checkpoint JSON + `.asc` dosyası güvenli yönetim kanalıyla target hosta
+aktarılır; eski host blocked kalır.
+
+Yeni/target hostta restore dry-run yapılır. Signed checkpoint doğrulanıp exact approval token
+`restore-target:<full-40hex>:<predeploy-set-id>` ayrı onayla secret injection üzerinden verildikten
+sonra destructive restore uygulanır:
+
+```bash
+./scripts/server-switch-db-transfer.sh \
+  --restore-target --expected-sha <full-40hex> \
+  --checkpoint /var/lib/neryth/server-switch-source-<set-id>.json
+
+./scripts/server-switch-db-transfer.sh \
+  --restore-target --expected-sha <full-40hex> \
+  --checkpoint /var/lib/neryth/server-switch-source-<set-id>.json \
+  --apply
+```
+
+Target restore yalnız boş DB ve blocked mode üzerinde çalışır. Checkpoint imzası ile backup manifest
+hash’i eşleşmeden decrypt/restore etmez; backend/worker’ı durdurur, `pg_restore`, Prisma migration,
+legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
+Readiness green olduğunda signed target evidence üretir; write mode yine blocked kalır. Hata halinde
+target writer’lar stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu adımda
+silinmez.
 
 ### 02:00
 
-Owner’ın Cloudflare mutation onayından sonra origin exact yeni IP’ye çevrilir. Cache purge yalnız
+Signed target restore evidence ve source checkpoint birlikte GO almadan bu faz başlamaz. Owner’ın
+Cloudflare mutation onayından sonra origin exact yeni IP’ye çevrilir. Cache purge yalnız
 scope’u doğrulanmış token ve gereken URL/zone için yapılır. Farklı ağlardan DNS, certificate,
 landing, SPA, API ve blocked-write kontrol edilir.
 
@@ -342,8 +399,10 @@ queue drain doğrulanır. Error rate/p95, DB connections/locks, disk/memory göz
 
 ### İlk write öncesi
 
-Yeni sistem blocked kalır; Cloudflare eski origin’e alınır; dışarıdan eski health ve write doğrulanır.
-Yeni state/loglar korunur.
+Yeni sistem blocked kalır; Cloudflare eski origin’e alınır. Eski origin’in checkpoint sonrası hiç
+write almadığı ve yeni origin’de hiç write açılmadığı kanıtlandıktan sonra eski hostta
+`set-cutover-write-mode.sh --mode enabled --expected-sha <full-40hex>` ayrıca onaylanır ve çalıştırılır;
+dışarıdan eski health/write doğrulanır. Yeni state/loglar korunur. İki host aynı anda enabled olamaz.
 
 ### İlk write sonrası
 

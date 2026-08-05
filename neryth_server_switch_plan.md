@@ -162,6 +162,8 @@ ve `db/`, `uploads/`, `manifests/` lifecycle kapsamını sağlamazsa upload fail
 
 Bootstrap idempotenttir ancak yanlış host/path, eksik envanter veya var olan prod state gördüğünde
 durur. Script’in varlığı uygulanmış host güvenliği kanıtı sayılmaz; dış scan zorunludur.
+Server switch cutover’ında ilk-admin CLI restore öncesinde çalıştırılmaz; kaynak admin, passkey ve
+recovery kayıtları final DB setinden taşınır. Restore sonrası beklenmedik boş control plane NO-GO’dur.
 
 ## 8. Aşama C — Uygulama kimliği ve hesap yaşam döngüsü
 
@@ -245,6 +247,10 @@ durur. Script’in varlığı uygulanmış host güvenliği kanıtı sayılmaz; 
 Token/parolalar yalnız environment/stdin kaynağından gelir ve kanıta yazılmaz. Final evidence için
 inbox, spam-folder dışı teslim, SPF, DKIM, DMARC ve SendGrid feedback assertion’ları `pass` olmalı;
 `COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true` kullanılır.
+Canlı login kontrolleri tek bir Turnstile token’ını tekrar kullanmaz. Her login için tarayıcıdan yeni
+üretilmiş token, owner-only `COMMISSION_TURNSTILE_TOKENS_FILE` içindeki ayrı satırdan tüketilir;
+duplicate token ve eski `COMMISSION_TURNSTILE_TOKEN` girişi fail-closed reddedilir. Canlı `reset`
+fazı manual assertion’ların tamamı zorunlu ve `pass` değilse başlamaz.
 
 ## 10. Aşama E — Korumalı dosyalar
 
@@ -380,10 +386,19 @@ parola ve tam email adresi içermez.
 
 ### 01:45–02:00 — Başlangıç
 
-- Eski sistem source of truth kalır.
+- Eski **ve** yeni sistem exact release SHA/image digest ile `CUTOVER_WRITE_MODE=blocked` yapılır;
+  dışarıdan write/callback 503 ve worker quiescence kanıtlanır. İki host aynı anda enabled olamaz.
+- Eski sistem write-freeze anına kadar source of truth kalır; freeze sonrasında hiçbir business write
+  kabul etmez ve pre-write rollback kararı verilene kadar blocked kalır.
 - Her iki origin bağımsız kontrol edilir; açık incident/queue backlog olmamalı.
-- Yeni sistem `CUTOVER_WRITE_MODE=blocked` olur; provider callback’leri 503 ile retry ister.
-- Eski sistemin final signed backup’ı alınır ve restore edilebilirliği doğrulanır.
+- Eski hostta `server-switch-db-transfer.sh --capture-source` action-time onayla çalışır: final signed
+  off-site `predeploy` backup, WAL commit, backup boyunca sabit DB sayımları ve signed source
+  checkpoint üretir.
+- Signed checkpoint targeta güvenli kanaldan aktarılır. Targetta ayrı destructive-restore onayıyla
+  `server-switch-db-transfer.sh --restore-target` çalışır: exact manifest/cipher doğrulama, boş-target
+  guard, pg_restore, Prisma migration, legacy protected-media object-storage migration, extension,
+  source↔target sayım ve application readiness kanıtı tamamlanır.
+- Signed target restore evidence oluşmadan DNS fazı NO-GO’dur; target write mode blocked kalır.
 
 ### 02:00–02:15 — DNS origin değişimi
 
@@ -398,8 +413,9 @@ parola ve tam email adresi içermez.
 - SHA/image digest, DB/Redis/worker/frontend, queue, cert, disk/memory, Sentry ve uptime green olur.
 - Kimlik/mail commissioning’in destructive olmayan adımları ve iki-tenant isolation smoke tamamlanır.
 
-Bu 60 dakikada yeni sistem business write kabul etmez. Böylece DNS’i eskiye döndürmek hâlâ temiz
-bir pre-write rollback’tir.
+Bu 60 dakikada yeni sistem business write kabul etmez; eski sistem de blocked kalır. Böylece DNS’i
+eskiye döndürüp yalnız eskiyi yeniden enabled yapmak hâlâ temiz bir pre-write rollback’tir. Eski ve
+yeni origin hiçbir anda eşzamanlı write kabul etmez.
 
 ### 03:00 — Yazma açma kararı
 

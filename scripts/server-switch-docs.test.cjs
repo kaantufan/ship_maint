@@ -45,7 +45,8 @@ test('operator runbook uses implemented commands and explicit external approval 
     'bootstrap-host.sh --dry-run', 'deploy.sh --bootstrap-empty-host',
     'set-cutover-write-mode.sh', 'bootstrap:platform-admin', 'wal-archive.sh',
     'pitr-base-backup.sh', 'pitr-drill.sh', 'commission-identity-email.mjs',
-    'install-production-schedules.sh', 'support.neryth@gmail.com', 'açık onay', 'İlk write sonrası',
+    'install-production-schedules.sh', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
+    'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
 });
 

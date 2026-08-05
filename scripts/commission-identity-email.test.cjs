@@ -76,3 +76,47 @@ test('required manual delivery assertions fail closed while still producing evid
   assert.equal(evidence.status, 'failed');
   assert.equal(evidence.manual_assertions.inbox, 'pending');
 });
+
+test('live mode requires an owner-only batch of unique single-use Turnstile tokens', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-turnstile-'));
+  const tokenFile = path.join(directory, 'tokens');
+  try {
+    fs.writeFileSync(tokenFile, `${'a'.repeat(24)}\n${'a'.repeat(24)}\n`, { mode: 0o600 });
+    const duplicate = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        COMMISSION_BASE_URL: 'https://commission.invalid',
+        COMMISSION_TURNSTILE_TOKENS_FILE: tokenFile,
+      },
+    });
+    assert.notEqual(duplicate.status, 0);
+    assert.match(duplicate.stderr, /unique single-use tokens/);
+
+    const reusable = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        COMMISSION_BASE_URL: 'https://commission.invalid',
+        COMMISSION_TURNSTILE_TOKEN: 'reusable-token-must-be-rejected',
+        COMMISSION_TURNSTILE_TOKENS_FILE: tokenFile,
+      },
+    });
+    assert.notEqual(reusable.status, 0);
+    assert.match(reusable.stderr, /refuses the reusable/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('live reset fails before network access unless every manual mail assertion is required and passed', () => {
+  const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'reset'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, COMMISSION_BASE_URL: 'https://commission.invalid' },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /requires every manual mail assertion to be pass/);
+});
