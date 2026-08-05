@@ -99,14 +99,30 @@ sudo ./scripts/bootstrap-host.sh --dry-run \
 ```
 
 Dry-run yanlış host, disk, OS, interface, yönetim kullanıcısı veya SSH kaynağı gösterirse durulur.
-Apply external mutation’dır; açık onaydan sonra aynı inventory ile:
+Apply external mutation’dır; açık onaydan sonra aynı inventory ile ilk faz çalışır:
 
 ```bash
 sudo ./scripts/bootstrap-host.sh --apply \
   --inventory /etc/neryth/host-bootstrap.inventory.json
 ```
 
-Yeni ayrı SSH oturumu açılmadan mevcut root oturumu kapatılmaz. Dış ağdan scan yapılır: yalnız
+Beklenen `SSH_ACCESS_CONFIRMATION_REQUIRED` ve exit `10`dur. Bu faz yalnız deploy user/key’i
+hazırlar; root login, SSH portu ve firewall’ı değiştirmez. Mevcut ayrıcalıklı oturum açıkken farklı
+terminalde, TTY ayrılmış public-key oturumuyla betiğin verdiği confirmation komutu çalıştırılır:
+
+```bash
+ssh -t <deploy-user>@<candidate-ip> /usr/local/sbin/neryth-confirm-ssh-access
+```
+
+Inventory SHA/challenge ve aynı 30 dakikadaki exact başarılı `sshd` journal kaydı görüldükten ve
+ikinci action-time onay alındıktan sonra:
+
+```bash
+sudo ./scripts/bootstrap-host.sh --apply --confirm-ssh-access \
+  --inventory /etc/neryth/host-bootstrap.inventory.json
+```
+
+`APPLY_OK` ve yeni oturum doğrulanmadan mevcut root oturumu kapatılmaz. Dış ağdan scan yapılır: yalnız
 izinli SSH kaynağı ile 80/443 görünür; DB/Redis/worker portu görünmez. Docker `DOCKER-USER`, UFW,
 unattended upgrades, time sync, journal ve timer’lar read-back edilir.
 
@@ -388,8 +404,13 @@ fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
 Önce **eski/source origin** exact release üzerinde yazmaya kapatılır; yeni/target zaten blocked’dur:
 
 ```bash
-./scripts/set-cutover-write-mode.sh \
+./scripts/set-cutover-write-mode.sh --dry-run \
   --mode blocked --expected-sha <full-40hex>
+
+# Dry-run çıktısı owner tarafından o anda onaylandıktan sonra:
+./scripts/set-cutover-write-mode.sh --apply \
+  --mode blocked --expected-sha <full-40hex> \
+  --approval-token <fresh-64hex-token>
 ```
 
 Komut iki hostta ayrı çalıştırılır. Eski origin’in POST/PUT/PATCH/DELETE ve provider callback’lerinde
@@ -467,8 +488,13 @@ blocked bırakılır ve DNS eski origin’e çevrilir.
 Tüm GO kayıtlarından sonra:
 
 ```bash
-./scripts/set-cutover-write-mode.sh \
+./scripts/set-cutover-write-mode.sh --dry-run \
   --mode enabled --expected-sha <full-40hex>
+
+# Dry-run çıktısı ve rollback boundary owner tarafından o anda onaylandıktan sonra:
+./scripts/set-cutover-write-mode.sh --apply \
+  --mode enabled --expected-sha <full-40hex> \
+  --approval-token <fresh-64hex-token>
 ```
 
 İlk kontrollü write tenant A test work order’dır. Tenant B erişimi reddedilir. Bu ilk başarılı write
@@ -485,7 +511,9 @@ queue drain doğrulanır. Error rate/p95, DB connections/locks, disk/memory göz
 
 Yeni sistem blocked kalır; Cloudflare eski origin’e alınır. Eski origin’in checkpoint sonrası hiç
 write almadığı ve yeni origin’de hiç write açılmadığı kanıtlandıktan sonra eski hostta
-`set-cutover-write-mode.sh --mode enabled --expected-sha <full-40hex>` ayrıca onaylanır ve çalıştırılır;
+`set-cutover-write-mode.sh --dry-run --mode enabled --expected-sha <full-40hex>` çalıştırılır; fresh
+64-hex token için ayrıca action-time onay alındıktan sonra aynı komut `--apply --approval-token` ile
+çalıştırılır;
 dışarıdan eski health/write doğrulanır. Yeni state/loglar korunur. İki host aynı anda enabled olamaz.
 
 ### İlk write sonrası

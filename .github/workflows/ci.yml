@@ -259,6 +259,9 @@ jobs:
       - name: Production operations security contract
         run: npm run check:ops-security
 
+      - name: Server-switch commissioning contracts
+        run: npm run check:server-switch
+
       - name: Sector i18n leak lint
         run: npm run check:i18n-leak
 
