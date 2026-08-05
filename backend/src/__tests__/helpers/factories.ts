@@ -45,6 +45,7 @@ export function buildUser(overrides: Record<string, any> = {}) {
         rank: null,
         isActive: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date(),
         updatedAt: new Date(),
         ...overrides,

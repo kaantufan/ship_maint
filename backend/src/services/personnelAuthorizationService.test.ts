@@ -386,6 +386,7 @@ describe('lockAndReloadPersonnelMutationContext', () => {
         passwordHash: 'hashed-password',
         invitedById: null,
         emailVerified: true,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
         role: UserRole.ADMIN,
         rankId: null,

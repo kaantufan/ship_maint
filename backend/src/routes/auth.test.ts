@@ -297,6 +297,7 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
         isActive: true,
         emailVerified: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
         updatedAt: new Date('2026-07-14T00:00:00.000Z'),
         emailVerificationToken: null,
@@ -714,6 +715,25 @@ describe('Auth Routes', () => {
                 expect.objectContaining({
                     where: { username_companyId: { username: 'testuser', companyId: 'company-1' } }})
             );
+        });
+
+        it('rejects normal web login for a deletion-pending account before session creation', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser({
+                mobileDeletionRequestedAt: new Date('2026-08-05T03:00:00.000Z'),
+            }));
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            expect((res as any).cookie).not.toHaveBeenCalled();
         });
 
         it('should fall back to findFirst in development mode without tenant', async () => {

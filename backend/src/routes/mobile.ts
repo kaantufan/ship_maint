@@ -18,6 +18,8 @@ import logger from '../config/logger';
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileDeletionService } from '../services/mobileDeletionService';
+import { invalidateUserCache } from '../middleware/auth';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
 
 const router = Router();
 
@@ -230,7 +232,11 @@ router.delete('/attachments/:attachmentId', authenticateMobile, route(async (req
 router.post('/privacy/deletion-requests', authenticateMobile, route(async (req, res) => {
     const parsed = MobileDeletionRequestCreateSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
-    res.status(202).json(await mobileDeletionService.create(req.mobileAuth!, parsed.data, requestContext(req)));
+    const auth = req.mobileAuth!;
+    const result = await mobileDeletionService.create(auth, parsed.data, requestContext(req));
+    invalidateUserCache(auth.user.id);
+    disconnectPersonnelSockets(auth.user.companyId, [auth.user.id], 'account-deletion-requested');
+    res.status(202).json(result);
 }));
 
 router.get('/privacy/deletion-requests/current', route(async (req, res) => {

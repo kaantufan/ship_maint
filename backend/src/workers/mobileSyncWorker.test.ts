@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { createMobileSyncRecoveryRuntime, createRotatingCompanyDiscovery } from './mobileSyncWorker';
+import { createMobileBatchRecoveryWhere, createMobileSyncRecoveryRuntime, createRotatingCompanyDiscovery } from './mobileSyncWorker';
 
 describe('mobile sync PostgreSQL recovery runtime', () => {
     it('starts immediately, is singleflight, unrefs its timer, and drains before stop', async () => {
@@ -77,5 +77,28 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
         const source = fs.readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
         expect(source).toContain('startMobileSyncRecoveryRuntime();');
         expect(source).toContain('await stopMobileSyncRecoveryRuntime();');
+    });
+
+    it('discovers a processing batch whose operations are already terminal after a finalize crash', () => {
+        const now = new Date('2026-08-05T03:00:00.000Z');
+        expect(createMobileBatchRecoveryWhere(now)).toEqual({
+            status: { in: ['ACCEPTED', 'PROCESSING'] },
+            OR: [
+                {
+                    operations: {
+                        some: {
+                            status: { in: ['ACCEPTED', 'RETRYABLE'] },
+                            availableAt: { lte: now },
+                        },
+                    },
+                },
+                {
+                    status: 'PROCESSING',
+                    operations: {
+                        none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
+                    },
+                },
+            ],
+        });
     });
 });

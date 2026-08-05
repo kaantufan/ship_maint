@@ -1,7 +1,11 @@
 import { Prisma, UserRole } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
-import { applyMobileOperation, createMobileSyncProcessor } from './mobileSyncProcessor';
+import {
+    applyMobileOperation,
+    createMobileSyncProcessor,
+    writeOperationChangeEvents,
+} from './mobileSyncProcessor';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
@@ -27,6 +31,30 @@ function operation(operationType: string, payload: Record<string, unknown>, over
 }
 
 describe('mobile operation processors', () => {
+    it('rejects every P0 operation when its signed entity type is mismatched', async () => {
+        const operationTypes = [
+            'WORK_ORDER_START',
+            'WORK_ORDER_PAUSE',
+            'WORK_ORDER_COMPLETION_SUBMIT',
+            'CHECKLIST_ITEM_CAS',
+            'MEASUREMENT_APPEND',
+            'COMMENT_APPEND',
+            'TIME_ENTRY_APPEND',
+            'EVIDENCE_DESCRIPTOR_APPEND',
+            'INVENTORY_CONSUMPTION_APPEND',
+        ];
+        for (const operationType of operationTypes) {
+            await expect(applyMobileOperation(
+                {},
+                operation(operationType, {}, { entityType: 'PoisonedEntity' }),
+                actor,
+            ), operationType).rejects.toMatchObject({
+                state: 'REJECTED',
+                code: 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH',
+            });
+        }
+    });
+
     it('uses the server FSM and optimistic version for start/pause instead of client status overwrite', async () => {
         const tx = {
             workOrder: {
@@ -56,7 +84,7 @@ describe('mobile operation processors', () => {
             workOrderId: '00000000-0000-4000-8000-000000000011',
             expectedCompleted: false,
             newCompleted: true,
-        }), actor)).rejects.toMatchObject({ state: 'CONFLICT', code: 'CHECKLIST_CAS_CONFLICT' });
+        }, { entityType: 'WorkOrderChecklist' }), actor)).rejects.toMatchObject({ state: 'CONFLICT', code: 'CHECKLIST_CAS_CONFLICT' });
         expect(tx.workOrderChecklist.updateMany).not.toHaveBeenCalled();
         expect(tx.workOrderChecklist.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
@@ -149,6 +177,50 @@ describe('mobile operation processors', () => {
             attachmentId: 'attachment',
         }), actor)).rejects.toMatchObject({ state: 'QUARANTINED', code: 'MOBILE_ATTACHMENT_NOT_CLEARED' });
         expect(tx.workOrderComment.create).not.toHaveBeenCalled();
+    });
+
+    it('routes every manager-authored append event to the current assignee and requester, not the actor', async () => {
+        const tx = { mobileChangeEvent: { create: vi.fn().mockResolvedValue({}) } };
+        const managerId = '00000000-0000-4000-8000-000000000050';
+        const assigneeId = '00000000-0000-4000-8000-000000000051';
+        const requesterId = '00000000-0000-4000-8000-000000000052';
+        for (const operationType of [
+            'COMMENT_APPEND',
+            'TIME_ENTRY_APPEND',
+            'EVIDENCE_DESCRIPTOR_APPEND',
+            'INVENTORY_CONSUMPTION_APPEND',
+            'MEASUREMENT_APPEND',
+        ]) {
+            tx.mobileChangeEvent.create.mockClear();
+            await writeOperationChangeEvents(
+                tx,
+                operation(operationType, { content: 'Manager append' }, {
+                    userId: managerId,
+                    ...(operationType === 'MEASUREMENT_APPEND' ? { entityType: 'Part' } : {}),
+                }),
+                {
+                    serverVersion: `${operationType}-1`,
+                    payload: {
+                        workOrderId: ENTITY_ID,
+                        actorId: managerId,
+                        assignedToId: assigneeId,
+                    },
+                },
+                [{ id: ENTITY_ID, assignedToId: assigneeId, createdById: requesterId }],
+            );
+
+            expect(tx.mobileChangeEvent.create.mock.calls.map(([input]) => ({
+                audienceType: input.data.audienceType,
+                audienceUserId: input.data.audienceUserId,
+            })), operationType).toEqual([
+                { audienceType: 'FACILITY', audienceUserId: null },
+                { audienceType: 'ASSIGNEE', audienceUserId: assigneeId },
+                { audienceType: 'REQUESTER', audienceUserId: requesterId },
+            ]);
+            const requesterPayload = tx.mobileChangeEvent.create.mock.calls[2][0].data.payload;
+            expect(requesterPayload, operationType).not.toHaveProperty('actorId');
+            expect(requesterPayload, operationType).not.toHaveProperty('assignedToId');
+        }
     });
 
     it('rolls back partial domain writes before persisting a terminal conflict receipt', async () => {
@@ -258,7 +330,7 @@ describe('mobile operation processors', () => {
         expect(db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'CONFLICT', errorCode: 'WORK_ORDER_STATE_CONFLICT' }),
         }));
-        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(db.$queryRaw).toHaveBeenCalledTimes(2);
     });
 
     it('commits each claim attempt outside the rolled-back domain transaction and escalates bounded retry backoff', async () => {
@@ -329,6 +401,7 @@ describe('mobile operation processors', () => {
             { label: 'deletion pending', user: { mobileDeletionRequestedAt: timestamp } },
             { label: 'device session revoked', device: null },
             { label: 'facility assignment removed', assignment: null },
+            { label: 'work order reassigned before row lock', parentRows: [], expectedState: 'REJECTED' },
         ];
         for (const hostile of cases) {
             const currentUser = { ...baseUser, ...(hostile.user ?? {}) };
@@ -374,12 +447,18 @@ describe('mobile operation processors', () => {
                 },
                 workOrder: { findFirst: workOrderFind },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
-                $queryRaw: vi.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+                $queryRaw: vi.fn()
+                    .mockResolvedValueOnce([{ pg_advisory_xact_lock: null }])
+                    .mockResolvedValueOnce(hostile.parentRows ?? [{
+                        id: ENTITY_ID,
+                        assignedToId: USER_ID,
+                        createdById: null,
+                    }]),
             };
             db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(db));
             const processor = createMobileSyncProcessor({ tenantDb: () => db, now: () => timestamp });
             await expect(processor.processOperation(COMPANY_ID, durableOperation.id), hostile.label)
-                .resolves.toMatchObject({ state: 'QUARANTINED' });
+                .resolves.toMatchObject({ state: hostile.expectedState ?? 'QUARANTINED' });
             expect(workOrderFind, hostile.label).not.toHaveBeenCalled();
             expect(db.mobileDevice.findFirst).toHaveBeenCalledWith(expect.objectContaining({
                 where: expect.objectContaining({

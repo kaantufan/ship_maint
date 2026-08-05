@@ -2,6 +2,7 @@ import logger from '../config/logger';
 import { mobileSyncProcessor } from '../services/mobileSyncProcessor';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
+import { Prisma } from '@prisma/client';
 
 /**
  * PostgreSQL is the durable source of truth. Queue/poller integrations may call
@@ -16,6 +17,28 @@ export async function processDurableMobileBatch(companyId: string, batchId: stri
     }
 }
 
+export function createMobileBatchRecoveryWhere(currentTime: Date): Prisma.MobileSyncBatchWhereInput {
+    return {
+        status: { in: ['ACCEPTED', 'PROCESSING'] },
+        OR: [
+            {
+                operations: {
+                    some: {
+                        status: { in: ['ACCEPTED', 'RETRYABLE'] },
+                        availableAt: { lte: currentTime },
+                    },
+                },
+            },
+            {
+                status: 'PROCESSING',
+                operations: {
+                    none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
+                },
+            },
+        ],
+    };
+}
+
 /**
  * Recovery poll for a tenant. Deployments may invoke this from BullMQ, pg-boss,
  * or a bounded scheduler. It deliberately rediscovers due rows from PostgreSQL
@@ -23,17 +46,10 @@ export async function processDurableMobileBatch(companyId: string, batchId: stri
  */
 export async function pollDurableMobileBatches(companyId: string, limit = 25) {
     const db = getTenantPrisma(companyId);
-    await db.mobileSyncSnapshot.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+    const currentTime = new Date();
+    await db.mobileSyncSnapshot.deleteMany({ where: { expiresAt: { lte: currentTime } } });
     const batches = await db.mobileSyncBatch.findMany({
-        where: {
-            status: { in: ['ACCEPTED', 'PROCESSING'] },
-            operations: {
-                some: {
-                    status: { in: ['ACCEPTED', 'RETRYABLE'] },
-                    availableAt: { lte: new Date() },
-                },
-            },
-        },
+        where: createMobileBatchRecoveryWhere(currentTime),
         select: { id: true },
         orderBy: { acceptedAt: 'asc' },
         take: Math.max(1, Math.min(100, limit)),

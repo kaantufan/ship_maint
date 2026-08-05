@@ -7,6 +7,7 @@ import {
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
     fullJitterRetryDelayMs,
+    mobileExpectedEntityType,
     mobileOperationSigningBytes,
     parseRetryAfterSeconds,
     sortMobileOperations,
@@ -97,6 +98,35 @@ describe('mobile sync protocol primitives', () => {
         expect(parseRetryAfterSeconds('12', new Date('2026-08-05T00:00:00.000Z'))).toBe(12);
         expect(parseRetryAfterSeconds('Wed, 05 Aug 2026 00:00:20 GMT', new Date('2026-08-05T00:00:00.000Z'))).toBe(20);
         expect(parseRetryAfterSeconds('nonsense', new Date())).toBeNull();
+    });
+
+    it('binds every P0 offline operation to exactly one authoritative entity type', () => {
+        expect([
+            ['WORK_ORDER_START', 'WorkOrder'],
+            ['WORK_ORDER_PAUSE', 'WorkOrder'],
+            ['WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder'],
+            ['CHECKLIST_ITEM_CAS', 'WorkOrderChecklist'],
+            ['MEASUREMENT_APPEND', 'Part'],
+            ['COMMENT_APPEND', 'WorkOrder'],
+            ['TIME_ENTRY_APPEND', 'WorkOrder'],
+            ['EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder'],
+            ['INVENTORY_CONSUMPTION_APPEND', 'WorkOrder'],
+        ].map(([operationType, expected]) => [
+            operationType,
+            mobileExpectedEntityType(operationType),
+            expected,
+        ])).toEqual([
+            ['WORK_ORDER_START', 'WorkOrder', 'WorkOrder'],
+            ['WORK_ORDER_PAUSE', 'WorkOrder', 'WorkOrder'],
+            ['WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', 'WorkOrder'],
+            ['CHECKLIST_ITEM_CAS', 'WorkOrderChecklist', 'WorkOrderChecklist'],
+            ['MEASUREMENT_APPEND', 'Part', 'Part'],
+            ['COMMENT_APPEND', 'WorkOrder', 'WorkOrder'],
+            ['TIME_ENTRY_APPEND', 'WorkOrder', 'WorkOrder'],
+            ['EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', 'WorkOrder'],
+            ['INVENTORY_CONSUMPTION_APPEND', 'WorkOrder', 'WorkOrder'],
+        ]);
+        expect(mobileExpectedEntityType('WORK_ORDER_APPROVE')).toBeNull();
     });
 
     it('uses timing-safe cursor signatures', () => {

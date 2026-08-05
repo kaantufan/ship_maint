@@ -6,42 +6,58 @@ import { describe, expect, it } from 'vitest';
 const prismaRoot = path.resolve(__dirname, '../../prisma');
 
 describe('mobile durable sync migration contract', () => {
-    it('adds exactly one forward migration without changing the baseline', () => {
+    it('preserves the committed Task 4 migration and adds one forward-only remediation migration', () => {
         const migrations = fs.readdirSync(path.join(prismaRoot, 'migrations'))
-            .filter((entry) => entry.includes('mobile_durable_sync'));
-        expect(migrations).toHaveLength(1);
-        const sql = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'), 'utf8');
+            .filter((entry) => entry.includes('mobile_durable_sync'))
+            .sort();
+        expect(migrations).toEqual([
+            '20260805020000_mobile_durable_sync',
+            '20260805040000_mobile_durable_sync_remediation',
+        ]);
+        const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
+        expect(crypto.createHash('sha256').update(original).digest('hex'))
+            .toBe('61b5f16b92b72627824c397f32542ea4543b9c4e782c2a9dad3845c973739825');
+        const sql = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[1], 'migration.sql'), 'utf8');
         for (const table of [
-            'mobile_sync_batches',
-            'mobile_sync_operations',
-            'mobile_change_events',
-            'mobile_attachment_uploads',
-            'mobile_deletion_requests',
             'mobile_sync_snapshots',
             'mobile_sync_snapshot_items',
         ]) expect(sql).toContain(`CREATE TABLE "${table}"`);
-        expect(sql).toContain('"sequence" BIGSERIAL NOT NULL');
-        expect(sql).toContain('UNIQUE INDEX "mobile_sync_operations_opId_key"');
-        expect(sql).toContain('FOREIGN KEY ("facilityId", "companyId")');
-        expect(sql).toContain('FOREIGN KEY ("deviceId", "companyId", "userId")');
+        expect(sql).toContain('ALTER TABLE "users"');
+        expect(sql).toContain('ADD COLUMN "mobileDeletionRequestedAt"');
+        expect(sql).toContain('UPDATE "mobile_sync_batches" AS batch');
+        expect(sql).toContain('ALTER COLUMN "deviceSessionId" SET NOT NULL');
+        expect(sql).toContain('DROP CONSTRAINT "mobile_sync_operations_batch_company_user_device_fkey"');
         expect(sql).toContain('FOREIGN KEY ("batchId", "companyId", "facilityId", "userId", "deviceId")');
         expect(sql).toContain('FOREIGN KEY ("operationId", "companyId", "facilityId")');
-        expect(sql).toContain('CREATE TRIGGER "mobile_sync_operation_immutable_trigger"');
         expect(sql).toContain('OLD."payloadHash" IS DISTINCT FROM NEW."payloadHash"');
         expect(sql).toContain('OLD."operationType" IS DISTINCT FROM NEW."operationType"');
         expect(sql).toContain('OLD."dependencyIds" IS DISTINCT FROM NEW."dependencyIds"');
         expect(sql).toContain('mobile sync operation lifecycle transition is invalid');
         expect(sql).toContain('mobile sync processing lock token is required');
         expect(sql).toContain('mobile sync processing lock token changed outside a lifecycle transition');
+        expect(sql).toContain("IF OLD.\"status\" IN ('APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED')");
+        expect(sql).toContain('AND OLD IS DISTINCT FROM NEW');
+        expect(sql).toContain('mobile sync terminal operation row is immutable');
+        expect(sql).toContain('mobile sync terminal operation receipt is immutable');
         expect(sql).toContain('mobile sync batch lifecycle transition is invalid');
+        expect(sql).toContain("IF OLD.\"status\" = 'COMPLETED' AND OLD IS DISTINCT FROM NEW");
+        expect(sql).toContain('mobile sync completed batch row is immutable');
+        expect(sql).toContain('mobile sync completed batch receipt is immutable');
         expect(sql).toContain('CREATE TRIGGER "mobile_sync_snapshot_item_immutable_trigger"');
         expect(sql).toContain('CONSTRAINT "time_entries_no_user_overlap" EXCLUDE USING gist');
         expect(sql).toContain('CREATE TRIGGER "mobile_work_order_change_feed_trigger"');
         expect(sql).toContain('CREATE TRIGGER "mobile_checklist_change_feed_trigger"');
+        expect(sql).toContain('facility_changed := OLD."facilityId" IS DISTINCT FROM NEW."facilityId"');
+        expect(sql).toContain('assignee_changed := OLD."assignedToId" IS DISTINCT FROM NEW."assignedToId"');
+        expect(sql).toContain('IF OLD."facilityId" IS NOT NULL AND facility_changed THEN');
+        expect(sql).toContain('IF row_data."facilityId" IS NULL THEN RETURN NEW; END IF;');
+        expect(sql).toContain('visibility_restored := was_removed AND NOT is_removed');
+        expect(sql).toContain('is_removed OR facility_changed OR visibility_restored');
+        expect(sql).toContain("'WorkOrderChecklist'");
         expect(sql).toContain("'VISIBILITY_REVOKED'");
         expect(sql).toContain("'ASSIGNEE'");
         expect(sql).toContain("'REQUESTER'");
-        expect(sql).toContain("requester_payload := facility_payload - 'assignedToId'");
+        expect(sql).toContain("parent_payload := parent_payload - 'assignedToId'");
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

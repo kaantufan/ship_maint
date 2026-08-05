@@ -12,7 +12,11 @@ import {
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
-import { fullJitterRetryDelayMs, parseRetryAfterSeconds } from './mobileSyncProtocol';
+import {
+    fullJitterRetryDelayMs,
+    mobileExpectedEntityType,
+    parseRetryAfterSeconds,
+} from './mobileSyncProtocol';
 
 type OperationState = 'CONFLICT' | 'REJECTED' | 'QUARANTINED';
 const DATABASE_CDC_OPERATION_TYPES = new Set([
@@ -433,6 +437,9 @@ async function applyInventoryConsumption(tx: any, operation: any, actor: any) {
 }
 
 export async function applyMobileOperation(tx: any, operation: any, actor: any) {
+    if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
+        fail('REJECTED', 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH', 'Operation type does not match its authoritative entity type');
+    }
     switch (operation.operationType) {
         case 'WORK_ORDER_START': return applyWorkOrderTransition(tx, operation, actor, 'IN_PROGRESS');
         case 'WORK_ORDER_PAUSE': return applyWorkOrderTransition(tx, operation, actor, 'OPEN');
@@ -469,27 +476,109 @@ function entitySerializationKey(operation: any): string {
     const parentId = operation.operationType === 'CHECKLIST_ITEM_CAS' && typeof payload.workOrderId === 'string'
         ? payload.workOrderId
         : operation.entityId;
-    const parentType = operation.operationType === 'CHECKLIST_ITEM_CAS' ? 'WorkOrder' : operation.entityType;
+    const expectedEntityType = mobileExpectedEntityType(operation.operationType);
+    const parentType = operation.operationType === 'CHECKLIST_ITEM_CAS'
+        ? 'WorkOrder'
+        : expectedEntityType ?? operation.entityType;
     return `${operation.companyId}\u0000${operation.facilityId}\u0000${parentType}\u0000${parentId}`;
+}
+
+type WorkOrderAudience = {
+    id: string;
+    assignedToId: string | null;
+    createdById: string | null;
+};
+
+async function lockAuthoritativeParentWorkOrders(
+    tx: any,
+    operation: any,
+    actor: any,
+): Promise<WorkOrderAudience[]> {
+    const expectedEntityType = mobileExpectedEntityType(operation.operationType);
+    if (expectedEntityType === null || expectedEntityType !== operation.entityType) {
+        fail('REJECTED', 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH', 'Operation type does not match its authoritative entity type');
+    }
+    const technicianId = actor.role === UserRole.TECHNICIAN ? actor.id : null;
+    if (expectedEntityType === 'Part') {
+        const parents = await tx.$queryRaw(Prisma.sql`
+            SELECT "id", "assignedToId", "createdById"
+            FROM "work_orders"
+            WHERE "companyId" = ${operation.companyId}
+              AND "facilityId" = ${operation.facilityId}
+              AND "partId" = ${operation.entityId}
+              AND "deletedAt" IS NULL
+              AND "status" NOT IN ('COMPLETED', 'CANCELLED')
+              AND (${technicianId}::text IS NULL OR "assignedToId" = ${technicianId})
+            ORDER BY "id"
+            FOR UPDATE
+        `) as WorkOrderAudience[];
+        if (actor.role === UserRole.TECHNICIAN && parents.length === 0) {
+            fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'No active assigned work order authorizes this measurement');
+        }
+        return parents;
+    }
+    const payload = operation.payload && typeof operation.payload === 'object' && !Array.isArray(operation.payload)
+        ? operation.payload as Record<string, unknown>
+        : {};
+    const workOrderId = expectedEntityType === 'WorkOrderChecklist'
+        ? boundedString(payload.workOrderId, 'workOrderId', 64)!
+        : operation.entityId;
+    const parents = await tx.$queryRaw(Prisma.sql`
+        SELECT "id", "assignedToId", "createdById"
+        FROM "work_orders"
+        WHERE "companyId" = ${operation.companyId}
+          AND "facilityId" = ${operation.facilityId}
+          AND "id" = ${workOrderId}
+          AND "deletedAt" IS NULL
+          AND (${technicianId}::text IS NULL OR "assignedToId" = ${technicianId})
+        FOR UPDATE
+    `) as WorkOrderAudience[];
+    if (parents.length !== 1) {
+        fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'Work order was not found in the authorized facility');
+    }
+    return parents;
 }
 
 function withoutPersonnelFields(payload: unknown): unknown {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
     const sanitized = { ...(payload as Record<string, unknown>) };
-    for (const key of ['assignedToId', 'assignedToName', 'assignedToNameSnapshot', 'completedById', 'completedByNameSnapshot']) {
+    for (const key of [
+        'assignedToId',
+        'assignedToName',
+        'assignedToNameSnapshot',
+        'completedById',
+        'completedByNameSnapshot',
+        'actorId',
+        'userId',
+        'recordedById',
+        'recordedByName',
+        'recordedByNameSnapshot',
+    ]) {
         delete sanitized[key];
     }
     return sanitized;
 }
 
-async function writeOperationChangeEvents(tx: any, operation: any, actor: any, result: any) {
+export async function writeOperationChangeEvents(
+    tx: any,
+    operation: any,
+    result: any,
+    parentWorkOrders: WorkOrderAudience[],
+) {
     const audiences: Array<{ audienceType: string; audienceUserId: string | null; payload: unknown }> = [
         { audienceType: 'FACILITY', audienceUserId: null, payload: result.payload },
     ];
-    if (actor.role === UserRole.TECHNICIAN) {
-        audiences.push({ audienceType: 'ASSIGNEE', audienceUserId: actor.id, payload: result.payload });
-    } else if (actor.role === UserRole.REQUESTER) {
-        audiences.push({ audienceType: 'REQUESTER', audienceUserId: actor.id, payload: withoutPersonnelFields(result.payload) });
+    const assigneeIds = new Set(parentWorkOrders.map((workOrder) => workOrder.assignedToId).filter(Boolean) as string[]);
+    const requesterIds = new Set(parentWorkOrders.map((workOrder) => workOrder.createdById).filter(Boolean) as string[]);
+    for (const assigneeId of assigneeIds) {
+        audiences.push({ audienceType: 'ASSIGNEE', audienceUserId: assigneeId, payload: result.payload });
+    }
+    for (const requesterId of requesterIds) {
+        audiences.push({
+            audienceType: 'REQUESTER',
+            audienceUserId: requesterId,
+            payload: withoutPersonnelFields(result.payload),
+        });
     }
     const ids = audiences.map(() => crypto.randomUUID());
     for (let index = 0; index < audiences.length; index += 1) {
@@ -544,6 +633,13 @@ export function createMobileSyncProcessor(dependencies: {
                     include: { batch: true },
                 });
                 if (!operation) throw new Error('Claimed mobile operation disappeared before processing');
+                if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
+                    throw new MobileOperationOutcomeError(
+                        'REJECTED',
+                        'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH',
+                        'Operation type does not match its authoritative entity type',
+                    );
+                }
                 await tx.$queryRaw(Prisma.sql`
                     SELECT pg_advisory_xact_lock(
                         hashtextextended(${entitySerializationKey(operation)}, 0)
@@ -605,10 +701,11 @@ export function createMobileSyncProcessor(dependencies: {
                     throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Role or facility authorization changed after acceptance');
                 }
                 const actor = { id: user.id, companyId, name: user.name ?? 'Mobile principal', role: user.role };
+                const parentWorkOrders = await lockAuthoritativeParentWorkOrders(tx, operation, actor);
                 const result = await applyMobileOperation(tx, operation, actor);
                 const changeId = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType)
                     ? null
-                    : await writeOperationChangeEvents(tx, operation, actor, result);
+                    : await writeOperationChangeEvents(tx, operation, result, parentWorkOrders);
                 await tx.activityLog.create({
                     data: {
                         userId: user.id,
@@ -726,7 +823,10 @@ export function createMobileSyncProcessor(dependencies: {
         }
         const outstanding = await db.mobileSyncOperation.count({ where: { batchId, status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } } });
         if (outstanding === 0) {
-            await db.mobileSyncBatch.updateMany({ where: { id: batchId }, data: { status: 'COMPLETED', completedAt: now() } });
+            await db.mobileSyncBatch.updateMany({
+                where: { id: batchId, status: 'PROCESSING' },
+                data: { status: 'COMPLETED', completedAt: now() },
+            });
         }
         return { processed, outstanding };
     }

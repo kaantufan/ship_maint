@@ -134,6 +134,7 @@ function buildAuthorizationState(overrides: Record<string, unknown> = {}) {
         isActive: true,
         emailVerified: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
         updatedAt: new Date('2026-07-14T00:00:00.123Z'),
         company: {
@@ -298,6 +299,19 @@ describe('AuthService', () => {
             expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
             expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
         });
+
+        it('denies a deletion-pending account before creating or relinking a web session', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                mobileDeletionRequestedAt: new Date('2026-08-05T03:00:00.000Z'),
+            }));
+
+            await expect(service.generateLoginSession(
+                'user-1', 'company-1', 'password123', request,
+            )).resolves.toBeNull();
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -388,6 +402,18 @@ describe('AuthService', () => {
             expect(diff).toBeGreaterThan(sevenDaysMs - 5000);
             expect(diff).toBeLessThan(sevenDaysMs + 5000);
         });
+
+        it('denies direct access and refresh token issuance for a deletion-pending account', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                mobileDeletionRequestedAt: new Date('2026-08-05T03:00:00.000Z'),
+            }));
+
+            await expect(service.generateTokenPair(
+                'user-1', 'test@test.com', 'ADMIN' as any, 'company-1',
+            )).rejects.toThrow('User authorization changed before token issuance');
+            expect(jwt.sign).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -400,6 +426,27 @@ describe('AuthService', () => {
 
             const result = await service.refreshTokens('nonexistent-token');
             expect(result).toBeNull();
+        });
+
+        it('revokes rather than rotates a refresh token after a deletion request', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'deletion-pending-refresh',
+                userId: 'user-1',
+                companyId: 'company-1',
+                revokedAt: null,
+                expiresAt: new Date(Date.now() + 86_400_000),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                mobileDeletionRequestedAt: new Date('2026-08-05T03:00:00.000Z'),
+            }));
+
+            await expect(service.refreshTokens('deletion-pending-token')).resolves.toBeNull();
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
         });
 
         it('should detect replay attack and revoke all user tokens when token was already revoked', async () => {

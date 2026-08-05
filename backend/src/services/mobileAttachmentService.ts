@@ -155,7 +155,7 @@ function assertProviderIntent(
                     || hostname === 'localhost'
                     || hostname.endsWith('.localhost')
                     || !allowedUploadHosts.has(hostname)
-                    || !decodedPath.includes(`/${objectKey}`)
+                    || decodedPath !== `/${objectKey}`
                     || part.url.includes(auth.user.companyId)
                     || part.url.includes(attachmentId);
             } catch {
@@ -190,10 +190,15 @@ export function createMobileAttachmentService(dependencies: {
         return dependencies.provider;
     }
 
-    async function cleanupStoredRow(db: any, row: any): Promise<boolean> {
+    async function cleanupStoredRow(
+        db: any,
+        row: any,
+        forcedAction?: 'ABORT' | 'DELETE',
+    ): Promise<boolean> {
         const provider = requireProvider();
+        const action = forcedAction ?? (row.state === 'UPLOADING' ? 'ABORT' : 'DELETE');
         try {
-            if (row.state === 'UPLOADING') {
+            if (action === 'ABORT') {
                 await provider.abort({
                     attachmentId: row.id,
                     objectKey: row.objectKey,
@@ -210,7 +215,9 @@ export function createMobileAttachmentService(dependencies: {
         } catch {
             await db.mobileAttachmentUpload.updateMany({
                 where: { id: row.id, storageDeletedAt: null },
-                data: { cleanupAttemptedAt: now() },
+                data: action === 'ABORT'
+                    ? { cleanupAttemptedAt: now(), uploadExpiresAt: now() }
+                    : { state: 'REJECTED', cleanupAttemptedAt: now() },
             });
             return false;
         }
@@ -282,40 +289,12 @@ export function createMobileAttachmentService(dependencies: {
             byteSize: request.byteSize,
             partSize: 5 * 1024 * 1024,
         });
-        assertProviderIntent(initialized, auth, attachmentId, objectKey, request.mimeType, allowedUploadHosts, now());
-        const row = await db.$transaction(async (tx: any) => {
-            const facility = await tx.facility.findFirst({
-                where: { id: request.facilityId, isActive: true, deletedAt: null },
-                select: { id: true, sector: true, slaEnabled: true },
-            });
-            const assigned = facility && (auth.user.role === UserRole.ADMIN || auth.user.role === UserRole.SUPER_ADMIN
-                || await tx.facilityAssignment.findFirst({ where: { userId: auth.user.id, facilityId: request.facilityId }, select: { id: true } }));
-            const currentDevice = await tx.mobileDevice.findFirst({
-                where: {
-                    id: auth.device.id,
-                    userId: auth.user.id,
-                    sessionId: auth.device.sessionId,
-                    isActive: true,
-                    revokedAt: null,
-                    refreshExpiresAt: { gt: now() },
-                    authzFingerprint: auth.authzFingerprint,
-                },
-                select: { id: true },
-            });
-            if (!assigned || !currentDevice
-                || !mobileAllowedOperationTypes(auth.user.role, getFacilityCapabilities(auth.user as any, facility as any)).includes('EVIDENCE_DESCRIPTOR_APPEND')) {
-                throw new MobileApiError(403, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile attachment authorization changed before initialization completed');
-            }
-            await assertEntityScope(tx, auth, request.facilityId, request.entityType, request.entityId);
-            const quota = await tx.mobileAttachmentUpload.aggregate({
-                where: { facilityId: request.facilityId, storageDeletedAt: null },
-                _sum: { byteSize: true },
-            });
-            const used = BigInt(quota._sum.byteSize?.toString?.() ?? '0');
-            if (used + BigInt(request.byteSize) > BigInt(facilityQuotaBytes)) {
-                throw new MobileApiError(413, 'MOBILE_ATTACHMENT_QUOTA_EXCEEDED', 'Facility attachment quota would be exceeded');
-            }
-            const created = await tx.mobileAttachmentUpload.create({
+        const initializedExpiresAt = initialized.expiresAt instanceof Date && Number.isFinite(initialized.expiresAt.getTime())
+            ? initialized.expiresAt
+            : now();
+        let tracked: any;
+        try {
+            tracked = await db.mobileAttachmentUpload.create({
                 data: {
                     id: attachmentId,
                     companyId: auth.user.companyId,
@@ -331,30 +310,89 @@ export function createMobileAttachmentService(dependencies: {
                     objectKey,
                     providerUploadHash: uploadDigest(dependencies.secret, attachmentId, initialized.uploadId),
                     providerUploadIdCiphertext: encryptUploadId(dependencies.secret, attachmentId, initialized.uploadId),
-                    uploadExpiresAt: initialized.expiresAt,
+                    uploadExpiresAt: initializedExpiresAt,
                     state: 'UPLOADING',
                 },
             });
-            await tx.activityLog.create({
-                data: {
-                    userId: auth.user.id,
-                    userNameSnapshot: auth.user.name,
-                    action: LogAction.UPLOAD,
-                    entityType: 'MobileAttachmentUpload',
-                    entityId: attachmentId,
-                    description: 'MOBILE_ATTACHMENT_UPLOAD_INITIALIZED',
-                    eventCode: 'MOBILE_ATTACHMENT_UPLOAD_INITIALIZED',
-                    category: 'MOBILE_ATTACHMENT',
-                    companyId: auth.user.companyId,
-                    facilityId: request.facilityId,
-                    requestId: context.requestId,
-                    ipAddress: context.ipAddress,
-                    outcome: 'UPLOADING',
-                    metadata: { byteSize: request.byteSize, mimeType: request.mimeType },
-                },
-            });
-            return created;
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        } catch (error) {
+            try {
+                await provider.abort({ attachmentId, objectKey, uploadId: initialized.uploadId });
+            } catch {
+                // The database allocation failed, so no durable retry row can be
+                // written. Provider abort is still attempted before surfacing
+                // the original persistence failure.
+            }
+            throw error;
+        }
+        let row: any;
+        try {
+            assertProviderIntent(initialized, auth, attachmentId, objectKey, request.mimeType, allowedUploadHosts, now());
+            row = await db.$transaction(async (tx: any) => {
+                const facility = await tx.facility.findFirst({
+                    where: { id: request.facilityId, isActive: true, deletedAt: null },
+                    select: { id: true, sector: true, slaEnabled: true },
+                });
+                const assigned = facility && (auth.user.role === UserRole.ADMIN || auth.user.role === UserRole.SUPER_ADMIN
+                    || await tx.facilityAssignment.findFirst({ where: { userId: auth.user.id, facilityId: request.facilityId }, select: { id: true } }));
+                const currentDevice = await tx.mobileDevice.findFirst({
+                    where: {
+                        id: auth.device.id,
+                        userId: auth.user.id,
+                        sessionId: auth.device.sessionId,
+                        isActive: true,
+                        revokedAt: null,
+                        refreshExpiresAt: { gt: now() },
+                        authzFingerprint: auth.authzFingerprint,
+                    },
+                    select: { id: true },
+                });
+                const current = await tx.mobileAttachmentUpload.findFirst({
+                    where: {
+                        id: attachmentId,
+                        userId: auth.user.id,
+                        deviceId: auth.device.id,
+                        facilityId: request.facilityId,
+                        state: 'UPLOADING',
+                        storageDeletedAt: null,
+                    },
+                });
+                if (!assigned || !currentDevice || !current
+                    || !mobileAllowedOperationTypes(auth.user.role, getFacilityCapabilities(auth.user as any, facility as any)).includes('EVIDENCE_DESCRIPTOR_APPEND')) {
+                    throw new MobileApiError(403, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile attachment authorization changed before initialization completed');
+                }
+                await assertEntityScope(tx, auth, request.facilityId, request.entityType, request.entityId);
+                const quota = await tx.mobileAttachmentUpload.aggregate({
+                    where: { facilityId: request.facilityId, storageDeletedAt: null, id: { not: attachmentId } },
+                    _sum: { byteSize: true },
+                });
+                const used = BigInt(quota._sum.byteSize?.toString?.() ?? '0');
+                if (used + BigInt(request.byteSize) > BigInt(facilityQuotaBytes)) {
+                    throw new MobileApiError(413, 'MOBILE_ATTACHMENT_QUOTA_EXCEEDED', 'Facility attachment quota would be exceeded');
+                }
+                await tx.activityLog.create({
+                    data: {
+                        userId: auth.user.id,
+                        userNameSnapshot: auth.user.name,
+                        action: LogAction.UPLOAD,
+                        entityType: 'MobileAttachmentUpload',
+                        entityId: attachmentId,
+                        description: 'MOBILE_ATTACHMENT_UPLOAD_INITIALIZED',
+                        eventCode: 'MOBILE_ATTACHMENT_UPLOAD_INITIALIZED',
+                        category: 'MOBILE_ATTACHMENT',
+                        companyId: auth.user.companyId,
+                        facilityId: request.facilityId,
+                        requestId: context.requestId,
+                        ipAddress: context.ipAddress,
+                        outcome: 'UPLOADING',
+                        metadata: { byteSize: request.byteSize, mimeType: request.mimeType },
+                    },
+                });
+                return current;
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        } catch (error) {
+            await cleanupStoredRow(db, tracked, 'ABORT');
+            throw error;
+        }
         return {
             descriptor: {
                 protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
@@ -406,21 +444,23 @@ export function createMobileAttachmentService(dependencies: {
         if (!safeEqual(staged.providerUploadHash, uploadDigest(dependencies.secret, attachmentId, request.uploadId))) {
             throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
         }
-        const observed = await provider.complete({
-            attachmentId,
-            objectKey: staged.objectKey,
-            uploadId: request.uploadId,
-            parts: request.parts,
-        });
-        const stagedMetadataValid = observed.byteSize === Number(staged.byteSize)
-            && observed.sha256 === staged.declaredSha256
-            && observed.detectedMimeType === staged.declaredMimeType
-            && observed.magicBytesVerified === true;
-        const scannerVerdict = stagedMetadataValid && dependencies.scanner
-            ? await dependencies.scanner.scan({ attachmentId, objectKey: staged.objectKey, sha256: observed.sha256 })
-            : null;
-        const result = await db.$transaction(async (tx: any) => {
-            const current = await tx.mobileAttachmentUpload.findFirst({
+        let result: any;
+        try {
+            const observed = await provider.complete({
+                attachmentId,
+                objectKey: staged.objectKey,
+                uploadId: request.uploadId,
+                parts: request.parts,
+            });
+            const stagedMetadataValid = observed.byteSize === Number(staged.byteSize)
+                && observed.sha256 === staged.declaredSha256
+                && observed.detectedMimeType === staged.declaredMimeType
+                && observed.magicBytesVerified === true;
+            const scannerVerdict = stagedMetadataValid && dependencies.scanner
+                ? await dependencies.scanner.scan({ attachmentId, objectKey: staged.objectKey, sha256: observed.sha256 })
+                : null;
+            result = await db.$transaction(async (tx: any) => {
+                const current = await tx.mobileAttachmentUpload.findFirst({
                 where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id, facilityId: staged.facilityId, state: 'UPLOADING' },
             });
             const device = await tx.mobileDevice.findFirst({
@@ -496,9 +536,26 @@ export function createMobileAttachmentService(dependencies: {
                     metadata: { scannerStatus, metadataValid },
                 },
             });
-            return updated;
-        });
-        if (result.state === 'REJECTED') await cleanupStoredRow(db, result);
+                return updated;
+            });
+        } catch (error) {
+            const failedAt = now();
+            const failedRow = { ...staged, state: 'REJECTED', cleanupAttemptedAt: failedAt };
+            try {
+                await db.mobileAttachmentUpload.updateMany({
+                    where: { id: staged.id, storageDeletedAt: null },
+                    data: {
+                        state: 'REJECTED',
+                        quarantineReason: 'COMPLETION_PIPELINE_FAILED',
+                        cleanupAttemptedAt: failedAt,
+                    },
+                });
+            } finally {
+                await cleanupStoredRow(db, failedRow, 'DELETE');
+            }
+            throw error;
+        }
+        if (result.state === 'REJECTED') await cleanupStoredRow(db, result, 'DELETE');
         return {
             attachmentId: result.id,
             state: result.state,

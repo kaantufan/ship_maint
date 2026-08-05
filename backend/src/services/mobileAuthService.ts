@@ -274,10 +274,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
     function assertEligibleUser(user: any, allowDeletionPending = false): void {
         if (
             !user
-            || user.deletedAt !== null
-            || (!allowDeletionPending && user.mobileDeletionRequestedAt !== null && user.mobileDeletionRequestedAt !== undefined)
-            || !user.isActive
-            || !isUserAuthenticationEligible(user)
+            || !isUserAuthenticationEligible(user, { allowMobileDeletionPending: allowDeletionPending })
             || !user.company
             || !isCompanyAuthenticationEligible(user.company, now())
         ) {

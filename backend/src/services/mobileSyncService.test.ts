@@ -16,17 +16,20 @@ const IDS = {
     operation: '00000000-0000-4000-8000-000000000007',
     entity: '00000000-0000-4000-8000-000000000008',
     entityTwo: '00000000-0000-4000-8000-000000000018',
+    facilityTwo: '00000000-0000-4000-8000-000000000019',
+    checklist: '00000000-0000-4000-8000-000000000020',
+    assigneeTwo: '00000000-0000-4000-8000-000000000021',
 };
 const NOW = new Date('2026-08-05T01:00:00.000Z');
 const FINGERPRINT = 'a'.repeat(64);
 
-function auth(role: UserRole = UserRole.TECHNICIAN): MobileAuthContext {
+function auth(role: UserRole = UserRole.TECHNICIAN, userId = IDS.user): MobileAuthContext {
     return {
         claims: {} as never,
         accessToken: 'access',
         authzFingerprint: FINGERPRINT,
-        device: { id: IDS.device, sessionId: IDS.session, userId: IDS.user, companyId: IDS.company, platform: 'IOS' },
-        user: { id: IDS.user, companyId: IDS.company, email: 'crew@example.com', name: 'Crew', role, rank: null },
+        device: { id: IDS.device, sessionId: IDS.session, userId, companyId: IDS.company, platform: 'IOS' },
+        user: { id: userId, companyId: IDS.company, email: 'crew@example.com', name: 'Crew', role, rank: null },
     };
 }
 
@@ -267,6 +270,88 @@ describe('mobile durable batch acceptance', () => {
         expect(emptyIncremental.nextCursor).toBe(second.nextCursor);
     });
 
+    it('converges parent and checklist visibility across facility moves without accepting a cross-facility cursor', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        const oldCursor = (await service.getChanges(auth(), IDS.facility, { limit: 10 })).nextCursor;
+        const newCursor = (await service.getChanges(auth(), IDS.facilityTwo, { limit: 10 })).nextCursor;
+        const event = (sequence: bigint, facilityId: string, entityType: string, entityId: string, tombstone: boolean) => ({
+            id: `change-${sequence}`,
+            sequence,
+            companyId: IDS.company,
+            facilityId,
+            entityType,
+            entityId,
+            serverVersion: sequence.toString(),
+            tombstone,
+            payload: tombstone ? { reason: 'VISIBILITY_REVOKED' } : { title: 'Moved work', isCompleted: false },
+            changedAt: NOW,
+        });
+        state.db.mobileChangeEvent.findMany.mockImplementation(async ({ where }: any) => (
+            where.facilityId === IDS.facility
+                ? [
+                    event(13n, IDS.facility, 'WorkOrder', IDS.entity, true),
+                    event(14n, IDS.facility, 'WorkOrderChecklist', IDS.checklist, true),
+                ]
+                : [
+                    event(15n, IDS.facilityTwo, 'WorkOrder', IDS.entity, false),
+                    event(16n, IDS.facilityTwo, 'WorkOrderChecklist', IDS.checklist, false),
+                ]
+        ));
+
+        const removed = await service.getChanges(auth(), IDS.facility, { cursor: oldCursor, limit: 10 });
+        expect(removed.changes.map((change: any) => [change.entityType, change.tombstone])).toEqual([
+            ['WorkOrder', true],
+            ['WorkOrderChecklist', true],
+        ]);
+        const added = await service.getChanges(auth(), IDS.facilityTwo, { cursor: newCursor, limit: 10 });
+        expect(added.changes.map((change: any) => [change.entityType, change.tombstone])).toEqual([
+            ['WorkOrder', false],
+            ['WorkOrderChecklist', false],
+        ]);
+        await expect(service.getChanges(auth(), IDS.facilityTwo, { cursor: oldCursor, limit: 10 }))
+            .rejects.toMatchObject({ code: 'MOBILE_CURSOR_INVALID' });
+    });
+
+    it('converges the parent and checklist when the assigned technician changes', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        const oldAuth = auth(UserRole.TECHNICIAN, IDS.user);
+        const newAuth = auth(UserRole.TECHNICIAN, IDS.assigneeTwo);
+        const oldCursor = (await service.getChanges(oldAuth, IDS.facility, { limit: 10 })).nextCursor;
+        const newCursor = (await service.getChanges(newAuth, IDS.facility, { limit: 10 })).nextCursor;
+        const event = (sequence: bigint, entityType: string, entityId: string, tombstone: boolean) => ({
+            id: `change-${sequence}`,
+            sequence,
+            companyId: IDS.company,
+            facilityId: IDS.facility,
+            entityType,
+            entityId,
+            serverVersion: sequence.toString(),
+            tombstone,
+            payload: tombstone ? { reason: 'VISIBILITY_REVOKED' } : { title: 'Reassigned work', isCompleted: false },
+            changedAt: NOW,
+        });
+        state.db.mobileChangeEvent.findMany.mockImplementation(async ({ where }: any) => (
+            where.audienceUserId === IDS.user
+                ? [event(13n, 'WorkOrder', IDS.entity, true), event(14n, 'WorkOrderChecklist', IDS.checklist, true)]
+                : [event(15n, 'WorkOrder', IDS.entity, false), event(16n, 'WorkOrderChecklist', IDS.checklist, false)]
+        ));
+
+        const removed = await service.getChanges(oldAuth, IDS.facility, { cursor: oldCursor, limit: 10 });
+        const added = await service.getChanges(newAuth, IDS.facility, { cursor: newCursor, limit: 10 });
+        expect(removed.changes.map((change: any) => [change.entityType, change.tombstone])).toEqual([
+            ['WorkOrder', true],
+            ['WorkOrderChecklist', true],
+        ]);
+        expect(added.changes.map((change: any) => [change.entityType, change.tombstone])).toEqual([
+            ['WorkOrder', false],
+            ['WorkOrderChecklist', false],
+        ]);
+    });
+
     it('uses role audiences rather than operation authors and never exposes assignee identity to requester snapshots', async () => {
         const audienceCases: Array<[UserRole, Record<string, unknown>]> = [
             [UserRole.SUPER_ADMIN, { audienceType: 'FACILITY' }],
@@ -441,5 +526,33 @@ describe('mobile durable batch acceptance', () => {
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OPERATION_ONLINE_ONLY' });
         await expect(service.acceptBatch(auth(UserRole.VIEWER), data.batch, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 403 });
+    });
+
+    it('rejects a signed operation whose entity type does not match its operation type', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const poisoned: Record<string, any> = { ...data.operation, entityType: 'Part' };
+        poisoned.deviceSignature = crypto.sign(
+            null,
+            mobileOperationSigningBytes(poisoned),
+            data.keys.privateKey,
+        ).toString('base64url');
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: data.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.acceptBatch(
+            auth(),
+            { ...data.batch, operations: [poisoned] },
+            { ipAddress: 'x' },
+        )).rejects.toMatchObject({
+            statusCode: 400,
+            code: 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH',
+        });
+        expect(state.operations).toHaveLength(0);
+        expect(state.batches).toHaveLength(0);
     });
 });

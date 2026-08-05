@@ -18,6 +18,7 @@ import {
     assertSupportedMobileProtocol,
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
+    mobileExpectedEntityType,
     sortMobileOperations,
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
@@ -252,6 +253,15 @@ export function createMobileSyncService(dependencies: {
                     } catch (error) {
                         await writeSecurityAudit(tx, auth, context, 'DEVICE_SIGNATURE_INVALID');
                         return { error: error instanceof MobileApiError ? error : new MobileApiError(403, 'MOBILE_DEVICE_SIGNATURE_INVALID', 'Mobile operation signature is invalid') };
+                    }
+                    if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
+                        return {
+                            error: new MobileApiError(
+                                400,
+                                'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH',
+                                'Operation type does not match its authoritative entity type',
+                            ),
+                        };
                     }
                 }
                 const existingOperations = await tx.mobileSyncOperation.findMany({

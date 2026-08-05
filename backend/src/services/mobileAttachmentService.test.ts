@@ -197,7 +197,8 @@ describe('mobile private attachment workflow', () => {
         });
         await expect(invalidService.init(auth(), initRequest, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_PROVIDER_INVALID' });
-        expect(invalidState.attachment).toBeNull();
+        expect(invalidProvider.abort).toHaveBeenCalledTimes(1);
+        expect(invalidState.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
 
         const maliciousState = database();
         const maliciousProvider = provider();
@@ -228,9 +229,11 @@ describe('mobile private attachment workflow', () => {
     it('rejects unapproved, credentialed, IP-literal and broad-header upload intents', async () => {
         const cases = [
             (objectKey: string) => ({ url: `https://user:pass@uploads.example.invalid/${objectKey}` }),
-            (objectKey: string) => ({ url: `https://127.0.0.1/${objectKey}`, hosts: ['127.0.0.1'] }),
+            (objectKey: string) => ({ url: `https://127.0.0.1/${objectKey}` }),
             (objectKey: string) => ({ url: `https://evil.example.invalid/${objectKey}` }),
             (objectKey: string) => ({ url: `https://uploads.example.invalid/${objectKey}`, headers: { 'X-Api-Key': 'secret' } }),
+            (objectKey: string) => ({ url: `https://uploads.example.invalid/${objectKey}-different-object` }),
+            (objectKey: string) => ({ url: `https://uploads.example.invalid/prefix/${objectKey}/other-object` }),
         ];
         for (const build of cases) {
             const state = database();
@@ -247,13 +250,132 @@ describe('mobile private attachment workflow', () => {
                 tenantDb: () => state.db,
                 secret: 'attachment-secret-at-least-32-characters',
                 provider: multipart,
-                allowedUploadHosts: (build('x') as any).hosts ?? ['uploads.example.invalid'],
+                allowedUploadHosts: ['uploads.example.invalid'],
                 now: () => NOW,
             });
             await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
                 .rejects.toMatchObject({ statusCode: 503 });
-            expect(state.attachment).toBeNull();
+            expect(state.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
+            expect(multipart.abort).toHaveBeenCalledWith(expect.objectContaining({
+                uploadId: 'opaque-upload-id',
+            }));
         }
+    });
+
+    it('compensates a provider allocation when post-initialize authorization or persistence fails', async () => {
+        const state = database();
+        const multipart = provider();
+        state.db.$transaction
+            .mockImplementationOnce(async (callback: (tx: any) => Promise<unknown>) => callback(state.db))
+            .mockRejectedValueOnce(new Error('authorization changed before persistence'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toThrow('authorization changed before persistence');
+        expect(multipart.abort).toHaveBeenCalledTimes(1);
+        expect(multipart.abort).toHaveBeenCalledWith(expect.objectContaining({
+            uploadId: 'opaque-upload-id',
+            objectKey: expect.stringMatching(/^mobile-private\/[a-f0-9]{64}$/),
+        }));
+        expect(state.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
+    });
+
+    it('retains quota and retries a failed multipart abort from the durable ledger', async () => {
+        const state = database();
+        const multipart = provider();
+        (multipart.initialize as ReturnType<typeof vi.fn>).mockImplementation(async (input: any) => ({
+            uploadId: 'opaque-upload-id',
+            expiresAt: new Date(NOW.getTime() + 900_000),
+            parts: [{
+                partNumber: 1,
+                url: `https://uploads.example.invalid/${input.objectKey}-different-object`,
+            }],
+        }));
+        (multipart.abort as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('provider unavailable'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ code: 'MOBILE_ATTACHMENT_PROVIDER_INVALID' });
+        expect(state.attachment).toMatchObject({
+            state: 'UPLOADING',
+            cleanupAttemptedAt: NOW,
+            uploadExpiresAt: NOW,
+        });
+        expect(state.attachment.storageDeletedAt).toBeUndefined();
+        state.db.mobileAttachmentUpload.findMany.mockResolvedValue([state.attachment]);
+        (multipart.abort as ReturnType<typeof vi.fn>).mockResolvedValueOnce(undefined);
+        await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
+        expect(state.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
+    });
+
+    it('deletes or durably retries objects when scanning or remote deletion fails', async () => {
+        const scannerState = database();
+        const scannerProvider = provider();
+        const scannerService = createMobileAttachmentService({
+            tenantDb: () => scannerState.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: scannerProvider,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            scanner: { scan: vi.fn().mockRejectedValue(new Error('scanner unavailable')) },
+            now: () => NOW,
+        });
+        const initialized = await scannerService.init(auth(), initRequest, { ipAddress: 'x' });
+        await expect(scannerService.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: 'opaque-upload-id',
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toThrow('scanner unavailable');
+        expect(scannerProvider.delete).toHaveBeenCalledTimes(1);
+        expect(scannerState.attachment).toMatchObject({
+            state: 'REJECTED',
+            quarantineReason: 'COMPLETION_PIPELINE_FAILED',
+            storageDeletedAt: NOW,
+        });
+
+        const retryState = database();
+        const retryProvider = provider();
+        (retryProvider.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+            byteSize: 128,
+            sha256: 'c'.repeat(64),
+            detectedMimeType: 'application/pdf',
+            magicBytesVerified: false,
+        });
+        (retryProvider.delete as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('delete unavailable'));
+        const retryService = createMobileAttachmentService({
+            tenantDb: () => retryState.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: retryProvider,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+        const retryInitialized = await retryService.init(auth(), initRequest, { ipAddress: 'x' });
+        await expect(retryService.complete(auth(), retryInitialized.descriptor.attachmentId, {
+            attachmentId: retryInitialized.descriptor.attachmentId,
+            uploadId: 'opaque-upload-id',
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'REJECTED' });
+        expect(retryState.attachment).toMatchObject({
+            state: 'REJECTED',
+            cleanupAttemptedAt: NOW,
+        });
+        expect(retryState.attachment.storageDeletedAt).toBeUndefined();
+
+        retryState.db.mobileAttachmentUpload.findMany.mockResolvedValue([retryState.attachment]);
+        (retryProvider.delete as ReturnType<typeof vi.fn>).mockResolvedValueOnce(undefined);
+        await expect(retryService.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
+        expect(retryState.attachment.storageDeletedAt).toEqual(NOW);
     });
 
     it('aborts expired uploads, marks physical cleanup, and supports explicit cancellation', async () => {

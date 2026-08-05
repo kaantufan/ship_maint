@@ -13,7 +13,7 @@ export interface UserAuthorizationState {
     isActive: boolean;
     emailVerified: boolean;
     deletedAt: Date | null;
-    mobileDeletionRequestedAt?: Date | null;
+    mobileDeletionRequestedAt: Date | null;
     createdAt: Date;
     updatedAt: Date;
     rank: {
@@ -124,7 +124,9 @@ export function buildUserAuthorizationVersion(state: UserAuthorizationState): st
 export function isUserAuthenticationEligible(
     state: Pick<UserAuthorizationState,
         'status' | 'role' | 'invitedById' | 'passwordHash' | 'emailVerified' | 'createdAt'
+        | 'isActive' | 'deletedAt' | 'mobileDeletionRequestedAt'
     >,
+    options: { allowMobileDeletionPending?: boolean } = {},
 ): boolean {
     const lifecycleEligible = state.status === 'APPROVED' || (
         state.status === 'PENDING'
@@ -134,7 +136,10 @@ export function isUserAuthenticationEligible(
     );
     const verificationEligible = state.emailVerified
         || state.createdAt < new Date('2026-07-14T00:00:00.000Z');
-    return lifecycleEligible && verificationEligible;
+    const accountEligible = state.isActive
+        && state.deletedAt === null
+        && (options.allowMobileDeletionPending === true || state.mobileDeletionRequestedAt === null);
+    return lifecycleEligible && verificationEligible && accountEligible;
 }
 
 export function isCompanyAuthenticationEligible(

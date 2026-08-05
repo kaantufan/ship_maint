@@ -47,6 +47,8 @@ describe('mobile route contract', () => {
         const routeSource = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
         expect(routeSource).toContain("router.get('/privacy/deletion-requests/current', route(");
         expect(routeSource).not.toContain("router.get('/privacy/deletion-requests/current', authenticateMobile");
+        expect(routeSource).toContain("disconnectPersonnelSockets(auth.user.companyId, [auth.user.id], 'account-deletion-requested')");
+        expect(routeSource).toContain('invalidateUserCache(auth.user.id)');
         for (const routePath of ['/me', '/sync/batches/:batchId', '/sync/changes']) {
             expect(routeSource).toContain(`router.get('${routePath}', authenticateMobile`);
         }

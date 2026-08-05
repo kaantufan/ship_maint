@@ -510,45 +510,45 @@ model User {
   deletedAt                 DateTime?
   mobileDeletionRequestedAt DateTime?
 
-  facilityAssignments       FacilityAssignment[]
-  partAssignments           PartAssignment[]
-  maintenanceRecords        MaintenanceRecord[]
-  approvedRecords           MaintenanceRecord[]      @relation("ApprovedBy")
-  stockMovements            StockMovement[]
-  inventoryCommands         InventoryCommand[]       @relation("InventoryCommandActor")
-  requestedMaterialRequests MaterialRequest[]        @relation("MaterialRequestRequester")
-  approvedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestApprover")
-  convertedMaterialRequests MaterialRequest[]        @relation("MaterialRequestConverter")
-  activityLogs              ActivityLog[]
-  notifications             Notification[]
-  uploadedDocuments         Document[]               @relation("UploadedDocuments")
-  assignedWorkOrders        WorkOrder[]              @relation("AssignedTo")
-  createdWorkOrders         WorkOrder[]              @relation("CreatedBy")
-  completedWorkOrders       WorkOrder[]              @relation("CompletedBy")
-  approvedWorkOrders        WorkOrder[]              @relation("WOApprovedBy")
-  completedChecklists       WorkOrderChecklist[]
-  refreshTokens             RefreshToken[]
-  runningHoursLogs          RunningHoursLog[]
-  deviceSessions            DeviceSession[]
-  feedback                  Feedback[]
-  workOrderComments         WorkOrderComment[]
-  workOrderAudits           WorkOrderAudit[]
-  notificationPreferences   NotificationPreference[]
-  timeEntries               TimeEntry[]
-  createdPurchaseOrders     PurchaseOrder[]          @relation("PurchaseOrderCreatedBy")
-  submittedPurchaseOrders   PurchaseOrder[]          @relation("PurchaseOrderSubmittedBy")
-  approvedPurchaseOrders    PurchaseOrder[]          @relation("PurchaseOrderApprovedBy")
-  procurementCommands       ProcurementCommand[]     @relation("ProcurementCommandActor")
-  procurementAudits         ProcurementAudit[]       @relation("ProcurementAuditActor")
-  purchaseReceipts          PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
-  notificationOutbox        NotificationOutbox[]     @relation("NotificationOutboxRecipient")
-  mobileDevices             MobileDevice[]
-  mobilePushTokens          MobilePushToken[]
-  mobileSyncBatches         MobileSyncBatch[]        @relation("MobileSyncBatchUser")
-  mobileSyncOperations      MobileSyncOperation[]    @relation("MobileSyncOperationUser")
-  mobileAttachmentUploads   MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
-  mobileDeletionRequests    MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
-  mobileChangeAudienceEvents MobileChangeEvent[]     @relation("MobileChangeAudienceUser")
+  facilityAssignments        FacilityAssignment[]
+  partAssignments            PartAssignment[]
+  maintenanceRecords         MaintenanceRecord[]
+  approvedRecords            MaintenanceRecord[]      @relation("ApprovedBy")
+  stockMovements             StockMovement[]
+  inventoryCommands          InventoryCommand[]       @relation("InventoryCommandActor")
+  requestedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestRequester")
+  approvedMaterialRequests   MaterialRequest[]        @relation("MaterialRequestApprover")
+  convertedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestConverter")
+  activityLogs               ActivityLog[]
+  notifications              Notification[]
+  uploadedDocuments          Document[]               @relation("UploadedDocuments")
+  assignedWorkOrders         WorkOrder[]              @relation("AssignedTo")
+  createdWorkOrders          WorkOrder[]              @relation("CreatedBy")
+  completedWorkOrders        WorkOrder[]              @relation("CompletedBy")
+  approvedWorkOrders         WorkOrder[]              @relation("WOApprovedBy")
+  completedChecklists        WorkOrderChecklist[]
+  refreshTokens              RefreshToken[]
+  runningHoursLogs           RunningHoursLog[]
+  deviceSessions             DeviceSession[]
+  feedback                   Feedback[]
+  workOrderComments          WorkOrderComment[]
+  workOrderAudits            WorkOrderAudit[]
+  notificationPreferences    NotificationPreference[]
+  timeEntries                TimeEntry[]
+  createdPurchaseOrders      PurchaseOrder[]          @relation("PurchaseOrderCreatedBy")
+  submittedPurchaseOrders    PurchaseOrder[]          @relation("PurchaseOrderSubmittedBy")
+  approvedPurchaseOrders     PurchaseOrder[]          @relation("PurchaseOrderApprovedBy")
+  procurementCommands        ProcurementCommand[]     @relation("ProcurementCommandActor")
+  procurementAudits          ProcurementAudit[]       @relation("ProcurementAuditActor")
+  purchaseReceipts           PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
+  notificationOutbox         NotificationOutbox[]     @relation("NotificationOutboxRecipient")
+  mobileDevices              MobileDevice[]
+  mobilePushTokens           MobilePushToken[]
+  mobileSyncBatches          MobileSyncBatch[]        @relation("MobileSyncBatchUser")
+  mobileSyncOperations       MobileSyncOperation[]    @relation("MobileSyncOperationUser")
+  mobileAttachmentUploads    MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
+  mobileDeletionRequests     MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
+  mobileChangeAudienceEvents MobileChangeEvent[]      @relation("MobileChangeAudienceUser")
   mobileSyncSnapshots        MobileSyncSnapshot[]
 
   @@unique([email, companyId])
@@ -2558,24 +2558,24 @@ model MobileSyncOperation {
 }
 
 model MobileChangeEvent {
-  sequence      BigInt   @id @default(autoincrement())
-  id            String   @unique @default(uuid())
-  companyId     String
-  facilityId    String
-  operationId   String?
-  audienceType  String
+  sequence       BigInt   @id @default(autoincrement())
+  id             String   @unique @default(uuid())
+  companyId      String
+  facilityId     String
+  operationId    String?
+  audienceType   String
   audienceUserId String?
-  entityType    String
-  entityId      String
-  serverVersion String
-  tombstone     Boolean  @default(false)
-  payload       Json
-  changedAt     DateTime @default(now())
+  entityType     String
+  entityId       String
+  serverVersion  String
+  tombstone      Boolean  @default(false)
+  payload        Json
+  changedAt      DateTime @default(now())
 
-  company   Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  facility  Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
-  operation MobileSyncOperation? @relation(fields: [operationId, companyId, facilityId], references: [id, companyId, facilityId], onDelete: Restrict, onUpdate: NoAction)
-  audienceUser User? @relation("MobileChangeAudienceUser", fields: [audienceUserId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  company      Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility     Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  operation    MobileSyncOperation? @relation(fields: [operationId, companyId, facilityId], references: [id, companyId, facilityId], onDelete: Restrict, onUpdate: NoAction)
+  audienceUser User?                @relation("MobileChangeAudienceUser", fields: [audienceUserId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([companyId, facilityId, sequence])
   @@index([companyId, facilityId, audienceType, audienceUserId, sequence])
@@ -2593,9 +2593,9 @@ model MobileSyncSnapshot {
   expiresAt        DateTime
   createdAt        DateTime @default(now())
 
-  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  facility Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
-  user     User     @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+  company  Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  facility Facility                 @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+  user     User                     @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
   items    MobileSyncSnapshotItem[]
 
   @@unique([id, companyId, facilityId, userId])
@@ -2622,31 +2622,31 @@ model MobileSyncSnapshotItem {
 }
 
 model MobileAttachmentUpload {
-  id                 String                      @id @default(uuid())
-  companyId          String
-  facilityId         String
-  userId             String
-  deviceId           String
-  entityType         String
-  entityId           String
-  fileName           String
-  declaredMimeType   String
-  detectedMimeType   String?
-  byteSize           BigInt
-  declaredSha256     String
-  observedSha256     String?
-  objectKey          String
-  providerUploadHash String
+  id                         String                      @id @default(uuid())
+  companyId                  String
+  facilityId                 String
+  userId                     String
+  deviceId                   String
+  entityType                 String
+  entityId                   String
+  fileName                   String
+  declaredMimeType           String
+  detectedMimeType           String?
+  byteSize                   BigInt
+  declaredSha256             String
+  observedSha256             String?
+  objectKey                  String
+  providerUploadHash         String
   providerUploadIdCiphertext String
-  uploadExpiresAt    DateTime
-  state              MobileAttachmentUploadState @default(STAGED)
-  scannerStatus      String                      @default("UNAVAILABLE")
-  quarantineReason   String?
-  completedAt        DateTime?
-  cleanupAttemptedAt DateTime?
-  storageDeletedAt   DateTime?
-  createdAt          DateTime                    @default(now())
-  updatedAt          DateTime                    @updatedAt
+  uploadExpiresAt            DateTime
+  state                      MobileAttachmentUploadState @default(STAGED)
+  scannerStatus              String                      @default("UNAVAILABLE")
+  quarantineReason           String?
+  completedAt                DateTime?
+  cleanupAttemptedAt         DateTime?
+  storageDeletedAt           DateTime?
+  createdAt                  DateTime                    @default(now())
+  updatedAt                  DateTime                    @updatedAt
 
   company  Company      @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   facility Facility     @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
