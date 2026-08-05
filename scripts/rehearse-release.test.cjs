@@ -600,6 +600,7 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /STORAGE_PROVIDER=s3 S3_BUCKET=neryth-release-app S3_REGION=local/);
   assert.match(source, /S3_ENDPOINT=https:\/\/127\.0\.0\.1:1/);
   assert.match(source, /B2_BUCKET=neryth-release-backup/);
+  assert.match(source, /SIGNED_URL_SECRET="\$REHEARSAL_SIGNED_URL_SECRET" SMTP_PASS="\$REHEARSAL_SMTP_PASS"/);
   assert.doesNotMatch(source, /ts-node\/register|npm run dev -- --host/);
   assert.match(source, /TERM_GRACE_SECONDS/);
   assert.match(source, /kill -KILL/);
