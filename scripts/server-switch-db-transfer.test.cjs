@@ -15,9 +15,15 @@ test('database transfer contract freezes source and binds restore to signed exac
     'wal-archive.sh', 'sign_backup_manifest', 'backup_manifest_sha256', 'restore-offsite.sh',
     'verify_backup_manifest', '--clean --if-exists --exit-on-error --no-owner',
     'migrate:protected-media', 'Restored database counts do not match', 'Writes remain blocked',
+    'TARGET_DOMAIN_TABLE_NOT_EMPTY', 'Target uploads volume is not empty',
+    'Target Redis contains state', 'tup_inserted', 'require_zero_app_sessions',
+    '503:CUTOVER_WRITES_BLOCKED', 'docker compose -f "$COMPOSE_FILE" stop backend worker',
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);
+  const cleanup = source.match(/cleanup\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.match(cleanup, /SOURCE_CAPTURE_STARTED[\s\S]*stop backend worker/);
+  assert.match(cleanup, /RESTORE_STARTED[\s\S]*stop backend worker/);
 });
 
 test('source capture dry-run has no provider or database side effect', () => {

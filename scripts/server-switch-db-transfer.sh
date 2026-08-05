@@ -15,6 +15,8 @@ CHECKPOINT=""
 APPLY=false
 RESTORE_STARTED=false
 RESTORE_COMPLETE=false
+SOURCE_CAPTURE_STARTED=false
+SOURCE_CAPTURE_COMPLETE=false
 DB_TEMP=""
 UPLOADS_TEMP=""
 
@@ -118,6 +120,32 @@ validate_runtime_release() {
     done
 }
 validate_runtime_release
+
+require_runtime_write_freeze() {
+    local service env_count probe
+    for service in backend worker; do
+        env_count=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
+            "$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")" \
+            | grep -Fxc 'CUTOVER_WRITE_MODE=blocked' || true)
+        [ "$env_count" -eq 1 ] || {
+            echo "${service} runtime is not exactly write-blocked." >&2
+            return 1
+        }
+    done
+    probe=$(docker compose -f "$COMPOSE_FILE" exec -T backend node -e '
+      fetch("http://127.0.0.1:3001/api/health", { method: "POST" })
+        .then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          process.stdout.write(`${response.status}:${body?.error?.code ?? ""}`);
+        })
+        .catch(() => process.exit(2));
+    ')
+    [ "$probe" = '503:CUTOVER_WRITES_BLOCKED' ] || {
+        echo "Runtime mutation probe did not prove the canonical write freeze." >&2
+        return 1
+    }
+}
+require_runtime_write_freeze
 if ! jq -e --arg sha "$EXPECTED_SHA" \
     '.version == 1 and .sha == $sha
      and (.images.backend | test("^sha256:[a-f0-9]{64}$"))
@@ -134,8 +162,13 @@ source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 cleanup() {
     [ -z "$DB_TEMP" ] || rm -f -- "$DB_TEMP"
     [ -z "$UPLOADS_TEMP" ] || rm -f -- "$UPLOADS_TEMP"
+    if [ "$SOURCE_CAPTURE_STARTED" = true ] && [ "$SOURCE_CAPTURE_COMPLETE" != true ]; then
+        docker compose -f "$COMPOSE_FILE" stop backend worker >/dev/null 2>&1 || true
+        echo "Source capture did not complete; source writes remain blocked and application writers are stopped." >&2
+    fi
     if [ "$RESTORE_STARTED" = true ] && [ "$RESTORE_COMPLETE" != true ]; then
-        echo "Target restore did not complete; target writes remain blocked and application writers remain stopped." >&2
+        docker compose -f "$COMPOSE_FILE" stop backend worker >/dev/null 2>&1 || true
+        echo "Target restore did not complete; target writes remain blocked and application writers are stopped." >&2
     fi
 }
 trap cleanup EXIT HUP INT TERM
@@ -152,6 +185,9 @@ query_database_state() {
           'photos', (SELECT count(*) FROM photos),
           'admin_users', (SELECT count(*) FROM admin_users),
           'migration_rows', (SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL),
+          'tup_inserted', (SELECT tup_inserted FROM pg_stat_database WHERE datname = current_database()),
+          'tup_updated', (SELECT tup_updated FROM pg_stat_database WHERE datname = current_database()),
+          'tup_deleted', (SELECT tup_deleted FROM pg_stat_database WHERE datname = current_database()),
           'source_lsn', pg_current_wal_lsn()::text
         )::text;"
 }
@@ -159,9 +195,76 @@ query_database_state() {
 validate_database_state() {
     jq -e '
       type == "object"
-      and ([.companies,.users,.facilities,.work_orders,.documents,.photos,.admin_users,.migration_rows]
+      and ([.companies,.users,.facilities,.work_orders,.documents,.photos,.admin_users,.migration_rows,
+            .tup_inserted,.tup_updated,.tup_deleted]
            | all(type == "number" and . >= 0 and floor == .))
       and (.source_lsn | type == "string" and test("^[0-9A-F]+/[0-9A-F]+$"))' >/dev/null
+}
+
+require_zero_app_sessions() {
+    local active
+    active=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database()
+           AND usename = '${APP_DB_USER:-neryth_app}'
+           AND pid <> pg_backend_pid();")
+    [[ "$active" =~ ^[0-9]+$ ]] && [ "$active" -eq 0 ] || {
+        echo "Application database sessions remain after writer stop." >&2
+        return 1
+    }
+}
+
+wait_for_local_readiness() {
+    local ready=false
+    for _attempt in $(seq 1 24); do
+        if curl --fail --silent --show-error --max-time 5 http://127.0.0.1/api/health/ready >/dev/null; then
+            ready=true
+            break
+        fi
+        sleep 5
+    done
+    [ "$ready" = true ]
+}
+
+require_empty_target_database() {
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" <<'SQL'
+DO $neryth_empty_target$
+DECLARE
+  candidate record;
+  occupied boolean;
+BEGIN
+  FOR candidate IN
+    SELECT schemaname, tablename
+    FROM pg_tables
+    WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+    ORDER BY tablename
+  LOOP
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I LIMIT 1)', candidate.schemaname, candidate.tablename)
+      INTO occupied;
+    IF occupied THEN
+      RAISE EXCEPTION 'TARGET_DOMAIN_TABLE_NOT_EMPTY:%', candidate.tablename;
+    END IF;
+  END LOOP;
+END
+$neryth_empty_target$;
+SQL
+}
+
+require_empty_target_stateful_volumes() {
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint /bin/sh backend -ec \
+        'test -z "$(find /app/uploads -mindepth 1 -print -quit)"' || {
+            echo "Target uploads volume is not empty." >&2
+            return 1
+        }
+    local redis_size
+    redis_size=$(docker compose -f "$COMPOSE_FILE" exec -T redis /bin/sh -ec \
+        'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DBSIZE')
+    [[ "$redis_size" =~ ^[0-9]+$ ]] && [ "$redis_size" -eq 0 ] || {
+        echo "Target Redis contains state; refusing destructive restore." >&2
+        return 1
+    }
 }
 
 verify_exact_signature() {
@@ -191,26 +294,30 @@ if [ "$MODE" = capture-source ]; then
         echo "Source capture requires action-time approval token: ${required_approval}" >&2
         exit 1
     fi
-    before_state=$(query_database_state)
-    validate_database_state <<< "$before_state" || { echo "Source database state is invalid." >&2; exit 1; }
-
     # The old origin must remain a complete pre-write rollback target. Move its
     # legacy manual/photo rows to the shared private object store before the
     # final checkpoint; the migration is idempotent and retains local plaintext.
+    SOURCE_CAPTURE_STARTED=true
+    docker compose -f "$COMPOSE_FILE" stop backend worker
+    require_zero_app_sessions
     docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
         npm run migrate:protected-media -- --dry-run --source-root /app/uploads
     docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
         npm run migrate:protected-media -- --apply --source-root /app/uploads
+    require_zero_app_sessions
+    before_state=$(query_database_state)
+    validate_database_state <<< "$before_state" || { echo "Source database state is invalid." >&2; exit 1; }
 
     BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
-    "${SCRIPT_DIR}/wal-archive.sh" --archive
 
+    require_zero_app_sessions
     after_state=$(query_database_state)
     validate_database_state <<< "$after_state" || { echo "Source database state is invalid after backup." >&2; exit 1; }
     if [ "$(jq -c 'del(.source_lsn)' <<< "$before_state")" != "$(jq -c 'del(.source_lsn)' <<< "$after_state")" ]; then
-        echo "Source row counts changed during protected-media migration/final backup; write freeze is not effective." >&2
+        echo "Source row counts or database write counters changed during the final backup; write freeze is not effective." >&2
         exit 1
     fi
+    "${SCRIPT_DIR}/wal-archive.sh" --archive
     marker="${STATE_DIR}/last-backup.json"
     set_id=$(jq -er '.set_id | select(test("^predeploy_[0-9]{8}_[0-9]{6}$"))' "$marker")
     offsite=$(jq -er '.offsite_committed' "$marker")
@@ -236,10 +343,17 @@ if [ "$MODE" = capture-source ]; then
         --arg capturedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson state "$after_state" \
         '{version:1,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
           backup_manifest_sha256:$manifestSha,captured_at:$capturedAt,write_mode:"blocked",
-          source_lsn:$state.source_lsn,counts:($state|del(.source_lsn))}' > "$checkpoint_temp"
+          source_lsn:$state.source_lsn,
+          source_write_counters:{inserted:$state.tup_inserted,updated:$state.tup_updated,deleted:$state.tup_deleted},
+          counts:($state|{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows})}' \
+        > "$checkpoint_temp"
     chmod 600 "$checkpoint_temp"
     mv "$checkpoint_temp" "$checkpoint"
     sign_backup_manifest "$checkpoint" "$checkpoint_signature" "$BACKUP_SIGNING_FINGERPRINT"
+    docker compose -f "$COMPOSE_FILE" up -d backend worker
+    wait_for_local_readiness || { echo "Source did not return to blocked read readiness." >&2; exit 1; }
+    require_runtime_write_freeze
+    SOURCE_CAPTURE_COMPLETE=true
     echo "Signed source checkpoint committed: ${checkpoint}"
     echo "Keep the old origin write-blocked until rollback or retirement is explicitly approved."
     exit 0
@@ -262,6 +376,8 @@ jq -e --arg sha "$EXPECTED_SHA" '
   and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
   and (.backup_manifest_sha256 | test("^[a-f0-9]{64}$"))
   and (.source_lsn | test("^[0-9A-F]+/[0-9A-F]+$"))
+  and ([.source_write_counters.inserted,.source_write_counters.updated,.source_write_counters.deleted]
+       | all(type == "number" and . >= 0 and floor == .))
   and ([.counts.companies,.counts.users,.counts.facilities,.counts.work_orders,.counts.documents,
         .counts.photos,.counts.admin_users,.counts.migration_rows]
        | all(type == "number" and . >= 0 and floor == .))' "$CHECKPOINT" >/dev/null || {
@@ -275,13 +391,13 @@ if [ "${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}" != "$required_approval" ]; then
     exit 1
 fi
 
+RESTORE_STARTED=true
+docker compose -f "$COMPOSE_FILE" stop backend worker
+require_zero_app_sessions
 target_state=$(query_database_state)
 validate_database_state <<< "$target_state" || { echo "Target database state is invalid." >&2; exit 1; }
-if ! jq -e '[.companies,.users,.facilities,.work_orders,.documents,.photos,.admin_users] | all(. == 0)' \
-    <<< "$target_state" >/dev/null; then
-    echo "Target database is not empty; refusing a destructive server-switch restore." >&2
-    exit 1
-fi
+require_empty_target_database || { echo "Target database is not empty; refusing a destructive server-switch restore." >&2; exit 1; }
+require_empty_target_stateful_volumes
 
 backup_root="${PROJECT_DIR}/backups"
 db_cipher="${backup_root}/db_${set_id}.dump.gpg"
@@ -317,8 +433,6 @@ tar -tvzf "$UPLOADS_TEMP" | awk '{ if (substr($1,1,1) != "-" && substr($1,1,1) !
     exit 1
 }
 
-RESTORE_STARTED=true
-docker compose -f "$COMPOSE_FILE" stop backend worker
 docker compose -f "$COMPOSE_FILE" exec -T db \
     pg_restore -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
     --clean --if-exists --exit-on-error --no-owner < "$DB_TEMP"
@@ -334,7 +448,7 @@ docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
 restored_state=$(query_database_state)
 validate_database_state <<< "$restored_state" || { echo "Restored database state is invalid." >&2; exit 1; }
 expected_counts=$(jq -c '.counts' "$CHECKPOINT")
-actual_counts=$(jq -c 'del(.source_lsn)' <<< "$restored_state")
+actual_counts=$(jq -c '{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows}' <<< "$restored_state")
 if [ "$actual_counts" != "$expected_counts" ]; then
     echo "Restored database counts do not match the signed source checkpoint." >&2
     exit 1
@@ -345,14 +459,8 @@ docker compose -f "$COMPOSE_FILE" exec -T db psql -U "${POSTGRES_USER:-postgres}
     | grep -Fxq vector || { echo "Required vector extension is unavailable after restore." >&2; exit 1; }
 
 docker compose -f "$COMPOSE_FILE" up -d backend worker
-ready=false
-for _attempt in $(seq 1 24); do
-    if curl --fail --silent --show-error --max-time 5 http://127.0.0.1/api/health/ready >/dev/null; then
-        ready=true; break
-    fi
-    sleep 5
-done
-[ "$ready" = true ] || { echo "Restored target did not become ready while write-blocked." >&2; exit 1; }
+wait_for_local_readiness || { echo "Restored target did not become ready while write-blocked." >&2; exit 1; }
+require_runtime_write_freeze
 
 evidence="${STATE_DIR}/server-switch-target-${set_id}.json"
 evidence_signature="${evidence}.asc"

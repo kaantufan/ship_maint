@@ -341,9 +341,10 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
 Bu işlem write-block durumunu ve exact running image’ları doğrular; eski hosttaki legacy manual/photo
 dosyalarını önce private object storage’a idempotent biçimde taşır ve local plaintext’i silmez. Böylece
 eski origin pre-write rollbackte medyayı sunabilir. Ardından final `predeploy` signed/off-site backup
-ile WAL commitini alır, satır sayımlarının değişmediğini kanıtlar ve owner-only signed source checkpoint
-üretir. Checkpoint JSON + `.asc` dosyası güvenli yönetim kanalıyla target hosta aktarılır; eski host
-blocked kalır.
+ile WAL commitini alır. Backend/worker stopped ve app DB session sayısı sıfırken bütün kritik satır
+sayıları ile PostgreSQL insert/update/delete sayaçlarının backup boyunca sabit kaldığını kanıtlar;
+owner-only signed source checkpoint üretir. Checkpoint JSON + `.asc` dosyası güvenli yönetim kanalıyla
+target hosta aktarılır; eski host blocked kalır.
 
 Yeni/target hostta restore dry-run yapılır. Signed checkpoint doğrulanıp exact approval token
 `restore-target:<full-40hex>:<predeploy-set-id>` ayrı onayla secret injection üzerinden verildikten
@@ -360,12 +361,13 @@ sonra destructive restore uygulanır:
   --apply
 ```
 
-Target restore yalnız boş DB ve blocked mode üzerinde çalışır. Checkpoint imzası ile backup manifest
-hash’i eşleşmeden decrypt/restore etmez; backend/worker’ı durdurur, `pg_restore`, Prisma migration,
+Target restore yalnız tüm public domain tabloları, uploads volume’u ve Redis’i boş olan blocked hedefte
+çalışır. Checkpoint imzası ile backup manifest hash’i eşleşmeden decrypt/restore etmez;
+backend/worker’ı durdurur, `pg_restore`, Prisma migration,
 legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
-Readiness green olduğunda signed target evidence üretir; write mode yine blocked kalır. Hata halinde
-target writer’lar stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu adımda
-silinmez.
+Readiness green olduğunda signed target evidence üretir; write mode yine blocked kalır. Restore
+başladıktan sonraki herhangi bir hata cleanup trap’iyle backend/worker’ı yeniden durdurur; target
+stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu adımda silinmez.
 
 ### 02:00
 
